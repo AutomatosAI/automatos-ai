@@ -31,7 +31,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL as SAURL
 
 import core.security.web_access as web_access
-from core.credentials.destinations import connect_address
+from core.credentials.destinations import (
+    connect_address,
+    explain_postgres_ssl_error,
+    normalize_postgres_ssl,
+    postgres_psycopg2_ssl_args,
+)
 
 _DIALECT_SPECS: Dict[str, Tuple[str, str, int]] = {
     "postgres": ("postgres", "postgresql+psycopg2", 5432),
@@ -64,6 +69,23 @@ _MYSQL_CONVERSIONS = {
 
 class BlockedDatabaseHostError(ValueError):
     """Raised when an NL2SQL database host is refused by the outbound guard."""
+
+
+class DatabaseSSLError(ValueError):
+    """Raised when a PostgreSQL connection is refused because of its SSL settings."""
+
+
+def wrap_postgres_ssl_error(
+    err: BaseException,
+    credentials: Mapping[str, Any],
+    dialect: str,
+) -> DatabaseSSLError | None:
+    """Translate a PostgreSQL driver SSL refusal into :class:`DatabaseSSLError`, else None."""
+    if not (dialect or "").strip().lower().startswith("postgres"):
+        return None
+    ssl_mode, allow_unauthorized = normalize_postgres_ssl(credentials)
+    reason = explain_postgres_ssl_error(err, ssl_mode, allow_unauthorized)
+    return DatabaseSSLError(reason) if reason else None
 
 
 @dataclass(frozen=True)
@@ -159,6 +181,7 @@ def build_guarded_db_connection(
         if target.pinned:
             # libpq connects to hostaddr (no DNS) while verifying TLS against host.
             connect_args["hostaddr"] = connect_address(target)
+        connect_args.update(postgres_psycopg2_ssl_args(credentials))
     else:
         url_host = connect_address(target)
         connect_args.update(init_command=_MYSQL_READ_ONLY_SESSION, conv=_MYSQL_CONVERSIONS)

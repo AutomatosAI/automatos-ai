@@ -259,8 +259,13 @@ def introspect_and_persist(db: Session, source: DatabaseKnowledgeSource) -> Dict
 
     dialect = _map_dialect_to_introspector(source.dialect)
     try:
+        from modules.nl2sql.connection import BlockedDatabaseHostError, DatabaseSSLError
+
         inspector = DatabaseIntrospectionService(credential=creds, dialect=dialect)
         metadata = inspector.introspect(include_samples=True, sample_limit=5)
+    except (BlockedDatabaseHostError, DatabaseSSLError) as e:
+        log.error(f"Introspection refused for source {source.id}: {e}", exc_info=True)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         log.error(f"Introspection failed for source {source.id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Schema introspection failed")
@@ -642,6 +647,20 @@ def _execute_validated_sql_url(source: DatabaseKnowledgeSource, creds: Dict[str,
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+def _open_sql_connection(engine, creds: Optional[Dict[str, Any]], dialect: str):
+    """Open an engine connection, translating connect-time PostgreSQL SSL refusals."""
+    from modules.nl2sql.connection import wrap_postgres_ssl_error
+
+    try:
+        return engine.connect()
+    except Exception as err:  # noqa: BLE001
+        if creds is not None:
+            ssl_err = wrap_postgres_ssl_error(err, creds, dialect)
+            if ssl_err is not None:
+                raise ssl_err from err
+        raise
+
+
 def _execute_validated_sql_run(
     db: Session,
     source: DatabaseKnowledgeSource,
@@ -650,12 +669,15 @@ def _execute_validated_sql_run(
     validated_sql: str,
     conn_spec,
     dialect: str,
+    creds: Optional[Dict[str, Any]] = None,
 ):
     """Run the validated SQL against the external engine; audit success or failure.
 
     Returns (columns, rows, duration_ms).
     """
     from sqlalchemy import create_engine, text
+    from modules.nl2sql.connection import BlockedDatabaseHostError, DatabaseSSLError
+
     engine = create_engine(
         conn_spec.url,
         connect_args=conn_spec.connect_args,
@@ -669,7 +691,8 @@ def _execute_validated_sql_run(
     columns: List[str] = []
     duration_ms = 0
     try:
-        with recorded_query(source, SQL) as query, engine.connect() as conn:
+        conn_cm = _open_sql_connection(engine, creds, dialect)
+        with recorded_query(source, SQL) as query, conn_cm as conn:
             # Set timeout for Postgres
             if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
                 timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
@@ -689,6 +712,14 @@ def _execute_validated_sql_run(
                 execution_time_ms=duration_ms, row_count=len(rows), success=True,
                 error_message=None, validation_errors=None,
             )
+    except (BlockedDatabaseHostError, DatabaseSSLError) as e:
+        _execute_validated_sql_audit(
+            db, source, sql, validated_sql,
+            execution_time_ms=duration_ms, row_count=0, success=False,
+            error_message=str(e), validation_errors=None,
+        )
+        logging.getLogger(__name__).error("SQL query refused for source %s: %s", source_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         # audit failure
         _execute_validated_sql_audit(
@@ -730,7 +761,7 @@ def execute_validated_sql(
     dialect = source.dialect.lower()
     conn_spec = _execute_validated_sql_url(source, creds, dialect)
     columns, rows, duration_ms = _execute_validated_sql_run(
-        db, source, source_id, sql, validated_sql, conn_spec, dialect
+        db, source, source_id, sql, validated_sql, conn_spec, dialect, creds=creds
     )
 
     return {
@@ -1058,8 +1089,13 @@ def refresh_schema(
 
     dialect = _map_dialect_to_introspector(source.dialect)
     try:
+        from modules.nl2sql.connection import BlockedDatabaseHostError, DatabaseSSLError
+
         inspector = DatabaseIntrospectionService(credential=creds, dialect=dialect)
         metadata = inspector.introspect(include_samples=True, sample_limit=5)
+    except (BlockedDatabaseHostError, DatabaseSSLError) as e:
+        logger.error("Schema introspection refused for source %s: %s", source_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.error("Schema introspection failed for source %s: %s", source_id, e)
         raise HTTPException(status_code=400, detail="Schema introspection failed")

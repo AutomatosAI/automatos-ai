@@ -535,7 +535,7 @@ def test_nl2sql_local_edition_allows_local_databases_without_dns(edition, monkey
     monkeypatch.setattr(wa, "_getaddrinfo", _no_dns)
 
     pg = build_guarded_db_connection(_postgres("127.0.0.1"), "postgresql")
-    assert pg.url.host == "127.0.0.1" and pg.url.port == 5432 and pg.connect_args == {}
+    assert pg.url.host == "127.0.0.1" and pg.url.port == 5432 and pg.connect_args == {"sslmode": "prefer"}
 
     v6 = build_guarded_db_connection(_postgres("[::1]", port="5432"), "postgres")
     assert v6.url.host == "::1" and "[::1]:5432" in v6.url.render_as_string(hide_password=True)
@@ -548,7 +548,7 @@ def test_nl2sql_pins_public_ip_and_preserves_tls_hostname_verification(edition, 
 
     pg = build_guarded_db_connection(_postgres("db.example.com"), "postgresql")
     assert pg.url.host == "db.example.com"
-    assert pg.connect_args == {"hostaddr": PUBLIC_IP}
+    assert pg.connect_args == {"hostaddr": PUBLIC_IP, "sslmode": "prefer"}
 
     mysql = build_guarded_db_connection(
         {"host": "db.example.com", "port": 3306, "database": "d", "user": "u", "password": "p", "ssl": "verify-full"},
@@ -561,7 +561,7 @@ def test_nl2sql_pins_public_ip_and_preserves_tls_hostname_verification(edition, 
     fake_dns(monkeypatch, {"ipv6.example.com": PUBLIC_IPV6})
     pg_v6 = build_guarded_db_connection(_postgres("ipv6.example.com"), "postgres")
     assert pg_v6.url.host == "ipv6.example.com"
-    assert pg_v6.connect_args == {"hostaddr": PUBLIC_IPV6}
+    assert pg_v6.connect_args == {"hostaddr": PUBLIC_IPV6, "sslmode": "prefer"}
 
 
 def test_nl2sql_honors_outbound_private_allow_in_enterprise_only(edition, monkeypatch):
@@ -571,7 +571,7 @@ def test_nl2sql_honors_outbound_private_allow_in_enterprise_only(edition, monkey
 
     edition("enterprise")
     allowed = build_guarded_db_connection(_postgres("internal.example.com", port=5432), "postgresql")
-    assert allowed.connect_args == {"hostaddr": "10.0.0.5"}
+    assert allowed.connect_args == {"hostaddr": "10.0.0.5", "sslmode": "prefer"}
 
     with pytest.raises(BlockedDatabaseHostError):
         build_guarded_db_connection(_postgres("internal.example.com", port=5433), "postgresql")

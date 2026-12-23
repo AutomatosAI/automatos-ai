@@ -20,7 +20,14 @@ import logging
 from typing import Dict, Any, Optional, Tuple
 from datetime import datetime, timezone
 
-from core.credentials.destinations import connect_address, http_destination, postgres_tls, ssh_socket
+from core.credentials.destinations import (
+    connect_address,
+    explain_postgres_ssl_error,
+    http_destination,
+    normalize_postgres_ssl,
+    postgres_tls,
+    ssh_socket,
+)
 from core.llm.defaults import ANTHROPIC_KEY_PROBE_MODEL
 from core.security.web_access import operator_host_async
 
@@ -269,8 +276,7 @@ class CredentialTester:
         database = data.get('database')
         user = data.get('user')
         password = data.get('password')
-        ssl_mode = data.get('ssl_mode') or data.get('ssl') or 'prefer'  # disable, allow, prefer, require, verify-ca, verify-full
-        allow_unauthorized = data.get('allowUnauthorizedCerts', False)
+        ssl_mode, allow_unauthorized = normalize_postgres_ssl(data)
         
         if not all([host, database, user, password]):
             return {'success': False, 'message': 'Host, database, user, and password are required'}
@@ -304,10 +310,11 @@ class CredentialTester:
                 }
             }
         except Exception as e:
+            ssl_reason = explain_postgres_ssl_error(e, ssl_mode, allow_unauthorized)
             return {
                 'success': False,
-                'message': f'PostgreSQL connection failed: {str(e)}',
-                'details': {'error': str(e)}
+                'message': ssl_reason or f'PostgreSQL connection failed: {str(e)}',
+                'details': {'error': str(e), 'ssl_mode': ssl_mode}
             }
     
     async def _test_redis(self, data: Dict[str, Any]) -> Dict[str, Any]:
