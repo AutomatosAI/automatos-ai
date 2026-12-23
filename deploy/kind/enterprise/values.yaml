@@ -1,0 +1,63 @@
+# The chart's values for the enterprise test install (enterprise.sh), which adds a second file
+# with what one install alone has: the public address, the issuer and the first admin.
+#
+# As an enterprise install in a cloud: ENVIRONMENT=production (the chart's default), the
+# worker in a namespace of its own, the database's certificate checked, a proxy in front
+# in place of the chart's Ingress. The features and the module under config are off by default,
+# and switched on here to be tested; other switches in orchestrator/config.py go there too.
+# Not as one: object storage is MinIO reached with a key pair, and documents are searched
+# in PostgreSQL (pgvector), not in a cloud's search index.
+existingSecret: automatos-secrets
+
+edition:
+  authEdition: enterprise
+  enterprise:
+    clientIpHeader: X-Forwarded-For
+    clientIpProxyCount: 1  # the gateway (edge.yaml)
+    oidc:
+      clientId: automatos
+      displayName: the test directory
+      caConfigMap: install-ca
+
+database:
+  sslmode: verify-full
+  caConfigMap: install-ca
+
+config:
+  DASHBOARDS_ENABLED: "true"
+  DASHBOARD_TELEMETRY_ENABLED: "true"
+  GRILL_ME_CARDS_ENABLED: "true"
+  MCP_SERVER_ENABLED: "true"
+  PARTNER_TOOLS_ENABLED: "true"
+  PRODUCTS_ENABLED: "true"
+  ROOMS_ENABLED: "true"
+  MODULES_ALLOWED: automatos.war-room
+  S3_ENDPOINT_URL: http://minio.automatos-stores.svc.cluster.local:9000
+  S3_USE_PATH_STYLE: "true"
+  S3_DOCUMENTS_BUCKET: automatos-documents
+  S3_VECTORS_ENABLED: "false"
+  LOG_RELAY_ENABLED: "false"
+
+# The first start also downloads the API's image and builds the database, on a machine that may
+# be busy: longer than the chart's 15 minutes.
+migrations:
+  activeDeadlineSeconds: 1800
+
+qdrant:
+  enabled: true
+  storage:
+    size: 5Gi
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+worker:
+  namespace: automatos-worker
+  existingSecret: automatos-worker-secrets
+
+# Both claims are on one folder of the node (../strict-workspaces.yaml).
+workspaces:
+  api:
+    existingClaim: automatos-workspaces-api
+  worker:
+    existingClaim: automatos-workspaces-worker

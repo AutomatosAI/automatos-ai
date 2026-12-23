@@ -1,0 +1,190 @@
+# TEST ONLY. The stores of the enterprise test install, in automatos-stores: PostgreSQL,
+# Redis and MinIO, where an install in a cloud has managed ones. enterprise.sh makes the
+# Secrets (random values) and the certificate.
+#
+# PostgreSQL serves TLS, because the enterprise edition starts only with
+# DATABASE_SSLMODE=verify-full (PRD-278 D-6). Automatos connects as `automatos`, a role that
+# owns its database and is no superuser, as on a managed database: a migration that needs a
+# superuser fails here as it would there. The administrator makes the extensions first.
+#
+# Images are pinned by digest, on docker-compose.yml's tag lines
+# (orchestrator/tests/test_kind_enterprise_install.py).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: automatos-stores
+data:
+  10-automatos.sh: |
+    psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'
+    \getenv password APP_PASSWORD
+    CREATE ROLE automatos LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'password';
+    CREATE DATABASE automatos OWNER automatos;
+    \connect automatos
+    CREATE EXTENSION IF NOT EXISTS vector;
+    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
+    ALTER SCHEMA public OWNER TO automatos;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: automatos-stores
+spec:
+  selector: {app: postgres}
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: automatos-stores
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 999  # the image's postgres group, which must be able to read the TLS key
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+          args: ["-c", "ssl=on", "-c", "ssl_cert_file=/tls/tls.crt", "-c", "ssl_key_file=/tls/tls.key"]
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          envFrom:
+            - secretRef: {name: postgres}  # POSTGRES_PASSWORD (administrator), APP_PASSWORD
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "automatos", "-d", "automatos"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1536Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init}
+        - name: tls
+          secret: {secretName: install-tls, defaultMode: 0440}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 10Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: automatos-stores
+spec:
+  selector: {app: redis}
+  ports:
+    - port: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: automatos-stores
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+          # In a file: a process's arguments can be read by anyone on the machine.
+          args: ["sh", "-c", "echo \"requirepass $REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"]
+          envFrom:
+            - secretRef: {name: redis}  # REDIS_PASSWORD
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: automatos-stores
+spec:
+  selector: {app: minio}
+  ports:
+    - port: 9000
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio
+  namespace: automatos-stores
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 10Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: automatos-stores
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+      containers:
+        - name: minio
+          image: cgr.dev/chainguard/minio:latest@sha256:a5d54a78afeaed84a5e8b58e68bb19257945156cecf1ed3bf463e9301a514ac4
+          args: ["server", "/data"]
+          envFrom:
+            - secretRef: {name: minio}  # MINIO_ROOT_USER, MINIO_ROOT_PASSWORD
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 768Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: minio}

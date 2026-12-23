@@ -1,0 +1,70 @@
+/* The test install's sign-in page: Keycloak's layout and background, Studio's type and accent.
+   The colours are frontend/app/globals.css's --accent and --accent-foreground, light and dark. The
+   fonts are frontend/app/fonts/core's files, which enterprise.sh puts beside this one. */
+@font-face {
+    font-family: Newsreader;
+    font-weight: 500;
+    font-display: swap;
+    src: url("../fonts/newsreader-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: Geist;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("../fonts/geist-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+    --automatos-accent: hsl(15 76% 44%);
+    --automatos-accent-hover: hsl(15 76% 38%);
+    --automatos-on-accent: hsl(38 50% 96%);
+}
+
+:root.pf-v5-theme-dark {
+    --automatos-accent: hsl(15 80% 56%);
+    --automatos-accent-hover: hsl(15 80% 63%);
+    --automatos-on-accent: hsl(30 12% 9%);
+}
+
+/* PatternFly sets its colours again on every one of its components. */
+:root,
+:root.pf-v5-theme-dark,
+[class*="pf-v5-c-"] {
+    --keycloak-card-top-color: var(--automatos-accent);
+    --pf-v5-global--primary-color--100: var(--automatos-accent);
+    --pf-v5-global--primary-color--200: var(--automatos-accent-hover);
+    --pf-v5-global--active-color--100: var(--automatos-accent);
+    --pf-v5-global--link--Color: var(--automatos-accent);
+    --pf-v5-global--link--Color--hover: var(--automatos-accent-hover);
+    --pf-v5-global--FontFamily--text: Geist, system-ui, sans-serif;
+    --pf-v5-global--FontFamily--heading: Newsreader, Georgia, serif;
+}
+
+#kc-header-wrapper {
+    font-family: Newsreader, Georgia, serif;
+    font-size: 44px;
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    text-transform: none;
+}
+
+#kc-page-title {
+    font-family: Newsreader, Georgia, serif;
+    font-weight: 500;
+}
+
+.pf-v5-c-button.pf-m-primary {
+    --pf-v5-c-button--m-primary--BackgroundColor: var(--automatos-accent);
+    --pf-v5-c-button--m-primary--Color: var(--automatos-on-accent);
+    --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--automatos-accent-hover);
+    --pf-v5-c-button--m-primary--hover--Color: var(--automatos-on-accent);
+    --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--automatos-accent-hover);
+    --pf-v5-c-button--m-primary--focus--Color: var(--automatos-on-accent);
+    --pf-v5-c-button--m-primary--active--BackgroundColor: var(--automatos-accent-hover);
+    --pf-v5-c-button--m-primary--active--Color: var(--automatos-on-accent);
+}
+
+:focus-visible {
+    outline: 2px solid var(--automatos-accent);
+}
