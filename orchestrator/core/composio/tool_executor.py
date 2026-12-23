@@ -768,8 +768,7 @@ class ComposioToolExecutor:
                 disabled_actions = disabled_actions_for_app(self.db, workspace_id, app_name)
             except Exception:  # noqa: BLE001 — fail closed whenever workspace switches cannot be read
                 logger.exception(
-                    "[ComposioToolExecutor] Failed to read workspace disabled_actions for %s (%s)",
-                    app_name, workspace_id,
+                    "[ComposioToolExecutor] Failed to read workspace disabled_actions; refusing action",
                 )
                 return {
                     "success": False,
