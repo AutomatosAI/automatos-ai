@@ -152,7 +152,8 @@ def person(name, first, password):
             "firstName": first, "lastName": "Test", "requiredActions": [],
             "credentials": [{"type": "password", "value": password, "temporary": False}]}
 json.dump({
-    "realm": "automatos", "enabled": True, "sslRequired": "all",
+    "realm": "automatos", "displayName": "Automatos AI", "loginTheme": "automatos",
+    "enabled": True, "sslRequired": "all",
     "clients": [{
         "clientId": "automatos", "enabled": True, "protocol": "openid-connect", "publicClient": False,
         "clientAuthenticatorType": "client-secret", "secret": os.environ["CLIENT_SECRET"],
@@ -241,6 +242,14 @@ apply_certificate() {
     done
 }
 
+# The look of Keycloak's login page, with the web app's own font files.
+apply_sign_in_page() {
+    local fonts="$ROOT/frontend/app/fonts/core"
+    kubectl -n "$EDGE_NS" create configmap keycloak-sign-in --from-file="$HERE/sign-in" \
+        --from-file="$fonts/newsreader-latin-500-normal.woff2" --from-file="$fonts/geist-latin-wght-normal.woff2" \
+        --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null
+}
+
 # Inside the cluster the install's host name is the gateway, so the API reaches Keycloak at the
 # address the browser is sent to.
 point_host_at_gateway() {
@@ -263,6 +272,7 @@ prepare_cluster() {
     kubectl apply -f "$HERE/namespaces.yaml" >/dev/null
     for namespace in "$NS" "$WORKER_NS" "$STORES_NS" "$EDGE_NS"; do apply_secrets "$namespace"; done
     apply_certificate
+    apply_sign_in_page
     docker exec "$NODE" sh -c "mkdir -p '$SHARED_FOLDER' && chown 0:1000 '$SHARED_FOLDER' && chmod 2770 '$SHARED_FOLDER'"
     kubectl apply -f "$HERE/../strict-workspaces.yaml" -f "$HERE/stores.yaml" -f "$HERE/edge.yaml" >/dev/null
     point_host_at_gateway

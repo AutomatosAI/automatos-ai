@@ -106,6 +106,20 @@ def test_automatos_connects_as_a_role_that_is_no_superuser() -> None:
     assert 'database="postgresql://automatos:' in SCRIPT
 
 
+def test_the_sign_in_pages_files_are_where_its_css_and_keycloak_look() -> None:
+    """A missing one shows Keycloak's own page, or stops its pod: a font is the web app's, not a copy."""
+    spec = _named(HERE / "edge.yaml", "Deployment")["keycloak"]["spec"]["template"]["spec"]
+    (volume,) = [v["configMap"] for v in spec["volumes"] if v["name"] == "sign-in"]
+    mounted = {item["key"]: item["path"] for item in volume["items"]}
+    ours = {path.name for path in (HERE / "sign-in").iterdir()}
+    fonts = set(re.findall(r'--from-file="\$fonts/([\w.-]+)"', SCRIPT))
+    assert set(mounted) == ours | fonts
+    assert all((_REPO / "frontend" / "app" / "fonts" / "core" / font).is_file() for font in fonts)
+    css = (HERE / "sign-in" / "automatos.css").read_text(encoding="utf-8")
+    assert {f"resources/fonts/{name}" for name in re.findall(r'url\("\.\./fonts/([^"]+)"\)', css)} == {mounted[f] for f in fonts}
+    assert '"loginTheme": "automatos"' in SCRIPT
+
+
 def test_the_reader_may_only_read() -> None:
     rules = [r for kind in ("Role", "ClusterRole")
              for role in _named(HERE / "war-room.yaml", kind).values() for r in role["rules"]]

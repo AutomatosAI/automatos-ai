@@ -174,8 +174,17 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /opt/keycloak/data/h2}
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+            - {name: sign-in, mountPath: /opt/keycloak/themes/automatos/login, readOnly: true}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: keycloak}
         - name: realm
           secret: {secretName: keycloak-realm}
+        - name: sign-in  # the login page's look (sign-in/), made by enterprise.sh
+          configMap:
+            name: keycloak-sign-in
+            items:
+              - {key: theme.properties, path: theme.properties}
+              - {key: automatos.css, path: resources/css/automatos.css}
+              - {key: newsreader-latin-500-normal.woff2, path: resources/fonts/newsreader-latin-500-normal.woff2}
+              - {key: geist-latin-wght-normal.woff2, path: resources/fonts/geist-latin-wght-normal.woff2}

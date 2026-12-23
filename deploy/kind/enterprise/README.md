@@ -58,6 +58,7 @@ Not tested here: anything a cloud's own install adds around the chart (its netwo
 | `values.yaml` | The chart's values |
 | `cluster.yaml`, `namespaces.yaml` | The cluster and its namespaces |
 | `stores.yaml`, `edge.yaml` | PostgreSQL, Redis and MinIO; the gateway and Keycloak |
+| `sign-in/` | The look of Keycloak's sign-in page. An organisation's own provider shows its own |
 | `war-room.yaml` | The module reader's role, and a demo app with a worker that always crashes |
 | `module.py` | Signs in and switches the module on, from inside the API's pod |
 
