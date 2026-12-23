@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
@@ -18,7 +19,12 @@ from core.models.dashboards import TelemetryDatasource
 from services.dashboards.telemetry.http_client import TelemetryHttpError, validate_credential_format
 from services.module_host.module_pages import UNFIT, PageProblem
 
+logger = logging.getLogger(__name__)
+
 _BEARER_KEYS = ("token", "api_key", "apiKey", "bearer_token", "access_token", "value")
+# What a person reads when the bound credential cannot be read; the source's own words go to the server log only.
+NOT_RESOLVED = ("The credential bound to this telemetry datasource could not be read just now. Check it in Settings, "
+                "then try again.")
 
 
 @dataclass(frozen=True)
@@ -186,13 +192,21 @@ def _audit_external_fetch(
     )
 
 
+def _not_resolved(snap: BoundCredentialSnapshot) -> PageProblem:
+    """The refusal of a credential that could not be read: its detail logged on the server (called inside the
+    ``except``, so the log carries it), one fixed sentence for whoever reads the feed (``NOT_RESOLVED``)."""
+    logger.warning("[dashboards] the credential %s bound to a telemetry datasource could not be read (%s)",
+                   snap.credential_id, snap.source_kind, exc_info=True)
+    return PageProblem(UNFIT, NOT_RESOLVED)
+
+
 def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
     """Resolve a detached credential snapshot synchronously (outside any DB transaction)."""
     if snap.source_kind == SOURCE_INTERNAL:
         try:
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-        except Exception as exc:  # noqa: BLE001
-            raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        except Exception:  # noqa: BLE001
+            raise _not_resolved(snap) from None
         return _format_resolved_auth(auth_mode, resolved or {})
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
@@ -208,7 +222,7 @@ def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
         )
     except Exception as exc:  # noqa: BLE001
         _audit_external_fetch(resolver, snap, success=False, error_message=str(exc))
-        raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        raise _not_resolved(snap) from None
     _audit_external_fetch(resolver, snap, success=True)
     resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
     return _format_resolved_auth(auth_mode, resolved or {})
@@ -219,8 +233,8 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
     if snap.source_kind == SOURCE_INTERNAL:
         try:
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-        except Exception as exc:  # noqa: BLE001
-            raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        except Exception:  # noqa: BLE001
+            raise _not_resolved(snap) from None
         return _format_resolved_auth(auth_mode, resolved or {})
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
@@ -236,7 +250,7 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
         )
     except Exception as exc:  # noqa: BLE001
         await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=False, error_message=str(exc))
-        raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        raise _not_resolved(snap) from None
     await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=True)
     resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
     return _format_resolved_auth(auth_mode, resolved or {})

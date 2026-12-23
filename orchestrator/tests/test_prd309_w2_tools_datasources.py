@@ -526,8 +526,11 @@ def test_external_vault_resolution_audits_success_and_failure_and_internal_skips
         "resolve_external_sync",
         lambda **_kw: (_ for _ in ()).throw(RuntimeError("vault denied")),
     )
-    with pytest.raises(PageProblem, match="vault denied"):
+    with pytest.raises(PageProblem) as refused:
         credential_binding.resolve_snapshot_sync(ext_snap, "bearer")
+    # The vault's own words stay in the server log and the credential's audit row; the reader gets one sentence.
+    assert refused.value.message == credential_binding.NOT_RESOLVED
+    assert "vault denied" not in refused.value.message
     assert audit_events[-1][0:3] == (31, "telemetry_datasource", False)
     assert "vault denied" in (audit_events[-1][3] or "")
 
