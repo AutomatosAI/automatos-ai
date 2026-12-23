@@ -1,0 +1,53 @@
+suite: The key of the connected apps' service (COMPOSIO_API_KEY)
+templates:
+  - templates/api-deployment.yaml
+  - templates/migrate-job.yaml
+set:
+  existingSecret: automatos-secrets
+tests:
+  - it: reads it from the Secret, and starts without it
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: COMPOSIO_API_KEY
+                optional: true
+  - it: is given once, from config, on an install that already keeps it there
+    set:
+      config:
+        COMPOSIO_API_KEY: not-a-real-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_API_KEY
+            value: not-a-real-key
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: COMPOSIO_API_KEY
+                optional: true
+  - it: leaves the other name an install may keep it under, COMPOSIO_KEY, in charge
+    set:
+      config:
+        COMPOSIO_KEY: not-a-real-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_KEY
+            value: not-a-real-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_API_KEY
+          any: true

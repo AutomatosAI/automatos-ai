@@ -51,6 +51,7 @@ services, or anything you run yourself.
    | `CREDENTIAL_ENCRYPTION_KEY` | A Fernet key. **Keep it and back it up**: credentials saved in the app are encrypted with it, and every pod must share it. |
    | `AUDIT_SIGNING_KEY` | Recommended. At least 32 random characters (`openssl rand -hex 32`), the same for every pod. Signs each row of the audit log, so that a changed one is caught. **Keep a copy outside the database**: without it, the rows it signed cannot be checked. Without it from the start, rows are kept and not signed. |
    | `AUDIT_SIGNING_KEYS_PREVIOUS` | Optional. The keys before it, separated by commas: they check older rows and sign nothing. |
+   | `COMPOSIO_API_KEY` | Optional. Connected apps, through Composio. The enterprise edition also needs `ENTERPRISE_CALLS_COMPOSIO: "true"` in `config`. |
    | `WORKER_INTERNAL_TOKEN` | Required while `worker.enabled` is true. Shared secret between the API and the worker (must hold the same value in `worker.existingSecret` when the worker uses its own Secret). |
    | `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` | Optional. For the worker's Code Canvas agent. |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Optional. Object storage credentials, for S3 or for MinIO with `S3_ENDPOINT_URL` in `config`. |
