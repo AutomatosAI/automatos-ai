@@ -4,7 +4,7 @@
   dashboard reads, trials, drafts, compositions, listings and refreshes are refused with one sentence, before any
   card; on such a manager's work they go on. Its save, change and delete still ask a person, as before.
 * A server key's turn and a person's own call are not touched by this.
-* A tool feed an agent tries, drafts or saves must read one of the agent's own apps, as its app assignments say
+* A tool feed an agent on the workspace's own work tries, drafts or saves must read one of the agent's own apps, as its app assignments say
   (``core.composio.agent_apps.may_use_app``): an app switched on for it, or any app for an agent never given one.
 
 No database, model or network.
@@ -114,7 +114,7 @@ def test_an_agents_tool_feed_of_an_app_not_its_own_is_refused_before_anything_el
     monkeypatch.setattr(allowed, "_CHECKS", {})  # nothing else is asked
     feed = checked_feed("orders", SHOP_FEED)
 
-    problem = allowed.feed_problem(MagicMock(), WS, feed, agent_id=AGENT)
+    problem = allowed.feed_problem(MagicMock(), WS, feed, agent_id=AGENT, own_apps_only=True)
 
     assert problem.message == allowed.NOT_THE_AGENTS_APP.format(key="orders", app=shown("SHOP"))
 
@@ -125,7 +125,7 @@ def test_an_agents_tool_feed_of_its_own_app_goes_on_to_the_feeds_checks(monkeypa
     monkeypatch.setattr(allowed, "_CHECKS", {"tool": lambda db, ws, feed: checked.append(feed.key)})
     feed = checked_feed("orders", SHOP_FEED)
 
-    assert allowed.feed_problem(MagicMock(), WS, feed, agent_id=AGENT) is None
+    assert allowed.feed_problem(MagicMock(), WS, feed, agent_id=AGENT, own_apps_only=True) is None
     assert checked == ["orders"]
 
 

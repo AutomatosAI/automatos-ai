@@ -166,7 +166,8 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
         raise PageProblem(UNFIT, refused.message) from None
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
 
-    problem = feed_problem(db, caller.workspace_id, feed, agent_id=calling_agent_id_of(caller))
+    problem = feed_problem(db, caller.workspace_id, feed, agent_id=calling_agent_id_of(caller),
+                           own_apps_only=maker_of(caller) is not None)
     if problem is not None:
         raise PageProblem(UNFIT, problem.message)
     if maker_of(caller) is not None:

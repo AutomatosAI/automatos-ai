@@ -12,7 +12,8 @@ before every run, so each check is a few indexed reads and nothing from the netw
 * **An automatos feed**: the read is one of ``reads.NAMED_READS``, and each parameter is one the read takes, with
   a value it allows.
 * **For an agent** (``agents_problem``, when ``agent_id`` is given: its trials, drafts and saves): a datasource feed
-  only with the agent granted the datasource, and a tool feed only of an app that is the agent's own.
+  only with the agent granted the datasource; and, for an agent on the workspace's own work (``own_apps_only``, its
+  maker's call, never a person's chat with Auto), a tool feed only of an app that is the agent's own.
 
 Who may see a module feed's records, or use a read, is asked again as the viewer when the page is opened (§5.5):
 that is the runtime's, not this module's.
@@ -101,11 +102,13 @@ _CHECKS: Mapping[str, Callable[[Session, Any, Feed], Optional[FeedProblem]]] = {
 }
 
 
-def agents_problem(db: Session, workspace_id: Any, feed: Feed, agent_id: int) -> Optional[FeedProblem]:
+def agents_problem(db: Session, workspace_id: Any, feed: Feed, agent_id: int,
+                   own_apps_only: bool = False) -> Optional[FeedProblem]:
     """Why an agent may not have this feed, or None: a datasource feed needs live telemetry on and the agent granted
-    the datasource; a tool feed (since 23 Dec 2026) needs the app to be the agent's own, as its assignments say
-    (``core.composio.agent_apps.may_use_app``), since the feed runs as the platform and the executor would not ask."""
-    if feed.kind == KIND_TOOL:
+    the datasource; with ``own_apps_only`` (an agent on the workspace's own work, since 23 Dec 2026) a tool feed needs
+    the app to be the agent's own, as its assignments say (``core.composio.agent_apps.may_use_app``), since the feed
+    runs as the platform and the executor would not ask. A person's chat with Auto keeps the apps the person has."""
+    if feed.kind == KIND_TOOL and own_apps_only:
         from core.composio.agent_apps import may_use_app
 
         app = feed.source.get("app")
@@ -133,6 +136,7 @@ def feed_problem(
     feed: Feed,
     *,
     agent_id: Optional[int] = None,
+    own_apps_only: bool = False,
 ) -> Optional[FeedProblem]:
     """Why this feed may not run in this workspace now, or None. For a tool feed: Composio is off on the install,
     the app is not connected, the action is denied, is not in the action cache, does not only read, or its
@@ -140,7 +144,7 @@ def feed_problem(
     there, or ``where`` does not fit. For an automatos feed: the read is not one of ``NAMED_READS`` or a parameter
     is not one it takes. For a datasource feed on an agent turn: the agent must be authorized for that datasource."""
     if agent_id is not None:
-        problem = agents_problem(db, workspace_id, feed, agent_id)
+        problem = agents_problem(db, workspace_id, feed, agent_id, own_apps_only)
         if problem is not None:
             return problem
     return _CHECKS[feed.kind](db, workspace_id, feed)
@@ -152,13 +156,15 @@ def check_allowed(
     feeds: Sequence[Feed],
     *,
     agent_id: Optional[int] = None,
+    own_apps_only: bool = False,
 ) -> None:
     """``FeedRefused``, with its sentence, for the first of ``feeds`` that has a problem in this workspace now.
     Called when a version is saved."""
     for feed in feeds:
-        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id)
+        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id, own_apps_only=own_apps_only)
         if problem is not None:
             raise FeedRefused(problem.message)
 
 
-__all__ = ["NOT_THE_AGENTS_APP", "FeedProblem", "agents_problem", "automatos_problem", "check_allowed", "feed_problem", "module_problem"]
+__all__ = ["NOT_THE_AGENTS_APP", "FeedProblem", "agents_problem", "automatos_problem", "check_allowed", "feed_problem",
+           "module_problem"]
