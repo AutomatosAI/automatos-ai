@@ -543,6 +543,10 @@ export const SAVED_MANAGERS_ONLY = 'Saved. Only owners and admins can see it now
 export function savedEveryone(workspace: string): string {
   return `Saved. Everyone in ${workspace} can see it now.`
 }
+/** Showing it to everyone where it waits for approval (23 Dec 2026): "Saved. Everyone in Acme can see it once…" */
+export function everyoneOnceApproved(workspace: string): string {
+  return `Saved. Everyone in ${workspace} can see it once another owner or admin approves it.`
+}
 /** "Orders this week was deleted." */
 export function dashboardDeleted(title: string): string {
   return `${title} was deleted.`

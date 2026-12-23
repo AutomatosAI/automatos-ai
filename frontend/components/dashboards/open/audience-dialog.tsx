@@ -2,9 +2,10 @@
 
 /**
  * PRD-300 §5.4 (US-212) — "Who can see it", a manager's: the two choices, each with the line that says what it
- * means, and "Save who can see it". Saved at once through the record (`PATCH`, `useChangeDashboard`), with no
- * approval, as the server does it (decision G10); the server's answer goes into the cached read, so the bar follows,
- * and the outcome is said. A refusal is said by the hook.
+ * means, and "Save who can see it". Saved through the record (`PATCH`, `useChangeDashboard`); the server's answer goes
+ * into the cached read, so the bar follows, and the outcome is said. Since 23 Dec 2026, where changes need approval,
+ * showing it to everyone waits for another manager: the answer keeps it with managers and names the version that
+ * waits, and the outcome says so. A refusal is said by the hook.
  */
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
@@ -22,10 +23,11 @@ import {
   SAVE_WHO_CAN_SEE,
   WHO_CAN_SEE,
   everyoneIn,
+  everyoneOnceApproved,
   managersOnlyMeans,
   savedEveryone,
 } from '@/lib/dashboards/labels'
-import type { Audience, DashboardRecord } from '@/lib/dashboards/types'
+import type { Audience, DashboardChange, DashboardRecord } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
 import { BAR_BUTTON } from './bar-button'
@@ -39,6 +41,12 @@ export interface AudienceDialogProps {
 
 function audienceOf(value: string): Audience {
   return value === 'managers' ? 'managers' : 'workspace'
+}
+
+/** What the toast says of the answer to a change of who can see it. */
+function savedLine(answer: DashboardChange, asked: Audience, workspace: string): string {
+  if (answer.dashboard.audience === 'workspace') return savedEveryone(workspace)
+  return asked === 'workspace' && answer.waiting !== null ? everyoneOnceApproved(workspace) : SAVED_MANAGERS_ONLY
 }
 
 function Choice({ value, title, line, chosen }: { value: Audience; title: string; line: string; chosen: boolean }) {
@@ -72,7 +80,7 @@ export function AudienceDialog({ open, onOpenChange, dashboard, workspace }: Aud
       { audience: choice },
       {
         onSuccess: (answer) => {
-          toast.success(answer.dashboard.audience === 'managers' ? SAVED_MANAGERS_ONLY : savedEveryone(workspace))
+          toast.success(savedLine(answer, choice, workspace))
           onOpenChange(false)
         },
       },
