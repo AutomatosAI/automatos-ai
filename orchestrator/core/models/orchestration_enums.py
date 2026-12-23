@@ -294,7 +294,8 @@ DONE_TASK_STATES: frozenset[TaskState] = frozenset(
 
 ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.PENDING: frozenset({TaskState.QUEUED, TaskState.SKIPPED}),
-    TaskState.QUEUED: frozenset({TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.PENDING}),  # F286, below
+    # FAILED (#2102): no agent fits the step, or a strict blueprint refuses the one that does. PENDING: F286, below
+    TaskState.QUEUED: frozenset({TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.PENDING, TaskState.FAILED}),
     TaskState.ASSIGNED: frozenset({TaskState.RUNNING, TaskState.STALLED, TaskState.SKIPPED}),
     TaskState.RUNNING: frozenset({TaskState.COMPLETED, TaskState.STALLED, TaskState.FAILED, TaskState.SKIPPED, TaskState.QUEUED}),
     # F286 (night 8): a step built from one the owner sent back waits for that redo, then runs
@@ -309,7 +310,7 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     # F268: a retried mission's step skipped for a failed one waits to run again
     TaskState.SKIPPED: frozenset({TaskState.PENDING}),
     TaskState.STALLED: frozenset({TaskState.QUEUED, TaskState.ASSIGNED, TaskState.SKIPPED}),
-    TaskState.RETRYING: frozenset({TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.PENDING}),
+    TaskState.RETRYING: frozenset({TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.PENDING, TaskState.FAILED}),  # as QUEUED
 }
 
 ALLOWED_RUN_TRANSITIONS: dict[RunState, frozenset[RunState]] = {

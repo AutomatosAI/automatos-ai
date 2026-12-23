@@ -6,8 +6,8 @@ System Configuration and Health API Routes
 REST API endpoints for system configuration, health monitoring, and RAG management.
 """
 
-from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from typing import List, Optional, Any
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from datetime import datetime, timezone
@@ -344,33 +344,6 @@ def get_rag_config(config_id: int, ctx: RequestContext = Depends(get_request_con
         logger.error(f"Error getting RAG config {config_id}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-@router.post("/rag/{config_id}/test", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-async def test_rag_config(
-    config_id: int, 
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    query: str = Query(..., description="Test query for RAG system"),
-    db: Session = Depends(get_db)
-):
-    """Test RAG configuration with a query"""
-    try:
-        # Import and use real RAG service
-        from modules.rag import get_rag_service
-        rag_service = get_rag_service()
-        
-        # Use real RAG testing
-        result = await rag_service.test_rag_config(config_id, query, db)
-        return result
-        
-    except ValueError as e:
-        logger.error(f"RAG config {config_id} not found: {e}", exc_info=True)
-        raise HTTPException(status_code=404, detail="RAG configuration not found")
-    except RuntimeError as e:
-        logger.error(f"RAG config {config_id} test runtime error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-    except Exception as e:
-        logger.error(f"Error testing RAG config {config_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
 # System Health endpoints
 @router.get("/health", response_model=SystemHealthResponse)
 def get_system_health(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
@@ -530,155 +503,6 @@ def get_agent_status(
         raise
     except Exception as e:
         logger.error(f"Error getting agent status: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-@router.get("/performance-baseline")
-def get_performance_baseline(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
-    """
-    ## 📊 Get Performance Baseline
-    
-    Retrieves system performance baseline metrics.
-    """
-    try:
-        baseline_metrics = {
-            "baseline_id": f"baseline_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
-            "established_date": "2024-01-01T00:00:00Z",
-            "metrics": {
-                "average_response_time": "150ms",
-                "throughput": "1000 requests/minute",
-                "error_rate": "0.1%",
-                "cpu_utilization": "45%",
-                "memory_usage": "2.1GB",
-                "disk_io": "50MB/s"
-            },
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-        return baseline_metrics
-        
-    except Exception as e:
-        logger.error(f"Error getting performance baseline: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-@router.post("/learning-state/update", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def update_learning_state(
-    request: Dict[str, Any] = Body(...),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db)
-):
-    """
-    ## 🧠 Update Learning State
-    
-    Updates the system's learning state with new information.
-    """
-    try:
-        update_result = {
-            "update_id": f"update_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
-            "status": "completed",
-            "learning_state": {
-                "knowledge_base_size": 15420,
-                "learning_rate": 0.85,
-                "adaptation_score": 0.78,
-                "pattern_recognition": 0.92
-            },
-            "updates_applied": len(request.get("updates", [])),
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-        return update_result
-        
-    except Exception as e:
-        logger.error(f"Error updating learning state: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-@router.post("/performance-test", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
-def run_performance_test(
-    request: Dict[str, Any] = Body(...),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db)
-):
-    """
-    ## 🚀 Run Performance Test
-    
-    Executes a comprehensive performance test of the system.
-    """
-    try:
-        test_result = {
-            "test_id": f"test_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
-            "test_type": request.get("test_type", "comprehensive"),
-            "status": "completed",
-            "duration": "2.5 minutes",
-            "results": {
-                "response_time": {
-                    "average": "145ms",
-                    "p95": "280ms",
-                    "p99": "450ms"
-                },
-                "throughput": "1250 requests/minute",
-                "error_rate": "0.08%",
-                "resource_usage": {
-                    "cpu": "52%",
-                    "memory": "2.3GB",
-                    "disk": "45MB/s"
-                }
-            },
-            "performance_score": 8.7,
-            "recommendations": [
-                "Consider optimizing database queries",
-                "Implement response caching",
-                "Monitor memory usage patterns"
-            ],
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-        return test_result
-        
-    except Exception as e:
-        logger.error(f"Error running performance test: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-@router.get("/performance-comparison")
-def get_performance_comparison(
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    baseline_date: Optional[str] = None,
-    db: Session = Depends(get_db)
-):
-    """
-    ## 📈 Get Performance Comparison
-    
-    Compares current performance against baseline or historical data.
-    """
-    try:
-        comparison_result = {
-            "comparison_id": f"comp_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
-            "baseline_date": baseline_date or "2024-01-01",
-            "current_date": datetime.utcnow().strftime('%Y-%m-%d'),
-            "comparison": {
-                "response_time": {
-                    "baseline": "150ms",
-                    "current": "145ms",
-                    "improvement": "3.3%"
-                },
-                "throughput": {
-                    "baseline": "1000 req/min",
-                    "current": "1250 req/min",
-                    "improvement": "25%"
-                },
-                "error_rate": {
-                    "baseline": "0.1%",
-                    "current": "0.08%",
-                    "improvement": "20%"
-                }
-            },
-            "overall_improvement": "16.1%",
-            "trend": "improving",
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-        return comparison_result
-        
-    except Exception as e:
-        logger.error(f"Error getting performance comparison: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.get("/state/summary")

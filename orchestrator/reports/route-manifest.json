@@ -1,5 +1,5 @@
 {
-  "route_count": 1212,
+  "route_count": 1190,
   "routes": [
     {
       "method": "GET",
@@ -1046,14 +1046,6 @@
       "path": "/api/connectors/webhook"
     },
     {
-      "method": "POST",
-      "path": "/api/context/add"
-    },
-    {
-      "method": "POST",
-      "path": "/api/context/initialize"
-    },
-    {
       "method": "GET",
       "path": "/api/context/memory-stats"
     },
@@ -1072,30 +1064,6 @@
     {
       "method": "GET",
       "path": "/api/context/queries/recent"
-    },
-    {
-      "method": "GET",
-      "path": "/api/context/rag/config"
-    },
-    {
-      "method": "POST",
-      "path": "/api/context/rag/config"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/context/rag/config/{config_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/context/rag/config/{config_id}"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/context/rag/config/{config_id}"
-    },
-    {
-      "method": "POST",
-      "path": "/api/context/rag/{config_id}/test"
     },
     {
       "method": "GET",
@@ -1774,10 +1742,6 @@
       "path": "/api/knowledge/search"
     },
     {
-      "method": "POST",
-      "path": "/api/knowledge/share"
-    },
-    {
       "method": "GET",
       "path": "/api/knowledge/sources/database/"
     },
@@ -1912,22 +1876,6 @@
     {
       "method": "GET",
       "path": "/api/kpi/roi-summary"
-    },
-    {
-      "method": "GET",
-      "path": "/api/learning/effectiveness-report"
-    },
-    {
-      "method": "POST",
-      "path": "/api/learning/feedback"
-    },
-    {
-      "method": "POST",
-      "path": "/api/learning/feedback/process"
-    },
-    {
-      "method": "GET",
-      "path": "/api/learning/insights/aggregate"
     },
     {
       "method": "GET",
@@ -2516,22 +2464,6 @@
     {
       "method": "POST",
       "path": "/api/partner-packs/{name}/dry-run"
-    },
-    {
-      "method": "GET",
-      "path": "/api/patterns/"
-    },
-    {
-      "method": "POST",
-      "path": "/api/patterns/"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/patterns/{pattern_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/patterns/{pattern_id}"
     },
     {
       "method": "GET",
@@ -3286,28 +3218,12 @@
       "path": "/api/system/health"
     },
     {
-      "method": "POST",
-      "path": "/api/system/learning-state/update"
-    },
-    {
       "method": "GET",
       "path": "/api/system/metrics"
     },
     {
       "method": "GET",
       "path": "/api/system/patterns/statistics"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system/performance-baseline"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system/performance-comparison"
-    },
-    {
-      "method": "POST",
-      "path": "/api/system/performance-test"
     },
     {
       "method": "GET",
@@ -3324,10 +3240,6 @@
     {
       "method": "GET",
       "path": "/api/system/rag/{config_id}"
-    },
-    {
-      "method": "POST",
-      "path": "/api/system/rag/{config_id}/test"
     },
     {
       "method": "GET",

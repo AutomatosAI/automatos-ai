@@ -24,7 +24,6 @@ export const systemConfigQueryKeys = {
   agentTypes: ['system', 'agent-types'] as const,
   agentStatistics: ['system', 'agent-statistics'] as const,
   agentStatus: (agentId: string) => ['system', 'agent-status', agentId] as const,
-  performanceBaseline: ['system', 'performance-baseline'] as const,
   activities: ['system', 'activities'] as const,
   agentStats: (agentId: string) => ['system', 'agent-stats', agentId] as const,
 }
@@ -177,16 +176,6 @@ export function useSystemAgentStatistics() {
   })
 }
 
-// Get system performance baseline
-export function useSystemPerformanceBaseline() {
-  return useQuery({
-    queryKey: systemConfigQueryKeys.performanceBaseline,
-    queryFn: () => apiClient.getSystemPerformanceBaseline(),
-    refetchInterval: 30000,
-    staleTime: 15000,
-  })
-}
-
 // Get system activities
 export function useSystemActivities(limit: number = 10) {
   return useQuery({
@@ -246,21 +235,6 @@ export function useUpdateSystemRAG() {
   })
 }
 
-// Test system RAG
-export function useTestSystemRAG() {
-  return useMutation({
-    mutationFn: (id: string) => apiClient.testSystemRAG(id),
-    onSuccess: (data) => {
-      toast.success('System RAG test completed!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`System RAG test failed: ${error.message}`)
-      throw error
-    },
-  })
-}
-
 // Test system route
 export function useTestSystemRoute() {
   return useMutation({
@@ -271,57 +245,6 @@ export function useTestSystemRoute() {
     },
     onError: (error) => {
       toast.error(`System route test failed: ${error.message}`)
-      throw error
-    },
-  })
-}
-
-// Update system learning state
-export function useUpdateSystemLearningState() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data: any) => apiClient.updateSystemLearningState(data),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['system'] })
-      toast.success('System learning state updated!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`Failed to update system learning state: ${error.message}`)
-      throw error
-    },
-  })
-}
-
-// Run system performance test
-export function useRunSystemPerformanceTest() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data: any) => apiClient.runSystemPerformanceTest(data),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: systemConfigQueryKeys.performanceBaseline })
-      toast.success('System performance test completed!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`System performance test failed: ${error.message}`)
-      throw error
-    },
-  })
-}
-
-// Get system performance comparison
-export function useSystemPerformanceComparison() {
-  return useMutation({
-    mutationFn: (data: any) => apiClient.getSystemPerformanceComparison(data),
-    onSuccess: (data) => {
-      toast.success('System performance comparison completed!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`System performance comparison failed: ${error.message}`)
       throw error
     },
   })

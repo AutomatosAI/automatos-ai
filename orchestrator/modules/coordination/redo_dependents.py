@@ -172,10 +172,11 @@ def back_to_waiting(db: Session, task: Any, *, why: str, by: str, keep_words: Op
 def _context_to_run_again(task: Any, *, keep_words: bool) -> Dict[str, Any]:
     """``task``'s input context for its next run: without what it was told last time,
     with the owner's words and the output they correct when ``keep_words``."""
+    from modules.coordination.match_wait import WAITING_SINCE_KEY
     from modules.coordination.owner_checks import WAITING_KEY
 
     context = dict(task.input_context or {})
-    dropped = {WAITING_KEY, RERUN_KEY, OWNERS_WORDS, LAST_OUTPUT, *TOLD_LAST_TIME}
+    dropped = {WAITING_KEY, WAITING_SINCE_KEY, RERUN_KEY, OWNERS_WORDS, LAST_OUTPUT, *TOLD_LAST_TIME}
     rest = {key: value for key, value in context.items() if key not in dropped}
     if not (keep_words and context.get(OWNERS_WORDS)):
         return rest

@@ -134,7 +134,6 @@ Sources: [orchestrator/modules/tools/discovery/actions_documents.py:98-159](), [
 | Method and path | Purpose and behavior evidenced in the excerpt |
 |---|---|
 | `POST /api/documents/upload` | Accepts a multipart file and optional description, tags, and team access. Requires `documents:create`; checks for a filename, enforces the 50 MiB limit, and begins MIME validation. |
-| `POST /api/context/add` | Accepts a context type, content, and optional metadata. Requires `documents:create`; returns a success response and calculated context metrics. |
 | `GET /api/context/stats` | Returns RAG retrieval statistics, including query count, success rate, average response time, vector embeddings, system status, and last query time. |
 | `GET /api/context/performance` | Returns RAG performance data for a requested time range constrained to `1h`, `24h`, `7d`, or `30d`. |
 | `GET /api/context/sources` | Returns context source distribution. |

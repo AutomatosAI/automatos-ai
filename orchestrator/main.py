@@ -68,7 +68,6 @@ from api.memory_profiles import router as memory_profiles_router  # Wave 4: the 
 from api.context_policy import router as context_policy_router
 from api.codegraph import router as codegraph_router  # PRD-11: New CodeGraph implementation
 from api.github_webhooks import router as github_webhooks_router  # GitHub PR automation
-from api.patterns import router as patterns_router
 from api.context import router as context_router
 from api.credentials import router as credentials_router  # PRD-18: Enhanced credentials
 from api.system_settings import router as system_settings_router  # System Settings Management
@@ -153,10 +152,8 @@ from api.analytics_real import router as analytics_real_router
 from api.analytics_real import ws_router as analytics_ws_router  # PRD-185 S12: own-workspace health tiles
 from api.harness import router as harness_router  # HARNESS: the Self-Learning tile (PRD-263 US-021)
 from api.kpi_api import router as kpi_router  # KPI Command Centre Widgets
-from api.knowledge import router as knowledge_router
 from api.knowledge_multimodal import router as knowledge_multimodal_router
 from api.knowledge_graph import router as knowledge_graph_router
-from api.learning import router as learning_router
 from api.query import router as query_router
 from api.recommendations import router as recommendations_router
 # WebSocket removed - using AI SDK SSE streaming instead
@@ -1176,7 +1173,6 @@ app.include_router(execution_history_router)  # Enhanced execution history API
 app.include_router(context_policy_router)
 app.include_router(codegraph_router)  # PRD-11: CodeGraph
 app.include_router(github_webhooks_router)  # GitHub PR automation
-app.include_router(patterns_router)
 app.include_router(context_router)
 app.include_router(credentials_router)  # PRD-18: Enhanced credentials with management
 app.include_router(system_settings_router)  # System Settings Management
@@ -1193,10 +1189,8 @@ app.include_router(analytics_real_router)
 app.include_router(analytics_ws_router)  # PRD-185 S12: own-workspace health tiles (workspace-admin gated)
 app.include_router(harness_router)  # HARNESS: the Self-Learning tile (PRD-263 US-021)
 app.include_router(kpi_router)  # KPI Command Centre Widgets
-app.include_router(knowledge_router)
 app.include_router(knowledge_multimodal_router)
 app.include_router(knowledge_graph_router)
-app.include_router(learning_router)
 app.include_router(query_router)
 app.include_router(recommendations_router)
 # WebSocket routers removed - using AI SDK SSE streaming

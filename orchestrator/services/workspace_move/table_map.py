@@ -47,7 +47,7 @@ _MOVED = (
           "A trigger's webhook id (its URL's only key) and signing secret stay behind.",
           redacted_keys=MappingProxyType({"schedule_config": ("webhook_id", "webhook_secret")})),
     moved("workflows", AGENTS, "Workflow definitions api/workflows.py still serves."),
-    moved("patterns", AGENTS, "Coordination patterns the workspace defined (api/patterns.py)."),
+    moved("patterns", AGENTS, "Coordination patterns the workspace defined (its routes are gone; old rows may remain)."),
     moved("voice_profiles", AGENTS, "The voices the workspace's agents speak with."),
     child("agent_skills", "agents", "agent_id", AGENTS, "Which skills each agent uses, in priority order."),
     child("agent_assigned_plugins", "agents", "agent_id", AGENTS, "Which plugins each agent uses (by slug in refs/)."),
