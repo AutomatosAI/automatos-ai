@@ -1,6 +1,6 @@
 # PRD-307: FinOps Hard Budgets, Model-Role Governance, AI Gateway Attribution & Partner Scale
 
-**Status:** Wave 1 is built (#2090, #2099; §10). Wave 3's first item, honest cost figures (§4.3 item 1), was approved on 22 Dec 2026 and is built (§11). Its second item (workspace prompt versions) and Waves 2 and 4 are still a draft: D3 to D12 (§9) await owner approval (`[?]`).
+**Status:** Wave 1 is built (#2090, #2099; §10). Wave 3 is built: honest cost figures (§4.3 item 1), approved on 22 Dec 2026 (§11), and workspace prompt versions (§4.3 item 2), approved on 23 Dec 2026 (§12). Waves 2 and 4 are still a draft: D3 to D7 and D9 to D12 (§9) await owner approval (`[?]`).
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 6fb3d0ca5` (plus companion bugfix PR `#1936` and open PR `#1522` for `PRD-274` §8), read on 13 Dec 2026. Numbered `PRD-307` (next free number after `PRD-303` in open PR `#1934`, and draft `PRD-304`–`PRD-306`).
 **Labels:** **[T]** verified in `automatos-ai` code at `6fb3d0ca5`; **[S]** verified empirically in local/cloud spike (`spike/exp-010-external-ai-gateway` @ `8b0c89de3`); **[I]** intended, to be built under this PRD; **[?]** open for owner decision.
@@ -163,7 +163,7 @@ Automatos already ships strong primitives for LLM execution (`PRD-223`, `PRD-284
 | **D5** | Header values for `X-Automatos-Actor` & MCP-Out attachment? | **Opaque IDs only** (`user:<id>`, `server_key:<id>`, `autonomous:<source>`); attach to MCP-Out servers **only** when explicitly opted in per connector | **[?]** |
 | **D6** | Cost precedence & trust boundary inside `usage_tracker.py`? | **`reported_cost` from install gateway header (never BYOK) > operator `model_rate_cards` > existing `resolve_price` (`route\|model\|catalogue\|estimate`) > `PRD-285` `$0` / `unpriced_call`** | **[?]** |
 | **D7** | How should `MODEL_ROLES` enforcement roll out to existing agents? | Enforce strictly on **all new/updated agent saves**; at runtime, default `MODEL_ROLE_ENFORCEMENT_MODE="warn"` for legacy `NULL`-role agents and `"enforce"` (fail-closed) on explicit opt-in | **[?]** |
-| **D8** | Approve Phase 2 (Waves 3–4) inside `PRD-307` or split into a separate PRD? | **Keep as independently approvable Phase 2** here (or split if owner wants Phase 1 FinOps shipped first); `PROMPT_REQUIRE_PASSING_EVAL` defaults `false` (preserving `PRD-294` `D18` unless opted in) | **[?]** |
+| **D8** | Approve Phase 2 (Waves 3–4) inside `PRD-307` or split into a separate PRD? | **Keep as independently approvable Phase 2** here (or split if owner wants Phase 1 FinOps shipped first); `PROMPT_REQUIRE_PASSING_EVAL` defaults `false` (preserving `PRD-294` `D18` unless opted in) | **Wave 3 approved** (item 1 on 22 Dec, item 2 on 23 Dec 2026); Wave 4 **[?]** |
 | **D9** | Dual-secret key rotation default grace period? | **24 hours default** (`0`–`168` h, immediate revoke), covering product keys and workspace SDK keys (`STEP_UP` + `ModuleKeyRevokeRefused`) | **[?]** |
 | **D10** | Should `sync-roster` overwrite workspace-edited agent prompts? | **No by default** (additive + untouched-hash updates only; explicit `force=true` flag for full reset) | **[?]** |
 | **D11** | Partner tool rate limits without Redis? | Redis sliding window when `REDIS_URL` is configured; clean fallback to process-local limiter on single-node/`:lite` installs | **[?]** |
@@ -220,7 +220,7 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 
 ## 11. Wave 3, honest cost figures: as built (22 Dec 2026)
 
-This is §4.3 item 1 alone. Where this section and §4.3 differ, this section holds. Item 2 (workspace prompt versions, `PROMPT_REQUIRE_PASSING_EVAL`, the drift sweep) is not built and needs its own approval.
+This is §4.3 item 1 alone. Where this section and §4.3 differ, this section holds. Item 2 (workspace prompt versions, `PROMPT_REQUIRE_PASSING_EVAL`, the drift sweep) is §12.
 
 ### 11.1 What a person gets
 
@@ -254,3 +254,42 @@ Auto, an agent or a server key asks the same question with `platform_get_cost_br
 
 - Real-database tests: each call placed once, with the outcomes adding up to the Costs page's total; the averages with failed, stopped and subscription work; a Playbook's runs and costs; the period and the workspace; the cost tracker without the sync's copies; the action giving the route's figures; all four routes answering 500 on a database that fails.
 - Frontend tests: the figures, a dash with its reason, "plan" in place of $0, a failed read with its button, and an empty period.
+
+---
+
+## 12. Wave 3, workspace prompt versions: as built (23 Dec 2026)
+
+This is §4.3 item 2. Where this section and §4.3 differ, this section holds. The operator's guide is [the stored prompts runbook](../runbooks/stored-prompts.md).
+
+### 12.1 What a person gets
+
+A button, **Versions and tests**, sits beside the words of an agent's persona (the agent's Persona tab), of Auto's personality (Settings → Auto) and of each saved step of a Playbook (the Playbook editor). It opens what Settings → Prompts already gives the install's own prompts, for that one text:
+
+- every change of the words, who made it and when, whichever page, tool or key it came through;
+- drafts, compared with the words in use, line by line;
+- test cases, and a test that asks each case twice, with the draft and with the words in use, side by side;
+- **Make live** and **Roll back**, each with a reason.
+
+An operator can switch on two things for the whole install, both off by default: a changed prompt goes live only after it passes its tests (`PROMPT_REQUIRE_PASSING_EVAL`), and a weekly check that prompts nobody changed still pass (`PROMPT_EVAL_DRIFT_SWEEP_ENABLED`).
+
+### 12.2 How it works
+
+1. **The words stay where they are.** An agent's persona, a workspace persona and a Playbook's steps are still the only text a run reads. `workspace_prompt_versions` is their history. Making a version live writes its words there, in one transaction with the record and the audit row.
+2. **Every writer is recorded, without knowing it.** The listener that writes the audit trail sees each change of `agents`, `personas` and `workflow_recipes` as it is saved and hands it to `services/workspace_prompts/capture.py`. A workspace persona's change counts for every agent that speaks with it. SQL written past the application, and a shared persona edited for every workspace, are recorded at the next change.
+3. **History begins at the first change.** The upgrade adds three tables and fills none.
+4. **A test makes the call the agent would make**: its own chat turn, or the step as its run sends it, on the agent's own model. An agent that works as a session on its owner's machine cannot be asked here, so the workspace's default model answers, and the estimate says so. A tool call in an answer is shown, never run. Memory is not searched and a step's `pre_exec` command is not run.
+5. **The workspace pays for its tests**, inside its spending limits (§10), as for its agents' other calls. They are booked as `workspace_prompt_test`.
+6. **The gate** (`services/workspace_prompts/gate.py`). On, a draft goes live only when its latest finished test passed every case, for a stored prompt and a workspace's own alike. A save on a page, by a tool or by a key that changes words in use is refused with the way forward: the person's words go into the dialog as a draft. Still allowed: Roll back, Reset to default, an agent's first words, a new step, taking a persona away, a personality Automatos ships, the install's own updates and a workspace import.
+7. **The weekly check** (`services/prompt_drift.py`): Mondays at 05:00 UTC, one prompt every two minutes. It runs each prompt's cases on the words in use. A case that passed when it was last answered, was not edited since and fails now has drifted. A drifted prompt files one ticket in Review, for a person, and no other while that one is open. The words are not changed.
+8. **Who.** Reading needs `agents:read` or `playbooks:read`, changing `agents:update` or `playbooks:update`. Auto's words are the workspace's settings, so changing them needs `workspace:manage`. A server key or an agent does not get these routes; what they change through their own tools is recorded with their name.
+9. **A workspace that moves** to another install takes its words, not their versions, cases or runs.
+
+### 12.3 The routes
+
+`/api/workspace-prompts/{target_kind}/{target_id}`, with the sub-paths and shapes of `/api/admin/prompts/{id}`: `versions`, `compare`, `changes`, `rollback`, `cases`, `runs`, `runs/estimate`. There is no reset. `target_kind` is `agent_persona` (`target_id`: the agent's number, or `auto`) or `playbook_step` (`<the Playbook's number>:<the step's id>`).
+
+### 12.4 Done when
+
+- Real-database tests: a change through each route and tool becomes a version, with who made it; the first change keeps the words it replaced; make live, roll back and delete, with their audit rows; another workspace's prompt answered 404; each permission; the gate refusing and allowing what 12.2 lists; a run's calls, cost and limits; the sweep, its runs and its one ticket.
+- A migration test on a database `create_all` built, and on one it did not.
+- Frontend tests: the button in its three places, a draft tested and made live, a refusal with the typed words kept, read-only people, and leaving with unsaved words.
