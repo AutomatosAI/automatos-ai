@@ -2,6 +2,8 @@
 
 * A ticket names the keys that worded it, a Playbook the keys that made or changed it, a Mission the keys that made
   or changed its plan; each key stands for the person who made it, so that person does not approve the version.
+* A ticket an agent or the platform filed names someone unknown beside the keys that worded it since, unless its
+  Mission or its Playbook run names somebody.
 * A Playbook run's starter: the key, or the person its row records; nobody for a run its schedule, a webhook or an
   app's trigger started; someone unknown for any other run that records nobody (a rerun, a tool's run, anything
   else), so its version is never approved.
@@ -161,3 +163,16 @@ def test_a_rerun_with_nobody_recorded_is_answered_for_by_someone_unknown(db, ws)
     run = _run(db, ws, _playbook(db, ws, maker, []), "rerun")
 
     assert _accountable(db, ws, playbook_execution_id=run) == tuple(sorted((str(maker), UNKNOWN_PERSON)))
+
+
+@pytest.mark.parametrize("filed_by_type", ["agent", "platform"])
+def test_a_ticket_an_agent_filed_and_a_key_reworded_names_someone_unknown_too(db, ws, filed_by_type):
+    from core.models.core import BoardTask
+
+    key_maker = h.person(db)[0]
+    ticket = BoardTask(workspace_id=ws, title="Orders dashboard", status="in_progress", created_by_type=filed_by_type,
+                       created_by_id="7", planning_data={WORDED_BY_KEYS: [_key_of(db, ws, key_maker)]})
+    db.add(ticket)
+    db.flush()
+
+    assert _accountable(db, ws, board_task_id=ticket.id) == tuple(sorted((str(key_maker), UNKNOWN_PERSON)))

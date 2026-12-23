@@ -5,7 +5,8 @@
 
 * **a ticket** (an API run's or a Claude Code session's): the person or the key that filed it, and the keys that
   worded it since (``key_work_marks.keys_behind_ticket``); and, when it belongs to one, its Mission's people and its
-  Playbook run's people. A ticket an agent or the platform filed that belongs to neither names nobody known;
+  Playbook run's people. A ticket an agent or the platform filed that neither names somebody for also names nobody
+  known, whatever keys worded it since;
 * **a Playbook's run**: the person who made the Playbook, the keys that made or changed it
   (``keys_behind_playbook``), and who started the run: the key, or the person its row records. A run its schedule,
   a webhook or an app's trigger started has no starter; any other run that records nobody names someone unknown;
@@ -126,13 +127,15 @@ def ticket_people(db: Session, workspace_id: UUID, ticket_id: Any) -> FrozenSet[
     if row is None:
         return UNKNOWN
     filed = row.created_by_type in (FILED_BY_A_PERSON, API_KEY_FILER)
-    people = (_named(row.created_by_id) if filed else frozenset()) | keys_behind_ticket(row)
+    behind: FrozenSet[str] = frozenset()
     if row.orchestration_run_id is not None:
-        people |= mission_people(db, workspace_id, row.orchestration_run_id)
+        behind |= mission_people(db, workspace_id, row.orchestration_run_id)
     its_run = playbook_run_of(row)
     if its_run is not None:
-        people |= run_people(db, workspace_id, its_run)
-    return people or UNKNOWN
+        behind |= run_people(db, workspace_id, its_run)
+    nobody_asked = not filed and not behind - UNKNOWN  # the keys that worded it since did not file it
+    filer = _named(row.created_by_id) if filed else frozenset()
+    return filer | keys_behind_ticket(row) | behind | (UNKNOWN if nobody_asked else frozenset())
 
 
 def schedule_people(db: Session, workspace_id: UUID, task_id: Any) -> FrozenSet[str]:
