@@ -53,8 +53,8 @@ MAKER_ACTIONS = frozenset({
     "platform_read_dashboard_history", "platform_draft_dashboard", "platform_compose_dashboard", CHANGE,
     "platform_refresh_dashboard", SAVE, UPDATE, RESTORE, DELETE,
 })
-# In a person's chat these ask for a yes; from a key, or an agent on a manager's work, they are stored on the call. A
-# key's are also on ``core.security.server_key_route_actions.LIVE_ON_A_KEYS_CALL`` (a test holds the two equal).
+# In a person's chat these ask for a yes; from a key they are stored on the call, and an agent's wait for a card
+# (``an_agents_save_asks``). A key's are also on ``core.security.server_key_route_actions.LIVE_ON_A_KEYS_CALL`` (a test holds the two equal).
 LIVE_ON_THE_CALL = frozenset({SAVE, UPDATE, RESTORE})
 ASKS_A_PERSON = LIVE_ON_THE_CALL | {DELETE}
 
