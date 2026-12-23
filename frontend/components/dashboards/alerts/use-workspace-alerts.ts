@@ -7,9 +7,12 @@
  * from the offset the pages before it reached, until the server's `total` is loaded; it asks again every
  * `ALERTS_REFRESH_MS` while the page is open, so an alert that fires or clears shows without a click; and it gives
  * the server's `firing` count, which counts every firing alert of the severity asked for, not only the loaded ones.
- * A row the server moved down a page between two reads shows once (`withoutRepeats`).
+ * A row the server moved down a page between two reads shows once (`withoutRepeats`). A failed "Load more" and a
+ * failed background refresh are told apart (`moreFailed`, `refreshFailed`): each has its own message and retry, and
+ * the loaded rows stay in both.
  */
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 
 import { dashboardKeys, retryRead, useDashboardsScope } from '@/hooks/use-dashboards'
 import { apiClient } from '@/lib/api-client'
@@ -33,8 +36,10 @@ export interface WorkspaceAlertsView {
   readonly isFetching: boolean
   readonly hasMore: boolean
   readonly loadingMore: boolean
-  /** A later page failed while the first ones loaded: the loaded rows stay. */
+  /** The last "Load more" failed: the loaded rows stay, and `loadMore` asks for the page again. */
   readonly moreFailed: boolean
+  /** A background refresh failed while rows were loaded: they stay, and `refetch` asks again. */
+  readonly refreshFailed: boolean
   readonly loadMore: () => void
   readonly refetch: () => void
 }
@@ -69,7 +74,9 @@ export function useWorkspaceAlerts(
     staleTime: 15_000,
     refetchInterval: ALERTS_REFRESH_MS,
   })
+  const [nextPageFailed, setNextPageFailed] = useState(false)
   const pages = query.data?.pages ?? []
+  const failedWithRows = query.isError && pages.length > 0
   return {
     alerts: withoutRepeats(pages.flatMap((page) => page.alerts)),
     firing: pages[0]?.firing ?? 0,
@@ -78,8 +85,12 @@ export function useWorkspaceAlerts(
     isFetching: query.isFetching,
     hasMore: Boolean(query.hasNextPage),
     loadingMore: query.isFetchingNextPage,
-    moreFailed: query.isError && pages.length > 0,
-    loadMore: () => void query.fetchNextPage(),
-    refetch: () => void query.refetch(),
+    moreFailed: failedWithRows && nextPageFailed,
+    refreshFailed: failedWithRows && !nextPageFailed,
+    loadMore: () => void query.fetchNextPage().then((result) => setNextPageFailed(result.isError)),
+    refetch: () => {
+      setNextPageFailed(false)
+      void query.refetch()
+    },
   }
 }

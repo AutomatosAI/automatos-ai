@@ -4,10 +4,12 @@
   (a PromQL comparison answers nothing while all is well) clears a pending breach and resolves a firing alert; a run
   whose samples were there but none a usable number (NaN) changes nothing; +Inf and -Inf are values, compared with
   the threshold; a breach whose last good run came more than ``PENDING_GAP_INTERVALS`` intervals before is pending
-  afresh; breaches in a row over ``for_seconds`` still fire.
+  afresh, as is one after ``PENDING_GAP_FAILURES`` failed runs in a row; a tick that runs late under load, with no
+  failed run, is no gap; breaches in a row over ``for_seconds`` still fire.
 * **LV-4, a failed handoff is told and owed**: when the task or room cannot be made, the managers are told once,
-  the handoff is tried again at the next good runs while the alert fires, at most ``HANDOFF_MAX_ATTEMPTS`` times,
-  and a retry that works opens one task or one room only.
+  the handoff is tried again at the next good runs while the alert fires and the run still breaches, at most
+  ``HANDOFF_MAX_ATTEMPTS`` times, and a retry that works opens one task or one room only; a fire whose handoff
+  never ran is owed too; a handoff for an incident that has since resolved opens nothing.
 * **LV-7, no data when the source is down**: after ``DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES`` failed runs in a row
   of a watched feed a "no data" alert fires and the managers are told once; the next good run clears it; a second
   outage is told again; a firing alert stays firing meanwhile; deleting the dashboard clears it.
@@ -41,13 +43,15 @@ from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.telemetry import adapters, alert_handoff
 from services.dashboards.telemetry.alert_owed import HANDOFF_ATTEMPTS, HANDOFF_MAX_ATTEMPTS, HANDOFF_OWED, ROOM_ID, TASK_ID
 from services.dashboards.records import delete_dashboard
-from services.dashboards.telemetry.alert_tick import NO_DATA_TITLE, OWED_NOTE
+from services.dashboards.telemetry.alert_tick import (
+    NO_DATA_TITLE, OWED_NOTE, RunBefore, evaluate_alerts, feed_gap_allowed, still_firing,
+)
 from services.dashboards.telemetry.no_data import KIND_LABEL, NO_DATA_KIND
 from services.dashboards.telemetry.threshold_alerts import (
-    ALERT_STATUS_FIRING, ALERT_STATUS_OK, ALERT_STATUS_PENDING, ALERT_STATUS_RESOLVED, PENDING_GAP_INTERVALS,
-    evaluate_threshold_tick, extract_observed_value,
+    ALERT_STATUS_FIRING, ALERT_STATUS_OK, ALERT_STATUS_PENDING, ALERT_STATUS_RESOLVED, PENDING_GAP_FAILURES,
+    PENDING_GAP_INTERVALS, evaluate_threshold_tick, extract_observed_value,
 )
-from services.dashboards.telemetry.ticker import run_telemetry_tick
+from services.dashboards.telemetry.ticker import run_telemetry_tick, telemetry_lease_seconds
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_alerts as a
 
@@ -595,3 +599,100 @@ def test_the_alerts_route_pages_from_an_offset_and_counts_the_whole(db, monkeypa
     assert (critical["total"], critical["firing"]) == (2, 1)
     assert client.get("/api/workspaces/current/alerts?offset=-1").status_code == 422
     assert client.get(f"/api/workspaces/current/alerts?offset={ws_alerts_api.MAX_OFFSET + 1}").status_code == 422
+
+
+# --------------------------------------------------------------------------- review: gaps, retries, owed at fire
+
+
+def _evaluate(db, feed, row, outcome, at, good_at=None, failures=0):
+    work = evaluate_alerts(db, row=row, feed=feed, outcome=outcome, now=at,
+                           before=RunBefore(good_at=good_at, failures=failures))
+    return work.transition if work is not None else None
+
+
+def test_failed_runs_in_a_row_before_a_breach_start_the_pending_time_afresh_and_one_does_not(db):
+    ws = h.workspace(db)
+    _dash, feed, row = a.seed(db, ws, a.caller(db, ws), for_seconds=60)
+    assert _evaluate(db, feed, row, BREACH, T0) is None and row.alert_pending_since == T0
+
+    one = T0 + timedelta(seconds=2 * a.EVERY)
+    assert _evaluate(db, feed, row, BREACH, one, good_at=T0, failures=PENDING_GAP_FAILURES - 1) is None
+    assert row.alert_pending_since == T0
+    after = one + timedelta(seconds=3 * a.EVERY)
+    assert _evaluate(db, feed, row, BREACH, after, good_at=one, failures=PENDING_GAP_FAILURES) is None
+    assert row.alert_pending_since == after and a.alert_rows(db, ws) == []
+
+
+def test_a_late_tick_with_no_failed_run_is_no_gap_so_the_rule_still_fires(db):
+    """Ticks that run late under load, further apart than three intervals but within the claim's real cadence."""
+    ws = h.workspace(db)
+    _dash, feed, row = a.seed(db, ws, a.caller(db, ws), for_seconds=60)
+    late = PENDING_GAP_INTERVALS * a.EVERY + a.EVERY
+    assert feed_gap_allowed(feed) >= PENDING_GAP_INTERVALS * telemetry_lease_seconds(a.EVERY) > late
+
+    fired, previous = [], None
+    for step in range(0, 2 * late + 1, late):
+        at = T0 + timedelta(seconds=step)
+        transition = _evaluate(db, feed, row, BREACH, at, good_at=previous)
+        fired.extend([transition] if transition is not None else [])
+        previous = at
+
+    assert [t.kind for t in fired] == ["fired"] and row.alert_status == ALERT_STATUS_FIRING
+
+
+@pytest.mark.parametrize("between", ["clean", "nan"])
+def test_a_failed_handoff_is_tried_again_only_on_a_run_that_still_breaches(db, monkeypatch, between):
+    ws = h.workspace(db)
+    a.seed(db, ws, a.caller(db, ws), for_seconds=0, resolve_ticks=3, on_fire="create_task")
+    flaky, calls = _flaky(alert_handoff.open_or_reuse_alert_task, failures=1)
+    monkeypatch.setattr(alert_handoff, "open_or_reuse_alert_task", flaky)
+    sent = []
+
+    async def notifier(spec):
+        sent.append(spec)
+
+    async def not_breaching(_feed, _ws, **_kw):
+        return CLEAN if between == "clean" else NAN
+
+    start = _ticks(db, 1, notifier)
+    _ticks(db, 2, notifier, runner=not_breaching, start=start + timedelta(minutes=1))
+    assert calls["n"] == 1 and _annotations(db, ws)[HANDOFF_ATTEMPTS] == 1
+    assert db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").count() == 0
+
+    _ticks(db, 1, notifier, start=start + timedelta(minutes=3))
+
+    assert calls["n"] == 2 and db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").count() == 1
+    assert _annotations(db, ws)[HANDOFF_OWED] is False
+
+
+def test_a_fire_whose_handoff_never_ran_is_owed_and_the_next_breach_opens_its_task(db):
+    """The fire commits, then the process stops before its handoff: the alert row says owed from the fire itself."""
+    ws = h.workspace(db)
+    _dash, feed, row = a.seed(db, ws, a.caller(db, ws), for_seconds=0, on_fire="create_task")
+    now = datetime.now(timezone.utc)
+    fired = _tick(db, feed, row, BREACH, now)
+    assert fired is not None and fired.kind == "fired"
+    assert _annotations(db, ws)[HANDOFF_OWED] is True and _annotations(db, ws)[HANDOFF_ATTEMPTS] == 1
+
+    async def notifier(_spec):
+        return None
+
+    _ticks(db, 1, notifier, start=now + timedelta(minutes=1))
+
+    (task,) = db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").all()
+    said = _annotations(db, ws)
+    assert said[HANDOFF_OWED] is False and said[TASK_ID] == task.id and said[HANDOFF_ATTEMPTS] == 2
+
+
+def test_a_handoff_is_for_its_incident_only_while_that_incident_still_fires(db):
+    ws = h.workspace(db)
+    _dash, feed, row = a.seed(db, ws, a.caller(db, ws), for_seconds=0, resolve_ticks=1)
+    fired = _tick(db, feed, row, BREACH, T0)
+    assert fired is not None and still_firing(row, fired)
+
+    later = _tick(db, feed, row, CLEAN, T0 + timedelta(seconds=a.EVERY))
+    assert later is not None and later.kind == "resolved"
+    assert not still_firing(row, fired) and still_firing(row, later)
+
+    again = _tick(db, feed, row, BREACH, T0 + timedelta(days=1))
+    assert again is not None and still_firing(row, again) and not still_firing(row, fired)

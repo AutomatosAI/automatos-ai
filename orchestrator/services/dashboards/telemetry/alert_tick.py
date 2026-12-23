@@ -36,10 +36,10 @@ from services.dashboards.telemetry.alert_handoff import (
     execute_alert_transition_db,
 )
 from services.dashboards.telemetry.alert_handoff import active_workspace_managers
-from services.dashboards.telemetry.alert_owed import mark_owed, retry_due
+from services.dashboards.telemetry.alert_owed import incident_start, mark_owed, retry_due
 from services.dashboards.telemetry.no_data import NoData, follow_source
 from services.dashboards.telemetry.threshold_alerts import (
-    HEALTHY_OUTCOME_STATUSES, AlertTransition, evaluate_threshold_tick,
+    ALERT_STATUS_FIRING, HEALTHY_OUTCOME_STATUSES, AlertTransition, evaluate_threshold_tick, gap_allowed,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,18 +79,39 @@ def run_before(row: DashboardFeedValue) -> RunBefore:
     return RunBefore(good_at=row.fetched_at, failures=int(row.failures or 0))
 
 
+def feed_gap_allowed(feed: Feed) -> int:
+    """The gap a live feed's breaches may have between good runs (``threshold_alerts.gap_allowed``), measured on its
+    real cadence: its interval, or its claim's lease when that is longer, so a tick that runs late is no gap."""
+    from services.dashboards.telemetry.ticker import telemetry_lease_seconds  # the ticker imports this module
+
+    every = int(feed.every)
+    return gap_allowed(every, telemetry_lease_seconds(every))
+
+
 def evaluate_alerts(db: Session, *, row: DashboardFeedValue, feed: Feed, outcome: FeedOutcome, now: datetime,
                     before: RunBefore) -> Optional[AlertWork]:
     """The run's effect on its alert rule (module docstring), written on ``row`` and the alert's row; the work to
     do after the commit, or None."""
     transition = evaluate_threshold_tick(db, row=row, feed=feed, outcome=outcome, now=now,
-                                         previous_good_at=before.good_at)
+                                         previous_good_at=before.good_at, previous_failures=before.failures,
+                                         gap_allowed_seconds=feed_gap_allowed(feed))
     if transition is None and outcome.status in HEALTHY_OUTCOME_STATUSES:
         transition = retry_due(db, row, feed, outcome, now)
     no_data = follow_source(db, row, feed, outcome, now, before.failures)
     if transition is None and no_data is None:
         return None
     return AlertWork(transition=transition, no_data=no_data)
+
+
+def still_firing(row: DashboardFeedValue, transition: AlertTransition) -> bool:
+    """Whether the incident a ``fired`` or ``retry`` handoff is for still fires on ``row``: a rule edit, a purge or a
+    dashboard change that committed after the run may have resolved it, and its handoff then opens nothing. A
+    ``resolved`` transition's recovery notice always runs."""
+    if transition.kind == "resolved":
+        return True
+    fired_at = row.alert_active_fired_at
+    return (row.alert_status == ALERT_STATUS_FIRING and fired_at is not None
+            and incident_start(fired_at) == incident_start(transition.starts_at))
 
 
 def _run_handoff(db: Session, item: Claimed, transition: AlertTransition) -> Optional[AlertNotificationSpec]:
@@ -101,7 +122,7 @@ def _run_handoff(db: Session, item: Claimed, transition: AlertTransition) -> Opt
                    DashboardFeedValue.dashboard_id == item.dashboard_id,
                    DashboardFeedValue.feed_key == item.feed.key)
            .first())
-    if dashboard is None or row is None:
+    if dashboard is None or row is None or not still_firing(row, transition):
         return None
     _result, spec = execute_alert_transition_db(db, transition=transition, dashboard=dashboard, feed_row=row)
     db.commit()
@@ -181,5 +202,5 @@ async def dispatch_alert_work(work: DbWork, item: Claimed, alert_work: AlertWork
 
 __all__ = [
     "NO_DATA_MESSAGE", "NO_DATA_TITLE", "OWED_NOTE", "AlertWork", "RunBefore", "dispatch_alert_work",
-    "evaluate_alerts", "no_data_notice", "owed_notice", "run_before",
+    "evaluate_alerts", "feed_gap_allowed", "no_data_notice", "owed_notice", "run_before", "still_firing",
 ]

@@ -6,11 +6,15 @@ that step fails, the alert still fires but nobody was told and nothing was opene
 again until it resolves. So the failure is written on the alert's own row of ``infrastructure_alerts``, in its
 ``annotations`` (no column of ``dashboard_feed_values`` says it, and this needs no migration):
 
-* ``HANDOFF_OWED`` True and ``HANDOFF_ATTEMPTS`` 1, by ``mark_owed``, after the first try failed; the ticker then
-  tells the managers through the same notice path (``telemetry.alert_tick``), once for the incident.
-* ``retry_due``, asked at each later good run while the alert still fires, answers a ``retry`` transition when the
-  handoff is owed and has been tried fewer than ``HANDOFF_MAX_ATTEMPTS`` times, and counts the try before it is
-  made, in the run's transaction, so the bound holds even when a try never comes back.
+* ``HANDOFF_OWED`` True and ``HANDOFF_ATTEMPTS`` 1, written with the fire itself (``threshold_alerts._fire_row``, in
+  the run's transaction), so a handoff that never runs, because the process stopped before it, is still owed; and
+  again by ``mark_owed`` after the first try failed, when the ticker tells the managers through the same notice path
+  (``telemetry.alert_tick``), once for the incident.
+* ``retry_due``, asked at each later good run while the alert still fires and the run still breaches, answers a
+  ``retry`` transition when the handoff is owed and has been tried fewer than ``HANDOFF_MAX_ATTEMPTS`` times, and
+  counts the try before it is made, in the run's transaction, so the bound holds even when a try never comes back.
+  A clean or unreadable run is no retry: the incident is clearing, and the task or room would open on a value that
+  no longer breaches.
 * ``record_done`` after a handoff that worked: ``HANDOFF_OWED`` False, and the board task's id (``TASK_ID``) and the
   room's (``ROOM_ID``), which the alerts page links to. ``upsert_workspace_alert`` merges annotations, so they stay
   on the row once it resolves.
@@ -34,11 +38,10 @@ from core.models.dashboards import DashboardFeedValue
 from services.dashboards.feed_run import FeedOutcome
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.telemetry.threshold_alerts import (
-    ALERT_STATUS_FIRING, AlertTransition, ThresholdRule, extract_observed_value,
+    ALERT_STATUS_FIRING, HANDOFF_ATTEMPTS, HANDOFF_OWED, AlertTransition, ThresholdRule, breaches,
+    extract_observed_value,
 )
 
-HANDOFF_OWED = "handoff_owed"
-HANDOFF_ATTEMPTS = "handoff_attempts"
 TASK_ID, ROOM_ID = "task_id", "room_id"
 KIND_RETRY = "retry"
 # The most times one incident's handoff is tried: when it fires, and at the next four good runs while it still
@@ -97,17 +100,19 @@ def record_done(db: Session, transition: AlertTransition, task_id: Optional[int]
 
 def retry_due(db: Session, row: DashboardFeedValue, feed: Feed, outcome: FeedOutcome,
               now: datetime) -> Optional[AlertTransition]:
-    """A ``retry`` transition when the row's alert fires and its handoff is owed with tries left; the try is counted
-    now. None otherwise. Asked after a good run that changed no state."""
+    """A ``retry`` transition when the row's alert fires, this run still breaches, and its handoff is owed with tries
+    left; the try is counted now. None otherwise. Asked after a good run that changed no state."""
     rule = ThresholdRule.from_feed(row.workspace_id, row.dashboard_id, feed)
     if rule is None or row.alert_status != ALERT_STATUS_FIRING or row.alert_active_fired_at is None:
+        return None
+    observed = extract_observed_value(outcome.data, op=rule.op)
+    if int(row.alert_clean_ticks or 0) != 0 or not breaches(rule, observed):
         return None
     starts_at = incident_start(row.alert_active_fired_at)
     owed, attempts = handoff_state(db, rule, starts_at)
     if not owed or attempts >= HANDOFF_MAX_ATTEMPTS:
         return None
     patch_annotations(db, rule, starts_at, {HANDOFF_ATTEMPTS: attempts + 1})
-    observed = extract_observed_value(outcome.data, op=rule.op)
     return AlertTransition(kind=KIND_RETRY, rule=rule, observed=observed, starts_at=starts_at, at=now)
 
 

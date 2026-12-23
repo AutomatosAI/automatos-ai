@@ -83,6 +83,16 @@ function FilterBar({
 }
 
 function LoadMore({ alerts }: { readonly alerts: WorkspaceAlertsView }) {
+  if (alerts.refreshFailed) {
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        Could not refresh the alerts; these are the last ones loaded.{' '}
+        <button type="button" onClick={alerts.refetch} className="font-medium underline underline-offset-2">
+          Try again
+        </button>
+      </p>
+    )
+  }
   if (alerts.moreFailed) {
     return (
       <p role="alert" className="text-xs text-destructive">

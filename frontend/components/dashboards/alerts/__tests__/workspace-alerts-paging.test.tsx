@@ -1,6 +1,7 @@
 /**
  * PRD-300 dashboards review, package 5, FE-18: the alerts page loads past its first page, counts firing alerts on
- * the server, and asks again while it is open.
+ * the server, and asks again while it is open; a failed refresh and a failed "Load more" each say what failed and
+ * retry that.
  */
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -38,6 +39,9 @@ function alertRow(id: number): WorkspaceAlert {
 function page(ids: readonly number[], total: number, firing: number): WorkspaceAlertsAnswer {
   return { alerts: ids.map((id) => alertRow(id)), count: ids.length, total, firing }
 }
+
+/** A failed read the hook does not try again by itself (a 4xx), so the test sees the failure at once. */
+const REFUSED = Object.assign(new Error('refused'), { status: 400 })
 
 const FIRST = Array.from({ length: ALERTS_PAGE_SIZE }, (_, i) => i + 1)
 const TOTAL = ALERTS_PAGE_SIZE + 1
@@ -99,5 +103,41 @@ describe('workspace alerts paging (FE-18)', () => {
     expect(api.listWorkspaceAlerts).toHaveBeenCalledTimes(2)
     expect(result.current.firing).toBe(2)
     expect(result.current.alerts.map((a) => a.id)).toEqual([2, 1])
+  })
+
+  it('says a failed refresh is a refresh, and its Try again asks the server again', async () => {
+    api.listWorkspaceAlerts.mockResolvedValue(page([1], 1, 1))
+    const { result } = renderHook(() => useWorkspaceAlerts('all', 'all', true), { wrapper: withQueries() })
+    await waitFor(() => expect(result.current.alerts).toHaveLength(1))
+
+    api.listWorkspaceAlerts.mockRejectedValue(REFUSED)
+    await act(async () => { result.current.refetch() })
+    await waitFor(() => expect(result.current.refreshFailed).toBe(true))
+    expect(result.current.moreFailed).toBe(false)
+    expect(result.current.alerts).toHaveLength(1)
+
+    api.listWorkspaceAlerts.mockResolvedValue(page([2, 1], 2, 2))
+    await act(async () => { result.current.refetch() })
+    await waitFor(() => expect(result.current.refreshFailed).toBe(false))
+    expect(result.current.alerts.map((a) => a.id)).toEqual([2, 1])
+  })
+
+  it('says a failed Load more is one, and its Try again asks for that page again', async () => {
+    api.listWorkspaceAlerts.mockImplementation((params: { readonly offset?: number }) =>
+      params.offset === ALERTS_PAGE_SIZE ? Promise.reject(REFUSED) : Promise.resolve(page(FIRST, TOTAL, 0)),
+    )
+    render(<WorkspaceAlertsPanel />, { wrapper: withQueries() })
+    expect(await screen.findByTestId('workspace-alert-1')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText(/Could not load more alerts/)).toBeInTheDocument()
+    expect(screen.queryByText(/Could not refresh/)).toBeNull()
+
+    api.listWorkspaceAlerts.mockImplementation((params: { readonly offset?: number }) =>
+      Promise.resolve(params.offset === ALERTS_PAGE_SIZE ? page([TOTAL], TOTAL, 0) : page(FIRST, TOTAL, 0)),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId(`workspace-alert-${TOTAL}`)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/Could not load more alerts/)).toBeNull())
   })
 })

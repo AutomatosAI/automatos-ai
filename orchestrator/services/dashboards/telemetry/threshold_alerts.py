@@ -17,10 +17,12 @@ State transitions persisted on ``dashboard_feed_values``:
   A good run whose samples were there but none of them a usable number (NaN, or text that does not read as one)
   changes nothing, as before. A sample of +Inf or -Inf is a value (``adapters.INFINITE_KEY``): it is compared with the
   threshold like any other, and written as ``+Inf`` / ``-Inf`` wherever JSON holds it (``json_observed``).
-* A gap starts the pending time afresh (LV-5): a breach whose last good run came longer ago than
-  ``PENDING_GAP_INTERVALS`` of the feed's intervals (``previous_good_at``, which the ticker reads before it stores
-  the run) is pending from now, so one breach, a long stretch with no good run, and one breach never fire at once.
-  An evaluation with no ``previous_good_at`` (a run with none before it) measures no gap.
+* A gap starts the pending time afresh (LV-5): a breach is pending from now when ``PENDING_GAP_FAILURES`` or more
+  failed runs came right before it (``previous_failures``), or when its last good run (``previous_good_at``, which
+  the ticker reads before it stores the run) came longer ago than ``gap_allowed_seconds``: the ticker gives
+  ``PENDING_GAP_INTERVALS`` of the feed's real cadence (its interval, or its claim's lease when that is longer), so a
+  tick that runs late under load is never a gap. So one breach, a long stretch with no good run, and one breach
+  never fire at once. An evaluation with no ``previous_good_at`` (a run with none before it) measures no wall gap.
 * Outage safety: when a feed tick has status ``failed``, ``unavailable``, or ``not_connected``,
   the evaluator is a strict no-op (never fires, never increments ``alert_clean_ticks``): a failed run is neither a
   breach nor clean. ``telemetry.no_data`` tells the managers when the source stays down.
@@ -65,6 +67,12 @@ LOWER_OPS = ("lt", "lte")
 # a tick). Two failed runs in a row put the next good run four intervals on: nothing is known of what came between,
 # so the breach waits its ``for_seconds`` again.
 PENDING_GAP_INTERVALS = 3
+# The annotations of an incident's alert row that say its handoff (alert_owed): written owed, tried once, in the
+# fire's own transaction, so a handoff that never runs (the process stopped before it) is still tried again.
+HANDOFF_OWED = "handoff_owed"
+HANDOFF_ATTEMPTS = "handoff_attempts"
+# Failed runs in a row before a breach that make it pending afresh: one failed run between breaches keeps the time.
+PENDING_GAP_FAILURES = 2
 
 
 @dataclass(frozen=True)
@@ -231,6 +239,11 @@ def _is_breached(observed: float, op: str, threshold: float) -> bool:
     return False
 
 
+def breaches(rule: ThresholdRule, observed: Optional[float]) -> bool:
+    """Whether ``observed`` is a usable value past the rule's threshold."""
+    return observed is not None and _is_breached(observed, rule.op, rule.value)
+
+
 def _alert_labels(rule: ThresholdRule) -> Dict[str, Any]:
     return {
         "alertname": f"dashboard_feed_{rule.feed_key}",
@@ -271,7 +284,7 @@ def _fire_row(db: Session, row: DashboardFeedValue, rule: ThresholdRule, observe
         starts_at=now,
         service=rule.feed_key,
         labels=_alert_labels(rule),
-        annotations=_alert_annotations(rule, observed),
+        annotations={**_alert_annotations(rule, observed), HANDOFF_OWED: True, HANDOFF_ATTEMPTS: 1},
         generator_url=f"/dashboards/{rule.dashboard_id}",
         raw_payload={"observed": json_observed(observed), "threshold": rule.value, "op": rule.op},
     )
@@ -339,16 +352,28 @@ def _handle_clean(
 
 
 def _clear_pending_after_gap(
-    row: DashboardFeedValue, every: Optional[int], previous_good_at: Optional[datetime], now: datetime
+    row: DashboardFeedValue,
+    previous_good_at: Optional[datetime],
+    now: datetime,
+    *,
+    previous_failures: int,
+    gap_allowed_seconds: int,
 ) -> None:
-    """Clear a pending breach's start when its last good run came more than ``PENDING_GAP_INTERVALS`` intervals
-    before ``now`` (module docstring), so the breach now is pending from now."""
-    last_good = _as_utc(previous_good_at)
-    if row.alert_pending_since is None or last_good is None:
+    """Clear a pending breach's start after a gap (module docstring), so the breach now is pending from now."""
+    if row.alert_pending_since is None:
         return
-    allowed = PENDING_GAP_INTERVALS * max(1, int(every or 1))
-    if (now - last_good).total_seconds() > allowed:
+    if previous_failures >= PENDING_GAP_FAILURES:
         row.alert_pending_since = None
+        return
+    last_good = _as_utc(previous_good_at)
+    if last_good is not None and (now - last_good).total_seconds() > gap_allowed_seconds:
+        row.alert_pending_since = None
+
+
+def gap_allowed(every: Optional[int], cadence_seconds: Optional[int] = None) -> int:
+    """The longest stretch since the last good run that is not a gap: ``PENDING_GAP_INTERVALS`` of the feed's real
+    cadence, its interval or ``cadence_seconds`` (the ticker's lease) when that is longer."""
+    return PENDING_GAP_INTERVALS * max(1, int(every or 1), int(cadence_seconds or 0))
 
 
 def evaluate_threshold_tick(
@@ -359,10 +384,13 @@ def evaluate_threshold_tick(
     outcome: FeedOutcome,
     now: datetime,
     previous_good_at: Optional[datetime] = None,
+    previous_failures: int = 0,
+    gap_allowed_seconds: Optional[int] = None,
 ) -> Optional[AlertTransition]:
     """Evaluate one settled telemetry tick against ``feed.alert``; persists state onto ``row``. ``previous_good_at``
-    is when the feed's last good run before this one was (the row's ``fetched_at`` before this run is stored): a
-    breach after a longer gap is pending afresh. A good run that answered no series is clean; one whose samples
+    is when the feed's last good run before this one was (the row's ``fetched_at`` before this run is stored) and
+    ``previous_failures`` its failed runs in a row before this one: a breach after a gap is pending afresh;
+    ``gap_allowed_seconds`` defaults to ``gap_allowed(feed.every)``. A good run that answered no series is clean; one whose samples
     held no usable number changes nothing (module docstring)."""
     rule = ThresholdRule.from_feed(row.workspace_id, row.dashboard_id, feed)
     if rule is None:
@@ -375,7 +403,9 @@ def evaluate_threshold_tick(
         return None  # samples were there, but none a usable number: neither a breach nor clean
     moment = _as_utc(now) or datetime.now(timezone.utc)
     if observed is not None and _is_breached(observed, rule.op, rule.value):
-        _clear_pending_after_gap(row, feed.every, previous_good_at, moment)
+        allowed = gap_allowed_seconds if gap_allowed_seconds is not None else gap_allowed(feed.every)
+        _clear_pending_after_gap(row, previous_good_at, moment, previous_failures=previous_failures,
+                                 gap_allowed_seconds=allowed)
         return _handle_breach(db, row, rule, observed, moment)
     return _handle_clean(db, row, rule, observed, moment)
 
@@ -447,6 +477,7 @@ def resolve_firing_alert_row(
 
 __all__ = [
     "ALERT_STATUS_FIRING", "ALERT_STATUS_OK", "ALERT_STATUS_PENDING", "ALERT_STATUS_RESOLVED",
-    "PENDING_GAP_INTERVALS", "AlertTransition", "ThresholdRule", "answered_empty", "evaluate_threshold_tick",
+    "HANDOFF_ATTEMPTS", "HANDOFF_OWED", "PENDING_GAP_FAILURES", "PENDING_GAP_INTERVALS",
+    "AlertTransition", "ThresholdRule", "answered_empty", "breaches", "evaluate_threshold_tick", "gap_allowed",
     "extract_observed_value", "fingerprint_for", "json_observed", "resolve_firing_alert_row",
 ]
