@@ -2766,6 +2766,10 @@ class Config:
     TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
     TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
     TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
+    # How long the proxy's answer of a workspace's allowed namespaces is kept before a cluster datasource's run asks
+    # again (each run checks its namespaces against it; no answer, and nothing is read).
+    TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS: int = max(
+        0, int(os.getenv("TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS", "60")))
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).

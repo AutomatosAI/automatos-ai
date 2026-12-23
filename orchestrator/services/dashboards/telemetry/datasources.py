@@ -32,6 +32,8 @@ from services.dashboards.telemetry.adapters import (
     describe_datasource_metadata_sync,
 )
 from services.dashboards.telemetry.cluster_proxy import (
+    check_namespaces_now_async,
+    check_namespaces_now_sync,
     cluster_proxy_configured,
     validate_cluster_proxy_binding,
 )
@@ -216,6 +218,7 @@ def materialize_target_sync(snap: DatasourceSnapshot) -> DatasourceTarget:
     """Resolve a detached datasource snapshot into a ``DatasourceTarget`` (outside any DB txn)."""
     _verify_cluster_proxy_runtime(snap)
     if snap.auth_mode == "cluster_proxy":
+        check_namespaces_now_sync(snap.workspace_id, snap.tenant_label, snap.tenant_values)
         cred_str: Optional[str] = None
     elif snap.bound_credential is not None:
         cred_str = resolve_snapshot_sync(snap.bound_credential, snap.auth_mode)
@@ -238,6 +241,7 @@ async def materialize_target_async(snap: DatasourceSnapshot) -> DatasourceTarget
     """Async variant of ``materialize_target_sync`` for FastAPI/worker paths (outside any DB txn)."""
     _verify_cluster_proxy_runtime(snap)
     if snap.auth_mode == "cluster_proxy":
+        await check_namespaces_now_async(snap.workspace_id, snap.tenant_label, snap.tenant_values)
         cred_str: Optional[str] = None
     elif snap.bound_credential is not None:
         cred_str = await resolve_snapshot_async(snap.bound_credential, snap.auth_mode)

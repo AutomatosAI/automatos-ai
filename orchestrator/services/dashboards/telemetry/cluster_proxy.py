@@ -7,11 +7,16 @@ Prevents SSRF token exfiltration and cross-workspace namespace escalation when
 - ``tenant_label`` is server-locked to the platform label (default ``"namespace"``).
 - ``tenant_values`` must be a non-empty subset of the workspace's platform-allowed namespaces.
 - ``credential_id`` and inline ``credential`` must be omitted/NULL.
+
+Each run checks the datasource again (``check_namespaces_now_sync`` / ``_async``): its label and namespaces against
+those the workspace may read now, the proxy's answer kept ``TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS``. A namespace
+taken away since the datasource was saved is no longer read, and when the proxy gives no answer nothing is read.
 """
 from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from config import config
@@ -32,6 +37,14 @@ _UNAVAILABLE: Dict[str, Any] = {
     "tenant_label": None,
     "allowed_tenant_values": [],
 }
+
+
+NAMESPACES_GONE = ("This datasource reads cluster namespaces this workspace may no longer read, so nothing was read. "
+                   "Choose its namespaces again on the Datasources page.")
+NAMESPACES_UNKNOWN = ("The cluster's telemetry proxy did not say which namespaces this workspace may read, so nothing "
+                      "was read. It is asked again at the next run.")
+# The proxy's answers, by workspace: (when it was read, by ``time.monotonic``, the answer).
+_ANSWERED: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
 def cluster_proxy_configured() -> bool:
@@ -175,3 +188,41 @@ def validate_cluster_proxy_binding(
             "tenant_values for auth_mode='cluster_proxy' must be a non-empty subset of this workspace's allowed cluster namespaces.",
         )
     return locked_url, locked_label, sorted(set(requested))
+
+
+def _kept(workspace_id: Any) -> Optional[Dict[str, Any]]:
+    """The proxy's answer for the workspace while it is younger than the cache's seconds, else None."""
+    kept = _ANSWERED.get(str(workspace_id))
+    ttl = int(config.TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS)
+    if kept is None or time.monotonic() - kept[0] >= ttl:
+        return None
+    return kept[1]
+
+
+def _keep(workspace_id: Any, defaults: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep an answer that says something (a static list is read anew each time, and costs nothing)."""
+    if defaults.get("available") and _static_workspace_namespaces(workspace_id) is None:
+        _ANSWERED[str(workspace_id)] = (time.monotonic(), defaults)
+    return defaults
+
+
+def _check_against(defaults: Dict[str, Any], tenant_label: str, tenant_values: Sequence[str]) -> None:
+    """Refuse a run whose label or namespaces are not the workspace's now; refuse too when nobody could say."""
+    if not defaults.get("available"):
+        raise PageProblem(UNFIT, NAMESPACES_UNKNOWN)
+    allowed = set(defaults.get("allowed_tenant_values") or ())
+    wanted = {str(value).strip() for value in tenant_values}
+    if (tenant_label or "").strip() != str(defaults.get("tenant_label")) or not wanted or not wanted <= allowed:
+        raise PageProblem(UNFIT, NAMESPACES_GONE)
+
+
+def check_namespaces_now_sync(workspace_id: Any, tenant_label: str, tenant_values: Sequence[str]) -> None:
+    """Before a cluster datasource is read: its namespaces are still the workspace's (module docstring)."""
+    defaults = _kept(workspace_id) or _keep(workspace_id, get_cluster_proxy_defaults_sync(workspace_id))
+    _check_against(defaults, tenant_label, tenant_values)
+
+
+async def check_namespaces_now_async(workspace_id: Any, tenant_label: str, tenant_values: Sequence[str]) -> None:
+    """``check_namespaces_now_sync``, asking the proxy without holding the event loop."""
+    defaults = _kept(workspace_id) or _keep(workspace_id, await get_cluster_proxy_defaults_async(workspace_id))
+    _check_against(defaults, tenant_label, tenant_values)
