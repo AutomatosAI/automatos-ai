@@ -122,6 +122,18 @@ def test_a_busy_agent_that_fits_still_fits(monkeypatch, skill):
     assert matched.total_score < MATCH_THRESHOLD <= agent_matcher._score_when_free(matched)
 
 
+def test_a_busy_agents_score_when_free_is_the_one_it_has_when_free(monkeypatch):
+    """Adding to the rounded busy score gave 0.3999 here, under the threshold; free, the agent scores 0.4."""
+    monkeypatch.setattr(agent_matcher, "_compute_skill_match", lambda *a: 0.0)
+    monkeypatch.setattr(agent_matcher, "_compute_model_fit", lambda **kw: 0.5)
+    free, busy = (agent_matcher._score_agent(
+        agent=NS(id=7, name="WRITER"), required_tools=["canva", "slack"], agent_role="writer", preferred_model=None,
+        agent_tools={"canva"}, is_busy=is_busy, semantic_score=0.5427) for is_busy in (False, True))
+
+    assert free.total_score == MATCH_THRESHOLD == agent_matcher._score_when_free(busy)
+    assert busy.total_score < free.total_score  # it still ranks below a free one
+
+
 CARDED = NS(id=7, semantic_embedding=[0.1, 0.2])
 
 
@@ -157,6 +169,35 @@ def test_a_step_that_waited_is_matched_and_forgets_its_wait(mission, monkeypatch
 
     assert result.dispatched and step.input_context["kept"] == 1
     assert WAITING_SINCE_KEY not in step.input_context
+
+
+@pytest.mark.parametrize("run_state, step_state", [
+    (RunState.FAILED, TaskState.SKIPPED), (RunState.PAUSED, TaskState.QUEUED)], ids=["retried", "paused"])
+def test_a_step_waits_its_whole_time_again_when_the_mission_is_resumed(mission, monkeypatch, run_state, step_state):
+    """Its first wait began before the mission stopped, hours ago."""
+    from modules.coordination.mission_retry import retries_a_failed_mission
+
+    step = mission.steps[1]
+    mission.run.state, step.state = run_state.value, step_state.value
+    step.input_context = {"kept": 1, WAITING_SINCE_KEY: (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()}
+    if step_state == TaskState.SKIPPED:  # the step before it failed
+        mission.steps[0].state, step.failure_reason_code = TaskState.FAILED.value, "dependency_failed"
+    mission.db.flush()
+    _matching(monkeypatch, None)
+    service = NS(_get_run=lambda db, run_id: mission.run)
+
+    retries_a_failed_mission(lambda self, db, run_id, actor_id: mission.run)(service, mission.db, mission.run.id, "owner")
+    assert step.input_context == {"kept": 1}
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [CARDED])
+
+    assert result.skipped_reason == WAITING_FOR_SCORES and step.state == TaskState.QUEUED.value
+
+
+def test_a_step_that_waits_for_a_redo_forgets_its_wait():
+    from modules.coordination.redo_dependents import _context_to_run_again
+
+    step = NS(input_context={"kept": 1, WAITING_SINCE_KEY: datetime.now(timezone.utc).isoformat()}, output=None)
+    assert _context_to_run_again(step, keep_words=False) == {"kept": 1}
 
 
 def test_a_step_compared_with_the_cards_fails_at_once(mission, monkeypatch):

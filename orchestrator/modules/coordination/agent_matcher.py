@@ -137,6 +137,8 @@ class MatchResult:
     # PRD-164 S2 — human-readable reason + explicit-override flag (PRD-163 S4)
     reason: str = ""
     is_override: bool = False
+    # #2102: the score had the agent nothing else running (None: it is total_score)
+    free_score: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -608,13 +610,7 @@ def _build_history_map(
 
 def _score_when_free(result: MatchResult) -> float:
     """``result``'s score had its agent nothing else running."""
-    weight_sum = 1.0
-    if result.semantic is not None:
-        weight_sum += WEIGHT_SEMANTIC
-    if result.field_signal is not None:
-        weight_sum += WEIGHT_FIELD_SIGNAL
-    # rounded as total_score is, so an agent exactly at the threshold still fits while busy
-    return round(result.total_score + WEIGHT_AVAILABILITY * (1.0 - result.availability) / weight_sum, 4)
+    return result.total_score if result.free_score is None else result.free_score
 
 
 def _score_agent(
@@ -684,6 +680,8 @@ def _score_agent(
     if field_score is not None:
         total += WEIGHT_FIELD_SIGNAL * field_score
         weight_sum += WEIGHT_FIELD_SIGNAL
+    # From the unrounded total, and rounded as total_score is: an agent that fits when free fits while busy.
+    free_total = (total + WEIGHT_AVAILABILITY * (1.0 - availability_score)) / weight_sum
     total /= weight_sum
 
     reason = _compose_reason(
@@ -712,6 +710,7 @@ def _score_agent(
         field_signal=round(field_score, 4) if field_score is not None else None,
         reason=reason,
         is_override=is_override,
+        free_score=round(free_total, 4),
     )
 
 
