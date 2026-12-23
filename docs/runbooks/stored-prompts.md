@@ -194,8 +194,11 @@ a process starts, and it holds for the whole install: the stored prompts and eve
   no test cases cannot be tested, so it needs a case first. The dialog says so before the change is sent.
 - **A save that changes words in use** (a workspace's agent or Playbook, from any page, tool or key) is refused, and
   the answer says to save the words as a draft in Versions and tests. Nothing else in that save is kept either.
-- **Still allowed, untested:** Roll back; Reset to default; an agent's first words; a new step; taking a persona away;
-  a personality of Auto's that Automatos ships; the install's own updates; a workspace import. Each is recorded.
+- **Still allowed, untested:** Roll back; Reset to default; the first words of an agent that has no history yet; a new
+  step; taking a persona away; a personality of Auto's that Automatos ships; a module's newer default; the install's
+  own updates; a workspace import. A changed one is recorded like any other.
+- **It guards against a slip, not against intent.** A step is known by its id, so a step deleted and added again is a
+  new step. Whoever may edit the Playbook can do that.
 
 A HARNESS card follows the same rule: approving it makes the draft live only if its test passed every case.
 
