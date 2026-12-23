@@ -19,7 +19,7 @@
 # Env:   AUTOMATOS_HOST       the install's host name, fixed at the first `up`
 #                             (automatos.localhost; for `expose`, this machine's tailnet name)
 #        KIND_CPUS, KIND_MEMORY   the most the whole cluster may use (4, 10g)
-#        MODULE_VERSION       the War Room release `module` adds (0.2.0)
+#        MODULE_VERSION       the War Room release `module` adds (0.3.0)
 #        ENTERPRISE_STATE     where the passwords, certificate and kubeconfig are kept
 # TEST ONLY: one node, throwaway stores, a private certificate.
 # =============================================================================
@@ -44,7 +44,7 @@ CPUS="${KIND_CPUS:-4}"
 MEMORY="${KIND_MEMORY:-10g}"
 MODULE_ID=automatos.war-room
 MODULE_NS=automatos-m-automatos-war-room
-MODULE_VERSION="${MODULE_VERSION:-0.2.0}"
+MODULE_VERSION="${MODULE_VERSION:-0.3.0}"
 READER_IMAGE=automatos-enterprise-cluster-reader
 APP_PORT=9443
 SIGN_IN_PORT=9444

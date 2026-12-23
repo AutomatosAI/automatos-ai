@@ -37,6 +37,8 @@ fullnameOverride: ""
 #   AUDIT_SIGNING_KEY          recommended; at least 32 random characters. Signs each row of the
 #                              audit log. Keep a copy: without it those rows cannot be checked
 #   AUDIT_SIGNING_KEYS_PREVIOUS optional; the keys before it, separated by commas
+#   COMPOSIO_API_KEY           optional; connected apps (Composio). The enterprise edition also needs
+#                              ENTERPRISE_CALLS_COMPOSIO "true" in config
 existingSecret: ""
 
 edition:
