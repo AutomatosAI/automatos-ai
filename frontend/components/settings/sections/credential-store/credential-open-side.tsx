@@ -26,14 +26,27 @@ const SOURCE_LABELS: Record<string, string> = {
   azure_key_vault: 'Azure Key Vault (Workload Identity)',
 }
 
+const TELEMETRY_TYPES = new Set(['telemetry_bearer_token', 'telemetry_basic_auth', 'telemetry_custom_header'])
+
 function LastTest({ row }: { readonly row: CredentialRow }) {
-  if (!row.last_tested) return <p className="m-0 text-[13px] text-muted-foreground">{NO_TEST_YET}</p>
+  const isTelemetry = TELEMETRY_TYPES.has(row.credential_type_name)
   return (
     <>
-      <p className="m-0 text-[13px] font-medium text-foreground" data-testid="credential-last-test-line">
-        {testedLine(stateOf(row).word, dayOfDate(row.last_tested))}
-      </p>
-      {row.test_message && <p className="m-0 text-[12.5px] text-muted-foreground">{row.test_message}</p>}
+      {!row.last_tested ? (
+        <p className="m-0 text-[13px] text-muted-foreground">{NO_TEST_YET}</p>
+      ) : (
+        <>
+          <p className="m-0 text-[13px] font-medium text-foreground" data-testid="credential-last-test-line">
+            {testedLine(stateOf(row).word, dayOfDate(row.last_tested))}
+          </p>
+          {row.test_message && <p className="m-0 text-[12.5px] text-muted-foreground">{row.test_message}</p>}
+        </>
+      )}
+      {isTelemetry && (
+        <Link href="/tools#telemetry-datasources" className="text-[12.5px] underline text-muted-foreground hover:text-foreground">
+          Test the datasource on Tools &amp; Integrations
+        </Link>
+      )}
     </>
   )
 }

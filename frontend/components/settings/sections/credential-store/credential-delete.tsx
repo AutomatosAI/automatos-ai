@@ -44,15 +44,32 @@ function parseDeleteConflict(error: unknown): DeleteConflict | null {
   return { message, usedBy }
 }
 
+const DATABASE_CASCADE_CHANGE =
+  'Permanently deletes the database source and its metrics, dimensions, saved query templates, training examples, benchmark results and query history.'
+const TELEMETRY_DETACH_CHANGE =
+  'Detaches the telemetry datasource and blanks only the dashboard tiles that use it.'
+const SSH_ADVISORY_CHANGE =
+  'Agents may use this credential with the SSH tool, which will stop working.'
+
 export function deleteWordsOf(
   row: Pick<CredentialRow, 'name' | 'used_by'>,
   conflict?: DeleteConflict | null,
 ): ConfirmWords {
-  const uses = (conflict?.usedBy.length ? conflict.usedBy : row.used_by ?? []).map((use) => use.name)
+  const resolvedUses = conflict?.usedBy.length ? conflict.usedBy : (row.used_by ?? [])
+  const hasSshAdvisory = resolvedUses.some((use) => use.kind === 'ssh_tool')
+  const uses = resolvedUses.filter((use) => use.kind !== 'ssh_tool').map((use) => use.name)
+  const hasDatabase = resolvedUses.some((use) => use.kind === 'database_knowledge')
+  const hasTelemetry = resolvedUses.some((use) => use.kind === 'telemetry_datasource')
+  const changes: string[] = []
+  if (uses.length > 0) changes.push(usedByChange(uses))
+  if (hasSshAdvisory) changes.push(SSH_ADVISORY_CHANGE)
+  if (hasDatabase) changes.push(DATABASE_CASCADE_CHANGE)
+  if (hasTelemetry) changes.push(TELEMETRY_DETACH_CHANGE)
+  changes.push(...DELETE_CHANGES)
   return {
     title: deleteTitle(row.name),
     intro: DELETE_INTRO,
-    changes: uses.length > 0 ? [usedByChange(uses), ...DELETE_CHANGES] : DELETE_CHANGES,
+    changes,
     note: DELETE_NOTE,
     tickLabel: DELETE_TICK,
     confirmLabel: conflict ? 'Detach and delete' : DELETE_CONFIRM,

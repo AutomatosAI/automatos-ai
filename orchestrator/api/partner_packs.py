@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -109,12 +109,19 @@ def _described(installed: InstalledPack) -> Dict[str, Any]:
     }
 
 
-def _connection_health(cred: Any) -> str:
+def _connection_health(cred: Any, credential_type_name: Optional[str] = None) -> str:
+    from core.credentials.tester import effective_test_state, is_credential_expired
+
     if not getattr(cred, "is_active", False):
         return "disabled"
-    status = str(getattr(cred, "test_status", "") or "").strip().lower()
+    if is_credential_expired(cred):
+        return "expired"
+    eff_status, _ = effective_test_state(cred, credential_type_name)
+    status = str(eff_status or "").strip().lower()
     if status == "expired":
         return "expired"
+    if status == "failed":
+        return "failed"
     if status == "passed":
         return "connected"
     return "needs_test"
@@ -178,22 +185,23 @@ def list_connector_connections(
         .order_by(Credential.created_at.desc())
         .all()
     )
-    return {
-        "connections": [
-            {
-                "id": cred.id,
-                "name": cred.name,
-                "driver": type_name,
-                "driver_label": display_name,
-                "pack_compatible": type_name in SUPPORTED_V2_CREDENTIAL_TYPES,
-                "health": _connection_health(cred),
-                "test_status": cred.test_status,
-                "test_message": cred.test_message,
-                "last_tested": cred.last_tested.isoformat() if cred.last_tested else None,
-            }
-            for cred, type_name, display_name in rows
-        ]
-    }
+    from core.credentials.tester import effective_test_state
+
+    connections: List[Dict[str, Any]] = []
+    for cred, type_name, display_name in rows:
+        eff_status, eff_message = effective_test_state(cred, type_name)
+        connections.append({
+            "id": cred.id,
+            "name": cred.name,
+            "driver": type_name,
+            "driver_label": display_name,
+            "pack_compatible": type_name in SUPPORTED_V2_CREDENTIAL_TYPES,
+            "health": _connection_health(cred, type_name),
+            "test_status": eff_status,
+            "test_message": eff_message,
+            "last_tested": cred.last_tested.isoformat() if cred.last_tested else None,
+        })
+    return {"connections": connections}
 
 
 @router.put("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

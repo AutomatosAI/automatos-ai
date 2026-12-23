@@ -300,7 +300,7 @@ describe('Delete and Test', () => {
       status: 409,
       body: {
         detail: {
-          message: 'Credential is currently referenced by active resources. Pass ?force=true to detach and delete.',
+          message: 'This credential is used by a telemetry datasource. Deleting it detaches that datasource and blanks only the dashboard tiles that use it.',
           used_by: [{ kind: 'telemetry_datasource', id: 'ds-1', name: 'Prod Prom (prometheus)', href: '/tools#telemetry-datasources' }],
         },
       },
@@ -309,6 +309,8 @@ describe('Delete and Test', () => {
     await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete credential' })) })
 
     expect(await box.findByText(/It is used by Prod Prom/)).toBeInTheDocument()
+    expect(box.getAllByText(/blanks only the dashboard tiles that use it/).length).toBeGreaterThanOrEqual(1)
+    expect(box.queryByText(/\?force=true/)).not.toBeInTheDocument()
     expect(box.getByRole('button', { name: 'Detach and delete' })).toBeEnabled()
 
     api.del.mockResolvedValueOnce(undefined)
@@ -316,15 +318,75 @@ describe('Delete and Test', () => {
     await waitFor(() => expect(api.del).toHaveBeenCalledWith(1, { force: true }))
   })
 
-  it('Test says its result in words', async () => {
+  it('Delete of database credential lists all six NL2SQL losses and never shows ?force=true', async () => {
+    serve([row({ used_by: [{ kind: 'database_knowledge', id: 'db-1', name: 'Orders DB', href: '/documents/database' }] })])
+    renderSection()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Prod DB' }))
+
+    const box = within(await screen.findByTestId('confirm-with-tick'))
+    const text = box.getByText(/Permanently deletes the database source/)
+    for (const loss of ['metrics', 'dimensions', 'saved query templates', 'training examples', 'benchmark results', 'query history']) {
+      expect(text.textContent).toContain(loss)
+    }
+    expect(screen.queryByText(/\?force=true/)).not.toBeInTheDocument()
+  })
+
+  it('Test says its result in words, and not_tested never says Test failed', async () => {
     serve([row()])
-    api.test.mockResolvedValue({ success: false, message: 'Connection refused', tested_at: '2026-12-05T09:00:00Z' })
+    api.test.mockResolvedValueOnce({ success: false, status: 'failed', message: 'Connection refused', tested_at: '2026-12-05T09:00:00Z' })
     renderSection()
     const item = within(await screen.findByTestId('credential-1'))
 
     await act(async () => { fireEvent.click(item.getByRole('button', { name: 'Test' })) })
     expect(await item.findByTestId('credential-test-result')).toHaveTextContent('Test failed: Connection refused')
     expect(api.test).toHaveBeenCalledWith(1)
+
+    api.test.mockResolvedValueOnce({
+      success: false,
+      status: 'not_tested',
+      message: 'Not tested: there is no test for this type',
+      tested_at: '2026-12-05T09:01:00Z',
+    })
+    await act(async () => { fireEvent.click(item.getByRole('button', { name: 'Test' })) })
+    expect(await item.findByTestId('credential-test-result')).toHaveTextContent('Not tested: there is no test for this type')
+    expect(item.getByTestId('credential-test-result')).not.toHaveTextContent('Test failed')
+
+    api.test.mockResolvedValueOnce({
+      success: true,
+      status: 'not_tested',
+      message: 'Read from the vault; sign-in not tested',
+      details: { vault_read: true, sign_in_tested: false, test_at_href: '/tools#telemetry-datasources' },
+      tested_at: '2026-12-05T09:02:00Z',
+    })
+    await act(async () => { fireEvent.click(item.getByRole('button', { name: 'Test' })) })
+    expect(await item.findByTestId('credential-test-result')).toHaveTextContent('Read from the vault; sign-in not tested')
+    expect(item.getByRole('link', { name: /Test the datasource on Tools/i })).toHaveAttribute('href', '/tools#telemetry-datasources')
+
+    api.test.mockResolvedValueOnce({
+      success: false,
+      status: 'expired',
+      message: 'OAuth refresh rejected (invalid_grant); reconnect required.',
+      tested_at: '2026-12-05T09:03:00Z',
+    })
+    await act(async () => { fireEvent.click(item.getByRole('button', { name: 'Test' })) })
+    expect(await item.findByTestId('credential-test-result')).toHaveTextContent('Expired: OAuth refresh rejected')
+    expect(item.getByTestId('credential-test-result')).not.toHaveTextContent('Test failed')
+  })
+
+  it('shows Expired when test_status is expired without expires_at, and formats SSH advisory cleanly on delete', async () => {
+    serve([row({
+      expires_at: null,
+      test_status: 'expired',
+      used_by: [{ kind: 'ssh_tool', id: 'ssh_credentials', name: 'Agents may use this', href: null }],
+    })])
+    renderSection()
+    const item = within(await screen.findByTestId('credential-1'))
+    expect(item.getByText('Expired')).toBeInTheDocument()
+
+    fireEvent.click(item.getByRole('button', { name: 'Delete Prod DB' }))
+    const box = within(await screen.findByTestId('confirm-with-tick'))
+    expect(box.getByText('Agents may use this credential with the SSH tool, which will stop working.')).toBeInTheDocument()
+    expect(box.queryByText(/It is used by Agents may use this/)).not.toBeInTheDocument()
   })
 })
 

@@ -481,6 +481,22 @@ async def exchange_authorization_code(
     return {"connected": True, "provider": updated.get("provider"), "expires_at": updated.get("expires_at")}
 
 
+def _persist_refreshed_tokens(db: Any, credential: Any, updated: Dict[str, Any], acting_user_id: Optional[str]) -> str:
+    from core.credentials.tester import OAUTH_AUTHORIZED_MESSAGE
+
+    with unrecorded(db, "credentials"):  # nobody changed the credential: _audit_oauth logs the refresh
+        credential.encrypted_data = get_encryption_service().encrypt_dict(updated)
+        credential.test_status = "passed"
+        credential.test_message = OAUTH_AUTHORIZED_MESSAGE
+    db.commit()
+    _audit_oauth(
+        db, credential.id, action="oauth2_token_refresh", success=True,
+        user_id=acting_user_id, error_message=None,
+        metadata={"provider": updated.get("provider"), "refreshed": True},
+    )
+    return str(updated["access_token"])
+
+
 async def _refresh_locked(
     db: Any,
     *,
@@ -523,16 +539,7 @@ async def _refresh_locked(
         raise OAuth2DriverError(f"OAuth token refresh failed (HTTP {resp.status_code}).")
 
     updated = _apply_token_response(cred_data, resp.json())
-    with unrecorded(db, "credentials"):  # nobody changed the credential: _audit_oauth logs the refresh
-        credential.encrypted_data = get_encryption_service().encrypt_dict(updated)
-        credential.test_status = "passed"
-    db.commit()
-    _audit_oauth(
-        db, credential.id, action="oauth2_token_refresh", success=True,
-        user_id=acting_user_id, error_message=None,
-        metadata={"provider": updated.get("provider"), "refreshed": True},
-    )
-    return str(updated["access_token"])
+    return _persist_refreshed_tokens(db, credential, updated, acting_user_id)
 
 
 async def get_or_refresh_access_token(
