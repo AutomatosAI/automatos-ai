@@ -7,8 +7,9 @@ people behind it.
   which any manager may still refuse.
 * An agent's version names the people behind its work; none of them approves it, and one that names nobody, or
   someone unknown, is approved by none.
-* The people behind an agent's work are everyone the rows behind it name, as the asking check reads them, and whoever
-  said yes on the card that let the call run; a row that cannot be read names someone unknown.
+* The people behind an agent's work are who its rows record as asking for it (the ticket's filer, the Playbook's maker
+  and its run's starter, the schedule's or the Mission's person, a key's maker) and whoever said yes on the card that
+  let the call run; a row that cannot be read, or names nobody, is someone unknown.
 * What the call is made on comes from the server's marks alone, and a caller's own copy is taken away.
 
 Real Postgres for the routes and rows, in a transaction rolled back at the end (``savepoint_session``).
@@ -22,7 +23,6 @@ import pytest
 from config import config
 from core.models.sdk_api_keys import SdkApiKey
 from modules.tools.discovery import dashboard_answerable as answerable_work
-from modules.tools.discovery import dashboard_run_asker as asker
 from modules.tools.discovery import dashboard_standing as standing
 from modules.tools.discovery.click_resume import RESUMED_GRANT
 from modules.tools.discovery.record_tool_agent import CALLING_AGENT_KEY
@@ -153,50 +153,76 @@ def test_names_become_the_people_they_stand_for(db, ws):
         assert answerable.answerable(db, ws, [nobody]) == (UNKNOWN_PERSON,)
 
 
-def test_the_walk_names_everyone_the_check_reads_and_says_when_a_row_is_missing(monkeypatch):
-    def ask(db, workspace_id, row_id):
-        people_ok = asker.a_manager(db, workspace_id, "viewer@example.com")
-        return people_ok and asker.a_key_that_saves(db, workspace_id, "sdk:k") and row_id != "gone"
-
-    monkeypatch.setattr(asker, "_ASKERS", (("board_task_id", ask, lambda *_: frozenset({"9"})),))
-    db = _nested_db()
-
-    assert asker.people_asked(db, uuid.uuid4(), {"board_task_id": 3}) == (
-        frozenset({"viewer@example.com", "sdk:k", "9"}), True)
-    assert asker.people_asked(db, uuid.uuid4(), {"board_task_id": "gone"})[1] is False
-    assert asker._NAMED.get() is None  # outside the walk the check judges each name again
-
-
-def _nested_db():
-    from contextlib import nullcontext
-    from unittest.mock import MagicMock
-
-    db = MagicMock()
-    db.begin_nested.return_value = nullcontext()
-    return db
-
-
-def test_the_people_behind_a_ticket_are_its_filer_its_lessons_writers_and_who_said_yes(db, ws):
-    from core.models.approval_grants import SUBJECT_TOOL_CALL, ApprovalGrant
+def _ticket(db, ws, filed_by_type, filed_by, **extra):
     from core.models.core import BoardTask
-    from services.lesson_record import LESSON_WRITERS
 
-    filer, writer, said_yes = (h.person(db)[0] for _ in range(3))
-    ticket = BoardTask(workspace_id=ws, title="Orders dashboard", status="in_progress", created_by_type="user",
-                       created_by_id=str(filer), planning_data={LESSON_WRITERS: [str(writer)]})
+    ticket = BoardTask(workspace_id=ws, title="Orders dashboard", status="in_progress", created_by_type=filed_by_type,
+                       created_by_id=filed_by, **extra)
     db.add(ticket)
     db.flush()
-    db.add(ApprovalGrant(workspace_id=ws, subject_type=SUBJECT_TOOL_CALL, subject_id="call-1", status="granted",
-                         tool_name=standing.SAVE, granted_by=f"user:{said_yes}",
-                         details={"board_task_id": ticket.id}))
-    db.flush()
-    work = answerable_work.work_of_the_call(standing.SAVE, {"board_task_id": ticket.id})
+    return ticket.id
 
-    assert answerable_work.accountable_for_the_work(db, ws, work) == tuple(sorted(
-        str(pk) for pk in (filer, writer, said_yes)))
-    gone = answerable_work.work_of_the_call(standing.SAVE, {"board_task_id": ticket.id + 1000})
-    assert UNKNOWN_PERSON in answerable_work.accountable_for_the_work(db, ws, gone)
+
+def _accountable(db, ws, action=standing.SAVE, **context):
+    return answerable_work.accountable_for_the_work(db, ws, answerable_work.work_of_the_call(action, context))
+
+
+def test_the_people_behind_a_ticket_are_its_filer_and_who_said_yes_on_its_card(db, ws):
+    from core.models.approval_grants import SUBJECT_TOOL_CALL, ApprovalGrant
+
+    filer, said_yes = h.person(db)[0], h.person(db)[0]
+    ticket = _ticket(db, ws, "user", str(filer))
+    db.add(ApprovalGrant(workspace_id=ws, subject_type=SUBJECT_TOOL_CALL, subject_id="call-1", status="granted",
+                         tool_name=standing.SAVE, granted_by=f"user:{said_yes}", details={"board_task_id": ticket}))
+    db.flush()
+
+    assert _accountable(db, ws, board_task_id=ticket) == tuple(sorted((str(filer), str(said_yes))))
+    assert _accountable(db, ws, standing.UPDATE, board_task_id=ticket) == (str(filer),)  # another action's card
+    assert _accountable(db, ws, board_task_id=ticket + 1000) == (UNKNOWN_PERSON,)
     assert answerable_work.accountable_for_the_work(db, ws, None) == (UNKNOWN_PERSON,)
+
+
+def test_a_tickets_key_is_answered_for_by_its_maker_and_an_agents_ticket_by_nobody_known(db, ws):
+    maker = h.person(db)[0]
+    key = d.key_made_by(db, ws, maker).user.id
+
+    assert _accountable(db, ws, board_task_id=_ticket(db, ws, "api_key", key)) == (str(maker),)
+    assert _accountable(db, ws, session_task_id=_ticket(db, ws, "agent", "7")) == (UNKNOWN_PERSON,)
+
+
+def test_a_playbooks_ticket_names_the_playbooks_maker_and_its_runs_starter(db, ws):
+    from core.models.core import RecipeExecution, WorkflowTemplate
+
+    maker, starter, email = h.person(db)[0], *h.person(db)[:2]
+    playbook = WorkflowTemplate(template_id=f"prd300-{uuid.uuid4().hex[:8]}", name="Orders", description="Orders",
+                                steps=[], workspace_id=ws, owner_type="workspace", owner_id=str(ws), is_public=False,
+                                template_definition={}, created_by="owner", created_by_user_id=maker)
+    db.add(playbook)
+    db.flush()
+    run = f"exec-{uuid.uuid4().hex[:12]}"
+    db.add(RecipeExecution(execution_id=run, recipe_id=playbook.id, workspace_id=ws, status="running",
+                           triggered_by=email))
+    db.flush()
+    step = _ticket(db, ws, "recipe", "playbook", source_type="recipe", source_id=f"recipe:{run}:2")
+
+    assert _accountable(db, ws, board_task_id=step) == tuple(sorted((str(maker), str(starter))))
+    assert _accountable(db, ws, playbook_execution_id=run) == tuple(sorted((str(maker), str(starter))))
+    assert _accountable(db, ws, playbook_execution_id="no-such-run") == (UNKNOWN_PERSON,)
+
+
+def test_a_schedule_names_who_set_it_and_a_mission_its_person(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from modules.tools.discovery import dashboard_work_people as people
+
+    db = MagicMock()
+    db.execute.return_value.first.return_value = ("sdk:k",)
+    assert people.people_of_the_work(db, uuid.uuid4(), {"scheduled_task_id": 4}) == {"sdk:k"}
+    db.execute.return_value.first.return_value = None
+    assert people.people_of_the_work(db, uuid.uuid4(), {"scheduled_task_id": 4}) == {UNKNOWN_PERSON}
+    monkeypatch.setattr(people, "mission_people", lambda db, ws, run_id: frozenset({"owner@example.com"}))
+    assert people.people_of_the_work(db, uuid.uuid4(), {"field_context": {"run_id": "m"}}) == {"owner@example.com"}
+    assert people.people_of_the_work(db, uuid.uuid4(), {}) == {UNKNOWN_PERSON}
 
 
 def test_what_the_call_is_made_on_comes_from_the_servers_marks_alone():

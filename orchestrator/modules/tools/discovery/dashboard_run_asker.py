@@ -28,17 +28,12 @@ admin now, so an edit never puts someone else's words under a manager's asking.
 * **a schedule**: the person or the key that set it.
 
 A row that is missing, in another workspace or unreadable names nobody.
-
-``people_asked`` walks the same rows to name everyone they hold (PRD-300 §5.4, 23 Dec 2026): each person and key
-the check reads is kept and passes, so every branch is read; a row that cannot be read leaves the walk incomplete.
-``dashboard_answerable`` turns them into the people a version the agent saves may not be approved by.
 """
 from __future__ import annotations
 
 import logging
-from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Any, Callable, FrozenSet, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, FrozenSet, Iterable, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy import text
@@ -64,17 +59,6 @@ _SCHEDULE_MAKER = text("SELECT created_by_user_id FROM agent_scheduled_tasks "
 
 _MayAsk = Callable[[Any, UUID, Any], bool]
 _Record = Callable[[Any, UUID, Any], Optional[FrozenSet[str]]]
-# While ``people_asked`` walks the rows: every person and key the check read, each one passing.
-_NAMED: ContextVar[Optional[List[str]]] = ContextVar("dashboard_run_asker_named", default=None)
-
-
-def _kept(name: Any) -> bool:
-    """Keep ``name`` while ``people_asked`` walks the rows (True), else False: the check judges it."""
-    named = _NAMED.get()
-    if named is None:
-        return False
-    named.append(str(name or "").strip())
-    return True
 
 
 def _person_named(db: Any, name: str) -> Optional[people.Person]:
@@ -91,8 +75,6 @@ def _person_named(db: Any, name: str) -> Optional[people.Person]:
 
 def a_manager(db: Any, workspace_id: UUID, name: Any) -> bool:
     """Whether the person ``name`` names owns this workspace or is an active owner or admin of it now."""
-    if _kept(name):
-        return True
     person = _person_named(db, str(name or "").strip())
     return person is not None and people.owns_or_holds_role(db, person, workspace_id, MANAGERS)
 
@@ -103,8 +85,6 @@ def a_key_that_saves(db: Any, workspace_id: UUID, principal: Any) -> bool:
     from core.models.sdk_api_keys import SdkApiKey
     from modules.tools.execution.key_asks import key_id_of
 
-    if _kept(principal):
-        return True
     key_id = key_id_of(principal)
     if key_id is None:
         return False
@@ -313,17 +293,4 @@ def asked_by_a_manager(db: Any, workspace_id: Any, context: Mapping[str, Any]) -
         return False
 
 
-def people_asked(db: Any, workspace_id: Any, context: Mapping[str, Any]) -> Tuple[FrozenSet[str], bool]:
-    """Everyone the rows behind the work ``context`` marks name (module docstring), as they name them (a person's
-    ``users.id``, email or Clerk user ID; a key's ``sdk:<id>``; a record's unknown writer), and whether every row
-    was read."""
-    named: List[str] = []
-    token = _NAMED.set(named)
-    try:
-        whole = asked_by_a_manager(db, workspace_id, context)
-    finally:
-        _NAMED.reset(token)
-    return frozenset(named), whole
-
-
-__all__ = ["SCHEDULED_TASK", "a_key_that_saves", "a_manager", "asked_by_a_manager", "people_asked"]
+__all__ = ["SCHEDULED_TASK", "a_key_that_saves", "a_manager", "asked_by_a_manager"]

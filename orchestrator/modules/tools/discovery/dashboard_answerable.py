@@ -3,11 +3,10 @@
 Where the edition asks for approval, a version an agent saved waits for a manager, and since 23 Dec 2026 not for
 one of the people behind it: they asked for it, so another owner or admin decides. Those people are:
 
-* everyone the rows behind the work name (``dashboard_run_asker.people_asked``): who filed the ticket, worded it or
-  let it run, the Playbook's editors and its run's starter, the Mission's and the schedule's person, a key's maker,
-  and the writers of the lessons its run was given;
-* whoever said yes on the card that let this very call run: the card resumed on its click, or the cards of the
-  ticket the call is made on.
+* who the rows behind the work record as asking for it (``dashboard_work_people``): the ticket's filer, the
+  Playbook's maker and its run's starter, the Mission's and the schedule's person, a key's maker;
+* whoever said yes on the card that let this very call run: the card resumed on its click, or the ticket's cards
+  for this action.
 
 The server writes what the call was made on (``work_of_the_call``) into ``MAKER_WORK`` beside ``MAKER_PARAM``, and a
 card keeps it, so its resume is judged on the same work. When a row cannot be read the list names someone unknown
@@ -22,7 +21,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.click_resume import RESUMED_GRANT
-from modules.tools.discovery.dashboard_run_asker import SCHEDULED_TASK, people_asked
+from modules.tools.discovery.dashboard_work_people import SCHEDULED_TASK, people_of_the_work
 from services.dashboards.answerable import answerable
 from services.dashboards.makers import UNKNOWN_PERSON
 
@@ -33,6 +32,7 @@ ACTION = "action"
 TICKET_MARKS = ("board_task_id", "session_task_id")
 WORK_MARKS = (*TICKET_MARKS, "playbook_execution_id", SCHEDULED_TASK)
 FIELD_CONTEXT, RUN_ID = "field_context", "run_id"
+ACTOR_PREFIX = "user:"  # services.board_consent's actor of a person (and of a key: ``user:sdk:<id>``)
 
 
 def work_of_the_call(action: str, caller_context: Any) -> Dict[str, Any]:
@@ -50,11 +50,16 @@ def work_of_the_call(action: str, caller_context: Any) -> Dict[str, Any]:
     return {**marks, **mission, ACTION: action}
 
 
-def _granted_by(rows: Any) -> FrozenSet[str]:
-    """Whoever said yes on these cards, as ``key_work_marks.actors_name`` names them."""
-    from services.key_work_marks import actors_name
+def _actor(actor: Any) -> str:
+    """A card's ``granted_by`` (``user:<id>``, or ``user:sdk:<id>`` for a key) as a name; unknown for any other."""
+    text = str(actor or "")
+    name = text[len(ACTOR_PREFIX):] if text.startswith(ACTOR_PREFIX) else ""
+    return name or UNKNOWN_PERSON
 
-    return frozenset(actors_name(row[0]) for row in rows if row[0])
+
+def _granted_by(rows: Any) -> FrozenSet[str]:
+    """Whoever said yes on these cards."""
+    return frozenset(_actor(row[0]) for row in rows if row[0])
 
 
 def _said_yes(db: Session, workspace_id: UUID, work: Mapping[str, Any]) -> FrozenSet[str]:
@@ -81,15 +86,13 @@ def accountable_for_the_work(db: Session, workspace_id: Any, work: Any) -> Tuple
     if not isinstance(work, Mapping) or workspace_id is None:
         return (UNKNOWN_PERSON,)
     workspace = UUID(str(workspace_id))
-    names, whole = people_asked(db, workspace, work)
     try:
         with db.begin_nested():  # a failed read never poisons the caller's transaction
-            said_yes = _said_yes(db, workspace, work)
+            names = people_of_the_work(db, workspace, work) | _said_yes(db, workspace, work)
     except Exception:
-        logger.exception("[dashboards] could not read the cards of the work an agent is on")
-        said_yes, whole = frozenset(), False
-    people = set(answerable(db, workspace, names | said_yes))
-    return tuple(sorted(people | (set() if whole else {UNKNOWN_PERSON})))
+        logger.exception("[dashboards] could not read who asked for the work an agent is on")
+        return (UNKNOWN_PERSON,)
+    return answerable(db, workspace, names)
 
 
 __all__ = ["ACTION", "MAKER_WORK", "WORK_MARKS", "accountable_for_the_work", "work_of_the_call"]
