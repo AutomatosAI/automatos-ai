@@ -193,7 +193,7 @@ def test_the_log_and_the_ticket_lines_say_each_choice_and_never_what_was_typed()
         f"How should budget overruns behave? Hard stop; {words.OWN_WORDS_ON_THE_CARD}", "Who is told? Left to the agent."]
     log = words.decision_log(locked)
     assert "## Decisions" in log and "Hard stop" in log
-    assert "555" not in log and "user:7" not in log
+    assert "Call me" not in log and "user:7" not in log
 
 
 # ── the tool ──────────────────────────────────────────────────────────────────

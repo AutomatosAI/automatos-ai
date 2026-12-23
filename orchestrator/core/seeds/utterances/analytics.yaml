@@ -189,6 +189,8 @@ actions:
     source: example
   - text: cost breakdown by agent
     source: example
+  - text: what did my playbooks cost?
+    source: example
   - text: break down my spend by model
     source: authored
   - text: how much does each agent cost me?

@@ -79,9 +79,9 @@ note does not re-lock it.
 
 Not in the table above: every endpoint in `kpi_api.py` (`/api/kpi/cost-tracker`,
 `/api/kpi/agent-performance`, `/api/kpi/playbook-metrics`, `/api/kpi/approval-gates`,
-`/api/kpi/decisions-needed`) is a read-only GET strictly filtered by
+`/api/kpi/decisions-needed`, `/api/kpi/roi-summary`) is a read-only GET strictly filtered by
 `ctx.workspace_id` backing Command Centre dashboard widgets (including the
-default-visible Cost Tracker). Like `analytics_real.py` (`ws_router`) and
+default-visible Cost Tracker) and the Costs page. Like `analytics_real.py` (`ws_router`) and
 `llm_analytics.py` (`router`), it carries router-wide `require_workspace_admin`
 so workspace owners/admins across Clerk, Enterprise OIDC sessions, and paired
 devices can read their own workspace's KPIs while plain members and API-key

@@ -252,7 +252,7 @@ def test_what_the_person_typed_stays_on_the_card(world):
 
     _submit(world, "ed", message, {"answers": [_answer("overrun", other="Call me on 555"), ANSWERS[1]]})
 
-    assert "555" in json.dumps(_saved(world, message)) and "555" not in json.dumps(_notes(world, task))
+    assert "Call me" in json.dumps(_saved(world, message)) and "Call me" not in json.dumps(_notes(world, task))
 
 
 def test_the_card_names_the_ticket_its_choices_go_to_and_none_of_another_workspace(world):
@@ -397,7 +397,7 @@ def test_erasing_the_person_removes_their_name_and_words_and_keeps_the_lock(worl
     erased = erase_person_from_rooms(world.db, world.vic.pk)
 
     intro, card = _saved(world, message)
-    assert intro == INTRO and "555" not in json.dumps(card)
+    assert intro == INTRO and "Call me" not in json.dumps(card)
     assert (card["locked"], card["answered_by"]) == (True, None)
     assert card["answers"] == [_answer("overrun"), ANSWERS[1]]
     assert _saved(world, others) == kept and erased.answers_removed == 1
