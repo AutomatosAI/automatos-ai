@@ -66,7 +66,7 @@ interface ToolsPageModel {
 /** With no search and no category, the catalogue holds nothing at all. */
 function catalogueIsEmpty({ search, category }: ToolsControls, lists: AppLists): boolean {
   const unfiltered = search.trim() === '' && category === null
-  return unfiltered && !lists.catalogueLoading && (lists.catalogueTotal ?? 0) === 0 && lists.catalogue.length === 0
+  return unfiltered && !lists.catalogueLoading && !lists.catalogueError && (lists.catalogueTotal ?? 0) === 0 && lists.catalogue.length === 0
 }
 
 /** "Connect an app": to All apps, and the keyboard with it. The search box is above it, out of view by then. */
@@ -108,6 +108,8 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
             apps={lists.connected}
             viewMode={controls.viewMode}
             loading={lists.workspaceLoading}
+            error={lists.workspaceError}
+            onRetry={lists.retryWorkspace}
             searching={controls.search.trim() !== ''}
             onOpen={dialogs.openDetails}
             sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
@@ -119,6 +121,8 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
           apps={lists.catalogue}
           total={lists.catalogueTotal}
           loading={lists.catalogueLoading}
+          error={lists.catalogueError}
+          onRetry={lists.retryCatalogue}
           fetching={lists.catalogueFetching}
           hasMore={lists.hasMore}
           onMore={lists.loadMore}

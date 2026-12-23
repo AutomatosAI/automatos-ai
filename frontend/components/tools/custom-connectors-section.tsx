@@ -14,14 +14,14 @@ import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { ConnectorConnectionsList } from './connector-connections-list'
 import { ConnectorCredentialForm } from './connector-credential-form'
-import { ConnectorInstalledPacks } from './connector-installed-packs'
+import { ConnectorInstalledPacks, isCompatiblePackConnection } from './connector-installed-packs'
 import { ConnectorPackEditor } from './connector-pack-editor'
-import { buildGitHubAppManifest } from './connector-types'
+import { buildGitHubAppManifest, type InstalledPackView } from './connector-types'
 import { DEVELOPER_BLOCKS } from './developer-block-ids'
 import {
   CONNECTORS_LINE, CONNECTORS_TITLE, CREATE_GITHUB_APP, CREATE_GITHUB_APP_LINE, connectorsSummary,
 } from './developer-copy'
-import { BlockBody, FormFrame, StatusLine } from './developer-parts'
+import { BlockBody, FormFrame, LoadFailedBlock, StatusLine } from './developer-parts'
 import type { CustomConnectorsState } from './use-custom-connectors'
 import { ADD_FORMS } from './use-show-form'
 
@@ -92,10 +92,26 @@ function StarterPacks({ state }: StateOnly) {
   )
 }
 
+function declaredPackForFilter(packJson: string): Pick<InstalledPackView, 'schema' | 'auth_driver' | 'pack'> | null {
+  try {
+    const parsed = JSON.parse(packJson)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const rec = parsed as Record<string, unknown>
+    const schema = typeof rec.schema === 'string' ? rec.schema : undefined
+    const authDriver = typeof rec.auth_driver === 'string' && rec.auth_driver.trim() ? rec.auth_driver.trim() : undefined
+    return { schema, auth_driver: authDriver, pack: rec }
+  } catch {
+    return null
+  }
+}
+
 function ConnectorForm({ state }: StateOnly) {
-  const activeConnections = state.connections.filter(
-    (c) => c.pack_compatible !== false && (c.health !== 'disabled' || String(c.id) === state.selectedCredId),
-  )
+  const declared = declaredPackForFilter(state.packJson)
+  const activeConnections = state.connections.filter((c) => {
+    if (String(c.id) === state.selectedCredId) return c.pack_compatible !== false
+    if (declared) return isCompatiblePackConnection(c, declared)
+    return c.pack_compatible !== false && c.health !== 'disabled'
+  })
   return (
     <FormFrame id={ADD_FORMS.connector}>
       <ConnectorPackEditor
@@ -119,39 +135,46 @@ function ConnectorForm({ state }: StateOnly) {
 export function CustomConnectorsSection({ state, opening, onAddConnector, onAddConnection }: CustomConnectorsSectionProps) {
   if (state.available !== true) return null
   const formOpen = state.showEditor || state.showNewConnection
+  const summary = state.loadError ? 'Could not be loaded' : connectorsSummary(state.packs, state.connections)
   return (
     <SettingsCard
       id={DEVELOPER_BLOCKS.connectors} testId="custom-connectors-section" title={CONNECTORS_TITLE} description={CONNECTORS_LINE}
-      summary={connectorsSummary(state.packs, state.connections)} unsaved={formOpen && !opening.open} {...opening}
+      summary={summary} unsaved={formOpen && !opening.open} {...opening}
     >
       <BlockBody>
-        <StatusLine message={state.statusMsg} />
-        {state.showNewConnection && <ConnectionForm state={state} />}
-        <ConnectorConnectionsList
-          connections={state.connections}
-          testingId={state.testingCredId}
-          onTest={(conn) => void state.handleTestConnection(conn)}
-          onAdd={state.showNewConnection ? null : onAddConnection}
-        />
-        <GitHubAppLink />
-        <StarterPacks state={state} />
-        {state.showEditor && <ConnectorForm state={state} />}
-        <ConnectorInstalledPacks
-          packs={state.packs}
-          connections={state.connections}
-          busy={state.busy}
-          dryRunArgs={state.dryRunArgs}
-          onDryRunArgsChange={state.setDryRunArgs}
-          onDryRun={(p) => void state.handleDryRun(p)}
-          onEdit={state.startEdit}
-          onAttachCredential={state.handleAttachCredential}
-          onRemove={state.handleRemove}
-          onAdd={state.showEditor ? null : onAddConnector}
-        />
-        {state.dryRunOutput && (
-          <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] whitespace-pre-wrap">
-            {state.dryRunOutput}
-          </pre>
+        {state.loadError ? (
+          <LoadFailedBlock onRetry={() => void state.refresh()} message={state.loadError} testId="custom-connectors-load-error" />
+        ) : (
+          <>
+            <StatusLine message={state.statusMsg} />
+            {state.showNewConnection && <ConnectionForm state={state} />}
+            <ConnectorConnectionsList
+              connections={state.connections}
+              testingId={state.testingCredId}
+              onTest={(conn) => void state.handleTestConnection(conn)}
+              onAdd={state.showNewConnection ? null : onAddConnection}
+            />
+            <GitHubAppLink />
+            <StarterPacks state={state} />
+            {state.showEditor && <ConnectorForm state={state} />}
+            <ConnectorInstalledPacks
+              packs={state.packs}
+              connections={state.connections}
+              busy={state.busy}
+              dryRunArgs={state.dryRunArgs}
+              onDryRunArgsChange={state.setDryRunArgs}
+              onDryRun={(p) => void state.handleDryRun(p)}
+              onEdit={state.startEdit}
+              onAttachCredential={state.handleAttachCredential}
+              onRemove={state.handleRemove}
+              onAdd={state.showEditor ? null : onAddConnector}
+            />
+            {state.dryRunOutput && (
+              <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] whitespace-pre-wrap">
+                {state.dryRunOutput}
+              </pre>
+            )}
+          </>
         )}
       </BlockBody>
     </SettingsCard>

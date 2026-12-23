@@ -54,10 +54,15 @@ export function useDeveloperBlocks(partnerToolsEnabled: boolean | null | undefin
   const sandboxes = useCodingSandboxes()
   const showForm = useShowForm()
 
-  const connectorsCard = useCardIdOfVisit(DEVELOPER_BLOCKS.connectors, connectors.available === true, faultyConnections(connectors.connections))
-  const serversCard = useCardIdOfVisit(DEVELOPER_BLOCKS.servers, servers.available === true, serversWithoutAgents(servers.servers))
-  const datasourcesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.datasources, datasources.available === true, faultyDatasources(datasources.datasources))
-  const sandboxesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.sandboxes, sandboxes.status !== null, failedSandboxes(sandboxes.status?.sessions ?? []))
+  const connectorsFaults = connectors.loadError ? ['load-error'] : faultyConnections(connectors.connections)
+  const serversFaults = servers.loadError ? ['load-error'] : serversWithoutAgents(servers.servers)
+  const datasourcesFaults = datasources.loadError ? ['load-error'] : faultyDatasources(datasources.datasources)
+  const sandboxesFaults = sandboxes.loadError ? ['load-error'] : failedSandboxes(sandboxes.status?.sessions ?? [])
+
+  const connectorsCard = useCardIdOfVisit(DEVELOPER_BLOCKS.connectors, connectors.available === true, connectorsFaults)
+  const serversCard = useCardIdOfVisit(DEVELOPER_BLOCKS.servers, servers.available === true, serversFaults)
+  const datasourcesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.datasources, datasources.available === true, datasourcesFaults)
+  const sandboxesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.sandboxes, sandboxes.status !== null || sandboxes.loadError !== null, sandboxesFaults)
   const shown = useMemo(
     () => [connectorsCard, serversCard, datasourcesCard, sandboxesCard].filter((id): id is string => id !== null),
     [connectorsCard, serversCard, datasourcesCard, sandboxesCard],

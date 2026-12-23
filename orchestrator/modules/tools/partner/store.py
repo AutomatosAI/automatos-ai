@@ -187,7 +187,7 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
     _check_credential(db, workspace_id, credential_id, pack=pack)
 
     tool_id = tool_id_for(pack.name)
-    row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()
+    row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).with_for_update().first()
     existing_cfg = row.configuration if row is not None and isinstance(row.configuration, dict) else {}
     existing_module_id = existing_cfg.get(MODULE_ID_KEY)
     if existing_module_id:

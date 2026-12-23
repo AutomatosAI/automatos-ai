@@ -50,3 +50,36 @@ export function NoneYet({ text, action, onAdd }: NoneYetProps) {
 export function FormFrame({ id, children }: { readonly id: string; readonly children: ReactNode }) {
   return <div id={id} className="scroll-mt-20">{children}</div>
 }
+
+export const LOAD_FAILED_LINE = 'Could not be loaded.'
+export const TRY_AGAIN = 'Try again'
+
+/**
+ * PRD-318 US-204.5 — Hide a developer block only when the feature is off on this install (404) or
+ * the person may not see it (403). A 500 or network error shows "Could not be loaded" + Try again.
+ */
+export function isHiddenStatus(err: unknown): boolean {
+  const status = typeof err === 'object' && err !== null ? (err as { status?: unknown }).status : undefined
+  if (typeof status === 'number') return status === 403 || status === 404
+  const msg = err instanceof Error ? err.message : ''
+  return /\bHTTP (403|404)\b/i.test(msg)
+}
+
+export function LoadFailedBlock({
+  onRetry,
+  message = LOAD_FAILED_LINE,
+  testId,
+}: {
+  readonly onRetry: () => void
+  readonly message?: string
+  readonly testId?: string
+}) {
+  return (
+    <div role="alert" data-testid={testId} className="flex flex-wrap items-center gap-3">
+      <p className="m-0 text-[13px] text-foreground">{message}</p>
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onRetry}>
+        {TRY_AGAIN}
+      </Button>
+    </div>
+  )
+}

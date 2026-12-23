@@ -13,6 +13,7 @@ import { KeyRound } from 'lucide-react'
 
 import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { getCredentialTypeByName } from '@/lib/api/credentials'
+import { useRequireFreshStepUp } from '@/lib/theme-host/api'
 import { ADD_CONNECTION } from './developer-copy'
 
 interface FieldSpec {
@@ -199,6 +200,7 @@ function buildCredentialPayload(spec: DriverSpec, values: Record<string, string>
 }
 
 export function ConnectorCredentialForm({ onCreated, onCancel }: Props) {
+  useRequireFreshStepUp(true)
   const [driverName, setDriverName] = useState<string>(DIRECT_AUTH_DRIVERS[0].typeName)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')

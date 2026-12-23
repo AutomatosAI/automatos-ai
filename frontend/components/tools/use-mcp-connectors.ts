@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
-import { listCredentials, type Credential } from '@/lib/api/credentials'
+import type { Credential } from '@/lib/api/credentials'
+import { listAllCredentials } from '@/lib/api/list-all-credentials'
+import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import {
   formatAgentIdsError,
   parseAgentIdsInput,
@@ -71,8 +73,7 @@ function useBusyAction(setBusy: (b: boolean) => void) {
 
 async function fetchActiveCredentials(): Promise<Credential[]> {
   try {
-    const raw = await listCredentials({ active_only: true })
-    return Array.isArray(raw) ? raw : raw?.items ?? []
+    return await listAllCredentials({ active_only: true })
   } catch {
     return []
   }
@@ -138,6 +139,7 @@ function useMcpServerFields() {
 
 function useMcpConnectorData() {
   const [available, setAvailable] = useState<boolean | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
   const [credentials, setCredentials] = useState<Credential[]>([])
   const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
@@ -146,6 +148,7 @@ function useMcpConnectorData() {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
       setServers(res?.servers ?? [])
+      setLoadError(null)
       setAvailable(true)
       const [creds, workspaceAgents] = await Promise.all([
         fetchActiveCredentials(),
@@ -153,8 +156,14 @@ function useMcpConnectorData() {
       ])
       setCredentials(creds)
       setAgents(workspaceAgents)
-    } catch {
-      setAvailable(false)
+    } catch (err) {
+      if (isHiddenStatus(err)) {
+        setLoadError(null)
+        setAvailable(false)
+      } else {
+        setLoadError(LOAD_FAILED_LINE)
+        setAvailable(true)
+      }
     }
   }, [])
 
@@ -162,11 +171,11 @@ function useMcpConnectorData() {
     void refresh()
   }, [refresh])
 
-  return { available, servers, credentials, agents, refresh }
+  return { available, loadError, servers, credentials, agents, refresh }
 }
 
 export function useMcpConnectors() {
-  const { available, servers, credentials, agents, refresh } = useMcpConnectorData()
+  const { available, loadError, servers, credentials, agents, refresh } = useMcpConnectorData()
   const [showForm, setShowForm] = useState(false)
   const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -209,7 +218,7 @@ export function useMcpConnectors() {
   })
 
   return {
-    ...fields, available, servers, credentials, agents, showForm, openAddForm, resetForm, editing, startEdit,
+    ...fields, available, loadError, refresh, servers, credentials, agents, showForm, openAddForm, resetForm, editing, startEdit,
     statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }

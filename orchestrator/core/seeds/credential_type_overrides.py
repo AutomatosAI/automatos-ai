@@ -9,10 +9,12 @@ in its final shape, and left alone while it stays that way.
 """
 from __future__ import annotations
 
+import copy
 from types import MappingProxyType
 from typing import Any, Dict, Mapping
 
 LINKEDIN_COMMUNITY_MANAGEMENT = "linkedInCommunityManagementOAuth2Api"
+SHOPIFY_ACCESS_TOKEN_API = "shopifyAccessTokenApi"
 
 _LINKEDIN_SCHEMA = (
     {"displayName": "Client ID", "name": "client_id", "type": "string", "required": True,
@@ -27,12 +29,27 @@ _LINKEDIN_SCHEMA = (
      "description": "e.g. urn:li:organization:108072660"},
 )
 
+# PRD-318 US-204.6: Shopify Admin API tokens (shpat_*) do not need appSecretKey;
+# Partner App Client IDs still require it (checked in the Shopify bridge & add form).
+_SHOPIFY_ACCESS_TOKEN_SCHEMA: Mapping[str, Any] = MappingProxyType({
+    "type": "object",
+    "required": ["shopSubdomain", "accessToken"],
+    "properties": {
+        "accessToken": {"type": "string", "title": "Access Token", "format": "password"},
+        "appSecretKey": {"type": "string", "title": "APP Secret Key", "format": "password"},
+        "shopSubdomain": {"type": "string", "title": "Shop Subdomain"},
+    },
+})
+
 # The fields each overridden type's row carries instead of the seed file's.
 OVERRIDES: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     LINKEDIN_COMMUNITY_MANAGEMENT: MappingProxyType({
         "schema_definition": _LINKEDIN_SCHEMA,
         "category": "social",
         "description": "LinkedIn Community Management API — posts images to organization pages",
+    }),
+    SHOPIFY_ACCESS_TOKEN_API: MappingProxyType({
+        "schema_definition": _SHOPIFY_ACCESS_TOKEN_SCHEMA,
     }),
 })
 
@@ -42,5 +59,9 @@ def with_overrides(cred: Mapping[str, Any]) -> Dict[str, Any]:
     override = OVERRIDES.get(cred.get("name"), {})
     merged = {**cred, **override}
     if "schema_definition" in override:
-        merged["schema_definition"] = [dict(field) for field in override["schema_definition"]]
+        sd = override["schema_definition"]
+        if isinstance(sd, (list, tuple)):
+            merged["schema_definition"] = [dict(field) for field in sd]
+        else:
+            merged["schema_definition"] = copy.deepcopy(dict(sd))
     return merged

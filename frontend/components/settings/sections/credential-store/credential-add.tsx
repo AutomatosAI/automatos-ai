@@ -15,6 +15,7 @@ import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { Credential, CredentialType } from '@/lib/api/credentials'
+import { useRequireFreshStepUp } from '@/lib/theme-host/api'
 
 import { AddFields } from './add-fields'
 import { BackLink } from './back-link'
@@ -31,6 +32,7 @@ const POPUP_FEATURES = 'width=600,height=720,menubar=no,toolbar=no,location=no'
 const POPUP_NAME = 'credential-install'
 
 function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
+  useRequireFreshStepUp(true)
   const router = useRouter()
   const refresh = useRefreshCredentials()
   const [done, setDone] = useState<{ readonly saved: Credential; readonly note: BridgeNote } | null>(null)

@@ -9,17 +9,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
+import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import { isSandboxStatus } from './sandbox-types'
 import type { SandboxStatusView } from './sandbox-types'
 
-/** The answer, or null when there is none to draw: the route refuses who may not manage the workspace, and an
- * install without sandboxes has no such route. The block then hides, which is what it says. */
-async function readStatus(withInactive: boolean): Promise<SandboxStatusView | null> {
+type SandboxReadResult =
+  | { readonly kind: 'ok'; readonly status: SandboxStatusView }
+  | { readonly kind: 'hidden' }
+  | { readonly kind: 'error' }
+
+/** The answer, hidden on 403/404 (not installed or not allowed), or error on 500/network. */
+async function readStatus(withInactive: boolean): Promise<SandboxReadResult> {
   try {
     const answer = await apiClient.get<unknown>(`/api/sandboxes/status?include_inactive=${withInactive ? 'true' : 'false'}`)
-    return isSandboxStatus(answer) ? answer : null
-  } catch {
-    return null
+    return isSandboxStatus(answer) ? { kind: 'ok', status: answer } : { kind: 'hidden' }
+  } catch (err) {
+    return isHiddenStatus(err) ? { kind: 'hidden' } : { kind: 'error' }
   }
 }
 
@@ -30,6 +35,7 @@ async function destroySession(sessionId: string): Promise<string> {
 
 export function useCodingSandboxes() {
   const [status, setStatus] = useState<SandboxStatusView | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   /** The first read has come back, with a block to draw or without one. */
   const [settled, setSettled] = useState(false)
   const [includeInactive, setIncludeInactive] = useState(false)
@@ -42,9 +48,18 @@ export function useCodingSandboxes() {
   const read = useCallback(async (withInactive: boolean, keepExistingOnError = false) => {
     const seq = ++reqSeq.current
     setLoading(true)
-    const answer = await readStatus(withInactive)
+    const result = await readStatus(withInactive)
     if (seq !== reqSeq.current) return
-    if (answer !== null || !keepExistingOnError) setStatus(answer)
+    if (result.kind === 'ok') {
+      setStatus(result.status)
+      setLoadError(null)
+    } else if (result.kind === 'hidden') {
+      if (!keepExistingOnError) setStatus(null)
+      setLoadError(null)
+    } else {
+      if (!keepExistingOnError) setStatus(null)
+      setLoadError(LOAD_FAILED_LINE)
+    }
     setLoading(false)
     setSettled(true)
   }, [])
@@ -67,7 +82,7 @@ export function useCodingSandboxes() {
   }
 
   return {
-    status, settled, includeInactive, setIncludeInactive, loading, confirmingId, setConfirmingId, notice,
+    status, loadError, settled, includeInactive, setIncludeInactive, loading, confirmingId, setConfirmingId, notice,
     refresh: () => read(includeInactive, true), handleDestroy,
   }
 }

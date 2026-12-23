@@ -25,11 +25,15 @@ interface Props {
 
 export function isCompatiblePackConnection(
   conn: ConnectorConnectionView,
-  pack: Pick<InstalledPackView, 'schema' | 'auth_driver'>,
+  pack: Pick<InstalledPackView, 'schema' | 'auth_driver' | 'pack'>,
 ): boolean {
   if (conn.health === 'disabled' || conn.pack_compatible === false) return false
   if (pack.schema === 'automatos-partner-pack/v2') {
-    return !pack.auth_driver || conn.driver === pack.auth_driver
+    const rawPack = pack.pack
+    const declared = rawPack
+      ? (typeof rawPack.auth_driver === 'string' && rawPack.auth_driver.trim() ? rawPack.auth_driver.trim() : null)
+      : pack.auth_driver
+    return !declared || conn.driver === declared
   }
   return conn.driver === 'generic_api'
 }

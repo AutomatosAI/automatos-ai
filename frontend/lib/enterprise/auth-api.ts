@@ -44,6 +44,8 @@ export interface WhoAmI {
   }
   readonly session?: {
     readonly auth_time?: string | number | null
+    readonly step_up_max_age_minutes?: number | null
+    readonly step_up_expires_at?: string | null
   }
   readonly workspaces: readonly HeldWorkspace[]
   readonly in_no_workspace: boolean

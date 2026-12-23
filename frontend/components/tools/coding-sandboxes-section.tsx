@@ -13,7 +13,7 @@ import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { AuditTrail, DestroyQuestion, SessionsTable, StatusTile, formatTtl } from './coding-sandboxes-parts'
 import { SANDBOXES_LINE, SANDBOXES_TITLE, sandboxesSummary } from './developer-copy'
-import { BlockBody, StatusLine } from './developer-parts'
+import { BlockBody, LoadFailedBlock, StatusLine } from './developer-parts'
 import { sandboxesReady } from './sandbox-types'
 import type { SandboxStatusView } from './sandbox-types'
 import type { CodingSandboxesState } from './use-coding-sandboxes'
@@ -76,29 +76,36 @@ function ListControls({ state }: Pick<CodingSandboxesSectionProps, 'state'>) {
 }
 
 export function CodingSandboxesSection({ state, opening }: CodingSandboxesSectionProps) {
-  const { status, includeInactive } = state
-  if (!status) return null
+  const { status, includeInactive, loadError } = state
+  if (!status && !loadError) return null
+  const summary = status ? sandboxesSummary(status, sandboxesReady(status)) : 'Could not be loaded'
   return (
     <SettingsCard
       id={DEVELOPER_BLOCKS.sandboxes} testId="coding-sandboxes-section" title={SANDBOXES_TITLE} description={SANDBOXES_LINE}
-      summary={sandboxesSummary(status, sandboxesReady(status))} {...opening}
+      summary={summary} {...opening}
     >
       <BlockBody>
-        <ListControls state={state} />
-        <StatusLine message={state.notice} />
-        <ReadinessTiles status={status} />
-        <div className="space-y-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {includeInactive ? `Recent Sessions (${status.sessions.length})` : `Active Sandboxes (${status.sessions.length})`}
-          </h3>
-          <SessionsTable sessions={status.sessions} onAskDestroy={state.setConfirmingId} />
-        </div>
-        <DestroyQuestion
-          session={status.sessions.find((session) => session.session_id === state.confirmingId)}
-          onClose={() => state.setConfirmingId(null)}
-          onDestroy={state.handleDestroy}
-        />
-        <AuditTrail audits={status.recent_audits} />
+        {!status ? (
+          <LoadFailedBlock onRetry={() => void state.refresh()} message={loadError ?? undefined} testId="coding-sandboxes-load-error" />
+        ) : (
+          <>
+            <ListControls state={state} />
+            <StatusLine message={state.notice} />
+            <ReadinessTiles status={status} />
+            <div className="space-y-2">
+              <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {includeInactive ? `Recent Sessions (${status.sessions.length})` : `Active Sandboxes (${status.sessions.length})`}
+              </h3>
+              <SessionsTable sessions={status.sessions} onAskDestroy={state.setConfirmingId} />
+            </div>
+            <DestroyQuestion
+              session={status.sessions.find((session) => session.session_id === state.confirmingId)}
+              onClose={() => state.setConfirmingId(null)}
+              onDestroy={state.handleDestroy}
+            />
+            <AuditTrail audits={status.recent_audits} />
+          </>
+        )}
       </BlockBody>
     </SettingsCard>
   )

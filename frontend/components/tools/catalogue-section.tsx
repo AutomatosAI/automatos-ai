@@ -20,6 +20,7 @@ import { AppGrid, SectionHeading } from './app-grid'
 import type { AppView } from './app-view'
 import { CatalogueCard } from './catalogue-card'
 import { ALL_APPS_TITLE, ALL_CATEGORIES, NO_CATALOGUE_MATCH } from './copy'
+import { LoadFailedBlock } from './developer-parts'
 import type { ConnectProps } from './needs-connecting-section'
 import type { CategoryOption } from './use-tools-page'
 
@@ -91,6 +92,8 @@ interface CatalogueSectionProps extends ConnectProps {
   readonly apps: readonly AppView[]
   readonly total: number | undefined
   readonly loading: boolean
+  readonly error?: boolean
+  readonly onRetry?: () => void
   readonly fetching: boolean
   readonly hasMore: boolean
   readonly onMore: () => void
@@ -102,7 +105,7 @@ interface CatalogueSectionProps extends ConnectProps {
 }
 
 export function CatalogueSection(props: CatalogueSectionProps) {
-  const { apps, total, loading, fetching, hasMore, categories, category, onCategory, viewMode, onOpen, permission, connecting, onConnect } = props
+  const { apps, total, loading, error, onRetry, fetching, hasMore, categories, category, onCategory, viewMode, onOpen, permission, connecting, onConnect } = props
   const rows = useCatalogueRows(props)
   const nextPageLoading = fetching && hasMore && rows.shown.length === apps.length
   return (
@@ -115,7 +118,9 @@ export function CatalogueSection(props: CatalogueSectionProps) {
     >
       <SectionHeading title={ALL_APPS_TITLE} count={total} />
       <CategoryPills categories={categories} selected={category} onSelect={onCategory} />
-      {!loading && apps.length === 0 ? (
+      {!loading && error && apps.length === 0 ? (
+        <LoadFailedBlock onRetry={onRetry ?? (() => {})} testId="catalogue-load-error" />
+      ) : !loading && apps.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-8">{NO_CATALOGUE_MATCH}</p>
       ) : (
         <AppGrid viewMode={viewMode} testId="catalogue-grid">

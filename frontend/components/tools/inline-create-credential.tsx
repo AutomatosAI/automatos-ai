@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { useCredentialRequests, type CreateCredential } from '@/components/shared/credentials/use-credential-requests'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { isSaaS } from '@/lib/auth-edition'
+import { useRequireFreshStepUp } from '@/lib/theme-host/api'
 import {
   listCredentialTypes,
   type Credential,
@@ -214,6 +215,7 @@ export function InlineCreateCredential({
   readonly onCreated: (cred: Credential) => void
   readonly onCancel: () => void
 }) {
+  useRequireFreshStepUp(true)
   const { workspaceId } = useWorkspace()
   const [name, setName] = useState('')
   const [sourceKind, setSourceKind] = useState<CredentialSourceKind>('internal_encrypted')

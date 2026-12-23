@@ -27,14 +27,18 @@ def _uuid(val: Any) -> UUID:
 
 
 def _workspace_agents(db: Any, workspace_id: Any, agent_ids: Iterable[int]) -> List[Any]:
-    """The workspace's agents with these ids, locked for this transaction so a concurrent edit of the
-    same agent cannot write its whole configuration over this one; no query when there are none."""
+    """The workspace's agents with these ids, locked in ascending id order for this transaction so
+    concurrent edits cannot overwrite each other or deadlock; no query when there are none."""
     from core.models import Agent
 
     ids = sorted(set(agent_ids))
     if not ids:
         return []
-    query = db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids))
+    query = (
+        db.query(Agent)
+        .filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids))
+        .order_by(Agent.id.asc())
+    )
     return query.with_for_update().all()
 
 
@@ -47,12 +51,14 @@ def checked_agents_for_grant(
     error_cls: Type[Exception] = McpConfigError,
     missing_message: str = "These agent ids name no agent of this workspace: {ids}.",
 ) -> Dict[int, Any]:
-    """Shared dual-grant lookup (PRD-295 MCP-Out · PRD-318 US-102): lock and return the workspace's
-    agents named by ``agent_ids``. Raises ``error_cls`` when any newly listed id names no agent of
-    this workspace; previously stored ids whose agent was since deleted are dropped cleanly."""
+    """Shared dual-grant lookup (PRD-295 MCP-Out · PRD-318 US-102): lock the union of requested
+    and previously granted workspace agents in ascending id order, then return the requested ones.
+    Raises ``error_cls`` when any newly listed id names no agent of this workspace; previously
+    stored ids whose agent was since deleted are dropped cleanly."""
     wanted = sorted(set(agent_ids))
-    found = {int(agent.id): agent for agent in _workspace_agents(db, workspace_id, wanted)}
     stored = set(already)
+    locked = {int(agent.id): agent for agent in _workspace_agents(db, workspace_id, set(wanted) | stored)}
+    found = {agent_id: locked[agent_id] for agent_id in wanted if agent_id in locked}
     missing = [agent_id for agent_id in wanted if agent_id not in found and agent_id not in stored]
     if missing:
         raise error_cls(missing_message.format(ids=", ".join(str(i) for i in missing), missing=missing))
@@ -145,7 +151,13 @@ def revoke_agent_config_grant(
     """Take ``entry_name`` off ``configuration[config_key]`` on every agent of the workspace."""
     from core.models import Agent
 
-    for agent in db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id)).with_for_update().all():
+    for agent in (
+        db.query(Agent)
+        .filter(Agent.workspace_id == _uuid(workspace_id))
+        .order_by(Agent.id.asc())
+        .with_for_update()
+        .all()
+    ):
         configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
         raw = configuration.get(config_key)
         if isinstance(raw, (list, tuple)) and any(

@@ -49,11 +49,11 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   const fetchCredentials = async () => {
     try {
       // Use apiClient instead of fetch to handle authentication
-      const { listCredentials } = await import('@/lib/api/credentials')
-      const data = await listCredentials({ active_only: true })
+      const { listAllCredentials } = await import('@/lib/api/list-all-credentials')
+      const data = await listAllCredentials({ active_only: true })
       
       // Filter for database credentials
-      const dbCreds = (Array.isArray(data) ? data : data.items || []).filter((cred: any) => {
+      const dbCreds = data.filter((cred: any) => {
         const typeName = (cred.credential_type_name || '').toLowerCase()
         const displayName = (cred.credential_type_display_name || '').toLowerCase()
         const name = (cred.name || '').toLowerCase()

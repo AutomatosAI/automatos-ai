@@ -219,6 +219,8 @@ export async function listCredentials(params?: {
   return response.data || response
 }
 
+export { listAllCredentials } from './list-all-credentials'
+
 /**
  * Get a specific credential
  */

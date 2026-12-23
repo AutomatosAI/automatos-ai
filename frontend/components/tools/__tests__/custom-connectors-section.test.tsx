@@ -251,7 +251,7 @@ describe('PRD-318 US-102: edit, tick list, not reaching, missing connection, mod
       agents: [1],
       agent_details: [{ id: 1, name: 'Writer', reaching: false }],
       not_reaching_agents: [{ id: 1, name: 'Writer' }],
-      pack: { schema: 'automatos-partner-pack/v2', name: 'acmeapi', title: 'Acme API', version: '1.0.0', tools: [] },
+      pack: { schema: 'automatos-partner-pack/v2', name: 'acmeapi', title: 'Acme API', version: '1.0.0', auth_driver: 'generic_api', tools: [] },
       tools: [{ name: 'acmeapi_orders', description: 'Orders', operations: ['list_orders'] }],
     }
     const modulePack = {

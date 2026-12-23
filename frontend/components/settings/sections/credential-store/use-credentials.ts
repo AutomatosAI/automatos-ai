@@ -15,36 +15,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspace } from '@/hooks/use-workspace'
 import type { ApiHttpError } from '@/lib/api-client'
 import {
-  getCredential, getCredentialType, listCredentialTypes, listCredentials,
+  getCredential, getCredentialType, listCredentialTypes,
   type CredentialType,
 } from '@/lib/api/credentials'
+import { listAllCredentials } from '@/lib/api/list-all-credentials'
 
 import { plainValues, setSecretNames, type CredentialRow, type CredentialWithData } from './credential-model'
 
 const ROOT = ['credential-store'] as const
-const PAGE_SIZE = 100
 
 const listKey = (workspaceId: string | null) => [...ROOT, 'list', workspaceId] as const
 const detailKey = (workspaceId: string | null, id: number) => [...ROOT, 'detail', workspaceId, id] as const
 const TYPES_KEY = [...ROOT, 'types'] as const
 
-type Page = Awaited<ReturnType<typeof listCredentials>>
-
-function itemsOf(page: Page): CredentialRow[] {
-  const items = Array.isArray(page) ? page : page?.items
-  if (!Array.isArray(items)) throw new Error('Unexpected answer from the credentials list')
-  return items
-}
-
 async function readAll(): Promise<CredentialRow[]> {
-  let rows: CredentialRow[] = []
-  for (let skip = 0; ; skip += PAGE_SIZE) {
-    const page = await listCredentials({ active_only: true, skip, limit: PAGE_SIZE })
-    const items = itemsOf(page)
-    rows = [...rows, ...items]
-    const total = Array.isArray(page) ? items.length : page.total
-    if (items.length === 0 || Array.isArray(page) || rows.length >= total) return rows
-  }
+  return (await listAllCredentials({ active_only: true })) as CredentialRow[]
 }
 
 export function useCredentialList() {

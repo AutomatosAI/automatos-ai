@@ -70,6 +70,7 @@ export function TelemetryDatasourceRow({
   ds,
   test,
   busy,
+  canManage = true,
   onTest,
   onEdit,
   onDelete,
@@ -77,6 +78,7 @@ export function TelemetryDatasourceRow({
   readonly ds: TelemetryDatasource
   readonly test: TelemetryDatasourceTestResult | undefined
   readonly busy: boolean
+  readonly canManage?: boolean
   readonly onTest: () => void
   readonly onEdit: () => void
   readonly onDelete: () => void
@@ -140,17 +142,19 @@ export function TelemetryDatasourceRow({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-1.5">
-        <button type="button" disabled={busy} onClick={onTest} className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50">
-          Test Connection
-        </button>
-        <button type="button" disabled={busy} onClick={onEdit} aria-label={`Edit ${ds.name}`} className="rounded border border-border p-1.5 hover:bg-muted disabled:opacity-50">
-          <Pencil className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" disabled={busy} onClick={onDelete} aria-label={`Delete ${ds.name}`} className="rounded border border-border p-1.5 text-destructive hover:bg-destructive/10 disabled:opacity-50">
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      {canManage && (
+        <div className="flex items-center gap-1.5">
+          <button type="button" disabled={busy} onClick={onTest} className="rounded border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50">
+            Test Connection
+          </button>
+          <button type="button" disabled={busy} onClick={onEdit} aria-label={`Edit ${ds.name}`} className="rounded border border-border p-1.5 hover:bg-muted disabled:opacity-50">
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" disabled={busy} onClick={onDelete} aria-label={`Delete ${ds.name}`} className="rounded border border-border p-1.5 text-destructive hover:bg-destructive/10 disabled:opacity-50">
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </li>
   )
 }

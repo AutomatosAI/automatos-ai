@@ -63,7 +63,11 @@ export interface AppLists {
   readonly catalogueTotal: number | undefined
   readonly categories: readonly CategoryOption[]
   readonly workspaceLoading: boolean
+  readonly workspaceError: boolean
+  readonly retryWorkspace: () => void
   readonly catalogueLoading: boolean
+  readonly catalogueError: boolean
+  readonly retryCatalogue: () => void
   readonly catalogueFetching: boolean
   readonly hasMore: boolean
   readonly loadMore: () => void
@@ -79,7 +83,7 @@ function categoryOptions(data: readonly Partial<CategoryOption>[] | undefined): 
 }
 
 function useWorkspaceLists(search: string, sortBy: SortKey) {
-  const { data, isLoading } = useWorkspaceApps()
+  const { data, isLoading, isError, refetch } = useWorkspaceApps()
   const allConnected = useMemo(() => (data?.apps ?? []).map(connectedAppView), [data])
   const allNeeded = useMemo(() => (data?.needs_connecting ?? []).map(needsConnectingView), [data])
   const connected = useMemo(
@@ -87,21 +91,25 @@ function useWorkspaceLists(search: string, sortBy: SortKey) {
     [allConnected, search, sortBy],
   )
   const needed = useMemo(() => allNeeded.filter((app) => matchesSearch(app, search)), [allNeeded, search])
-  return { allConnected, allNeeded, connected, needed, isLoading }
+  const retry = useCallback(() => { void refetch() }, [refetch])
+  return { allConnected, allNeeded, connected, needed, isLoading, isError, retry }
 }
 
 function useCatalogueList(serverSearch: string, category: string | null) {
   const query = useToolsCatalogue({ search: serverSearch, category })
   const pages = query.data?.pages
   const catalogue = useMemo(() => (pages ?? []).flatMap((page) => page.apps.map(catalogueAppView)), [pages])
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = query
   const loadMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  const retryCatalogue = useCallback(() => { void refetch() }, [refetch])
   return {
     catalogue,
     catalogueTotal: pages?.[0]?.total_apps,
     catalogueLoading: query.isLoading,
+    catalogueError: query.isError,
+    retryCatalogue,
     catalogueFetching: query.isFetching,
     hasMore: !!hasNextPage,
     loadMore,
@@ -131,6 +139,8 @@ export function useAppLists(controls: ToolsControls): AppLists {
     connected: workspace.connected,
     needed: workspace.needed,
     workspaceLoading: workspace.isLoading,
+    workspaceError: workspace.isError,
+    retryWorkspace: workspace.retry,
     categories,
     find,
     ...catalogue,

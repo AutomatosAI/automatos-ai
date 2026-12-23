@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
@@ -10,6 +10,7 @@ import type {
   InstalledPackView,
   StarterPackView,
 } from './connector-types'
+import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import { formatAgentIdsError, parseAgentIdsInput, type McpWorkspaceAgent } from './mcp-connector-types'
 
 function parseJsonObject(raw: string): Record<string, unknown> | null {
@@ -49,27 +50,46 @@ async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
   }
 }
 
-async function fetchConnectorBundle(knownEnabled: boolean) {
+type ConnectorBundleResult =
+  | {
+      readonly kind: 'ok'
+      readonly packs: InstalledPackView[]
+      readonly connections: ConnectorConnectionView[]
+      readonly starters: StarterPackView[]
+      readonly agents: McpWorkspaceAgent[]
+    }
+  | { readonly kind: 'hidden' }
+  | { readonly kind: 'error' }
+
+async function fetchConnectorBundle(knownEnabled: boolean): Promise<ConnectorBundleResult> {
   if (knownEnabled) {
-    const [packsRes, connRes, catRes, agents] = await Promise.all([
-      apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs').catch(() => null),
+    let packsRes: { packs?: InstalledPackView[] } | null = null
+    let packsErr: unknown = null
+    const [, connRes, catRes, agents] = await Promise.all([
+      apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs').then(
+        (res) => { packsRes = res },
+        (err) => { packsErr = err },
+      ),
       apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
       apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog').catch(() => null),
       fetchWorkspaceAgents(),
     ])
-    if (packsRes === null) return null
+    if (packsErr !== null || packsRes === null) {
+      return isHiddenStatus(packsErr) ? { kind: 'hidden' } : { kind: 'error' }
+    }
     return {
-      packs: packsRes?.packs ?? [],
+      kind: 'ok',
+      packs: (packsRes as { packs?: InstalledPackView[] }).packs ?? [],
       connections: connRes?.connections ?? [],
       starters: catRes?.starters ?? [],
       agents,
     }
   }
-  let packsRes: { packs?: InstalledPackView[] } | null
+  let packsRes: { packs?: InstalledPackView[] }
   try {
     packsRes = await apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs')
-  } catch {
-    return null
+  } catch (err) {
+    return isHiddenStatus(err) ? { kind: 'hidden' } : { kind: 'error' }
   }
   const [connRes, catRes, agents] = await Promise.all([
     apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
@@ -77,6 +97,7 @@ async function fetchConnectorBundle(knownEnabled: boolean) {
     fetchWorkspaceAgents(),
   ])
   return {
+    kind: 'ok',
     packs: packsRes?.packs ?? [],
     connections: connRes?.connections ?? [],
     starters: catRes?.starters ?? [],
@@ -88,13 +109,19 @@ async function submitPackInstall(
   packJson: string,
   selectedCredId: string,
   agentIdsInput: string,
-  editing: boolean,
+  originalName: string | null,
 ) {
   const parsed = parseJsonObject(packJson)
   const name = parsed ? String(parsed.name || '').trim() : ''
   const credId = Number(selectedCredId)
   if (!parsed || !name || !Number.isFinite(credId) || credId <= 0) {
     return { ok: false, message: 'Provide valid pack JSON with a "name" and select a workspace connection.' }
+  }
+  if (originalName !== null && name !== originalName) {
+    return {
+      ok: false,
+      message: `Edit cannot rename "${originalName}" to "${name}". Remove the connector and install the new name.`,
+    }
   }
   const { ids: agents, invalidTokens } = parseAgentIdsInput(agentIdsInput)
   if (invalidTokens.length > 0) {
@@ -105,7 +132,10 @@ async function submitPackInstall(
     credential_id: credId,
     agents,
   })
-  return { ok: true, message: editing ? `Saved custom connector "${name}".` : `Installed custom connector "${name}".` }
+  return {
+    ok: true,
+    message: originalName !== null ? `Saved custom connector "${name}".` : `Installed custom connector "${name}".`,
+  }
 }
 
 async function executePackDryRun(pack: InstalledPackView, dryRunArgs: string): Promise<string> {
@@ -181,14 +211,18 @@ type DraftState = ReturnType<typeof useConnectorDraftState>
 type BusyRunner = ReturnType<typeof useBusyRunner>
 
 function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
+  const draftGen = useRef(0)
+
   const openAddForm = () => {
     if (draft.showEditor && draft.editingPack === null) return
+    draftGen.current += 1
     draft.resetDraft()
     draft.setStatusMsg(null)
     draft.setShowEditor(true)
   }
 
   const startEdit = (pack: InstalledPackView) => {
+    draftGen.current += 1
     const liveIds = pack.agent_details !== undefined ? pack.agent_details.map((a) => a.id) : pack.agents
     draft.setEditingPack(pack)
     draft.setPackJson(pack.pack ? JSON.stringify(pack.pack, null, 2) : '')
@@ -199,11 +233,13 @@ function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refr
   }
 
   const cancelEditor = () => {
+    draftGen.current += 1
     draft.resetDraft()
     draft.setShowEditor(false)
   }
 
   const loadStarter = (starter: StarterPackView) => {
+    draftGen.current += 1
     draft.resetDraft()
     draft.setPackJson(JSON.stringify(starter.pack, null, 2))
     draft.setShowEditor(true)
@@ -211,12 +247,19 @@ function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refr
   }
 
   const handleInstall = () => withBusy(async () => {
+    const startedGen = draftGen.current
     draft.setStatusMsg(null)
     try {
       const outcome = await submitPackInstall(
-        draft.packJson, draft.selectedCredId, draft.agentIdsInput, Boolean(draft.editingPack),
+        draft.packJson, draft.selectedCredId, draft.agentIdsInput, draft.editingPack?.name ?? null,
       )
-      if (outcome.ok) { draft.resetDraft(); draft.setShowEditor(false); await refresh() }
+      if (outcome.ok) {
+        if (draftGen.current === startedGen) {
+          draft.resetDraft()
+          draft.setShowEditor(false)
+        }
+        await refresh()
+      }
       draft.setStatusMsg(outcome.message)
     } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
   })
@@ -258,6 +301,7 @@ function useConnectorPackActions(draft: DraftState, withBusy: BusyRunner, refres
 
 export function useCustomConnectors(enabled?: boolean | null) {
   const [available, setAvailable] = useState<boolean | null>(enabled === false ? false : null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [packs, setPacks] = useState<InstalledPackView[]>([])
   const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
   const [starters, setStarters] = useState<StarterPackView[]>([])
@@ -268,11 +312,12 @@ export function useCustomConnectors(enabled?: boolean | null) {
 
   const refresh = useCallback(async () => {
     if (enabled === null) return
-    if (enabled === false) { setAvailable(false); return }
+    if (enabled === false) { setLoadError(null); setAvailable(false); return }
     const bundle = await fetchConnectorBundle(enabled === true)
-    if (!bundle) return setAvailable(false)
+    if (bundle.kind === 'hidden') { setLoadError(null); setAvailable(false); return }
+    if (bundle.kind === 'error') { setLoadError(LOAD_FAILED_LINE); setAvailable(true); return }
     setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters)
-    setAgents(bundle.agents); setAvailable(true)
+    setAgents(bundle.agents); setLoadError(null); setAvailable(true)
   }, [enabled])
 
   useEffect(() => { void refresh() }, [refresh])
@@ -281,7 +326,7 @@ export function useCustomConnectors(enabled?: boolean | null) {
   const packActions = useConnectorPackActions(draft, withBusy, refresh)
 
   return {
-    available, packs, connections, starters, agents, busy, testingCredId,
+    available, loadError, packs, connections, starters, agents, busy, testingCredId,
     handleTestConnection, refresh, ...editorActions, ...packActions, ...draft,
   }
 }
