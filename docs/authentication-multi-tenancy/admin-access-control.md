@@ -52,7 +52,7 @@ The system supports three primary system roles:
 *   `admin`: Platform management capabilities.
 *   `user`: Standard tenant user with no access to `/api/admin/*` endpoints.
 
-Administrative status is enforced through `_assert_admin` checks in the backend [orchestrator/api/admin_workspaces.py:53-56]() and role-based component wrapping in the frontend [frontend/components/auth/require-role.tsx:59-69]().
+Administrative status is enforced through `_assert_admin` checks in the backend [orchestrator/api/admin_workspaces.py:53-56](); the frontend reads the same role to decide which admin controls to show [frontend/contexts/role-context.tsx:34-88]().
 
 ---
 
@@ -134,7 +134,7 @@ sequenceDiagram
 Endpoints requiring admin access utilize the `_assert_admin` helper. This helper calls `caller_is_admin` to verify that the `UserContext` contains a role that satisfies the admin requirement [orchestrator/api/admin_workspaces.py:45-56]().
 
 ### Frontend Component Gating
-The `RequireAdmin` component is used to wrap UI elements. It uses the `useSystemRole` hook to check the `isAdmin` boolean, redirecting unauthorized users to `/chat` by default [frontend/components/auth/require-role.tsx:59-69]().
+Components read `isAdmin` from the `useSystemRole` hook (true for `admin` and `super_admin`) and leave admin controls out for everyone else [frontend/contexts/role-context.tsx:34-88](). This only hides controls: the backend check above is what refuses a request.
 
 ### Data Purge Safety
 The `_discover_scoped_tables` function dynamically identifies all tables containing a `workspace_id` column to ensure that new features are automatically included in the purge logic without manual updates to the admin service [orchestrator/services/workspace_purge.py:51-70]().
@@ -173,7 +173,7 @@ graph TD
     P -- Yes --> Q[PENDING_FAMILY_ROUTES]
     P -- No --> R[FAIL: Unclassified Mutating Route]
 ```
-**Sources:** [orchestrator/api/admin_workspaces.py:45-56](), [frontend/components/auth/require-role.tsx:59-69](), [orchestrator/services/workspace_purge.py:51-70](), [orchestrator/tests/test_p2w2_authz_boundary_sweep.py:1-30](), [orchestrator/tests/authz_sweep_probe.py:1-16]()
+**Sources:** [orchestrator/api/admin_workspaces.py:45-56](), [frontend/contexts/role-context.tsx:34-88](), [orchestrator/services/workspace_purge.py:51-70](), [orchestrator/tests/test_p2w2_authz_boundary_sweep.py:1-30](), [orchestrator/tests/authz_sweep_probe.py:1-16]()
 
 ---
 

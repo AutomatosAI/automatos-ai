@@ -28,7 +28,6 @@ const CLERK_FILES = [
   'app/sign-in/[[...rest]]/page.tsx',
   'app/sign-up/[[...rest]]/page.tsx',
   'app/sso-callback/page.tsx',
-  'components/auth/sign-in-form.tsx',
   'components/auth/user-profile-button.tsx',
   'components/clerk-api-client-provider.tsx',
   'components/providers.tsx',

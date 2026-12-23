@@ -22,7 +22,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/playbooks/page.tsx](frontend/app/playbooks/page.tsx)
 - [frontend/app/reset-password/page.tsx](frontend/app/reset-password/page.tsx)
 - [frontend/app/verify/page.tsx](frontend/app/verify/page.tsx)
-- [frontend/components/auth/sign-in-form.tsx](frontend/components/auth/sign-in-form.tsx)
 - [frontend/components/chatbot/__tests__/auto-now-mounts.test.ts](frontend/components/chatbot/__tests__/auto-now-mounts.test.ts)
 - [frontend/components/chatbot/__tests__/studio-chat-compact.test.tsx](frontend/components/chatbot/__tests__/studio-chat-compact.test.tsx)
 - [frontend/components/chatbot/__tests__/studio-surfaces-scope.test.ts](frontend/components/chatbot/__tests__/studio-surfaces-scope.test.ts)
