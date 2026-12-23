@@ -6,9 +6,11 @@ to the servers (``scheme://host:port``) it was bound for. One addition:
 - ``telemetry_credential_servers`` (a new table): the workspace, the credential, the server, who bound it and when.
   It goes with the workspace and with the credential; ``created_by`` is cleared when the person goes.
 
-The upgrade then writes, for every datasource already bound to a credential, its server for that credential, so the
-datasources that work today go on working; insert-if-absent, so a second run writes nothing. A datasource whose
-address does not read as a server's is left out (its run is refused until it is bound again).
+The upgrade then writes, for every datasource already bound to a credential, its server for that credential;
+insert-if-absent, so a second run writes nothing. A datasource bound to a telemetry credential, or to one pinned to
+its host (``allowed_host``), goes on working. One bound to any other credential keeps its binding, and can still be
+renamed or switched off, but its runs are refused until it is bound to such a credential. A datasource whose address
+does not read as a server's is left out (its run is refused until it is bound again).
 
 ``core/models/dashboards.py`` declares the same. Create_all-first safe: the table and its index are made only when
 missing, and a server already written is left as it is. The downgrade removes the table.

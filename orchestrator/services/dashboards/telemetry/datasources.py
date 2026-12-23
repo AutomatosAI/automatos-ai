@@ -520,6 +520,8 @@ def _bind_credential_id_patch(
 ) -> bool:
     if patch.get("credential") is not None and str(patch["credential"]).strip():
         raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
+    if (patch["credential_id"], auth_mode, base_url) == (row.credential_id, row.auth_mode, row.base_url):
+        return False  # the same binding sent again (a rename, a switch off): it is not checked again
     validate_credential_binding(db, workspace_id, auth_mode, patch["credential_id"], base_url=base_url,
                                 bound_by=bound_by)
     changed = row.credential_id != patch["credential_id"] or row.credential_encrypted is not None
