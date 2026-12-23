@@ -2113,7 +2113,7 @@ def _launch_task_execution(
                 return
 
             # F201: a draft for a customer is written from the workspace's guides.
-            run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt)
+            run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt, task=task_row)  # PRD-300: the record
             resolved_caller = caller_context
             if resolved_caller is None:
                 resolved_caller = task_caller_context(db, task_row)

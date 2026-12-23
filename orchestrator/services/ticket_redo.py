@@ -80,7 +80,8 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 # keep_previous_run's reason for a Reject: the run whose draft a redo corrects.
 SENT_BACK = "sent back"
@@ -363,12 +364,20 @@ def standing_corrections(task: Any) -> Optional[str]:
     """The owner's notes on this ticket's agent's other tickets, newest first and
     each once: what one Reject taught applies to the agent's next card. None for a
     playbook's card and a mission's step: their redo goes to steps whose prompts
-    carry the lessons already (services/step_lessons.py), so they were given twice."""
-    if _runs_its_own_lessons(task):
-        return None
-    words = " ".join(str(getattr(task, f, None) or "") for f in ("title", "description", "raw_prompt"))
-    return lessons_block(_session_of(task), getattr(task, "workspace_id", None),
-                         getattr(task, "assigned_agent_id", None), but_not=getattr(task, "id", None), for_text=words)
+    carry the lessons already (services/step_lessons.py), so they were given twice.
+
+    The claim's record of who wrote them goes on the ticket, replacing the last claim's (``services.lesson_record``):
+    the writers of exactly these notes, none for a card given none."""
+    from services.lesson_record import with_writers
+
+    block, writers = None, frozenset()
+    if not _runs_its_own_lessons(task):
+        words = " ".join(str(getattr(task, f, None) or "") for f in ("title", "description", "raw_prompt"))
+        block, writers = lessons_block_given(
+            _session_of(task), getattr(task, "workspace_id", None), getattr(task, "assigned_agent_id", None),
+            but_not=getattr(task, "id", None), for_text=words)
+    task.planning_data = with_writers(getattr(task, "planning_data", None), writers)
+    return block
 
 
 def _runs_its_own_lessons(task: Any) -> bool:
@@ -385,11 +394,19 @@ def lessons_block(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = N
     against the brief (a mission step's is the planner's: MISSION_STEP_ASK).
     ``for_text``: the words of the work being run, which a card's own names must share
     for its notes to come along (F315)."""
-    notes = agent_lessons(db, workspace_id, agent_id, but_not=but_not, besides=besides, for_text=for_text)
-    if not notes:
-        return None
+    return lessons_block_given(db, workspace_id, agent_id, but_not=but_not, besides=besides, ask=ask,
+                               for_text=for_text)[0]
+
+
+def lessons_block_given(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = None,
+                        besides: Iterable[str] = (), ask: str = STANDING_ASK,
+                        for_text: str = "") -> Tuple[Optional[str], FrozenSet[str]]:
+    """``lessons_block``, and who wrote the notes it gives (``Given.writers``)."""
+    given = agent_lessons_given(db, workspace_id, agent_id, but_not=but_not, besides=besides, for_text=for_text)
+    if not given.notes:
+        return None, frozenset()
     return "\n".join([STANDING_HEADING, f"{ask} {NOT_SAID_HERE} {KIND_STAYS} {FIGURES_STAY}",
-                      *(f"- {note}" for note in notes)])
+                       *(f"- {note}" for note in given.notes)]), given.writers
 
 
 def agent_lessons(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = None,
@@ -401,8 +418,15 @@ def agent_lessons(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = N
     the playbook's (``playbook_lessons``), given only to that playbook's runs. A note that
     names what is particular to its own card, and not to ``for_text``, is that card's
     (F315: "Start 'Hi Rosa,'" from #1871 turned #1849 into a letter)."""
+    return list(agent_lessons_given(db, workspace_id, agent_id, but_not=but_not, besides=besides,
+                                    for_text=for_text).notes)
+
+
+def agent_lessons_given(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = None,
+                        besides: Iterable[str] = (), for_text: str = "") -> "Given":
+    """``agent_lessons``, and who wrote them."""
     if not agent_id or db is None or workspace_id is None:
-        return []
+        return NOTHING_GIVEN
     return _newest_lessons(agent_cards(db, workspace_id, agent_id), but_not, STANDING_KEPT, besides,
                            for_text=for_text or "")
 
@@ -434,8 +458,13 @@ def playbook_lessons(db: Any, workspace_id: Any, playbook_id: Any, *, but_not: A
     ``but_not``), newest first and each once: the notes they sent a run back with, and
     the Approve notes that say how every run should be (F249, night 8). A run's card
     carries its playbook's id (services/board_task_bridge.create_recipe_board_task)."""
+    return list(playbook_lessons_given(db, workspace_id, playbook_id, but_not=but_not).notes)
+
+
+def playbook_lessons_given(db: Any, workspace_id: Any, playbook_id: Any, *, but_not: Any = None) -> "Given":
+    """``playbook_lessons``, and who wrote them."""
     if playbook_id is None or db is None or workspace_id is None:
-        return []
+        return NOTHING_GIVEN
     return _newest_lessons(playbook_cards(db, workspace_id, playbook_id), but_not, PLAYBOOK_NOTES_KEPT)
 
 
@@ -447,45 +476,82 @@ def playbook_block(notes: List[str]) -> Optional[str]:
                       *(f"- {note}" for note in notes)])
 
 
+@dataclass(frozen=True)
+class Given:
+    """The notes a run is given, and who wrote them: each note's writer (``key_work_marks.actors_name``) and the
+    people and keys who worded the card it came from (``services.lesson_record``)."""
+
+    notes: Tuple[str, ...] = ()
+    writers: FrozenSet[str] = frozenset()
+
+
+NOTHING_GIVEN = Given()
+
+
 def _newest_lessons(query: Any, but_not: Any, kept: int, besides: Iterable[str] = (),
-                    for_text: Optional[str] = None) -> List[str]:
+                    for_text: Optional[str] = None) -> Given:
     """The lessons on the last cards ``query`` reads (but ``but_not``), newest first,
     each once and none of ``besides``; at most ``kept``. With ``for_text``, none that
-    names what is particular to its own card (``lesson_scope``)."""
+    names what is particular to its own card (``lesson_scope``). With them, the writers of
+    every copy of each note given."""
     from core.models.core import BoardTask
 
     if but_not is not None:
         query = query.filter(BoardTask.id != but_not)
     rows = query.order_by(BoardTask.updated_at.desc(), BoardTask.id.desc()).limit(STANDING_TICKETS_READ).all()
-    dated = sorted((pair for row in rows for pair in _row_lessons(row, for_text)), reverse=True)
-    given = {_key(note) for note in besides}
-    return [note for note in _distinct([note for _, note in dated]) if _key(note) not in given][:kept]
+    dated = sorted((one for row in rows for one in _row_lessons(row, for_text)),
+                   key=lambda one: (one[0], one[1]), reverse=True)
+    left_out = {_key(note) for note in besides}
+    firsts = {}
+    for _, note, _writers in dated:
+        firsts.setdefault(_key(note), note)
+    chosen = [key for key in firsts if key not in left_out][:kept]
+    writers = frozenset(name for _, note, names in dated if _key(note) in chosen for name in names)
+    return Given(tuple(_distinct([firsts[key] for key in chosen])), writers)
 
 
 def _row_lessons(row: Any, for_text: Optional[str]) -> List[tuple]:
-    """(when, note) for one card's lessons; with ``for_text``, only its standing lessons
-    (F318) that are not that card's own content (F315)."""
+    """(when, note, writers) for one card's lessons; with ``for_text``, only its standing
+    lessons (F318) that are not that card's own content (F315)."""
     from services.lesson_scope import is_that_cards
 
-    pairs = _lessons(row.planning_data, row.runtime_ref, standing_only=for_text is not None)
+    worded = _worded_by(row.planning_data)
+    found = [(at, note, frozenset({*worded, writer}))
+             for at, note, writer in _lessons(row.planning_data, row.runtime_ref, standing_only=for_text is not None)]
     if for_text is None:
-        return pairs
+        return found
     its_card = (row.title, row.description)
-    return [(at, note) for at, note in pairs if not is_that_cards(note, its_card, for_text)]
+    return [one for one in found if not is_that_cards(one[1], its_card, for_text)]
+
+
+def _worded_by(planning_data: Any) -> FrozenSet[str]:
+    """The people and keys a card's own marks name as having worded it."""
+    from services.key_work_marks import KEY_PREFIX, WORDED_BY_KEYS, people_behind_ticket
+
+    data = planning_data if isinstance(planning_data, dict) else {}
+    keys = {key for key in data.get(WORDED_BY_KEYS) or [] if isinstance(key, str) and key.startswith(KEY_PREFIX)}
+    return frozenset({*people_behind_ticket(_Marks(data)), *keys})
+
+
+@dataclass(frozen=True)
+class _Marks:
+    planning_data: Any
 
 
 def _lessons(planning_data: Any, runtime_ref: Any, *, standing_only: bool = False) -> List[tuple]:
-    """(when, note) for a card's corrections, and for its Approve notes that teach. With
+    """(when, note, writer) for a card's corrections, and for its Approve notes that teach. With
     ``standing_only``, a correction counts only when it is a standing lesson (F318); a
-    playbook's notes are all about the same work, so its runs take every one."""
+    playbook's notes are all about the same work, so its runs take every one. The writer is
+    whom the note's ``by`` names (``key_work_marks.actors_name``)."""
+    from services.key_work_marks import actors_name
     from services.lesson_scope import is_standing
     from services.ticket_verdict import APPROVAL_NOTE_PREFIX
 
     notes = runtime_ref.get("session_notes") if isinstance(runtime_ref, dict) else None
-    approved = [(n.get("at") or "", n["note"][len(APPROVAL_NOTE_PREFIX):].strip())
+    approved = [(n.get("at") or "", n["note"][len(APPROVAL_NOTE_PREFIX):].strip(), actors_name(n.get("by")))
                 for n in notes or [] if isinstance(n, dict) and isinstance(n.get("note"), str)
                 and n["note"].startswith(APPROVAL_NOTE_PREFIX) and NEXT_TIME.search(n["note"])]
-    return [(c.get("at") or "", c["note"]) for c in _entries(planning_data)
+    return [(c.get("at") or "", c["note"], actors_name(c.get("by"))) for c in _entries(planning_data)
             if not standing_only or is_standing(c["note"])] + approved
 
 

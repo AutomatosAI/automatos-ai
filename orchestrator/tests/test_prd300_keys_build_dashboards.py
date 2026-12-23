@@ -310,12 +310,14 @@ def _person(shop, role):
 
 
 def _ticket(shop, filed_by_type, filed_by, status="in_progress"):
-    """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it."""
+    """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it: its claim recorded who
+    wrote the lessons its run was given (here nobody, ``services.lesson_record``)."""
     from core.models.core import BoardTask
+    from services.lesson_record import LESSON_WRITERS
 
     s = shop.new_session()
     row = BoardTask(workspace_id=UUID(shop.ws), title="Build the orders dashboard", status=status,
-                    created_by_type=filed_by_type, created_by_id=filed_by)
+                    created_by_type=filed_by_type, created_by_id=filed_by, planning_data={LESSON_WRITERS: []})
     s.add(row)
     s.commit()
     task_id = row.id
@@ -403,7 +405,7 @@ def test_a_key_that_changes_an_owners_playbook_is_asking_too(shop, agent, starte
     s.flush()
     playbook_id, run = playbook.id, f"exec-{uuid4().hex[:12]}"
     s.add(RecipeExecution(execution_id=run, recipe_id=playbook_id, workspace_id=UUID(shop.ws), status="running",
-                          triggered_by=starter))
+                          triggered_by=starter, execution_metadata={"lesson_writers": []}))  # its step's record
     s.commit()
     s.close()
     context = {"playbook_execution_id": run}

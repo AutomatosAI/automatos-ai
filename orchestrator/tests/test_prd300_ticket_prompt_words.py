@@ -99,15 +99,16 @@ def managers(monkeypatch):
 def test_every_ticket_field_a_sessions_prompt_reads_counts_as_wording_it(monkeypatch):
     from services import brand_hooks, cli_host_service
 
-    monkeypatch.setattr(ticket_redo, "lessons_block", lambda *a, **k: None)  # other tickets: not this one's fields
+    monkeypatch.setattr(ticket_redo, "lessons_block_given", lambda *a, **k: (None, frozenset()))  # other tickets'
     monkeypatch.setattr(brand_hooks, "card_prompt_with_brand_rules", lambda prompt, task: prompt)  # the workspace's
     task = _a_ticket_sent_back()
+    planning = task.planning_data   # the claim then writes its record of the lessons' writers (lesson_record)
 
     prompt = cli_host_service._ticket_prompt(task)
 
     assert "Add the totals" in prompt and "November" in prompt and "The draft" in prompt
     assert task.read - NOT_WORDS <= set(marks.TICKET_PROMPT_FIELDS)
-    assert task.planning_data.read <= set(marks.TICKET_PROMPT_PLANNING_KEYS)
+    assert planning.read <= set(marks.TICKET_PROMPT_PLANNING_KEYS)
 
 
 def test_every_ticket_field_the_dispatchers_prompt_reads_counts_as_wording_it():

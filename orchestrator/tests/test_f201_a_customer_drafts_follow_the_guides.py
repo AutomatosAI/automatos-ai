@@ -73,7 +73,7 @@ def test_the_ticket_run_reads_the_guides_before_its_first_model_call():
     from api import board_tasks
 
     launch = inspect.getsource(board_tasks._launch_task_execution)
-    assert launch.index("run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt)") \
+    assert launch.index("run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt, task=task_row)") \
         < launch.index("factory.execute_with_prompt(")
     assert "prompt=run_prompt," in launch
 
