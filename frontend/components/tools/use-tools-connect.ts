@@ -48,13 +48,14 @@ export function useCheckConnected(): (app: string) => Promise<boolean> {
   }, [queryClient])
 }
 
-export function useToolsConnect(): ConnectAppControl {
+export function useToolsConnect(onConnected?: (appName: string, label: string) => void): ConnectAppControl {
   const queryClient = useQueryClient()
   const checkConnected = useCheckConnected()
 
   const onSettled = useCallback((app: string, outcome: ConnectOutcome, label: string) => {
     void announce(outcome, label, queryClient)
-  }, [queryClient])
+    if (outcome.kind === 'connected') onConnected?.(app, label)
+  }, [queryClient, onConnected])
 
   return useConnectApp({ windowMode: 'blank-first', checkConnected, onSettled })
 }

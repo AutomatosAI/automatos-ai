@@ -267,7 +267,9 @@ def test_the_disconnect_card_names_the_app_as_the_click_will(monkeypatch):
 
     drive = NS(app_name="GOOGLEDRIVE", display_name="Google Drive")
     monkeypatch.setattr(connections, "_catalogue_entry", lambda db, app: drive if app == "GOOGLE DRIVE" else None)
-    monkeypatch.setattr(workspace_apps, "agents_by_app", lambda db, ws: {"GOOGLEDRIVE": [{"id": 4, "name": "Filer"}]})
+    monkeypatch.setattr(
+        workspace_apps, "agents_who_can_use_apps", lambda db, ws, apps: {"GOOGLEDRIVE": [{"id": 4, "name": "Filer"}]},
+    )
 
     asked = platform_question(object(), WS, DISCONNECT, {"app_name": "Google Drive"}, "disconnect")
 

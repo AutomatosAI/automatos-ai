@@ -1,5 +1,5 @@
 {
-  "route_count": 1220,
+  "route_count": 1221,
   "routes": [
     {
       "method": "GET",
@@ -388,6 +388,10 @@
     {
       "method": "POST",
       "path": "/api/agents/{agent_id}/execute"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/{agent_id}/integrations"
     },
     {
       "method": "GET",

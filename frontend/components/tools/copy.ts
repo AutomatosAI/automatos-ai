@@ -80,6 +80,16 @@ export function usedBy(names: readonly string[]): string {
   return `Used by ${names.join(', ')}`
 }
 
+export const NO_AGENT_USES_YET = 'No agent can use this yet'
+export const WHO_CAN_USE_TITLE = 'Who can use it'
+
+/** PRD-318 US-302.3: compact agent summary for a connected app card. */
+export function usedByAgentsLine(names: readonly string[]): string {
+  if (names.length === 0) return NO_AGENT_USES_YET
+  if (names.length <= 2) return usedBy(names)
+  return `Used by ${names.slice(0, 2).join(', ')}, +${names.length - 2} more`
+}
+
 /** The row of apps whose sign-in expired: "2 apps need you to sign in again". `mayConnect` is false for someone who
  * may not connect apps, and so cannot sign in to them again. */
 export function signInAgainTitle(count: number, mayConnect: boolean): string {

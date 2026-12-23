@@ -17,14 +17,14 @@ NO_AGENTS_LINE = "no agent has it assigned"
 
 
 def disconnect_lines(db: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> List[str]:
-    """The app the click disconnects, and the agents left with it assigned; none without an app named."""
-    from core.composio.workspace_apps import agents_by_app
+    """The app the click disconnects, and every agent that can use it; none without an app named."""
+    from core.composio.workspace_apps import agents_who_can_use_apps
     from modules.tools.discovery.handlers_connections import catalogue_name
 
     app = catalogue_name(db, str(params.get("app_name") or "").strip().upper())  # as the click will disconnect it
     if not app:
         return []
-    names = [str(agent["name"]) for agent in agents_by_app(db, workspace_id).get(app, [])]
+    names = [str(agent["name"]) for agent in agents_who_can_use_apps(db, workspace_id, [app]).get(app, [])]
     agents = AGENTS_LINE.format(names=", ".join(names)) if names else NO_AGENTS_LINE
     return [value_line(APP_LINE.format(app=app)), value_line(agents)]
 

@@ -16,6 +16,7 @@ import { ToolLogo } from '@/components/ui/tool-logo'
 import type { ViewMode } from '@/hooks/use-view-mode'
 import { firstCategory } from './app-view'
 import type { AppView } from './app-view'
+import { usedByAgentsLine } from './copy'
 
 const LIST_DELAY_S = 0.03
 const GRID_DELAY_S = 0.1
@@ -53,6 +54,8 @@ export function AppCounts({ app }: { app: AppView }) {
 }
 
 function ConnectedListCard({ app, onOpen }: { app: AppView; onOpen: () => void }) {
+  const agentNames = app.agents.map((a) => a.name)
+  const agentsLine = usedByAgentsLine(agentNames)
   return (
     <Card className="glass-card hover:border-primary/20 transition-all h-full cursor-pointer" onClick={onOpen}>
       <CardContent className="p-3 flex items-center gap-3 h-full">
@@ -60,6 +63,13 @@ function ConnectedListCard({ app, onOpen }: { app: AppView; onOpen: () => void }
         <div className="flex-1 min-w-0">
           <h3 className="font-semibold text-sm truncate">{app.displayName}</h3>
           <p className="text-xs text-muted-foreground truncate">{firstCategory(app)}</p>
+          <p
+            data-testid="connected-app-agents"
+            title={agentNames.join(', ') || undefined}
+            className="text-[11px] text-muted-foreground truncate"
+          >
+            {agentsLine}
+          </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="outline" size="sm" onClick={stopThen(onOpen)} className="h-7 text-xs px-2">
@@ -76,6 +86,8 @@ function ConnectedListCard({ app, onOpen }: { app: AppView; onOpen: () => void }
 }
 
 function ConnectedGridCard({ app, onOpen }: { app: AppView; onOpen: () => void }) {
+  const agentNames = app.agents.map((a) => a.name)
+  const agentsLine = usedByAgentsLine(agentNames)
   return (
     <Card
       className="glass-card card-glow transition-all duration-300 flex flex-col h-full group cursor-pointer border-[hsl(var(--success))]/30 hover:border-[hsl(var(--success))]/50"
@@ -93,6 +105,13 @@ function ConnectedGridCard({ app, onOpen }: { app: AppView; onOpen: () => void }
           </Badge>
         </div>
         <AppCounts app={app} />
+        <p
+          data-testid="connected-app-agents"
+          title={agentNames.join(', ') || undefined}
+          className="mt-2 text-xs text-muted-foreground truncate"
+        >
+          {agentsLine}
+        </p>
         <div className="flex items-center gap-2 pt-4 mt-auto">
           <Button variant="outline" size="sm" onClick={stopThen(onOpen)} className="flex-1 h-8">
             View

@@ -30,6 +30,8 @@ export interface AgentModelConfig {
   readonly [key: string]: unknown
 }
 
+export type AppAccessMode = 'all' | 'selected'
+
 export interface SettingsForm {
   readonly name: string
   readonly description: string
@@ -38,6 +40,8 @@ export interface SettingsForm {
   /** The category's id (`AGENT_CATEGORIES`); the save turns it into the stored `agent_type`. */
   readonly agent_type: string
   readonly model_config: AgentModelConfig
+  /** PRD-318 US-302.4 (D1): whether this agent inherits every connected app or only ticked ones. */
+  readonly app_access_mode: AppAccessMode
   /** The ticked apps' ids, as the Tools picker gives them. */
   readonly assigned_tools: readonly number[]
   /** PRD-297 US-101: the module ids this agent works with (`configuration.modules`). */
@@ -62,6 +66,7 @@ export const SETTINGS_FIELD_TABS: Readonly<Record<SettingsField, AgentPageTab>> 
   model_config: 'model',
   runtime_fields: 'model',
   thinking_level: 'model',
+  app_access_mode: 'tools',
   assigned_tools: 'tools',
   modules: 'tools',
   telemetry_datasources: 'tools',
@@ -87,6 +92,7 @@ export interface AgentUpdatePayload {
   /** The category when it changed, the runtime keys when a runtime field changed: merged into the stored one. */
   readonly configuration?: Record<string, unknown>
   readonly tool_ids?: number[]
+  readonly app_access_mode?: AppAccessMode
 }
 
 function str(value: unknown): string {
@@ -135,6 +141,12 @@ export function thinkingLevelOf(configuration: PageAgent['configuration']): stri
   return typeof stored === 'string' && stored ? stored : DEFAULT_THINKING_LEVEL
 }
 
+export function appAccessModeOf(raw: unknown, assignedTools: readonly number[]): AppAccessMode {
+  const stored = (raw as { app_access_mode?: unknown } | null | undefined)?.app_access_mode
+  if (stored === 'all' || stored === 'selected') return stored
+  return assignedTools.length > 0 ? 'selected' : 'all'
+}
+
 /** The form for an agent as loaded: `modelRead` is `GET /api/agents/{id}/model-config`'s answer. */
 export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsForm {
   return {
@@ -144,6 +156,7 @@ export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsFo
     tags: [...agent.tags],
     agent_type: categoryOf(agent),
     model_config: modelConfigOf(modelRead),
+    app_access_mode: appAccessModeOf(agent.raw, assignedToolIds(agent.raw)),
     assigned_tools: assignedToolIds(agent.raw),
     modules: modulesOf(agent.configuration),
     telemetry_datasources: telemetryDatasourcesOf(agent.configuration),
@@ -247,6 +260,13 @@ export function agentUpdatePayload(form: SettingsForm, saved: SettingsForm, orig
       marketplace_category: category,
     })),
     ...(configuration ? { configuration } : {}),
-    ...when(dirty.has('assigned_tools'), () => ({ tool_ids: form.assigned_tools.filter((id) => id != null) })),
+    ...when(dirty.has('assigned_tools') || dirty.has('app_access_mode'), () => {
+      if (form.app_access_mode === 'all') return { app_access_mode: 'all' as const, tool_ids: [] }
+      const sendMode = dirty.has('app_access_mode') || form.assigned_tools.length === 0
+      return {
+        ...(sendMode ? { app_access_mode: form.app_access_mode } : {}),
+        tool_ids: form.assigned_tools.filter((id) => id != null),
+      }
+    }),
   }
 }

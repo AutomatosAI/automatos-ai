@@ -120,6 +120,14 @@ def agents_by_app(db: Session, workspace_id: Any) -> AgentsByApp:
     return _grouped(rows)
 
 
+def agents_who_can_use_apps(db: Session, workspace_id: Any, app_names: Iterable[str]) -> AgentsByApp:
+    """PRD-318 US-302.1 — Every active workspace agent that can use each app (explicitly ticked OR
+    inheriting every connected app). ``agents_by_app`` above stays strictly explicit-only for Needs connecting."""
+    from core.composio.agent_apps import agents_using_apps
+
+    return agents_using_apps(db, workspace_id, app_names)
+
+
 def cached_triggers(cached: Optional[ComposioAppCache]) -> List[Any]:
     """An app's triggers as the catalogue cache holds them (``metadata.triggers``); none without
     an entry, or when the entry's triggers are not a list."""
@@ -204,5 +212,5 @@ def needs_connecting(
 
 __all__ = [
     "AgentsByApp", "EXTERNAL_APP", "REASON_AGENTS", "REASON_EXPIRED", "active_app_names", "agent_assigned_apps",
-    "agents_by_app", "cached_triggers", "expired_app_names", "needs_connecting",
+    "agents_by_app", "agents_who_can_use_apps", "cached_triggers", "expired_app_names", "needs_connecting",
 ]

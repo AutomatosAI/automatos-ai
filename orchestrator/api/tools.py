@@ -350,14 +350,25 @@ def _connected_app_entry(db: Session, c: Dict[str, Any], cached: Optional[Compos
 
 def _workspace_apps(db: Session, connections: List[Dict[str, Any]], workspace_id: Any) -> Dict[str, Any]:
     """The workspace's connected apps (``active`` rows only, PRD-286 R7), each with the agents
-    that use it, and the apps its agents need that are not connected (``needs_connecting``)."""
+    that can use it (ticked or inheriting every app, PRD-318 US-302.1), and the apps its agents
+    need that are not connected (``needs_connecting``, keeping explicit ``agents_by_app``)."""
+    from core.composio.workspace_apps import agents_who_can_use_apps
+
     shown = [c for c in connections if (c.get("status") or "").lower() == CONNECTED and c.get("app_name")]
     app_names = sorted({(c.get("app_name") or "").upper() for c in shown})
     cache = {a.app_name: a for a in db.query(ComposioAppCache).filter(ComposioAppCache.app_name.in_(app_names)).all()}
-    agents = agents_by_app(db, workspace_id)
-    out = [_connected_app_entry(db, c, cache.get((c.get("app_name") or "").upper()),
-                                agents.get((c.get("app_name") or "").upper(), [])) for c in shown]
-    waiting = needs_connecting(db, workspace_id, connected=set(app_names), agents=agents)
+    assigned = agents_by_app(db, workspace_id)
+    effective = agents_who_can_use_apps(db, workspace_id, app_names)
+    out = [
+        _connected_app_entry(
+            db,
+            c,
+            cache.get((c.get("app_name") or "").upper()),
+            [{"id": a["id"], "name": a["name"]} for a in effective.get((c.get("app_name") or "").upper(), [])],
+        )
+        for c in shown
+    ]
+    waiting = needs_connecting(db, workspace_id, connected=set(app_names), agents=assigned)
     return {"apps": out, "total": len(out), "needs_connecting": waiting}
 
 
