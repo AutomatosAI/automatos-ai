@@ -51,7 +51,7 @@ export function AgentHead() {
             {modelLine && <div className="font-mono text-xs text-muted-foreground" data-testid="agent-model-line">{modelLine}</div>}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <AgentHeadActions />
           <SaveButton canEdit={canEdit} testId={AGENT_SAVE_TEST_ID} />
         </div>

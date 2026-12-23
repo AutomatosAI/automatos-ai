@@ -19,7 +19,10 @@ const GRANT_ID = 12101
 const GRANT_ROUTE = '**/api/v1/approval-grants/*/grant'
 const GRANT_PATH = `/api/v1/approval-grants/${GRANT_ID}/grant`
 const GRANT_ANSWER = { grant: { id: GRANT_ID, status: 'granted', details: {} } }
-const ACTION = 'platform_delete_document'
+/** The card leads with the action in words; the tool's own name is under Details (PRD-315 7.1). */
+const ACTION = 'Delete the document'
+const TOOL_NAME = 'platform_delete_document'
+const DETAILS_BUTTON = 'Details'
 const HELP_BUTTON = 'Help & documentation'
 const APPROVE_BUTTON = 'Approve'
 /** The host's outcome line for a grant whose answer reports no run (ToolApprovalWidget executedOutcomeLine). */
@@ -58,6 +61,9 @@ test.describe("a theme places the host's cards", () => {
     await expect(card).toHaveCount(1)
     await expect(card).toBeVisible()
     await expect(card).toContainText(ACTION)
+    await expect(card).not.toContainText(TOOL_NAME)
+    await card.getByRole('button', { name: DETAILS_BUTTON, exact: true }).click()
+    await expect(card).toContainText(TOOL_NAME)
     await expect(route.getByTestId('hello-a12a-decision')).toHaveText(WAITING)
 
     await card.getByRole('button', { name: APPROVE_BUTTON }).click()
