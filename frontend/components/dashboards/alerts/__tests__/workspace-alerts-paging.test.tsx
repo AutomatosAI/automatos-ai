@@ -100,6 +100,8 @@ describe('workspace alerts paging (FE-18)', () => {
 
     api.listWorkspaceAlerts.mockResolvedValue(page([2, 1], 2, 2))
     await act(async () => { await vi.advanceTimersByTimeAsync(ALERTS_REFRESH_MS) })
+    // react-query hands the answer on in a timer of 0 ms set once the refresh resolves: run that one too
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(api.listWorkspaceAlerts).toHaveBeenCalledTimes(2)
     expect(result.current.firing).toBe(2)
     expect(result.current.alerts.map((a) => a.id)).toEqual([2, 1])
