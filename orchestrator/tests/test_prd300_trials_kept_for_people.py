@@ -6,6 +6,8 @@ people.
 * Server keys and agents together never take the last ``DASHBOARD_FEED_TRIES_KEPT_FOR_PEOPLE`` of the workspace's
   ``DASHBOARD_FEED_TRIES_PER_HOUR``: a manager still tries feeds after they have used their share, up to the
   workspace's hour.
+* A key's or an agent's row is found by its maker in the details, so a row whose details are cut for their size
+  keeps its maker (``audit_clean.clean_details``), and is still counted.
 * A draft's tool feed refused this way is ``unavailable`` with the same sentence (``draft.admit_draft_feed``).
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); nothing is run, only admitted.
@@ -15,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from config import config
+from core.workspaces.audit_clean import MAX_DETAILS_BYTES, TRUNCATED, clean_details
 from services.dashboards import audit, draft, trial
 from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.makers import MAKER_AGENT, MAKER_KEY, Maker, maker_caller
@@ -138,3 +141,22 @@ def test_a_drafts_feed_past_the_keys_share_is_refused_with_its_sentence(db, ws, 
     assert draft.admit_draft_feed(db, key, feed) is None
     assert draft.admit_draft_feed(db, key, feed) == trial.ONE_MAKERS_TRIES.format(what="server key", limit=1)
     assert _tried(db, ws) == 1
+
+
+def test_details_cut_for_their_size_keep_who_acted_first():
+    maker = {"kind": MAKER_KEY, "id": "sdk:key-1", "name": "Backend 1"}
+
+    kept = clean_details({"body": "x" * (MAX_DETAILS_BYTES + 1), "maker": maker})
+
+    assert list(kept)[0] == "maker" and kept["maker"] == maker
+    assert kept[TRUNCATED] is True and kept["fields"] == ["body", "maker"]
+
+
+def test_a_keys_row_cut_for_its_size_still_counts_toward_its_share(db, ws, monkeypatch):
+    _limits(monkeypatch, hour=10, each=1, kept=0)
+    key = _key(ws, 1)
+    audit.audit_workspace(db, key, audit.FEED_TRIED, {"kind": "tool", "body": "x" * (MAX_DETAILS_BYTES + 1)})
+    db.flush()
+
+    assert audit.maker_acts_since(db, ws, audit.FEED_TRIED, trial.TRIES_WINDOW_SECONDS, key.maker) == 1
+    assert _refusal(db, key) == (429, trial.ONE_MAKERS_TRIES.format(what="server key", limit=1))

@@ -17,12 +17,16 @@ from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
-# ``details`` larger than this keeps its size and its field names, and drops its values.
+# ``details`` larger than this keeps its size, its field names and who acted (``KEPT_WHEN_CUT``), and drops the rest.
 MAX_DETAILS_BYTES = 64 * 1024
 MAX_DEPTH = 12
 # Python refuses to print an integer past a few thousand digits; one this long is no id and no count.
 MAX_INT_BITS = 256
 TRUNCATED = "truncated"
+# Who acted, kept whole by a row cut to its field names (when each is this small), so what counts a key's or an
+# agent's rows by them (the dashboards' trials of the hour) never loses one.
+KEPT_WHEN_CUT = ("maker", "actor_type")
+KEPT_ENTRY_BYTES = 4 * 1024
 _AS_TEXT = (UUID, Decimal, datetime, date, time)
 
 
@@ -80,7 +84,14 @@ def clean_details(details: Any) -> dict:
     if size <= MAX_DETAILS_BYTES:
         return safe
     logger.warning("[audit] details of %d bytes cut to its field names", size)
-    return {TRUNCATED: True, "bytes": size, "fields": sorted(safe)[:100]}
+    return {**_who_acted(safe), TRUNCATED: True, "bytes": size, "fields": sorted(safe)[:100]}
 
 
-__all__ = ["MAX_DETAILS_BYTES", "MAX_DEPTH", "TRUNCATED", "clean_details", "clean_text", "fit", "json_safe"]
+def _who_acted(details: Mapping[str, Any]) -> dict:
+    """The entries of ``details`` that say who acted (``KEPT_WHEN_CUT``), each one only when it is small."""
+    return {name: details[name] for name in KEPT_WHEN_CUT if name in details
+            and len(json.dumps(details[name], ensure_ascii=False).encode("utf-8")) <= KEPT_ENTRY_BYTES}
+
+
+__all__ = ["KEPT_ENTRY_BYTES", "KEPT_WHEN_CUT", "MAX_DETAILS_BYTES", "MAX_DEPTH", "TRUNCATED", "clean_details",
+           "clean_text", "fit", "json_safe"]

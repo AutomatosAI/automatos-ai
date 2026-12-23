@@ -72,7 +72,9 @@ from services.dashboards.reading import list_dashboards
 from services.dashboards.records import NewDashboard, change_dashboard, delete_dashboard, make_dashboard
 from services.dashboards.restore import read_version, restore_version
 from services.dashboards.starters import list_starters
-from services.dashboards.trial import OUTLINE_NEEDS_WRITE, dashboard_sources, outline_read_admitted, try_feed
+from services.dashboards.trial import (
+    DATASOURCE_ID_MAX, OUTLINE_NEEDS_WRITE, dashboard_sources, datasource_id_of, outline_read_admitted, try_feed,
+)
 from services.dashboards.telemetry.stream_hub import get_dashboard_stream_hub, live_push_refused
 from services.dashboards.versions import decide_dashboard_version, save_dashboard_version
 from services.module_host.module_pages import PageProblem
@@ -170,7 +172,8 @@ def get_dashboard_catalogue() -> Dict[str, Any]:
 
 
 @router.get("/sources")
-def get_dashboard_sources(app: Optional[str] = Query(None), datasource: Optional[str] = Query(None),
+def get_dashboard_sources(app: Optional[str] = Query(None),
+                          datasource: Optional[str] = Query(None, max_length=DATASOURCE_ID_MAX),
                           ctx: RequestContext = Depends(MANAGER_READS),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """What a dashboard can read: core's reads, modules' record types, connected apps, and (when telemetry is
@@ -178,18 +181,23 @@ def get_dashboard_sources(app: Optional[str] = Query(None), datasource: Optional
     now as a trial (a server key needs ``dashboards:write`` for it)."""
     caller = caller_of(db, ctx)
     if datasource is not None:
-        _admit_outline_read(db, ctx, caller, datasource)
+        datasource = _admit_outline_read(db, ctx, caller, datasource)
     return answered(lambda: dashboard_sources(db, caller, app, datasource=datasource))
 
 
-def _admit_outline_read(db: Session, ctx: RequestContext, caller: Any, datasource: str) -> None:
-    """A datasource's outline read counts as a trial, committed before the datasource is asked; a server key
-    without ``dashboards:write`` is refused first (403). Nothing is counted while live telemetry is off: the read
-    is refused then."""
+def _admit_outline_read(db: Session, ctx: RequestContext, caller: Any, datasource: str) -> str:
+    """The datasource's id in its one written form, once its outline read counts as a trial, committed before the
+    datasource is asked: a server key without ``dashboards:write`` is refused first (403), then a value that is no
+    datasource's id (422). Nothing is counted while live telemetry is off: the read is refused then."""
     if is_server_key(ctx) and not key_holds(db, ctx, DASHBOARDS_WRITE):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OUTLINE_NEEDS_WRITE)
+    try:
+        connection_id = datasource_id_of(datasource)
+    except PageProblem as problem:
+        raise HTTPException(status_code=problem.status, detail=problem.message) from None
     if config.DASHBOARD_TELEMETRY_ENABLED:
-        answered(lambda: outline_read_admitted(db, caller, datasource))
+        answered(lambda: outline_read_admitted(db, caller, connection_id))
+    return connection_id
 
 
 @router.post("/feeds/try")

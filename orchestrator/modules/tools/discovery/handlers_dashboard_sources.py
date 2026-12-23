@@ -52,7 +52,7 @@ from services.dashboards.feeds.action_fields import LIMITS, tightened
 from services.dashboards.feeds.connected import app_labels, connected_apps, described_read_actions
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import app_actions
-from services.dashboards.trial import OUTLINE_NEEDS_WRITE, dashboard_sources, outline_read_admitted
+from services.dashboards.trial import OUTLINE_NEEDS_WRITE, dashboard_sources, datasource_id_of, outline_read_admitted
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 ACTIONS_PER_CALL = 25        # the most actions of one app answered in one call
@@ -209,6 +209,7 @@ def _datasource_outline(db: Session, workspace_id: UUID, caller: PageCaller, dat
         raise PageProblem(UNFIT, TELEMETRY_OFF)
     if not may_read_choices():
         raise PageProblem(UNFIT, OUTLINE_NEEDS_WRITE)
+    datasource = datasource_id_of(datasource)
     agent_id = calling_agent_id_of(caller)
     if not agent_id_can_use_datasource(db, workspace_id, agent_id, datasource):
         raise PageProblem(UNFIT, AGENT_DATASOURCE_DENIED_GENERIC)

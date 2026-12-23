@@ -35,6 +35,7 @@ route answers the same outline as Auto's tool: one behaviour. Problems raise ``P
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -71,6 +72,8 @@ SOURCE_NAMES = {
 }
 
 OUTLINE_READ = "outline"
+DATASOURCE_ID_MAX = 64  # a datasource's id is a UUID; any written form of one fits
+NOT_A_DATASOURCE_ID = "The datasource is named by its id, as the sources listing gives it in datasources."
 OUTLINE_NEEDS_WRITE = ("A datasource's outline is read only with the dashboards:write scope: reading it asks the "
                        "datasource now and counts as a trial. Use a key that holds dashboards:write.")
 TOO_MANY_TRIES = ("This workspace has tried {limit} feeds in the last hour, the most an hour allows. Try again "
@@ -172,16 +175,29 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     return feed
 
 
+def datasource_id_of(value: Any) -> str:
+    """``value`` as a datasource's id, in its one written form; ``PageProblem`` (422) with ``NOT_A_DATASOURCE_ID``
+    for anything longer than ``DATASOURCE_ID_MAX`` or not an id, before anything is counted or asked."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text or len(text) > DATASOURCE_ID_MAX:
+        raise PageProblem(UNFIT, NOT_A_DATASOURCE_ID)
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        raise PageProblem(UNFIT, NOT_A_DATASOURCE_ID) from None
+
+
 def admit_outline_read(db: Session, caller: PageCaller, datasource_id: str) -> None:
     """A datasource's outline read now is a trial (``GET /api/dashboards/sources?datasource=`` and Auto's sources
     tool): a manager only (403), within the hour's trials (429), then the audit row "feed tried" naming the
     datasource and that its outline was read. Does not commit."""
     check_manager(caller)
+    connection_id = datasource_id_of(datasource_id)
     refused = tries_refused(db, caller)
     if refused is not None:
         raise PageProblem(TOO_MANY_REQUESTS, refused)
     audit_workspace(db, caller, FEED_TRIED,
-                    {"kind": KIND_DATASOURCE, "connection_id": str(datasource_id), "read": OUTLINE_READ})
+                    {"kind": KIND_DATASOURCE, "connection_id": connection_id, "read": OUTLINE_READ})
     db.flush()
 
 
@@ -241,7 +257,7 @@ async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx:
 
 
 __all__ = [
-    "MAKERS_SHARE_USED", "ONE_MAKERS_TRIES", "OUTLINE_NEEDS_WRITE", "TOO_MANY_TRIES", "TRIAL_KEY",
-    "admit_outline_read", "admit_trial", "answer_of", "dashboard_sources", "makers_share", "note_for",
+    "DATASOURCE_ID_MAX", "MAKERS_SHARE_USED", "NOT_A_DATASOURCE_ID", "ONE_MAKERS_TRIES", "OUTLINE_NEEDS_WRITE", "TOO_MANY_TRIES", "TRIAL_KEY",
+    "admit_outline_read", "admit_trial", "answer_of", "dashboard_sources", "datasource_id_of", "makers_share", "note_for",
     "outline_read_admitted", "record_trial", "too_many_tries", "tried_details", "tries_refused", "try_feed",
 ]

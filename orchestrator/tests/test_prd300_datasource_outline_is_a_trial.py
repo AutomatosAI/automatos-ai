@@ -5,6 +5,8 @@
   the datasource and that its outline was read. Past the limit it is 429 and the datasource is not asked.
 * A server key reads it only with ``dashboards:write``; one with ``dashboards:read`` alone is 403 with a sentence,
   nothing is counted and the datasource is not asked. Its listing without ``datasource`` is unchanged.
+* The datasource is named by its id: anything else, or anything longer than an id's written forms, is refused
+  before anything is counted or asked, and the audit row names the id in its one written form.
 * While live telemetry is off the read is refused as before, and nothing is counted.
 * Auto's sources tool (``platform_list_dashboard_sources`` with ``datasource``) is admitted the same way, before the
   datasource is asked; a server key's turn without ``dashboards:write`` is told the sentence.
@@ -28,7 +30,9 @@ from modules.tools.discovery import handlers_dashboard_sources as tool
 from modules.tools.discovery import handlers_dashboards as handlers
 from services.dashboards import audit, feed_run
 from services.dashboards.telemetry import datasources
-from services.dashboards.trial import OUTLINE_NEEDS_WRITE, OUTLINE_READ, TOO_MANY_TRIES
+from services.dashboards.trial import (
+    DATASOURCE_ID_MAX, NOT_A_DATASOURCE_ID, OUTLINE_NEEDS_WRITE, OUTLINE_READ, TOO_MANY_TRIES,
+)
 from services.module_host.module_pages import PageProblem
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
@@ -159,6 +163,29 @@ def test_a_key_of_another_workspace_holding_write_is_not_taken_for_this_ones(db,
     assert asked == [] and _tried(db, ws) == []
 
 
+@pytest.mark.parametrize("named", ["not-an-id", "1" * 40])
+def test_a_datasource_not_named_by_its_id_is_refused_before_anything_is_counted(db, ws, owner, client_for, asked,
+                                                                                 named):
+    answer = client_for(owner[0]).get(SOURCES, params={"datasource": named})
+
+    assert (answer.status_code, answer.json()["detail"]) == (422, NOT_A_DATASOURCE_ID)
+    assert asked == [] and _tried(db, ws) == []
+
+
+def test_a_datasource_longer_than_an_id_is_refused_by_the_route(db, ws, owner, client_for, asked):
+    answer = client_for(owner[0]).get(SOURCES, params={"datasource": CONNECTION + "x" * DATASOURCE_ID_MAX})
+
+    assert answer.status_code == 422
+    assert asked == [] and _tried(db, ws) == []
+
+
+def test_the_audit_row_names_the_datasource_in_its_one_written_form(db, ws, owner, client_for, asked):
+    answer = client_for(owner[0]).get(SOURCES, params={"datasource": f"  {CONNECTION.upper()} "})
+
+    assert answer.status_code == 200, answer.text
+    assert _tried(db, ws) == [TRIED]
+
+
 def test_while_telemetry_is_off_an_outline_read_counts_nothing(db, ws, owner, client_for, asked, monkeypatch):
     monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", False)
 
@@ -205,6 +232,14 @@ def test_the_tool_past_the_hours_trials_does_not_ask_the_datasource(on_the_tool,
 
     assert _tool_outline() == {"success": False, "error": "past the hour's trials"}
     assert on_the_tool == []
+
+
+def test_the_tool_refuses_a_datasource_not_named_by_its_id_before_it_is_admitted(on_the_tool):
+    params = {"_driving_user_id": 1, "datasource": "x" * (DATASOURCE_ID_MAX + 1)}
+
+    answer = asyncio.run(tool.list_dashboard_sources_tool(MagicMock(), uuid.UUID(int=7), params))
+
+    assert answer == {"success": False, "error": NOT_A_DATASOURCE_ID} and on_the_tool == []
 
 
 @pytest.mark.parametrize("scopes, admitted", [
