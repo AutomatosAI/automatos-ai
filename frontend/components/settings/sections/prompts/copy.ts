@@ -206,6 +206,7 @@ export const DRAFT_ANSWER = 'draft'
 export const DIFF_LEGEND = 'Struck through: only in the live answer. Underlined: only in the draft’s.'
 export const PASSED = 'Passed'
 export const FAILED = 'Failed'
+export const ANSWER_CUT_OFF = "The answer was cut off at the model's output limit."
 export const NO_LIVE_ANSWER = 'No answer from the live version.'
 export const INPUT_TITLE = 'Input'
 export const THIS_TEST = 'This test'

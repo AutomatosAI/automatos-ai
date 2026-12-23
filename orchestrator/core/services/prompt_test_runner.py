@@ -311,8 +311,14 @@ async def _answer(plan: RunPlan, case: Mapping[str, Any], text: str) -> Dict[str
         return _failed(_why_the_call_failed(exc))
     answer = answer_text(response)
     checks = await check_answer(case, answer, functools.partial(_judge, plan))
-    return {"answer": answer, "tool_calls": tool_calls_of(response), "passed": all(c["passed"] for c in checks),
-            "error": None, "checks": checks}
+    cut = str(getattr(response, "finish_reason", None) or "").strip().lower() == "length"
+    result: Dict[str, Any] = {
+        "answer": answer, "tool_calls": tool_calls_of(response), "passed": all(c["passed"] for c in checks),
+        "error": None, "checks": checks,
+    }
+    if cut:
+        result["cut"] = True
+    return result
 
 
 async def _both_answers(plan: RunPlan, case: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:

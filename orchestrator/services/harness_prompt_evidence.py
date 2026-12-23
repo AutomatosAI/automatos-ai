@@ -60,24 +60,34 @@ class PromptEvidence:
     cases_run: int
     failing: Tuple[FailingCase, ...]
     retest: bool  # the run was a re-test of the live version (§4.6), not a test of a draft against it
+    unjudged: int = 0
 
     def summary(self) -> Dict[str, Any]:
         """What the card says of the evidence, as JSON: the run, its model, the cases failed and why."""
-        return {"slug": self.slug, "run_id": str(self.run_id), "route": self.route.label(), "retest": self.retest,
-                "live_version": self.live_version, "cases_run": self.cases_run,
-                "failed": [{"name": case.name, "why": case.why} for case in self.failing]}
+        out: Dict[str, Any] = {
+            "slug": self.slug, "run_id": str(self.run_id), "route": self.route.label(), "retest": self.retest,
+            "live_version": self.live_version, "cases_run": self.cases_run,
+            "failed": [{"name": case.name, "why": case.why} for case in self.failing],
+        }
+        if self.unjudged:
+            out["unjudged"] = self.unjudged
+        return out
 
 
 def failing_cases(run: SystemPromptTestRun, version_id: UUID) -> Tuple[FailingCase, ...]:
-    """The cases ``version_id`` failed in ``run``, with their inputs: its draft arm when it was the version
-    tested (a re-test), else its live arm."""
-    from core.services.prompt_retest_ticket import DRAFT_ARM, LIVE_ARM, why_it_failed
+    """The cases ``version_id`` failed in ``run`` that count (PRD-317 §5.1), with their inputs: its draft arm when
+    it was the version tested (a re-test), else its live arm. Cut-offs, failed calls and broken judges are left out."""
+    from core.services.prompt_answers import answer_failed, one_line, why_for_harness
+    from core.services.prompt_retest_ticket import DRAFT_ARM, LIVE_ARM
 
     arm = DRAFT_ARM if run.draft_version_id == version_id else LIVE_ARM
+    from_person = run.started_by is not None
     found = ((entry, entry.get(arm)) for entry in run.results or () if isinstance(entry, Mapping))
-    return tuple(FailingCase(name=str(entry.get("name") or ""), input=dict(entry.get("input") or {}),
-                             why=why_it_failed(answer))
-                 for entry, answer in found if isinstance(answer, Mapping) and not answer.get("passed"))
+    return tuple(
+        FailingCase(name=one_line(entry.get("name") or ""), input=dict(entry.get("input") or {}),
+                    why=why_for_harness(answer, from_person=from_person))
+        for entry, answer in found if isinstance(answer, Mapping) and answer_failed(answer)
+    )
 
 
 def _harness_test(run: SystemPromptTestRun) -> Any:
@@ -111,7 +121,9 @@ def has_open_card(db: Session, workspace_id: Any, slug: str) -> bool:
 
 def evidence_for(db: Session, prompt: SystemPrompt, live: SystemPromptVersion) -> Optional[PromptEvidence]:
     """The evidence that the prompt's live version fails cases, or None."""
+    from core.services.prompt_answers import arm_counts
     from core.services.prompt_contracts import get_contract
+    from core.services.prompt_retest_ticket import DRAFT_ARM, LIVE_ARM
     from core.services.prompt_route_check import failed_on, latest_finished_run, run_route
 
     run = latest_finished_run(db, prompt.id, live.id)
@@ -120,11 +132,13 @@ def evidence_for(db: Session, prompt: SystemPrompt, live: SystemPromptVersion) -
     failing = failing_cases(run, live.id)
     if not failing:
         return None
+    arm = DRAFT_ARM if run.draft_version_id == live.id else LIVE_ARM
+    counted = arm_counts(run.results or (), arm)
     return PromptEvidence(
         prompt_id=prompt.id, slug=prompt.slug, name=prompt.display_name, used_by=get_contract(prompt.slug).used_by,
         live_version_id=live.id, live_version=live.version_number, live_text=live.content, run_id=run.id,
         route=run_route(run), cases_run=int(run.cases_run or 0), failing=failing,
-        retest=run.draft_version_id == run.live_version_id,
+        retest=run.draft_version_id == run.live_version_id, unjudged=counted.unjudged,
     )
 
 

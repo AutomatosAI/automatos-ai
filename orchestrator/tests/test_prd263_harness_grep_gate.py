@@ -64,6 +64,7 @@ GATED = (
     "services/harness_prompt_evidence.py",
     "services/harness_prompt_card.py",
     "services/harness_prompt_watch.py",
+    "core/services/prompt_answers.py",
 )
 # HARNESS's one model call (PRD-294 US-304): a draft of a stored prompt.
 DRAFT_WRITER = "services/harness_prompt_draft.py"
