@@ -124,7 +124,7 @@ let popup: FakeWindow
 function renderPage(variant: 'studio' | 'classic' = 'studio') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<ToolsDashboard variant={variant} />, { wrapper })
+  return { ...render(<ToolsDashboard variant={variant} />, { wrapper }), queryClient: client }
 }
 
 async function catalogueCards() {
@@ -489,6 +489,30 @@ describe('the details popup', () => {
       actions: [],
       disabled_actions: [],
     }))
+    await waitFor(() => expect(within(dialog).queryByTestId('legacy-switches-review')).not.toBeInTheDocument())
+  })
+
+  it('connected: preserves stored disabled actions not present in the displayed page when saving', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/tools/GMAIL/actions')) {
+        return {
+          actions: [{ name: 'GMAIL_SEND', display_name: 'Send email', enabled: true }],
+          legacy_switches_unreviewed: false,
+          disabled_actions: ['GMAIL_HIDDEN_ACTION_5001'],
+        }
+      }
+      return answer(path)
+    })
+    renderPage()
+    fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
+    const dialog = await screen.findByTestId('tool-details')
+
+    fireEvent.click(await within(dialog).findByRole('switch', { name: 'Send email' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tools/GMAIL/actions', {
+      actions: [],
+      disabled_actions: ['GMAIL_HIDDEN_ACTION_5001', 'GMAIL_SEND'],
+    }))
   })
 
   it('connected: failed actions load disables Save Changes so switched-off actions cannot be wiped', async () => {
@@ -498,11 +522,12 @@ describe('the details popup', () => {
       }
       return answer(path)
     })
-    renderPage()
+    const { queryClient } = renderPage()
     fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
     const dialog = await screen.findByTestId('tool-details')
 
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save Changes' })).toBeDisabled())
+    await waitFor(() => expect(queryClient.getQueryState(['tools', 'actions', 'GMAIL'])?.status).toBe('error'))
+    expect(within(dialog).getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 })
 

@@ -196,7 +196,7 @@ def test_legacy_enabled_actions_shows_review_flag_and_enforces_nothing(isolated_
     # include_meta=True exposes the legacy review flag even when cache returns 0 actions.
     resp_meta = Response()
     meta = app_actions("GMAIL", resp_meta, search="does-not-match", include_meta=True, limit=5000, offset=0, ctx=_ctx(ws_id), db=db)
-    assert meta == {"actions": [], "legacy_switches_unreviewed": True}
+    assert meta == {"actions": [], "legacy_switches_unreviewed": True, "disabled_actions": []}
 
     # Once saved via POST, legacy key is replaced by disabled_actions and banner clears.
     save_app_actions("GMAIL", {"disabled_actions": ["GMAIL_DELETE_EMAIL"]}, ctx=_ctx(ws_id), db=db)
@@ -455,6 +455,22 @@ def test_disabled_actions_omitted_from_all_model_offering_surfaces(isolated_db):
     for h in (h_cap, h_token, h_fallback, h_recipe):
         assert "GMAIL_SEND_EMAIL" not in h.matched_actions
         assert "GMAIL_SEND_EMAIL" not in "\n".join(h.hint_lines)
+
+    # 2b. SDK enrichment must not re-introduce disabled actions into app_matches or param hints.
+    sdk_client = MagicMock()
+    sdk_client.get_app_actions.return_value = [
+        {"name": "GMAIL_SEND_EMAIL", "parameters": {"properties": {"to": {"type": "string"}}}},
+        {"name": "GMAIL_FETCH_EMAILS", "parameters": {"properties": {"query": {"type": "string"}}}},
+        {"name": "GMAIL_LIST_LABELS", "parameters": {"properties": {}}},
+    ]
+    from core.composio import lookup_cache
+    lookup_cache.APP_ACTIONS.clear()
+    with patch.object(hint_svc, "_resolve_allowed_apps", return_value=["GMAIL"]), \
+         patch("core.composio.client.get_composio_client", return_value=sdk_client):
+        h_enriched = hint_svc.build_hints(agent.id, "send an email message", workspace_id=ws_id)
+    assert "GMAIL_SEND_EMAIL" not in h_enriched.matched_actions
+    assert "GMAIL_FETCH_EMAILS" in h_enriched.matched_actions
+    assert "GMAIL_LIST_LABELS" in h_enriched.matched_actions
 
     # 3. tool_executor composio_action_not_mapped omits disabled actions from suggested_actions & auto-map.
     executor, _ = _mock_connected_executor(db)

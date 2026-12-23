@@ -237,7 +237,7 @@ class ComposioHintService:
         # The cache (marketplace UI) often has empty params; the SDK returns full
         # OpenAI function-calling schemas at runtime.
         if app_matches:
-            self._enrich_params_from_sdk(app_matches, top_action_params)
+            self._enrich_params_from_sdk(app_matches, top_action_params, disabled)
         return app_matches, top_action_params, strategy
 
     # ------------------------------------------------------------------
@@ -742,6 +742,7 @@ class ComposioHintService:
         self,
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> None:
         """Fetch live parameter schemas from Composio SDK for matched actions.
 
@@ -788,9 +789,10 @@ class ComposioHintService:
 
                 param_map = {}
                 all_sdk_actions: List[str] = []
+                app_disabled = (disabled_by_app or {}).get(app.upper(), set())
                 for tool in sdk_tools:
                     name = (tool.get("name") or "").strip()
-                    if not name:
+                    if not name or is_action_disabled(app_disabled, app, name):
                         continue
                     all_sdk_actions.append(name)
                     params = tool.get("parameters") or {}

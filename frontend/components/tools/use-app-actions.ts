@@ -25,6 +25,7 @@ function appActionsReadPath(appName: string): string {
 interface ParsedAppActions {
   readonly actions: AppAction[]
   readonly legacySwitchesUnreviewed: boolean
+  readonly storedDisabled: readonly string[]
 }
 
 function parseActionRows(rows: readonly unknown[]): AppAction[] {
@@ -43,16 +44,21 @@ function parseActionsResponse(answer: unknown): ParsedAppActions {
     return {
       actions: parseActionRows(answer),
       legacySwitchesUnreviewed: answer.some((a) => Boolean((a as Record<string, unknown>)?.legacy_switches_unreviewed)),
+      storedDisabled: [],
     }
   }
   if (answer && typeof answer === 'object' && Array.isArray((answer as Record<string, unknown>).actions)) {
     const obj = answer as Record<string, unknown>
+    const storedDisabled = Array.isArray(obj.disabled_actions)
+      ? obj.disabled_actions.filter((n): n is string => typeof n === 'string' && n.trim() !== '')
+      : []
     return {
       actions: parseActionRows(obj.actions as unknown[]),
       legacySwitchesUnreviewed: Boolean(obj.legacy_switches_unreviewed),
+      storedDisabled,
     }
   }
-  return { actions: [], legacySwitchesUnreviewed: false }
+  return { actions: [], legacySwitchesUnreviewed: false, storedDisabled: [] }
 }
 
 export async function fetchAppActions(appName: string): Promise<ParsedAppActions> {
@@ -94,11 +100,13 @@ export function useAppActions(appName: string | null, open: boolean): AppActions
   }, [actions])
   const save = useCallback(async () => {
     const on = actions.filter((a) => a.enabled).map((a) => a.name)
-    const off = actions.filter((a) => !a.enabled).map((a) => a.name)
+    const displayedNames = new Set(actions.map((a) => a.name.toUpperCase()))
+    const preservedOff = (data?.storedDisabled ?? []).filter((name) => !displayedNames.has(name.toUpperCase()))
+    const off = Array.from(new Set([...preservedOff, ...actions.filter((a) => !a.enabled).map((a) => a.name)]))
     await apiClient.post(appActionsPath(appName ?? ''), { actions: on, disabled_actions: off })
     await queryClient.invalidateQueries({ queryKey: ['tools', 'actions', appName] })
     return on.length
-  }, [actions, appName, queryClient])
+  }, [actions, appName, data?.storedDisabled, queryClient])
 
   return {
     actions,

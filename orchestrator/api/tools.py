@@ -438,7 +438,11 @@ def app_actions(
         for a in rows
     ]
     if include_meta:
-        return {"actions": out, "legacy_switches_unreviewed": legacy_review}
+        return {
+            "actions": out,
+            "legacy_switches_unreviewed": legacy_review,
+            "disabled_actions": sorted(disabled_actions),
+        }
     return out
 
 
