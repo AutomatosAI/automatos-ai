@@ -65,6 +65,32 @@ def test_an_answer_that_never_came_is_passed_over_for_the_one_before_it():
     assert _names(prompt_drift_ticket.drifted_cases(_run(_entry(_answer(False))), [broken, passed])) == ["Greets"]
 
 
+def test_a_failed_text_check_beside_a_broken_judge_still_counts_as_drift():
+    from core.services.prompt_answers import CUT_OFF_WHY
+
+    assert not hasattr(prompt_drift_ticket, "_answered")
+    both = {
+        "answer": "hello", "tool_calls": [], "passed": False, "error": None,
+        "checks": [
+            {"check": "must_contain", "text": "short", "passed": False, "why": WHY},
+            {"check": "expectation", "text": "be concise", "passed": False, "why": JUDGE_NOT_ASKED},
+        ],
+    }
+    before = _run(_entry({
+        "answer": "short", "tool_calls": [], "passed": True, "error": None,
+        "checks": [
+            {"check": "must_contain", "text": "short", "passed": True, "why": None},
+            {"check": "expectation", "text": "be concise", "passed": True, "why": "concise"},
+        ],
+    }))
+    [(case, _)] = prompt_drift_ticket.drifted_cases(_run(_entry(both)), [before])
+    assert case == FailedCase("Greets", WHY)
+
+    cut = {**_answer(True), "cut": True}
+    [(cut_case, _)] = prompt_drift_ticket.drifted_cases(_run(_entry(cut)), [_run(_entry(_answer(True)))])
+    assert cut_case == FailedCase("Greets", CUT_OFF_WHY)
+
+
 def test_an_earlier_test_counts_on_the_side_these_words_were_on():
     as_live = _run(_entry(_answer(False), live=_answer(True)), draft=OTHER, live=WORDS)
     as_draft = _run(_entry(_answer(True), live=_answer(False)), draft=WORDS, live=OTHER)

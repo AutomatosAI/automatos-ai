@@ -9,7 +9,7 @@ import { StateChip } from '@/components/shared/fold/chips'
 import type { PromptTestAnswer } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 
-import { ADDED_WORD, FAILED, PASSED, REMOVED_WORD, checkWords } from './copy'
+import { ADDED_WORD, ANSWER_CUT_OFF, FAILED, PASSED, REMOVED_WORD, checkWords } from './copy'
 import type { WordPart } from './word-diff'
 
 const PART_LOOKS: Readonly<Record<WordPart['kind'], string>> = {
@@ -50,6 +50,11 @@ export function AnswerView({ heading, answer, parts, testId }: AnswerViewProps) 
         <Verdict passed={answer.passed} />
       </div>
       {answer.error ? <p role="alert" className="m-0 text-[13px] text-destructive">{answer.error}</p> : <Marked parts={parts} />}
+      {!answer.error && answer.cut && (
+        <p role="note" data-testid="answer-cut-off" className="m-0 text-[12.5px] font-medium text-warning">
+          {ANSWER_CUT_OFF}
+        </p>
+      )}
       {answer.checks.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {answer.checks.map((check, index) => (

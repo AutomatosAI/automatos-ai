@@ -23,12 +23,12 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from core.models.system_prompts import RUN_DONE
+from core.services.prompt_answers import answer_failed, counts
 from core.services.prompt_retest_ticket import (
     DRAFT_ARM, FAILED_CASES_LISTED, LIVE_ARM, TITLE_MAX_CHARS, FailedCase, new_ticket, one_at_a_time, open_ticket,
     why_it_failed,
 )
 from core.services.prompt_route_check import RouteKey, run_route
-from core.services.prompt_test_checks import JUDGE_NOT_ASKED, UNREADABLE_JUDGE
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,6 @@ TICKET_SOURCE = "prompt_drift"
 TICKET_TAG = "prompt-drift"
 TICKET_ACTOR = "system:prompt-drift"
 EARLIER_RUNS_READ = 10  # how far back a case's last answer is looked for
-_NO_VERDICT = (JUDGE_NOT_ASKED, UNREADABLE_JUDGE)
 
 
 @dataclass(frozen=True)
@@ -53,13 +52,6 @@ class DriftedPrompt:
     cases: Tuple[FailedCase, ...]
 
 
-def _answered(answer: Any) -> bool:
-    """Whether one version's answer to a case says something about its words."""
-    if not isinstance(answer, Mapping) or answer.get("error"):
-        return False
-    return not any(check.get("why") in _NO_VERDICT for check in answer.get("checks") or ())
-
-
 def _asked(entry: Mapping[str, Any], arm: str) -> Tuple[Any, FrozenSet[Tuple[Any, Any]]]:
     """What a case asked: its input and its checks. Two equal ones are the same case, unedited."""
     checks = entry[arm].get("checks") or ()
@@ -67,9 +59,10 @@ def _asked(entry: Mapping[str, Any], arm: str) -> Tuple[Any, FrozenSet[Tuple[Any
 
 
 def _answers(run: Any, version_id: UUID) -> Iterable[Tuple[str, str, Mapping[str, Any]]]:
-    """(case id, arm, result) of each case ``version_id`` answered in ``run``."""
+    """(case id, arm, result) of each case ``version_id`` answered in ``run`` (cut-offs kept as failures)."""
     arm = DRAFT_ARM if run.draft_version_id == version_id else LIVE_ARM
-    return ((str(entry.get("case_id")), arm, entry) for entry in run.results or () if _answered(entry.get(arm)))
+    return ((str(entry.get("case_id")), arm, entry) for entry in run.results or ()
+            if isinstance(entry, Mapping) and counts(entry.get(arm), allow_cut=True))
 
 
 def earlier_runs(db: Session, run: Any) -> List[Any]:
@@ -97,10 +90,10 @@ def drifted_cases(run: Any, earlier: List[Any]) -> List[Tuple[FailedCase, Any]]:
     found = []
     for case_id, arm, entry in _answers(run, run.draft_version_id):
         before = last.get(case_id)
-        if entry[arm].get("passed") or before is None:
+        if not answer_failed(entry[arm], allow_cut=True) or before is None:
             continue
         then_arm, then, then_run = before
-        if then[then_arm].get("passed") and _asked(then, then_arm) == _asked(entry, arm):
+        if counts(then[then_arm]) and then[then_arm].get("passed") and _asked(then, then_arm) == _asked(entry, arm):
             found.append((FailedCase(str(entry.get("name") or ""), why_it_failed(entry[arm])), then_run))
     return found
 

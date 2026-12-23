@@ -188,6 +188,8 @@ export interface PromptTestAnswer {
   passed: boolean
   /** The one sentence of a case whose model call failed (it then has no checks). */
   error: string | null
+  /** True when the model stopped at its output limit (PRD-317 §5.1). */
+  cut?: boolean
   checks: PromptTestCheckResult[]
 }
 

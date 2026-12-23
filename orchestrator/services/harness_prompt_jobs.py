@@ -40,8 +40,10 @@ PROPOSE_KIND = "harness_prompt.propose"
 DRAFT_ATTEMPTS = 1  # one model call per draft job: a failure is logged, never re-run
 DRAFT_NOTE = "Written by HARNESS from test run {run_id}"
 RATIONALE = ("Version {live} of {name} failed {failed} of {cases} cases on {route}. HARNESS wrote version {draft} "
-             "from those cases and tested it against version {live}: it passed {draft_passed} and version {live} "
-             "passed {live_passed}.")
+             "from those cases and tested it against version {live}: {test_outcome}.")
+RATIONALE_UNJUDGED = ("Of {cases} cases on {route}, version {live} of {name} failed {failed} and {unjudged} could not "
+                      "be judged. HARNESS wrote version {draft} from those cases and tested it against version {live}: "
+                      "{test_outcome}.")
 
 
 def _later(seconds: int) -> datetime:
@@ -236,12 +238,30 @@ def _look_again(db: Any, payload: Mapping[str, Any], workspace_id: str) -> None:
 
 
 def rationale_of(payload: Mapping[str, Any], run: Any) -> str:
-    """The card's "Why": the evidence's failures, then the draft's test."""
+    """The card's "Why": the evidence's failures, then the draft's counted test outcome."""
+    from core.services.prompt_answers import arm_counts, one_line
+
     evidence = payload.get("evidence") if isinstance(payload.get("evidence"), Mapping) else {}
-    return RATIONALE.format(live=payload.get("live_version"), name=payload.get("name") or payload.get("slug"),
-                            failed=len(evidence.get("failed") or []), cases=evidence.get("cases_run"),
-                            route=evidence.get("route"), draft=payload.get("draft_version"),
-                            draft_passed=int(run.draft_passed or 0), live_passed=int(run.live_passed or 0))
+    ev_unjudged = int(evidence.get("unjudged") or 0)
+    raw_failed = evidence.get("failed")
+    failed_count = sum(1 for item in raw_failed if isinstance(item, Mapping)) if isinstance(raw_failed, (list, tuple)) else 0
+    raw_results = getattr(run, "results", None)
+    if isinstance(raw_results, (list, tuple)) and len(raw_results) > 0:
+        d_cnt, l_cnt = arm_counts(raw_results, "draft"), arm_counts(raw_results, "live")
+        d_pass, d_unjudged, l_pass, l_unjudged = d_cnt.passed, d_cnt.unjudged, l_cnt.passed, l_cnt.unjudged
+    else:
+        d_pass, d_unjudged = int(run.draft_passed or 0), 0
+        l_pass, l_unjudged = int(run.live_passed or 0), 0
+    draft_part = f"it passed {d_pass}" + (f" ({d_unjudged} could not be judged)" if d_unjudged else "")
+    live_part = f"version {payload.get('live_version')} passed {l_pass}" + (
+        f" ({l_unjudged} could not be judged)" if l_unjudged else "")
+    template = RATIONALE_UNJUDGED if ev_unjudged > 0 else RATIONALE
+    return template.format(
+        live=payload.get("live_version"), name=one_line(payload.get("name") or payload.get("slug")),
+        failed=failed_count, cases=evidence.get("cases_run"), unjudged=ev_unjudged,
+        route=one_line(evidence.get("route")), draft=payload.get("draft_version"),
+        test_outcome=f"{draft_part} and {live_part}",
+    )
 
 
 def _raise_card(db: Any, workspace_id: str, payload: Mapping[str, Any], run: Any) -> Any:

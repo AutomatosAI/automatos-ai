@@ -113,7 +113,9 @@ the version's text in its place. For a section of Auto's prompt, a tool call in 
   one line why. An answer the judge gives that cannot be read, or a judge that cannot be asked, fails the check
   and says so; it never passes.
 - A case passes for a version when every check passes. A case whose model call fails, or does not answer
-  within 120 seconds, fails for that version with one sentence; the run goes on.
+  within 120 seconds, fails for that version with one sentence; the run goes on. When the model stops at its
+  output limit (`finish_reason == "length"`), the runner marks `"cut": true` on the answer and Settings shows
+  "The answer was cut off at the model's output limit." above the checks while still showing the answer.
 
 **Starting a run.** `POST /api/admin/prompts/{id}/runs` with `{"version_id": <the draft>}` answers at once with
 the run `queued`. The run is a job on the job queue (`prompt_test.run`), run by a job worker: the process
@@ -235,10 +237,13 @@ default workspace (`DEFAULT_WORKSPACE_ID`), while that workspace's HARNESS mode 
 every prompt with cases.
 
 **The evidence.** A prompt is a candidate when the latest finished run in which its live version answered has
-cases that version failed: a re-test after its model changed, or a person's test of a draft against it.
-HARNESS's weekly counts of agents' work are never evidence for a prompt. A prompt is skipped while it has an
-open HARNESS card, while a run of it is queued or running, once HARNESS has written a draft from that run, and
-when the run was HARNESS's own test. HARNESS never drafts its own prompt, `harness-prompt-draft`.
+cases that version failed: a run the system started on the same words (re-test or weekly check), or a person's
+test of a draft against it. Failed model calls, broken judges (unless a text check also failed) and cut-off
+answers are not counted as HARNESS evidence; from a person's run, expectation failures pass on the case's
+expectation text rather than the judge's sentence. HARNESS's weekly counts of agents' work are never evidence
+for a prompt. A prompt is skipped while it has an open HARNESS card, while a run of it is queued or running,
+once HARNESS has written a draft from that run, and when the run was HARNESS's own test. HARNESS never drafts
+its own prompt, `harness-prompt-draft`.
 
 **The draft.** For each candidate, a job (`harness_prompt.draft`) makes one model call. It is the only model
 call HARNESS makes. The call uses the stored prompt `harness-prompt-draft` (edit and test it like any other)
@@ -254,16 +259,19 @@ minutes, for up to an hour. When it finished, HARNESS raises the card. A run tha
 that time, raises no card; the job log says why.
 
 **The card.** It appears in Command Center > Governance > Approvals and on a HARNESS evidence ticket. Under
-"Why" it shows: the failed cases and the first reason each failed, the model they ran on, and a link to that
-run's result (`/settings/prompts?prompt=<slug>&run=<run id>`); the draft's test (cases run, passes and
-failures of each version, answers changed, cost, and its link); and the lines the draft removes (`- `) and
-adds (`+ `), up to 60. A prompt has one open HARNESS card at a time. Only a system admin signed in as a person
-approves, denies or withdraws it. Approving makes that draft live if the live version is still the one the
-card names; the change row's action is `harness` and its reason "Proposed by HARNESS, approved by <person>".
-If another version went live in the meantime, nothing changes and the card ends `drifted`. That is checked
-twice: before the change starts, and again by the store while it holds the prompt's lock, so a version a person
-made live at the same moment is never replaced. The card's ledger entry is written in the same transaction as
-the change: a prompt is never live with its card still open.
+"Why" it shows: the failed cases and the first reason each failed (excluding unjudged answers from passed and
+failed counts, naming how many could not be judged when any), the model they ran on, and a link to that run's
+result (`/settings/prompts?prompt=<slug>&run=<run id>`); the draft's test (cases run, counted passes, failures
+and unjudged answers of each version, answers changed, cost, its link, and per-case lines naming which cases
+the draft fixed, broke, both failed, or could not be judged); a warning when `PROMPT_REQUIRE_PASSING_EVAL` is on
+and the latest test did not pass; and the lines the draft removes (`- `) and adds (`+ `), up to 60. A prompt
+has one open HARNESS card at a time. Only a system admin signed in as a person approves, denies or withdraws
+it. Approving makes that draft live if the live version is still the one the card names; the change row's action
+is `harness` and its reason "Proposed by HARNESS, approved by <person>". If another version went live in the
+meantime, nothing changes and the card ends `drifted`. That is checked twice: before the change starts, and
+again by the store while it holds the prompt's lock, so a version a person made live at the same moment is
+never replaced. The card's ledger entry is written in the same transaction as the change: a prompt is never live
+with its card still open.
 
 ## HARNESS watches its change
 
@@ -271,7 +279,9 @@ After a HARNESS change goes live, each HARNESS run in the default workspace re-r
 week, for `HARNESS_POST_CHANGE_MAX_WEEKS` weeks: the version HARNESS made live against the version it replaced,
 on the model the call site uses now, booked as `prompt_test`. The re-runs stop when another version goes live.
 
-The weekly report sums the passes of the finished re-runs. When the version HARNESS made live passed fewer
+The weekly report sums the counted passes of the finished re-runs. Failed calls, broken judges and two-sided
+cut-offs are left out (one-sided cut-offs count as a failure for the cut-off version), and the report line notes
+any cut-offs and exclusions (or says when none could be judged). When the version HARNESS made live passed fewer
 cases than the one it replaced, HARNESS raises a second card: roll the prompt back to the replaced version.
 It follows the same rules: one open card per prompt, a system admin decides, and nothing changes if another
 version went live since. Approving rolls back through Roll back, with the reason "Rolled back by HARNESS,

@@ -78,9 +78,13 @@ def change_key(slug: str, old: RouteKey, new: RouteKey) -> str:
 
 
 def why_it_failed(answer: Mapping[str, Any]) -> str:
-    """The first reason one version's answer to a case failed: its error, else its first failed check's line."""
+    """The first reason one version's answer to a case failed: its error, cut-off, else first failed check's line."""
+    from core.services.prompt_answers import CUT_OFF_WHY
+
     if answer.get("error"):
         return str(answer["error"])
+    if answer.get("cut"):
+        return CUT_OFF_WHY
     reasons = [check.get("why") for check in answer.get("checks") or []
                if not check.get("passed") and check.get("why")]
     return str(reasons[0]) if reasons else NO_REASON
