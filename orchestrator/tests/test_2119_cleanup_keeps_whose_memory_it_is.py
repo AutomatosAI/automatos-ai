@@ -146,6 +146,7 @@ def test_a_general_fact_and_a_narrower_one_are_both_kept(general, narrower, impo
     ("The minimum order value is 50", "The minimum order value is negotiable"),
     ("The office door code is 42", "The office door code is changed monthly"),
     ("Dana is in HR", "Dana is in Leeds"),
+    ("Acme uses AI", "Acme uses Xero"),
     ("The sample weight is 1.5 kg and rising", "The sample weight is 15 kg"),
     ("The Leeds office is open", "The Leeds office is a listed building"),
     ("The new starter Dana needs a laptop", "The new starter Dana needs a parking permit"),

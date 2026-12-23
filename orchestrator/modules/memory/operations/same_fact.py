@@ -76,6 +76,10 @@ def _has_number(words: Iterable[str]) -> bool:
     return any(c.isdigit() for word in words for c in word)
 
 
+def _all_short(words: Iterable[str]) -> bool:
+    return all(len(word) <= 2 for word in words)
+
+
 def says_all(text: str, other: str) -> bool:
     """``text`` holds every word ``other`` does, in order, a "now" or "please" aside: nothing goes
     when ``other`` does."""
@@ -147,6 +151,9 @@ def one_value_replaced(a: str, b: str) -> bool:
         return False
     # "is 12 kg" and "is strictly enforced", "is open" and "is a listed building" are two facts, not one value
     if len(old) != len(new) or _has_number(old) != _has_number(new):
+        return False
+    # nor are "uses AI" and "uses Xero"; "UK" and "EU" are
+    if not _has_number(old) and _all_short(old) != _all_short(new):
         return False
     return _is_value(wa, i1, i2) and _is_value(wb, j1, j2)
 
