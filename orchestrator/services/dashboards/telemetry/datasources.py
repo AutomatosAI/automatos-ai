@@ -37,6 +37,7 @@ from services.dashboards.telemetry.cluster_proxy import (
 )
 from services.dashboards.telemetry.credential_binding import (
     BoundCredentialSnapshot,
+    credential_for_new_address,
     load_bound_credential_snapshot,
     load_credential_summaries,
     resolve_snapshot_async,
@@ -603,6 +604,7 @@ def update_datasource(
     name, base_url, auth_mode, label, values, min_iv = _validate_update_fields(
         row, patch, caller.workspace_id, cluster_defaults
     )
+    credential_for_new_address(row, base_url, auth_mode, patch)
     was_enabled = bool(row.is_enabled)
     was_allow_agent_read = bool(row.allow_agent_read)
     cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch)

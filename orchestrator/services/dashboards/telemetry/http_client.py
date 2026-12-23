@@ -123,6 +123,12 @@ def _parse_base_url(url: str) -> Tuple[str, str, int]:
     return scheme, host, port
 
 
+def url_origin(url: str) -> Tuple[str, str, int]:
+    """``(scheme, host, port)`` of a datasource's ``base_url``, the port filled in from the scheme: two addresses
+    with one origin are the same server. ``TelemetryUrlRefused`` for an address that is no datasource's."""
+    return _parse_base_url(url)
+
+
 def _embedded_ipv4(addr: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]:
     if addr.ipv4_mapped is not None:
         return addr.ipv4_mapped
@@ -429,5 +435,5 @@ __all__ = [
     "AUTH_MODES", "TELEMETRY_PURPOSE", "TelemetryHttpError", "TelemetryResponseTooLarge",
     "TelemetryUrlRefused", "build_auth_headers", "join_telemetry_url",
     "resolve_telemetry_target", "resolve_telemetry_target_async",
-    "telemetry_get_json_async", "telemetry_get_json_sync", "validate_credential_format",
+    "telemetry_get_json_async", "telemetry_get_json_sync", "url_origin", "validate_credential_format",
 ]

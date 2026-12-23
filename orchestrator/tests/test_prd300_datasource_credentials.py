@@ -2,8 +2,13 @@
 
 * A credential that cannot be read answers one fixed sentence; the source's own words go to the server log only,
   for a stored secret and for one in an outside vault alike.
+* Changing a datasource's address to another server (scheme, host or port) asks for its credential again, stored
+  inline or bound; a new path on the same server, a new credential or clearing it goes through.
+* Only a credential made for telemetry may be bound, or one pinned to a host (``allowed_host``), which is then sent
+  to that host alone.
 
-No database, network or vault: the snapshot is built here and the vault is replaced.
+No network or vault: the snapshot is built here and the vault is replaced; the datasources are rows of an in-memory
+SQLite database (``test_prd309_w2_tools_datasources``' tables).
 """
 from __future__ import annotations
 
@@ -15,8 +20,13 @@ import pytest
 
 from core.credentials.encryption import get_encryption_service
 from core.credentials.external_sources import SOURCE_AWS_SM, SOURCE_INTERNAL
-from services.dashboards.telemetry import credential_binding
-from services.module_host.module_pages import PageProblem
+from core.models.credentials import Credential, CredentialType
+from services.dashboards.telemetry import credential_binding, datasources
+from services.dashboards.telemetry.datasources import (
+    NewDatasource, create_datasource, load_datasource_target, update_datasource,
+)
+from services.module_host.module_pages import UNFIT, PageProblem
+from tests.test_prd309_w2_tools_datasources import WS_A, _caller, _make_sqlite_db, _patch_common
 
 WS = uuid.UUID("33333333-3333-3333-3333-333333333333")
 BEARER_SCHEMA = [{"name": "token", "type": "password", "required": True}]
@@ -84,3 +94,121 @@ def test_a_stored_secret_that_cannot_be_opened_says_the_same_sentence(no_audit):
 def test_a_good_secret_still_reads(no_audit):
     good = _snapshot(SOURCE_INTERNAL, encrypted_data=get_encryption_service().encrypt_dict({"token": "tok-1"}))
     assert credential_binding.resolve_snapshot_sync(good, "bearer") == "tok-1"
+
+
+# ── a new address, and which credentials may be bound ───────────────────────
+
+PINNED_TYPE = 4
+ANOTHER_TYPE = 5
+PINNABLE_SCHEMA = [{"name": "token", "type": "password", "required": True},
+                   {"name": "allowed_host", "type": "string", "required": False}]
+
+
+@pytest.fixture
+def db(monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(datasources.config, "DASHBOARD_TELEMETRY_ENABLED", True)
+    session = _make_sqlite_db()
+    session.add_all([
+        CredentialType(id=PINNED_TYPE, name="pinned_api_token", display_name="Pinned", category="api",
+                       schema_definition=PINNABLE_SCHEMA),
+        CredentialType(id=ANOTHER_TYPE, name="some_app_api_key", display_name="App key", category="api",
+                       schema_definition=[{"name": "api_key", "type": "password", "required": True}]),
+    ])
+    session.commit()
+    yield session
+    session.close()
+
+
+def _credential(db, credential_id: int, type_id: int, fields: dict) -> int:
+    db.add(Credential(id=credential_id, name=f"Credential {credential_id}", credential_type_id=type_id,
+                      workspace_id=WS_A, source_kind=SOURCE_INTERNAL,
+                      encrypted_data=get_encryption_service().encrypt_dict(fields), is_active=True))
+    db.commit()
+    return credential_id
+
+
+def _datasource(db, **auth) -> dict:
+    return create_datasource(db, _caller(WS_A), NewDatasource(
+        name=f"Prom {uuid.uuid4().hex[:6]}", engine="prometheus", base_url="https://prom.example.com",
+        tenant_label="namespace", tenant_values=["prod"], auth_mode="bearer", **auth))
+
+
+def _row(db, made: dict):
+    db.expire_all()
+    return datasources.load_datasource_snapshot(db, WS_A, made["id"])
+
+
+@pytest.mark.parametrize("new_address", [
+    "https://elsewhere.example.net", "https://prom.example.com:8443", "https://prom.example.com.elsewhere.net",
+])
+def test_a_new_server_keeps_no_inline_credential(db, new_address):
+    made = _datasource(db, credential="tok-inline")
+
+    with pytest.raises(PageProblem) as refused:
+        update_datasource(db, _caller(WS_A), made["id"], {"base_url": new_address})
+
+    assert (refused.value.status, refused.value.message) == (UNFIT, credential_binding.NEW_ADDRESS_NEEDS_CREDENTIAL)
+    assert _row(db, made).base_url == "https://prom.example.com"
+
+
+def test_a_new_server_keeps_no_bound_credential_even_when_only_the_id_is_cleared(db):
+    made = _datasource(db, credential_id=_credential(db, 51, 1, {"token": "tok-bound"}))
+
+    for patch in ({"base_url": "https://elsewhere.example.net"},
+                  {"base_url": "https://elsewhere.example.net", "credential_id": None, "credential": ""}):
+        with pytest.raises(PageProblem) as refused:
+            update_datasource(db, _caller(WS_A), made["id"], patch)
+        assert refused.value.message == credential_binding.NEW_ADDRESS_NEEDS_CREDENTIAL
+
+
+def test_a_new_path_on_the_same_server_keeps_the_credential(db):
+    made = _datasource(db, credential="tok-inline")
+
+    for same_server in ("https://prom.example.com/prometheus", "https://prom.example.com:443"):
+        updated = update_datasource(db, _caller(WS_A), made["id"], {"base_url": same_server})
+        assert updated["has_credential"] is True
+
+
+def test_a_new_server_with_a_new_credential_or_none_goes_through(db):
+    made = _datasource(db, credential="tok-inline")
+
+    moved = update_datasource(db, _caller(WS_A), made["id"],
+                              {"base_url": "https://elsewhere.example.net", "credential": "tok-new"})
+    assert (moved["base_url"], moved["has_credential"]) == ("https://elsewhere.example.net", True)
+
+    bound = update_datasource(db, _caller(WS_A), made["id"],
+                              {"base_url": "https://third.example.net", "credential_id": _credential(db, 52, 1, {"token": "t"})})
+    assert bound["credential_id"] == 52
+
+    cleared = update_datasource(db, _caller(WS_A), made["id"],
+                                {"base_url": "https://fourth.example.net", "credential": None, "auth_mode": "none"})
+    assert cleared["has_credential"] is False
+
+
+def test_a_credential_not_made_for_telemetry_and_not_pinned_is_not_bound(db):
+    other = _credential(db, 53, ANOTHER_TYPE, {"api_key": "app-key"})
+
+    with pytest.raises(PageProblem) as refused:
+        _datasource(db, credential_id=other)
+
+    assert refused.value.message == credential_binding.NOT_FOR_TELEMETRY.format(type_name="some_app_api_key")
+
+
+def test_a_pinned_credential_is_sent_only_to_its_own_host(db):
+    here = _datasource(db, credential_id=_credential(db, 54, PINNED_TYPE,
+                                                     {"token": "tok-pinned", "allowed_host": "PROM.example.com"}))
+    assert load_datasource_target(db, WS_A, here["id"]).credential == "tok-pinned"
+
+    elsewhere = _datasource(db, credential_id=_credential(db, 55, PINNED_TYPE,
+                                                          {"token": "tok-pinned", "allowed_host": "other.example.com"}))
+    unpinned = _datasource(db, credential_id=_credential(db, 56, PINNED_TYPE, {"token": "tok-pinned"}))
+    for made in (elsewhere, unpinned):
+        with pytest.raises(PageProblem) as refused:
+            load_datasource_target(db, WS_A, made["id"])
+        assert refused.value.message == credential_binding.NOT_PINNED_HERE
+
+
+def test_a_telemetry_credential_needs_no_pin(db):
+    made = _datasource(db, credential_id=_credential(db, 57, 1, {"token": "tok-telemetry"}))
+    assert load_datasource_target(db, WS_A, made["id"]).credential == "tok-telemetry"

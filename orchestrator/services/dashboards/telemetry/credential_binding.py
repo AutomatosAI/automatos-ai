@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -16,12 +16,24 @@ from core.credentials.providers import resolve_external_async, resolve_external_
 from core.credentials.resolver import get_credential_resolver
 from core.models.credentials import Credential, CredentialType
 from core.models.dashboards import TelemetryDatasource
-from services.dashboards.telemetry.http_client import TelemetryHttpError, validate_credential_format
+from services.dashboards.telemetry.http_client import TelemetryHttpError, url_origin, validate_credential_format
 from services.module_host.module_pages import UNFIT, PageProblem
 
 logger = logging.getLogger(__name__)
 
 _BEARER_KEYS = ("token", "api_key", "apiKey", "bearer_token", "access_token", "value")
+# The credential types made for a telemetry datasource; any other type is bound only when it is pinned to a host
+# (``PIN_FIELD``), and is then sent to that host alone.
+TELEMETRY_TYPES = frozenset({"telemetry_bearer_token", "telemetry_basic_auth", "telemetry_custom_header"})
+PIN_FIELD = "allowed_host"
+NO_CREDENTIAL_MODES = ("none", "cluster_proxy")
+NOT_FOR_TELEMETRY = ("Credential type '{type_name}' is not one a telemetry datasource may use: choose a telemetry "
+                     "credential, or one pinned to this datasource's host (allowed_host).")
+NOT_PINNED_HERE = ("The credential bound to this telemetry datasource is pinned to another host, so it is not sent "
+                   "to this one. Bind a credential made for this datasource.")
+NEW_ADDRESS_NEEDS_CREDENTIAL = ("Changing this datasource's address to another server (its scheme, host or port) needs "
+                                "its credential again: send credential or credential_id with the new base_url, or "
+                                "clear the credential with credential set to null.")
 # What a person reads when the bound credential cannot be read; the source's own words go to the server log only.
 NOT_RESOLVED = ("The credential bound to this telemetry datasource could not be read just now. Check it in Settings, "
                 "then try again.")
@@ -38,6 +50,8 @@ class BoundCredentialSnapshot:
     external_source_config: Optional[Dict[str, Any]]
     schema_definition: Any
     updated_at: Optional[datetime]
+    # For a credential not made for telemetry: the datasource's host, the only one its own ``allowed_host`` may name.
+    pin_to_host: Optional[str] = None
 
 
 def _schema_field_names(cred_type: Optional[CredentialType]) -> set[str]:
@@ -57,6 +71,8 @@ def _check_auth_mode_compatibility(auth_mode: str, cred_type: Optional[Credentia
     fields = _schema_field_names(cred_type)
     if not fields:
         raise PageProblem(UNFIT, f"Credential type '{type_name}' defines no schema fields compatible with '{auth_mode}'.")
+    if type_name not in TELEMETRY_TYPES and PIN_FIELD not in fields:
+        raise PageProblem(UNFIT, NOT_FOR_TELEMETRY.format(type_name=type_name))
     if auth_mode in ("bearer", "proxy_token"):
         if type_name == "telemetry_bearer_token" or any(k in fields for k in _BEARER_KEYS):
             return
@@ -129,6 +145,7 @@ def load_bound_credential_snapshot(db: Session, row: TelemetryDatasource) -> Opt
     if cred.expires_at is not None and cred.expires_at.replace(tzinfo=None) < datetime.utcnow():
         raise PageProblem(UNFIT, "The credential bound to this telemetry datasource has expired.")
     cred_type = db.query(CredentialType).filter(CredentialType.id == cred.credential_type_id).first()
+    made_for_telemetry = cred_type is not None and (cred_type.name or "").lower() in TELEMETRY_TYPES
     return BoundCredentialSnapshot(
         credential_id=int(cred.id),
         workspace_id=cred.workspace_id,
@@ -137,6 +154,7 @@ def load_bound_credential_snapshot(db: Session, row: TelemetryDatasource) -> Opt
         external_source_config=dict(cred.external_source_config) if isinstance(cred.external_source_config, dict) else None,
         schema_definition=cred_type.schema_definition if cred_type else None,
         updated_at=cred.updated_at,
+        pin_to_host=None if made_for_telemetry else url_origin(row.base_url)[1],
     )
 
 
@@ -168,6 +186,44 @@ def _format_resolved_auth(auth_mode: str, fields: Dict[str, Any]) -> str:
             raise PageProblem(UNFIT, "Bound credential is missing header_name or header_value.")
         return _check_format(auth_mode, f"{name}: {val}")
     raise PageProblem(UNFIT, f"Unsupported auth_mode '{auth_mode}' for Credential Store binding.")
+
+
+def _pinned_here(snap: BoundCredentialSnapshot, fields: Mapping[str, Any]) -> None:
+    """For a credential not made for telemetry, refuse unless its own ``allowed_host`` names the datasource's host."""
+    if snap.pin_to_host is None:
+        return
+    pinned = str(fields.get(PIN_FIELD) or "").strip().lower().rstrip(".")
+    if pinned != snap.pin_to_host:
+        raise PageProblem(UNFIT, NOT_PINNED_HERE)
+
+
+def _formatted(snap: BoundCredentialSnapshot, auth_mode: str, fields: Optional[Mapping[str, Any]]) -> str:
+    """The resolved credential as the request sends it, once it may be sent to this datasource's host."""
+    resolved = dict(fields or {})
+    _pinned_here(snap, resolved)
+    return _format_resolved_auth(auth_mode, resolved)
+
+
+def credential_for_new_address(row: TelemetryDatasource, base_url: str, auth_mode: str,
+                               patch: Mapping[str, Any]) -> None:
+    """Refuse a change of the datasource's address to another server (``url_origin``) that keeps its stored or
+    bound credential: the change sends a new one, or clears it with ``credential`` set to null."""
+    if auth_mode in NO_CREDENTIAL_MODES or _same_origin(row.base_url, base_url):
+        return
+    holds_one = row.credential_id is not None or row.credential_encrypted is not None
+    raw = patch.get("credential")
+    sends_one = patch.get("credential_id") is not None or (raw is not None and str(raw).strip() != "")
+    clears_it = "credential" in patch and raw is None
+    if holds_one and not (sends_one or clears_it):
+        raise PageProblem(UNFIT, NEW_ADDRESS_NEEDS_CREDENTIAL)
+
+
+def _same_origin(before: str, after: str) -> bool:
+    """Whether two addresses name one server; an address that does not parse names no server."""
+    try:
+        return url_origin(before) == url_origin(after)
+    except TelemetryHttpError:
+        return False
 
 
 def _audit_external_fetch(
@@ -207,12 +263,12 @@ def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
         except Exception:  # noqa: BLE001
             raise _not_resolved(snap) from None
-        return _format_resolved_auth(auth_mode, resolved or {})
+        return _formatted(snap, auth_mode, resolved)
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
     if cached is not None:
-        return _format_resolved_auth(auth_mode, cached)
+        return _formatted(snap, auth_mode, cached)
     try:
         resolved = resolve_external_sync(
             source_kind=snap.source_kind,
@@ -225,7 +281,7 @@ def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
         raise _not_resolved(snap) from None
     _audit_external_fetch(resolver, snap, success=True)
     resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
-    return _format_resolved_auth(auth_mode, resolved or {})
+    return _formatted(snap, auth_mode, resolved)
 
 
 async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
@@ -235,12 +291,12 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
         except Exception:  # noqa: BLE001
             raise _not_resolved(snap) from None
-        return _format_resolved_auth(auth_mode, resolved or {})
+        return _formatted(snap, auth_mode, resolved)
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
     if cached is not None:
-        return _format_resolved_auth(auth_mode, cached)
+        return _formatted(snap, auth_mode, cached)
     try:
         resolved = await resolve_external_async(
             source_kind=snap.source_kind,
@@ -253,7 +309,7 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
         raise _not_resolved(snap) from None
     await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=True)
     resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
-    return _format_resolved_auth(auth_mode, resolved or {})
+    return _formatted(snap, auth_mode, resolved)
 
 
 def load_credential_summaries(
