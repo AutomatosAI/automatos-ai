@@ -11,6 +11,9 @@ before every run, so each check is a few indexed reads and nothing from the netw
   is not sensitive, with a value that fits it).
 * **An automatos feed**: the read is one of ``reads.NAMED_READS``, and each parameter is one the read takes, with
   a value it allows.
+* **For an agent** (``agents_problem``, when ``agent_id`` is given: its trials, drafts and saves): a datasource feed
+  only with the agent granted the datasource; and, for an agent on the workspace's own work (``own_apps_only``, its
+  maker's call, never a person's chat with Auto), a tool feed only of an app that is the agent's own.
 
 Who may see a module feed's records, or use a read, is asked again as the viewer when the page is opened (§5.5):
 that is the runtime's, not this module's.
@@ -42,6 +45,8 @@ NOT_ALLOWED_VALUE = "The feed '{key}' gives the read {read} the {name} {value}: 
 MODULE_NOT_HERE = ("The feed '{key}' reads the module {module}, which is not on in this workspace. Switch it on in "
                    "Modules, then save again.")
 UNKNOWN_TYPE = "The feed '{key}' reads {type} records, and the module {module} has no record type by that name."
+NOT_THE_AGENTS_APP = ("The feed '{key}' reads {app}, which is not one of this agent's apps. Assign the app to the "
+                      "agent in its settings, or ask a person in the workspace to add the feed.")
 WHERE_DOES_NOT_FIT = "The where of the feed '{key}' does not fit {label} records. {reason}"
 
 
@@ -97,30 +102,51 @@ _CHECKS: Mapping[str, Callable[[Session, Any, Feed], Optional[FeedProblem]]] = {
 }
 
 
+def agents_problem(db: Session, workspace_id: Any, feed: Feed, agent_id: int,
+                   own_apps_only: bool = False) -> Optional[FeedProblem]:
+    """Why an agent may not have this feed, or None: a datasource feed needs live telemetry on and the agent granted
+    the datasource; with ``own_apps_only`` (an agent on the workspace's own work, since 23 Dec 2026) a tool feed needs
+    the app to be the agent's own, as its assignments say (``core.composio.agent_apps.may_use_app``), since the feed
+    runs as the platform and the executor would not ask. A person's chat with Auto keeps the apps the person has."""
+    if feed.kind == KIND_TOOL and own_apps_only:
+        from core.composio.agent_apps import may_use_app
+
+        app = feed.source.get("app")
+        return None if may_use_app(db, agent_id, app) else FeedProblem(
+            STATUS_UNAVAILABLE, NOT_THE_AGENTS_APP.format(key=feed.key, app=shown(app)))
+    if feed.kind != KIND_DATASOURCE:
+        return None
+    from config import config
+    from services.dashboards.telemetry.agent_datasources import (
+        AGENT_DATASOURCE_DENIED_GENERIC,
+        agent_id_can_use_datasource,
+    )
+    from services.dashboards.telemetry.datasources import TELEMETRY_OFF
+
+    if not config.DASHBOARD_TELEMETRY_ENABLED:
+        return FeedProblem(STATUS_UNAVAILABLE, TELEMETRY_OFF)
+    if not agent_id_can_use_datasource(db, workspace_id, agent_id, feed.source.get("connection_id")):
+        return FeedProblem(STATUS_UNAVAILABLE, AGENT_DATASOURCE_DENIED_GENERIC)
+    return None
+
+
 def feed_problem(
     db: Session,
     workspace_id: Any,
     feed: Feed,
     *,
     agent_id: Optional[int] = None,
+    own_apps_only: bool = False,
 ) -> Optional[FeedProblem]:
     """Why this feed may not run in this workspace now, or None. For a tool feed: Composio is off on the install,
     the app is not connected, the action is denied, is not in the action cache, does not only read, or its
     parameters do not pass the action's cached input schema. For a module feed: the module or the type is not
     there, or ``where`` does not fit. For an automatos feed: the read is not one of ``NAMED_READS`` or a parameter
     is not one it takes. For a datasource feed on an agent turn: the agent must be authorized for that datasource."""
-    if feed.kind == KIND_DATASOURCE and agent_id is not None:
-        from config import config
-        from services.dashboards.telemetry.agent_datasources import (
-            AGENT_DATASOURCE_DENIED_GENERIC,
-            agent_id_can_use_datasource,
-        )
-        from services.dashboards.telemetry.datasources import TELEMETRY_OFF
-
-        if not config.DASHBOARD_TELEMETRY_ENABLED:
-            return FeedProblem(STATUS_UNAVAILABLE, TELEMETRY_OFF)
-        if not agent_id_can_use_datasource(db, workspace_id, agent_id, feed.source.get("connection_id")):
-            return FeedProblem(STATUS_UNAVAILABLE, AGENT_DATASOURCE_DENIED_GENERIC)
+    if agent_id is not None:
+        problem = agents_problem(db, workspace_id, feed, agent_id, own_apps_only)
+        if problem is not None:
+            return problem
     return _CHECKS[feed.kind](db, workspace_id, feed)
 
 
@@ -130,13 +156,15 @@ def check_allowed(
     feeds: Sequence[Feed],
     *,
     agent_id: Optional[int] = None,
+    own_apps_only: bool = False,
 ) -> None:
     """``FeedRefused``, with its sentence, for the first of ``feeds`` that has a problem in this workspace now.
     Called when a version is saved."""
     for feed in feeds:
-        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id)
+        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id, own_apps_only=own_apps_only)
         if problem is not None:
             raise FeedRefused(problem.message)
 
 
-__all__ = ["FeedProblem", "automatos_problem", "check_allowed", "feed_problem", "module_problem"]
+__all__ = ["NOT_THE_AGENTS_APP", "FeedProblem", "agents_problem", "automatos_problem", "check_allowed", "feed_problem",
+           "module_problem"]

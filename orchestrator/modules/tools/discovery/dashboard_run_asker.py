@@ -1,9 +1,11 @@
 """PRD-300 §5.9: whether the work an agent is on was asked for by someone who may save a dashboard.
 
 An agent has no role of its own. On a ticket, a Mission, a Playbook's run or a schedule it does what somebody asked
-for, so its save of a dashboard is stored on the call only when that somebody could have made it: a workspace owner
-or admin, read fresh, or a server key that is active and holds ``dashboards:write``. Anyone else's, and work that
-does not record who asked, waits for a person's yes (``dashboard_standing.live_on_the_call``), as a delete does.
+for, so it reads, tries, drafts, lists and refreshes dashboards only when that somebody could have done so: a
+workspace owner or admin, read fresh, or a server key that is active and holds ``dashboards:write``
+(``dashboard_standing.refused_to_the_agent``). Anyone else's, and work that does not record who asked, is refused.
+Since 23 Dec 2026 its saves wait for a person's yes on any work (``dashboard_standing.an_agents_save_asks``), so this
+check no longer decides a save.
 
 Who asked is read from the row the server's mark names, in the caller's workspace, never from the call:
 

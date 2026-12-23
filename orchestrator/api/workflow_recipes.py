@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/workflow-recipes", tags=["workflow-recipes"])
 from core.models import WorkflowTemplate as WorkflowRecipe  # Aliased for transition
 from core.models import Agent
 from core.models.core import RecipeExecution
+from services.key_work_marks import keep_server_entries
 from core.models.composio import TriggerSubscription, ComposioEntity
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import PLAYBOOKS_EXECUTE
@@ -489,6 +490,7 @@ def _update_workflow_recipe_fields(recipe: WorkflowRecipe, recipe_id: str, recip
             existing_wh = (recipe.schedule_config or {}).get('webhook_id')
             sc['webhook_id'] = existing_wh or uuid4().hex
 
+    before = recipe.changelog  # PRD-300: the entries the server wrote are kept (services.key_work_marks)
     # Update fields if provided
     updatable_fields = [
         'name', 'description', 'tags',
@@ -502,6 +504,7 @@ def _update_workflow_recipe_fields(recipe: WorkflowRecipe, recipe_id: str, recip
     for field in updatable_fields:
         if field in recipe_data:
             setattr(recipe, field, recipe_data[field])
+    keep_server_entries(recipe, before, recipe_data)
 
     # Validate steps if updated
     if 'steps' in recipe_data:

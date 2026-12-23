@@ -326,6 +326,8 @@ def store_outcome(row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) 
         row.data, row.fetched_at, row.failures = outcome.data, now, 0
     else:
         row.failures = int(row.failures or 0) + 1
+    if outcome.clears_data:
+        row.data, row.fetched_at = None, None
     row.error = stored_error(outcome)
     row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
 

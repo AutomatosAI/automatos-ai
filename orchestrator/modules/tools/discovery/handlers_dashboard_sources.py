@@ -25,7 +25,9 @@ and the caller is the person the server says the call is made for (``handlers_da
   (``action_fields.LIMITS``), or, if even that does not fit, is listed without them; each says so.
 * With ``datasource`` (while live telemetry is on): that telemetry datasource's outline, how to write and bind its
   feed first, then its metric names as many whole as fit, with the offset that reads on
-  (``dashboard_source_datasource``, 15 Dec 2026). No label value is ever in it.
+  (``dashboard_source_datasource``, 15 Dec 2026). No label value is ever in it. Since 23 Dec 2026 reading it asks
+  the datasource as a trial does: it counts against the hour's trials with its audit row, and a server key needs
+  ``dashboards:write``.
 
 The names and schemas come from the action cache. The one call to the app is a parameter's choices: when the search
 names one action whole and it takes a parameter with declared choices (a GA4 property), the app's own listing is read
@@ -39,7 +41,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.dashboard_source_choices import fewer_choices, with_choices
+from modules.tools.discovery.dashboard_source_choices import fewer_choices, may_read_choices, with_choices
 from modules.tools.discovery.dashboard_source_datasource import datasource_answer
 from modules.tools.discovery.dashboard_source_search import ActionText, Found, found, search_words, short_what
 from modules.tools.discovery.dashboard_sources_overview import fitted_sources
@@ -50,8 +52,8 @@ from services.dashboards.feeds.action_fields import LIMITS, tightened
 from services.dashboards.feeds.connected import app_labels, connected_apps, described_read_actions
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import app_actions
-from services.dashboards.trial import dashboard_sources
-from services.module_host.module_pages import UNFIT, PageProblem
+from services.dashboards.trial import OUTLINE_NEEDS_WRITE, dashboard_sources, datasource_id_of, outline_read_admitted
+from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 ACTIONS_PER_CALL = 25        # the most actions of one app answered in one call
 BRIEF_KEYS = ("action", "label", "what")
@@ -190,6 +192,31 @@ def _text(params: Mapping[str, Any], name: str) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _datasource_outline(db: Session, workspace_id: UUID, caller: PageCaller, datasource: str,
+                        offset: int) -> Dict[str, Any]:
+    """A datasource's outline, read now as a trial (``trial.outline_read_admitted``, committed before the datasource
+    is asked): refused while live telemetry is off, to an agent not granted the datasource, and to a server key
+    whose scopes do not let it try a feed (``trial.OUTLINE_NEEDS_WRITE``)."""
+    from config import config
+    from services.dashboards.telemetry.agent_datasources import (
+        AGENT_DATASOURCE_DENIED_GENERIC,
+        agent_id_can_use_datasource,
+        calling_agent_id_of,
+    )
+    from services.dashboards.telemetry.datasources import TELEMETRY_OFF, datasource_metadata_sync
+
+    if not config.DASHBOARD_TELEMETRY_ENABLED:
+        raise PageProblem(UNFIT, TELEMETRY_OFF)
+    if not may_read_choices():
+        raise PageProblem(UNFIT, OUTLINE_NEEDS_WRITE)
+    datasource = datasource_id_of(datasource)
+    agent_id = calling_agent_id_of(caller)
+    if not agent_id_can_use_datasource(db, workspace_id, agent_id, datasource):
+        raise PageProblem(UNFIT, AGENT_DATASOURCE_DENIED_GENERIC)
+    outline_read_admitted(db, caller, datasource)
+    return datasource_answer(datasource_metadata_sync(db, workspace_id, datasource), offset)
+
+
 def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
     """The listing, synchronously (module docstring). Raises ``PageProblem`` for a refusal. An app's listing is
     answered before it is fitted, under ``LISTED_KEY`` with its offset and caller, so its choices can be read."""
@@ -201,20 +228,7 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     app = _text(params, "app")
     datasource = _text(params, "datasource")
     if datasource is not None:
-        from config import config
-        from services.dashboards.telemetry.agent_datasources import (
-            AGENT_DATASOURCE_DENIED_GENERIC,
-            agent_id_can_use_datasource,
-            calling_agent_id_of,
-        )
-        from services.dashboards.telemetry.datasources import TELEMETRY_OFF, datasource_metadata_sync
-
-        if not config.DASHBOARD_TELEMETRY_ENABLED:
-            raise PageProblem(UNFIT, TELEMETRY_OFF)
-        agent_id = calling_agent_id_of(caller)
-        if not agent_id_can_use_datasource(db, workspace_id, agent_id, datasource):
-            raise PageProblem(UNFIT, AGENT_DATASOURCE_DENIED_GENERIC)
-        return datasource_answer(datasource_metadata_sync(db, workspace_id, datasource), offset)
+        return _datasource_outline(db, workspace_id, caller, datasource, offset)
     if app is None:
         return fitted_sources(dashboard_sources(db, caller, None), offset)
     try:

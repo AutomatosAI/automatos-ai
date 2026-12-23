@@ -34,6 +34,7 @@ from core.security.outbound_allow import is_allowed_private_target
 from core.security.web_access import (
     OutboundTarget,
     build_pinned_request,
+    host_denied,
     resolve_outbound,
     resolve_outbound_async,
 )
@@ -58,6 +59,9 @@ _FORBIDDEN_AUTH_HEADERS = frozenset({
 
 
 TOO_MANY_REQUESTS = 429
+CONTENT_ENCODING_HEADER = "Content-Encoding"
+IDENTITY = "identity"
+ENCODED_REFUSED = "Telemetry datasource answered an encoded (compressed) body; only an unencoded answer is read"
 RETRY_AFTER_HEADER = "Retry-After"
 # A Retry-After is read only as a short number of seconds (at most this many digits), and at most a day, the longest
 # a feed's interval may be (``feeds.definition.EVERY_MAX_SECONDS``); anything else is treated as absent.
@@ -67,11 +71,13 @@ RETRY_AFTER_MAX_SECONDS = 86400
 
 class TelemetryHttpError(RuntimeError):
     """Raised when outbound validation, transport, or response limits fail. ``retry_after``: the seconds a 429
-    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long."""
+    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long.
+    ``status_code``: the HTTP status of an answer that was an error, when the server answered one."""
 
-    def __init__(self, message: str, retry_after: Optional[int] = None) -> None:
+    def __init__(self, message: str, retry_after: Optional[int] = None, status_code: Optional[int] = None) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+        self.status_code = status_code
 
 
 def retry_after_of(response: httpx.Response) -> Optional[int]:
@@ -119,6 +125,12 @@ def _parse_base_url(url: str) -> Tuple[str, str, int]:
     return scheme, host, port
 
 
+def url_origin(url: str) -> Tuple[str, str, int]:
+    """``(scheme, host, port)`` of a datasource's ``base_url``, the port filled in from the scheme: two addresses
+    with one origin are the same server. ``TelemetryUrlRefused`` for an address that is no datasource's."""
+    return _parse_base_url(url)
+
+
 def _embedded_ipv4(addr: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]:
     if addr.ipv4_mapped is not None:
         return addr.ipv4_mapped
@@ -151,9 +163,12 @@ def _check_local_ip(ip_str: str, host: str) -> ipaddress.IPv4Address | ipaddress
 
 
 def _resolve_local_target(scheme: str, host: str, port: int) -> OutboundTarget:
-    """Local single-operator resolution: allows loopback & RFC1918, blocks IMDS/link-local/unspecified."""
+    """Local single-operator resolution: allows loopback & RFC1918, blocks IMDS/link-local/unspecified, and a host
+    on the operator's ``WEB_ACCESS_DENY`` list, as every other outbound call does."""
     if host in _BLOCKED_METADATA_HOSTS:
         raise TelemetryUrlRefused("Cloud metadata hostnames are forbidden for telemetry datasources")
+    if host_denied(host):
+        raise TelemetryUrlRefused(f"'{host}' is on this server's WEB_ACCESS_DENY list")
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
@@ -327,16 +342,25 @@ def _parse_json_bytes(raw: bytes) -> Dict[str, Any]:
     return parsed
 
 
+def _check_encoding(response: httpx.Response) -> None:
+    """Refuse an answer sent encoded (gzip, br, ...): a telemetry read asks for ``identity``, and an encoded body
+    could grow past the size cap within one chunk before it is counted."""
+    encoding = (response.headers.get(CONTENT_ENCODING_HEADER) or IDENTITY).strip().lower()
+    if encoding != IDENTITY:
+        raise TelemetryHttpError(ENCODED_REFUSED)
+
+
 def _check_status(response: httpx.Response) -> None:
     if 300 <= response.status_code < 400:
         raise TelemetryHttpError(f"Telemetry datasource attempted a redirect (HTTP {response.status_code})")
     if response.status_code >= 400:
         raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}",
-                                 retry_after=retry_after_of(response))
+                                 retry_after=retry_after_of(response), status_code=response.status_code)
 
 
 async def _read_bounded_async(response: httpx.Response, cap: int) -> bytes:
     _check_status(response)
+    _check_encoding(response)
     buf = bytearray()
     async for chunk in response.aiter_bytes():
         buf.extend(chunk)
@@ -347,6 +371,7 @@ async def _read_bounded_async(response: httpx.Response, cap: int) -> bytes:
 
 def _read_bounded_sync(response: httpx.Response, cap: int) -> bytes:
     _check_status(response)
+    _check_encoding(response)
     buf = bytearray()
     for chunk in response.iter_bytes():
         buf.extend(chunk)
@@ -412,5 +437,5 @@ __all__ = [
     "AUTH_MODES", "TELEMETRY_PURPOSE", "TelemetryHttpError", "TelemetryResponseTooLarge",
     "TelemetryUrlRefused", "build_auth_headers", "join_telemetry_url",
     "resolve_telemetry_target", "resolve_telemetry_target_async",
-    "telemetry_get_json_async", "telemetry_get_json_sync", "validate_credential_format",
+    "telemetry_get_json_async", "telemetry_get_json_sync", "url_origin", "validate_credential_format",
 ]

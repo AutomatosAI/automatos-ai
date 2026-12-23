@@ -51,3 +51,10 @@ def switched_off(db: Session, agent_id: Any, app_name: Any) -> bool:
     """The operator switched this app off for this agent."""
     _, off = assignment_state(db, agent_id)
     return str(app_name or "").upper().strip() in off
+
+
+def may_use_app(db: Session, agent_id: Any, app_name: Any) -> bool:
+    """Whether the agent may use this app: switched on for it, or any app for an agent with no assignment at all
+    (the rule above). An app switched off, or not assigned to an agent with assignments, is not its."""
+    on, off = assignment_state(db, agent_id)
+    return str(app_name or "").upper().strip() in on or (not on and not off)

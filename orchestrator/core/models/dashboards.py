@@ -9,6 +9,11 @@
   run (never the answer itself), the digest of the definition it was run for, its state, when it last ran whether
   or not the run worked (``tried_at``, PRD-300 Wave 2), and when it runs next.
 
+* ``TelemetryCredentialServer``: one row for each server (``scheme://host:port``) a Credential Store credential
+  bound to a telemetry datasource is sent to, written when a bind to that server is checked (since 23 Dec 2026,
+  ``services.dashboards.telemetry.credential_origin``); ``prd300_credential_servers_20261223.py`` makes the table and
+  writes the servers of the datasources already bound.
+
 Both go with the workspace (ON DELETE CASCADE), and a feed value goes with its dashboard.
 ``alembic/versions/prd300_w1_dashboards_20261210.py`` makes both and ``prd300_w2_feed_tried_at_20261211.py`` adds
 ``tried_at``; ``tests/test_prd300_w1_dashboards_migration.py`` and ``tests/test_prd300_w2_feed_tried_at_migration.py``
@@ -36,6 +41,7 @@ DATASOURCE_NAME_MAX = 120
 DATASOURCE_ENGINE_MAX = 32
 DATASOURCE_AUTH_MODE_MAX = 32
 DATASOURCE_TENANT_LABEL_MAX = 64
+CREDENTIAL_ORIGIN_MAX = 300
 
 # Who may open a dashboard: workspace managers only, or everyone in the workspace (PRD-300 §5.4, D5).
 AUDIENCE_MANAGERS, AUDIENCE_WORKSPACE = "managers", "workspace"
@@ -126,8 +132,25 @@ class TelemetryDatasource(Base):
     )
 
 
+class TelemetryCredentialServer(Base):
+    """A server a credential bound to a workspace's telemetry datasources is sent to (module docstring). It goes with
+    the workspace and with the credential; the person who bound it is kept while they exist."""
+
+    __tablename__ = "telemetry_credential_servers"
+
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    credential_id = Column(Integer, ForeignKey("credentials.id", ondelete="CASCADE"), primary_key=True)
+    origin = Column(String(CREDENTIAL_ORIGIN_MAX), primary_key=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_telemetry_credential_servers_credential", "credential_id"),
+    )
+
+
 __all__ = [
-    "AUDIENCES", "AUDIENCE_MANAGERS", "AUDIENCE_WORKSPACE", "DASHBOARD_TITLE_MAX",
+    "AUDIENCES", "AUDIENCE_MANAGERS", "AUDIENCE_WORKSPACE", "CREDENTIAL_ORIGIN_MAX", "DASHBOARD_TITLE_MAX",
     "DATASOURCE_AUTH_MODE_MAX", "DATASOURCE_ENGINE_MAX", "DATASOURCE_NAME_MAX", "DATASOURCE_TENANT_LABEL_MAX",
-    "Dashboard", "DashboardFeedValue", "FEED_KIND_MAX", "TelemetryDatasource",
+    "Dashboard", "DashboardFeedValue", "FEED_KIND_MAX", "TelemetryCredentialServer", "TelemetryDatasource",
 ]

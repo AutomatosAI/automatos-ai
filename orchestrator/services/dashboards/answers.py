@@ -9,7 +9,8 @@
   by the runtime's read.
 * ``version_of``: one version as the history lists it, with ``saved_by_name`` and ``can_restore`` (true for a
   ``replaced`` version: going back to it saves its document again).
-* ``can_approve``: a version waits, changes need approval here, and the caller is a manager who did not save it.
+* ``can_approve``: a version waits, changes need approval here, and the caller is a manager who did not save it
+  (nor, since 23 Dec 2026, is answerable for the key or the agent that did).
 
 A name is ``names.people_names``'s: a person's display name in the workspace; where no person is recorded, the server
 key's or the agent's that acted (``authors``, such as "Scout (agent)"); or None. No answer carries a person's id.
@@ -19,7 +20,7 @@ Nothing here writes.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -28,6 +29,7 @@ from core.models.module_host import PAGE_REPLACED, PageDocument
 from services.a2ui_pages.catalogue import CATALOG_ID
 from services.dashboards.access import key_of, manages, needs_approval
 from services.dashboards.authors import NO_MAKERS, Makers, makers_for
+from services.dashboards.makers import may_approve_its_version
 from services.dashboards.names import Names, name_in, people_names
 from services.page_documents import store
 from services.module_host.module_pages import PageCaller
@@ -73,11 +75,13 @@ def by_you(row: PageDocument, caller: PageCaller) -> bool:
     return caller.user_id is not None and row.created_by == caller.user_id
 
 
-def can_approve(caller: PageCaller, saved_by: Optional[int], waits: bool, saved_by_maker: bool = False) -> bool:
+def can_approve(caller: PageCaller, saved_by: Optional[int], waits: bool,
+                answerable: Tuple[str, ...] = ()) -> bool:
     """Whether the caller may approve the version that waits: one waits, changes need approval here, and the
-    caller is a person who manages the workspace and did not save it. One a key or an agent saved
-    (``saved_by_maker``) is any manager's to approve; one that names nobody as its author is approved by none."""
-    others = saved_by_maker if saved_by is None else saved_by != caller.user_id
+    caller is a person who manages the workspace and did not save it. One a key or an agent saved is any other
+    manager's to approve than the people ``answerable`` for it (``makers.may_approve_its_version``); one that names
+    nobody as its author, or nobody answerable, is approved by none."""
+    others = may_approve_its_version(answerable, caller.user_id) if saved_by is None else saved_by != caller.user_id
     return waits and needs_approval() and manages(caller) and caller.user_id is not None and others
 
 
@@ -111,7 +115,7 @@ def dashboard_answer(db: Session, caller: PageCaller, dashboard: Dashboard) -> D
         "can_change": manager,
         "needs_approval": needs_approval(),
         "can_approve": waiting is not None and can_approve(caller, waiting.created_by, True,
-                                                           makers.of_version(waiting.id) is not None),
+                                                           makers.answerable_for(waiting.id)),
         "waiting": waiting_view(waiting, caller, names, makers) if manager else None,
         "document": plain(rows.shown.document) if rows.shown is not None else None,
         "shown_version": str(rows.shown.id) if rows.shown is not None else None,

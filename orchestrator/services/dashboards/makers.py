@@ -13,11 +13,15 @@ services judge and record it:
   (``services.dashboards.audit``), from which the history reads who saved what (``services.dashboards.authors``).
 * **Approval stays a person's.** Where the edition asks for approval, a maker's version waits like any other
   (``access.check_author_known`` accepts a maker as a known author) and a manager decides it; a maker decides none.
+  Since 23 Dec 2026 the maker carries the people answerable for what it saves (``accountable``, ``users.id`` as
+  text, ``UNKNOWN_PERSON`` for one nobody can name): the person who made the key, or everyone behind the agent's
+  work (``modules.tools.discovery.dashboard_answerable``). None of them approves that version, and one that names
+  nobody, or someone unknown, is refused or saved again, never approved.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from core.auth.server_key_gate import API_KEY_FILER
 from modules.policy.roles import WorkspaceRole
@@ -28,17 +32,21 @@ MAKER_KEY = API_KEY_FILER
 MAKER_KINDS = (MAKER_AGENT, MAKER_KEY)
 MAKER_STANDING = WorkspaceRole.ADMIN.value
 MAKER_KEY_IN_DETAILS = "maker"
+ACCOUNTABLE = "accountable"
+UNKNOWN_PERSON = "?"  # one of the people behind a maker whom nobody can name
 SHOWN_AS = {MAKER_AGENT: "{name} (agent)", MAKER_KEY: "{name} (server key)"}
 UNNAMED = {MAKER_AGENT: "An agent", MAKER_KEY: "A server key"}
 
 
 @dataclass(frozen=True)
 class Maker:
-    """A server key or an agent: its kind, its id (``sdk:<key id>`` or the agent's id) and its name, if found."""
+    """A server key or an agent: its kind, its id (``sdk:<key id>`` or the agent's id), its name, if found, and the
+    people answerable for what it saves (module docstring)."""
 
     kind: str
     id: str
     name: Optional[str] = None
+    accountable: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -59,8 +67,19 @@ def maker_of(caller: PageCaller) -> Optional[Maker]:
 
 
 def maker_details(maker: Maker) -> Dict[str, Any]:
-    """What an audit row's details keep of a maker, as plain data."""
-    return {MAKER_KEY_IN_DETAILS: {"kind": maker.kind, "id": maker.id, "name": maker.name}}
+    """What an audit row's details keep of a maker, as plain data: the people answerable for it when it names any."""
+    named = {"kind": maker.kind, "id": maker.id, "name": maker.name}
+    answerable = {ACCOUNTABLE: list(maker.accountable)} if maker.accountable else {}
+    return {MAKER_KEY_IN_DETAILS: {**named, **answerable}}
+
+
+def may_approve_its_version(accountable: Any, user_id: Any) -> bool:
+    """Whether the person ``user_id`` may approve a version a maker saved whose audit row names ``accountable``: it
+    names somebody, nobody unknown, and not them."""
+    if not isinstance(accountable, (list, tuple)) or not accountable or user_id is None:
+        return False
+    named = {str(person) for person in accountable}
+    return UNKNOWN_PERSON not in named and str(user_id) not in named
 
 
 def shown_as(kind: Any, name: Any) -> Optional[str]:
@@ -70,5 +89,6 @@ def shown_as(kind: Any, name: Any) -> Optional[str]:
     return SHOWN_AS[kind].format(name=name) if isinstance(name, str) and name.strip() else UNNAMED[kind]
 
 
-__all__ = ["MAKER_AGENT", "MAKER_KEY", "MAKER_KEY_IN_DETAILS", "MAKER_KINDS", "MAKER_STANDING", "Maker", "MakerCaller",
-           "maker_caller", "maker_details", "maker_of", "shown_as"]
+__all__ = ["ACCOUNTABLE", "MAKER_AGENT", "MAKER_KEY", "MAKER_KEY_IN_DETAILS", "MAKER_KINDS", "MAKER_STANDING",
+           "Maker", "MakerCaller", "UNKNOWN_PERSON", "maker_caller", "maker_details", "maker_of",
+           "may_approve_its_version", "shown_as"]

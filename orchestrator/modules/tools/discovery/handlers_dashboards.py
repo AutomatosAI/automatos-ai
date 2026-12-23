@@ -75,6 +75,7 @@ from modules.tools.discovery.dashboard_compose import (
     telemetry_series_tiles,
     trial_feed_for_tile,
 )
+from modules.tools.discovery.dashboard_answerable import MAKER_WORK
 from modules.tools.discovery.dashboard_standing import MAKER_PARAM, caller_of_maker
 from modules.tools.discovery.dashboard_tile import (
     SHOWN_STATUSES,
@@ -147,7 +148,7 @@ def driving_caller(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -
     act accepts). When a server-verified calling agent id rides on ``_agent_id`` (``record_tool_agent``),
     returns ``AgentPageCaller`` so per-agent telemetry datasource grants are enforced (PRD-311 D1)."""
     if makers_tools.by_a_maker(params):
-        return caller_of_maker(db, workspace_id, params[MAKER_PARAM])
+        return caller_of_maker(db, workspace_id, params[MAKER_PARAM], params.get(MAKER_WORK))
     user_id = params.get("_driving_user_id")
     role = role_of_user(db, workspace_id, user_id, params.get("_driving_super_admin") is True)
     raw_agent_id = params.get("_agent_id")
@@ -282,7 +283,8 @@ async def save_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str,
 def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] = None,
              about: str = OUTLINES_ONLY) -> Dict[str, Any]:
     """A trial's answer as Auto may read it: its status, core's sentence, what was said of the shape's fields
-    (``note``, when anything was), how long it took and the two outlines, with ``about`` to say what they are.
+    (``note``, when anything was), how long it took (a key's or an agent's answer does not say) and the two outlines,
+    with ``about`` to say what they are.
     The shaped data itself is left out, and nothing else of the answer is passed on. The shaped data's outline
     shows only the keys its ``shape`` writes (``shaped_keys``), or, for a telemetry feed (``source_kind``
     ``datasource``), core's own keys of its data (``feed_data_keys``): never a label's value or a metric's name."""
@@ -296,7 +298,7 @@ def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] =
     return {"success": True, "status": answer.get("status"), "error": answer.get("error"),
             **({"note": answer["note"]} if answer.get("note") else {}),
             "answer_outline": answer.get("outline"), "data_outline": data_outline,
-            "took_ms": answer.get("took_ms"), "about_outlines": " ".join(said)}
+            **({"took_ms": answer["took_ms"]} if "took_ms" in answer else {}), "about_outlines": " ".join(said)}
 
 
 def fitted_trial(told: Dict[str, Any]) -> Dict[str, Any]:
@@ -443,19 +445,14 @@ async def _compose_for_maker(
     dashboard_id: Any,
     work: Any,
 ) -> Dict[str, Any]:
-    """Run ``draft_states`` once for a server key / unattended agent, wire neutral multi-series, and return."""
+    """Run ``draft_states`` once for a server key / unattended agent and return the document as composed. Since 23 Dec
+    2026 its series charts are not rebuilt from the trials' series, as a person's are (``_expand_human_multi_series``):
+    one chart line per series the source answered would tell a key or an agent how many there were."""
     from services.dashboards.draft import draft_states
     from services.dashboards.figureless import FEEDS_KEY, feeds_said
 
     checked_draft, states = await draft_states(caller, built.document, dashboard_id, db_work=work, ctx=None)
-    series_by_key = {
-        tile.asked.key: raw
-        for tile in telemetry_series_tiles(built)
-        if (raw := multi_series_from_trial(states.get(tile.asked.key) or {})) is not None
-    }
-    if series_by_key:
-        built = await work(rebuild_composed_multi_series, caller, built, series_by_key)
-    final_doc = built.document if series_by_key else checked_draft.document
+    final_doc = checked_draft.document
     said = feeds_said(states, final_doc)
     feeds = {
         key: {name: entry[name] for name in makers_tools.CHECKED_FEED_KEYS if entry.get(name) is not None}

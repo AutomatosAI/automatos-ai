@@ -3,9 +3,10 @@
 * ``read_dashboard``: one dashboard (``answers.dashboard_answer``), for a caller who may open it
   (``access.may_open``): a manager always; anyone else in the workspace when its audience is ``workspace`` and a
   version is shown. Anything else is 404, the same as for a dashboard that is not there.
-* ``list_dashboards``: the dashboards the caller may open, newest change first, each with its record (names
-  read once for the whole list), whether a version is shown, for a manager whether one waits (None for anyone
-  else), and whether the caller may approve it (``answers.can_approve``). No document.
+* ``list_dashboards``: the dashboards the caller may open (for an agent, those ``agent_reach`` allows), newest
+  change first, each with its record (names read once for the whole list), whether a version is shown, for a
+  manager whether one waits (None for anyone else), and whether the caller may approve it (``answers.can_approve``).
+  No document.
 
 Every query is filtered by the caller's workspace. Nothing here writes.
 """
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from core.models.dashboards import Dashboard
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PAGE_SHOWN, PAGE_WAITING, PageDocument
 from services.dashboards.access import DASHBOARD_PAGE, manages, may_open, opened_dashboard
+from services.dashboards.agent_reach import reached
 from services.dashboards.answers import can_approve, dashboard_answer, record_of
 from services.dashboards.authors import NO_MAKERS, Makers, makers_of, nameless
 from services.dashboards.names import Names, people_names
@@ -68,7 +70,7 @@ def _listed(dashboard: Dashboard, caller: PageCaller, read: _Read) -> Dict[str, 
     waits = key in read.waiting
     return {**record_of(dashboard, read.names, made), "shown": key in read.shown,
             "waiting": waits if manages(caller) else None,
-            "can_approve": can_approve(caller, saver, waits, made.of_version(version) is not None)}
+            "can_approve": can_approve(caller, saver, waits, made.answerable_for(version))}
 
 
 def list_dashboards(db: Session, caller: PageCaller) -> Dict[str, Any]:
@@ -82,7 +84,7 @@ def list_dashboards(db: Session, caller: PageCaller) -> Dict[str, Any]:
                   .all())
     shown = _owners_with(db, caller.workspace_id, PAGE_SHOWN)
     waiting = _waiting_savers(db, caller.workspace_id) if manages(caller) else {}
-    opened = [dashboard for dashboard in dashboards if may_open(caller, dashboard, str(dashboard.id) in shown)]
+    opened = reached(db, caller, [d for d in dashboards if may_open(caller, d, str(d.id) in shown)])
     names = people_names(db, caller.workspace_id,
                          [user for d in opened for user in (d.created_by, d.updated_by)]
                          + [saver for saver, _ in waiting.values()])

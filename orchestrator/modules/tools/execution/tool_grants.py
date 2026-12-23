@@ -280,11 +280,13 @@ def _agent_id_of(params: Any) -> Optional[int]:
 
 def _run_of_a_dashboard_call(action: str, ctx: Dict[str, Any]) -> Dict[str, str]:
     """PRD-300: the kind of the workspace's own work an agent asked to delete a dashboard on, so the call a person
-    approves runs as that agent; empty for a person's call, a key's and every other action's."""
+    approves runs as that agent, and what it is made on, so its save names the people answerable for it; empty for
+    a person's call, a key's and every other action's."""
+    from modules.tools.discovery.dashboard_answerable import MAKER_WORK, work_of_the_call
     from modules.tools.discovery.dashboard_standing import MAKER_ACTIONS, RUN_KEY, unattended_run
 
     run = unattended_run(ctx) if action in MAKER_ACTIONS else None
-    return {RUN_KEY: run} if run is not None else {}
+    return {RUN_KEY: run, MAKER_WORK: work_of_the_call(action, ctx)} if run is not None else {}
 
 
 def _grant_details(action: str, params: Any, description: Optional[str], ctx: Dict[str, Any],

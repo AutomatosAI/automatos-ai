@@ -313,7 +313,12 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto
 # prd316_w1_signed_changes_20261222 — workspace_prompt_versions, workspace_prompt_test_cases and
 # workspace_prompt_test_runs (three new tables): the versions and tests of a workspace's own prompts.
-EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"
+# 2026-12-23 (PRD-300, with PRD-308/309): prd300_credential_servers_20261223 chains onto
+# prd307_w3_workspace_prompts_20261223 — telemetry_credential_servers (a new table): the servers each telemetry
+# datasource credential is sent to, written for the datasources already bound.
+# 2026-12-23 (PRD-300 §5.4): prd300_key_minted_by_20261223 chains onto prd300_credential_servers_20261223 —
+# sdk_api_keys.minted_by_user_id (a new nullable column): the person who made each server key.
+EXPECTED_HEAD = "prd300_key_minted_by_20261223"
 
 
 def _literal(node: ast.AST):

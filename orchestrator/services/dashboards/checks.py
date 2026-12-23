@@ -135,7 +135,7 @@ def checked_document(
         feeds = checked_feeds(page.feeds)
         check_new_alerts(feeds, kept)
         check_chart_fits(components_of(page.document), feeds)
-        check_allowed(db, workspace_id, feeds, agent_id=agent_id)
+        check_allowed(db, workspace_id, feeds, agent_id=agent_id, own_apps_only=maker)  # a maker's agent: its apps
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
     if maker:

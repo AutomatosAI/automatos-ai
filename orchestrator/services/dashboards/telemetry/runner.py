@@ -23,6 +23,7 @@ from services.dashboards.telemetry.adapters import (
     datasource_shape_outline,
     query_datasource_async,
 )
+from services.dashboards.telemetry.cluster_proxy import NamespacesGone
 from services.dashboards.telemetry.datasources import (
     MISSING_DS_MSG,
     DatasourceSnapshot,
@@ -56,8 +57,10 @@ def _good_outcome(feed: Feed, data: Any, took_ms: int, outline: Any) -> FeedOutc
     """A query that answered: ``ok``, or ``partial`` with its sentence when a log count stopped at its limit."""
     limit = capped_count(feed, data)
     if limit is None:
-        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False)
-    return FeedOutcome(STATUS_PARTIAL, data, CAPPED.format(limit=limit), took_ms, outline=outline, keys_hidden=False)
+        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False,
+                           declared_outline=outline)
+    return FeedOutcome(STATUS_PARTIAL, data, CAPPED.format(limit=limit), took_ms, outline=outline, keys_hidden=False,
+                       declared_outline=outline)
 
 
 def _load_for_run(db: Session, workspace_id: Any, feed: Feed) -> Tuple[Optional[FeedProblem], Optional[DatasourceSnapshot]]:
@@ -103,7 +106,7 @@ async def _run_datasource(feed: Feed, workspace_id: Any, db_work: DbWork, now: O
         target = await materialize_target_async(snapshot)
     except PageProblem as exc:
         took_ms = int((time.monotonic() - started) * 1000)
-        return FeedOutcome(STATUS_UNAVAILABLE, None, exc.message, took_ms)
+        return FeedOutcome(STATUS_UNAVAILABLE, None, exc.message, took_ms, clears_data=isinstance(exc, NamespacesGone))
     shape_kind = str(feed.shape.get("kind") or "value")
     try:
         data, _enforced = await query_datasource_async(

@@ -2711,6 +2711,11 @@ class Config:
     DASHBOARD_FEED_MAX_ANSWER_BYTES: int = int(os.getenv("DASHBOARD_FEED_MAX_ANSWER_BYTES", str(5 * 1024 * 1024)))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # Within those, the most one server key or one agent may make in an hour, and how many of the workspace's hour
+    # server keys and agents together may never take, so people can still try feeds (services/dashboards/trial).
+    DASHBOARD_FEED_TRIES_PER_MAKER_PER_HOUR: int = max(
+        0, int(os.getenv("DASHBOARD_FEED_TRIES_PER_MAKER_PER_HOUR", "20")))
+    DASHBOARD_FEED_TRIES_KEPT_FOR_PEOPLE: int = max(0, int(os.getenv("DASHBOARD_FEED_TRIES_KEPT_FOR_PEOPLE", "20")))
     # How many tool feeds the feeds job runs at once in one tick, across workspaces, and of one workspace. Each run
     # holds a database session of its own while it waits on the app (pool: 10, overflow 20 per process), so 10 at
     # once leaves most of the pool to requests; 5 of one workspace lets its 10 claimed feeds run in two waves.
@@ -2766,6 +2771,10 @@ class Config:
     TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
     TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
     TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
+    # How long the proxy's answer of a workspace's allowed namespaces is kept before a cluster datasource's run asks
+    # again (each run checks its namespaces against it; no answer, and nothing is read).
+    TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS: int = max(
+        0, int(os.getenv("TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS", "60")))
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).

@@ -4,7 +4,9 @@
   not one is refused making (403, ``check_manager``); on an existing dashboard they get the same 404 as for one
   that is not there (``managed_dashboard``), so nobody learns a dashboard exists by trying to change it.
 * **Opening** is a manager's always, and anyone else's in the workspace (``members:read``) when the dashboard's
-  audience is ``workspace`` AND it has a shown version (``may_open``). Anything else is 404 with one sentence.
+  audience is ``workspace`` AND it has a shown version (``may_open``). Anything else is 404 with one sentence. Since
+  23 Dec 2026 an agent on the workspace's own work reads and changes only a dashboard shown to the whole workspace,
+  or one it made (``agent_reach``): any other is the same 404.
 * Where the edition says page changes need approval, a change needs a known author (``check_author_known``): the rule
   "another manager than the author approves" can be judged only then. A server key and an agent are known authors
   (``makers.MakerCaller``, 15 Dec 2026): their version waits, and a manager decides it.
@@ -30,6 +32,7 @@ from core import editions
 from core.models.dashboards import AUDIENCE_WORKSPACE, Dashboard
 from core.models.module_host import PAGE_OWNER_DASHBOARD
 from modules.policy.roles import workspace_has_permission
+from services.dashboards.agent_reach import within_reach
 from services.dashboards.makers import maker_of
 from services.page_documents import store
 from services.module_host.module_pages import FORBIDDEN, MANAGE_PERMISSION, NOT_FOUND, PageCaller, PageProblem
@@ -120,15 +123,24 @@ def managed_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Das
     there."""
     if not manages(caller):
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
-    return find_dashboard(db, caller, dashboard_id)
+    return reached_dashboard(db, caller, find_dashboard(db, caller, dashboard_id))
+
+
+def reached_dashboard(db: Session, caller: PageCaller, dashboard: Dashboard) -> Dashboard:
+    """``dashboard``, when the caller may read it (``agent_reach.within_reach``); the same 404 as for one not there
+    otherwise."""
+    if not within_reach(db, caller, dashboard):
+        raise PageProblem(NOT_FOUND, NO_DASHBOARD)
+    return dashboard
 
 
 def dashboard_to_change(db: Session, caller: PageCaller, dashboard_id: Any) -> Dashboard:
     """The dashboard, for a workspace manager who is about to write it, its row locked until the transaction ends
-    (module docstring); the same 404 for anyone else as for a dashboard not there."""
+    (module docstring); the same 404 for anyone else as for a dashboard not there, and for an agent on the workspace's
+    own work for one out of its reach (``agent_reach``)."""
     if not manages(caller):
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
-    return find_dashboard(db, caller, dashboard_id, locked=True)
+    return reached_dashboard(db, caller, find_dashboard(db, caller, dashboard_id, locked=True))
 
 
 def may_open(caller: PageCaller, dashboard: Dashboard, has_shown: bool) -> bool:
@@ -146,7 +158,7 @@ def opened_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dash
     has_shown = store.live_rows(db, key_of(dashboard)).shown is not None
     if not may_open(caller, dashboard, has_shown):
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
-    return dashboard
+    return reached_dashboard(db, caller, dashboard)
 
 
 def touch(dashboard: Dashboard, caller: PageCaller) -> None:
@@ -159,5 +171,6 @@ __all__ = [
     "DASHBOARD_PAGE", "MEMBER_PERMISSION", "NOT_A_MANAGER", "NO_DASHBOARD", "NO_PERSON_CHANGES", "as_uuid",
     "check_author_known", "check_manager", "dashboard_key", "dashboard_row", "dashboard_to_change", "find_dashboard",
     "key_of",
-    "managed_dashboard", "manages", "may_open", "needs_approval", "now", "opened_dashboard", "touch",
+    "managed_dashboard", "manages", "may_open", "needs_approval", "now", "opened_dashboard", "reached_dashboard",
+    "touch",
 ]

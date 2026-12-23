@@ -183,7 +183,7 @@ def test_a_keys_dashboard_with_a_list_position_past_the_start_is_refused_and_a_p
     key = maker_caller(ws, Maker(kind=MAKER_KEY, id="sdk:1"))
 
     with pytest.raises(PageProblem) as refused:
-        r.make(db, key, feeds)
+        r.make(db, key, feeds, audience="managers")  # a key shows nothing to the whole workspace
     with pytest.raises(PageProblem) as drafted:
         check_draft(db, key, d.document(feeds))
 

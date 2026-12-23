@@ -9,6 +9,8 @@
   request itself: a person meets the real workspace permission, a key the scopes it is given.
 * ``url`` builds a dashboard route's address; ``audit_rows`` reads the dashboard audit rows of a workspace;
   ``make_one`` makes a dashboard through the route.
+* ``key_made_by`` is a real server key of a workspace that a person made (23 Dec 2026: the person answerable for
+  what it saves), as the context the gate binds for it.
 """
 from __future__ import annotations
 
@@ -125,3 +127,18 @@ def make_one(client: TestClient, **body: Any) -> Dict[str, Any]:
     answer = client.post(DASHBOARDS, json=payload)
     assert answer.status_code == 201, answer.text
     return answer.json()
+
+
+KEY_NAME = "Reports key"
+
+
+def key_made_by(db: Any, ws: Any, person: Optional[int], scopes: Tuple[str, ...] = ("dashboards:read",
+                                                                                   "dashboards:write")) -> Any:
+    """A real server key of ``ws`` named ``KEY_NAME`` that ``person`` (a ``users.id``) made, holding ``scopes``."""
+    from core.auth.dependencies import RequestContext, UserContext
+    from core.services.api_key_service import ApiKeyService
+
+    made = ApiKeyService.create_api_key(db, ws, KEY_NAME, key_type="server", permissions=list(scopes),
+                                        minted_by_user_id=person)
+    return RequestContext(workspace_id=ws, user=UserContext(id=f"sdk:{made['id']}", system_role="service"),
+                          auth_type="sdk_key", api_key_id=str(made["id"]))

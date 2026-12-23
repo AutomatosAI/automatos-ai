@@ -38,6 +38,7 @@ from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.feeds.reads import NAMED_READS, may_use
+from services.dashboards.feeds.schema_outline import declared_outline
 from services.dashboards.feeds.unread_said import declared_note, fields_said
 from services.dashboards.partial_said import partial_sentence, shaped_reasons
 from services.dashboards.shapes.apply import rows_of, shaped_answer
@@ -79,16 +80,18 @@ def _shaped(feed: Feed, answer: Any, partial: bool, now: datetime, started: floa
     was said of the shape's fields when asked (None: neither): from the answer, and from the source's own
     ``schema`` alone."""
     outline = outline_of(answer, known) if known is not None else None
+    asked = known is not None
+    declared = declared_outline(schema) if asked and schema is not None else None
     try:
         shaped = shaped_answer(feed.shape, answer, now=now)
     except ShapeRefused as refused:
-        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline)
-    asked = known is not None
+        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline,
+                           declared_outline=declared)
     reasons = shaped_reasons(shaped)
     status = STATUS_PARTIAL if partial or reasons else STATUS_OK
     return FeedOutcome(status, shaped.data, partial_sentence(partial, reasons), took_since(started), outline,
                        note=fields_said(feed.shape, answer).note if asked else None,
-                       declared_note=declared_note(feed.shape, schema) if asked else None)
+                       declared_note=declared_note(feed.shape, schema) if asked else None, declared_outline=declared)
 
 
 def automatos_answer(db: Session, ctx: RequestContext, viewer: PageCaller, feed: Feed) -> Any:
@@ -185,7 +188,7 @@ def not_run_outcome(feed: Feed, took_ms: int, *, with_outline: bool = False) -> 
     outline = outline_only(feed)
     note = _sample_note(feed, sample_of(outline)) if outline is not None else None
     return FeedOutcome(STATUS_OK, None, None, took_ms, outline if with_outline else None, note=note,
-                       declared_note=note)
+                       declared_note=note, declared_outline=outline if with_outline else None)
 
 
 def _sample_note(feed: Feed, sample: Any) -> Optional[str]:

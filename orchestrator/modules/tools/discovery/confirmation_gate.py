@@ -21,8 +21,9 @@ PRD-270 US-270-14g: the call this gate cleared then passes ``cloud_install_asks`
 install of an Automatos Cloud item runs only on its own card's yes, the card showing what the
 item will use, whatever the dial or the owner's turn.
 
-PRD-300 (15 Dec 2026): a server key, and an agent on work an owner, an admin or such a key asked for, save a dashboard
-with no card (``dashboard_standing.live_on_the_call``); an agent on anyone else's work asks; a person who could not make the save is refused before anybody is asked.
+PRD-300 (15 Dec 2026): a server key saves a dashboard with no card (``dashboard_standing.live_on_the_call``); since 23
+Dec 2026 an agent's save asks on any work, whatever the dial (``an_agents_save_asks``), and each yes runs it once; a
+person who could not make the save is refused before anybody is asked.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from modules.tools.discovery.agent_binding import bound_to_the_agent, names_the_agent_alone
 from modules.tools.discovery.cloud_install_asks import cloud_install_asks
-from modules.tools.discovery.dashboard_standing import a_change_must_ask, live_on_the_call, refused_before_a_card
+from modules.tools.discovery.dashboard_standing import an_agents_save_asks, live_on_the_call, refused_before_a_card
 from modules.tools.discovery.owner_only import asks_its_person, is_owner_only, platform_ask
 from services.rooms.ticket_handoff import is_room_handoff_context, room_ticket_asks
 
@@ -62,7 +63,7 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
             return cleared
         call = _Call(self.db, self.workspace_id, action_name, params, caller_context)
         try:
-            refused = refused_before_a_card(self.db, self.workspace_id, action_name, caller_context)
+            refused = refused_before_a_card(self.db, self.workspace_id, action_name, caller_context, params)
             if refused is not None:  # PRD-300: an editor's save of a dashboard, which no yes could make theirs
                 return refused
             live = live_on_the_call(self.db, self.workspace_id, action_name, caller_context)
@@ -88,8 +89,8 @@ def _the_gate_asks(cleared: Any, caller_context: Optional[Dict[str, Any]] = None
     action_def = cleared.action_def
     if a_key_must_ask(action_def):
         return True
-    if a_change_must_ask(getattr(action_def, "name", None), caller_context):  # PRD-300: an agent's change saves
-        return not cleared.full_autonomy
+    if an_agents_save_asks(getattr(action_def, "name", None), caller_context):  # PRD-300: an agent's save asks
+        return True
     dial_skips = (
         not is_room_handoff_context(caller_context)
         and _dial_skips_the_card(action_def, cleared.full_autonomy)
@@ -114,16 +115,17 @@ def _the_gate(call: _Call, cleared: Any, card_subject: str) -> Any:
     """Consult first: a grant on this exact call opens the gate (S2). Otherwise the ask,
     with a pending grant to say yes to (S1). A call naming its agent by name alone has
     no click: it is bound and asked about. PRD-299 US-202: a server key's call is opened
-    only by the resume of its own granted card, and its yes is single-use."""
+    only by the resume of its own granted card, and its yes is single-use. PRD-300 (23 Dec 2026): so is the yes on
+    an agent's dashboard save (``an_agents_save_asks``): the same save again asks again."""
     from modules.tools.execution import key_asks, tool_grants
 
     level = cleared.action_def.permission_level
     grant = None
     if not names_the_agent_alone(call.action, call.params) and key_asks.opens_on_this_call(
             call.db, call.workspace_id, call.action, call.params, call.caller_context):
+        one_run = key_asks.a_keys_call() or an_agents_save_asks(call.action, call.caller_context)
         grant = tool_grants.consume_tool_grant(call.db, call.workspace_id, action=call.action,
-                                               params=call.params, permission_level=level,
-                                               single_use=key_asks.a_keys_call())
+                                               params=call.params, permission_level=level, single_use=one_run)
     if grant is not None:
         approved_via_grant_id = getattr(grant, "id", None)
         logger.info("[PlatformExecutor] '%s' authorised by approval grant %s — proceeding (workspace=%s)",

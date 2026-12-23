@@ -5,8 +5,8 @@
 * A person in the context, a widget visitor's turn, a room's turn, a channel's or a webhook's message and a check-in
   are none of them a maker's; nor is an agent whose id the server's context does not name.
 * What a caller writes itself (``_dashboard_maker``, ``_agent_id``) is taken away before the handler.
-* A save, a change of title or audience and an older version brought back are live on a maker's call, the same list a
-  key's approval rules read; a delete is not, whatever the autonomy dial says.
+* A save, a change of title or audience and an older version brought back are live on a key's call, the same list a
+  key's approval rules read, and never on an agent's (23 Dec 2026); a delete is not, whatever the autonomy dial says.
 * A schedule's and a Playbook's mark reaches the dashboard tools alone: every other tool's context is as it was.
 * A session's dashboard tools are the actions, with the actions' own fields, and carry the ticket that marks the run.
 * What a key or an agent reads of a feed holds no value.
@@ -114,13 +114,17 @@ def asked_by(monkeypatch):
     return lambda answer: monkeypatch.setattr(standing, "asked_by_a_manager", lambda db, ws, context: answer)
 
 
-def test_what_is_live_on_a_makers_call_is_one_list(asked_by):
+def test_what_is_live_on_a_keys_call_is_one_list_and_an_agents_never_is(asked_by):
+    # Since 23 Dec 2026 an agent's save waits for a card on a manager's work too
+    # (tests/test_prd300_an_agents_save_waits_for_a_card.py).
     asked_by(True)
     assert standing.LIVE_ON_THE_CALL == LIVE_ON_A_KEYS_CALL == {
         "platform_save_dashboard", "platform_update_dashboard", "platform_restore_dashboard_version"}
     for action in standing.LIVE_ON_THE_CALL | {standing.CHANGE}:
-        assert _live(action, ON_A_TICKET) is True
+        assert _live(action, ON_A_TICKET) is False
         assert _live(action, {"conversation_id": "c", "user_id": "user_1"}) is False
+        with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
+            assert _live(action, None) is True
 
 
 @pytest.mark.parametrize("action", sorted(standing.LIVE_ON_THE_CALL | {standing.CHANGE}))
@@ -131,12 +135,13 @@ def test_an_agent_on_work_a_manager_did_not_ask_for_is_never_live_and_a_key_stil
         assert _live(action, None) is True
 
 
-def test_only_an_agents_small_change_asks():
-    assert standing.a_change_must_ask(standing.CHANGE, ON_A_TICKET) is True
-    assert standing.a_change_must_ask(standing.CHANGE, {"conversation_id": "c", "user_id": "user_1"}) is False
-    assert standing.a_change_must_ask("platform_draft_dashboard", ON_A_TICKET) is False
-    with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
-        assert standing.a_change_must_ask(standing.CHANGE, None) is False
+def test_only_an_agents_saves_and_small_changes_ask():
+    for action in standing.LIVE_ON_THE_CALL | {standing.CHANGE}:
+        assert standing.an_agents_save_asks(action, ON_A_TICKET) is True
+        assert standing.an_agents_save_asks(action, {"conversation_id": "c", "user_id": "user_1"}) is False
+        with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
+            assert standing.an_agents_save_asks(action, None) is False
+    assert standing.an_agents_save_asks("platform_draft_dashboard", ON_A_TICKET) is False
 
 
 def test_a_run_whose_asker_cannot_be_read_is_nobodys():

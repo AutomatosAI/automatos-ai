@@ -165,8 +165,9 @@ class ApiKeyService:
         team: Optional[str] = None,
         expires_at: Optional[datetime] = None,
         model_allow_list: Optional[list[dict[str, str]]] = None,
+        minted_by_user_id: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Create a new API key for a workspace.
+        """Create a new API key for a workspace; ``minted_by_user_id`` is the person who made it.
 
         Returns a dict that includes the full plaintext ``key`` — this is
         the **only** time the caller will ever see it.
@@ -192,6 +193,7 @@ class ApiKeyService:
             team=team,
             expires_at=expires_at,
             model_allow_list=model_allow_list or None,
+            minted_by_user_id=minted_by_user_id,
         )
 
         db.add(record)

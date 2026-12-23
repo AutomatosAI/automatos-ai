@@ -422,6 +422,8 @@ def test_a_datasources_outline_is_read_whole_page_by_page_how_to_bind_it_first(s
     monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", True)
     monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
     monkeypatch.setattr(datasources, "datasource_metadata_sync", lambda db, ws, datasource: _metadata(names))
+    admitted = []  # each page reads the datasource now, so each is admitted as a trial (since 23 Dec 2026)
+    monkeypatch.setattr(sources, "outline_read_admitted", lambda db, caller, datasource: admitted.append(datasource))
     answers, offset = [], 0
     while offset is not None and len(answers) < MOST_CALLS:
         answer = _sources(datasource=CONNECTION, offset=offset)
@@ -429,6 +431,7 @@ def test_a_datasources_outline_is_read_whole_page_by_page_how_to_bind_it_first(s
         answers.append(answer)
         offset = answer["page"]["next_offset"] if "page" in answer else None
 
+    assert admitted == [CONNECTION] * len(answers)
     assert [name for answer in answers for name in answer["datasource"]["metric_names"]] == names
     assert len(answers) > 1 and not _packed_page_is_kept({"success": True, "datasource": _metadata(names)})
     for answer in answers:

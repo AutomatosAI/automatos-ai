@@ -51,6 +51,7 @@ from services.dashboards.feed_rows import utc_now
 from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.connected import app_labels, cached_action, label_of
 from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.schema_outline import declared_outline
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
 from services.dashboards.feeds.unread_said import declared_note, fields_said, lists_said
 from services.dashboards.partial_said import run_partial
@@ -99,6 +100,13 @@ class FeedOutcome:
     note: Optional[str] = None
     declared_note: Optional[str] = None
     retry_after: Optional[int] = None
+    # The source said its figures may no longer be shown (a cluster datasource's namespace taken away): storing
+    # this failed run clears the feed's last figures too, where any other failure keeps them.
+    clears_data: bool = False
+    # With ``outline``: the outline the source declares for its answer, the same whatever came back (an action's
+    # output schema, ``feeds.schema_outline``; a module type's fields; core's own declared outlines). A server key or
+    # an agent is given this one (``maker_answers.told_outline``). None when the source declares none.
+    declared_outline: Any = None
 
 
 @dataclass(frozen=True)
@@ -191,10 +199,12 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
     sentence when the answer does not fit or a field of the shape does not exist (step 5). With ``known`` (None: no
     outline is asked for), the outline of the answer showing only those keys."""
     outline = outline_of(answer, known) if known is not None else None
+    declared = declared_outline(output_schema) if known is not None else None
     hidden = known is not None and not known
 
     def failed(sentence: str) -> FeedOutcome:
-        return FeedOutcome(STATUS_FAILED, None, sentence, took_since(started), outline, hidden)
+        return FeedOutcome(STATUS_FAILED, None, sentence, took_since(started), outline, hidden,
+                           declared_outline=declared)
 
     try:
         rows = rows_of(feed.shape, answer)
@@ -209,7 +219,7 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
         return failed(said.refused)
     partial, sentence = run_partial(feed.shape, answer, rows, params, shaped)
     return FeedOutcome(STATUS_PARTIAL if partial else STATUS_OK, shaped.data, sentence, took_since(started), outline,
-                       hidden, said.note, declared_note(feed.shape, output_schema))
+                       hidden, said.note, declared_note(feed.shape, output_schema), declared_outline=declared)
 
 
 def answer_bytes(answer: Any) -> int:

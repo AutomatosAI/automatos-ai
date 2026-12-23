@@ -3,7 +3,8 @@
 * **Make** (``make_dashboard``): the dashboard's row and its first version, in one transaction. The version
   passes every check of ``checks`` first, so a refused document makes nothing. It is shown at once, or waits where
   the edition asks for approval (then only managers see the dashboard listed until it is approved).
-* **Change** (``change_dashboard``): its title or its audience.
+* **Change** (``change_dashboard``): its title or its audience. Since 23 Dec 2026 showing it to the whole workspace
+  is refused to a server key and, where changes need approval, asked for as a version that waits (``widening``).
 * **Delete** (``delete_dashboard``): the dashboard, every version of it (``page_documents`` has no column that
   points at ``dashboards``, so its rows are deleted by workspace, owner kind and owner id) and its stored feed
   values, in the same transaction.
@@ -15,11 +16,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.models.dashboards import AUDIENCE_MANAGERS, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue
+from core.models.dashboards import (
+    AUDIENCE_MANAGERS, AUDIENCE_WORKSPACE, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue,
+)
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PageDocument
 from services.dashboards.access import check_author_known, check_manager, dashboard_to_change, now, touch
 from services.dashboards.answers import dashboard_answer
@@ -29,6 +32,7 @@ from services.dashboards.audit import (
 from services.dashboards.checks import checked_version
 from services.dashboards.makers import maker_of
 from services.dashboards.versions import store_version
+from services.dashboards.widening import ask_to_widen, check_may_widen, widening_waits, widens
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 DESCRIBED_AS_MAX = 2000  # the sentence a dashboard was made from: as long as a page's Text may be
@@ -81,11 +85,13 @@ def checked_described_as(value: Any) -> Optional[str]:
 
 
 def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[str, Any]:
-    """Make a dashboard and its first version, a manager's act (403 otherwise). Answers it as
-    ``reading.read_dashboard`` does."""
+    """Make a dashboard and its first version, a manager's act (403 otherwise; a server key's for the whole workspace
+    too, ``widening.check_may_widen``). Answers it as ``reading.read_dashboard`` does."""
     check_manager(caller)
     check_author_known(caller)
     title, audience = checked_title(new.title), checked_audience(new.audience)
+    if audience == AUDIENCE_WORKSPACE:
+        check_may_widen(caller)  # 23 Dec 2026: a server key makes a dashboard for its managers only
     described_as = checked_described_as(new.described_as)
     dashboard_id = uuid.uuid4()
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
@@ -122,14 +128,30 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
     changed: Dict[str, Any] = {}
     if title is not None:
         changed[TITLE_KEY] = checked_title(title)
-    if audience is not None:
-        changed[AUDIENCE_KEY] = checked_audience(audience)
+    audience_now, asks_to_widen = audience_change(caller, dashboard, audience)
+    if audience_now is not None:
+        changed[AUDIENCE_KEY] = audience_now
     for name, value in changed.items():
         setattr(dashboard, name, value)
-    touch(dashboard, caller)
-    audit(db, caller, dashboard, DASHBOARD_CHANGED,
-          {"changed": sorted(changed), "audience": dashboard.audience})
+    if changed:
+        touch(dashboard, caller)
+        audit(db, caller, dashboard, DASHBOARD_CHANGED,
+              {"changed": sorted(changed), "audience": dashboard.audience})
+    if asks_to_widen:
+        ask_to_widen(db, caller, dashboard)
     return dashboard_answer(db, caller, dashboard)
+
+
+def audience_change(caller: PageCaller, dashboard: Dashboard, audience: Any) -> Tuple[Optional[str], bool]:
+    """``(the audience to set now, whether showing it to the workspace is asked for instead)`` for a change of
+    audience to ``audience`` (``widening``): 422 for one that is not an audience, 403 for a server key widening."""
+    if audience is None:
+        return None, False
+    wanted = checked_audience(audience)
+    if not widens(dashboard, wanted):
+        return wanted, False
+    check_may_widen(caller)
+    return (None, True) if widening_waits() else (wanted, False)
 
 
 def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
@@ -164,6 +186,6 @@ def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict
 
 __all__ = [
     "BAD_AUDIENCE", "BAD_DESCRIBED_AS", "BAD_TITLE", "DESCRIBED_AS_MAX", "NOTHING_TO_CHANGE", "NewDashboard",
-    "change_dashboard", "checked_audience", "checked_described_as", "checked_title", "delete_dashboard",
-    "make_dashboard",
+    "audience_change", "change_dashboard", "checked_audience", "checked_described_as", "checked_title",
+    "delete_dashboard", "make_dashboard",
 ]

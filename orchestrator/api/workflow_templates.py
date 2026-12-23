@@ -6,7 +6,7 @@ CRUD operations for workflow templates that users can browse,
 customize, and use to create workflows.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, Body
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 from typing import List, Dict, Any, Optional
@@ -22,6 +22,7 @@ from core.models import WorkflowTemplate
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from services.key_work_marks import keep_server_entries
 from config import config
 
 
@@ -217,31 +218,40 @@ def create_workflow_template(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _lock_workflow_template(db: Session, ctx: RequestContext, template_id: str, template_data: Dict[str, Any],
+                            if_match: Optional[str]) -> WorkflowTemplate:
+    """The workspace's template, its row held ``FOR UPDATE`` until the edit commits (as the recipes route holds its
+    own), so a write the server makes meanwhile, such as a key's ``changelog`` entry, is not lost; 404, 403 for a
+    system template, 409 when ``expected_version`` (or ``If-Match``) is no longer its ``lock_version``."""
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
+
+    template = first_for_update(db.query(WorkflowTemplate).filter(
+        WorkflowTemplate.workspace_id == ctx.workspace_id, WorkflowTemplate.template_id == template_id))
+    if not template:
+        raise HTTPException(status_code=404, detail=f"Template '{template_id}' not found")
+    if template.is_system:
+        raise HTTPException(status_code=403, detail="System templates cannot be modified")
+    assert_lock_version(template.lock_version, parse_expected_version(template_data.get("expected_version"), if_match),
+                        resource=f"Template '{template_id}'", updated_at=template.updated_at)
+    return template
+
+
 @router.put("/{template_id}", dependencies=[Depends(require_workspace_permission("playbooks:update"))])
 def update_workflow_template(
     template_id: str,
     template_data: Dict[str, Any] = Body(...),
     ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    if_match: Optional[str] = Header(None, alias="If-Match"),
 ):
     """
     Update an existing workflow template.
-    System templates cannot be modified.
+    System templates cannot be modified. Since 23 Dec 2026 the row is held for the edit and its ``lock_version``
+    moves on, as a recipe's does.
     """
     try:
-        template = db.query(WorkflowTemplate).filter(WorkflowTemplate.workspace_id == ctx.workspace_id).filter(
-            WorkflowTemplate.template_id == template_id
-        ).first()
-        
-        if not template:
-            raise HTTPException(status_code=404, detail=f"Template '{template_id}' not found")
-        
-        if template.is_system:
-            raise HTTPException(
-                status_code=403,
-                detail="System templates cannot be modified"
-            )
-        
+        template = _lock_workflow_template(db, ctx, template_id, template_data, if_match)
+        before = template.changelog  # PRD-300: the entries the server wrote are kept (services.key_work_marks)
         # Update fields if provided
         updatable_fields = [
             'name', 'description', 'tags',
@@ -253,7 +263,9 @@ def update_workflow_template(
         for field in updatable_fields:
             if field in template_data:
                 setattr(template, field, template_data[field])
-        
+        keep_server_entries(template, before, template_data)
+
+        template.lock_version = int(template.lock_version or 1) + 1
         template.updated_at = datetime.now()
         db.commit()
         db.refresh(template)

@@ -108,8 +108,9 @@ async def _run_one(item: Claimed, now: datetime, db_work: DbWork, executor: Opti
 async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_work: DbWork, store: Any) -> Any:
     """Store a run whose outcome could not be stored as ``failed`` with ``NOT_STORED_SENTENCE`` and no data, on a
     step of its own, through ``store`` (this timer's ``settle_run`` or the telemetry ticker's), and answer what
-    ``store`` answered; None, logged, when even that cannot be stored."""
-    failed = FeedOutcome(STATUS_FAILED, None, NOT_STORED_SENTENCE, outcome.took_ms)
+    ``store`` answered; None, logged, when even that cannot be stored. A run whose figures may no longer be shown
+    (``clears_data``) still clears them."""
+    failed = FeedOutcome(STATUS_FAILED, None, NOT_STORED_SENTENCE, outcome.took_ms, clears_data=outcome.clears_data)
     try:
         return await db_work(store, item, failed, now)
     except Exception:  # logged: the tick goes on with the next feed

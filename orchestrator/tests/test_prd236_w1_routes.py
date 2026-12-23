@@ -609,7 +609,16 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # test cases and test runs of a workspace's own prompts; the guard follows it.
     workspace_prompts = (versions / "prd307_w3_workspace_prompts_20261223.py").read_text()
     assert 'down_revision = "prd316_w1_signed_changes_20261222"' in workspace_prompts
-    assert 'EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"' in guard
+    # 2026-12-23 (PRD-300, with PRD-308/309): prd300_credential_servers_20261223 chains onto
+    # prd307_w3_workspace_prompts_20261223 — the servers each telemetry datasource credential is sent to; the guard
+    # follows it.
+    credential_servers = (versions / "prd300_credential_servers_20261223.py").read_text()
+    assert 'down_revision = "prd307_w3_workspace_prompts_20261223"' in credential_servers
+    # 2026-12-23 (PRD-300 §5.4): prd300_key_minted_by_20261223 chains onto prd300_credential_servers_20261223 — the
+    # person who made each server key; the guard follows it.
+    minted_by = (versions / "prd300_key_minted_by_20261223.py").read_text()
+    assert 'down_revision = "prd300_credential_servers_20261223"' in minted_by
+    assert 'EXPECTED_HEAD = "prd300_key_minted_by_20261223"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

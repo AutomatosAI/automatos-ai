@@ -10,6 +10,8 @@
 * ``MEMBER`` and ``MANAGE``: the workspace permissions the routes are served with (``require_workspace_permission``).
 * ``caller_of``: the caller as the dashboard services take them (``PageCaller``: workspace, ``users.id``, role; for a
   server key, ``makers.MakerCaller``, named as its key).
+* ``key_holds``: whether a server key's own row lists a scope, for a route a key reaches with one scope whose
+  part needs another (a datasource's outline on ``GET /sources``, which needs ``dashboards:write``).
 * ``answered`` and ``committed``: a read's answer, and a change committed once; a ``PageProblem`` is the answer's
   status with its sentence (and its headers, when it carries some), and a change is rolled back then
   (``api/module_pages.py``'s pattern).
@@ -20,6 +22,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any, Awaitable, Callable, Dict
 
 from fastapi import Depends, HTTPException, Request, status
@@ -78,13 +81,30 @@ NO_KEY_DELETES = Depends(refuse_key_credential(DELETE_OVER_MCP))
 
 def caller_of(db: Session, ctx: RequestContext) -> PageCaller:
     """The caller as the dashboard services take them: workspace, ``users.id`` and workspace role; a server key is
-    itself, with no person."""
+    itself, with no person, answerable through the person who made it."""
     if is_server_key(ctx):
         from modules.tools.execution.key_asks import key_name
+        from services.dashboards.answerable import minter_of
 
         key = str(ctx.user.id)
-        return maker_caller(ctx.workspace_id, Maker(MAKER_KEY, key, key_name(db, ctx.workspace_id, key)))
+        return maker_caller(ctx.workspace_id, Maker(MAKER_KEY, key, key_name(db, ctx.workspace_id, key),
+                                                    accountable=(minter_of(db, ctx.workspace_id, key),)))
     return PageCaller(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx), role=caller_role(db, ctx))
+
+
+def key_holds(db: Session, ctx: RequestContext, scope: str) -> bool:
+    """Whether the server key ``ctx`` was made with lists ``scope`` (its row in the caller's workspace); False for a
+    key not found, and for any caller that is not a server key."""
+    from core.models.sdk_api_keys import SdkApiKey
+
+    if not is_server_key(ctx) or not ctx.api_key_id:
+        return False
+    permissions = (
+        db.query(SdkApiKey.permissions)
+        .filter(SdkApiKey.id == uuid.UUID(str(ctx.api_key_id)), SdkApiKey.workspace_id == ctx.workspace_id)
+        .scalar()
+    )
+    return scope in (permissions or ())
 
 
 def _http_problem(problem: PageProblem) -> HTTPException:
@@ -136,5 +156,5 @@ def committed(db: Session, change: Callable[[], Dict[str, Any]]) -> Dict[str, An
 __all__ = [
     "DELETE_OVER_MCP", "MANAGE", "MANAGER_READS", "MEMBER", "NO_KEY", "NO_KEY_DECIDES", "NO_KEY_DELETES", "READS",
     "SERVER_KEY_REFUSED", "WRITES", "answered", "caller_of", "committed", "committing_work",
-    "dashboards_enabled", "refuse_key_credential", "refuse_server_key",
+    "dashboards_enabled", "key_holds", "refuse_key_credential", "refuse_server_key",
 ]
