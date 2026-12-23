@@ -2694,8 +2694,8 @@ class Config:
     # prompts, and each workspace's agent personas and Playbook steps. Off by default: a prompt goes live tested or
     # not, and its record says which (PRD-294 D18). What stays allowed when it is on: services/workspace_prompts/gate.py.
     PROMPT_REQUIRE_PASSING_EVAL: bool = os.getenv("PROMPT_REQUIRE_PASSING_EVAL", "false").strip().lower() == "true"
-    # Once a week the test cases of every prompt in use run again, and one that fails more of them than it did files a
-    # ticket for a person (services/prompt_drift). Off by default: a run makes model calls, paid by the workspace
+    # Once a week the test cases of every prompt in use run again, and a prompt that fails a case it used to pass files
+    # a ticket for a person (services/prompt_drift). Off by default: a run makes model calls, paid by the workspace
     # whose prompt it is.
     PROMPT_EVAL_DRIFT_SWEEP_ENABLED: bool = os.getenv("PROMPT_EVAL_DRIFT_SWEEP_ENABLED", "false").strip().lower() == "true"
     # How often, in seconds, the feeds job looks for tool feeds that are due.

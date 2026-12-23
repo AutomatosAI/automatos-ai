@@ -18,41 +18,26 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query, Session
 
-from core.cli_runtime import is_cli_agent
-from core.jobs.queue import enqueue
 from core.llm.call_map import Route
-from core.models.core import Agent
 from core.models.system_prompts import RUN_ACTIVE_STATES, RUN_QUEUED, VERSION_LIVE, PromptRunEstimate
 from core.models.workspace_prompts import (
     ONE_ACTIVE_RUN_INDEX, WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion, of_target,
 )
-from core.services.prompt_test_route import JUDGE_SERVICE, CallArgs, is_usable, where_it_goes
+from core.services.prompt_test_route import is_usable, where_it_goes
 from core.services.prompt_test_runs import (
     ALREADY_RUNNING, MODEL_NOT_USABLE, RUN_NOT_FOUND, RUNS_LISTED, cases_refusal, clash_refusal, cost_per_case,
     estimate_of, version_refusal,
 )
 from core.services.prompt_versions import CONFLICT, NOT_FOUND, UNPROCESSABLE, PromptChangeRefused
-from services.workspace_default_model import agent_runs_on, workspace_default_route
 from services.workspace_prompts.cases import cases_of
+from services.workspace_prompts.runner import queue_run
+from services.workspace_prompts.speaker import STEP_HAS_NO_AGENT, Speaker, speaker_of
 from services.workspace_prompts.targets import Target
 from services.workspace_prompts.versions import (
     Prompt, begun, close_stopped_runs, find_version, found, held, newest,
 )
 
-RUN_KIND = "workspace_prompt_test.run"
-AGENT_SERVICE = "orchestrator"  # the service an agent's own calls are made as
-STEP_HAS_NO_AGENT = "This step has no agent in this workspace, so it cannot be tested. Give it one first."
 ASKED_HERE = "The agent works as a session on its owner's machine, so the test asks {model} here instead."
-
-
-@dataclass(frozen=True)
-class Speaker:
-    """The agent whose call a test makes, and where that call goes."""
-
-    agent_id: int
-    answer: CallArgs
-    judge: CallArgs
-    asked_here: bool  # it works as a session elsewhere: the workspace's default answers for it
 
 
 @dataclass(frozen=True)
@@ -64,19 +49,6 @@ class ReadyRun:
     cases: Sequence[WorkspacePromptTestCase]
     speaker: Speaker
     route: Route
-
-
-def speaker_of(db: Session, target: Target) -> Optional[Speaker]:
-    """The agent the target's words are sent by, and its model now; None for a step with no agent of the workspace."""
-    agent_id = target.agent_id if target.step is None else target.steps[target.place].get("agent_id")
-    agent = (db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == target.workspace_id).first()
-             if agent_id else None)
-    if agent is None:
-        return None
-    default, elsewhere = workspace_default_route(db, target.workspace_id), is_cli_agent(agent.configuration)
-    provider, model = default if elsewhere else agent_runs_on(agent.model_config, default)
-    return Speaker(agent.id, CallArgs(AGENT_SERVICE, provider or None, model or None),
-                   CallArgs(JUDGE_SERVICE, default[0] or None, default[1] or None), elsewhere)
 
 
 def _refused(status: int, message: str) -> PromptChangeRefused:
@@ -127,8 +99,7 @@ def _start(db: Session, target: Target, ready: ReadyRun, user_id: Optional[int])
         if refusal is None:
             raise
         raise refusal from clash
-    enqueue(db, RUN_KIND, {"run_id": str(run.id), "workspace_id": str(target.workspace_id)},
-            workspace_id=target.workspace_id, key=str(run.id))
+    queue_run(db, run)
     return run
 
 
@@ -180,6 +151,4 @@ def get_run(db: Session, prompt: Prompt, run_id: UUID) -> WorkspacePromptTestRun
     return run
 
 
-__all__ = [
-    "RUN_KIND", "Speaker", "estimate_run", "get_run", "list_runs", "runs_of", "speaker_of", "start_check", "start_run",
-]
+__all__ = ["ASKED_HERE", "estimate_run", "get_run", "list_runs", "runs_of", "start_check", "start_run"]

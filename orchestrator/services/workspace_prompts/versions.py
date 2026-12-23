@@ -205,8 +205,11 @@ def delete_draft(db: Session, prompt: Prompt, version_id: UUID) -> None:
 
 
 def changes_of(db: Session, target: Target) -> List[WorkspacePromptVersion]:
-    """The versions that went live by a change, newest first: what the prompt's record of changes shows."""
-    return versions_of(db, target).filter(WorkspacePromptVersion.action.isnot(None)).all()
+    """The versions that went live by a change, the last one first: what the prompt's record of changes shows. A draft
+    can go live after a version with a higher number."""
+    went_live = versions_of(db, target).filter(WorkspacePromptVersion.action.isnot(None))
+    return went_live.order_by(None).order_by(WorkspacePromptVersion.made_live_at.desc(),
+                                             WorkspacePromptVersion.version_number.desc()).all()
 
 
 __all__ = [

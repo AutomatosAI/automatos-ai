@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.jobs.queue import enqueue
 from core.jobs.registry import job_handler
 from core.llm import create_llm_manager
 from core.models.system_prompts import RUN_FAILED
@@ -26,13 +27,20 @@ from core.services.prompt_test_runner import (
 from core.services.prompt_versions import PromptChangeRefused
 from services.workspace_prompts.cases import cases_of, earlier_output_keys
 from services.workspace_prompts.render import StepCall, render_persona, render_step
-from services.workspace_prompts.runs import RUN_KIND, STEP_HAS_NO_AGENT, Speaker, speaker_of
+from services.workspace_prompts.speaker import STEP_HAS_NO_AGENT, Speaker, speaker_of
 from services.workspace_prompts.targets import Target
 from services.workspace_prompts.versions import Prompt, found
 
 logger = logging.getLogger(__name__)
 
+RUN_KIND = "workspace_prompt_test.run"
 PURPOSE = "workspace_prompt_test"
+
+
+def queue_run(db: Session, run: WorkspacePromptTestRun) -> None:
+    """The run's job, in the caller's transaction (it exists only if that commits)."""
+    enqueue(db, RUN_KIND, {"run_id": str(run.id), "workspace_id": str(run.workspace_id)},
+            workspace_id=run.workspace_id, key=str(run.id))
 
 
 def _model(agent_id: int, args: CallArgs, workspace_id: str) -> Any:
@@ -94,4 +102,4 @@ async def run_workspace_test_job(job: Any) -> None:
     await run_test(UUID(str(run_id)), str(workspace_id), WorkspacePromptTestRun, plan_of)
 
 
-__all__ = ["PURPOSE", "plan_of", "run_workspace_test_job"]
+__all__ = ["PURPOSE", "RUN_KIND", "plan_of", "queue_run", "run_workspace_test_job"]
