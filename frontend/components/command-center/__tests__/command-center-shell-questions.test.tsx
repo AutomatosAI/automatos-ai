@@ -1,21 +1,23 @@
 /**
- * PRD-225 — the Questions tab is wired into the Command Center shell with a
- * live count badge (open question count) and renders when selected.
+ * PRD-225 — the Questions section is wired into the Command Center shell with a
+ * live count (open question count) and renders when its address is open.
  *
- * The shell's data hooks and child tabs are stubbed; the focus is the tab strip
- * badge = open-question count and the ?tab=questions render path.
+ * The shell's data hooks and child tabs are stubbed; the focus is the row's
+ * count = open-question count and the /command-center/questions render path
+ * (PRD-292 §4.1: the section comes from the address, not `?tab=`).
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 
 const questionsData = vi.hoisted(() => ({ current: { grants: [] as unknown[] } }))
-const activeTab = vi.hoisted(() => ({ current: 'questions' }))
+const address = vi.hoisted(() => ({ pathname: '/command-center/questions' }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams(`tab=${activeTab.current}`),
+  usePathname: () => address.pathname,
+  useSearchParams: () => new URLSearchParams(),
 }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityStats: () => ({ data: { working_now: 0, needs_attention: 0 } }),
@@ -25,13 +27,25 @@ vi.mock('@/hooks/use-activity-api', () => ({
 vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => undefined }))
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 0 } }) }))
+const questionsRead = vi.hoisted(() => vi.fn())
+const workspace = vi.hoisted(() => ({ role: 'admin' as string | undefined }))
 vi.mock('@/hooks/use-approval-grants', () => ({
-  useQuestions: () => ({ data: questionsData.current }),
+  useQuestions: (options?: { enabled?: boolean }) => {
+    questionsRead(options)
+    return { data: questionsData.current }
+  },
+}))
+vi.mock('@/components/workspace-provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/workspace-provider')>()),
+  useWorkspaceOptional: () => ({ workspace: { role: workspace.role } }),
 }))
 
 // Stub the child tabs/strips so the shell renders without their dependency trees.
-vi.mock('../stats-strip', () => ({ StatsStrip: () => <div /> }))
-vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
+vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 vi.mock('../calendar-tab', () => ({ CalendarTab: () => <div>calendar</div> }))
@@ -47,21 +61,38 @@ vi.mock('@/components/onboarding/setup-checklist-card', () => ({ SetupChecklistC
 
 import { CommandCenterShell } from '../command-center-shell'
 
-describe('CommandCenterShell — PRD-225 Questions tab', () => {
-  it('badges the Questions tab with the open-question count', () => {
+describe('CommandCenterShell — PRD-225 Questions section', () => {
+  it('counts the open questions on the Questions link', () => {
     questionsData.current = { grants: [{ id: 1 }, { id: 2 }, { id: 3 }] }
     render(<CommandCenterShell />)
-    const tab = screen.getByRole('button', { name: /Questions/ })
-    expect(tab.textContent).toContain('3')
+    const link = screen.getByRole('link', { name: /Questions/ })
+    expect(link.textContent).toContain('3')
   })
 
-  it('renders the Questions tab body when ?tab=questions', () => {
+  it('renders the Questions body at /command-center/questions, and marks its link current', () => {
     questionsData.current = { grants: [] }
-    activeTab.current = 'questions'
+    address.pathname = '/command-center/questions'
     render(<CommandCenterShell />)
     expect(screen.getByText('questions-body')).toBeInTheDocument()
-    // No badge when the count is zero.
-    const tab = screen.getByRole('button', { name: /Questions/ })
-    expect(tab.textContent).not.toMatch(/\d/)
+    const link = screen.getByRole('link', { name: /Questions/ })
+    expect(link).toHaveAttribute('href', '/command-center/questions')
+    expect(link).toHaveAttribute('aria-current', 'page')
+    // No count when the count is zero.
+    expect(link.textContent).not.toMatch(/\d/)
+  })
+
+  // PRD-292 (owner's decision, 4 Dec 2026): every workspace role reads the questions; no role reads none.
+  it.each([
+    ['admin', true],
+    ['editor', true],
+    ['member', true],
+    ['viewer', true],
+    [undefined, false],
+  ])('the row reads the open questions for anyone with a workspace role (%s)', (role, enabled) => {
+    workspace.role = role
+    questionsRead.mockReset()
+    render(<CommandCenterShell />)
+    expect(questionsRead).toHaveBeenCalledWith({ enabled })
+    workspace.role = 'admin'
   })
 })

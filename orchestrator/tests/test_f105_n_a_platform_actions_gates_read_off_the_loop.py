@@ -113,7 +113,7 @@ def test_every_target_of_a_bulk_call_is_checked_and_one_refusal_denies_it(seen, 
 
     def decide(db, **kwargs):
         asked.append((kwargs["target_id"], threading.get_ident()))
-        return NS(allowed=kwargs["target_id"] == 1, reason="not_your_card", escalation_target=None,
+        return NS(allowed=kwargs["target_id"] == 1, bypass=False, reason="not_your_card", escalation_target=None,
                   message="Ask the card's owner.", actor_name="Scout")
 
     monkeypatch.setattr(pe, "can_actor_modify", decide)
@@ -222,7 +222,7 @@ def _owner_only(seen, monkeypatch, grant):
     monkeypatch.setattr("modules.tools.discovery.mission_create_checks.refused_before_the_mission_card",
                         lambda *a: None)
     monkeypatch.setattr(owner_only, "platform_ask", _recorded(seen, "ask raised", lambda *a: {"requires_confirmation": True}))
-    monkeypatch.setattr(pe, "can_actor_modify", lambda db, **kw: NS(allowed=True))
+    monkeypatch.setattr(pe, "can_actor_modify", lambda db, **kw: NS(allowed=True, bypass=False))
 
 
 def test_an_owner_only_call_runs_on_the_click_its_reads_off_the_loop(seen, monkeypatch):

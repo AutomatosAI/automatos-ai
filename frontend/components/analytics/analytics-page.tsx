@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   BarChart3,
   Bot,
@@ -32,20 +33,36 @@ const TIME_RANGES = [
   { value: '90', label: '90 days' },
 ]
 
+const DEFAULT_TAB = 'overview'
+const OPEN_TABS = [DEFAULT_TAB, 'agents', 'workflows', 'documents', 'costs']
+/** Platform-wide figures: these two tabs are a super admin's only. */
+const SUPER_ADMIN_TABS = ['tools', 'admin']
+
+/** The tab the address names, or Overview when it names none, or one this person cannot open (PRD-315 2.33). */
+export function resolveAnalyticsTab(asked: string | null, isSuperAdmin: boolean): string {
+  const tabs = isSuperAdmin ? [...OPEN_TABS, ...SUPER_ADMIN_TABS] : OPEN_TABS
+  return asked && tabs.includes(asked) ? asked : DEFAULT_TAB
+}
+
 export function AnalyticsPage() {
+  const searchParams = useSearchParams()
+  const router = useRouter()
   const [timeRange, setTimeRange] = useState('30')
-  const [activeTab, setActiveTab] = useState('overview')
   const [wsLabel, setWsLabel] = useState<string | null>(null)
   // Platform-wide analytics (/api/admin/analytics/* and /api/analytics/composio/*) require literal super_admin.
   const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
   const days = parseInt(timeRange)
-  const effectiveTab = !isSuperAdmin && (activeTab === 'tools' || activeTab === 'admin') ? 'overview' : activeTab
+  const activeTab = resolveAnalyticsTab(searchParams?.get('tab') ?? null, isSuperAdmin)
 
   const handleRefresh = () => {
     queryClient.invalidateQueries({ queryKey: ['unified-analytics'] })
     queryClient.refetchQueries({ queryKey: ['unified-analytics'] })
   }
+
+  const handleTabChange = useCallback((value: string) => {
+    router.replace(`/analytics?tab=${value}`, { scroll: false })
+  }, [router])
 
   const handleWorkspaceChange = useCallback((label: string) => {
     setWsLabel(label === 'My Workspace' ? null : label)
@@ -78,7 +95,7 @@ export function AnalyticsPage() {
             {isSuperAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
 
             <Select value={timeRange} onValueChange={setTimeRange}>
-              <SelectTrigger className="w-28 bg-secondary/50">
+              <SelectTrigger aria-label="Time range" className="w-28 bg-secondary/50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -98,7 +115,7 @@ export function AnalyticsPage() {
       </div>
 
       <div>
-      <FilterTabs tabs={tabDefs} value={effectiveTab} onValueChange={setActiveTab}>
+      <FilterTabs tabs={tabDefs} value={activeTab} onValueChange={handleTabChange}>
         <TabsContent value="overview">
           <AnalyticsOverview days={days} />
         </TabsContent>

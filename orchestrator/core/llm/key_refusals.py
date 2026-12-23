@@ -128,9 +128,15 @@ def check_and_record(db: Any, row: Any) -> Optional[str]:
     """Check the saved key ``row`` once, as Test does, and write what a check nobody watches may prove
     (``key_state.state_after_a_background_check``), committed. Returns the state written, or None.
     Shared with the daily check (``core.llm.key_daily_check``); the update names the row and its workspace.
-    A check that has not answered within ``KEY_CHECK_DEADLINE_SECONDS`` could not run: nothing is written."""
+    A check that has not answered within ``KEY_CHECK_DEADLINE_SECONDS`` could not run: nothing is written.
+
+    A refusal is first written only over ``works`` (``model_notice.claim_refusal``): when that statement
+    changed the row, this check made the change, and the owners are told once it is committed (PRD-287
+    US-406). Otherwise the state is written as before, and nobody is told again."""
     from core.credentials.encryption import get_encryption_service
     from core.llm import key_state  # at call time: it reads the model columns, which the manager must not import
+    from core.llm import model_notice
+    from core.models.model_catalog_columns import KEY_REFUSED
 
     workspace_id = str(row.workspace_id)
     raw_key = get_encryption_service().decrypt(row.encrypted_key)
@@ -139,9 +145,13 @@ def check_and_record(db: Any, row: Any) -> Optional[str]:
     state = None if validation is None else key_state.state_after_a_background_check(validation)
     if state is None:
         return None
-    values = key_state.state_values(state, validation, raw_key)
-    db.execute(_WRITE_STATE, {**values, "id": row.id, "workspace_id": workspace_id})
+    values = {**key_state.state_values(state, validation, raw_key), "id": row.id, "workspace_id": workspace_id}
+    changed = state == KEY_REFUSED and model_notice.claim_refusal(db, values)
+    if not changed:
+        db.execute(_WRITE_STATE, values)
     db.commit()
+    if changed:
+        model_notice.tell_key_refused(db, row.id, workspace_id)
     return state
 
 

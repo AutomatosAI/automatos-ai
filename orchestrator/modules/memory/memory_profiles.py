@@ -17,15 +17,13 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 PROFILE_KEY = "memory_profile"
 GENERAL = "general"
 SLUG_MAX = 64
-# The distillation prompt's first writing rule: the profile goes in just before it.
-WRITING_RULES_ANCHOR = "Write each `fact` as a standalone"
 PROFILE_HEADING = "What counts as a durable fact here"
 
 
@@ -107,6 +105,37 @@ def _profile_row(db: Any, workspace_id: Any, slug: str) -> Any:
     return next((r for r in rows if r.workspace_id is not None), rows[0] if rows else None)
 
 
+def profile_item(row: Any) -> Dict[str, Any]:
+    """One profile row as it is read: its slug, name, description, focus, what to keep and skip, its examples,
+    and whether the platform seeded it."""
+    return {"slug": row.slug, "name": row.name, "description": row.description, "focus": row.focus,
+            "keep": list(row.keep or []), "skip": list(row.skip or []), "examples": list(row.examples or []),
+            "seeded": row.workspace_id is None}
+
+
+def profiles_for_workspace(db: Any, workspace_id: Any) -> List[Dict[str, Any]]:
+    """The profiles ``workspace_id`` can pick, by slug (``profile_item``): the seeded ones and the workspace's
+    own, a workspace's own replacing the seeded one with its slug. No other workspace's own profile is read.
+    ``GET /api/v1/memory/profiles`` and ``platform_list_memory_profiles`` both answer with it."""
+    from core.models.memory_profiles import MemoryProfile
+
+    rows = (db.query(MemoryProfile)
+            .filter((MemoryProfile.workspace_id == str(workspace_id)) | MemoryProfile.workspace_id.is_(None))
+            .order_by(MemoryProfile.slug).all())
+    by_slug: Dict[str, Any] = {}
+    for row in rows:  # a workspace's own replaces the seeded one with its slug
+        if row.slug not in by_slug or row.workspace_id is not None:
+            by_slug[row.slug] = row
+    return [profile_item(row) for row in by_slug.values()]
+
+
+def profiles_enabled() -> bool:
+    """Whether memory profiles apply to distillation on this install (``MEMORY_PROFILES_ENABLED``)."""
+    from config import config
+
+    return bool(getattr(config, "MEMORY_PROFILES_ENABLED", False))
+
+
 async def distillation_profile(workspace_id: Any, agent_id: Optional[int]) -> Optional[Profile]:
     """``profile_for`` on its own session, off the event loop. A read that fails is logged and
     the distillation is ``general``: a profile never stops a turn's memory."""
@@ -143,14 +172,3 @@ def profile_block(profile: Profile) -> str:
                   *(json.dumps({"fact": e.get("fact"), "type": e.get("type")}, ensure_ascii=False)
                     for e in profile.examples)]
     return "\n".join(lines)
-
-
-def with_profile(prompt: str, profile: Optional[Profile]) -> str:
-    """``prompt`` with the profile before its writing rules; unchanged for ``general`` (None)."""
-    if profile is None:
-        return prompt
-    block = profile_block(profile)
-    if WRITING_RULES_ANCHOR in prompt:
-        return prompt.replace(WRITING_RULES_ANCHOR, f"{block}\n\n{WRITING_RULES_ANCHOR}", 1)
-    logger.warning("[memory] the distillation prompt has no writing rules to place the profile before; appended")
-    return f"{prompt}\n\n{block}"

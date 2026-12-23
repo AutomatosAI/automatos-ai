@@ -80,7 +80,7 @@ CONTEXT_FIELDS: Tuple[str, ...] = ("inputTokenLimit", "context_window", "context
 OUTPUT_FIELDS: Tuple[str, ...] = ("outputTokenLimit", "max_output_tokens", "max_completion_tokens")
 
 NO_BASE_URL_MESSAGE = "{label}'s address is not configured, so its models list cannot be read."
-REFUSED_KEY_MESSAGE = "{label} refused the API key (HTTP {status}). Check the {label} key in Settings > Model keys."
+REFUSED_KEY_MESSAGE = "{label} refused the API key (HTTP {status}). Check the {label} key in Settings > Models."
 HTTP_ERROR_MESSAGE = "{label}'s models list answered HTTP {status}."
 UNREACHABLE_MESSAGE = "Could not reach {label}'s models list ({error})."
 TOO_LARGE_MESSAGE = "{label}'s models list was larger than {limit} bytes; nothing was changed."

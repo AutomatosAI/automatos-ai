@@ -1,8 +1,8 @@
 """PRD-289 Wave 1 (US-101, §5.1): prd289_w1_rooms_20261202, the wave's one migration.
 
-* The revision chains onto ``prd287_w2_suggested_model_20261202`` and sits under the one head: it is
-  the head, or an ancestor of it (another revision may chain onto it later; then only this file's
-  ``PARENT`` and the head pins move). Both head pins name it in their history.
+* The revision chains onto ``prd287_w2_suggested_model_20261202``; ``messages_chat_created_index_20261203``
+  (``CHILD``) chains onto it, and the revision sits under the one head, an ancestor of it (a revision
+  chained on later moves only the head pins). Both head pins name it in their history.
 * Its upgrade has two parts. In the transaction, only steps that read no table, between a bounded wait
   for locks (``lock_timeout``, for its transaction only) and its reset: ``chats.room_kind`` and the four
   ``messages`` columns ``IF NOT EXISTS``; ``check_chat_kind`` swapped in one statement, and only while
@@ -45,6 +45,7 @@ from core.models.rooms import ChatMember
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd289_w1_rooms_20261202", "prd287_w2_suggested_model_20261202"
+CHILD = "messages_chat_created_index_20261203"  # the messages chat index, on this one
 MIGRATION = VERSIONS / f"{REVISION}.py"
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
@@ -148,6 +149,9 @@ def test_the_revision_chains_onto_prd287_w2_and_sits_under_the_one_head():
     assert (_assigned()["revision"], _assigned()["down_revision"]) == (REVISION, PARENT)
     revisions = _revisions()
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
+    # messages_chat_created_index_20261203 chained onto this revision
+    # (tests/test_messages_chat_created_index_migration.py pins it).
+    assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1
     (head,) = heads
@@ -248,10 +252,15 @@ def test_the_models_declare_what_the_upgrade_adds():
     assert {"mentions", *NEW_MESSAGE_COLUMNS} <= set(Message.__table__.columns.keys())
     assert all(Message.__table__.columns[c].nullable for c in NEW_MESSAGE_COLUMNS)
     members = str(CreateTable(ChatMember.__table__).compile(dialect=postgresql.dialect()))
-    assert "CONSTRAINT ck_chat_members_one_member CHECK ((user_id IS NULL) <> (agent_id IS NULL))" in members
+    # PRD-303 US-C1 widened the rule this revision added to one of three (prd303_end_users_in_rooms_20261213);
+    # this revision's own statement keeps the narrower rule it shipped (the file test above).
+    assert ("CONSTRAINT ck_chat_members_one_member CHECK (num_nonnulls(user_id, agent_id, end_user_record_id) = 1)"
+            in members)
     assert "CONSTRAINT ck_chat_members_role CHECK (role IN ('owner', 'member', 'viewer'))" in members
     assert "created_at TIMESTAMP WITH TIME ZONE DEFAULT clock_timestamp() NOT NULL" in members
-    assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES)
+    # PRD-303 adds the end user's two indexes beside this revision's six.
+    assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES) | {
+        "uq_chat_members_active_end_user", "ix_chat_members_end_user"}
     declared = {index.name: index for index in Message.__table__.indexes}
     for name, definition in MESSAGE_INDEXES.items():  # the same name and definition on both sides
         assert str(CreateIndex(declared[name]).compile(dialect=postgresql.dialect())) == (

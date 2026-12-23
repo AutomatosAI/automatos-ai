@@ -75,12 +75,16 @@ def audit_policy_verdict(
 
     try:
         from core.workspaces.audit import AuditService
+        from core.workspaces.audit_actor import acting, held_agent, trace_name
 
         user_id, actor_type = _resolve_actor(ctx)
+        # The tool call being judged: its agent did it, for the person it names.
+        agent = acting(db) if held_agent() is not None else None
         decision = verdict.decision.value  # "allow" | "ask" | "deny" | "defer"
 
         cc = ctx.caller_context or {}
         details = {
+            **(agent.details if agent is not None else {}),
             "verdict": decision,
             "reason": verdict.reason,
             "risk": ctx.data.get("risk"),
@@ -94,7 +98,8 @@ def audit_policy_verdict(
             "actor_type": actor_type,
             "agent_id": ctx.agent_id,
             "event": event.value,
-            "trace_id": ctx.data.get("trace_id"),
+            "trace_id": trace_name(ctx.data.get("trace_id")),
+            "call_id": ctx.data.get("call_id"),
             "system_role": cc.get("system_role"),
             "workspace_role": cc.get("workspace_role"),
             # A non-int / string principal (Clerk id) is preserved here rather
@@ -103,16 +108,20 @@ def audit_policy_verdict(
             "error_code": verdict.error.code if verdict.error is not None else None,
         }
 
-        return AuditService(db).log(
+        row = AuditService(db).log(
             workspace_id=str(ctx.workspace_id) if ctx.workspace_id is not None else None,
-            user_id=user_id,
-            actor_type=actor_type,
+            user_id=agent.user_id if agent is not None else user_id,
+            actor_type=agent.actor_type if agent is not None else actor_type,
             action=f"policy:{decision}",
             resource_type="tool",
             resource_id=None,
             resource_name=ctx.tool_name,
             details=details,
+            ip_address=agent.ip_address if agent is not None else None,
+            user_agent=agent.user_agent if agent is not None else None,
         )
+        ctx.data["recorded"] = row is not None
+        return row
     except Exception:
         # A fault in audit must never wedge or slow tool execution.
         logger.warning(

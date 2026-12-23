@@ -11,7 +11,7 @@ changing plans and deploying stay with a person, in the tool's own interface.
 
 The list is DATA, never a code constant: the ``composio.denied_actions`` system
 setting, a JSON list of action slugs, seeded by the ``prd251_socials`` migration
-and edited by the super-admin in Settings → System Settings. Slugs match
+and edited by the super-admin in Settings → Blocked actions. Slugs match
 case-insensitively.
 
 The list is cached per process for ``config.COMPOSIO_DENY_LIST_CACHE_TTL_SECONDS``
@@ -58,7 +58,7 @@ DENIED_REASON = (
 UNREADABLE_REASON = (
     "the Composio deny list (system setting composio.denied_actions) is not a JSON "
     "list of action slugs, so every Composio action is refused until a super-admin "
-    "fixes it in Settings → System Settings."
+    "fixes it in Settings → Blocked actions."
 )
 READ_FAILED_REASON = (
     "the Composio deny list (system setting composio.denied_actions) could not be "

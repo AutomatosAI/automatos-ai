@@ -7,7 +7,7 @@
  * phone (§9.4): it takes the served order (Studio's), and shows Workspace Admin when the server
  * sends it. What stays its own: the short labels, each core entry's classic icon and colour, an
  * admin's own icons, the 48-pixel rows that close the sheet on a tap, and its Docs and Settings
- * links at the foot (Settings for an admin only).
+ * links at the foot (Settings for every member, lit on every section address: PRD-293 §4.4).
  */
 import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -15,7 +15,8 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { Database } from 'lucide-react'
 
 import type { MenuDocument } from '@/lib/menu/types'
-import { CORE_HREFS, CORE_MENU, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
+import { withSubEntryHrefs } from '../nav-sub-entries/__tests__/drawn-hrefs'
+import { AGENTS_CHILDREN, CMD_CHILDREN, CORE_HREFS, CORE_MENU, KB_CHILDREN, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 // Dynamic imports transform the whole rail (framer-motion, lucide) on first use;
 // under CI/parallel load that can exceed vitest's 5s default and a timed-out
@@ -39,7 +40,7 @@ vi.mock('@/contexts/role-context', () => ({
 }))
 
 const SHORT_LABELS = [
-  'Chat', 'Command Centre', 'Assignments', 'Deliverables',
+  'Chat', 'Command Center', 'Assignments', 'Deliverables',
   'Agents', 'Tools', 'Knowledge', 'Marketplace',
   'Team', 'Analytics', 'Workspace Admin',
 ]
@@ -55,14 +56,23 @@ async function renderMobile(served: Served, edition: 'local' | 'saas' = 'saas', 
   return render(<MobileSidebar onNavigate={onNavigate} />)
 }
 
+/** Every link in the menu, sub-entries included (PRD-291 §4.10: drawn under their entry, `hidden` while closed). */
 function railHrefs(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('nav a')).map((a) => a.getAttribute('href') ?? '')
 }
 
-/** The first line of each row: the label it shows. */
+/** The label each row shows: an entry's first line, or a sub-entry's one label (PRD-291 §4.10). */
 function rowLabels(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll('nav a')).map((a) => a.querySelector('p')?.textContent ?? '')
+  return Array.from(container.querySelectorAll('nav a')).map((a) => (a.querySelector('p') ?? a).textContent ?? '')
 }
+
+/** SHORT_LABELS with the sub-entries' labels under Command Centre (PRD-292 §4.3), Agents and Knowledge, as the menu now draws them. */
+const ROW_LABELS = SHORT_LABELS.flatMap((label) => {
+  if (label === 'Command Center') return [label, ...CMD_CHILDREN.map((child) => child.label)]
+  if (label === 'Agents') return [label, ...AGENTS_CHILDREN.map((child) => child.label)]
+  if (label === 'Knowledge') return [label, ...KB_CHILDREN.map((child) => child.label)]
+  return [label]
+})
 
 afterEach(() => {
   cleanup()
@@ -76,14 +86,14 @@ afterEach(() => {
 describe('the classic phone menu draws the served menu', () => {
   it('takes the served order and shows each entry by its short label, Workspace Admin included', async () => {
     const { container } = await renderMobile(CORE_MENU)
-    expect(railHrefs(container)).toEqual(CORE_HREFS)
-    expect(rowLabels(container)).toEqual(SHORT_LABELS)
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
+    expect(rowLabels(container)).toEqual(ROW_LABELS)
     expect(screen.queryByText('Knowledge Base')).toBeNull()
   })
 
   it("draws the local edition's menu as served (no Team, no Workspace Admin), keeping Analytics", async () => {
     const { container } = await renderMobile(menuWithout(CORE_MENU, ['team', 'admin']), 'local')
-    expect(railHrefs(container)).toEqual(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces'))
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces')))
     expect(screen.getByText('Analytics')).toBeInTheDocument()
     expect(screen.queryByText('Team')).toBeNull()
   })
@@ -91,7 +101,7 @@ describe('the classic phone menu draws the served menu', () => {
   it('applies no edition, role or plan filter of its own', async () => {
     roleRef.current = { systemRole: 'user', isAdmin: false }
     const { container } = await renderMobile(CORE_MENU, 'local')
-    expect(railHrefs(container)).toEqual(CORE_HREFS)
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
   })
 
   it("keeps each core entry's classic icon and colour, and gives a module's entry its short label", async () => {
@@ -114,15 +124,34 @@ describe('the classic phone menu draws the served menu', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps its own Docs link, and Settings for an admin only", async () => {
+  it("keeps its own Docs and Settings links, Settings for every member (PRD-293 §4.4)", async () => {
     const { container } = await renderMobile(menuWithout(CORE_MENU, ['settings', 'docs']))
     expect(container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
     expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
     cleanup()
     roleRef.current = { systemRole: 'user', isAdmin: false }
     const member = await renderMobile(CORE_MENU)
-    expect(member.container.querySelector('a[href="/settings"]')).toBeNull()
+    expect(member.container.querySelector('a[href="/settings"]')).not.toBeNull()
     expect(member.container.querySelector('a[href="https://docs.automatos.app"]')).not.toBeNull()
+  })
+
+  it.each(['/settings', '/settings/notifications', '/settings/phones-devices', '/settings/about'])(
+    'marks its Settings link active on %s, and closes the sheet on a tap',
+    async (pathname) => {
+      nav.pathname = pathname
+      const onNavigate = vi.fn()
+      const { container } = await renderMobile(CORE_MENU, 'saas', onNavigate)
+      const settings = container.querySelector('a[href="/settings"]') as HTMLElement
+      expect(settings).toHaveClass('bg-primary/10', 'min-h-[48px]')
+      fireEvent.click(settings)
+      expect(onNavigate).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('leaves its Settings link unlit away from Settings', async () => {
+    nav.pathname = '/chat'
+    const { container } = await renderMobile(CORE_MENU)
+    expect(container.querySelector('a[href="/settings"]')).not.toHaveClass('bg-primary/10')
   })
 
   it("draws an admin's own icon for an entry through its served icon_key", async () => {

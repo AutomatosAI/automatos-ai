@@ -43,7 +43,7 @@ def _setup_logging_of(service: str, monkeypatch):
 
 
 def test_every_service_copy_is_covered():
-    assert {"workspace-worker", "shared", "media-render", "agent-opt-worker"} <= {p.parent.name for p in SERVICE_COPIES}
+    assert {"workspace-worker", "shared", "media-render"} <= {p.parent.name for p in SERVICE_COPIES}
 
 
 @pytest.fixture(autouse=True)

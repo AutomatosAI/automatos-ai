@@ -25,7 +25,7 @@ If you are an agent installing Automatos for someone, follow these rules:
    exact error, and use *Troubleshooting* below. Don't guess past a failed step.
 3. **Never ask the person to paste an API key or password into the chat.** You
    generate the three local secrets yourself (step 3). Model keys are entered by
-   the person in the app, under **Settings → Model keys**.
+   the person in the app, under **Settings → Models**.
 4. **Never commit, upload or print `.env`.** It holds the secrets.
 5. **Don't touch Docker data you didn't create.** Never run `docker system prune -a`,
    `docker volume prune` or `make reset`: they delete other projects' images and data.
@@ -196,10 +196,14 @@ couple of minutes to turn healthy on the first boot while it creates the databas
 Open **http://localhost:3000** (or your `FRONTEND_PORT`). There's no login in the local edition.
 
 To make the agents think, the person adds **one model key** in
-**Settings → Model keys**:
+**Settings → Models**:
 - **OpenRouter** (one key, 400+ models), or OpenAI / Anthropic / DeepSeek / Google…
 - **NVIDIA** (build.nvidia.com): hosted open models at no charge under NVIDIA's
-  trial terms; then *Marketplace → LLMs → NVIDIA*, sync, add a model.
+  trial terms; once the key works, NVIDIA's models are in the model popup.
+
+A key that works is all it takes: its provider's models can be chosen for Auto
+and for any agent, with nothing to add first. When Auto cannot run on its model,
+the first key that works moves Auto to that provider's suggested model.
 
 **Memory and knowledge search need an embedding provider key too: OpenRouter by
 default.** Auto's memory, document search and tool ranking turn text into vectors
@@ -207,8 +211,8 @@ through the embedding provider in *Settings → System Settings → Embeddings*
 (OpenRouter unless changed). An Anthropic, DeepSeek or NVIDIA key alone runs the
 agents but not embeddings: without an OpenRouter key (or the key of whichever
 embedding provider is set) memory and knowledge search are **off**, nothing is
-remembered, and uploads end `failed`. Add the OpenRouter key in **Settings → Model
-keys**, then restart the backend (`docker compose restart backend`) so memory
+remembered, and uploads end `failed`. Add the OpenRouter key in **Settings →
+Models**, then restart the backend (`docker compose restart backend`) so memory
 picks it up.
 
 *Check:* **Settings → Orchestrator → What Auto depends on** shows *Memory and
@@ -299,13 +303,19 @@ browser on this machine too, so each phone and each browser pairs once with a
 one-time code. Turn that on before the install is reachable (step 1), then put TLS in
 front (step 2).
 
-1. **Turn on paired mode and give the stack its public addresses.** Agree two https
-   addresses with the person, one for the web app and one for the API (below, Caddy's
-   `studio.example.com` and `api.example.com`; Tailscale's are in step 2). Add to `.env`:
+1. **Turn on paired mode and give the stack its public addresses.** Agree three
+   https addresses with the person — for the web app, the API, and object
+   storage/MinIO (below, Caddy's `studio.example.com`, `api.example.com`, and
+   `files.example.com`; Tailscale's are in step 2). Before exposing MinIO, change
+   its default `minioadmin` / `minioadmin` credentials: phone pairing does **not**
+   protect the MinIO port. Add to `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://api.example.com
    NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://files.example.com
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and to `envs/api.local`, creating it if it is missing (`.env` reaches only the
    variables compose names; this file reaches every backend setting):
@@ -313,20 +323,29 @@ front (step 2).
    PUBLIC_API_HOST=api.example.com
    FRONTEND_URL=https://studio.example.com
    CORS_ALLOW_ORIGINS=https://studio.example.com,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://files.example.com
    ```
-   A phone is handed the API as `https://<PUBLIC_API_HOST>`. When the proxy will run
-   on another machine, also publish the API and the web app, and only those:
-   `API_PUBLISH_ADDRESS=0.0.0.0` and `WEB_PUBLISH_ADDRESS=0.0.0.0` in `.env`. Leave
-   `BIND_ADDRESS` unset, so Postgres, Redis, MinIO and the other datastores stay on
-   `127.0.0.1`. Then run `make up`: it builds the web app here, because its API
-   address changed.
+   A phone is handed the API as `https://<PUBLIC_API_HOST>`, and presigned
+   Deliverable/media links use `S3_PUBLIC_ENDPOINT_URL` instead of
+   `http://localhost:9000` (which fails on a phone). `NEXT_PUBLIC_MEDIA_ORIGINS`
+   is baked into the web app at build time so its Content Security Policy allows
+   those links. When the proxy will run on another machine, also publish the API
+   and the web app, and only those: `API_PUBLISH_ADDRESS=0.0.0.0` and
+   `WEB_PUBLISH_ADDRESS=0.0.0.0` in `.env`. Leave `BIND_ADDRESS` unset, so
+   Postgres, Redis, MinIO and the other datastores stay on `127.0.0.1`. Then run
+   `make up`: it builds the web app here (under a `local-<sha7>` tag), because
+   its `NEXT_PUBLIC_*` values changed, and recreates MinIO and the backend with
+   the new credentials. (On an already-started install, updating
+   `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` in `.env` and recreating `minio` and
+   `backend` rotates them without wiping `minio_data`; see
+   [self-hosting guide §6](docs/getting-started/self-hosting.md#6-object-storage--minio-and-the-real-s3-option).)
 
    *Check:* `curl -s http://localhost:8000/.well-known/automatos.json` (or your
    `API_PORT`) shows `"pairing":{"enabled":true}` and the API's https address as
    `api_url`.
 2. **Put TLS in front** (ask before installing Caddy or Tailscale, rule 1):
-   - **Caddy** on this machine, with both DNS names pointing at it (it fetches the
-     certificates itself):
+   - **Caddy** on this machine, with all three DNS names pointing at it (it
+     fetches the certificates itself):
      ```
      studio.example.com {
          reverse_proxy 127.0.0.1:3000
@@ -334,14 +353,23 @@ front (step 2).
      api.example.com {
          reverse_proxy 127.0.0.1:8000
      }
+     files.example.com {
+         reverse_proxy 127.0.0.1:9000
+     }
      ```
-   - **Tailscale**, for devices on the person's tailnet only: `tailscale serve --bg 3000`
-     serves the web app at `https://<machine>.<tailnet>.ts.net`, and
-     `tailscale serve --bg --https=8443 8000` the API on port 8443. In step 1 the web
-     address is then `https://<machine>.<tailnet>.ts.net` and `PUBLIC_API_HOST` is
-     `<machine>.<tailnet>.ts.net:8443`.
+   - **Tailscale**, for devices on the person's tailnet only:
+     ```bash
+     tailscale serve --bg 3000                                   # web app
+     tailscale serve --bg --https=8443 8000                      # API
+     tailscale serve --bg --https=10000 http://127.0.0.1:9000    # MinIO
+     ```
+     In step 1 the web address is then `https://<machine>.<tailnet>.ts.net`,
+     `PUBLIC_API_HOST` is `<machine>.<tailnet>.ts.net:8443`, and both
+     `S3_PUBLIC_ENDPOINT_URL` and `NEXT_PUBLIC_MEDIA_ORIGINS` are
+     `https://<machine>.<tailnet>.ts.net:10000`.
 
-   A proxy on this machine reaches the ports on `127.0.0.1`: publish nothing more.
+   A proxy on this machine reaches the ports on `127.0.0.1`: publish nothing more
+   (leave the MinIO console on `9001` unexposed).
 
    *Check:* the web app's https address opens it, and `https://<api address>/health`
    returns JSON.
@@ -354,6 +382,8 @@ front (step 2).
    types the code into *Pair this browser*, with a name for that browser.
    For App Review, `--review --ttl-hours N` mints one code that lasts N hours (at most 336,
    two weeks); it still works once, and minting it is written to the audit log.
+   `--workspace-id <uuid>` or `--workspace-slug <slug>` pairs the device to another
+   workspace on this install instead of the default one.
 
    *Check:* the app shows after the code.
 4. **Pair phones from Studio.** In the paired browser: **Settings → Phones & devices →
@@ -395,7 +425,7 @@ that check, so behind one run `paired`. Details:
 - [ ] `docker compose ps`: all services running or healthy
 - [ ] http://localhost:3000 opens, and http://localhost:8000/health returns JSON (or your `FRONTEND_PORT` / `API_PORT`)
 - [ ] `.env` has real secrets (no `CHANGE_ME`) and an absolute `AUTOMATOS_WORKSPACE_DIR`
-- [ ] A model key is added in Settings → Model keys (by the person)
+- [ ] A model key is added in Settings → Models (by the person)
 - [ ] Optional: session mode paired, and `make cli-host-status` shows running
 - [ ] Optional: reached from a phone; discovery shows `"pairing":{"enabled":true}` and the phone is listed under Settings → Phones & devices
 
@@ -419,6 +449,7 @@ brings the weekly rebuild with fresh OS packages.
 | Session files don't appear under their session in Explorer | `AUTOMATOS_WORKSPACE_DIR` is relative (`./workspaces`), or the code is under `/mnt/c` while Docker sees `C:\` | Use an absolute Linux path (step 3) and keep everything inside WSL2 |
 | `Session mode on Windows needs Windows 10 version 1809 or later` | The host was started on an older Windows | Run it inside Ubuntu (WSL2) |
 | Session mode says `claude_sandbox_unavailable` | `bubblewrap` / `socat` missing, or blocked by AppArmor on Ubuntu 24.04+ | Session mode, step 2 |
+| k3s on Ubuntu 26.04: PostgreSQL pod fails to start with `Permission denied` in `gosu`/`pg_ctl` (while Redis and MinIO are healthy) | Ubuntu 26.04's `kernel.apparmor_restrict_unprivileged_unconfined=1` stacks `cri-containerd.apparmor.d//&unconfined`, blocking in-container signalling (observed on k3s/containerd on Ubuntu 26.04.1; not confirmed for Docker Compose) | Set `kernel.apparmor_restrict_unprivileged_unconfined = 0` in `/etc/sysctl.d/90-k3s-apparmor.conf`, run `sudo sysctl -p /etc/sysctl.d/90-k3s-apparmor.conf`, and recreate the affected pods (host-wide hardening tradeoff; see [`charts/automatos/README.md` → Troubleshooting](charts/automatos/README.md#troubleshooting)) |
 | Disk filling up | Old image layers from rebuilds | `make clean`: safe, never touches your data |
 
 Still stuck? Open an issue with the error and your OS:

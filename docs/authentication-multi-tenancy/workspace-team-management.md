@@ -6,14 +6,13 @@
 The following files were used as context for generating this wiki page:
 
 - [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
-- [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
-- [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
-- [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
-- [frontend/components/settings/__tests__/settings-panel-edition.test.tsx](frontend/components/settings/__tests__/settings-panel-edition.test.tsx)
-- [frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx](frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx)
-- [frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx](frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx)
+- [frontend/lib/settings/sections.ts](frontend/lib/settings/sections.ts)
+- [frontend/components/settings/sections/auto/auto-section.tsx](frontend/components/settings/sections/auto/auto-section.tsx)
+- [frontend/components/settings/sections/voice/workspace-voice-card.tsx](frontend/components/settings/sections/voice/workspace-voice-card.tsx)
+- [frontend/lib/settings/__tests__/sections.test.ts](frontend/lib/settings/__tests__/sections.test.ts)
+- [frontend/components/settings/sections/voice/__tests__/voice-section.test.tsx](frontend/components/settings/sections/voice/__tests__/voice-section.test.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
-- [frontend/hooks/use-voice-live-settings.ts](frontend/hooks/use-voice-live-settings.ts)
+- [frontend/lib/voice/live/settings-read.ts](frontend/lib/voice/live/settings-read.ts)
 - [frontend/lib/voice/live/refusal.ts](frontend/lib/voice/live/refusal.ts)
 - [orchestrator/api/workspaces.py](orchestrator/api/workspaces.py)
 - [orchestrator/core/auth/hybrid.py](orchestrator/core/auth/hybrid.py)
@@ -100,7 +99,7 @@ The response includes workspace identity, plan and limits, the resolved workspac
 | `exposure` | Local-edition exposure or exposure derived from the workspace plan. [orchestrator/api/workspaces.py:115-135]() |
 | `onboarding` | Server-side snapshot produced by `public_snapshot(workspace)`. [orchestrator/api/workspaces.py:136-141]() |
 | `socials`, `voice_live` | Workspace-related feature state. [orchestrator/api/workspaces.py:142-147]() |
-| `webhook_url`, `webhook_key` | URL and key associated with the workspace webhook. [orchestrator/api/workspaces.py:89-96]()[orchestrator/api/workspaces.py:148-150]() |
+| `webhook_url`, `webhook_key` | URL and key associated with the workspace webhook. Given to the workspace's owners and admins (`workspace:manage`); `null` for every other role. [orchestrator/services/workspace_view.py]()[orchestrator/core/auth/workspace_permission.py]() |
 | `settings` | Workspace settings passed through `masked_settings()`. [orchestrator/api/workspaces.py:98-100]()[orchestrator/api/workspaces.py:150]() |
 | `ai_providers` | Provider information read for the workspace; the route comments specify that a failed read may yield `null`. [orchestrator/api/workspaces.py:151-154]() |
 
@@ -181,6 +180,27 @@ For the current-workspace response, anonymous users and users whose `system_role
 The frontend `WorkspaceContextType` includes `canEdit`, documented as false for viewers so write affordances can be disabled. The supplied excerpt defines the context type but does not show the code that computes or supplies the value. [frontend/components/workspace-provider.tsx:84-96]()
 
 The provided files do not include team-member CRUD routes, invitation creation or acceptance implementation, or the workspace permission resolver definition. Those operations cannot be specified from these excerpts.
+
+### Reading Settings as an editor or a viewer
+
+Editors and viewers open the You group, and the Workspace and Connections sections read-only. They do not see Credentials, Billing or the Developer group, and the Platform group belongs to the operator (PRD-293 D29). Every read those sections need answers any member of the workspace. Every change stays with owners and admins (`workspace:manage`).
+
+| Read | Who | What an editor or a viewer gets |
+|---|---|---|
+| `GET /api/proactive/settings` (Auto, "Acting on its own") | any member (`members:read`) | The whole answer: the workspace switch, its limits, the platform's limits and the effective mode. It holds switches and whole numbers only. `PUT` needs `workspace:manage`. |
+| `GET /api/workspaces/current`, `GET /api/channels` | any member | The webhook addresses are left out (`may_see_webhook_address`). |
+| `GET /api/keys` | any member | Each key's state. The provider's error message is left out. |
+| `GET /api/voice/live-status` | any member | Both switches. `install: null`: the install's card is the operator's. |
+
+These reads stay closed to editors and viewers, and the screen shows something else instead:
+
+- Auto's heartbeat history: owners and admins only (D28). The last result is not shown.
+- `GET /api/models/where-calls-go`: the operator only. The card is not drawn.
+- A workspace's Azure deployments and the model server's model list: owners and admins only. These appear only in an owner's or admin's controls.
+- The install's push question (`GET /api/v1/mobile/push-consent`): owners and admins, and the operator. The row is drawn locked.
+- Install-wide settings (`GET /api/system-settings/by-category`): the operator only.
+
+`orchestrator/tests/test_prd293_us214_reader_table.py` holds the full table: each route behind those sections, the permission it is served with, and whether an editor or a viewer reaches it.
 
 Sources: [orchestrator/core/auth/hybrid.py:134-190]()[orchestrator/api/workspaces.py:101-114]()[frontend/components/workspace-provider.tsx:84-96]()
 

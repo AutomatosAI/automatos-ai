@@ -19,7 +19,9 @@ _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
+from api.skill_source_view import ADMIN_LANES  # noqa: E402
 from api.skills import _assert_admin  # noqa: E402
+from core.auth.device import DEVICE_AUTH_TYPE  # noqa: E402
 from core.auth.session_lane import SESSION_AUTH_TYPE  # noqa: E402
 
 
@@ -51,3 +53,29 @@ def test_assert_admin_preserves_service_and_local_lanes(auth_type):
     """Service API keys and local anonymous operator continue to pass through."""
     ctx = SimpleNamespace(auth_type=auth_type, user=None)
     assert _assert_admin(ctx) is None
+
+
+@pytest.mark.parametrize("auth_type, user", [
+    ("sdk_key", SimpleNamespace(system_role="service", role="service")),
+    (DEVICE_AUTH_TYPE, SimpleNamespace(system_role="user", role=None)),
+    ("a_lane_added_later", SimpleNamespace(system_role=None, role=None)),
+    ("a_lane_added_later", None),
+])
+def test_assert_admin_refuses_every_other_lane_without_an_admin_role(auth_type, user):
+    """A server key, a paired device of a person who is no admin, and any lane this check does
+    not name are refused: only the lanes in ADMIN_LANES pass by the lane alone."""
+    ctx = SimpleNamespace(auth_type=auth_type, user=user)
+    with pytest.raises(HTTPException) as exc_info:
+        _assert_admin(ctx)
+    assert exc_info.value.status_code == 403
+
+
+def test_assert_admin_allows_the_operators_paired_device():
+    """A paired device carries its person's role, so the operator's device passes as the operator does."""
+    ctx = SimpleNamespace(auth_type=DEVICE_AUTH_TYPE, user=SimpleNamespace(system_role="super_admin", role=None))
+    assert _assert_admin(ctx) is None
+
+
+def test_the_lanes_that_pass_by_themselves_are_the_admin_key_and_the_anonymous_lane():
+    """The closed list: a lane joins it only by a change to this line."""
+    assert ADMIN_LANES == ("api_key", "anonymous")

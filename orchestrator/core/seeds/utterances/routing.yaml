@@ -63,3 +63,44 @@ actions:
     source: authored
   - text: create a rule routing pricing questions to the sales playbook
     source: authored
+  platform_list_routing_rules:
+  - text: "how are incoming messages routed?"
+    source: example
+  - text: "list the routing rules"
+    source: example
+  - text: "show the routing rules"
+    source: authored
+  - text: "what routing rules do we have?"
+    source: authored
+  - text: "which agent do incoming messages go to?"
+    source: authored
+  - text: "list the active routing rules by priority"
+    source: authored
+  - text: "how are messages sent to agents?"
+    source: authored
+  - text: "show me the rules that route to a Playbook"
+    source: authored
+  - text: "what are the intent keywords on our routing rules?"
+    source: authored
+  - text: "which rule has the highest priority?"
+    source: authored
+  - text: "list routes for incoming messages"
+    source: authored
+  - text: "who gets messages that match billing?"
+    source: authored
+  - text: "routing rules please"
+    source: authored
+  - text: "show the first 10 routing rules"
+    source: authored
+  - text: "where do incoming messages end up?"
+    source: authored
+  - text: "which source patterns are routed?"
+    source: authored
+  - text: "what does each routing rule send to which agent?"
+    source: authored
+  - text: "are there routing rules for support messages?"
+    source: authored
+  - text: "give me the message routing setup"
+    source: authored
+  - text: "display all active rules for routing messages"
+    source: authored

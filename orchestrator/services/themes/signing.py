@@ -8,7 +8,8 @@ third-party client, no new secret). So signing is two hand-offs a person makes:
    ``{id, version, digest, files}``: the theme id, the version, the package digest and the
    per-file sha256 map (PRD §6, "an Ed25519 signature over the per-file sha256 list").
    ``canonical`` is the exact text the kit signs: the payload as JSON with sorted keys, no
-   spaces and ASCII only (``SIGNED_FORM``).
+   spaces and ASCII only (``SIGNED_FORM``). That rule is ``digest.canonical_text``, its one
+   definition, re-exported here as ``canonical_text``.
 2. **A person runs the kit's sign workflow** with that payload. The key is a secret of the
    kit repository; the workflow returns a base64 Ed25519 signature (64 bytes), which the
    person pastes into the admin queue (``POST /api/admin/themes/{id}/signature``). This
@@ -32,7 +33,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 
 from core.models.themes import ThemePackage, ThemeReviewEvent
 from services.themes.choices import CONFLICT, ThemeInstallError
-from services.themes.digest import package_digest, sha256_hex
+from services.themes.digest import SIGNATURE_ALGORITHM, SIGNATURE_TEXT_MAX, canonical_text, package_digest, sha256_hex
 
 if TYPE_CHECKING:  # the type only: signature_verify imports this module
     from services.themes.signature_verify import Verdict
@@ -53,9 +53,7 @@ logger = logging.getLogger(__name__)
 EVENT_SIGNATURE_REQUESTED = "signature_requested"
 EVENT_SIGNED = "signed"
 SIGNED_FORM = "automatos-theme-sign/v1: canonical JSON of {id, version, digest, files}, sorted keys, no spaces, ASCII"
-SIGNATURE_ALGORITHM = "ed25519"
 SIGNATURE_BYTES = 64  # an Ed25519 signature is always 64 bytes
-SIGNATURE_TEXT_MAX = 200  # base64 of 64 bytes is 88 characters; room for pasted padding variants
 BAD_REQUEST = 400
 STATUS_APPROVED = "approved"
 _BASE64_TEXT = re.compile(r"[A-Za-z0-9+/_-]+={0,2}")
@@ -103,11 +101,6 @@ def signing_payload(package: ThemePackage) -> Dict[str, Any]:
     if not files or package_digest(files) != package.digest:
         raise SigningError(CONFLICT, DIGEST_MISMATCH)
     return {"id": package.theme_id, "version": package.version, "digest": package.digest, "files": files}
-
-
-def canonical_text(payload: Mapping[str, Any]) -> str:
-    """The exact text the kit's sign workflow signs (``SIGNED_FORM``)."""
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def request_signature(db: Session, package: ThemePackage, actor_pk: Optional[int]) -> Dict[str, Any]:

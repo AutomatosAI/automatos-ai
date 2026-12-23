@@ -253,6 +253,18 @@ def _in_one_transaction(db: Session, provider: str, change: Callable[[], T]) -> 
     return done
 
 
+def _recorded(db: Session, action: str, provider: str, now: Optional[LLMModel]) -> Optional[LLMModel]:
+    """``now``, with the admin's choice in the audit log of the workspace they were in (PRD-313)."""
+    from core.workspaces.audit import AuditService
+    from core.workspaces.audit_actor import request_workspace
+
+    workspace_id = request_workspace()
+    if workspace_id is not None:
+        AuditService(db).add(workspace_id, None, action, resource_type="model",
+                             resource_name=now.model_id if now is not None else None, details={"provider": provider})
+    return now
+
+
 def set_suggested(db: Session, provider: str, model_id: str) -> LLMModel:
     """Make ``model_id`` the provider's suggested model, unmarking the one before, in one transaction.
 
@@ -263,7 +275,7 @@ def set_suggested(db: Session, provider: str, model_id: str) -> LLMModel:
     row = active_install_row(db, slug, model_id)
     if row is None:
         raise SuggestedModelRefused(NOT_ACTIVE_SENTENCE.format(model_id=model_id, provider=slug), NOT_ACTIVE)
-    _in_one_transaction(db, slug, lambda: mark_suggested(db, row))
+    _in_one_transaction(db, slug, lambda: _recorded(db, "model:suggested_set", slug, mark_suggested(db, row) or row))
     logger.info("The suggested model for %s is now %s", slug, row.model_id)
     return row
 
@@ -289,7 +301,7 @@ def clear_provider_suggested(db: Session, provider: str) -> Optional[LLMModel]:
     _refuse_under_a_lock()
     current = suggested_row(db, slug)
     was = current.model_id if current is not None else None
-    now = _in_one_transaction(db, slug, lambda: _back_to_release(db, slug))
+    now = _in_one_transaction(db, slug, lambda: _recorded(db, "model:suggested_cleared", slug, _back_to_release(db, slug)))
     logger.info("The suggested model for %s was cleared (was %s, now the release's %s)", slug, was,
                 now.model_id if now is not None else None)
     return now

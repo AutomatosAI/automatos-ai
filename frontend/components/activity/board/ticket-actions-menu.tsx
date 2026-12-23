@@ -23,6 +23,7 @@ import { useCancelTask, useUpdateTask } from '@/hooks/use-board-tasks-api'
 import { missionHref } from '@/lib/ticket-links'
 import { ticketCalled } from '@/lib/ticket-number'
 import type { BoardTask } from '@/types/board'
+import { useCanAct } from '@/components/command-center/use-can-act'
 import { canAssign, canCancel, isMissionTicket } from './ticket-actions'
 import { toastAssignmentWarning } from './assignment-warning'
 
@@ -61,11 +62,16 @@ export function useTicketActions(task: BoardTask) {
   return { assignTo, cancelIt, busy: update.isLoading || cancel.isLoading }
 }
 
-/** The ⋯ menu on a board card. Clicks stay in the menu: the card opens the viewer. */
+/**
+ * The ⋯ menu on a board card. Clicks stay in the menu: the card opens the viewer. A workspace viewer gets no menu
+ * (PRD-292 §4.10): Assign and Cancel change the ticket, and the card itself opens the mission's link in its viewer.
+ */
 export function TicketActionsMenu({ task, className = 'cc-kb-menu' }: { task: BoardTask; className?: string }) {
   const agents = useAgentChoices()
   const actions = useTicketActions(task)
+  const canAct = useCanAct()
   const mission = isMissionTicket(task)
+  if (!canAct) return null
   if (mission ? !task.mission_id : !canAssign(task) && !canCancel(task)) return null
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
   return (

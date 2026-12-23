@@ -114,8 +114,7 @@ def test_rerank_completes_after_prior_loop_closed(monkeypatch):
     """End-to-end rerank on two successive loops returns real Cohere scores
     both times — not the zero-score identity fallback of the swallowed path."""
     mgr = rerank_manager_mod.RerankManager()
-    mgr._api_key = "test-key"
-    mgr._loaded = True
+    monkeypatch.setattr(rerank_manager_mod, "rerank_key", lambda: "test-key")
 
     def handler(request):
         return httpx.Response(

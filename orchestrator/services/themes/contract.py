@@ -37,8 +37,12 @@ from typing import Any, Dict, NamedTuple, Optional, Tuple
 # contract stays 1.1.0.
 # Every card in every theme (SDK 1.6.0): cards.ReplyExtras, the host's cards under one of Auto's replies; the host
 # contract stays 1.1.0.
+# Rooms in the chat area (SDK 1.7.0, PRD-289 US-403): a message's optional author, a conversation's optional kind
+# and members; the host contract stays 1.1.0.
+# Sub-entries in the menu (SDK 1.8.0, PRD-291 US-205): a core nav item's optional children and
+# navigation.resolveActiveNavChildId; RosterAgent loses its optional priority_level; the host contract stays 1.1.0.
 THEME_HOST_VERSION = "1.1.0"
-SDK_VERSION = "1.6.0"
+SDK_VERSION = "1.8.0"
 
 # PRD-261 M-01 (host 1.1.0, plan §2.2.11): theme.json's optional "mobile" block, the data a phone draws a
 # theme from (services/themes/mobile_manifest.py checks it; frontend/lib/theme-host/mobile-manifest.ts is
@@ -80,6 +84,10 @@ HTML_CLASS_PATTERN = re.compile(r"[a-z][a-z0-9-]{2,31}")
 RESERVED_HTML_CLASSES: Tuple[str, ...] = ("studio", "classic", "dark", "light", "system")
 # C-01a: only an admin may submit under these publishers. Private uploads are not checked here.
 RESERVED_PUBLISHERS: Tuple[str, ...] = ("automatos",)
+# PRD-301 D13: theme ids core keeps for itself, which no package may take, by any route (an upload, a
+# submission, a publish, a Sync). "automatos/studio" holds each person's Studio look in theme_looks;
+# data/studio_look_limits.json "reservedThemeId" names the same id (tests/test_prd301_studio_look_storage.py).
+RESERVED_THEME_IDS: Tuple[str, ...] = ("automatos/studio",)
 
 KNOWN_SLOTS: Tuple[str, ...] = ("frame@1", "lookEditor@1", "styleSheet@1", "notFound@1", "asleep@1", "page-header.mascot@1", "page-header.art@1", "empty-state.mascot@1")
 # PA-14: every theme ships a look editor and a style sheet.
@@ -119,8 +127,9 @@ PAGE_SOURCES: Dict[str, Tuple[str, ...]] = {
 }
 # PRD §4.4: pages that are always the host's (sign-in, security and roles, admin, the
 # Marketplace, the theme menu and look pages, safe mode, the theme-only route root, the API,
-# PRD-264 EUAI-10's public AI-content check, /verify, and PRD-289 D9's rooms, /rooms).
-HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify", "/rooms")
+# PRD-264 EUAI-10's public AI-content check, /verify, PRD-289 D9's rooms, /rooms, and PRD-300's dashboards,
+# /dashboards).
+HOST_OWNED_ROUTES: Tuple[str, ...] = ("/sign-in", "/sign-up", "/auth", "/sso-callback", "/reset-password", "/accept-invitation", "/settings", "/team", "/admin", "/marketplace", "/looks", "/safe-mode", "/x", "/api", "/dev", "/verify", "/rooms", "/dashboards")
 
 # PA-18: the sha256 of every PAGE_SOURCES file in this host release, {"files": {path: sha256}}.
 # The running image has no frontend/ folder, so the drift check (A-07b) reads this file;

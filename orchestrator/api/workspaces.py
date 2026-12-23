@@ -8,11 +8,10 @@ dependency (`get_request_context_hybrid`) provides a request-scoped workspace UU
 
 import logging
 from typing import Any, Dict, List, Optional
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from core.database.database import get_db
@@ -20,19 +19,31 @@ from core.models import Agent
 from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
-from services.workspace_view import ai_providers_or_none, masked_settings
+from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
+from services.auto_settings_values import (
+    NO_RESET, ROUTE_PATHS, ResetRequest, install_default_llm, read_facts, reset_auto_row, reset_paths, reset_settings,
+)
+from services.dashboards_model_setting import DASHBOARDS_MODEL, stored_pair, with_dashboards_model
+from services.harness_last_review import WEEKLY_REVIEW, weekly_review_or_none
+from services.memory_stats_view import memory_stats_breakdown, recent_memories
+from services.heartbeats.orchestrator_schedule import apply_saved_heartbeat
+from api.orchestrator_model_check import validate_orchestrator_model, validate_saved_models
 from services.orchestrator_auto_agent import (
     AUTO_CONFIG_FIELDS,
     auto_llm_view,
+    auto_row,
     sync_auto_configuration,
     sync_auto_llm,
 )
 
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
+from core.auth.workspace_permission import (
+    may_see_webhook_address, require_workspace_permission, workspace_permission_granted,
+)
 from core.llm.defaults import get_default_model_config
+from core.workspaces.audit_route import records
 from core.seeds.seed_auto_agent import (
     _PERSONALITY_BASE_VOICES,
     compose_persona_with_doctrine,
@@ -68,6 +79,73 @@ _ALLOWED_INTEGRATION_KEYS = {
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
 
 
+def _workspace_list_person(db: Session, ctx: RequestContext):
+    """Resolve the signed-in caller across Clerk and OIDC session lanes.
+
+    Paired device tokens (``DEVICE_AUTH_TYPE``) are strictly bound to a single
+    workspace (``core/auth/device.py``) and must NOT enumerate other workspaces.
+    """
+    from core.auth.device import DEVICE_AUTH_TYPE
+    from core.auth.person import by_clerk_id, by_user_pk
+    from core.auth.principal import claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+
+    if ctx.auth_type == DEVICE_AUTH_TYPE:
+        return None
+    if ctx.auth_type == SESSION_AUTH_TYPE:
+        user_pk = claimed_user_pk(ctx)
+        return by_user_pk(user_pk) if user_pk is not None else None
+    clerk_uid = getattr(ctx.user, "clerk_user_id", None) if ctx.user else None
+    if clerk_uid:
+        return by_clerk_id(str(clerk_uid))
+    return None
+
+
+@router.get("")
+def list_my_workspaces(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Return every active workspace the signed-in caller may open (PRD-304 Wave 1)."""
+    from core.auth.person import workspaces_of
+
+    current_id = str(ctx.workspace_id)
+    person = _workspace_list_person(db, ctx)
+    if person is not None:
+        held = workspaces_of(db, person)
+        return {
+            "workspaces": [
+                {
+                    "id": ws.id,
+                    "name": ws.name,
+                    "role": ws.role or "viewer",
+                    "is_personal": ws.is_personal,
+                    "current": ws.id == current_id,
+                }
+                for ws in held
+            ]
+        }
+
+    # Single-workspace lane (paired device token, API key, or anonymous/local mode): return active workspace only.
+    from core.auth.workspace_permission import resolve_workspace_role
+
+    workspace = db.query(Workspace).get(ctx.workspace_id)
+    if not workspace or workspace.deleted_at is not None or workspace.is_active is False:
+        return {"workspaces": []}
+    role = "owner" if ctx.auth_type == "anonymous" else (resolve_workspace_role(db, ctx) or "viewer")
+    return {
+        "workspaces": [
+            {
+                "id": str(workspace.id),
+                "name": workspace.name or "",
+                "role": role,
+                "is_personal": bool(getattr(workspace, "is_personal", False)),
+                "current": True,
+            }
+        ]
+    }
+
+
 @router.get("/current")
 def get_current_workspace(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -87,14 +165,11 @@ def get_current_workspace(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    # Auto-generate webhook_key if missing (for workspaces created before migration)
+    # A workspace made before the key existed is given one on its first read.
     if not workspace.webhook_key:
         workspace.webhook_key = uuid4().hex
         db.commit()
-
-    # Compute webhook URL
-    backend_url = config.BACKEND_URL or "http://localhost:8000"
-    webhook_url = f"{backend_url}/api/webhooks/ws/{workspace.webhook_key}" if workspace.webhook_key else None
+    webhook = webhook_fields(workspace.webhook_key, may_see_webhook_address(db, ctx))
 
     # Mask sensitive integration tokens for the GET response
     settings = masked_settings(workspace.settings)
@@ -141,8 +216,8 @@ def get_current_workspace(
         # PRD-289 Wave 1: whether this install has rooms switched on (ROOMS_ENABLED). The web app shows
         # its Rooms menu item and page only then; every /api/rooms route answers 404 while it is off.
         "rooms": bool(config.ROOMS_ENABLED),
-        "webhook_url": webhook_url,
-        "webhook_key": workspace.webhook_key,
+        "dashboards": bool(config.DASHBOARDS_ENABLED),  # PRD-300 W1: every /api/dashboards route is 404 while off
+        **webhook,
         "settings": settings,
         # PRD-266 US-017c (D23): the AI providers for the app's consent sheet; null
         # on a read failure. Last, so a failed read leaves no later read to break.
@@ -175,6 +250,8 @@ class OnboardingResetRequest(BaseModel):
 
 
 @router.post("/current/onboarding/reset")
+@records("workspace:onboarding_reset", "workspace", id="ctx.workspace_id", attempts=True,
+         details=["payload.reset_trial", "payload.wipe_built", "payload.wipe_credentials"])
 def reset_current_onboarding(
     payload: OnboardingResetRequest = Body(default_factory=OnboardingResetRequest),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -197,15 +274,19 @@ def reset_current_onboarding(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
+    from services.legal_holds import UnderLegalHold
     from services.onboarding_state import reset_onboarding
 
-    report = reset_onboarding(
-        db,
-        workspace,
-        reset_trial=payload.reset_trial,
-        wipe_built=payload.wipe_built,
-        wipe_credentials=payload.wipe_credentials,
-    )
+    try:
+        report = reset_onboarding(
+            db,
+            workspace,
+            reset_trial=payload.reset_trial,
+            wipe_built=payload.wipe_built,
+            wipe_credentials=payload.wipe_credentials,
+        )
+    except UnderLegalHold as exc:
+        raise HTTPException(status_code=409, detail="The workspace is under a legal hold, so nothing in it is wiped") from exc
     logger.warning(
         "Onboarding reset: workspace=%s admin=%s flags=reset_trial:%s/wipe_built:%s/wipe_credentials:%s resets=%s",
         ctx.workspace_id, getattr(ctx.user, "id", None),
@@ -261,6 +342,7 @@ def get_current_onboarding_checklist(
     stored tick); only the dismissal flags live in ``onboarding.checklist``. The
     invite item is omitted on single-seat plans.
     """
+    from core import editions
     from services.onboarding_state import build_checklist, get_onboarding
 
     workspace = db.query(Workspace).get(ctx.workspace_id)
@@ -270,7 +352,7 @@ def get_current_onboarding_checklist(
     counts = _workspace_checklist_counts(db, workspace)
     onboarding = get_onboarding(workspace)
     plan_limits = workspace.plan_limits or {}
-    plan_seats = int(plan_limits.get("max_members") or 1)
+    plan_seats = int(plan_limits.get("max_members") or 1) if editions.current().multi_person else 1
     return build_checklist(
         connections_count=counts["connections_count"],
         missions_count=counts["missions_count"],
@@ -434,7 +516,7 @@ def _enforce_byok_install_lock(provider: str, enabled: bool) -> None:
     provider the lock holds (Bedrock, or the install's own model server).
 
     Disabling a stale override (``enabled=False``) is always permitted so workspaces
-    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Model keys
+    upgrading into a locked enterprise install can clean up pre-existing BYOK flags. The Models
     page sends only the override it switches, so another stale override left on never blocks it.
     The rule is ``model_policy_install.byok_override_refusal``, which Auto's tool asks too.
     """
@@ -590,17 +672,17 @@ def save_socials_settings(
 _VALID_PERSONALITY_MODES = {"friendly", "professional", "technical", "custom"}
 _VALID_COMMUNICATION_STYLES = {"concise", "balanced", "detailed"}
 _VALID_PROACTIVE_LEVELS = {"silent", "notify", "act_notify", "autonomous"}
-_VALID_THINKING_LEVELS = {"off", "minimal", "low", "medium", "high"}
+_VALID_THINKING_LEVELS = {"off", "low", "medium", "high"}  # the dial (core.llm.reasoning_request.THINKING_LEVELS)
 _VALID_HEARTBEAT_INTERVALS = {15, 30, 60, 120, 240, 480, 1440, 10080}
-_VALID_NOTIFICATION_CHANNELS = {"in_app", "webhook", "telegram", "slack"}
 
 _ORCHESTRATOR_DEFAULTS = {
     "personality_mode": "friendly",
     "custom_soul": "",  # the Auto row's soul (_resolve_persona_view), never a stored setting
     "communication_style": "balanced",
     "proactive_level": "notify",
-    "thinking_level": "medium",
+    "thinking_level": "off",  # PRD-293 D23: thinking raises spend, so nobody gets it without choosing it
     "preferred_channel": "in_app",
+    DASHBOARDS_MODEL: None,  # PRD-300: "Same as Auto" (services.dashboards_model_setting)
     "heartbeat": {
         "enabled": False,
         "interval_minutes": 30,
@@ -608,7 +690,6 @@ _ORCHESTRATOR_DEFAULTS = {
         "active_hours_end": "20:00",
         "timezone": "UTC",
         "checklist": "- Check agent health status\n- Review pending webhook failures\n- Summarize today's activity",
-        "notification_channel": "in_app",
     },
     # PRD-263 US-016: the one schedule and the mode a workspace with nothing stored reads.
     "harness": harness_settings_view(None),
@@ -692,12 +773,7 @@ def _resolve_persona_view(stored_mode: Optional[str], custom_persona_prompt: Opt
 
 def _get_or_seed_auto_agent(db: Session, workspace_id) -> Agent:
     """Return the Auto agent for a workspace, lazy-seeding if needed."""
-    slug = f"auto-{workspace_id}"
-    agent = (
-        db.query(Agent)
-        .filter(Agent.slug == slug, Agent.is_system_agent.is_(True), Agent.workspace_id == workspace_id)
-        .first()
-    )
+    agent = auto_row(db, workspace_id)
     if agent:
         return agent
     from core.seeds.seed_auto_agent import seed_auto_agent
@@ -711,13 +787,15 @@ def get_orchestrator_settings(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Return orchestrator soul, personality, heartbeat and HARNESS configuration."""
+    """Return orchestrator soul, personality, heartbeat and HARNESS configuration; beside them each setting's
+    default and which are stored (services.auto_settings_values), and the last weekly review (PRD-293 US-212)."""
     workspace = db.query(Workspace).get(ctx.workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
     # Merge with defaults so frontend always gets a complete object
     result = _orchestrator_view(workspace.settings)
+    auto_agent = None
 
     # Pull LLM + persona from the Auto agent (single source of truth)
     try:
@@ -745,9 +823,36 @@ def get_orchestrator_settings(
             result["llm"] = mc
     except Exception:
         logger.exception("Failed to read Auto agent config for workspace %s", ctx.workspace_id)
-        result["llm"] = None
+        result["llm"], auto_agent = None, None
 
-    return result
+    facts = read_facts(workspace.settings, auto_agent, result, _ORCHESTRATOR_DEFAULTS)
+    return {**result, **facts, WEEKLY_REVIEW: weekly_review_or_none(db, ctx.workspace_id)}
+
+
+@router.post("/current/orchestrator/reset", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def reset_orchestrator_setting(
+    body: ResetRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Take one of Auto's settings back to its default (PRD-293 US-207): the value stored for it is removed
+    from the workspace's settings and Auto's row, so the default applies again. Owners and admins, as a save.
+    Answers the read."""
+    workspace = db.query(Workspace).get(ctx.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    if body.path not in reset_paths(_ORCHESTRATOR_DEFAULTS):
+        raise HTTPException(400, NO_RESET)
+    if body.path in ROUTE_PATHS:
+        validate_orchestrator_model(db, ctx.workspace_id, install_default_llm())
+    from sqlalchemy.orm.attributes import flag_modified
+
+    workspace.settings = reset_settings(workspace.settings, body.path)
+    flag_modified(workspace, "settings")
+    reset_auto_row(_get_or_seed_auto_agent(db, ctx.workspace_id), body.path)
+    db.commit()
+    apply_saved_heartbeat(str(ctx.workspace_id), workspace.settings)  # best effort, as a save
+    return get_orchestrator_settings(ctx=ctx, db=db)
 
 
 @router.put("/current/orchestrator", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -764,15 +869,14 @@ def save_orchestrator_settings(
         "custom_soul": "You are a warm assistant...",
         "communication_style": "balanced",
         "proactive_level": "notify",
-        "thinking_level": "medium",
+        "thinking_level": "off",
         "heartbeat": {
             "enabled": true,
             "interval_minutes": 30,
             "active_hours_start": "08:00",
             "active_hours_end": "20:00",
             "timezone": "America/New_York",
-            "checklist": "- Check agent health...",
-            "notification_channel": "in_app"
+            "checklist": "- Check agent health..."
         },
         "harness": {"mode": "report_only"}
     }
@@ -781,7 +885,7 @@ def save_orchestrator_settings(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
     _validate_orchestrator_payload(payload)
-    _validate_orchestrator_model(db, ctx.workspace_id, payload.get("llm"))
+    validate_saved_models(db, ctx.workspace_id, payload)  # Auto's model, and the model for dashboards (PRD-300)
 
     # Merge into workspace settings
     settings = dict(workspace.settings or {})
@@ -815,6 +919,7 @@ def save_orchestrator_settings(
         logger.exception("Failed to sync orchestrator settings to Auto agent for workspace %s", ctx.workspace_id)
 
     db.commit()
+    apply_saved_heartbeat(str(ctx.workspace_id), settings)  # best effort; the leader's tick applies it within a minute
 
     logger.info("Updated orchestrator settings for workspace %s", workspace.id)
 
@@ -824,13 +929,16 @@ def save_orchestrator_settings(
 
 def _orchestrator_view(settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The orchestrator block GET and PUT return: the stored fields over the defaults,
-    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016)."""
+    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016).
+    The model for dashboards is the stored pair, or null when none is stored or what is stored is not
+    one, as ``stored`` and the turn read it (PRD-300)."""
     orchestrator = (settings or {}).get("orchestrator", {})
     return {
         **_ORCHESTRATOR_DEFAULTS,
         **orchestrator,
         "heartbeat": {**_ORCHESTRATOR_DEFAULTS["heartbeat"], **orchestrator.get("heartbeat", {})},
         "harness": harness_settings_view(settings),
+        DASHBOARDS_MODEL: stored_pair(orchestrator),
     }
 
 
@@ -866,11 +974,11 @@ def _validate_orchestrator_payload(payload: Dict[str, Any]) -> None:
 
 
 def _validate_heartbeat(hb: Dict[str, Any]) -> None:
-    """400 on a heartbeat interval or channel outside its vocabulary, or an active hour not HH:MM."""
+    """400 on a heartbeat interval outside its vocabulary, or an active hour not HH:MM. Reports go
+    where Notifications sends "Heartbeat complete" (PRD-293 D19), so a ``notification_channel`` key
+    is never checked: an older client's value is kept as sent and read by nothing."""
     if "interval_minutes" in hb and hb["interval_minutes"] not in _VALID_HEARTBEAT_INTERVALS:
         raise HTTPException(400, f"heartbeat.interval_minutes must be one of {_VALID_HEARTBEAT_INTERVALS}")
-    if "notification_channel" in hb and hb["notification_channel"] not in _VALID_NOTIFICATION_CHANNELS:
-        raise HTTPException(400, f"heartbeat.notification_channel must be one of {_VALID_NOTIFICATION_CHANNELS}")
     # Validate time format (HH:MM)
     for field in ("active_hours_start", "active_hours_end"):
         val = hb.get(field)
@@ -884,41 +992,11 @@ def _validate_heartbeat(hb: Dict[str, Any]) -> None:
                 raise HTTPException(400, f"heartbeat.{field} must be HH:MM format") from None
 
 
-def _validate_orchestrator_model(db: Session, workspace_id, llm_payload: Any) -> None:
-    """PRD-223 S0.1: validate the orchestrator model. This route was the
-    platform's only model-write path with no validation at all — the door
-    the 2026-07-31 quarantine incident walked through. Unknown model → 422;
-    model quarantined for the orchestrator seat → 422 with the policy reason."""
-    if not (llm_payload and isinstance(llm_payload, dict) and llm_payload.get("model_id")):
-        return
-    requested_model = str(llm_payload["model_id"]).strip()
-    from api.llm_marketplace import route_for_workspace
-    from core.llm.model_policy import check_model_for_agent
-
-    requested_provider = llm_payload.get("provider")
-    # PRD-285: a model on your own model server only through the row for the server serving this workspace
-    if not requested_model or route_for_workspace(db, requested_model, requested_provider, workspace_id) is None:
-        raise HTTPException(
-            422,
-            f"Unknown model '{requested_model}' — not found in the model catalog. "
-            "Sync the OpenRouter catalog or pick a listed model.",
-        )
-    allowed, reason = check_model_for_agent(
-        db, workspace_id, requested_model, orchestrator_seat=True,
-        provider=requested_provider,
-    )
-    if not allowed:
-        raise HTTPException(
-            422,
-            f"Model rejected for the orchestrator (Auto) role: {reason}. "
-            "See Settings → System → model_policy.",
-        )
-
-
 def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
     """The stored orchestrator block with the payload's fields over it. Heartbeat and HARNESS
     merge key by key rather than replace (HARNESS through services.harness_mode, PRD-263 US-016)."""
     merged = {**existing, **{key: payload[key] for key in _ORCHESTRATOR_FIELDS if key in payload}}
+    merged = with_dashboards_model(merged, payload)  # PRD-300: stored, or removed when sent as null
     hb = payload.get("heartbeat")
     if hb and isinstance(hb, dict):
         merged["heartbeat"] = {**existing.get("heartbeat", {}), **hb}
@@ -929,56 +1007,6 @@ def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Di
 
 
 # ── What Automatos Knows (Memory Stats) ─────────────────────────────
-
-def _get_memory_stats_breakdown(db: Session, MemoryShortTerm, workspace_id, total: int):
-    """Returns (by_type, by_level, agents_with_memories) for the workspace's short-term memories."""
-    by_type = dict(
-        db.query(MemoryShortTerm.content_type, func.count(MemoryShortTerm.id))
-        .filter(MemoryShortTerm.workspace_id == workspace_id)
-        .group_by(MemoryShortTerm.content_type)
-        .all()
-    )
-
-    promoted = (
-        db.query(func.count(MemoryShortTerm.id))
-        .filter(
-            MemoryShortTerm.workspace_id == workspace_id,
-            MemoryShortTerm.promoted_to_l3.is_(True),
-        )
-        .scalar() or 0
-    )
-    by_level = {"short_term": total - promoted, "promoted_to_durable": promoted}
-
-    agents_with_memories = (
-        db.query(func.count(func.distinct(MemoryShortTerm.agent_id)))
-        .filter(
-            MemoryShortTerm.workspace_id == workspace_id,
-            MemoryShortTerm.agent_id.isnot(None),
-        )
-        .scalar() or 0
-    )
-    return by_type, by_level, agents_with_memories
-
-
-def _get_memory_stats_recent(MemoryShortTerm, base) -> list:
-    """The 5 most recent memories (content preview only)."""
-    recent_rows = (
-        base.order_by(desc(MemoryShortTerm.created_at))
-        .limit(5)
-        .all()
-    )
-    recent = []
-    for m in recent_rows:
-        content_preview = str(m.content)[:120] if m.content else ""
-        recent.append({
-            "id": str(m.id),
-            "type": m.content_type,
-            "level": "promoted_to_durable" if m.promoted_to_l3 else "short_term",
-            "preview": content_preview,
-            "created_at": m.created_at.isoformat() if m.created_at else None,
-        })
-    return recent
-
 
 @router.get("/current/memory-stats")
 def get_memory_stats(
@@ -1009,17 +1037,14 @@ def get_memory_stats(
 
         total = base.count()
 
-        by_type, by_level, agents_with_memories = _get_memory_stats_breakdown(
-            db, MemoryShortTerm, workspace_id, total
-        )
+        by_type, by_level, agents_with_memories = memory_stats_breakdown(db, MemoryShortTerm, workspace_id, total)
 
         yesterday = datetime.utcnow() - timedelta(hours=24)
         recent_24h = (
             base.filter(MemoryShortTerm.created_at >= yesterday).count()
         )
 
-        # 5 most recent memories (content preview only)
-        recent = _get_memory_stats_recent(MemoryShortTerm, base)
+        recent = recent_memories(MemoryShortTerm, base)  # content preview only
 
         return {
             "total_memories": total,

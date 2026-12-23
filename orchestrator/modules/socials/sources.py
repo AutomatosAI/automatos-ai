@@ -271,11 +271,12 @@ def _resolve_report(db: Any, workspace_id: UUID, ref: str, as_of: Optional[datet
 
 
 def _document_row(db: Any, workspace_id: UUID, document_id: int) -> Any:
-    return (
+    """The workspace's document ``document_id``, narrowed as the search is (``_shared_documents_only``): a turn
+    that reads only the shared resolves only a document its search would show."""
+    return _shared_documents_only(
         db.query(Document.id, Document.filename, Document.original_filename, Document.description, Document.upload_date)
         .filter(Document.id == document_id, Document.workspace_id == workspace_id)
-        .first()
-    )
+    ).first()
 
 
 def _document_source(row: Any) -> ResolvedSource:
@@ -410,10 +411,23 @@ def _search_reports(db: Any, workspace_id: UUID, text: str, limit: int) -> List[
     ]
 
 
+def _shared_documents_only(query: Any) -> Any:
+    """``query`` over documents, narrowed on a turn that reads only what no team limits and no person keeps
+    (a server key's, a room's: ``core.security.surface.reads_only_the_shared``) to those documents
+    (``services.document_key_access.reachable_clause``); on every other read, as it is."""
+    from core.security.surface import reads_only_the_shared
+
+    if not reads_only_the_shared():
+        return query
+    from services.document_key_access import reachable_clause
+
+    return query.filter(reachable_clause())
+
+
 def _search_documents(db: Any, workspace_id: UUID, text: str, limit: int) -> List[ResolvedSource]:
-    query = db.query(
+    query = _shared_documents_only(db.query(
         Document.id, Document.filename, Document.original_filename, Document.description, Document.upload_date
-    ).filter(Document.workspace_id == workspace_id)
+    ).filter(Document.workspace_id == workspace_id))
     if text:
         pattern = contains_pattern(text)
         query = query.filter(

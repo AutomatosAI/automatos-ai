@@ -3,6 +3,7 @@
 import { TrendingUp, Loader2, Bot } from 'lucide-react'
 import { useAgentPerformance } from '@/hooks/use-kpi-api'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 interface AgentPerformanceWidgetProps {
   period: string
@@ -23,8 +24,11 @@ function rateTextColor(rate: number): string {
 }
 
 export function AgentPerformanceWidget({ period, className, enabled = true }: AgentPerformanceWidgetProps) {
-  const { data, isLoading } = useAgentPerformance(period, { enabled })
+  const query = useAgentPerformance(period, { enabled })
+  const { data, isLoading } = query
   const loading = enabled && isLoading
+  // PRD-292 US-205: a failed read is not "No agent activity".
+  const failed = enabled && readFailed(query)
 
   const agents = data?.agents ?? []
 
@@ -35,6 +39,7 @@ export function AgentPerformanceWidget({ period, className, enabled = true }: Ag
           <TrendingUp className="w-4 h-4 text-[hsl(var(--info))]" />
           <h3 className="text-sm font-semibold">Agent Performance</h3>
         </div>
+        {failed && <NotLoadedDash />}
         {!loading && agents.length > 0 && (
           <span className="text-[10px] text-muted-foreground">{agents.length} active</span>
         )}
@@ -45,6 +50,8 @@ export function AgentPerformanceWidget({ period, className, enabled = true }: Ag
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : failed ? (
+          <WidgetNotLoaded what="Agent performance" />
         ) : agents.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
             <Bot className="w-8 h-8 mb-2 opacity-30" />

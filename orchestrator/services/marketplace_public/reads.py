@@ -5,6 +5,9 @@
 asked for one item more than the page, so ``more`` is known without a count. Each reader takes
 ``(db, limit, offset)``, runs its own query over the global catalogue rows and maps every row through
 its type's allowlist (``fields.py``); nothing here reads a workspace, a person or an install.
+
+The Marketplace has no LLMs read since PRD-287 (D4): models live on Settings → Models, so ``llms``
+is a type with no reader, a 404 like ``applications`` (PRD-286).
 """
 
 from __future__ import annotations
@@ -15,7 +18,6 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from services.marketplace_public.agents import read_agents
-from services.marketplace_public.llms import read_llms
 from services.marketplace_public.packages import read_packages
 from services.marketplace_public.playbooks import read_playbooks
 from services.marketplace_public.plugins import read_plugins
@@ -29,7 +31,6 @@ READERS: Mapping[str, Reader] = MappingProxyType({
     "packages": read_packages,
     "plugins": read_plugins,
     "skills": read_skills,
-    "llms": read_llms,
 })
 
 

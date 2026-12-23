@@ -14,6 +14,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { PremiumIcon } from '@/components/shared'
+import { TileGrid } from '@/components/shared/page/columns'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -24,8 +25,10 @@ import { useAgentReports } from '@/hooks/use-activity-api'
 import type { AgentReport } from '@/hooks/use-activity-api'
 import { useAgents } from '@/hooks/use-agent-api'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { agentHref } from '@/lib/agents/agent-address'
 import { formatDistanceToNow } from 'date-fns'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 const MAX_PINNED = 12
 
@@ -86,12 +89,14 @@ function ReportCard({ report, premiumIconName }: { report: AgentReport; premiumI
     if (report.latest_file_path) {
       router.push(`/deliverables/explorer?path=${encodeURIComponent(report.latest_file_path)}`)
     } else if (report.agent_id) {
-      router.replace(`/command-center?tab=board&agent_id=${report.agent_id}`, { scroll: false })
+      // PRD-292 §4.7: the agent's reports, on its page's Activity tab; pushed, so Back returns here. It opened the
+      // board with an agent_id nothing read, in place of this page.
+      router.push(agentHref(report.agent_id, 'activity'))
     }
   }
 
   return (
-    <div className="flex flex-col p-3 rounded-lg bg-secondary/30 border border-border/30 hover:border-border/60 transition-colors min-w-[200px]">
+    <div className="flex flex-col p-3 rounded-lg bg-secondary/30 border border-border/30 hover:border-border/60 transition-colors min-w-0">
       <div className="flex items-center gap-2 mb-2">
         <div className="w-8 h-8 flex items-center justify-center shrink-0">
           {premiumIconName ? (
@@ -217,8 +222,11 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
   const hasPinned = pinnedIds.length > 0
   // Pinning is a FILTER, not a precondition. With nothing pinned the endpoint
   // returns the agents that reported most recently, and the panel shows them.
-  const { data: reportsData, isLoading: reportsLoading } = useAgentReports(pinnedIds)
+  const reportsQuery = useAgentReports(pinnedIds)
+  const { data: reportsData, isLoading: reportsLoading } = reportsQuery
   const reports = reportsData?.reports ?? []
+  // PRD-292 US-205: a failed read is a muted dash in the header and one line in the body, never "0 most recent".
+  const reportsFailed = readFailed(reportsQuery)
   // A pinned agent that never reported still comes back, as status no_data.
   const hasReports = reports.some((report) => report.status !== 'no_data')
 
@@ -253,16 +261,20 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
           <h3 className="text-sm font-semibold">Agent Reports</h3>
           {/* Say what the number IS. "2 of 12" was pinned agents over all
               agents, and read as "2 of my 12 reports". */}
-          <span className="text-[10px] text-muted-foreground">
-            {hasPinned
-              ? `${reports.length} pinned of ${allAgents?.length ?? 0} agents`
-              : `${reports.length} most recent`}
-          </span>
+          {reportsFailed ? (
+            <NotLoadedDash />
+          ) : (
+            <span className="text-[10px] text-muted-foreground">
+              {hasPinned
+                ? `${reports.length} pinned of ${allAgents?.length ?? 0} agents`
+                : `${reports.length} most recent`}
+            </span>
+          )}
         </div>
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-7 w-7">
-              <Settings2 className="w-3.5 h-3.5" />
+            <Button aria-label="Configure pinned agents" variant="ghost" size="icon" className="h-7 w-7">
+              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-56 p-2" align="end">
@@ -276,11 +288,13 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
         </Popover>
       </div>
 
-      <div className="flex-1 overflow-x-auto px-4 py-3">
+      <div className="flex-1 overflow-auto px-4 py-3">
         {agentsLoading || reportsLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : reportsFailed ? (
+          <WidgetNotLoaded what="Agent reports" />
         ) : hasPinned && !hasReports ? (
           /* F157: pinned agents that have never reported — say so, not a row of empty cards */
           <div className="flex flex-col items-center justify-center py-6 text-muted-foreground">
@@ -314,14 +328,16 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          /* PRD-315 2.2: as many columns as this box has room for. Counted from the window, four of them were
+             drawn over each other in a half-width box. */
+          <TileGrid tile="small" testId="agent-reports-grid">
             {reports.map((report) => {
               const agent = allAgents?.find(a => a.id === report.agent_id)
               return (
                 <ReportCard key={report.agent_id} report={report} premiumIconName={agent?.premium_icon} />
               )
             })}
-          </div>
+          </TileGrid>
         )}
       </div>
     </div>

@@ -4,7 +4,8 @@ A call an agent makes in a room's turn may raise a card (an approval, or a quest
 keeps the chat it was raised in and the person it was made for, the asker. When that chat is a room:
 
 * granting, denying or answering it is refused (403) to everyone but the asker: another member who may answer
-  cards in the workspace, the room's creator. The asker answers it, while still a member of the room;
+  cards in the workspace, the room's creator. The asker answers it while they may still post in the room: not
+  once made a viewer of it, nor once out of the room or the workspace;
 * Telegram never answers a room's question (it can't say who replies);
 * its call resumes under the room's mark, for the asker, answered by the agent that raised it.
 
@@ -20,11 +21,13 @@ from types import SimpleNamespace as NS
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.approval_grants import KIND_APPROVAL, KIND_QUESTION, ApprovalGrant
 from core.models.core import Chat
+from core.models.rooms import MEMBER_ROLE_VIEWER
 from core.security.room_turn import current_room_turn
 from services.rooms import members
 from services.rooms.approvals import ONLY_THE_ASKER, runs_in_its_room
@@ -125,6 +128,46 @@ def test_an_asker_who_left_the_room_no_longer_answers_its_card(world, room, ran)
 
     assert (refused.status_code, refused.json()["detail"]) == (403, ONLY_THE_ASKER)
     assert _status(world, card) == "pending"
+
+
+def _made_a_viewer(world, room, someone):
+    world.db.execute(text("UPDATE chat_members SET role = :r WHERE chat_id = :c AND user_id = :u AND left_at IS NULL"),
+                     {"r": MEMBER_ROLE_VIEWER, "c": room.id, "u": someone.pk})
+
+
+def test_an_asker_made_a_viewer_of_the_room_no_longer_answers_its_card(world, room, ran):
+    card = _card(world, room.id, world.outsider)
+    _made_a_viewer(world, room, world.outsider)
+    settle(world.db)
+
+    refused = _answer(world, world.outsider, card, "grant")
+
+    assert (refused.status_code, refused.json()["detail"]) == (403, ONLY_THE_ASKER)
+    assert _status(world, card) == "pending" and ran.resumed == []
+
+
+def _left_the_room(world, room, someone):
+    members.mark_left(world.db, room.id, user_id=someone.pk)
+
+
+def _left_the_workspace(world, room, someone):
+    world.db.execute(text("UPDATE workspace_members SET is_active = false WHERE user_id = :u"), {"u": someone.pk})
+
+
+@pytest.mark.parametrize("change, answers", [(None, True), (_made_a_viewer, False), (_left_the_room, False),
+                                             (_left_the_workspace, False)],
+                         ids=["still a member", "made a viewer", "removed from the room",
+                              "removed from the workspace"])
+def test_a_room_cards_asker_answers_only_while_they_may_still_post_there(world, room, change, answers):
+    from services.rooms.approvals import may_answer
+
+    card = _card(world, room.id, world.outsider)
+    if change is not None:
+        change(world, room, world.outsider)
+    settle(world.db)
+
+    assert may_answer(world.db, world.db.get(ApprovalGrant, card), world.outsider.pk) is answers
+    assert may_answer(world.db, world.db.get(ApprovalGrant, card), world.admin.pk) is False  # never anyone else
 
 
 def test_a_card_raised_outside_a_room_is_answered_as_before(world, room, ran):

@@ -9,7 +9,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/__tests__/theme-choice-opt-in.test.tsx](frontend/components/__tests__/theme-choice-opt-in.test.tsx)
 - [frontend/components/marketplace/themes/install-use.tsx](frontend/components/marketplace/themes/install-use.tsx)
 - [frontend/components/providers.tsx](frontend/components/providers.tsx)
-- [frontend/components/settings/themes/__tests__/appearance-tab.test.tsx](frontend/components/settings/themes/__tests__/appearance-tab.test.tsx)
+- [frontend/components/settings/sections/theme/__tests__/theme-section.test.tsx](frontend/components/settings/sections/theme/__tests__/theme-section.test.tsx)
 - [frontend/components/settings/themes/__tests__/install-signature.test.tsx](frontend/components/settings/themes/__tests__/install-signature.test.tsx)
 - [frontend/components/settings/themes/__tests__/scan-report.test.ts](frontend/components/settings/themes/__tests__/scan-report.test.ts)
 - [frontend/components/settings/themes/__tests__/theme-fixtures.tsx](frontend/components/settings/themes/__tests__/theme-fixtures.tsx)
@@ -134,7 +134,7 @@ Sources: [frontend/components/providers.tsx:127-140](), [frontend/hooks/use-glob
 
 The supplied frontend files show theme management as one settings area: `InstalledList` loads installed themes and the active choice, then renders `InstalledRow` entries [frontend/components/settings/themes/installed-list.tsx:35-67](). Rows display theme status and expose management actions such as setting a default, reviewing an update, rolling back, and uninstalling [frontend/components/settings/themes/installed-row.tsx:46-74]()[frontend/components/settings/themes/installed-row.tsx:99-133]().
 
-For the `SettingsPanel` and its system settings, LLM models, API keys, model keys, webhooks, channels, notifications, widget SDK, session mode, and Composio deny-list tabs, see [Settings Panels](#19.6).
+The Settings page (`components/settings/shell/settings-page.tsx`, one address per section, `/settings/<section>`) draws a list of sections in five groups beside the open one; which sections a person has, and whether they may change or only read each, is decided in `lib/settings/sections.ts`. For the sections and their parts, see [Settings Panels](#19.6).
 
 Sources: [frontend/components/settings/themes/installed-list.tsx:35-67](), [frontend/components/settings/themes/installed-row.tsx:46-74](), [frontend/components/settings/themes/installed-row.tsx:99-133]()
 
@@ -172,5 +172,13 @@ graph TD
 ```
 
 Sources: [frontend/components/ui/theme-toggle.tsx:99-119](), [frontend/lib/theme-host/choice-sync.ts:5-12](), [frontend/app/layout.tsx:45-65](), [frontend/components/providers.tsx:131-138]()
+
+---
+
+## 19.8. Page Rules
+
+Every page folds when it is long, puts the main job first, has at most one row of tabs, one name and one number (PRD-315). A test in a real browser holds each page to a length. For what each rule means, the shared part that does it, and an example of a folding card, see [Page Rules](page-rules.md).
+
+Sources: [frontend/components/settings/parts/settings-card.tsx](), [frontend/components/settings/parts/use-card-state.ts](), [e2e/browser/specs/page-lengths.spec.ts]()
 
 ---

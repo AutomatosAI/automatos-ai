@@ -6,20 +6,24 @@
  * What the person may do comes from their workspace role and their room role (lib/rooms/permissions.ts); on the
  * local edition no person is ever offered (D10).
  */
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Hash } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { useRoomInterviews } from '@/hooks/use-room-interviews'
 import { useOpenRoom } from '@/hooks/use-open-room'
 import { useProfile } from '@/hooks/use-profile'
+import { roomApprovalScope, useRoomApprovals } from '@/hooks/use-room-approvals'
 import { isLocal } from '@/lib/auth-edition'
+import { cardsOfChat, useChatApprovalsStore } from '@/lib/chat-controller/approvals'
+import { FORMER_MEMBER } from '@/lib/rooms/constants'
 import { isGone, roomErrorMessage } from '@/lib/rooms/errors'
 import { mentionableMembers } from '@/lib/rooms/members'
-import { toMessageViews } from '@/lib/rooms/message-view'
+import { replyPreview, toMessageViews, type RoomMessageView } from '@/lib/rooms/message-view'
 import { withPending } from '@/lib/rooms/pending'
 import { roomAbilities } from '@/lib/rooms/permissions'
 import type { MentionRef } from '@/lib/rooms/types'
-import { RoomComposer } from './room-composer'
+import { RoomComposer, type ReplyTarget, type RoomComposerHandle } from './room-composer'
 import { RoomHeader } from './room-header'
 import { RoomMessageList } from './room-message-list'
 
@@ -49,16 +53,61 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
     () => toMessageViews(withPending({ saved: messages.messages, own: send.own, turns: send.turns, me, myName }), me),
     [messages.messages, send.own, send.turns, me, myName],
   )
+  const approvalScope = roomApprovalScope(roomId)
+  const filedApprovals = useChatApprovalsStore((state) => state.filed)
+  const setApprovalStatus = useChatApprovalsStore((state) => state.setStatus)
+  const openApprovals = useMemo(
+    () => cardsOfChat(filedApprovals, approvalScope).filter((card) => card.status !== 'closed'),
+    [filedApprovals, approvalScope],
+  )
+  const abilities = room ? roomAbilities({ workspaceRole, myRole: room.myRole, onePerson: isLocal }) : null
+  const latestMessageId = messages.messages[messages.messages.length - 1]?.id ?? ''
+  useRoomApprovals(roomId, {
+    enabled: Boolean(abilities?.canMentionAgents),
+    sending: send.sending,
+    refreshToken: `${latestMessageId}:${send.sending ? '1' : '0'}`,
+  })
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
+  const composerRef = useRef<RoomComposerHandle>(null)
+  useEffect(() => {
+    setReplyTarget(null)
+  }, [roomId])
+
+  const { reloadLatest } = messages
+  const handleApprovalDecided = useCallback((key: string) => {
+    setApprovalStatus(approvalScope, key, 'answered')
+    void reloadLatest()
+  }, [reloadLatest, approvalScope, setApprovalStatus])
+  const handleApprovalClosed = useCallback((key: string) => {
+    setApprovalStatus(approvalScope, key, 'closed')
+  }, [approvalScope, setApprovalStatus])
+  const canMentionAgents = Boolean(abilities?.canMentionAgents)
+  const handleReply = useCallback((view: RoomMessageView) => {
+    setReplyTarget({
+      id: view.id,
+      authorName: view.authorName || FORMER_MEMBER,
+      preview: replyPreview(view.text),
+    })
+    const eligibleAgent = canMentionAgents && view.authorType === 'agent' && view.authorId !== null
+      ? members.find((member) => member.type === 'agent' && member.id === view.authorId)
+      : undefined
+    if (eligibleAgent) {
+      composerRef.current?.addMention(eligibleAgent)
+      return
+    }
+    composerRef.current?.focus()
+  }, [canMentionAgents, members])
+
+  const interviews = useRoomInterviews({ room, me, members, send, canPost: Boolean(abilities?.canPost), canMentionAgents, reloadLatest })
 
   if (detail.isInitialLoading) return <LoadingState variant="page" label="Opening the room" />
-  if (detail.error || !room) {
+  if (detail.error || !room || !abilities) {
     if (isGone(detail.error)) {
       return <EmptyState icon={Hash} title={ROOM_GONE_TITLE} description={ROOM_GONE_TEXT} action={<Button variant="outline" onClick={onGone}>Back to the rooms</Button>} />
     }
     return <ErrorState title="The room failed to load" description={roomErrorMessage(detail.error, ROOM_FAILED)} onRetry={() => void detail.refetch()} />
   }
 
-  const abilities = roomAbilities({ workspaceRole, myRole: room.myRole, onePerson: isLocal })
   const answering = room.turnInFlight === true && !send.sending
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={room.title}>
@@ -76,16 +125,26 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
           loadingEarlier={messages.loadingEarlier}
           onLoadEarlier={() => void messages.loadEarlier()}
           answering={answering}
+          approvals={openApprovals}
+          onApprovalDecided={handleApprovalDecided}
+          onApprovalClosed={handleApprovalClosed}
+          canPost={abilities.canPost}
+          interviews={interviews}
+          onReply={handleReply}
         />
       )}
       {messages.loaded && messages.error && <p role="alert" className="px-4 pb-1 text-xs text-destructive">{messages.error}</p>}
       {abilities.canPost ? (
         <RoomComposer
+          ref={composerRef}
           members={members}
           allowAgents={abilities.canMentionAgents}
           self={self}
           sending={send.sending}
           canStop={send.canStop}
+          replyTarget={replyTarget}
+          onCancelReply={() => setReplyTarget(null)}
+          onRestoreReply={setReplyTarget}
           onSend={send.send}
           onStop={send.stop}
         />

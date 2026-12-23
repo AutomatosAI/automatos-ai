@@ -270,13 +270,13 @@ async def _rules_first(workspace_id: Any, viewer: Optional[str], questions: List
                        header: str) -> Optional[str]:
     """What the model reads, the owner's standing rules first (P256-FIX-N13-3, F410: they outrank
     every passage), each passage weighed against the newest of them (``services.contested_facts``)."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from modules.context.sections.memory import owners_rules
     from services.contested_facts import against_the_rules
 
     if not viewer:
         return _content_for(questions, searches, header)
-    rules = await owners_rules(workspace_id, viewer_subject_id=viewer, widget_mode=widget_turn())
+    rules = await owners_rules(workspace_id, viewer_subject_id=viewer, widget_mode=keyed_turn())
     block = rules.block()
     weighed = [replace(found, kept=against_the_rules(found.kept, rules.stated)) for found in searches]
     return _content_for(questions, weighed, f"{header}\n\n{block}" if block else header)

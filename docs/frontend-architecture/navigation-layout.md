@@ -89,12 +89,12 @@ Studio's sidebar, the classic rail, the classic phone menu and the theme SDK's `
 
 ### What the Server Serves
 
-Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, with Docs and Settings in the footer. Each entry has an id, label, short label, description, href, icon, `icon_key` (the key an admin's own icon choice is read by), an `external` flag and the `match` prefixes it is active on. The server decides who sees what: Team needs an edition that several people share and a plan that shows it, Analytics a plan that shows it, Workspace Admin the edition's admin console and a system admin, Settings a system admin, and Rooms (PRD-289, right after Chat) an install with rooms switched on (`ROOMS_ENABLED`), in every edition. [orchestrator/services/core_menu/entries.py:62-111]()
+Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, with Docs and Settings in the footer. Each entry has an id, label, short label, description, href, icon, `icon_key` (the key an admin's own icon choice is read by), an `external` flag and the `match` prefixes it is active on. The server decides who sees what: Team needs an edition that several people share and a plan that shows it, Analytics a plan that shows it, Workspace Admin the edition's admin console and a system admin, Settings a system admin, Rooms (PRD-289, right after Chat) an install with rooms switched on (`ROOMS_ENABLED`), in every edition, and Dashboards (PRD-300, right after Command Center, icon `gauge`, icon key `nav_dashboards`) an install with dashboards switched on (`DASHBOARDS_ENABLED`), in every edition. [orchestrator/services/core_menu/entries.py:62-111]()
 
 | Group or footer | ID | Label | Route | Who is served it |
 |---|---|---|---|---|
 | `OPERATIONS` | `chat` | Chat | `/chat` | Everyone |
-| `OPERATIONS` | `cmd` | Command Centre | `/command-center` | Everyone |
+| `OPERATIONS` | `cmd` | Command Center | `/command-center` | Everyone |
 | `OPERATIONS` | `assign` | Assignments | `/assignments` | Everyone |
 | `OPERATIONS` | `deliv` | Deliverables | `/deliverables` | Everyone |
 | `WORKFORCE` | `agents` | Agent Management | `/agents` | Everyone |
@@ -108,6 +108,30 @@ Core's entries are in three groups, `OPERATIONS`, `WORKFORCE` and `WORKSPACE`, w
 | Footer | `settings` | Settings | `/settings` | A system admin |
 
 Sources: [orchestrator/services/core_menu/entries.py:62-111]()
+
+#### Sub-entries
+
+An entry may also carry `children`: its sub-entries, one level only, each with an `id` (`<entry id>/<slug>`), a `label`, an `href` and the `match` prefixes it is active on, read by the same rule as an entry's. A sub-entry has no gate of its own; it is served with its entry. An entry without sub-entries carries no `children` key, so every other entry, a module's included, is served as before, and the schema stays `automatos-menu/v1` (PRD-291 §4.10). A module's entry has none. [orchestrator/services/core_menu/entries.py](), [frontend/lib/menu/README.md]()
+
+| Entry | Sub-entry ID | Label | Route |
+|---|---|---|---|
+| `cmd` | `cmd/summary` | Summary | `/command-center` |
+| `cmd` | `cmd/board` | Board | `/command-center/board` |
+| `cmd` | `cmd/calendar` | Calendar | `/command-center/calendar` |
+| `cmd` | `cmd/activity` | Activity | `/command-center/activity` |
+| `cmd` | `cmd/watchlist` | Watchlist | `/command-center/watchlist` |
+| `cmd` | `cmd/questions` | Questions | `/command-center/questions` |
+| `cmd` | `cmd/governance` | Governance | `/command-center/governance` |
+| `agents` | `agents/roster` | Roster | `/agents` |
+| `agents` | `agents/org-chart` | Org Chart | `/agents/org-chart` |
+| `agents` | `agents/skills` | Skills | `/agents/skills` |
+| `kb` | `kb/documents` | Documents | `/documents` |
+| `kb` | `kb/database` | Database | `/documents/database` |
+| `kb` | `kb/codegraph` | CodeGraph | `/documents/codegraph` |
+| `kb` | `kb/knowledge-graph` | Knowledge Graph | `/documents/knowledge-graph` |
+| `kb` | `kb/memory` | Memory | `/documents/memory` |
+
+Command Center's sections (PRD-292 §4.3): `/command-center` and an unknown section's address mark Summary, by the longest prefix; the entry keeps `/activity` in its own `match`, where no section is marked. Core's own menus draw a count beside Summary (Needs you), Questions and Watchlist, read only while those sub-entries are on screen; themes show none (PRD-292 §4.4, [frontend/lib/menu/README.md]()).
 
 **Diagram: From the server's menu to each shell**
 
@@ -127,6 +151,8 @@ Sources: [frontend/lib/menu/store.ts:1-14](), [frontend/components/layout/menu-l
 ### Active Route Resolution
 
 `resolveActiveEntryId(menu, pathname)` is the one resolver all four readers use. An entry is active on a path equal to one of its served `match` prefixes or under it at a path-segment boundary; a prefix that ends in `/` matches by plain prefix. When several entries match, the longest prefix wins, and the footer's entries count too. [frontend/lib/menu/active.ts:11-39]()
+
+Within the active entry, `resolveActiveChildId(menu, pathname)` gives the sub-entry whose `match` is the longest prefix of the path by the same rule, or null when the entry has none or none matches: `/agents`, `/agents/new` and an agent's page give `agents/roster`, `/agents/org-chart` gives `agents/org-chart`. The entry is then drawn as holding the active page, and the sub-entry as the active page. `activeMenuIds(menu, pathname)` returns both ids at once for the shells. [frontend/lib/menu/active.ts]()
 
 ---
 

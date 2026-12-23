@@ -25,11 +25,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
-from sqlalchemy import and_, text
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from config import COMPLEXITY_TOKEN_BUDGET, Config, config
 from core.database.database import end_open_transaction
+from core.observability.genai import traced_coordinator_phase
 from core.observability.work_links import links_of, run_linked, with_link
 from core.models.core import Agent
 from core.models.system_settings import SystemSetting
@@ -51,9 +52,13 @@ from core.models.orchestration_enums import (
     TERMINAL_RUN_STATES,
     DONE_TASK_STATES,
 )
+from core.security.surface import as_the_workspaces_own, origin_surface
 from modules.coordination import progress_ledger
 from modules.coordination.agent_matcher import AgentMatcher, build_match_annotation, resolve_named_agent
 from modules.coordination.dispatcher import MissionDispatcher
+from modules.coordination.limit_pause import (  # PRD-307: at the workspace's spending limit
+    completion_waits_for_the_limit, pauses_at_the_spending_limit, plan_or_wait, replan_stopped, resume_after_limit,
+    waits_to_be_planned)
 from modules.coordination.mission_ends import says_what_it_completed
 from modules.coordination.mission_retry import replaces_what_the_failure_skipped, retries_a_failed_mission
 from modules.coordination.step_inputs import (  # F286 (night 8): a summary's inputs
@@ -71,12 +76,27 @@ from modules.coordination.reconciler import MissionReconciler
 from modules.coordination.session_step_origin import a_session_step_carries_its_origin
 from modules.coordination.owner_checks import refuse_resume_while_waiting
 from modules.coordination.verification import ConsistencyResult, VerificationService
+from services.coordinator_db_steps import (
+    load_agent_by_id,
+    load_awaiting_approval_runs,
+    load_dispatched_tasks,
+    load_field_workspace_ids,
+    load_pending_output_runs,
+    load_planning_runs,
+    load_referenced_field_ids,
+    load_run_tasks,
+    load_terminal_runs_with_fields,
+    save_compaction_cursor_and_commit,
+)
 from services.orchestration_board_bridge import (
     create_mission_board_task,
     create_task_board_task,
     sync_board_status,
 )
 from services.agent_output_scope import ingests_only_when_opted_in  # F305 (night 9)
+from services.budgets.errors import SpendingStop
+from services.mission_cost import planning_booked_to
+from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
     ConflictError,
@@ -300,8 +320,8 @@ def apply_plan_task_edits(tasks: List[Any], plan: Optional[Dict[str, Any]],
     testable: the caller supplies the loaded task rows + plan dict.
 
     Each edit matches a task by (in priority order) ``task_id`` (str of the row
-    id), ``temp_id`` (the plan task's row), or ``sequence_number`` (a step with
-    one task only). Only ``_EDITABLE_TASK_FIELDS`` are honoured. Task rows are
+    id), ``temp_id`` (the plan task's row), ``sequence_number`` (a step with one
+    task only), or ``task_index`` (the plan task's place, from 0). Only ``_EDITABLE_TASK_FIELDS`` are honoured. Task rows are
     mutated in place (the ORM idiom); a NEW plan dict is returned so the JSON
     column's change is tracked. Returns ``(new_plan, fields_changed)``.
     """
@@ -318,13 +338,13 @@ def apply_plan_task_edits(tasks: List[Any], plan: Optional[Dict[str, Any]],
     for edit in (edits or []):
         if not isinstance(edit, dict):
             continue
-        task = None
-        if edit.get("task_id") is not None:
-            task = by_id.get(str(edit["task_id"]))
+        task = by_id.get(str(edit["task_id"])) if edit.get("task_id") is not None else None
         if task is None and edit.get("temp_id") is not None:
             task = row_by_temp.get(str(edit["temp_id"]))
         if task is None and edit.get("sequence_number") is not None:
             task = _the_row_at_step(tasks, edit["sequence_number"])
+        if task is None and type(edit.get("task_index")) is int:  # never a bool
+            task = rows.get(edit["task_index"])
         if task is None:
             continue
         for field in _EDITABLE_TASK_FIELDS:
@@ -506,24 +526,18 @@ SERVER_OWNED_MISSION_CONFIG = frozenset({
 })
 
 
-# F155: what a widget turn's mission never carries: the owner's settings.
-WIDGET_HELD_MISSION_CONFIG = frozenset({"cost_ceiling", "auto_approve"})
-
-
 def _creator_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """A new mission's config as its creator may set it: without the keys in
     SERVER_OWNED_MISSION_CONFIG. F155: where it starts from is server-set too
     (stamp_origin: a caller's origin keys are dropped, a widget turn's are
     stamped, so its approval and tasks run under the widget key's restrictions
-    even later on the tick), and a widget turn sets none of the owner's
-    settings (WIDGET_HELD_MISSION_CONFIG)."""
-    from core.security.surface import stamp_origin, widget_turn
+    even later on the tick), a key's turn sets none of the owner's settings, and
+    no caller sets the record of a server key (services.mission_key_record)."""
+    from core.security.surface import stamp_origin
+    from services.mission_key_record import as_its_creator_may_set
 
-    kept = stamp_origin({key: value for key, value in (config or {}).items()
-                         if key not in SERVER_OWNED_MISSION_CONFIG})
-    if widget_turn():
-        kept = {key: value for key, value in kept.items() if key not in WIDGET_HELD_MISSION_CONFIG}
-    return kept
+    return as_its_creator_may_set(stamp_origin({key: value for key, value in (config or {}).items()
+                                                if key not in SERVER_OWNED_MISSION_CONFIG}))
 
 WIDGET_SESSION_REFUSAL = (
     "A mission started from the website chat does not run on a Claude Code session."
@@ -1090,11 +1104,14 @@ class CoordinatorService:
         if field and field_id:
             try:
                 query = f"{task.title or ''}\n{task.description or ''}".strip() or (run.goal or "")
+                ws_id = getattr(run, "workspace_id", None) or getattr(task, "workspace_id", None)
+                query_kwargs = {"workspace_id": str(ws_id)} if ws_id is not None else {}
                 results = await field.query(
                     context_id=field_id,
                     query=query,
                     agent_id=agent_id,
                     top_k=Config.FIELD_QUERY_TOP_K,
+                    **query_kwargs,
                 )
                 field_rows = [{"key": r["key"], "value": r["value"]} for r in (results or [])]
             except Exception:
@@ -1486,16 +1503,7 @@ class CoordinatorService:
         after the mission ends. The orphan reaper (_cleanup_orphan_field_data)
         still removes data whose run row has been purged.
         """
-        terminal_with_fields = (
-            db.query(OrchestrationRun)
-            .filter(
-                OrchestrationRun.state.in_([s.value for s in TERMINAL_RUN_STATES]),
-                OrchestrationRun.config["field_id"].astext.isnot(None),
-                OrchestrationRun.config["field_archived"].astext.is_(None),
-            )
-            .limit(50)
-            .all()
-        )
+        terminal_with_fields = await asyncio.to_thread(load_terminal_runs_with_fields, db)
         field = self._get_field()
         field_inner = getattr(field, "_inner", field) if field else None
         for run in terminal_with_fields:
@@ -1520,7 +1528,7 @@ class CoordinatorService:
                 "field_archived": True,
                 "field_expired_at": datetime.now(timezone.utc).isoformat(),
             }
-            db.flush()
+            await asyncio.to_thread(db.flush)
 
     async def _cleanup_orphan_field_data(self, db: Session) -> None:
         """Delete field memory points whose ``field_id`` has no OrchestrationRun.
@@ -1555,15 +1563,7 @@ class CoordinatorService:
         if not isinstance(inner, VectorFieldSharedContext):
             return
 
-        referenced_ids = {
-            row[0] for row in db.execute(
-                text(
-                    "SELECT config->>'field_id' FROM orchestration_runs "
-                    "WHERE config->>'field_id' IS NOT NULL"
-                )
-            ).fetchall()
-            if row[0]
-        }
+        referenced_ids = await asyncio.to_thread(load_referenced_field_ids, db)
 
         # --- Pass 1: orphan points in the shared collection ---
         try:
@@ -1625,19 +1625,7 @@ class CoordinatorService:
         starvation where an unordered ``LIMIT 3`` kept re-selecting the same
         already-done rows once more than three accumulated.
         """
-        candidates = (
-            db.query(OrchestrationRun)
-            .filter(
-                OrchestrationRun.state == RunState.COMPLETED.value,
-                # SQL-side already-ingested / failure exclusion (JSONB ->> IS NULL).
-                OrchestrationRun.config["output_document_id"].astext.is_(None),
-                OrchestrationRun.config["output_ingest"].astext.is_(None),
-                OrchestrationRun.config["output_ingest_failed"].astext.is_(None),
-            )
-            .order_by(OrchestrationRun.created_at.desc())
-            .limit(Config.FLYWHEEL_INGEST_BATCH)
-            .all()
-        )
+        candidates = await asyncio.to_thread(load_pending_output_runs, db)
         for run in candidates:
             # _save_mission_output_as_document owns its own failure handling and
             # stamps the output_ingest_failed marker on error (so a poison run
@@ -1718,28 +1706,30 @@ class CoordinatorService:
         try:
             from core.database.database import SessionLocal
 
-            db = SessionLocal()
+            db = await asyncio.to_thread(SessionLocal)
             try:
                 # Find active missions (running state only — not paused/awaiting)
-                active_runs: List[OrchestrationRun] = (
-                    db.query(OrchestrationRun)
-                    .filter(
-                        OrchestrationRun.state == RunState.RUNNING.value,
+                active_runs: List[OrchestrationRun] = await asyncio.to_thread(
+                    lambda: (
+                        db.query(OrchestrationRun)
+                        .filter(OrchestrationRun.state == RunState.RUNNING.value)
+                        .all()
                     )
-                    .all()
                 )
 
                 for run in active_runs:
                     try:
                         await self._process_run(db, run)
                         summary["runs_processed"] += 1
-                        db.commit()
+                        await asyncio.to_thread(db.commit)
                     except Exception:
                         logger.error(
                             "Error processing run %s", run.id, exc_info=True,
                         )
-                        db.rollback()
+                        await asyncio.to_thread(db.rollback)
                         summary["errors"].append(str(run.id))
+
+                await resume_after_limit(db)  # PRD-307: what a spending limit paused, once it allows work again
 
                 # --- PRD-163 S5: async planning — run deferred planners ---
                 try:
@@ -1748,31 +1738,31 @@ class CoordinatorService:
                         summary["async_planned"] = planned
                 except Exception:
                     logger.warning("[Coordinator] async planning sweep failed", exc_info=True)
-                    db.rollback()
+                    await asyncio.to_thread(db.rollback)
 
                 # --- PRD-163 S3: approval countdowns — auto-proceed expired plans ---
                 try:
-                    n = self.check_approval_countdowns(db)
+                    n = await asyncio.to_thread(self.check_approval_countdowns, db)
                     if n:
-                        db.commit()
+                        await asyncio.to_thread(db.commit)
                         summary["countdown_auto_approved"] = n
                 except Exception:
                     logger.warning("[Coordinator] approval countdown sweep failed", exc_info=True)
-                    db.rollback()
+                    await asyncio.to_thread(db.rollback)
 
                 # --- PRD-200 S3: re-notify (and optionally expire) parked approvals ---
                 try:
                     r = await self.check_approval_renotify(db)
                     if r:
-                        db.commit()
+                        await asyncio.to_thread(db.commit)
                         summary["approval_renotified"] = r
                 except Exception:
                     logger.warning("[Coordinator] approval re-notify sweep failed", exc_info=True)
-                    db.rollback()
+                    await asyncio.to_thread(db.rollback)
 
                 # --- PRD-108: Clean up fields for terminal runs ---
                 await self._cleanup_terminal_fields(db)
-                db.commit()  # Persist field_id removal to stop destroy loop
+                await asyncio.to_thread(db.commit)  # Persist field_id removal to stop destroy loop
 
                 # --- PRD-108: Drop orphan field data (no mission row) ---
                 # Atomic delete-by-filter inside the shared field_memory
@@ -1785,16 +1775,16 @@ class CoordinatorService:
 
                 # --- Save output docs for completed missions ---
                 await self._save_pending_output_documents(db)
-                db.commit()
+                await asyncio.to_thread(db.commit)
 
                 # --- PRD-166 S1 / PRD-178 S3: field compaction (throttled hourly) ---
                 await self._maybe_compact_fields(db, summary)
 
                 # --- Archive phase (throttled to once per hour) ---
-                self._maybe_archive(db, summary)
+                await self._maybe_archive(summary)
 
             finally:
-                db.close()
+                await asyncio.to_thread(db.close)
 
         except Exception:
             logger.error("Coordinator tick failed", exc_info=True)
@@ -1804,6 +1794,7 @@ class CoordinatorService:
 
         return summary
 
+    @pauses_at_the_spending_limit
     async def _process_run(
         self,
         db: Session,
@@ -1817,15 +1808,10 @@ class CoordinatorService:
         await self._ensure_mission_field(db, run)
 
         # Load roster agents for this workspace
-        agents: List[Agent] = (
-            db.query(Agent)
-            .filter(
-                and_(
-                    Agent.workspace_id == workspace_id,
-                    Agent.status == "active",
-                )
-            )
-            .all()
+        agents: List[Agent] = await asyncio.to_thread(
+            lambda: db.query(Agent).filter(
+                and_(Agent.workspace_id == workspace_id, Agent.status == "active")
+            ).all()
         )
 
         # --- Dispatch phase (parallel via dispatch_ready) ---
@@ -1854,11 +1840,11 @@ class CoordinatorService:
         # --- Reconcile phase ---
         await MissionReconciler.reconcile(db, run)
 
-        db.refresh(run)
+        await asyncio.to_thread(db.refresh, run)
 
         if RunState(run.state) == RunState.VERIFYING:
             await self._complete_verified_run(db, run)
-            db.refresh(run)
+            await asyncio.to_thread(db.refresh, run)
 
         # --- PRD-164 S4: joiner checkpoint (bounded replanning) ---
         # After dispatch + reconcile, the progress ledger decides whether the
@@ -1890,7 +1876,7 @@ class CoordinatorService:
             )
             # PRD-227 US-002: narrate the run's terminal outcome into the launching
             # thread (run-level). Same once-per-run guarantee as the heartbeat above.
-            _narrate_run_terminal(db, run)
+            await asyncio.to_thread(_narrate_run_terminal, db, run)
 
     async def _ensure_mission_field(self, db: Session, run: OrchestrationRun) -> None:
         """PRD-108: the run has a live field before its tasks are dispatched (lazy
@@ -1916,7 +1902,7 @@ class CoordinatorService:
                         updated_config = {**(run.config or {})}
                         updated_config.pop("field_id", None)
                         run.config = updated_config
-                        db.flush()
+                        await asyncio.to_thread(db.flush)
                         needs_field = True
                 except Exception:
                     logger.debug("[PRD-108] field exists-check raised for mission %s", run.id, exc_info=True)
@@ -1948,15 +1934,9 @@ class CoordinatorService:
         if dispatched:
             # Load tasks and perform all DB state changes SERIALLY on the
             # shared session before launching concurrent agent I/O.
-            tasks_to_execute = []
-            for result in dispatched:
-                task = (
-                    db.query(OrchestrationTask)
-                    .filter(OrchestrationTask.id == result.task_id)
-                    .first()
-                )
-                if task:
-                    tasks_to_execute.append((task, result.agent_id))
+            tasks_to_execute = await asyncio.to_thread(
+                load_dispatched_tasks, db, dispatched,
+            )
 
             # --- Phase 1: DB prep (serial on shared session) ---
             # Transition tasks to RUNNING, load upstream deps, build prompts,
@@ -1981,7 +1961,7 @@ class CoordinatorService:
             # activations become durable here — if the process dies mid-gather,
             # the durable-execution reaper (WS-C) recovers them rather than a
             # silent end-of-tick rollback.
-            end_open_transaction(db)
+            await asyncio.to_thread(end_open_transaction, db)
 
             # --- Phase 2: Agent I/O (parallel via asyncio.gather) ---
             if prepared:
@@ -1999,7 +1979,8 @@ class CoordinatorService:
                             result,
                             exc_info=result,
                         )
-                        result = {"status": "error", "error": str(result)}
+                        result = {"status": "error", "error": str(result),
+                                  "error_code": getattr(result, "error_code", None)}
                     await self._record_task_result(db, run, task, agent_id, result)
 
     # ------------------------------------------------------------------
@@ -2022,11 +2003,7 @@ class CoordinatorService:
         ``run_stall_ledger`` event — the audit trail on the mission. No new
         planner algorithm lives here (PRD-164 non-goal).
         """
-        tasks = (
-            db.query(OrchestrationTask)
-            .filter(OrchestrationTask.run_id == run.id)
-            .all()
-        )
+        tasks = await asyncio.to_thread(load_run_tasks, db, run.id)
         if not tasks:
             return
 
@@ -2047,7 +2024,8 @@ class CoordinatorService:
             return
 
         # Audit the verdict on the mission event stream.
-        emit_event(
+        await asyncio.to_thread(
+            emit_event,
             db=db,
             run_id=run.id,
             event_type=EventType.RUN_STALL_LEDGER,
@@ -2070,19 +2048,20 @@ class CoordinatorService:
 
         if decision is progress_ledger.JoinerDecision.REPLAN:
             try:
-                await self.replan_mission(
-                    db,
-                    run.id,
-                    actor_id="joiner",
-                    notes=(
-                        "Automatic replan: the progress ledger detected "
-                        f"{ledger.get('stall_streak')} consecutive checks of "
-                        "churn without forward progress (tasks retrying "
-                        "without completing). Replace the looping approach."
-                    ),
-                    actor_type=ActorType.COORDINATOR,
-                    trigger="stall_ledger",
-                )
+                with traced_coordinator_phase("join", run):
+                    await self.replan_mission(
+                        db,
+                        run.id,
+                        actor_id="joiner",
+                        notes=(
+                            "Automatic replan: the progress ledger detected "
+                            f"{ledger.get('stall_streak')} consecutive checks of "
+                            "churn without forward progress (tasks retrying "
+                            "without completing). Replace the looping approach."
+                        ),
+                        actor_type=ActorType.COORDINATOR,
+                        trigger="stall_ledger",
+                    )
             except PlanValidationError:
                 # replan_mission already failed the run + emitted the audit.
                 logger.warning(
@@ -2090,6 +2069,8 @@ class CoordinatorService:
                     run.id, exc_info=True,
                 )
                 return
+            except SpendingStop:
+                return  # replan_mission paused it, with the reason
             except Exception as exc:
                 # A hard replan failure may not strand the loop — halt.
                 logger.error(
@@ -2343,9 +2324,12 @@ class CoordinatorService:
         from modules.agents.factory.agent_factory import AgentFactory
 
         # Transition to RUNNING
-        try:
+        def _mark_task_running() -> None:
             MissionDispatcher.record_task_running(db, task)
             db.flush()
+
+        try:
+            await asyncio.to_thread(_mark_task_running)
         except (ConflictError, InvalidTransitionError):
             logger.warning(
                 "Could not transition task %s to running", task.id,
@@ -2361,7 +2345,7 @@ class CoordinatorService:
         is_synthesis = task.task_type == TaskType.SYNTHESIS.value
         upstream_rows: List[Dict[str, Any]] = (
             [] if is_synthesis
-            else self._collect_upstream_digest_rows(db, task)
+            else await asyncio.to_thread(self._collect_upstream_digest_rows, db, task)
         )
 
         # PRD-108: Pass field_id so agent can query the shared field
@@ -2396,7 +2380,9 @@ class CoordinatorService:
         is_revision = bool(previous_output and verification_feedback)
 
         if is_synthesis:
-            synthesis_upstream = self._collect_upstream_outputs(db, task)
+            synthesis_upstream = await asyncio.to_thread(
+                self._collect_upstream_outputs, db, task,
+            )
 
             if is_revision:
                 failures = verification_feedback.get("failures", [])
@@ -2435,7 +2421,7 @@ class CoordinatorService:
                     task.verification_criteria,
                 )
         else:
-            prompt = MissionDispatcher.build_task_prompt(task, goal=run.goal)
+            prompt = as_the_missions_record(MissionDispatcher.build_task_prompt(task, goal=run.goal), run)
 
         # PRD-178 S1 (F020): bind the agent's field tools to THIS task's run,
         # resolved on the serial DB path. Threaded into execute_with_prompt →
@@ -2461,22 +2447,28 @@ class CoordinatorService:
         # HARNESS power_mode_* prescription); falling back to 'standard'. (W4-S5.)
         power_mode = (
             run_config.get("power_mode")
-            or _workspace_power_mode_default(run.workspace_id, db)
+            or await asyncio.to_thread(_workspace_power_mode_default, run.workspace_id, db)
             or "standard"
         )
-        mode_caps = _get_power_mode_caps(power_mode, db)
+        mode_caps = await asyncio.to_thread(_get_power_mode_caps, power_mode, db)
 
         # PRD-239 S3: a session agent's task is a ticket its Claude Code session
         # works — nothing to activate here; the I/O phase files it and waits.
         from services.cli_ticket_lane import is_cli_agent
-        if is_cli_agent(db, agent_id):
+        if await asyncio.to_thread(is_cli_agent, db, agent_id):
             # F161: the session opens only its own folder; the ticket lists what
             # the mission's other steps saved, for its read_step_file tool.
             from services.step_files import earlier_step_files, step_files_block
 
             try:
                 files_block = step_files_block(
-                    earlier_step_files(db, workspace_id=run.workspace_id, run_id=run.id, step_task_id=task.id)
+                    await asyncio.to_thread(
+                        earlier_step_files,
+                        db,
+                        workspace_id=run.workspace_id,
+                        run_id=run.id,
+                        step_task_id=task.id,
+                    )
                 )
             except Exception:  # noqa: BLE001 -- the step still runs, without the list
                 logger.warning("[F161] could not list earlier steps' files for task %s", task.id, exc_info=True)
@@ -2594,15 +2586,12 @@ class CoordinatorService:
         # swap in a stale cached runtime under us mid-flight.
         agent_arg: Any = agent_runtime if agent_runtime is not None else agent_id
 
-        # F155: a widget-born mission's task runs under the widget key's scopes
-        # and team lock (core.security.surface.origin_surface).
-        from core.security.surface import origin_surface
-
         # F196: a mission's final write (its synthesis task) is a long deliverable.
         from core.llm.output_budget import LONG_DELIVERABLE, output_purpose
 
         writes_the_deliverable = getattr(task, "task_type", None) == TaskType.SYNTHESIS.value
         try:
+            # F155: a widget-born mission's task runs under the widget key's scopes and team lock.
             with origin_surface(origin), (output_purpose(LONG_DELIVERABLE) if writes_the_deliverable
                                           else contextlib.nullcontext()):
                 result = await asyncio.wait_for(
@@ -2691,14 +2680,16 @@ class CoordinatorService:
         from modules.coordination.mission_cancel import cancelled_while_it_ran
         from services.result_substance import as_step_failure
 
-        if cancelled_while_it_ran(db, run):
+        if await asyncio.to_thread(cancelled_while_it_ran, db, run):
             logger.info("Task %s finished after mission %s was cancelled: not recorded", task.id, run.id)
             return
         await _park_if_the_step_asked(db, run, task, agent_id, result)
-        MissionDispatcher.record_task_completion(db, task, as_step_failure(result))
+        await asyncio.to_thread(
+            MissionDispatcher.record_task_completion, db, task, as_step_failure(result),
+        )
         await self._remember_task_failure(db, run, task)
         await self._announce_task_result(db, run, task, agent_id, result)
-        self._count_task_tokens(db, run, result)
+        await asyncio.to_thread(self._count_task_tokens, db, run, result)
 
     async def _remember_task_failure(self, db: Session, run: OrchestrationRun, task: OrchestrationTask) -> None:
         """PRD-131d Phase 2: a step that failed for good goes into mission memory."""
@@ -2724,7 +2715,7 @@ class CoordinatorService:
         # PRD-128: dispatch mission_step_complete (default pref is 'silent'
         # so this is opt-in per workspace/user)
         try:
-            step_agent = db.query(Agent).filter(Agent.id == agent_id).first()
+            step_agent = await asyncio.to_thread(load_agent_by_id, db, agent_id)
             step_agent_name = step_agent.name if step_agent else f"agent-{agent_id}"
         except Exception:
             step_agent_name = f"agent-{agent_id}"
@@ -2745,13 +2736,17 @@ class CoordinatorService:
         # terminal state — a re-queued retry stays QUEUED and must not narrate.
         _tlabel = task.title or f"task {task.id}"
         if task.state == TaskState.COMPLETED.value:
-            _narrate_mission(db, run, f"✓ Task complete: {_tlabel}", level="task", event="task_completed")
+            await asyncio.to_thread(
+                _narrate_mission, db, run, f"✓ Task complete: {_tlabel}", level="task", event="task_completed",
+            )
         elif task.state == TaskState.FAILED.value:
-            _narrate_mission(db, run, f"✗ Task failed: {_tlabel}", level="task", event="task_failed")
+            await asyncio.to_thread(
+                _narrate_mission, db, run, f"✗ Task failed: {_tlabel}", level="task", event="task_failed",
+            )
 
         # PRD-108: Inject completed task output into shared field
         if result.get("status") == "success":
-            db.refresh(task)
+            await asyncio.to_thread(db.refresh, task)
             await self._inject_task_output_into_field(run, task, agent_id)
 
     def _count_task_tokens(self, db: Session, run: OrchestrationRun, result: Dict[str, Any]) -> None:
@@ -2787,8 +2782,7 @@ class CoordinatorService:
                         "message": (
                             f"This mission has used {run.tokens_used:,} tokens, over its "
                             f"estimated budget of {run.token_budget_estimate:,}. It will keep "
-                            "running; an admin can raise the mission token budget or the "
-                            "power-mode caps in Settings > Coordination."
+                            "running."
                         ),
                         # Established diagnostic fields (parity with reconciler emit).
                         "tokens_used": run.tokens_used,
@@ -2830,7 +2824,7 @@ class CoordinatorService:
             PlanValidationError: if planner cannot produce a valid plan.
         """
         # F153: the coordinator's own bookkeeping on run.config is never the caller's to set.
-        mission_config = _creator_config(config)
+        mission_config = with_the_keys_record(_creator_config(config))  # PRD-299: who started it, server-set
         if staffing:
             mission_config["staffing"] = resolve_staffing(staffing, self._active_roster(db, workspace_id))
 
@@ -2884,7 +2878,7 @@ class CoordinatorService:
             logger.info("Mission %s → async planning (deferred to coordinator tick)", run.id)
             return run
 
-        return await self._run_planning(db, run)
+        return await plan_or_wait(self._run_planning, db, run)
 
     async def _run_planning(self, db: Session, run: OrchestrationRun) -> OrchestrationRun:
         """PRD-163 S5: the planning tail — load agents, decompose, persist, and
@@ -2915,7 +2909,6 @@ class CoordinatorService:
         # Decompose goal into task DAG. F155: a widget-born mission is planned
         # under its widget key's restrictions (the planning pack's documents,
         # graph and history), even later on the tick.
-        from core.security.surface import origin_surface
         from services.turned_down_plans import turned_down_before, turned_down_block
 
         # F171 (B34): the plans this conversation just turned down, and why.
@@ -2925,8 +2918,8 @@ class CoordinatorService:
             logger.warning("[F171] could not read the turned-down plans for run %s", run.id, exc_info=True)
             owner_feedback = ""
 
-        try:
-            with origin_surface(mission_config):
+        try:  # PRD-299 Wave 2: a server key's planner runs as the workspace's own, with no mark
+            with as_the_workspaces_own(), origin_surface(mission_config), planning_booked_to(run):
                 decomposition = await MissionPlanner.decompose(
                     goal=goal,
                     workspace_id=workspace_id,
@@ -3005,7 +2998,7 @@ class CoordinatorService:
         # PRD-163 S3: decide auto-approve vs await-approval via the workspace
         # approval policy ($ ceiling / full_auto + §12.3 gate). plan_only always
         # awaits (S2). A per-request auto_approve from chat is an explicit override.
-        from core.services.approval_policy import evaluate_approval, ApprovalDecision
+        from core.services.approval_policy import ApprovalDecision
 
         estimated_cost = self._estimate_cost_usd(decomposition.token_estimate)
         if mission_config.get("plan_only"):
@@ -3016,13 +3009,10 @@ class CoordinatorService:
         else:
             # F155: a widget-born mission is decided as its widget turn would be
             # (never autonomous), even when planning runs later on the tick.
-            from core.security.surface import origin_surface
-
+            # PRD-299 Wave 2: a plan a server key made waits for a person.
             with origin_surface(mission_config):
-                decision = evaluate_approval(
-                    db, workspace_id, estimated_cost,
-                    override_auto_approve=bool(mission_config.get("auto_approve", False)),
-                )
+                decision = plan_approval(db, workspace_id, estimated_cost, mission_config,
+                                         override_auto_approve=bool(mission_config.get("auto_approve", False)))
 
         # F034: a mission is the single largest way to start spending. The
         # day's ceiling refuses a NEW auto-approved run; one already running is
@@ -3148,7 +3138,7 @@ class CoordinatorService:
         for run in candidates:
             cfg = run.config or {}
             deadline_raw = cfg.get("approval_deadline_at")
-            if not deadline_raw:
+            if not deadline_raw or waits_for_a_person(cfg):  # PRD-299: a key's plan waits for a person
                 continue
             try:
                 deadline = datetime.fromisoformat(deadline_raw)
@@ -3211,12 +3201,9 @@ class CoordinatorService:
         now = datetime.now(timezone.utc)
         renotify_after = Config.COORDINATOR_APPROVAL_RENOTIFY_SECONDS
 
-        q = db.query(OrchestrationRun).filter(
-            OrchestrationRun.state == RunState.AWAITING_APPROVAL.value,
+        candidates = await asyncio.to_thread(
+            load_awaiting_approval_runs, db, workspace_id,
         )
-        if workspace_id is not None:
-            q = q.filter(OrchestrationRun.workspace_id == workspace_id)
-        candidates = q.all()
 
         acted = 0
         for run in candidates:
@@ -3232,7 +3219,8 @@ class CoordinatorService:
                     >= Config.COORDINATOR_APPROVAL_MAX_AGE_SECONDS
                 ):
                     try:
-                        transition_run(
+                        await asyncio.to_thread(
+                            transition_run,
                             db=db,
                             run=run,
                             new_state=RunState.CANCELLED,
@@ -3248,7 +3236,7 @@ class CoordinatorService:
                         acted += 1
                         # PRD-227 US-002: narrate the approval-expiry cancel
                         # (out-of-tick sweep — the tick observer never sees it).
-                        _narrate_run_terminal(db, run)
+                        await asyncio.to_thread(_narrate_run_terminal, db, run)
                         logger.info("Mission %s cancelled (approval expired)", run.id)
                     except ConflictError:
                         logger.warning(
@@ -3295,10 +3283,8 @@ class CoordinatorService:
         plan and (via ``_run_planning``) fires the mission_plan_ready
         notification. Returns the number planned this tick.
         """
-        candidates: List[OrchestrationRun] = (
-            db.query(OrchestrationRun)
-            .filter(OrchestrationRun.state == RunState.PLANNING.value)
-            .all()
+        candidates: List[OrchestrationRun] = await asyncio.to_thread(
+            load_planning_runs, db,
         )
         planned = 0
         for run in candidates:
@@ -3306,18 +3292,21 @@ class CoordinatorService:
             if not cfg.get("async_planning") or run.plan:
                 continue  # not an async-planning run, or already planned
             try:
-                await self._run_planning(db, run)
-                db.commit()
+                if await asyncio.to_thread(waits_to_be_planned, db, run):
+                    continue
+                with traced_coordinator_phase("plan", run):
+                    await self._run_planning(db, run)
+                await asyncio.to_thread(db.commit)
                 planned += 1
             except PlanValidationError:
                 # _run_planning already transitioned the run to FAILED in-session.
-                db.commit()
+                await asyncio.to_thread(db.commit)
                 logger.warning("[Coordinator] async planning failed for run %s", run.id)
             except Exception:
                 logger.error(
                     "[Coordinator] async planning error for run %s", run.id, exc_info=True,
                 )
-                db.rollback()
+                await asyncio.to_thread(db.rollback)
         return planned
 
     # ------------------------------------------------------------------
@@ -3872,9 +3861,9 @@ class CoordinatorService:
         # F245: every unfinished step is skipped and its card cancelled. A Claude
         # Code session's card was stopped by the run's state change (F224).
         from modules.coordination.mission_cancel import MISSION_CANCELLED_REASON, close_open_steps
-        from services.board_consent import actor_from_user_id
+        from services.mission_key_record import steps_closed_by  # PRD-299: a key is no person
 
-        close_open_steps(db, run.id, by=actor_from_user_id(actor_id), reason=MISSION_CANCELLED_REASON)
+        close_open_steps(db, run.id, by=steps_closed_by(actor_id), reason=MISSION_CANCELLED_REASON)
 
         VerificationService.clear_cache(run.id)
         # PRD-227 US-002: narrate the cancel into the launching thread (run-level).
@@ -3963,6 +3952,7 @@ class CoordinatorService:
                           "staffing": resolve_staffing(staffing, self._active_roster(db, run.workspace_id))}
 
         # Transition failed/running → replanning
+        was = RunState(run.state)
         transition_run(
             db=db,
             run=run,
@@ -4032,11 +4022,9 @@ class CoordinatorService:
         )
 
         # Call planner to generate replacement tasks (F155: under a widget-born
-        # mission's origin, as its first plan is).
-        from core.security.surface import origin_surface
-
+        # mission's origin, as its first plan is; PRD-299: a key's, as the workspace's own).
         try:
-            with origin_surface(run.config):
+            with as_the_workspaces_own(), origin_surface(run.config), planning_booked_to(run):
                 decomposition = await MissionPlanner.replan(
                     goal=run.goal,
                     workspace_id=run.workspace_id,
@@ -4048,6 +4036,9 @@ class CoordinatorService:
                     db=db,  # PRD-164 S1: enables the planning context pack
                     staffing=(run.config or {}).get("staffing"),
                 )
+        except SpendingStop as stop:
+            replan_stopped(db, run, was, stop)
+            raise
         except PlanValidationError:
             # Replan failed — transition back to failed
             transition_run(
@@ -4455,22 +4446,11 @@ class CoordinatorService:
         if inner is None or not hasattr(inner, "compact"):
             return
 
-        from modules.context.compaction_cursor import (
-            load_compaction_cursor,
-            save_compaction_cursor,
-        )
+        from modules.context.compaction_cursor import load_compaction_cursor
 
         # Workspaces that have accumulated field data — scope compaction to each.
         try:
-            workspace_ids = [
-                str(row[0]) for row in db.execute(
-                    text(
-                        "SELECT DISTINCT workspace_id FROM orchestration_runs "
-                        "WHERE config->>'field_id' IS NOT NULL"
-                    )
-                ).fetchall()
-                if row[0] is not None
-            ]
+            workspace_ids = await asyncio.to_thread(load_field_workspace_ids, db)
         except Exception:
             logger.warning("[Coordinator] Field compaction workspace scan failed", exc_info=True)
             return
@@ -4478,13 +4458,14 @@ class CoordinatorService:
         total_pruned = 0
         for ws_id in workspace_ids:
             try:
-                cursor = load_compaction_cursor(db, ws_id)
+                cursor = await asyncio.to_thread(load_compaction_cursor, db, ws_id)
                 result = await inner.compact(workspace_id=ws_id, resume_offset=cursor)
-                save_compaction_cursor(db, ws_id, result.next_offset)
-                db.commit()
+                await asyncio.to_thread(
+                    save_compaction_cursor_and_commit, db, ws_id, result.next_offset,
+                )
                 total_pruned += result.pruned
             except Exception:
-                db.rollback()
+                await asyncio.to_thread(db.rollback)
                 logger.warning(
                     "[Coordinator] Field compaction failed for ws=%s", ws_id, exc_info=True,
                 )
@@ -4492,9 +4473,26 @@ class CoordinatorService:
             summary["field_pruned"] = total_pruned
             logger.info("[Coordinator] Field compaction pruned %d pattern(s)", total_pruned)
 
-    def _maybe_archive(self, db: Session, summary: Dict[str, Any]) -> None:
+    def _run_archive_batch(self) -> int:
+        """Run one archival batch inside a dedicated short-lived DB session."""
+        from core.database.database import SessionLocal
+
+        archive_db = SessionLocal()
+        try:
+            archived = self.archive_old_runs(archive_db)
+            if archived > 0:
+                archive_db.commit()
+            return archived
+        except Exception:
+            archive_db.rollback()
+            raise
+        finally:
+            archive_db.close()
+
+    async def _maybe_archive(self, summary: Dict[str, Any]) -> None:
         """
-        Run archive_old_runs() if at least 1 hour since last archive attempt.
+        Run archive_old_runs() on a worker thread if at least 1 hour since last
+        archive attempt, using a dedicated short-lived SessionLocal.
 
         Throttled to avoid running every 5s tick. Errors are logged and
         do not affect the rest of the tick.
@@ -4509,13 +4507,11 @@ class CoordinatorService:
         self._last_archive_at = now
 
         try:
-            archived = self.archive_old_runs(db)
+            archived = await asyncio.to_thread(self._run_archive_batch)
             if archived > 0:
-                db.commit()
                 logger.info("[Coordinator] Archived %d old runs", archived)
                 summary["archived"] = archived
         except Exception:
-            db.rollback()
             logger.error(
                 "[Coordinator] Archive failed", exc_info=True,
             )
@@ -4703,7 +4699,7 @@ class CoordinatorService:
         results are stored in output_summary for the user to review at leisure.
         """
         try:
-            summary = self.build_output_summary(db, run)
+            summary = await asyncio.to_thread(self.build_output_summary, db, run)
             run.output_summary = summary
 
             # --- Cross-task consistency verification (PRD-82B US-006) ---
@@ -4730,7 +4726,8 @@ class CoordinatorService:
                     run.tokens_used = (run.tokens_used or 0) + consistency_result.tokens_used
 
             # Auto-complete — all tasks passed verification, work is done
-            transition_run(
+            await asyncio.to_thread(
+                transition_run,
                 db=db,
                 run=run,
                 new_state=RunState.COMPLETED,
@@ -4741,7 +4738,8 @@ class CoordinatorService:
                 stop_detail="All tasks verified successfully",
             )
 
-            emit_event(
+            await asyncio.to_thread(
+                emit_event,
                 db=db,
                 run_id=run.id,
                 event_type=EventType.RUN_COMPLETED,
@@ -4756,7 +4754,7 @@ class CoordinatorService:
 
             # PRD-128: dispatch mission_complete on terminal transition
             # --- Mission cost summary (audit log) ---
-            mission_cost = _log_mission_cost_summary(db, run)
+            mission_cost = await asyncio.to_thread(_log_mission_cost_summary, db, run)
 
             await _dispatch_mission_event(
                 db=db,
@@ -4785,6 +4783,8 @@ class CoordinatorService:
             # PRD-131d Phase 1: persist mission summary to memory (success)
             await _store_mission_memory_safe(db, run.id, outcome="completed")
 
+        except SpendingStop as stop:
+            await asyncio.to_thread(completion_waits_for_the_limit, db, run, stop)
         except Exception:
             logger.error(
                 "Failed to build output summary for run %s",
@@ -4839,8 +4839,14 @@ class CoordinatorService:
         from core.llm.usage_context import usage_scope
 
         try:
-            with usage_scope(request_type="verifier", execution_id=f"mission:{run.id}",
-                             workspace_id=run.workspace_id):
+            with (
+                traced_coordinator_phase("consistency", run),
+                usage_scope(
+                    request_type="verifier",
+                    execution_id=f"mission:{run.id}",
+                    workspace_id=run.workspace_id,
+                ),
+            ):
                 result = await verification_service.verify_cross_task_consistency(
                     run_id=run.id,
                     goal=run.goal or "",
@@ -4868,6 +4874,8 @@ class CoordinatorService:
 
             return result
 
+        except SpendingStop:
+            raise  # PRD-307: the mission waits for its check (_complete_verified_run)
         except Exception:
             logger.error(
                 "Consistency check failed for run %s — proceeding without",

@@ -47,7 +47,7 @@ const PUBLISHER = 'Automatos browser lane'
 const RECORDS_SOCKET = 'records'
 const DATA_FORM = 'data'
 const RECORDS_PATH = 'records.json'
-const RECORDS_TEXT = '{"types": []}'
+const RECORDS_TEXT = '{"format": "automatos-records/v1", "types": []}'
 /** A `read` key is held from viewer up (modules/policy/roles.py module_key_held): the operator sees the module. */
 const READ_KEY_NAME = 'read'
 const KEY_SEPARATOR = ':'

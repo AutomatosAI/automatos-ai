@@ -19,6 +19,9 @@ other route starts accepting keys (``core/auth/hybrid.py`` says why that matters
 
 The dependency carries the permission marker, so the authz sweep classifies the route as gated, and
 the key scope marker, so a test can list which routes keys reach.
+
+``server_key_only`` (PRD-299, POST /api/v1/mcp) is the same server-key half with no member half: it
+carries the key scope marker only, and the authz sweep lists its route as one with its own auth.
 """
 from __future__ import annotations
 
@@ -41,6 +44,8 @@ SDK_KEY_AUTH_TYPE = "sdk_key"
 API_KEY_FILER = "api_key"  # created_by_type of a ticket a server key filed
 KEY_RUN_METADATA = "api_key"  # a Playbook run's execution_metadata naming the key that started it
 PUBLISHABLE_KEY_REFUSED = "A publishable key can't call this route: use a server key, kept on your own server"
+SERVER_KEY_ONLY_REFUSED = "This route takes only a server key, kept on your own server"
+NO_CREDENTIAL = "Sign in with a server key"
 
 
 def require_workspace_permission_or_server_key(permission: str, key_scope: str) -> Callable:
@@ -83,6 +88,29 @@ def request_context_or_server_key(key_scope: str) -> Callable:
 
     setattr(_dep, KEY_SCOPE_MARKER_ATTR, key_scope)
     _dep.__name__ = f"request_context_or_server_key_{key_scope.replace(':', '_')}"
+    return _dep
+
+
+def server_key_only(key_scope: str) -> Callable:
+    """For a route only a product's backend calls (PRD-299 §5.2): a server key listing ``key_scope``,
+    through its scope and its per-key limits as on every other keyed route. No member gate: a person's
+    session token, a publishable key and the environment's API key are each refused, after the
+    per-IP limit that keyed routes apply to every caller that is not a server key."""
+
+    async def _dep(request: Request) -> RequestContext:
+        """A server key goes through its scope and limits; every other caller is refused."""
+        token = bearer_token(request)
+        if token and token.startswith(PUBLISHABLE_KEY_PREFIX):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PUBLISHABLE_KEY_REFUSED)
+        if token and token.startswith(SERVER_KEY_PREFIX):
+            return await run_in_threadpool(_server_key_context, request, key_scope)
+        await run_in_threadpool(limit_this_caller, request)
+        if not token:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=NO_CREDENTIAL)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SERVER_KEY_ONLY_REFUSED)
+
+    setattr(_dep, KEY_SCOPE_MARKER_ATTR, key_scope)
+    _dep.__name__ = f"server_key_only_{key_scope.replace(':', '_')}"
     return _dep
 
 

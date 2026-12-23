@@ -8,7 +8,9 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { menuEntries, resolveActiveEntryId } from '../active'
+import { isOnPrefix, menuEntries, resolveActiveEntryId } from '../active'
+import { SETTINGS_LINK_DESCRIPTION, isSettingsPath } from '../settings-link'
+import { SETTINGS_HREF } from '@/lib/settings/sections'
 import type { MenuDocument } from '../types'
 import { CORE_MENU, MODULE_SECTION, menuWithModule } from './menu-fixture'
 
@@ -40,6 +42,8 @@ describe("PRD-288 §9.4 — the active entry, from the served match prefixes", (
     ['/admin/themes', 'admin'],
     ['/settings', 'settings'],
     ['/settings/profile', 'settings'],
+    ['/settings/api-keys', 'settings'],
+    ['/settings/cloud-sync', 'settings'],
   ])('%s is %s', (pathname, id) => {
     expect(resolveActiveEntryId(CORE_MENU, pathname)).toBe(id)
   })
@@ -68,6 +72,69 @@ describe("PRD-288 §9.4 — the active entry, from the served match prefixes", (
     const menu: MenuDocument = { ...CORE_MENU, sections: [{ ...MODULE_SECTION, entries: [outer, inner] }] }
     expect(resolveActiveEntryId(menu, '/m/automatos/example/1')).toBe('inner')
     expect(resolveActiveEntryId(menu, '/m/other')).toBe('outer')
+  })
+
+  it('highlights the matching plural module menu item when viewing a singular child detail page', () => {
+    const base = MODULE_SECTION.entries[0]
+    const modulePagesSection = {
+      ...MODULE_SECTION,
+      entries: [
+        { ...base, id: 'acme.ops/incidents', label: 'Incidents', href: '/m/acme/ops', match: ['/m/acme/ops'] },
+        { ...base, id: 'acme.ops/services', label: 'Services', href: '/m/acme/ops/services', match: ['/m/acme/ops/services'] },
+        { ...base, id: 'acme.ops/postmortems', label: 'Postmortems', href: '/m/acme/ops/postmortems', match: ['/m/acme/ops/postmortems'] },
+        { ...base, id: 'acme.ops/policies', label: 'Policies', href: '/m/acme/ops/policies', match: ['/m/acme/ops/policies'] },
+        { ...base, id: 'acme.ops/statuses', label: 'Statuses', href: '/m/acme/ops/statuses', match: ['/m/acme/ops/statuses'] },
+      ],
+    }
+    const menu: MenuDocument = { ...CORE_MENU, sections: [...CORE_MENU.sections, modulePagesSection] }
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/service')).toBe('acme.ops/services')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/service/edit')).toBe('acme.ops/services')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/postmortem')).toBe('acme.ops/postmortems')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/policy')).toBe('acme.ops/policies')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/status')).toBe('acme.ops/statuses')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/incident')).toBe('acme.ops/incidents')
+    expect(resolveActiveEntryId(menu, '/m/acme/ops/nowhere')).toBe('acme.ops/incidents')
+
+    // An explicit exact match still takes precedence over singular-plural matching.
+    const withExact: MenuDocument = {
+      ...CORE_MENU,
+      sections: [
+        ...CORE_MENU.sections,
+        {
+          ...modulePagesSection,
+          entries: [
+            ...modulePagesSection.entries,
+            { ...base, id: 'acme.ops/service-exact', label: 'Service', href: '/m/acme/ops/service', match: ['/m/acme/ops/service'] },
+          ],
+        },
+      ],
+    }
+    expect(resolveActiveEntryId(withExact, '/m/acme/ops/service')).toBe('acme.ops/service-exact')
+  })
+
+  it('says whether a path is on a prefix or under it, by the same rule', () => {
+    expect(isOnPrefix('/settings', '/settings')).toBe(true)
+    expect(isOnPrefix('/settings/models', '/settings')).toBe(true)
+    expect(isOnPrefix('/settingsx', '/settings')).toBe(false)
+    expect(isOnPrefix('/missions', '/missions/')).toBe(false)
+    expect(isOnPrefix(null, '/settings')).toBe(false)
+  })
+
+  it.each(['/settings', '/settings/profile', '/settings/blocked-actions', '/settings/models'])(
+    "PRD-293 §4.4: the classic menus' own Settings link is lit on %s",
+    (pathname) => {
+      expect(isSettingsPath(pathname)).toBe(true)
+    },
+  )
+
+  it.each(['/', '/chat', '/settingsx', '/admin/settings'])("leaves the classic menus' Settings link unlit on %s", (pathname) => {
+    expect(isSettingsPath(pathname)).toBe(false)
+  })
+
+  it("gives the classic menus' Settings link the served entry's address and description", () => {
+    const served = CORE_MENU.footer.find((entry) => entry.id === 'settings')
+    expect(served?.href).toBe(SETTINGS_HREF)
+    expect(served?.description).toBe(SETTINGS_LINK_DESCRIPTION)
   })
 
   it('lists every entry, sections in order, then the footer', () => {

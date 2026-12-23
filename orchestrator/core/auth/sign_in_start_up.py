@@ -10,9 +10,9 @@ edition:
   this module?" after start-up. The first question closes it too, if it comes first.
 * Only where the edition signs in with OIDC, it reads the provider's metadata and keys once, as the
   ``oidc_provider`` stage of the bootstrap report, on a worker thread. The API is already serving
-  and stays up whatever happens: ``/health/bootstrap`` shows the stage as failed, with a message
-  that names no address or value, and each sign-in tries the provider again and answers with a
-  clear error until it can be reached.
+  and stays up whatever happens: ``/health/bootstrap`` shows the stage as failed, with the type of
+  its error (the log holds the error's text), and each sign-in tries the provider again and
+  answers with a clear error until it can be reached.
 
 In ``local`` and ``saas`` it closes the registry and adds no stage, so their reports are unchanged.
 """

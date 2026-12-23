@@ -183,7 +183,7 @@ def test_self_correction_recovers_within_two_retries():
          patch(f"{SERVICE}._emit_nl2sql_primitive", MagicMock()), \
          patch("core.database.database.SessionLocal", MagicMock()), \
          patch("core.credentials.service.CredentialStore", return_value=cred_store), \
-         patch("core.credentials.encryption.EncryptionService", return_value=enc), \
+         patch("core.credentials.encryption.get_encryption_service", return_value=enc), \
          patch("modules.context.ContextService", MagicMock()):
         result = asyncio.run(svc.query_database(
             source_id="1",

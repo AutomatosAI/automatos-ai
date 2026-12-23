@@ -16,6 +16,8 @@ from typing import Optional
 
 from core.llm.credit import is_out_of_credit
 from core.llm.no_key import NO_KEY_LEAD
+from core.security.surface import widget_turn
+from services.budgets.errors import VISITOR_MESSAGE, is_spending_stop
 from services.credits.routing import CREDITS_EXHAUSTED_CODE, is_credit_stop
 
 CODE_RATE_LIMITED = "rate_limited"
@@ -158,6 +160,8 @@ def describe_turn_error(exc: BaseException, *, agent_name: Optional[str] = None)
     text = str(exc) or name
     who = _who(agent_name)
 
+    if is_spending_stop(exc) and widget_turn():  # PRD-307: a visitor reads no figures of the workspace's
+        return TurnError(exc.error_code, VISITOR_MESSAGE)
     if is_credit_stop(exc):
         # The message is already the person's sentence (services.credits.routing).
         return TurnError(exc.error_code, text)

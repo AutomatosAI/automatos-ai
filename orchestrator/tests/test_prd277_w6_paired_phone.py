@@ -343,7 +343,7 @@ def push(monkeypatch):
     state = {"ctx": _operator(), "member": True, "db": _Staged()}
     answered = consent.ConsentState(agreed=True, answered=True, answered_at="2026-11-21T09:00:00+00:00")
     monkeypatch.setattr(admin_mod, "_is_member_in", lambda db, ctx, roles: state["member"])
-    monkeypatch.setattr(consent, "set_push_consent", lambda db, agreed: answered)
+    monkeypatch.setattr(consent, "set_push_consent", lambda db, agreed, saved_by=None: answered)
     monkeypatch.setattr(consent, "consent_state", lambda: answered)
     app = FastAPI()
     app.include_router(push_api.router)
@@ -405,12 +405,13 @@ def test_in_enterprise_an_install_admin_must_also_run_the_workspace(push, monkey
     assert call("PUT", _session("admin"), member=False).status_code == 403
 
 
-def test_in_local_the_operator_decides_as_before_with_no_step_up_and_no_row(push, monkeypatch):
+def test_in_local_the_operator_decides_as_before_with_no_step_up(push, monkeypatch):
     call, state = push
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     assert call("GET", _operator()).status_code == 200
     assert call("PUT", _operator()).status_code == 200
-    assert state["db"].added == [] and state["db"].commits == 1
+    (row,) = state["db"].added  # PRD-313: recorded in every edition
+    assert row.action == "push:consent_changed" and state["db"].commits == 1
 
 
 def test_the_put_carries_step_up_and_its_gate_runs_first():

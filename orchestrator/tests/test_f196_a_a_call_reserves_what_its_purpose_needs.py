@@ -138,14 +138,6 @@ def test_an_agent_that_sets_nothing_reserves_an_agent_runs_budget(factory):
     assert '"max_tokens": self._output_budget(agent_model_config.get("max_tokens"), ceiling)' in activate
 
 
-def test_switching_an_agents_model_keeps_its_own_setting_and_never_stores_the_ceiling():
-    from api import agent_endpoints
-
-    source = inspect.getsource(agent_endpoints)
-    assert '"max_tokens": request.get("max_tokens") or current_config.get("max_tokens")' in source
-    assert "new_model.max_output_tokens)" not in source
-
-
 # ── what keeps its budget ───────────────────────────────────────────────────
 
 def test_chat_and_agent_runs_keep_their_configured_budget(settings_built):

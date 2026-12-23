@@ -99,7 +99,7 @@ export function MemorySearch({
     <div className={cn('space-y-2', className)}>
       {/* Search input */}
       <div className="relative flex items-center">
-        <Search className="absolute left-2.5 h-4 w-4 text-muted-foreground" />
+        <Search className="pointer-events-none z-10 absolute left-2.5 h-4 w-4 text-muted-foreground" />
         <Input
           type="text"
           placeholder="Search memories..."
@@ -109,14 +109,14 @@ export function MemorySearch({
           disabled={isSearching}
         />
         {query && (
-          <Button
+          <Button aria-label="Clear search"
             type="button"
             variant="ghost"
             size="icon"
             className="absolute right-1 h-6 w-6"
             onClick={handleClear}
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         )}
       </div>
@@ -149,7 +149,7 @@ export function MemorySearch({
                 value={newType}
                 onValueChange={(v) => setNewType(v as MemoryType)}
               >
-                <SelectTrigger className="h-8 text-xs">
+                <SelectTrigger aria-label="Memory type" className="h-8 text-xs">
                   <SelectValue placeholder="Type" />
                 </SelectTrigger>
                 <SelectContent>

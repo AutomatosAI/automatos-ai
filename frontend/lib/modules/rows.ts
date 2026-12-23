@@ -25,11 +25,25 @@ export function isModuleRow(value: unknown): value is ModuleRow {
   )
 }
 
+export interface ModulesCatalog {
+  readonly modules: ModuleRow[]
+  readonly agentMaxModules?: number
+}
+
 /** The rows of `GET /api/modules`. */
 export function modulesOf(answer: unknown): ModuleRow[] {
   const rows = isRecord(answer) ? answer.modules : undefined
   if (!Array.isArray(rows) || !rows.every(isModuleRow)) throw new Error(UNREADABLE_MODULES)
   return rows
+}
+
+/** The rows and configured per-agent module limit of `GET /api/modules` (PRD-297 US-101). */
+export function modulesCatalogOf(answer: unknown): ModulesCatalog {
+  const modules = modulesOf(answer)
+  const rawLimit = isRecord(answer) ? answer.agent_max_modules : undefined
+  const agentMaxModules =
+    typeof rawLimit === 'number' && Number.isInteger(rawLimit) && rawLimit >= 0 ? rawLimit : undefined
+  return { modules, agentMaxModules }
 }
 
 /** The row of `GET /api/modules/{id}`. */

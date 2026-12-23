@@ -51,7 +51,9 @@ def register_intake_actions(registry: ActionRegistry) -> None:
             "Get the current stage and a summary of a business-intake run started "
             "by platform_scan_business_site. Provide the profile_id it returned. "
             "Returns {stage, domain, archetype, pages_found, pages_selected, ...}. "
-            "A profile_id that does not belong to the caller's workspace is refused."
+            "With include_profile=true it adds the business profile the scan built: "
+            "sectors, brands, standards, voice_notes, goals and the onboarding build's "
+            "plan. A profile_id that does not belong to the caller's workspace is refused."
         ),
         category="onboarding",
         parameters={
@@ -60,6 +62,10 @@ def register_intake_actions(registry: ActionRegistry) -> None:
                 "profile_id": {
                     "type": "string",
                     "description": "The intake profile_id returned by platform_scan_business_site.",
+                },
+                "include_profile": {
+                    "type": "boolean",
+                    "description": "Also return the business profile (default false).",
                 },
             },
             "required": ["profile_id"],

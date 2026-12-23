@@ -16,7 +16,7 @@ export const CLOUD_ITEM_TITLE = 'Automatos Cloud item'
 export const READING_DISCLOSURE = 'Reading what this item will use…'
 export const DISCLOSURE_UNREADABLE = "Couldn't read what this item will use, so it can't be added from here. Close and try again."
 export const NO_CUSTOM_PROMPT = 'No custom prompt: it uses the default for its type'
-export const NO_MODEL = "No model named: it uses this install's default model"
+export const NO_MODEL = "No model named: it uses this workspace's default model"
 export const NEEDS_CONNECTION = 'needs a connection'
 export const NOT_ON_THIS_INSTALL = 'not on this install'
 export const ON_THIS_INSTALL = 'on this install'
@@ -71,6 +71,11 @@ export function stepTitle(order: number | null, index: number): string {
 
 export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
+}
+
+/** A review step's gate (PRD-298): "Reviews the work: can send it back to step 2, up to 3 times". */
+export function reviewGateLine(sendBackTo: number, maxLoops: number): string {
+  return `Reviews the work: can send it back to step ${sendBackTo}, up to ${plural(maxLoops, 'time', 'times')}`
 }
 
 /** A plugin's reports (disclosure-plugin.tsx). */

@@ -102,17 +102,17 @@ def documents_summary(db: Any, workspace_id: Any) -> Optional[str]:
 
 def _key_may(scope: str) -> bool:
     """Any turn but a widget one; a widget turn only when its key holds ``scope``."""
-    from core.security.surface import widget_scopes, widget_turn
+    from core.security.surface import keyed_turn, widget_scopes
 
-    return not widget_turn() or scope in widget_scopes()
+    return not keyed_turn() or scope in widget_scopes()
 
 
 def _rooms_filter() -> str:
     """PRD-289 §5.6: in a room's turn, only documents no team limits and no person keeps are counted or named."""
-    from core.security.room_turn import in_a_room_turn
+    from core.security.surface import reads_only_the_shared
     from services.document_key_access import REACHABLE_WHERE
 
-    return f" AND {REACHABLE_WHERE}" if in_a_room_turn() else ""
+    return f" AND {REACHABLE_WHERE}" if reads_only_the_shared() else ""
 
 
 def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
@@ -122,7 +122,7 @@ def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
     # `sqlalchemy` is in sys.modules at that moment.
     from sqlalchemy import text
 
-    from core.security.surface import widget_team, widget_turn
+    from core.security.surface import keyed_turn, widget_team
     from core.team_access import TEAM_FILTER_CLAUSE
 
     # F155: a widget key with a team lock sees its team's documents and the shared ones.
@@ -136,7 +136,7 @@ def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
     ).fetchall()
     by_kind = {bool(report): int(n) for report, n in counts}
     # The reports the agents saved are the owner's to read, never a widget visitor's.
-    owners, reports = by_kind.get(False, 0), (0 if widget_turn() else by_kind.get(True, 0))
+    owners, reports = by_kind.get(False, 0), (0 if keyed_turn() else by_kind.get(True, 0))
     if owners + reports == 0:
         return None
     titles = [row[0] for row in db.execute(

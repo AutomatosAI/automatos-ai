@@ -22,9 +22,11 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
-import { StatsBar, type StatItem } from '@/components/shared/stats-bar'
+import { StatsBar } from '@/components/shared/stats-bar'
 import { useAgentAnalytics } from '@/hooks/use-unified-analytics'
+import { DASH, formatCount, formatMoney, formatPercent, unlessUnread } from '@/lib/analytics-figures'
 import { billingBadge } from '@/lib/analytics-usage'
+import { FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -33,15 +35,9 @@ interface Props {
 type SortField = 'name' | 'successRate' | 'avgRunTime' | 'tokensUsed' | 'cost'
 type SortDir = 'asc' | 'desc'
 
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toFixed(0)
-}
-
 /** A session agent's calls are on the user's plan: no dollar figure exists to show. */
 function formatAgentCost(agent: { cost: number; tokensUsed: number; billing?: string }): string {
-  if (agent.cost > 0) return `$${agent.cost.toFixed(2)}`
+  if (agent.cost > 0) return formatMoney(agent.cost)
   if (agent.tokensUsed > 0 && agent.billing === 'subscription') return 'plan'
   if (agent.tokensUsed > 0 && agent.billing === 'free') return 'free'
   return '-'
@@ -53,7 +49,7 @@ function formatDate(dateStr: string | null): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-function AgentExpandedPanel({ agent }: { agent: any }) {
+function AgentExpandedPanel({ agent, memoryUnread }: { agent: any; memoryUnread: boolean }) {
   const memoryTypes = agent.memoryTypes || {}
   const memoryLevels = agent.memoryLevels || {}
   const hasMemory = agent.memoryCount > 0
@@ -105,7 +101,7 @@ function AgentExpandedPanel({ agent }: { agent: any }) {
             )}
           </>
         ) : (
-          <p className="text-sm text-muted-foreground italic">No memories</p>
+          <p className="text-sm text-muted-foreground italic">{memoryUnread ? 'Memory did not load' : 'No memories'}</p>
         )}
       </div>
 
@@ -117,17 +113,17 @@ function AgentExpandedPanel({ agent }: { agent: any }) {
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Total requests</span>
-          <span className="font-medium">{agent.totalRequests > 0 ? formatNumber(agent.totalRequests) : '-'}</span>
+          <span className="font-medium">{agent.totalRequests > 0 ? formatCount(agent.totalRequests) : '-'}</span>
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Avg tokens/request</span>
           <span className="font-medium">
-            {agent.totalRequests > 0 ? formatNumber(Math.round(agent.tokensUsed / agent.totalRequests)) : '-'}
+            {agent.totalRequests > 0 ? formatCount(Math.round(agent.tokensUsed / agent.totalRequests)) : '-'}
           </span>
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Total tokens</span>
-          <span className="font-medium">{agent.tokensUsed > 0 ? formatNumber(agent.tokensUsed) : '-'}</span>
+          <span className="font-medium">{agent.tokensUsed > 0 ? formatCount(agent.tokensUsed) : '-'}</span>
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Total cost</span>
@@ -136,7 +132,7 @@ function AgentExpandedPanel({ agent }: { agent: any }) {
         {agent.cacheReadTokens > 0 && (
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Served from cache</span>
-            <span className="font-medium">{formatNumber(agent.cacheReadTokens)}</span>
+            <span className="font-medium">{formatCount(agent.cacheReadTokens)}</span>
           </div>
         )}
         {agent.errors > 0 && (
@@ -185,7 +181,8 @@ function AgentExpandedPanel({ agent }: { agent: any }) {
 }
 
 export function AnalyticsAgents({ days }: Props) {
-  const { data, isLoading } = useAgentAnalytics(days)
+  const { data, isLoading, refetch } = useAgentAnalytics(days)
+  const retry = () => { void refetch() }
   const [sortField, setSortField] = useState<SortField>('cost')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null)
@@ -247,19 +244,23 @@ export function AnalyticsAgents({ days }: Props) {
     )
   }
 
+  if (!data) return <FiguresFailed what="Agent figures" onRetry={retry} />
+  const { summary, failed } = data
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={data.someFailed} onRetry={retry} />
       <StatsBar stats={[
-        { label: 'Total Agents', value: data?.summary?.totalAgents || 0, change: `${data?.summary?.activeAgents || 0} active · ${data?.summary?.sessionAgents || 0} on Claude Code`, icon: Bot, iconColor: 'text-primary', globalIconKey: 'global_agent' },
-        { label: 'Avg Success Rate', value: `${(data?.summary?.avgSuccessRate || 0).toFixed(0)}%`, change: 'Across all agents', icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
-        { label: 'Total Tokens', value: formatNumber(data?.summary?.totalTokens || 0), change: `Last ${days} days · API + sessions`, icon: Zap, iconColor: 'text-[hsl(var(--info))]' },
-        { label: 'Total Cost', value: `$${(data?.summary?.totalCost || 0).toFixed(2)}`, change: `Last ${days} days · metered routes`, icon: DollarSign, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_cost' },
-      ]} loading={isLoading} />
+        { label: 'Total Agents', value: summary.totalAgents, change: `${summary.activeAgents} active · ${summary.sessionAgents} on Claude Code`, icon: Bot, iconColor: 'text-primary', globalIconKey: 'global_agent' },
+        { label: 'Avg Success Rate', value: unlessUnread(failed.stats && summary.avgSuccessRate === 0, formatPercent(summary.avgSuccessRate)), change: 'Across all agents', icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
+        { label: 'Total Tokens', value: unlessUnread(failed.usage, formatCount(summary.totalTokens)), change: `Last ${days} days · API + sessions`, icon: Zap, iconColor: 'text-[hsl(var(--info))]' },
+        { label: 'Total Cost', value: unlessUnread(failed.usage, formatMoney(summary.totalCost)), change: `Last ${days} days · metered routes`, icon: DollarSign, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_cost' },
+      ]} />
 
       {/* Filter */}
       <div className="flex items-center gap-3">
         <Select value={filterStatus} onValueChange={setFilterStatus}>
-          <SelectTrigger className="w-40 bg-secondary/50">
+          <SelectTrigger aria-label="Filter agents by status" className="w-40 bg-secondary/50">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
@@ -327,8 +328,8 @@ export function AnalyticsAgents({ days }: Props) {
                         <td className="p-4 hidden lg:table-cell">
                           {agent.avgRunTime > 0 ? `${agent.avgRunTime.toFixed(1)}s` : '-'}
                         </td>
-                        <td className="p-4">{agent.tokensUsed > 0 ? formatNumber(agent.tokensUsed) : '-'}</td>
-                        <td className="p-4">{formatAgentCost(agent)}</td>
+                        <td className="p-4">{failed.usage ? DASH : agent.tokensUsed > 0 ? formatCount(agent.tokensUsed) : '-'}</td>
+                        <td className="p-4">{unlessUnread(failed.usage, formatAgentCost(agent))}</td>
                         <td className="p-4 hidden lg:table-cell">
                           <Badge variant="secondary" className={`text-xs font-mono ${agent.runtime === 'cli' ? 'border-[hsl(var(--agent))]/40 text-[hsl(var(--agent))]' : ''}`}>{agent.llmModel}</Badge>
                         </td>
@@ -350,7 +351,7 @@ export function AnalyticsAgents({ days }: Props) {
                                 exit={{ opacity: 0 }}
                                 className="p-5 bg-secondary/10"
                               >
-                                <AgentExpandedPanel agent={agent} />
+                                <AgentExpandedPanel agent={agent} memoryUnread={failed.memory} />
                               </motion.div>
                             </td>
                           </motion.tr>

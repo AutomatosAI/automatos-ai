@@ -5,11 +5,15 @@
  * POST /api/readiness/check; "Checked a moment ago" when the server limits the check; no calendar row with the
  * calendar not connected (§12-Q20: no calendar in v1); and the same section under every theme, since /settings is
  * host-owned.
+ *
+ * PRD-315 1.9 — it is a card that opens and closes: "All ready" and closed when everything is; open, saying how many
+ * need setup, when something is not. A person can close it; what is newly broken opens it again.
  */
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readFileSync } from 'fs'
 import path from 'path'
+import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -35,10 +39,14 @@ vi.mock('next/link', () => ({
 }))
 
 import { CHECKED_A_MOMENT_AGO, CHECK_AGAIN, READINESS_TITLE } from '@/components/proactive/readiness-list'
+import { useCardState } from '@/components/settings/parts/use-card-state'
 import {
   BROWSER_DETAILS,
   WhatAutoDependsOn,
+  autoCardStart,
   browserReadinessItems,
+  dependsOnLine,
+  useWhatAutoDependsOn,
 } from '@/components/settings/what-auto-depends-on'
 import type { ReadinessItem } from '@/lib/proactive/types'
 import { HOST_OWNED_ROUTES } from '@/lib/theme-host/package-manifest'
@@ -57,7 +65,7 @@ const MODEL: ReadinessItem = {
   label: "Auto's model",
   detail: "Auto's model has no key to run with.",
   state: 'needs_setup',
-  fix: { label: 'Add a key', href: '/settings?tab=model-keys' },
+  fix: { label: 'Add a key', href: '/settings/models' },
   needed_by: ['brief', 'check_in'],
 }
 const SEARCH: ReadinessItem = { id: 'web_search', label: 'Web search', detail: "Didn't answer in time.", state: 'not_checked', needed_by: ['voice'] }
@@ -75,19 +83,33 @@ function serverReadiness(items: ReadinessItem[] = [CORE, MODEL, SEARCH, PUSH], c
   return { v: 1, checked_at: checkedAt, items }
 }
 
+/** The card as the Auto section draws it: among its cards, their state kept in this browser. */
+function Section() {
+  const state = useWhatAutoDependsOn()
+  const ids = useMemo(() => [state.cardId], [state.cardId])
+  const cards = useCardState(ids, autoCardStart, 'settings.auto')
+  return <WhatAutoDependsOn state={state} opening={cards.bind(state.cardId)} />
+}
+
 function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    logger: { log: () => {}, warn: () => {}, error: () => {} },
+  })
   return render(
     <QueryClientProvider client={client}>
-      <WhatAutoDependsOn />
+      <Section />
     </QueryClientProvider>,
   )
 }
+
+const cardHeader = () => screen.getByRole('button', { name: READINESS_TITLE })
 
 const rowIds = (container: HTMLElement) =>
   [...container.querySelectorAll('li[data-readiness-id]')].map((row) => row.getAttribute('data-readiness-id'))
 
 beforeEach(() => {
+  window.localStorage.clear()
   requestMock.mockReset()
   postMock.mockReset()
   voice.browser = { read: true, quick: true, capture: true }
@@ -105,7 +127,75 @@ describe("What Auto depends on: the server's items", () => {
     expect(screen.getByRole('listitem', { name: 'Automatos server: ready.' })).toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: "Auto's model: needs setup. Add a key." })).toBeInTheDocument()
     expect(screen.getByRole('listitem', { name: 'Web search: not checked.' })).toHaveAccessibleDescription("Didn't answer in time.")
-    expect(screen.getByRole('link', { name: 'Add a key' })).toHaveAttribute('href', '/settings?tab=model-keys')
+    expect(screen.getByRole('link', { name: 'Add a key' })).toHaveAttribute('href', '/settings/models')
+  })
+})
+
+describe('What Auto depends on: a card that opens and closes (PRD-315 1.9)', () => {
+  const READY_ITEMS = [CORE, PUSH]
+  const PUSH_BROKEN: ReadinessItem = { ...PUSH, state: 'needs_setup' }
+
+  it('starts closed and says "All ready" when everything is ready; opened, it lists every item', async () => {
+    requestMock.mockResolvedValueOnce(serverReadiness(READY_ITEMS))
+    renderSection()
+    await waitFor(() => expect(screen.getByTestId('card-summary')).toHaveTextContent('All ready'))
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: CHECK_AGAIN })).toBeNull()
+    fireEvent.click(cardHeader())
+    expect(screen.getByRole('listitem', { name: 'Automatos server: ready.' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: CHECK_AGAIN })).toBeInTheDocument()
+  })
+
+  it('starts open when something is not ready, says how many, and says its title once', async () => {
+    requestMock.mockResolvedValueOnce(serverReadiness())
+    renderSection()
+    await screen.findByText('Automatos server')
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('1 needs setup, 1 not checked')).toBeInTheDocument()
+    expect(screen.getAllByText(READINESS_TITLE)).toHaveLength(1)
+  })
+
+  it('stays closed once a person closes it, and opens again for something newly broken', async () => {
+    requestMock.mockResolvedValue(serverReadiness([CORE, MODEL, PUSH]))
+    const first = renderSection()
+    await screen.findByText('1 needs setup')
+    fireEvent.click(cardHeader())
+    first.unmount()
+
+    const second = renderSection()
+    await screen.findByText('1 needs setup')
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'false')
+    second.unmount()
+
+    requestMock.mockResolvedValue(serverReadiness([CORE, MODEL, PUSH_BROKEN]))
+    renderSection()
+    await screen.findByText('2 need setup')
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('stays open under the person whose Check again finds everything ready', async () => {
+    requestMock.mockResolvedValueOnce(serverReadiness([CORE, PUSH_BROKEN]))
+    postMock.mockResolvedValueOnce(serverReadiness(READY_ITEMS, '2026-10-30T08:05:00Z'))
+    renderSection()
+    await screen.findByText('1 needs setup')
+    fireEvent.click(screen.getByRole('button', { name: CHECK_AGAIN }))
+    expect(await screen.findByText('All ready')).toBeInTheDocument()
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('a list that could not be read starts open, with why and Check again', async () => {
+    requestMock.mockRejectedValueOnce(new Error('offline'))
+    renderSection()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(cardHeader()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Could not be read')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: CHECK_AGAIN })).toBeInTheDocument()
+  })
+
+  it('says what is not ready in words', () => {
+    expect(dependsOnLine([CORE])).toBe('All ready')
+    expect(dependsOnLine([CORE, SEARCH])).toBe('1 not checked')
+    expect(dependsOnLine([MODEL, PUSH_BROKEN, SEARCH])).toBe('2 need setup, 1 not checked')
   })
 })
 

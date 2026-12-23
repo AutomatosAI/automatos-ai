@@ -58,12 +58,15 @@ from consumers.chatbot.claims_by_kind import EACH_STEP_WAITS
 from consumers.chatbot.claims_not_reports import AUTOMATIC_READS  # the folded read's action (N15-1 reads it too)
 from consumers.chatbot.turn_parts import turn_parts, turn_parts_frames  # PRD-268 US-C12c
 from modules.tools.execution.call_effects import (
-    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, SIGN_IN_LINK_ONLY,
-    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
+    AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, ROOM_LINKED, ROOM_LINKED_SAID,
+    ROOM_THERE, ROOM_THERE_SAID, SENT_BACK, SIGN_IN_LINK_ONLY,
+    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, command_exit_reason,
+    command_failed, done_effects,
 )
 from modules.tools.execution.card_raised import ALREADY_WAITING, already_waiting, is_waiting, receipt_effect
 from modules.tools.execution.claims_in_place import READ_AHEAD
 from modules.tools.execution.composio_action import is_slug
+from modules.tools.execution.key_card import looks_like_a_key  # PRD-287 US-502: a key is never a subject
 from modules.tools.execution.owner_reasons import ACTS_ON, OWNER_REASON, SENT_WRONG, failed_inside, said_in
 from modules.tools.execution.tool_execution_tracker import TRACKERS_MADE
 from modules.tools.execution.turn_account import auto_speaks, is_read, thing_of, what_it_did
@@ -95,7 +98,8 @@ _SAID = {SENT_BACK: "sent back to its agent", AGENT_SET: "agent set",
          STATUS_IGNORED_SAID: "status ignored: a re-brief sends the card back by itself",  # FX-013
          GIVEN_AGAIN: "given to another agent; it runs again from its brief",  # N17-1
          NOT_A_STANDING_RULE: "saved as a memory, not a standing rule",  # N17-4 (F447)
-         SIGN_IN_NEEDED: SIGN_IN_LINK_ONLY}  # PRD-286 Wave 4: a connect that handed over a sign-in link
+         SIGN_IN_NEEDED: SIGN_IN_LINK_ONLY,  # PRD-286 Wave 4: a connect that handed over a sign-in link
+         ROOM_LINKED: ROOM_LINKED_SAID, ROOM_THERE: ROOM_THERE_SAID}  # PRD-312 US-312-02: room made from chat
 # Calls whose name reads badly as "<thing> <past verb>".
 _OWN_WORDS = {"assign_tool_to_agent": "tool added", "unassign_tool_from_agent": "tool removed"}
 DOCUMENT_MADE = "document made"   # F351: the calls that make a document the owner finds in Deliverables
@@ -103,14 +107,18 @@ GET_TASK = "platform_get_task"     # P256-FIX-N17-6: its answer on the owner's c
 _NAME_KEYS = ("title", "document_title", "agent_name", "name", "filename", "file_name")
 _CARD_KEYS = ("task_id", "task_number", "number")
 _CARD_NUMBER = re.compile(r"#?0*(\d+(?:\.\d+)?)")   # a card's number however it is written (F449)
-# The UI's pages for what a call touched (frontend/lib/ticket-links.ts, the agents page).
-CARD_LINK = "/command-center?tab=board&task_id={id}"
-AGENT_LINK = "/agents?agent={id}"
+# The UI's pages for what a call touched (frontend/lib/ticket-links.ts, the agent page at /agents/<id>).
+# PRD-292 D14: the section form, now Automatos Go (#79) reads it; old ?tab= links still redirect.
+CARD_LINK = "/command-center/board?task_id={id}"
+AGENT_LINK = "/agents/{id}"
 
 
-def _refused(result: Any) -> bool:
-    """The tracker's test (F108): a result that says it failed."""
-    return isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)
+def _refused(result: Any, action: str = "") -> bool:
+    """The tracker's test (F108): a result that says it failed, or a failed ``sandbox_exec`` command."""
+    if not isinstance(result, dict):
+        return False
+    return (result.get("success") is False or result.get("successful") is False
+            or command_failed(action, result))
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -137,7 +145,7 @@ def _name(answers: Sequence[Dict[str, Any]], params: Dict[str, Any]) -> str:
     for source in (*answers, params):
         for key in _NAME_KEYS:
             said = source.get(key)
-            if isinstance(said, str) and said.strip():
+            if isinstance(said, str) and said.strip() and not looks_like_a_key(said):
                 return _one_line(said, SUBJECT_CHARS)
     return ""
 
@@ -180,7 +188,7 @@ def _reason(action: str, answers: Sequence[Dict[str, Any]]) -> str:
         said = answer.get("error") or answer.get("message")
         if isinstance(said, str) and said.strip():
             return failed_inside(action, said) or _one_line(said, REASON_CHARS)
-    return FAILED
+    return command_exit_reason(action, answers) or FAILED
 
 
 def _acts_on(answers: Sequence[Dict[str, Any]]) -> Dict[str, str]:
@@ -196,7 +204,7 @@ def receipt(action: str, params: Dict[str, Any], result: Any) -> Receipt:
     answers = answers_in(result)
     if is_waiting(result):
         return _waiting_receipt(action, _subject(answers, params), result)
-    refused = _refused(result)
+    refused = _refused(result, action)
     reads = is_read(action)
     return {
         "action": action,
@@ -305,7 +313,8 @@ TRIED_LINE = "I tried to {what} and it didn't go through: {reason}."
 _TRIED = {"update_task_status": "move the card", "update_task": "change the card", "send_back": "send the card back",
           "assign_tool_to_agent": "give the agent that tool",
           "unassign_tool_from_agent": "take that tool off the agent",
-          "store_memory": "save that to memory", "execute_playbook": "run the playbook"}
+          "store_memory": "save that to memory", "execute_playbook": "run the playbook",
+          "sandbox_exec": "run the command"}
 _VERBS = ("create", "update", "delete", "cancel", "assign", "approve", "reject", "schedule", "run", "send", "submit",
           "install", "pause", "resume", "upload", "add", "remove", "publish", "set", "generate", "make", "move", "post")
 

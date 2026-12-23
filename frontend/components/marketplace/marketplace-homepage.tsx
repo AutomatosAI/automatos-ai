@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
@@ -23,7 +23,15 @@ import { SyncButton } from './cloud/sync-button'
 import { CloudItemsLayer } from './cloud/cloud-items-layer'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { useMarketplaceTabs } from './marketplace-tab-set'
-import { MEMBER_LEDE, POPULAR_TITLE, VISITOR_EYEBROW, VISITOR_LEDE } from './public/copy'
+import {
+  ENTERPRISE_VISITOR_EYEBROW,
+  ENTERPRISE_VISITOR_LEDE,
+  MEMBER_LEDE,
+  POPULAR_TITLE,
+  VISITOR_EYEBROW,
+  VISITOR_LEDE,
+} from './public/copy'
+import { isEnterprise } from '@/lib/auth-edition'
 import { apiClient, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { useFeaturedItems, useToggleFeatured } from '@/hooks/use-marketplace-api'
@@ -38,7 +46,7 @@ export interface MarketplaceItem {
   type: string
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   icon?: string
   category?: string
   tags: string[]
@@ -135,14 +143,14 @@ function FeaturedBanner({ items, isAdmin, onItemClick }: { items: MarketplaceIte
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   {isAdmin && (
-                    <Button
+                    <Button aria-label="Toggle featured"
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-primary/60 hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); toggleFeatured.mutate({ id: item.id, type: item.type }) }}
                       disabled={toggleFeatured.isLoading}
                     >
-                      <Star className="h-3 w-3 fill-current" />
+                      <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                     </Button>
                   )}
                   <span className="text-xs text-muted-foreground">{formatInstalls(item.install_count)}</span>
@@ -194,7 +202,7 @@ function RecommendationsRail({ items, title, onItemClick }: { items: Marketplace
                 {item.icon && <span className="text-2xl">{item.icon}</span>}
                 <div className="min-w-0">
                   <p className="font-medium text-sm truncate">{item.name}</p>
-                  <p className="text-xs text-muted-foreground">{item.creator_name}</p>
+                  <p className="text-xs text-muted-foreground">{item.creator_name || 'Unknown'}</p>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{item.description}</p>
@@ -216,6 +224,80 @@ function RecommendationsRail({ items, title, onItemClick }: { items: Marketplace
 
 // ── Main Page ───────────────────────────────────────────────────────
 
+const SCROLL_FADE_THRESHOLD_PX = 2
+
+function MarketplaceCategoryTabList({ selectedTab }: { selectedTab: string }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState({ left: false, right: false })
+
+  const updateFade = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const maxScroll = el.scrollWidth - el.clientWidth
+    const nextLeft = el.scrollLeft > SCROLL_FADE_THRESHOLD_PX
+    const nextRight = maxScroll > SCROLL_FADE_THRESHOLD_PX && el.scrollLeft < maxScroll - SCROLL_FADE_THRESHOLD_PX
+    setFade((prev) => (prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight }))
+  }, [])
+
+  useEffect(() => {
+    updateFade()
+    const el = listRef.current
+    if (!el) return
+    window.addEventListener('resize', updateFade)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateFade) : null
+    observer?.observe(el)
+    return () => {
+      window.removeEventListener('resize', updateFade)
+      observer?.disconnect()
+    }
+  }, [updateFade])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    if (list.scrollWidth > list.clientWidth) {
+      const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+      active?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+    }
+    updateFade()
+  }, [selectedTab, updateFade])
+
+  return (
+    <div className="relative inline-flex max-w-full overflow-hidden rounded-full">
+      <TabsList
+        ref={listRef}
+        aria-label="Marketplace categories"
+        onScroll={updateFade}
+        className="bg-secondary/50 max-w-full overflow-x-auto scrollbar-hide"
+      >
+        {CATEGORY_TABS.map((tab) => {
+          const Icon = TAB_ICONS[tab.value]
+          return (
+            <TabsTrigger key={tab.value} value={tab.value} className="flex items-center gap-1.5 shrink-0">
+              {Icon && <Icon className="h-4 w-4 shrink-0" />}
+              {tab.label}
+            </TabsTrigger>
+          )
+        })}
+      </TabsList>
+      {fade.left && (
+        <div
+          aria-hidden="true"
+          data-testid="marketplace-tabs-fade-left"
+          className="pointer-events-none absolute inset-y-0 left-0 w-10 rounded-l-full bg-gradient-to-r from-background via-background/80 to-transparent"
+        />
+      )}
+      {fade.right && (
+        <div
+          aria-hidden="true"
+          data-testid="marketplace-tabs-fade-right"
+          className="pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-full bg-gradient-to-l from-background via-background/80 to-transparent"
+        />
+      )}
+    </div>
+  )
+}
+
 function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: string; workspaceId: string }) {
   const searchParams = useSearchParams()
   const [opened] = useState(() => openedMarketplaceTab(searchParams?.get('tab')))
@@ -230,17 +312,7 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
       transition={{ duration: 0.5, delay: 0.3 }}
     >
       <Tabs value={selectedTab} onValueChange={setSelectedTab} className="space-y-6">
-        <TabsList className="bg-secondary/50">
-          {CATEGORY_TABS.map((tab) => {
-            const Icon = TAB_ICONS[tab.value]
-            return (
-              <TabsTrigger key={tab.value} value={tab.value} className="flex items-center gap-1.5">
-                {Icon && <Icon className="h-4 w-4" />}
-                {tab.label}
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
+        <MarketplaceCategoryTabList selectedTab={selectedTab} />
 
         <TabsContent value={THEMES_TAB_VALUE} className="mt-0">
           <tabs.Themes searchQuery={searchQuery} link={link?.tab === THEMES_TAB_VALUE ? link : null} />
@@ -256,10 +328,6 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
 
         <TabsContent value="recipes" className="mt-0">
           <MarketplacePlaybooksTab searchQuery={searchQuery} />
-        </TabsContent>
-
-        <TabsContent value="llms" className="mt-0">
-          <tabs.Llms searchQuery={searchQuery} />
         </TabsContent>
 
         <TabsContent value="capabilities" className="mt-0">
@@ -340,11 +408,11 @@ export function MarketplaceHomepage() {
       <PageHeader
         title="Community"
         titleAccent="Marketplace"
-        eyebrow={signedIn ? 'Workspace · what to install' : VISITOR_EYEBROW}
-        lede={signedIn ? MEMBER_LEDE : VISITOR_LEDE}
+        eyebrow={signedIn ? 'Workspace · what to install' : isEnterprise ? ENTERPRISE_VISITOR_EYEBROW : VISITOR_EYEBROW}
+        lede={signedIn ? MEMBER_LEDE : isEnterprise ? ENTERPRISE_VISITOR_LEDE : VISITOR_LEDE}
         actions={
           <>
-            <SyncButton />
+            {signedIn && <SyncButton />}
             {isSuperAdmin && (
               <AdminWorkspaceSwitcher onWorkspaceChange={handleAdminWorkspaceChange} />
             )}
@@ -378,7 +446,7 @@ export function MarketplaceHomepage() {
       <RecommendationsRail items={recItems} title={signedIn ? 'Recommended for You' : POPULAR_TITLE} onItemClick={setSelectedItem} />
 
       {/* ── Category Tabs ───────────────────────────────────── */}
-      <CloudItemsLayer />
+      {signedIn && <CloudItemsLayer />}
       <MarketplaceCategoryTabs searchQuery={searchQuery} workspaceId={effectiveWorkspaceId} />
 
       {/* A ?tab=&item=&add=1 link's detail modal, for every tab but Themes (PRD-270 K22) */}

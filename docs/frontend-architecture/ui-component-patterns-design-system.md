@@ -10,7 +10,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/marketplace/WidgetCard.tsx](frontend/components/marketplace/WidgetCard.tsx)
 - [frontend/components/marketplace/WidgetGrid.tsx](frontend/components/marketplace/WidgetGrid.tsx)
 - [frontend/components/providers.tsx](frontend/components/providers.tsx)
-- [frontend/components/settings/SystemIconsSettingsTab.tsx](frontend/components/settings/SystemIconsSettingsTab.tsx)
+- [frontend/components/settings/sections/icons/icons-section.tsx](frontend/components/settings/sections/icons/icons-section.tsx)
 - [frontend/components/shared/empty-state.tsx](frontend/components/shared/empty-state.tsx)
 - [frontend/components/shared/icon-selector.tsx](frontend/components/shared/icon-selector.tsx)
 - [frontend/components/shared/index.ts](frontend/components/shared/index.ts)
@@ -170,12 +170,11 @@ The `PremiumIcon` component [frontend/components/shared/premium-icon.tsx:8-14]()
 - If a styled icon fails to load, it falls back to the default style [frontend/components/shared/premium-icon.tsx:38-40]().
 
 ### Icon Style Management
-The `SystemIconsSettingsTab` [frontend/components/settings/SystemIconsSettingsTab.tsx:1-396]() allows administrators to configure system-wide icon mappings and the active icon style.
-- It defines `ICON_STYLES` [frontend/components/settings/SystemIconsSettingsTab.tsx:37-86]() which are available for selection.
-- It also defines `ICON_SECTIONS` [frontend/components/settings/SystemIconsSettingsTab.tsx:88-166]() for categorizing icon mappings (e.g., "Sidebar Navigation", "Platform Entities", "Agent Categories").
-- The `useSystemIcons` hook [frontend/hooks/use-system-config-api.ts:112-133]() fetches the current icon mappings, and `useUpdateSystemConfigKey` [frontend/hooks/use-system-config-api.ts:400-419]() is used to persist changes.
+Settings → Icons (`IconsSection`, [frontend/components/settings/sections/icons/]()) lets the install's operator set the active icon style and the install-wide icon mappings.
+- `ICON_STYLES` and `ICON_GROUPS` ([frontend/components/settings/sections/icons/copy.ts]()) list the styles and the places, in four groups: Sidebar, Platform things, Agent categories, Skill domains.
+- `useIconsRead` ([frontend/components/settings/sections/icons/use-icons-read.ts]()) reads both values and saves them through `apiClient.updateSystemConfigKey`, then invalidates the keys `useSystemIcons` [frontend/hooks/use-system-config-api.ts:112-133]() and `useIconStyle` read, so every icon follows.
 
-**Sources:** [frontend/config/iconRegistry.json:1-7336](), [frontend/components/shared/premium-icon.tsx:8-55](), [frontend/components/shared/icon-selector.tsx:35-43](), [frontend/components/settings/SystemIconsSettingsTab.tsx:37-166](), [frontend/hooks/use-system-config-api.ts:95-133](), [frontend/hooks/use-system-config-api.ts:400-419]()
+**Sources:** [frontend/config/iconRegistry.json:1-7336](), [frontend/components/shared/premium-icon.tsx:8-55](), [frontend/components/shared/icon-selector.tsx:35-43](), [frontend/components/settings/sections/icons/copy.ts](), [frontend/hooks/use-system-config-api.ts:95-133]()
 
 ---
 

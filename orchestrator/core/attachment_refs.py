@@ -25,6 +25,14 @@ on failure. These renderers therefore only speak for parts the resolver will
 *not* touch on this turn: attachments from earlier turns, and parts that never
 carried an ``attachment_id`` at all.
 
+A ``picture`` part (PRD-310) is the marker a picture sent inside a request
+leaves in the saved message: ``{"type": "picture", "mediaType": ...}``, never
+its bytes. Both renderers write ``PICTURE_NOTE`` for it, which states no
+verdict either: on the turn the picture came with, the picture follows in the
+same message (``modules.attachments.turn_picture``); on any later turn only
+the note is there. The person's words read for memory, titles and search
+(``PromptAnalyzer.extract_latest_user_text``) leave it out.
+
 Lives in ``core`` rather than ``modules.attachments`` so the context package
 can use it without opening a new feature-to-feature import edge — see the
 ``feature-module-independence`` contract in ``.importlinter``.
@@ -37,6 +45,16 @@ from typing import Any, Iterable, Optional
 # Suffix marking a file whose content is NOT in the current prompt. Only ever
 # applied to parts the resolver is not resolving on this turn.
 UNAVAILABLE_SUFFIX = "content not available"
+
+# PRD-310: the saved marker of a picture sent inside a request, and what a prompt says for it.
+PICTURE_PART = "picture"
+PICTURE_NOTE = ("[A picture came with this message. Pictures are not kept: only the turns this message "
+                "started were shown it.]")
+
+
+def is_picture_part(part: Any) -> bool:
+    """Whether ``part`` is the marker a picture sent inside a request left (PRD-310)."""
+    return isinstance(part, dict) and part.get("type") == PICTURE_PART
 
 
 def render_unresolved_file_part(

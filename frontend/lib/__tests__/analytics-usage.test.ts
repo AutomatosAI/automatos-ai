@@ -70,7 +70,7 @@ describe('agents', () => {
       { key: '1', request_count: 211, input_tokens: 4, output_tokens: 1, total_tokens: 5, total_cost: 0.4, label: 'Auto', model_id: 'anthropic/claude-opus-4.6', provider: 'openrouter', provider_label: 'OpenRouter', billing: 'metered' },
       { key: 'unknown', request_count: 4, input_tokens: 1, output_tokens: 1, total_tokens: 2, total_cost: 9 },
     ])
-    expect(rows.map((r) => r.name)).toEqual(['Agent #999', 'Auto', 'Bob', 'Researcher'])
+    expect(rows.map((r) => r.name)).toEqual(['Deleted agent', 'Auto', 'Bob', 'Researcher'])
     expect(rows[2]).toMatchObject({ runtime: 'cli', modelLabel: 'Claude Code · fable', cacheReadTokens: 117000, billing: 'subscription' })
     expect(rows[0].status).toBe('deleted')
     // the system agent is not in the workspace list: the backend's label names it,

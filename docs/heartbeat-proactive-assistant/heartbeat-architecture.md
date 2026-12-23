@@ -36,7 +36,7 @@ Sources: [orchestrator/services/heartbeat_service.py:1-4]()
 
 ## System Overview
 
-The heartbeat system consists of periodic ticks managed by the `HeartbeatService` [orchestrator/services/heartbeat_service.py:135-143](). It also serves as the primary health monitoring loop for system "primitives" (Chat, Memory, RAG, etc.), emitting status updates to the Command Centre [orchestrator/services/heartbeat_service.py:34-42]().
+The heartbeat system consists of periodic ticks managed by the `HeartbeatService` [orchestrator/services/heartbeat_service.py:135-143](). It also serves as the primary health monitoring loop for system "primitives" (Chat, Memory, RAG, etc.), emitting status updates to the Command Center [orchestrator/services/heartbeat_service.py:34-42]().
 
 ### Architecture Diagram: Heartbeat System Components
 

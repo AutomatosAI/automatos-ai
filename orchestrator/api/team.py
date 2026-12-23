@@ -15,7 +15,7 @@ from core.auth.step_up import require_step_up
 from config import config
 from modules.policy.roles import WorkspaceRole
 from core.workspaces.invitations import (
-    INVITATIONS_OFF, WorkspaceInvitation, invitations_available, invite_member_to_workspace,
+    DEFAULT_INVITE_ROLE, INVITATIONS_OFF, WorkspaceInvitation, invitations_available, invite_member_to_workspace,
 )
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
@@ -57,7 +57,7 @@ _resolve_internal_user_id = resolve_internal_user_id
 
 class InviteMemberRequest(BaseModel):
     email: EmailStr
-    role: str = "member"
+    role: str = DEFAULT_INVITE_ROLE
 
 class UpdateMemberRoleRequest(BaseModel):
     role: str
@@ -239,6 +239,7 @@ async def invite_member(
     if not inviter_internal_id:
         raise HTTPException(401, "Inviter user not found in database")
 
+    actor_role = _actor_workspace_role(db, ctx)
     try:
         invitation = await invite_member_to_workspace(
             db=db,
@@ -247,6 +248,7 @@ async def invite_member(
             role=request.role,
             inviter_internal_id=inviter_internal_id,
             inviter_email=ctx.user.email if ctx.user else None,
+            actor_role=actor_role,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -261,6 +263,32 @@ async def invite_member(
         expires_at=invitation.expires_at.isoformat(),
         created_at=invitation.created_at.isoformat()
     )
+
+def _actor_workspace_role(db: Session, ctx: RequestContext) -> Optional[str]:
+    """Return 'super_admin' for platform super-admins, 'owner' for local anonymous,
+    else the actor's resolved workspace role (active member row or legacy owner).
+
+    Fails closed (returns empty string, never None) on any authenticated request whose
+    workspace role cannot be resolved so admin-only boundaries are never bypassed.
+    """
+    from core.auth.super_admin import SUPER_ADMIN_ROLE
+    from core.auth.workspace_permission import resolve_workspace_role
+    from modules.policy.roles import WorkspaceRole
+
+    user = getattr(ctx, "user", None)
+    if getattr(user, "system_role", None) == SUPER_ADMIN_ROLE:
+        return SUPER_ADMIN_ROLE
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type == "anonymous":
+        return WorkspaceRole.OWNER.value
+    if auth_type is None:
+        return None
+    try:
+        resolved = resolve_workspace_role(db, ctx)
+    except AttributeError:
+        resolved = None
+    return resolved or ""
+
 
 def _membership_refusal(refused: Exception) -> HTTPException:
     """The Team page's answer to a membership change ``core.auth.people`` refused: 404 for a member
@@ -281,14 +309,18 @@ def update_member_role(
 ):
     """Change a member's role (through the people service, ``core.auth.people``, which holds the
     rules: the member must be in this workspace, and its one owner stays its one owner, F152)."""
-    try:
-        old_role = people.change_member_role(db, workspace_id, member_id, request.role)
-    except (people.MemberNotFound, people.MembershipRefused) as refused:
-        raise _membership_refusal(refused) from None
-
     actor_internal_id = _resolve_internal_user_id(db, ctx)
     if not actor_internal_id:
         raise HTTPException(401, "Acting user not found in database")
+
+    actor_role = _actor_workspace_role(db, ctx)
+    try:
+        old_role = people.change_member_role(
+            db, workspace_id, member_id, request.role, actor_role=actor_role,
+        )
+    except (people.MemberNotFound, people.MembershipRefused) as refused:
+        raise _membership_refusal(refused) from None
+
     audit = AuditService(db)
     audit.log(
         workspace_id=workspace_id,
@@ -334,13 +366,10 @@ async def remove_member(
     except (people.MemberNotFound, people.MembershipRefused) as refused:
         raise _membership_refusal(refused) from None
 
-    actor_internal_id = _resolve_internal_user_id(db, ctx)
-    if not actor_internal_id:
-        raise HTTPException(401, "Acting user not found in database")
     audit = AuditService(db)
     audit.log(
         workspace_id=workspace_id,
-        user_id=actor_internal_id,
+        user_id=None,  # the caller, filled in by the writer: a person, or a key
         action="member:removed",
         resource_type="member",
         resource_id=str(member_id),
@@ -412,20 +441,18 @@ async def revoke_pending_invitation(
         except Exception as e:
             logger.error("Failed to revoke Clerk invitation %s: %s", invitation.clerk_invitation_id, e)
 
+    email = invitation.email
     db.delete(invitation)
     db.commit()
 
-    actor_internal_id = _resolve_internal_user_id(db, ctx)
-    if actor_internal_id:
-        audit = AuditService(db)
-        audit.log(
-            workspace_id=workspace_id,
-            user_id=actor_internal_id,
-            action="invitation:revoked",
-            resource_type="invitation",
-            resource_id=str(invitation_id),
-            details={"email": invitation.email},
-        )
+    AuditService(db).log(
+        workspace_id=workspace_id,
+        user_id=None,  # the caller, filled in by the writer: a person, or a key
+        action="invitation:revoked",
+        resource_type="invitation",
+        resource_id=str(invitation_id),
+        details={"email": email},
+    )
     return {"status": "success"}
 
 

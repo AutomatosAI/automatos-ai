@@ -20,10 +20,12 @@ from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
 from core.workspace_client import WorkspaceClient
+from core.workspaces.audit_capture import changes_to, record_new
 from modules.documents.thumbnails.schedule import thumbnail_after_report
 # F321: one rollup and one wording for every report's numbers; re-exported here,
 # where the report writers and the rerun estimate import it from.
 from services.report_metrics import compute_execution_metrics as compute_execution_metrics
+from services.tool_call_markup import as_written
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +153,9 @@ class ReportService:
         linked_task_ids: Optional[List[int]] = None,
         requires_approval: bool = False,
     ) -> Dict[str, Any]:
-        """Create a report: write file to workspace + insert DB row."""
+        """Create a report: write file to workspace + insert DB row. PRD-315 2.3: a tool call the model
+        wrote into its text is not saved."""
+        content, summary = as_written(content), as_written(summary)
 
         import uuid as _uuid
         now = datetime.now(timezone.utc)
@@ -233,6 +237,7 @@ class ReportService:
             )
             row = result.fetchone()
             report_id = str(row[0]) if row else None
+            record_new(self.db, "agent_reports", id=report_id)
 
             # PRD-128: dispatch report_submitted before commit so the
             # notification row joins the same transaction as the report
@@ -309,7 +314,10 @@ class ReportService:
             }
 
         except Exception as e:
+            from core.services.notification_once import bell_row_lost
+
             self.db.rollback()
+            bell_row_lost()  # PRD-315 3.4: its bell row went with it, so the notice after this one still rings
             logger.error("[ReportService] DB insert failed: %s", e, exc_info=True)
             return {"success": False, "error": f"Database insert failed: {e}"}
 
@@ -391,7 +399,7 @@ class ReportService:
                 "heartbeat_result_id": row.heartbeat_result_id,
                 "report_type": row.report_type,
                 "title": row.title,
-                "summary": row.summary,
+                "summary": as_written(row.summary),
                 "status": row.status,
                 "file_path": row.file_path,
                 "file_type": row.file_type,
@@ -445,7 +453,7 @@ class ReportService:
             "heartbeat_result_id": row.heartbeat_result_id,
             "report_type": row.report_type,
             "title": row.title,
-            "summary": row.summary,
+            "summary": as_written(row.summary),
             "status": row.status,
             "file_path": row.file_path,
             "file_type": row.file_type,
@@ -464,7 +472,7 @@ class ReportService:
             ws_client = WorkspaceClient(str(self.workspace_id))
             file_result = await ws_client.read_file(row.file_path)
             if file_result.get("success", False):
-                report["content"] = file_result.get("content", "")
+                report["content"] = as_written(file_result.get("content", ""))
             else:
                 report["content"] = None
                 report["content_error"] = file_result.get("error", "Could not read file")
@@ -483,26 +491,27 @@ class ReportService:
         if grade < 1 or grade > 5:
             return {"success": False, "error": "Grade must be between 1 and 5"}
 
-        result = self.db.execute(
-            text("""
-                UPDATE agent_reports
-                SET grade = :grade,
-                    grade_notes = :grade_notes,
-                    graded_by = :graded_by,
-                    graded_at = NOW(),
-                    updated_at = NOW()
-                WHERE id = :report_id AND workspace_id = :workspace_id
-                RETURNING id
-            """),
-            {
-                "report_id": report_id,
-                "workspace_id": str(self.workspace_id),
-                "grade": grade,
-                "grade_notes": grade_notes,
-                "graded_by": graded_by,
-            },
-        )
-        row = result.fetchone()
+        with changes_to(self.db, "agent_reports", id=report_id):
+            result = self.db.execute(
+                text("""
+                    UPDATE agent_reports
+                    SET grade = :grade,
+                        grade_notes = :grade_notes,
+                        graded_by = :graded_by,
+                        graded_at = NOW(),
+                        updated_at = NOW()
+                    WHERE id = :report_id AND workspace_id = :workspace_id
+                    RETURNING id
+                """),
+                {
+                    "report_id": report_id,
+                    "workspace_id": str(self.workspace_id),
+                    "grade": grade,
+                    "grade_notes": grade_notes,
+                    "graded_by": graded_by,
+                },
+            )
+            row = result.fetchone()
         self.db.commit()
 
         if not row:
@@ -616,7 +625,7 @@ class ReportService:
             "agent_name": row.agent_name,
             "report_type": row.report_type,
             "title": row.title,
-            "summary": row.summary,
+            "summary": as_written(row.summary),
             "status": row.status,
             "file_path": row.file_path,
             "metrics": row.metrics if isinstance(row.metrics, dict) else json.loads(row.metrics or "{}"),
@@ -624,7 +633,7 @@ class ReportService:
         }
 
         if file_result.get("success"):
-            report_data["content"] = file_result.get("content", "")
+            report_data["content"] = as_written(file_result.get("content", ""))
         else:
             report_data["content"] = None
             report_data["content_error"] = file_result.get("error", "Could not read report file")

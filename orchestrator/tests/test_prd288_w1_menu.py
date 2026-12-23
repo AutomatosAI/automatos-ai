@@ -2,8 +2,8 @@
 
 * For a hosted system admin on a plan that shows everything, the document equals a literal:
   every field of every entry is written out here, so a change to the menu is a visible diff.
-* Core decides who sees an entry, with the browser's results until now: a member who is not a
-  system admin sees neither Workspace Admin nor Settings; the local edition has no Team and no
+* Core decides who sees an entry: a member who is not a system admin sees no Workspace Admin, and
+  sees Settings (PRD-293 §4.4); the local edition has no Team and no
   Workspace Admin; enterprise has Team and no Workspace Admin; a plan hides Team or Analytics
   only by saying false, and a plan that says nothing hides nothing. A group left empty is not sent.
 * ``match`` gives the answers ``resolveActiveMenuId`` gives (``frontend/lib/studio-menu.ts``) for
@@ -55,26 +55,56 @@ def _entry(id_: str, label: str, short: str, desc: Optional[str], href: str, ico
             "icon": icon, "icon_key": icon_key, "external": external, "match": match}
 
 
+def _with_children(entry: Dict[str, object], *children: Dict[str, object]) -> Dict[str, object]:
+    """PRD-291 §4.10: an entry with sub-entries carries ``children`` after its other fields."""
+    return {**entry, "children": list(children)}
+
+
+def _child(id_: str, label: str, href: str) -> Dict[str, object]:
+    return {"id": id_, "label": label, "href": href, "match": [href]}
+
+
 EVERYTHING = {
     "schema": "automatos-menu/v1",
     "sections": [
         {"id": "operations", "label": "OPERATIONS", "module": None, "entries": [
             _entry("chat", "Chat", "Chat", "Your AI workspace", "/chat",
                    "messages-square", "nav_chat", ["/chat"]),
-            _entry("cmd", "Command Centre", "Command Centre", "Your AI workforce at a glance", "/command-center",
-                   "layout-dashboard", "nav_activity", ["/command-center", "/activity"]),
+            _with_children(
+                _entry("cmd", "Command Center", "Command Center", "Your AI workforce at a glance", "/command-center",
+                       "layout-dashboard", "nav_activity", ["/command-center", "/activity"]),
+                _child("cmd/summary", "Summary", "/command-center"),
+                _child("cmd/board", "Board", "/command-center/board"),
+                _child("cmd/calendar", "Calendar", "/command-center/calendar"),
+                _child("cmd/activity", "Activity", "/command-center/activity"),
+                _child("cmd/watchlist", "Watchlist", "/command-center/watchlist"),
+                _child("cmd/questions", "Questions", "/command-center/questions"),
+                _child("cmd/governance", "Governance", "/command-center/governance"),
+            ),
             _entry("assign", "Assignments", "Assignments", "Plan, schedule & orchestrate", "/assignments",
                    "clipboard-list", "nav_assignments", ["/assignments", "/missions/", "/playbooks"]),
             _entry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",
                    "package", "nav_workspace", ["/deliverables"]),
         ]},
         {"id": "workforce", "label": "WORKFORCE", "module": None, "entries": [
-            _entry("agents", "Agent Management", "Agents", "Manage AI agents and skills", "/agents",
-                   "bot", "nav_agents", ["/agents"]),
+            _with_children(
+                _entry("agents", "Agent Management", "Agents", "Manage AI agents and skills", "/agents",
+                       "bot", "nav_agents", ["/agents"]),
+                _child("agents/roster", "Roster", "/agents"),
+                _child("agents/org-chart", "Org Chart", "/agents/org-chart"),
+                _child("agents/skills", "Skills", "/agents/skills"),
+            ),
             _entry("tools", "Tools & Integrations", "Tools", "Development and utility tools", "/tools",
                    "plug-zap", "nav_tools", ["/tools"]),
-            _entry("kb", "Knowledge Base", "Knowledge", "Documents, databases & code", "/documents",
-                   "library", "nav_knowledge", ["/documents"]),
+            _with_children(
+                _entry("kb", "Knowledge Base", "Knowledge", "Documents, databases & code", "/documents",
+                       "library", "nav_knowledge", ["/documents"]),
+                _child("kb/documents", "Documents", "/documents"),
+                _child("kb/database", "Database", "/documents/database"),
+                _child("kb/codegraph", "CodeGraph", "/documents/codegraph"),
+                _child("kb/knowledge-graph", "Knowledge Graph", "/documents/knowledge-graph"),
+                _child("kb/memory", "Memory", "/documents/memory"),
+            ),
             _entry("market", "Marketplace", "Marketplace", "Discover agents, playbooks", "/marketplace",
                    "store", "nav_marketplace", ["/marketplace"]),
         ]},
@@ -89,7 +119,7 @@ EVERYTHING = {
     ],
     "footer": [
         _entry("docs", "Docs", "Docs", None, "https://docs.automatos.app", "book-open", None, [], external=True),
-        _entry("settings", "Settings", "Settings", "Profile, API keys, preferences", "/settings",
+        _entry("settings", "Settings", "Settings", "Your profile, the workspace and the install", "/settings",
                "settings", "nav_settings", ["/settings"]),
     ],
 }
@@ -162,10 +192,21 @@ def test_core_serves_studios_eleven_entries_in_studios_order(monkeypatch):
 
 
 @pytest.mark.parametrize("edition", ["saas", "local", "enterprise"])
-def test_a_member_who_is_not_a_system_admin_sees_neither_workspace_admin_nor_settings(monkeypatch, edition):
+def test_a_member_who_is_not_a_system_admin_sees_settings_and_not_workspace_admin(monkeypatch, edition):
+    """PRD-293 §4.4: every member has at least Settings' You group, so the entry is served to all."""
     menu = _menu(monkeypatch, edition, system_role="user")
     assert "admin" not in _ids(menu)
-    assert _footer_ids(menu) == ["docs"]
+    assert _footer_ids(menu) == ["docs", "settings"]
+    assert menu["footer"] == EVERYTHING["footer"]
+
+
+def test_settings_carries_no_sub_entries_and_is_active_under_every_section_address(monkeypatch):
+    """PRD-293 §4.4: the section list is drawn in the page, where each section has its own gate."""
+    menu = _menu(monkeypatch, "saas", system_role="user")
+    (settings,) = [entry for entry in menu["footer"] if entry["id"] == "settings"]
+    assert "children" not in settings
+    for path in ("/settings", "/settings/profile", "/settings/prompts", "/settings/cloud-sync"):
+        assert _active_id(menu, path) == "settings"
 
 
 def test_the_local_edition_has_no_team_and_no_workspace_admin(monkeypatch):

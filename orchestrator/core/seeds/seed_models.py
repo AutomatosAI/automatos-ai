@@ -6,8 +6,6 @@ Seeds the llm_models table with default OpenAI and Anthropic models.
 """
 
 import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import text
 from core.database.database import get_db_session
@@ -213,11 +211,11 @@ def seed_models():
         from core.seeds.install_policy_seed import active_seed_policy
 
         # PRD-285: the install's own model server's models, before an install lock has the last word.
-        sync_own_server_catalog(db, config.OWN_MODEL_MODELS, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+        sync_own_server_catalog(db, config.OWN_MODEL_MODELS)
         policy = active_seed_policy()
         if policy is not None:
-            sync_locked_bedrock_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
-            sync_locked_own_server_catalog(db, policy, default_workspace_id=config.DEFAULT_WORKSPACE_ID)
+            sync_locked_bedrock_catalog(db, policy)
+            sync_locked_own_server_catalog(db, policy)
 
         # Verify
         result = db.execute(text("SELECT COUNT(*) FROM llm_models"))

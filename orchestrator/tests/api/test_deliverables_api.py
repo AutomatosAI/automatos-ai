@@ -15,6 +15,7 @@ Coverage:
 """
 from __future__ import annotations
 
+import importlib
 import sys
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,8 +35,32 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
+ROUTER_MODULE = "api.deliverables"
+
+
+def _drop_from_its_package(module_name: str) -> None:
+    """Take a module this file imported under stand-ins off its package, as it is taken out of ``sys.modules``.
+    ``from api import deliverables`` reads the package's attribute before it imports anything, so a copy left
+    there is the one every later test in the process would call, stand-in service and all."""
+    package_name, _, leaf = module_name.rpartition(".")
+    package = sys.modules.get(package_name)
+    if package is not None:
+        vars(package).pop(leaf, None)
+
+
+def _put_back(saved: dict) -> None:
+    """Leave ``sys.modules`` holding what it held before the stubbed import, the router's module included."""
+    for name, module in saved.items():
+        if module is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = module
+    if saved[ROUTER_MODULE] is None:
+        _drop_from_its_package(ROUTER_MODULE)
+
+
 def _import_router_isolated():
-    """Import the deliverables router under stubbed transitive deps, then
+    """Import the deliverables router's module under stubbed transitive deps, then
     restore sys.modules.
 
     The router binds its dependencies (``get_db``, ``get_request_context_hybrid``,
@@ -43,12 +68,17 @@ def _import_router_isolated():
     FastAPI ``dependency_overrides`` / ``patch``. So the stubs only need to exist
     during this import — restoring sys.modules afterwards stops them leaking into
     sibling modules' collection. (PRD-142 W2-S2b.)
+
+    The module itself is put back the same way. Where this import is the process's first, the copy it made (bound
+    to the stand-in service) stays this file's own, returned here and patched by ``patch.object``; the next
+    import of ``api.deliverables`` anywhere else is a real one.
     """
     _keys = (
         "jwt", "jwt.algorithms", "jwt.exceptions", "core.auth.clerk",
         "core.auth.hybrid", "core.auth.dependencies",
         "core.database", "core.database.database",
         "services", "services.deliverable_service",
+        ROUTER_MODULE,
     )
     _saved = {k: sys.modules.get(k) for k in _keys}
     try:
@@ -96,19 +126,16 @@ def _import_router_isolated():
         svc_stub.DeliverableService = MagicMock()
         sys.modules["services.deliverable_service"] = svc_stub
 
-        from api.deliverables import router as deliverables_router
+        deliverables_api = importlib.import_module(ROUTER_MODULE)
         from core.auth.hybrid import get_request_context_hybrid
         from core.database.database import get_db
-        return deliverables_router, get_request_context_hybrid, get_db
+        return deliverables_api, get_request_context_hybrid, get_db
     finally:
-        for _k, _v in _saved.items():
-            if _v is None:
-                sys.modules.pop(_k, None)
-            else:
-                sys.modules[_k] = _v
+        _put_back(_saved)
 
 
-deliverables_router, get_request_context_hybrid, get_db = _import_router_isolated()
+deliverables_api, get_request_context_hybrid, get_db = _import_router_isolated()
+deliverables_router = deliverables_api.router
 
 
 WORKSPACE_ID = uuid4()
@@ -188,7 +215,7 @@ def _sample_deliverable():
 
 class TestList:
     def test_list_default(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             svc = Svc.return_value
             svc.list_deliverables.return_value = {
                 "success": True,
@@ -213,7 +240,7 @@ class TestList:
         assert kwargs["artifact_type"] is None
 
     def test_list_forwards_filters(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             svc = Svc.return_value
             svc.list_deliverables.return_value = {
                 "success": True, "deliverables": [], "total": 0,
@@ -251,7 +278,7 @@ class TestList:
 
     def test_list_scopes_to_ctx_workspace(self, client, ctx):
         """Service must be constructed with ctx.workspace_id — never a header."""
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.list_deliverables.return_value = {
                 "success": True, "deliverables": [], "total": 0,
                 "limit": 24, "offset": 0,
@@ -274,7 +301,7 @@ class TestList:
 
 class TestStats:
     def test_stats(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.get_stats.return_value = {
                 "success": True,
                 "total": 12,
@@ -291,7 +318,7 @@ class TestStats:
 
     def test_stats_path_not_shadowed_by_id(self, client):
         """Regression: /stats must hit stats handler, not get_deliverable('stats')."""
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             svc = Svc.return_value
             svc.get_stats.return_value = {
                 "success": True, "total": 0, "by_type": {}, "by_agent": [],
@@ -311,7 +338,7 @@ class TestStats:
 
 class TestGetOne:
     def test_get_found(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.get_deliverable = AsyncMock(return_value={
                 "success": True,
                 "deliverable": _sample_deliverable(),
@@ -323,7 +350,7 @@ class TestGetOne:
         assert resp.json()["deliverable"]["id"] == DELIVERABLE_ID
 
     def test_get_not_found_returns_404(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.get_deliverable = AsyncMock(return_value={
                 "success": False, "error": "Deliverable not found",
             })
@@ -334,7 +361,7 @@ class TestGetOne:
         assert resp.json()["detail"] == "Deliverable not found"
 
     def test_get_include_content_flag(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             mock_svc = Svc.return_value
             mock_svc.get_deliverable = AsyncMock(return_value={
                 "success": True,
@@ -353,7 +380,7 @@ class TestGetOne:
         assert resp.json()["deliverable"]["content"] == "# Hello"
 
     def test_get_scopes_to_ctx_workspace(self, client, ctx):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.get_deliverable = AsyncMock(return_value={
                 "success": True, "deliverable": _sample_deliverable(),
             })
@@ -373,7 +400,7 @@ class TestGetOne:
 
 class TestDelete:
     def test_delete_success(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.soft_delete.return_value = {
                 "success": True, "deliverable_id": DELIVERABLE_ID,
             }
@@ -386,7 +413,7 @@ class TestDelete:
         assert body["deliverable_id"] == DELIVERABLE_ID
 
     def test_delete_not_found(self, client):
-        with patch("api.deliverables.DeliverableService") as Svc:
+        with patch.object(deliverables_api, "DeliverableService") as Svc:
             Svc.return_value.soft_delete.return_value = {
                 "success": False, "error": "Deliverable not found",
             }
@@ -395,3 +422,17 @@ class TestDelete:
 
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Deliverable not found"
+
+
+# ---------------------------------------------------------------------------
+# The stand-ins stay with this file
+# ---------------------------------------------------------------------------
+
+def test_the_route_module_other_tests_import_has_the_real_service():
+    """This file imports the router under a stand-in ``DeliverableService``. That copy stays this file's: the
+    module any other test imports carries the real service. A stand-in left there made the dashboards'
+    Deliverables read answer that the list could not be read, whenever both ran in one process."""
+    from api import deliverables
+    from services.deliverable_service import DeliverableService
+
+    assert deliverables.DeliverableService is DeliverableService

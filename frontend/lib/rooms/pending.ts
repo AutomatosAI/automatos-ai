@@ -60,15 +60,23 @@ function ownMessage(own: PendingOwn, me: number | null, myName: string): ShownMe
 }
 
 function replyMessage(turn: RoomTurn, index: number, sentAt: string): ShownMessage {
+  const parts: ShownMessage['parts'][number][] = []
+  if (turn.reasoning) parts.push({ type: 'reasoning', reasoning: turn.reasoning })
+  if (turn.progress && turn.progress.length > 0) {
+    parts.push({ type: 'narration', narration: turn.progress.join('\n\n') })
+  }
+  if (turn.receipts !== undefined) parts.push({ type: 'receipts', receipts: turn.receipts })
+  if (turn.text) parts.push({ type: 'text', text: turn.text })
   return {
     id: `${PENDING_PREFIX}reply:${index}:${turn.agentId}`,
     role: 'assistant',
     author: { type: 'agent', id: turn.agentId, name: turn.agentName || 'Agent' },
     mentions: [],
     replyTo: turn.replyTo,
-    parts: turn.text ? [{ type: 'text', text: turn.text }] : [],
+    parts,
     createdAt: sentAt,
     pending: true,
+    ...(turn.receiptsAbove ? { receiptsAbove: turn.receiptsAbove } : {}),
   }
 }
 

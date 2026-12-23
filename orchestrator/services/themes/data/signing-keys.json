@@ -1,1 +1,1 @@
-{"schema":1,"keys":[{"keyId":"ed25519:e138b6d0fa7aaaf3","spki":"MCowBQYDK2VwAyEA8/ZN550R8owJj73irzwwUlZzYplIx/Ki5D9NXSrgEXU=","status":"active","added":"2026-10-26"}]}
+{"schema":1,"keys":[{"keyId":"ed25519:e138b6d0fa7aaaf3","spki":"MCowBQYDK2VwAyEA8/ZN550R8owJj73irzwwUlZzYplIx/Ki5D9NXSrgEXU=","status":"active","added":"2026-10-26"},{"keyId":"ed25519:9459555c1e3cb16d","spki":"MCowBQYDK2VwAyEAp9ZfiY7nyZL/skmppf6ycILawX04psNWyQSeEwRmQos=","status":"active","added":"2026-12-08","signs":["modules"]}]}

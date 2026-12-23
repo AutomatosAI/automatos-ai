@@ -27,6 +27,8 @@ from api import system_health_checks as shc
 from api import system_metrics_report as smr
 
 SNAPSHOT = {"cpu": {"average_usage": 12.345}, "memory": {"percent": 40.0}, "disk": {"percent": 70.5}}
+# The host's figures are a system admin's (``api.system.get_system_metrics``).
+SYSTEM_ADMIN = NS(user=NS(system_role="admin"))
 
 
 # --- the efficiency score ----------------------------------------------------------------
@@ -158,9 +160,9 @@ def test_the_metrics_route_is_the_snapshot_and_sections_and_history_only_when_as
     monkeypatch.setattr(system, "analytics_sections", sections)
     _no_history_table(monkeypatch)
     db = NS(get_bind=lambda: None)
-    now = asyncio.run(system.get_system_metrics(ctx=None, db=db, timeRange=None))
+    now = asyncio.run(system.get_system_metrics(ctx=SYSTEM_ADMIN, db=db, timeRange=None))
     assert {"cpu", "memory", "swap", "disk", "network"} <= set(now) and "cpu_usage" not in now
     assert now["context_optimization"] == {"tokens_saved": 1} and now["learning"] == {"total_memories": 2}
     assert len(now["cpu"]["usage_percent"]) == now["cpu"]["count"]
-    with_history = asyncio.run(system.get_system_metrics(ctx=None, db=db, timeRange="1h"))
+    with_history = asyncio.run(system.get_system_metrics(ctx=SYSTEM_ADMIN, db=db, timeRange="1h"))
     assert {"cpu_usage", "memory_usage", "disk_usage", "api_calls", "response_time", "aggregated"} <= set(with_history)

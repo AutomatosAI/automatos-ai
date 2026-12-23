@@ -1,4 +1,5 @@
 import type { MissionApprovalTask, MissionApprovalWidgetData, ToolApprovalWidgetData } from '@/components/widgets/types'
+import type { ApprovalGrant } from '@/lib/api-client'
 import type { ApprovalAnswer, ApprovalView } from '@/lib/proactive/types'
 
 /**
@@ -266,4 +267,60 @@ export function isWaiting(filed: readonly FiledApproval[]): boolean {
  */
 export function looseApprovals(filed: readonly FiledApproval[], replyIds: ReadonlySet<string>): FiledApproval[] {
   return filed.filter((card) => card.status !== 'closed' && !replyIds.has(card.replyId))
+}
+
+function isGrantExpired(expiresAt: string | null | undefined, now: number): boolean {
+  if (!expiresAt) return false
+  const parsed = Date.parse(expiresAt)
+  return !Number.isNaN(parsed) && parsed <= now
+}
+
+/**
+ * Hydrate an inline tool approval card from a `GET /api/v1/approval-grants` row (Issue #1805).
+ * Returns null for non-pending, non-tool-call, expired, or redacted grants (PRD-289: non-askers
+ * receive only `SHOWN_TO_OTHERS`, without `details` or `subject_type`, so they never render a card).
+ */
+export function approvalCardFromGrant(grant: ApprovalGrant, now: number = Date.now()): ApprovalCard | null {
+  const details = recordOf(grant.details)
+  const grantId = grantIdOf(grant.id)
+  if (grantId === null || details === null) return null
+  if (grant.status !== 'pending' || grant.subject_type !== 'tool_call') return null
+  if (grant.kind && grant.kind !== 'approval') return null
+  if (isGrantExpired(grant.expires_at, now)) return null
+  const tier = textOf(grant.oversight?.tier)
+  const data: ToolApprovalWidgetData = {
+    grant_id: grantId,
+    action: textOf(details.action) || grant.tool_name || '',
+    message: textOf(details.action_description) || grant.reason || undefined,
+    question_md: grant.question_md ?? undefined,
+    params: recordOf(details.params) ?? undefined,
+    risk_tier: tier !== undefined && RISK_TIERS.has(tier) ? (tier as ToolApprovalWidgetData['risk_tier']) : undefined,
+    risk_class: textOf(grant.oversight?.risk_class) ?? grant.risk_tier ?? undefined,
+    oversight_rationale: textOf(grant.oversight?.rationale),
+    requires_approval: typeof grant.oversight?.requires_approval === 'boolean' ? grant.oversight.requires_approval : true,
+  }
+  return { kind: 'tool', key: `tool-${grantId}`, data }
+}
+
+/**
+ * Sync one chat's filed cards against the server's current pending tool grants: drops stale
+ * waiting tool cards that were resolved elsewhere, keeps answered/closed/mission cards intact,
+ * and files any newly discovered pending cards. Never mutates.
+ */
+export function reconcileApprovals(
+  filed: readonly FiledApproval[],
+  pending: readonly ApprovalCard[],
+  replyId: string,
+  filedAt: Date,
+): readonly FiledApproval[] {
+  const pendingKeys = new Set(pending.map((card) => card.key))
+  const kept = filed.filter((card) => !(card.kind === 'tool' && card.status === 'waiting' && !pendingKeys.has(card.key)))
+  const base = kept.length === filed.length ? filed : kept
+  return fileApprovals(base, pending, replyId, filedAt)
+}
+
+/** Drop answered cards and stale waiting tool cards for a room on leave/switch. Never mutates. */
+export function clearRoomToolCards(filed: readonly FiledApproval[]): readonly FiledApproval[] {
+  const kept = filed.filter((card) => card.status !== 'answered' && !(card.kind === 'tool' && card.status === 'waiting'))
+  return kept.length === filed.length ? filed : kept
 }

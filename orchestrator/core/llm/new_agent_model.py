@@ -13,7 +13,7 @@ provider does not serve moves to a keyed provider that does.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, get_default_model_config
 from core.llm.providers import normalize_slug
@@ -49,10 +49,12 @@ def default_route() -> Tuple[str, str]:
     return normalize_slug(chosen) or chosen, fitted_model or model
 
 
-def new_agent_model_config() -> Dict[str, Any]:
-    """A fresh ``model_config`` for a new agent: the defaults module's shape with
-    the workspace's default provider and model."""
-    provider, model = default_route()
+def new_agent_model_config(route: Optional[Tuple[str, str]] = None) -> Dict[str, Any]:
+    """A fresh ``model_config``: the defaults module's shape on ``route`` (provider, model), else on the
+    install's default (``default_route``). A new agent of a workspace is given its workspace's default
+    through ``services.workspace_default_model.workspace_new_agent_model_config`` (PRD-287 D23, US-404);
+    Auto's own row is seeded on the install's default, which it then follows."""
+    provider, model = route if route is not None else default_route()
     return {**get_default_model_config(), "provider": provider, "model_id": model}
 
 

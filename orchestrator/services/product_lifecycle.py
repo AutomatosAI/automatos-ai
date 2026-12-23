@@ -18,11 +18,14 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import Text, cast, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from config import config
 from core.models.products import Product
 from core.models.workspaces import Workspace
+from services.credits.caps import SETTING, cap_changed, cap_in_force, check_cap_notices, spent_this_month
+from services.legal_holds import never_mind
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +53,7 @@ def _utc_now() -> datetime:
     return datetime.utcnow()  # deleted_at is naive UTC, as the admin close writes it
 
 
-def view(workspace: Workspace) -> Dict[str, Any]:
+def view(workspace: Workspace, product: Product) -> Dict[str, Any]:
     """A workspace as the product sees it."""
     settings = workspace.settings or {}
     closed = workspace.deleted_at
@@ -58,6 +61,8 @@ def view(workspace: Workspace) -> Dict[str, Any]:
         "workspace_id": str(workspace.id), "external_id": settings.get("source_external_id"), "name": workspace.name,
         "status": "closed" if closed else "open", "created_at": _iso(workspace.created_at),
         "closed_at": _iso(closed), "purge_after": _iso(closed + grace()) if closed else None,
+        "credit_cap": settings.get(SETTING),  # its own cap, when the product set one
+        "monthly_cap": cap_in_force(settings, product.workspace_monthly_credit_cap),  # that, else the default
     }
 
 
@@ -80,7 +85,7 @@ def list_theirs(db: Any, product: Product, *, include_closed: bool, limit: int, 
     if not include_closed:
         query = query.filter(Workspace.deleted_at.is_(None))
     rows = query.order_by(Workspace.created_at, Workspace.id).offset(offset).limit(min(limit, LIST_MAX)).all()
-    return [view(workspace) for workspace in rows]
+    return [view(workspace, product) for workspace in rows]
 
 
 def close(db: Any, product: Product, workspace_id: Any) -> Dict[str, Any]:
@@ -91,7 +96,7 @@ def close(db: Any, product: Product, workspace_id: Any) -> Dict[str, Any]:
         workspace.deleted_at, workspace.is_active = _utc_now(), False
         db.commit()
         _audit(db, product, workspace, "closed")
-    return view(workspace)
+    return view(workspace, product)
 
 
 def restore(db: Any, product: Product, workspace_id: Any) -> Dict[str, Any]:
@@ -102,12 +107,13 @@ def restore(db: Any, product: Product, workspace_id: Any) -> Dict[str, Any]:
     if workspace.deleted_at + grace() <= _utc_now():
         raise PastGrace(str(workspace_id))
     workspace.deleted_at, workspace.is_active = None, True
+    never_mind(db, workspace_id)
     db.commit()
     _audit(db, product, workspace, "restored")
-    return view(workspace)
+    return view(workspace, product)
 
 
-def _audit(db: Any, product: Product, workspace: Workspace, action: str) -> None:
+def _audit(db: Any, product: Product, workspace: Workspace, action: str, **details: Any) -> None:
     from core.workspaces.audit import AuditService
 
     logger.warning("[products] product %s %s workspace %s", product.slug, action, workspace.id)
@@ -115,4 +121,25 @@ def _audit(db: Any, product: Product, workspace: Workspace, action: str) -> None
                          action=f"product.workspace_{action}", resource_type="workspace",
                          resource_id=str(workspace.id), resource_name=workspace.name,
                          details={"product": product.slug,
-                                  "external_id": (workspace.settings or {}).get("source_external_id")})
+                                  "external_id": (workspace.settings or {}).get("source_external_id"), **details})
+
+
+def set_cap(db: Any, product: Product, workspace_id: Any, cap: Optional[int]) -> Dict[str, Any]:
+    """Sets the workspace's own monthly credit cap (None: back to its product's default), and answers it with
+    the cap in force and what it spent this month (``services/credits/caps``). A change is audited, and tells the
+    owner at once when the month's spend is already near or past the new cap. Commits."""
+
+    workspace = theirs(db, product, workspace_id)
+    before = (workspace.settings or {}).get(SETTING)
+    if cap != before:
+        cap_changed(db, workspace.id)
+        # Only this key, in SQL: a setting saved since the row was read must stay.
+        kept = func.coalesce(Workspace.settings, cast({}, JSONB))
+        db.query(Workspace).filter(Workspace.id == workspace.id).update(
+            {Workspace.settings: kept.op("-")(cast(SETTING, Text)) if cap is None else kept.op("||")(cast({SETTING: int(cap)}, JSONB))},
+            synchronize_session=False)
+        db.commit()
+        db.refresh(workspace)
+        _audit(db, product, workspace, "cap_set", before=before, after=cap)
+        check_cap_notices(db, workspace.id)
+    return {**view(workspace, product), "spent_this_month": spent_this_month(db, workspace.id)}

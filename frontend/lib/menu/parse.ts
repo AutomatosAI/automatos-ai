@@ -6,10 +6,21 @@
  * An entry's href is held to the theme SDK's own rules (lib/theme-sdk/internal/href.ts): a path
  * inside the app, or https out of it when the entry says it is external. So no served or kept
  * value can put another scheme into a sidebar link.
+ *
+ * PRD-291 §4.10: an entry's `children` (its sub-entries) are carried through, each held to the
+ * same rules; one bad sub-entry refuses the whole document, as one bad entry does. An empty list
+ * is read as none, so an entry has `children` only when it has sub-entries.
  */
 import { isExternalHref, isInternalHref } from '@/lib/theme-sdk/internal/href'
 
-import { MENU_SCHEMA, type MenuDocument, type MenuEntry, type MenuModule, type MenuSection } from './types'
+import {
+  MENU_SCHEMA,
+  type MenuChild,
+  type MenuDocument,
+  type MenuEntry,
+  type MenuModule,
+  type MenuSection,
+} from './types'
 
 type Fields = Readonly<Record<string, unknown>>
 
@@ -55,12 +66,31 @@ function hasEntryFields(fields: Fields): boolean {
     && hasSafeHref(fields)
 }
 
+/** One sub-entry (PRD-291 §4.10), held to an entry's rules: an id, a label, a path inside the app, a match list. */
+function parseMenuChild(value: unknown): MenuChild | null {
+  if (!isRecord(value) || !isNonEmptyString(value.id) || !isString(value.label) || !isInternalHref(value.href)) {
+    return null
+  }
+  const match = parseMatch(value.match)
+  if (match === null) return null
+  return Object.freeze({ id: value.id, label: value.label, href: value.href, match })
+}
+
+/** An entry's sub-entries: undefined when it has none (absent or an empty list), null when any is refused. */
+function parseChildren(value: unknown): readonly MenuChild[] | null | undefined {
+  if (value === undefined) return undefined
+  const children = parseAll(value, parseMenuChild)
+  if (children === null) return null
+  return children.length > 0 ? children : undefined
+}
+
 /** One entry, or null when it is the wrong shape or links anywhere unsafe. */
 export function parseMenuEntry(value: unknown): MenuEntry | null {
   if (!isRecord(value) || !hasEntryFields(value)) return null
   const match = parseMatch(value.match)
-  if (match === null) return null
-  return Object.freeze({
+  const children = parseChildren(value.children)
+  if (match === null || children === null) return null
+  const entry: MenuEntry = {
     id: value.id as string,
     label: value.label as string,
     short_label: value.short_label as string,
@@ -70,7 +100,8 @@ export function parseMenuEntry(value: unknown): MenuEntry | null {
     icon_key: value.icon_key as string | null,
     external: value.external as boolean,
     match,
-  })
+  }
+  return Object.freeze(children === undefined ? entry : { ...entry, children })
 }
 
 /** A section's module: null for core's own section, undefined when the value is refused. */

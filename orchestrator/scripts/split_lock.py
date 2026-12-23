@@ -49,9 +49,69 @@ LEFT_OUT = frozenset({
 # The development stage's only (PRD-262 row #47): uvicorn --reload watches the mounted
 # source through watchfiles, and the production command never reloads.
 DEVELOPMENT_ONLY = frozenset({"watchfiles"})
+# Optional packages omitted from the Personal :lite API image (PRD-305).
+# Every entry must be pinned in requirements.lock and disjoint from LEFT_OUT / DEVELOPMENT_ONLY.
+LITE_EXCLUDED = frozenset({
+    "scipy",
+    "weasyprint",
+    "fonttools",
+    "pyphen",
+    "pydyf",
+    "tinycss2",
+    "tinyhtml5",
+    "cssselect2",
+    "zopfli",
+    "brotli",
+    "brotlicffi",
+    "pypdfium2",
+    "pytesseract",
+    "pillow",
+    "docxtpl",
+    "xlsxwriter",
+    "openpyxl",
+    "et-xmlfile",
+    "tree-sitter",
+    "tree-sitter-c",
+    "tree-sitter-c-sharp",
+    "tree-sitter-cpp",
+    "tree-sitter-go",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-kotlin",
+    "tree-sitter-php",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-swift",
+    "tree-sitter-typescript",
+    "graspologic-native",
+    "composio",
+    "composio-client",
+    "composio-openai",
+    "json-schema-to-pydantic",
+    "pysher",
+    "websocket-client",
+    "python-telegram-bot",
+    "googleapis-common-protos",
+    "opentelemetry-exporter-http-transport",
+    "opentelemetry-exporter-otlp-common",
+    "opentelemetry-exporter-otlp-proto-common",
+    "opentelemetry-exporter-otlp-proto-http",
+    "opentelemetry-instrumentation-asgi",
+    "opentelemetry-instrumentation-botocore",
+    "opentelemetry-instrumentation-fastapi",
+    "opentelemetry-instrumentation-httpx",
+    "opentelemetry-instrumentation-redis",
+    "opentelemetry-instrumentation-sqlalchemy",
+    "opentelemetry-proto",
+    "opentelemetry-propagator-aws-xray",
+})
 HASH = "--hash=sha256:"
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==\S")
-USAGE = "usage: split_lock.py LOCK STABLE_OUT REST_OUT DEVELOPMENT_OUT"
+USAGE = (
+    "usage: split_lock.py LOCK STABLE_OUT REST_OUT DEVELOPMENT_OUT\n"
+    "       split_lock.py --profile lite LOCK STABLE_OUT REST_OUT"
+)
 
 
 class Block(NamedTuple):
@@ -117,7 +177,58 @@ def development(text: str) -> str:
     return "".join(block.text for block in _checked(text) if block.name in DEVELOPMENT_ONLY)
 
 
+def split_lite(text: str) -> Tuple[str, str]:
+    """(stable pins, rest pins) for the Personal :lite API image (PRD-305).
+
+    Omits LEFT_OUT, DEVELOPMENT_ONLY, and LITE_EXCLUDED while verifying every
+    LITE_EXCLUDED name is still pinned in the lock. Pure.
+    """
+    all_pins = _checked(text)
+    pinned = {block.name for block in all_pins}
+    missing = sorted(LITE_EXCLUDED - pinned)
+    if missing:
+        raise ValueError(f"LITE_EXCLUDED names packages the lock does not pin: {', '.join(missing)}")
+    overlap = sorted(LITE_EXCLUDED & (LEFT_OUT | DEVELOPMENT_ONLY))
+    if overlap:
+        raise ValueError(f"LITE_EXCLUDED overlaps LEFT_OUT or DEVELOPMENT_ONLY: {', '.join(overlap)}")
+    excluded = LEFT_OUT | DEVELOPMENT_ONLY | LITE_EXCLUDED
+    kept = [block for block in all_pins if block.name not in excluded]
+    stable = [block.text for block in kept if block.name in STABLE]
+    rest = [block.text for block in kept if block.name not in STABLE]
+    if not stable:
+        raise ValueError("stable layer would be empty for lite profile")
+    if not rest:
+        raise ValueError("rest layer would be empty for lite profile")
+    return "".join(stable), "".join(rest)
+
+
+def _run_lite(argv: List[str]) -> int:
+    if len(argv) != 3:
+        print(USAGE, file=sys.stderr)
+        return 2
+    lock, stable_out, rest_out = (Path(arg) for arg in argv)
+    try:
+        text = lock.read_text(encoding="utf-8")
+        parts = split_lite(text)
+    except ValueError as error:
+        print(f"split_lock.py: {lock}: {error}", file=sys.stderr)
+        return 1
+    for path, part in zip((stable_out, rest_out), parts):
+        path.write_text(part, encoding="utf-8")
+    summary = ", ".join(
+        f"{len(blocks(part))} pins in {path}" for path, part in zip((stable_out, rest_out), parts)
+    )
+    omitted = len(LEFT_OUT) + len(DEVELOPMENT_ONLY) + len(LITE_EXCLUDED)
+    print(f"{lock} (lite): {summary}; {omitted} omitted")
+    return 0
+
+
 def main(argv: List[str]) -> int:
+    if len(argv) >= 2 and argv[0] == "--profile":
+        if argv[1] == "lite":
+            return _run_lite(argv[2:])
+        print(f"split_lock.py: unknown profile {argv[1]!r}", file=sys.stderr)
+        return 2
     if len(argv) != 4:
         print(USAGE, file=sys.stderr)
         return 2

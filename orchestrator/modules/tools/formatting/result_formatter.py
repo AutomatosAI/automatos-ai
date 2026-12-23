@@ -15,7 +15,10 @@ from typing import Dict, List, Any, Optional
 from modules.tools.formatting import board_page, document_brand_note, generated_document_summary, tickets_by_number
 from modules.tools.formatting.approval_view import carries_the_approval_view
 from modules.tools.formatting.card_digest import carries_the_question, params_digest
+from modules.tools.formatting.dashboard_draft import hands_over_the_dashboard_draft, keeps_the_draft_from_the_model
 from modules.tools.partner.answer import reads_a_partner_answer_whole  # PRD-275
+from modules.tools.telemetry.answer import reads_a_telemetry_answer_whole  # PRD-311 W3
+from modules.tools.untrusted_output import fences_external_tool_output  # PRD-295 S0.3
 
 logger = logging.getLogger(__name__)
 
@@ -561,6 +564,7 @@ class ToolResultFormatter:
     @staticmethod
     @carries_the_approval_view  # PRD-268 US-C20a: ApprovalView@1 (target, preview, the rule that asked)
     @carries_the_question  # PRD-256 FX-008: the approval card shows what it approves
+    @hands_over_the_dashboard_draft  # PRD-300 US-206: Auto's dashboard draft rides the tool-data frame
     def format_for_frontend(result: Dict[str, Any], tool_name: str) -> Dict[str, Any]:
         """
         Format tool result specifically for frontend artifact viewer.
@@ -828,11 +832,14 @@ class ToolResultFormatter:
     _tool_params_digest = staticmethod(params_digest)
     
     @staticmethod
+    @fences_external_tool_output  # PRD-295 S0.3: fence external connector outputs before model context
     @document_brand_note.the_documents_brand_check_is_read  # brand kit at generation: banned words, last
     @generated_document_summary.summarises_generated_documents
     @tickets_by_number.names_tickets_by_number  # 7 Oct: the model reads a ticket by its board number only
     @board_page.reads_a_board_page_whole  # F442: a board page the chat would cut, as whole lines
     @reads_a_partner_answer_whole  # PRD-275: a partner tool's answer is already cut to its pack's caps
+    @reads_a_telemetry_answer_whole  # PRD-311 W3: native telemetry payloads pass through whole (fenced outside)
+    @keeps_the_draft_from_the_model  # PRD-300 US-206: the draft is for the screen; the model wrote it
     def format_for_llm(result: Dict[str, Any], tool_name: str, max_chars: int = 20000) -> str:
         """
         Format tool result for LLM context (truncated summary).

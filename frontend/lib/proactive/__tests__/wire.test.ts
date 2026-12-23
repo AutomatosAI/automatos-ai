@@ -83,7 +83,7 @@ describe('suggestionsOf', () => {
 })
 
 describe('readinessOf', () => {
-  it.each(['/settings', '/settings?tab=integrations#voice'])('keeps the app path %s', (href) => {
+  it.each(['/settings', '/settings/phones-devices', '/settings/models?model=x#model-limit'])('keeps the app path %s', (href) => {
     const items = readinessOf({ v: 1, checked_at: 't', items: [{ id: 'push', state: 'needs_setup', fix: { label: 'Fix', href }, needed_by: ['push', 'x'] }] }).items
     expect(items[0].fix).toEqual({ label: 'Fix', href })
     expect(items[0].needed_by).toEqual(['push'])

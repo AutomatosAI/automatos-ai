@@ -4,14 +4,11 @@ import { useState, useMemo, Fragment } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   GitBranch,
-  CheckCircle,
   Clock,
   Activity,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  XCircle,
-  Zap,
   ChefHat,
   Star,
   Shield,
@@ -22,9 +19,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
-import { StatsBar } from '@/components/shared/stats-bar'
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts'
 import { useWorkflowAnalytics } from '@/hooks/use-unified-analytics'
+import { formatMoney } from '@/lib/analytics-figures'
+import { MissionStats, PlaybookStats } from './mission-stats'
+import { FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -34,7 +33,8 @@ type SortField = 'name' | 'totalRuns' | 'successRate' | 'avgDuration' | 'cost'
 type RecipeSortField = 'name' | 'useCount' | 'successRate' | 'qualityScore'
 
 export function AnalyticsWorkflows({ days }: Props) {
-  const { data, isLoading } = useWorkflowAnalytics(days)
+  const { data, isLoading, refetch } = useWorkflowAnalytics(days)
+  const retry = () => { void refetch() }
   const [sortField, setSortField] = useState<SortField>('totalRuns')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [expandedWf, setExpandedWf] = useState<string | null>(null)
@@ -139,18 +139,17 @@ export function AnalyticsWorkflows({ days }: Props) {
     )
   }
 
+  if (!data) return <FiguresFailed what="Mission figures" onRetry={retry} />
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={data.someFailed} onRetry={retry} />
+
       {/* ===== WORKFLOWS SECTION ===== */}
-      <StatsBar stats={[
-        { label: 'Total Missions', value: data?.summary?.totalWorkflows || 0, icon: GitBranch, iconColor: 'text-primary', globalIconKey: 'global_workflow' },
-        { label: 'Executions', value: data?.summary?.totalExecutions || 0, icon: Activity, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_activity' },
-        { label: 'Success Rate', value: `${(data?.summary?.successRate || 0).toFixed(0)}%`, icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
-        { label: 'Avg Duration', value: data?.summary?.avgDuration || '0s', icon: Clock, iconColor: 'text-[hsl(var(--agent))]' },
-      ]} loading={isLoading} />
+      <MissionStats data={data} days={days} />
 
       {/* Execution Trend Chart */}
-      {data?.stats && (data.stats as any)?.recent_executions?.length > 0 && (
+      {(data.stats as any)?.recent_executions?.length > 0 && (
         <Card className="glass-card">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -183,6 +182,11 @@ export function AnalyticsWorkflows({ days }: Props) {
       )}
 
       {/* Missions & Workflows Table */}
+      {data.listed.shown > 0 && (
+        <p className="text-sm text-muted-foreground">
+          The latest {data.listed.shown} of {data.listed.total} missions, all time
+        </p>
+      )}
       <Card className="glass-card overflow-hidden">
         <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
           <table className="w-full table-fixed">
@@ -202,7 +206,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                 <tr>
                   <td colSpan={7} className="p-12 text-center text-muted-foreground">
                     <Rocket className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                    <p>No missions found</p>
+                    <p>{data.failed.missions ? 'Missions did not load' : 'No missions yet'}</p>
                   </td>
                 </tr>
               ) : (
@@ -210,22 +214,35 @@ export function AnalyticsWorkflows({ days }: Props) {
                   <Fragment key={wf.id}>
                     <tr
                       className="border-b border-border/30 hover:bg-secondary/20 cursor-pointer transition-colors"
-                      onClick={() => setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())}
+                      onClick={(e) => {
+                        if (
+                          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                          window.getSelection()?.toString()
+                        ) {
+                          return
+                        }
+                        setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())
+                      }}
                     >
                       <td className="p-4">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="shrink-0">
+                        <button
+                          type="button"
+                          aria-expanded={expandedWf === wf.id.toString()}
+                          onClick={() => setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())}
+                          className="flex items-center gap-2 min-w-0 w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        >
+                          <span className="shrink-0" aria-hidden="true">
                             {expandedWf === wf.id.toString() ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                           </span>
                           {wf.source === 'mission' ? (
-                            <Rocket className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                            <Rocket className="w-3.5 h-3.5 text-purple-400 shrink-0" aria-hidden="true" />
                           ) : (
-                            <GitBranch className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                            <GitBranch className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
                           )}
                           <span className="font-medium truncate" title={wf.name}>
                             {wf.name}
                           </span>
-                        </div>
+                        </button>
                       </td>
                       <td className="p-4">{wf.totalRuns}</td>
                       <td className="p-4">
@@ -284,7 +301,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                                   )}
                                   {wf.cost > 0 && (
                                     <div className="flex items-center gap-1 text-muted-foreground">
-                                      <span>${wf.cost.toFixed(4)}</span>
+                                      <span>{formatMoney(wf.cost)}</span>
                                     </div>
                                   )}
                                 </div>
@@ -309,12 +326,7 @@ export function AnalyticsWorkflows({ days }: Props) {
           Playbooks
         </h3>
 
-        <StatsBar stats={[
-          { label: 'Total Playbooks', value: data?.recipeSummary?.totalRecipes || 0, icon: ChefHat, iconColor: 'text-primary', globalIconKey: 'global_recipe' },
-          { label: 'Executions', value: data?.recipeSummary?.totalExecutions || 0, icon: Activity, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_activity' },
-          { label: 'Avg Quality', value: `${((data?.recipeSummary?.avgQualityScore || 0) * 100).toFixed(0)}%`, icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
-          { label: 'Avg Success Rate', value: `${(data?.recipeSummary?.avgSuccessRate || 0).toFixed(0)}%`, icon: Zap, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_performance' },
-        ]} loading={isLoading} />
+        <PlaybookStats data={data} />
       </div>
 
       {/* Playbooks Table */}
@@ -337,7 +349,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                 <tr>
                   <td colSpan={7} className="p-12 text-center text-muted-foreground">
                     <ChefHat className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                    <p>No playbooks found</p>
+                    <p>{data.failed.playbooks ? 'Playbooks did not load' : 'No playbooks yet'}</p>
                   </td>
                 </tr>
               ) : (
@@ -345,15 +357,28 @@ export function AnalyticsWorkflows({ days }: Props) {
                   <Fragment key={recipe.id}>
                     <tr
                       className="border-b border-border/30 hover:bg-secondary/20 cursor-pointer transition-colors"
-                      onClick={() => setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)}
+                      onClick={(e) => {
+                        if (
+                          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                          window.getSelection()?.toString()
+                        ) {
+                          return
+                        }
+                        setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)
+                      }}
                     >
                       <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          {expandedRecipe === recipe.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        <button
+                          type="button"
+                          aria-expanded={expandedRecipe === recipe.id}
+                          onClick={() => setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)}
+                          className="flex items-center gap-2 w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        >
+                          {expandedRecipe === recipe.id ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
                           <span className="font-medium">{recipe.name}</span>
-                          {recipe.isSystem && <Shield className="w-3.5 h-3.5 text-[hsl(var(--info))]" />}
-                          {recipe.isFeatured && <Star className="w-3.5 h-3.5 text-[hsl(var(--warning))] fill-[hsl(var(--warning))]" />}
-                        </div>
+                          {recipe.isSystem && <Shield className="w-3.5 h-3.5 text-[hsl(var(--info))]" aria-hidden="true" />}
+                          {recipe.isFeatured && <Star className="w-3.5 h-3.5 text-[hsl(var(--warning))] fill-[hsl(var(--warning))]" aria-hidden="true" />}
+                        </button>
                       </td>
                       <td className="p-4 text-muted-foreground">{recipe.stepsCount}</td>
                       <td className="p-4">{recipe.useCount}</td>

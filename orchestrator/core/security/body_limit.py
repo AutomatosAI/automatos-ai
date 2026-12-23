@@ -1,24 +1,36 @@
-"""Upload caps counted on the wire, as the route reads the body (PRD-261 W-C1, M4).
+"""Request bodies counted on the wire, as the route reads them (PRD-261 W-C1, M4).
 
-``main.py``'s ``limit_request_body`` reads only the ``Content-Length`` header, so an upload sent
-chunked (no length) passed it, and FastAPI read and spooled the whole multipart form before any
-dependency, the auth gates included, ran. This pure ASGI middleware covers the capped upload
-routes (``main.PATH_BODY_LIMITS``: brand logo and fonts, theme import and submit, and Stripe's
-unauthenticated webhook), for the
-methods that carry a body:
+``main.py``'s ``limit_request_body`` reads only the ``Content-Length`` header, so a body sent
+chunked (no length) is not held by it, and FastAPI reads a whole form or JSON body before any
+dependency, the auth gates included, runs. This pure ASGI middleware counts such bodies as they
+arrive.
+
+On the capped paths (``main.PATH_BODY_LIMITS``: brand logo and fonts, theme import, submit and
+publish, Stripe's unauthenticated webhook, Auto's speech, the connector webhook and the git proxy),
+for the methods that carry a body:
 
 * a ``Content-Length`` over the cap is 413, and one that isn't a whole number is 400;
 * a body with neither a ``Content-Length`` nor ``Transfer-Encoding: chunked`` has no bound the
   server can hold it to: 411;
-* otherwise the body passes straight to the app, message by message as the app reads it, while
-  this middleware counts it. Nothing is buffered here: Starlette's multipart parser spools a
-  file part to disk past 1 MB as before, so an upload held open just under the cap pins no more
-  memory than it did. The message that passes the cap is never handed on: the app gets
-  ``http.disconnect`` in its place (and on every read after), and whatever response the app then
-  starts (FastAPI's 400 for a body it couldn't parse) is replaced with 413. So the route never sees
-  more than the cap. A response the app started before the cap was passed goes out unchanged.
+* otherwise the body is counted against the path's cap (below).
 
-Every other path, and every method without a body, passes through untouched.
+On every other http request, when ``chunked_limit_for`` is given (``main.py`` passes its
+``_body_limit_for``), a body sent with ``Transfer-Encoding: chunked`` is counted against
+``chunked_limit_for(path)``: the limit a declared ``Content-Length`` on that path is held to (the
+upload limit on an upload path, the default limit elsewhere). A request without chunking passes
+straight through: one with a declared length is ``limit_request_body``'s, and one with neither
+header (a GET, a POST with no body) is never refused here.
+
+Counting: the body passes straight to the app, message by message as the app reads it, while this
+middleware counts it. Nothing is buffered here: Starlette's multipart parser spools a file part to
+disk past 1 MB as before, so an upload held open just under the cap pins no more memory than it
+did. The message that passes the cap is never handed on: the app gets ``http.disconnect`` in its
+place (and on every read after), and whatever response the app then starts (FastAPI's 400 for a
+body it couldn't parse) is replaced with 413. So the route never sees more than the cap. A response
+the app started before the cap was passed goes out unchanged. Only the request body is counted:
+responses pass through as the app sends them.
+
+Websocket and lifespan scopes pass through untouched.
 """
 
 from __future__ import annotations
@@ -34,6 +46,7 @@ Message = Dict[str, Any]
 Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+LimitFor = Callable[[str], int]  # a path's body limit, in bytes
 
 BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 PAYLOAD_TOO_LARGE, LENGTH_REQUIRED, BAD_REQUEST = 413, 411, 400
@@ -44,6 +57,12 @@ BAD_LENGTH = "Invalid Content-Length header"
 
 def _headers(scope: Scope) -> Dict[str, str]:
     return {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in scope.get("headers", [])}
+
+
+def _chunked(scope: Scope) -> bool:
+    """True when the request's body is sent with ``Transfer-Encoding: chunked`` (no length)."""
+    return any(name.lower() == b"transfer-encoding" and b"chunked" in value.lower()
+               for name, value in scope.get("headers", []))
 
 
 def header_refusal(headers: Mapping[str, str], limit: int) -> Optional[Tuple[int, str]]:
@@ -111,11 +130,13 @@ async def answer(send: Send, status: int, detail: str) -> None:
 
 
 class CappedBodyMiddleware:
-    """Counts the body of a capped path's upload as it arrives; see the module docstring."""
+    """Counts the body of a capped path's upload, and a chunked body on any other path when
+    ``chunked_limit_for`` is given, as it arrives; see the module docstring."""
 
-    def __init__(self, app: ASGIApp, limits: Mapping[str, int]) -> None:
+    def __init__(self, app: ASGIApp, limits: Mapping[str, int], chunked_limit_for: Optional[LimitFor] = None) -> None:
         self.app = app
         self.limits = dict(limits)
+        self.chunked_limit_for = chunked_limit_for
 
     def limit_for(self, scope: Scope) -> Optional[int]:
         """The cap for this request, or None when it isn't a capped upload."""
@@ -124,15 +145,29 @@ class CappedBodyMiddleware:
         path = scope.get("path", "")
         return next((limit for prefix, limit in self.limits.items() if path.startswith(prefix)), None)
 
+    def chunked_limit(self, scope: Scope) -> Optional[int]:
+        """The limit a chunked body on any other http request is counted against, or None (pass it through)."""
+        if self.chunked_limit_for is None or scope.get("type") != "http" or not _chunked(scope):
+            return None
+        return self.chunked_limit_for(scope.get("path", ""))
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         limit = self.limit_for(scope)
         if limit is None:
-            await self.app(scope, receive, send)
+            await self._chunked_or_untouched(scope, receive, send)
             return
         refusal = header_refusal(_headers(scope), limit)
         if refusal is not None:
             logger.info("[BodyLimit] %s %s refused before reading: %d", scope.get("method"), scope.get("path"), refusal[0])
             await answer(send, *refusal)
+            return
+        await self._counted(scope, CappedExchange(receive, send, limit))
+
+    async def _chunked_or_untouched(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A chunked body counted against the path's limit; any other request handed on as it came."""
+        limit = self.chunked_limit(scope)
+        if limit is None:
+            await self.app(scope, receive, send)
             return
         await self._counted(scope, CappedExchange(receive, send, limit))
 

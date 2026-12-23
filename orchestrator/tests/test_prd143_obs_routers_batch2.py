@@ -250,7 +250,11 @@ _KPI_PATHS = [
     "/api/kpi/playbook-metrics",
     "/api/kpi/approval-gates",
     "/api/kpi/decisions-needed",
+    "/api/kpi/roi-summary",
 ]
+# PRD-293 US-110: the daily spend read rides the same router-wide gate and adds a system-admin
+# gate of its own, so it is not in the workspace-admin lists above (test_prd293_us110_daily_spend_limit).
+_KPI_DAILY_SPEND = "/api/kpi/daily-spend"
 _ADMIN_DASHBOARD = "/api/admin/analytics/dashboard?period=30d"
 
 
@@ -308,7 +312,8 @@ def _kpi_client(
 
 def test_kpi_router_structurally_carries_require_workspace_admin_on_every_route():
     """Structural guard: kpi_api.router carries require_workspace_admin router-wide,
-    enumerates exactly the 5 expected KPI routes, and no route overrides/bypasses it."""
+    enumerates exactly the 6 expected KPI routes and the daily spend read, and no route
+    overrides/bypasses it."""
     import importlib
 
     from fastapi.routing import APIRoute
@@ -322,7 +327,7 @@ def test_kpi_router_structurally_carries_require_workspace_admin_on_every_route(
     )
 
     api_routes = [r for r in module.router.routes if isinstance(r, APIRoute)]
-    assert sorted(r.path for r in api_routes) == sorted(_KPI_PATHS)
+    assert sorted(r.path for r in api_routes) == sorted(_KPI_PATHS + [_KPI_DAILY_SPEND])
     for route in api_routes:
         assert require_workspace_admin in _dependant_calls(route.dependant), (
             f"{route.path} bypassed router-wide require_workspace_admin"

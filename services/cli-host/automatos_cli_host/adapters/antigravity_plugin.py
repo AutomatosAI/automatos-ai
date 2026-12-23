@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -78,7 +80,125 @@ def has_local_login(home: Optional[Path] = None) -> bool:
     return (cli_dir / "installation_id").is_file()
 
 
-def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox], *, platform: Optional[str] = None) -> Optional[str]:
+_APPARMOR_SKIP_SUFFIXES = (
+    ".dpkg-old", ".dpkg-new", ".dpkg-dist", ".dpkg-bak", ".rpmnew", ".rpmsave", ".ucf-old", ".ucf-dist",
+)
+_APPARMOR_VAR_RE = re.compile(r"@\{[A-Za-z0-9_]+\}")
+_USERNS_ALLOW_RE = re.compile(r"^\s*(?:allow\s+)?userns(?:\s+[^,]+)?\s*,")
+
+
+def _read_sysctl(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _profile_matches_binary(header: str, resolved_binary: str, home: str) -> bool:
+    expanded = header.replace("@{HOME}", home)
+    try:
+        tokens = set(shlex.split(expanded))
+    except ValueError:
+        tokens = {tok.strip('"') for tok in expanded.split()}
+    return resolved_binary in tokens
+
+
+def _file_grants_userns(text: str, resolved_binary: str, home: str) -> bool:
+    """True when a top-level profile for ``resolved_binary`` directly grants ``userns``."""
+    in_match = False
+    depth = 0
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        expanded = line.replace("@{HOME}", home)
+        brace_view = _APPARMOR_VAR_RE.sub("", expanded)
+        body = expanded
+        if depth == 0 and "{" in brace_view:
+            header, body = brace_view.split("{", 1)
+            in_match = _profile_matches_binary(header, resolved_binary, home)
+        next_depth = max(0, depth + brace_view.count("{") - brace_view.count("}"))
+        # Only rules directly inside the matched top-level profile (depth == 1, or single-line
+        # ``profile ... { userns, }`` transitioning 0 -> 0) apply to the binary; nested child
+        # profiles / hats (depth >= 2) do not grant userns to the parent.
+        in_top_level = in_match and (
+            (depth == 0 and "{" in brace_view and next_depth <= 1)
+            or (depth == 1 and next_depth <= 1)
+        )
+        if in_top_level and _USERNS_ALLOW_RE.match(body):
+            return True
+        depth = next_depth
+        if depth == 0:
+            in_match = False
+    return False
+
+
+def _has_apparmor_userns_profile(binary: Optional[str], apparmor_dir: Path = Path("/etc/apparmor.d")) -> bool:
+    """Static preflight check for a ``userns`` profile on ``os.path.realpath(binary)``.
+
+    AppArmor attaches profiles to the resolved executable path (not symlinks). Reading
+    ``/etc/apparmor.d`` cannot prove ``apparmor_parser -r`` has loaded the profile because
+    ``/sys/kernel/security/apparmor/profiles`` is root-only; runtime post-spawn verification
+    of ``/proc/<pid>/attr/apparmor/current`` is tracked as a follow-up.
+    """
+    if not binary or not apparmor_dir.is_dir():
+        return False
+    resolved_binary = os.path.realpath(binary)
+    home = str(Path.home())
+    try:
+        entries = list(apparmor_dir.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        if entry.name.startswith(".") or entry.name.endswith(_APPARMOR_SKIP_SUFFIXES) or not entry.is_file():
+            continue
+        try:
+            text = entry.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _file_grants_userns(text, resolved_binary, home):
+            return True
+    return False
+
+
+def _linux_sandbox_unavailable_reason(
+    binary: Optional[str], *, proc_sys: Path = Path("/proc/sys"), apparmor_dir: Path = Path("/etc/apparmor.d")
+) -> Optional[str]:
+    """Verify Linux unprivileged user namespaces for Antigravity's built-in ``exebox`` sandbox."""
+    max_ns = _read_sysctl(proc_sys / "user" / "max_user_namespaces")
+    if max_ns is None:
+        return ("Antigravity's terminal sandbox requires Linux unprivileged user namespaces, but "
+                "`/proc/sys/user/max_user_namespaces` could not be read. Verify user namespaces are enabled, "
+                "or start the CLI host with `--no-session-sandbox` on an already-isolated host.")
+    try:
+        max_ns_int = int(max_ns)
+    except ValueError:
+        max_ns_int = 0
+    if max_ns_int <= 0:
+        return ("Antigravity's terminal sandbox needs unprivileged user namespaces on Linux "
+                "(user.max_user_namespaces = 0). Raise it via sysctl, or start the CLI host with "
+                "`--no-session-sandbox` on an already-isolated host.")
+    if _read_sysctl(proc_sys / "kernel" / "unprivileged_userns_clone") == "0":
+        return ("Antigravity's terminal sandbox needs unprivileged user namespaces on Linux "
+                "(kernel.unprivileged_userns_clone = 0). Enable them (`sudo sysctl -w "
+                "kernel.unprivileged_userns_clone=1`), or start the CLI host with `--no-session-sandbox` "
+                "on an already-isolated host.")
+    if (
+        _read_sysctl(proc_sys / "kernel" / "apparmor_restrict_unprivileged_userns") == "1"
+        and not _has_apparmor_userns_profile(binary, apparmor_dir)
+    ):
+        target = os.path.realpath(binary) if binary else "agy"
+        return ("Antigravity's terminal sandbox is blocked by AppArmor on this Linux host "
+                "(kernel.apparmor_restrict_unprivileged_userns = 1). Add an AppArmor profile granting "
+                f"`userns` to `{target}` and load it (`sudo apparmor_parser -r /etc/apparmor.d/agy`) "
+                "(or run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), "
+                "or start the CLI host with `--no-session-sandbox` on an already-isolated host.")
+    return None
+
+
+def sandbox_unavailable_reason(
+    sandbox: Optional[SessionSandbox], *, platform: Optional[str] = None, binary: Optional[str] = None
+) -> Optional[str]:
     """None when the host can run ``agy --sandbox`` (or sandboxing is off); else why not."""
     if sandbox is None or not sandbox.enabled:
         return None
@@ -88,6 +208,8 @@ def sandbox_unavailable_reason(sandbox: Optional[SessionSandbox], *, platform: O
             return None
         return ("Antigravity's terminal sandbox needs `sandbox-exec` on macOS. Install Xcode Command Line Tools, "
                 "or start the CLI host with `--no-session-sandbox` on an already-isolated host.")
+    if plat == "linux":
+        return _linux_sandbox_unavailable_reason(binary)
     return ("Antigravity's terminal sandbox has not yet been verified on this platform (PRD-283 S2.2). "
             "Start the CLI host with `--no-session-sandbox` on an already-isolated host.")
 

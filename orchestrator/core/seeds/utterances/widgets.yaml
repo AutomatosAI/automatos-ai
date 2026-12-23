@@ -96,3 +96,159 @@ actions:
     source: authored
   - text: set widget proactive engagement to enabled
     source: authored
+  platform_create_site:
+  - text: add our WooCommerce store as a site
+    source: example
+  - text: register the custom site the widget runs on
+    source: example
+  - text: add a Shopify site
+    source: authored
+  - text: register our Wix store as a site
+    source: authored
+  - text: add a new site for the widget
+    source: authored
+  - text: create a site called Main Store
+    source: authored
+  - text: add a WooCommerce site named Outlet
+    source: authored
+  - text: set up a custom site for the chat widget
+    source: authored
+  - text: register shop.myshopify.com as a site
+    source: authored
+  - text: add our store to the widget sites
+    source: authored
+  - text: create a Shopify site with store id shop.myshopify.com
+    source: authored
+  - text: I have a new storefront, add it as a site
+    source: authored
+  - text: connect another store to the chat widget
+    source: authored
+  - text: add a site of type custom
+    source: authored
+  - text: make a new site for our second shop
+    source: authored
+  - text: register a Wix site called Boutique
+    source: authored
+  - text: add the website where the widget will run
+    source: authored
+  - text: create a storefront site for the widget
+    source: authored
+  - text: add a store as a site
+    source: authored
+  platform_get_site:
+  - text: show the Shopify site's settings
+    source: example
+  - text: is this site the widget's default?
+    source: example
+  - text: show me site 3
+    source: authored
+  - text: open the Shopify site
+    source: authored
+  - text: what are the settings of the Main Store site?
+    source: authored
+  - text: is site 2 the default one?
+    source: authored
+  - text: what's the status of that site?
+    source: authored
+  - text: show the capabilities of our WooCommerce site
+    source: authored
+  - text: which store id does that site use?
+    source: authored
+  - text: read the details of the Wix site
+    source: authored
+  - text: what widget settings does site 5 have?
+    source: authored
+  - text: look at the site the widget is served from
+    source: authored
+  - text: get site 1
+    source: authored
+  - text: tell me about this storefront
+    source: authored
+  - text: what type of site is it?
+    source: authored
+  - text: is that site active?
+    source: authored
+  - text: show me one site in full
+    source: authored
+  - text: check which site is the widget default
+    source: authored
+  - text: read the site record for the outlet store
+    source: authored
+  platform_list_sites:
+  - text: which sites is the widget on?
+    source: example
+  - text: list the workspace's storefronts
+    source: example
+  - text: list the sites
+    source: authored
+  - text: show all our sites
+    source: authored
+  - text: what storefronts do we have?
+    source: authored
+  - text: which stores is the widget installed on?
+    source: authored
+  - text: list our Shopify and Wix sites
+    source: authored
+  - text: how many sites are connected?
+    source: authored
+  - text: show me the sites with their status
+    source: authored
+  - text: what's the default site for the widget?
+    source: authored
+  - text: list the storefronts the chat widget runs on
+    source: authored
+  - text: which site is the oldest one?
+    source: authored
+  - text: show every site, newest first
+    source: authored
+  - text: what sites are set up?
+    source: authored
+  - text: are any of our sites paused?
+    source: authored
+  - text: give me the site list
+    source: authored
+  - text: which custom sites do we have?
+    source: authored
+  - text: see all connected stores
+    source: authored
+  - text: list sites and their capabilities
+    source: authored
+  platform_update_site:
+  - text: rename the store site
+    source: example
+  - text: pause the second site
+    source: example
+  - text: rename site 3 to Main Store
+    source: authored
+  - text: pause the Wix site
+    source: authored
+  - text: set the site to disconnected
+    source: authored
+  - text: activate the paused site again
+    source: authored
+  - text: change the display name of the Shopify site to Flagship
+    source: authored
+  - text: rename the outlet site
+    source: authored
+  - text: mark site 2 as active
+    source: authored
+  - text: pause site 4
+    source: authored
+  - text: call the custom site Help Desk Store
+    source: authored
+  - text: disconnect the old store site
+    source: authored
+  - text: resume the second site
+    source: authored
+  - text: update the site name to Boutique
+    source: authored
+  - text: turn the store site back on
+    source: authored
+  - text: set site 1 to paused
+    source: authored
+  - text: change what the site is called
+    source: authored
+  - text: disconnect site 6 from the widget
+    source: authored
+  - text: rename our WooCommerce site and make it active
+    source: authored

@@ -7,7 +7,11 @@
  * order: the day's brief and the suggestions (each only while it is open and not pinned above a composer), the inline
  * "Connect <App>" cards, the calibration card, the follow-up lines (each only while the caller's own list holds it),
  * then the reply chips. A card core adds to that list later appears in every theme that places ReplyExtras, with no
- * release of the theme.
+ * release of the theme: PRD-287 D12's key cards (one for each provider the reply asked a key for, after the connect
+ * cards) are the first; PRD-300's dashboard tile (the one tile Auto drew, after the key cards, with its figures and "Add
+ * to a dashboard"; the reply's time says when its figures are read) is the second; PRD-306's interview card is the third:
+ * its answers go through `onReply`, so without it, or on a read-only chat, only an answered one draws. No
+ * `ReplyExtraKind` names any of them yet, so a theme cannot skip them.
  *
  * It reads the real message, never the theme's copy: the core message the SDK kept beside the copy it handed out
  * (internal/reply-source.ts). A message the SDK did not hand out, or a person's message, draws nothing.
@@ -34,11 +38,22 @@ import { ReplyChips as HostReplyChips } from '@/components/proactive/reply-chips
 import { ThreadCalibration } from '@/components/proactive/thread-calibration'
 import { BriefAndSuggestionCards } from '@/components/proactive/thread-cards'
 import { ThreadConnectApps } from '@/components/proactive/thread-connect-apps'
-import { connectAppsOfMessage, followUpsOfMessage, replyChipsOfMessage } from '@/lib/chat/turn-parts'
+import { ThreadDashboardCard } from '@/components/proactive/thread-dashboard-card'
+import { ThreadGrillMe } from '@/components/proactive/thread-grill-me'
+import { ThreadModelKeys } from '@/components/proactive/thread-model-keys'
+import {
+  connectAppsOfMessage,
+  dashboardCardOfMessage,
+  followUpsOfMessage,
+  grillMeCardOfMessage,
+  modelKeysOfMessage,
+  replyChipsOfMessage,
+} from '@/lib/chat/turn-parts'
+import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import { threadPartsOf } from '@/lib/proactive/thread-parts'
 import type { Brief, Calibration } from '@/lib/proactive/types'
 import { cn } from '@/lib/utils'
-import type { TurnConnectApp, TurnFollowUp } from '@/types'
+import type { TurnConnectApp, TurnDashboardCard, TurnFollowUp, TurnGrillMeCard, TurnModelKey } from '@/types'
 
 import type { HostChatMessage } from '../chat'
 import { replySourceOf, type ReplySource } from '../internal/reply-source'
@@ -55,6 +70,9 @@ interface ReplyExtrasPlan {
   readonly brief: Brief | null
   readonly suggestionIds: readonly string[]
   readonly connectApps: readonly TurnConnectApp[]
+  readonly modelKeys: readonly TurnModelKey[]
+  readonly dashboardCard: TurnDashboardCard | null
+  readonly grillMe: TurnGrillMeCard | null
   readonly calibration: Calibration | null
   readonly followUps: readonly TurnFollowUp[]
   readonly chips: readonly string[]
@@ -70,6 +88,9 @@ function planOf(source: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, canRe
     brief: shows('brief') ? thread.brief : null,
     suggestionIds: shows('suggestion') ? thread.suggestionIds : NONE,
     connectApps: shows('connect_app') && !readOnly ? connectAppsOfMessage(message) : NONE,
+    modelKeys: readOnly ? NONE : modelKeysOfMessage(message),
+    dashboardCard: readOnly ? null : (dashboardCardOfMessage(message) ?? null),
+    grillMe: grillMeCardOfMessage(message) ?? null,
     calibration: shows('calibration') ? (thread.calibration ?? null) : null,
     followUps: shows('follow_up') ? followUpsOfMessage(message) : NONE,
     chips: shows('reply_chips') && !readOnly && canReply ? (replyChipsOfMessage(message) ?? NONE) : NONE,
@@ -77,8 +98,9 @@ function planOf(source: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, canRe
 }
 
 function isEmpty(plan: ReplyExtrasPlan): boolean {
-  const lists = [plan.suggestionIds, plan.connectApps, plan.followUps, plan.chips]
-  return plan.brief === null && plan.calibration === null && lists.every((list) => list.length === 0)
+  const lists = [plan.suggestionIds, plan.connectApps, plan.modelKeys, plan.followUps, plan.chips]
+  const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.grillMe]
+  return cards.every((card) => card === null) && lists.every((list) => list.length === 0)
 }
 
 /** The theme's `onReply` as the host's chips take it: a false answer (nothing was sent) gives the chips back. */
@@ -112,6 +134,19 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
     <>
       <BriefAndSuggestionCards brief={plan.brief} suggestionIds={plan.suggestionIds} className={cards} />
       {plan.connectApps.length > 0 ? <ThreadConnectApps apps={plan.connectApps} className={cards} /> : null}
+      {plan.modelKeys.length > 0 ? <ThreadModelKeys keys={plan.modelKeys} className={cards} /> : null}
+      {plan.dashboardCard ? (
+        <ThreadDashboardCard card={plan.dashboardCard} chatId={source.chatId} repliedAt={repliedAtOf(source.message)} className={cards} />
+      ) : null}
+      {plan.grillMe ? (
+        <ThreadGrillMe
+          card={plan.grillMe}
+          chatId={source.chatId}
+          isReadonly={source.readOnly || reply === undefined}
+          send={reply}
+          className={cards}
+        />
+      ) : null}
       {plan.calibration ? (
         <ThreadCalibration
           chatId={source.chatId}

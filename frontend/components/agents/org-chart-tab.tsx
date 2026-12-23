@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, Network, Rocket, Users } from 'lucide-react'
 import { apiClient } from '@/lib/api-client'
@@ -13,6 +13,15 @@ interface OrgChartResponse {
   teams: string[]
 }
 
+/** The agents and lines drawn: every one, or one team's. Kept between draws, so the chart holds its view. */
+function useShownChart(data: OrgChartResponse | undefined, team: string | null) {
+  return useMemo(() => {
+    const nodes = (data?.nodes ?? []).filter(n => !team || n.team === team)
+    const ids = new Set(nodes.map(n => n.id))
+    return { nodes, edges: (data?.edges ?? []).filter(e => ids.has(e.from) && ids.has(e.to)) }
+  }, [data, team])
+}
+
 export function OrgChartTab() {
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null)
 
@@ -22,6 +31,7 @@ export function OrgChartTab() {
       return apiClient.request('/api/agents/org-chart')
     },
   })
+  const shown = useShownChart(data, selectedTeam)
 
   if (isLoading) {
     return (
@@ -43,19 +53,10 @@ export function OrgChartTab() {
 
   const hasOrgData = data.nodes.some(n => n.team || n.job_title)
 
-  // Filter by team if selected
-  const filteredNodes = selectedTeam
-    ? data.nodes.filter(n => n.team === selectedTeam)
-    : data.nodes
-  const filteredNodeIds = new Set(filteredNodes.map(n => n.id))
-  const filteredEdges = data.edges.filter(
-    e => filteredNodeIds.has(e.from) && filteredNodeIds.has(e.to),
-  )
-
   return (
     <div className="space-y-4">
       {/* Header bar */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Users className="w-4 h-4" />
@@ -71,7 +72,7 @@ export function OrgChartTab() {
 
         {/* Team filter chips */}
         {data.teams.length > 0 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setSelectedTeam(null)}
               className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
@@ -120,16 +121,12 @@ export function OrgChartTab() {
         </div>
       )}
 
-      {/* Org Chart Canvas */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden" style={{ height: 600 }}>
-        <OrgChartCanvas
-          agents={filteredNodes}
-          edges={filteredEdges}
-          onAgentSelect={(id) => {
-            // Could open agent details modal
-          }}
-          className="w-full h-full"
-        />
+      {/* The chart takes the height left under the page's head; a click on an agent opens its page */}
+      <div
+        className="h-[calc(100dvh-18rem)] min-h-[480px] overflow-hidden rounded-xl border border-border bg-card"
+        data-testid="org-chart-frame"
+      >
+        <OrgChartCanvas agents={shown.nodes} edges={shown.edges} className="h-full w-full" />
       </div>
     </div>
   )

@@ -29,6 +29,7 @@ from core.llm import key_resolver, own_server_lock
 from core.llm.decisions import engine as decisions
 from core.llm.decisions.engine import Dials
 from core.llm.model_policy_install import current_install_policy
+from core.llm.model_policy_locks import LOCK_FACT_KEYS
 
 PATH = "/api/models/policy"
 OWN = "own_server"
@@ -60,7 +61,10 @@ def _answer(ctx) -> dict:
     app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
     response = TestClient(app).get(PATH)
     assert response.status_code == 200
-    return response.json()
+    body = response.json()
+    # The lock facts of PRD-293 US-216 ride beside this shape (test_prd293_us216_lock_reasons.py).
+    assert set(LOCK_FACT_KEYS) <= set(body)
+    return {key: value for key, value in body.items() if key not in LOCK_FACT_KEYS}
 
 
 @pytest.fixture
@@ -175,7 +179,7 @@ def test_an_unlocked_install_answers_and_resolves_as_before(monkeypatch):
     assert own_server_lock.models_routes_refusal() is None
     assert own_server_lock.locks_to_own_server(current_install_policy()) is False
 
-    own_key = SimpleNamespace(api_key="workspace-" + "example", source="byok")
+    own_key = key_resolver.ResolvedKey(api_key="workspace-" + "example", source="byok", is_byok=True, provider="openai")
     monkeypatch.setattr(key_resolver, "_own_key", lambda *a, **k: own_key)
     assert key_resolver.resolve_provider_key(MagicMock(), "openai", workspace_id=uuid4(), agent_name="Auto") \
         is own_key

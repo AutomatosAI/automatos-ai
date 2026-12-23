@@ -65,20 +65,27 @@ def _shape(trigger):
 SETTINGS = {
     "MEMORY_CONSOLIDATION_INTERVAL_SECONDS": 1800, "MEMORY_DECAY_INTERVAL_SECONDS": 7200,
     "MEMORY_PROMOTION_HOUR_UTC": 5, "MEMORY_ARCHIVAL_CRON_DAY": 15, "MEMORY_ARCHIVAL_CRON_HOUR": 2,
-    "AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS": 43200, "MEMORY_SNAPSHOT_CRON_HOUR_UTC": 6,
+    "AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS": 43200, "AUDIT_SEAL_INTERVAL_SECONDS": 120,
+    "MEMORY_SNAPSHOT_CRON_HOUR_UTC": 6,
     "SUBSTRATE_METRICS_PRUNE_INTERVAL_SECONDS": 3600, "THREAD_CHECKPOINT_SWEEP_INTERVAL_SECONDS": 600,
 }
 DEFAULTS = {
     "memory.consolidation": ("interval", 3600, True, "UTC"), "memory.decay": ("interval", 3600, True, "UTC"),
     "memory.promotion": ("cron", "*", "3", "0", "UTC"), "memory.archival": ("cron", "1", "3", "0", "UTC"),
-    "audit.retention_sweep": ("interval", 86400, True, "UTC"), "memory.snapshot": ("cron", "*", "4", "0", "UTC"),
+    "audit.retention_sweep": ("interval", 86400, True, "UTC"),
+    "audit.other_logs_sweep": ("interval", 86400, True, "UTC"), "audit.check": ("interval", 86400, True, "UTC"),
+    "audit.seal": ("interval", 60, True, "UTC"),
+    "memory.snapshot": ("cron", "*", "4", "0", "UTC"),
     "substrate.metrics_prune": ("interval", 86400, True, "UTC"),
     "memory.thread_checkpoints": ("interval", 900, True, "UTC"),
 }
 SET = {
     "memory.consolidation": ("interval", 1800, True, "UTC"), "memory.decay": ("interval", 7200, True, "UTC"),
     "memory.promotion": ("cron", "*", "5", "0", "UTC"), "memory.archival": ("cron", "15", "2", "0", "UTC"),
-    "audit.retention_sweep": ("interval", 43200, True, "UTC"), "memory.snapshot": ("cron", "*", "6", "0", "UTC"),
+    "audit.retention_sweep": ("interval", 43200, True, "UTC"),
+    "audit.other_logs_sweep": ("interval", 43200, True, "UTC"), "audit.check": ("interval", 43200, True, "UTC"),
+    "audit.seal": ("interval", 120, True, "UTC"),
+    "memory.snapshot": ("cron", "*", "6", "0", "UTC"),
     "substrate.metrics_prune": ("interval", 3600, True, "UTC"),
     "memory.thread_checkpoints": ("interval", 600, True, "UTC"),
 }
@@ -146,6 +153,9 @@ def test_every_worker_loads_them():
 
 @pytest.mark.parametrize("method, target, work", [
     ("_run_audit_retention", "services.audit_retention.sweep_expired_audit_logs", lambda db: {"total_deleted": 0}),
+    ("_run_audit_check", "services.audit_state.check_those_due", lambda db: {"checked": 0, "not_intact": 0}),
+    ("_run_other_logs_retention", "services.other_logs_retention.sweep_other_logs", lambda db: {}),
+    ("_run_audit_sealing", "services.audit_sealing.seal_new_rows", lambda db: {"seals": 0, "rows": 0}),
     ("_run_substrate_prune", "services.substrate_health.prune_substrate_metrics", lambda db, retention_days: 0),
 ])
 def test_the_sync_sweeps_run_off_the_workers_loop(monkeypatch, method, target, work):
@@ -158,6 +168,8 @@ def test_the_sync_sweeps_run_off_the_workers_loop(monkeypatch, method, target, w
         return work(*args, **kwargs)
 
     monkeypatch.setattr(target, recorded)
+    monkeypatch.setattr("services.audit_erasure.tidy", recorded)
+    monkeypatch.setattr("services.audit_sealing.seal_new_rows", lambda db, every_row=False: recorded(db))
     monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
 
     async def run():
@@ -165,7 +177,7 @@ def test_the_sync_sweeps_run_off_the_workers_loop(monkeypatch, method, target, w
         return threading.get_ident()
 
     loop_thread = asyncio.run(run())
-    assert threads and threads[0] != loop_thread
+    assert threads and loop_thread not in threads
 
 
 def test_the_checkpoint_candidates_are_read_off_the_workers_loop(monkeypatch):
@@ -187,13 +199,30 @@ def test_the_checkpoint_candidates_are_read_off_the_workers_loop(monkeypatch):
 
 @pytest.mark.parametrize("method, target", [
     ("_run_audit_retention", "services.audit_retention.sweep_expired_audit_logs"),
+    ("_run_audit_sealing", "services.audit_sealing.seal_new_rows"),
     ("_run_archival", "services.memory_archival_job.MemoryArchivalJob"),
 ])
 def test_a_failed_run_is_raised_so_the_queue_retries_it(monkeypatch, method, target):
     def broken(*args, **kwargs):
         raise RuntimeError("store unavailable")
 
+    monkeypatch.setattr("services.audit_sealing.seal_new_rows", lambda db, **_: {"seals": 0, "rows": 0})
     monkeypatch.setattr(target, broken)
     monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
     with pytest.raises(RuntimeError, match="store unavailable"):
         asyncio.run(getattr(memory_jobs.MemoryJobScheduler(), method)())
+
+
+def test_expired_audit_rows_go_even_when_sealing_fails(monkeypatch):
+    done = []
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no seal")
+
+    monkeypatch.setattr("services.audit_sealing.seal_new_rows", broken)
+    monkeypatch.setattr("services.audit_retention.sweep_expired_audit_logs", lambda db: done.append("sweep") or {})
+    monkeypatch.setattr("services.audit_erasure.tidy", lambda db: done.append("tidy"))
+    monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
+    with pytest.raises(RuntimeError, match="no seal"):
+        asyncio.run(memory_jobs.MemoryJobScheduler()._run_audit_retention())
+    assert done == ["sweep", "tidy"]

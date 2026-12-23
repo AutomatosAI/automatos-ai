@@ -1,25 +1,26 @@
 # Marketplace Backend & API
 
+> **Models are not a Marketplace item (PRD-287).** The Marketplace has no LLMs tab, for members or signed-out
+> visitors, and a model is never added to a workspace. A model is chosen in the model popup wherever a model is
+> chosen, and keys and models live in **Settings → Models**; an old `/marketplace?tab=llms` link opens that tab.
+> Under `/api/marketplace/llm` the backend serves the model catalogue and its refresh (§3).
+
 <details>
 <summary>Relevant source files</summary>
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/agents/model-selector.tsx](frontend/components/agents/model-selector.tsx)
-- [frontend/components/marketplace/llm-model-card.tsx](frontend/components/marketplace/llm-model-card.tsx)
-- [frontend/components/marketplace/llm-model-detail-modal.tsx](frontend/components/marketplace/llm-model-detail-modal.tsx)
-- [frontend/components/marketplace/marketplace-llms-tab.tsx](frontend/components/marketplace/marketplace-llms-tab.tsx)
 - [frontend/hooks/use-marketplace-api.ts](frontend/hooks/use-marketplace-api.ts)
+- [frontend/components/models/use-model-catalog.ts](frontend/components/models/use-model-catalog.ts)
 - [frontend/hooks/use-model-api.ts](frontend/hooks/use-model-api.ts)
-- [frontend/hooks/use-openrouter-api.ts](frontend/hooks/use-openrouter-api.ts)
 - [frontend/hooks/use-playbook-api.ts](frontend/hooks/use-playbook-api.ts)
 - [frontend/lib/__tests__/socials-media-lane.test.ts](frontend/lib/__tests__/socials-media-lane.test.ts)
 - [orchestrator/alembic/versions/agents_public_id_default.py](orchestrator/alembic/versions/agents_public_id_default.py)
 - [orchestrator/api/agent_endpoints.py](orchestrator/api/agent_endpoints.py)
 - [orchestrator/api/llm_analytics.py](orchestrator/api/llm_analytics.py)
 - [orchestrator/api/llm_marketplace.py](orchestrator/api/llm_marketplace.py)
+- [orchestrator/services/model_catalog_read.py](orchestrator/services/model_catalog_read.py)
 - [orchestrator/api/marketplace.py](orchestrator/api/marketplace.py)
-- [orchestrator/api/openrouter_marketplace.py](orchestrator/api/openrouter_marketplace.py)
 - [orchestrator/core/database/migrations/042_openrouter_models_cache.sql](orchestrator/core/database/migrations/042_openrouter_models_cache.sql)
 - [orchestrator/core/llm/anthropic_ids.py](orchestrator/core/llm/anthropic_ids.py)
 - [orchestrator/core/llm/openrouter_analytics.py](orchestrator/core/llm/openrouter_analytics.py)
@@ -50,7 +51,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page documents the marketplace backend surfaces evidenced in the supplied code: marketplace-owned agents and recipes, the `owner_type` visibility boundary, workspace-specific agent clones and LLM route installs, the core and LLM marketplace routers, and install-count fields. It also maps frontend marketplace requests to backend entities where the supplied files show that connection. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:27-32](), [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
+This page documents the marketplace backend surfaces evidenced in the supplied code: marketplace-owned agents and recipes, the `owner_type` visibility boundary, workspace-specific agent clones, the core marketplace router and the model catalogue router, and install-count fields. It also maps frontend marketplace requests to backend entities where the supplied files show that connection. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:27-32](), [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
 
 Sources: [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:27-32](), [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
 
@@ -58,7 +59,7 @@ Sources: [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.
 
 ## 1. Marketplace Routers & API Endpoints
 
-The core marketplace router is mounted at `/api/marketplace`. Its module describes browsing, filtering, installing, submission for approval, and update checks as its responsibilities. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:17-32]() The LLM marketplace is a separate router at `/api/marketplace/llm`; it treats a model offering as a serving route, rather than only as a vendor model. [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/api/llm_marketplace.py:22-37]()
+The core marketplace router is mounted at `/api/marketplace`. Its module describes browsing, filtering, installing, submission for approval, and update checks as its responsibilities. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:17-32]() The model catalogue is a separate router at `/api/marketplace/llm`; it lists each model as a serving route, rather than only as a vendor model, and it is not a Marketplace tab: the model popup and Settings → Models read it. [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/api/llm_marketplace.py:22-37]()
 
 The core marketplace API imports `Agent`, `Skill`, `User`, and `WorkflowTemplate` under the `WorkflowRecipe` name. The shown `GET /api/marketplace/items` endpoint queries marketplace agents and recipes, while its response schema also allows item types such as skill, LLM, and tool. [orchestrator/api/marketplace.py:27-28](), [orchestrator/api/marketplace.py:79-105](), [orchestrator/api/marketplace.py:145-163]()
 
@@ -67,17 +68,16 @@ The core marketplace API imports `Agent`, `Skill`, `User`, and `WorkflowTemplate
 | Router or surface | Prefix or path | What the supplied code establishes |
 |---|---|---|
 | Core marketplace | `/api/marketplace` | Router for marketplace operations; the shown listing endpoint is `GET /items`. [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:32-32](), [orchestrator/api/marketplace.py:145-163]() |
-| LLM marketplace | `/api/marketplace/llm` | Separate route catalogue and installation surface; the module describes routes as keyed by serving provider and model ID. [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/api/llm_marketplace.py:37-37]() |
-| Workspace model hook | `/api/marketplace/llm/installed` | `useWorkspaceModels` fetches models installed for the active workspace. [frontend/hooks/use-model-api.ts:100-114]() |
-| LLM catalogue hook | `/api/marketplace/llm/catalog` | `MarketplaceLlmsTab` builds catalogue filters and sends a request with a limit of 500. [frontend/components/marketplace/marketplace-llms-tab.tsx:147-177]() |
-| LLM installed-route hook | `/api/marketplace/llm/installed-ids` | The LLM tab fetches installed route IDs and builds a set from the response’s `routes` field. [frontend/components/marketplace/marketplace-llms-tab.tsx:135-145]() |
+| Model catalogue | `/api/marketplace/llm` | The catalogue read (`GET /catalog`) and its refresh (`GET /sync/status`, `POST /sync/{provider}`); routes are keyed by serving provider and model ID. A workspace's own models live under `/own-server/models` and `/azure/deployments`. [orchestrator/api/llm_marketplace.py]() |
+| The install's and the workspace's model settings | `/api/models` | The owner's limit (`/limit/...`), the agents that cannot run and the move (`/agents/cannot-run`, `/agents/move`), deployments on the install's own Azure (`/azure/deployments`, system admin), each provider's suggested model (`/suggested/{provider}`, system admin), the install's default (`/platform-default`), the policy (`/policy`) and where calls other than an agent's go (`/where-calls-go`). |
+| Model popup | `/api/marketplace/llm/catalog` | `useModelCatalog` reads the catalogue for the popup, filtered and paged on the server, sixty models at a time. [frontend/components/models/use-model-catalog.ts]() |
 | Workspace plugin and skill handlers | Platform-action handlers | `handlers_marketplace.py` browses approved plugins, active marketplace agents, and global skills, then cross-references workspace enablement or clones. [orchestrator/modules/tools/discovery/handlers_marketplace.py:12-79](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:82-155](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:158-205]() |
 
-Sources: [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:27-32](), [orchestrator/api/marketplace.py:79-105](), [orchestrator/api/marketplace.py:145-163](), [orchestrator/api/llm_marketplace.py:1-16](), [orchestrator/api/llm_marketplace.py:22-37](), [frontend/hooks/use-model-api.ts:100-114](), [frontend/components/marketplace/marketplace-llms-tab.tsx:135-177](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:12-79](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:82-155](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:158-205]()
+Sources: [orchestrator/api/marketplace.py:1-9](), [orchestrator/api/marketplace.py:27-32](), [orchestrator/api/marketplace.py:79-105](), [orchestrator/api/marketplace.py:145-163](), [orchestrator/api/llm_marketplace.py](), [frontend/components/models/use-model-catalog.ts](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:12-79](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:82-155](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:158-205]()
 
 ### Natural-Language Concepts Mapped to Code Entities
 
-Marketplace agents and playbooks are backed by `Agent` and `WorkflowRecipe` (an alias for `WorkflowTemplate`) in the core marketplace API. [orchestrator/api/marketplace.py:27-28](), [orchestrator/api/marketplace.py:54-60]() In the LLM marketplace, a route is a row in `llm_models`, identified by `(serving_provider, model_id)`, and installation associates that route with a workspace through `WorkspaceModel`. [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:31-37]()
+Marketplace agents and playbooks are backed by `Agent` and `WorkflowRecipe` (an alias for `WorkflowTemplate`) in the core marketplace API. [orchestrator/api/marketplace.py:27-28](), [orchestrator/api/marketplace.py:54-60]() In the model catalogue, a route is a row in `llm_models`, identified by `(serving_provider, model_id)`; choosing a model saves that route on the agent, with nothing added to the workspace. `WorkspaceModel` holds only a workspace's own approval state for a model (a quarantine, the roles it is approved for). [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:31-37]()
 
 **Diagram: Marketplace concepts mapped to code entities**
 
@@ -86,8 +86,8 @@ graph LR
     subgraph "NaturalLanguageSpace"
         MarketplaceAgent["Marketplace agent"]
         MarketplacePlaybook["Marketplace playbook"]
-        LLMServingRoute["LLM serving route"]
-        WorkspaceInstall["Workspace route installation"]
+        LLMServingRoute["Model serving route"]
+        WorkspaceApproval["A workspace's quarantine of a model"]
     end
 
     subgraph "CodeEntitySpace"
@@ -100,33 +100,33 @@ graph LR
     MarketplaceAgent --> AgentModel
     MarketplacePlaybook --> RecipeModel
     LLMServingRoute --> LLMRouteRow
-    WorkspaceInstall --> WorkspaceRouteRow
+    WorkspaceApproval --> WorkspaceRouteRow
 ```
 
 Sources: [orchestrator/api/marketplace.py:27-28](), [orchestrator/api/marketplace.py:54-60](), [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:31-37]()
 
 ### Natural-Language Operations Mapped to API Functions
 
-The core listing path begins at `list_items`; marketplace agent and recipe queries use `owner_type == 'marketplace'`. [orchestrator/api/marketplace.py:149-183]() LLM route browsing is requested by `MarketplaceLlmsTab`, while route installation and removal paths are assembled by `routeActionPath` in `llm-model-card.tsx`. [frontend/components/marketplace/marketplace-llms-tab.tsx:147-177](), [frontend/components/marketplace/llm-model-card.tsx:147-157]()
+The core listing path begins at `list_items`; marketplace agent and recipe queries use `owner_type == 'marketplace'`. [orchestrator/api/marketplace.py:149-183]() Model routes are browsed in the model popup (`frontend/components/models/`), which reads the catalogue; choosing one saves it on the agent through `PUT /api/agents/{id}/model-config`, or on Auto through `PUT /api/workspaces/current/orchestrator`. [frontend/components/models/use-model-catalog.ts]()
 
-**Diagram: Browse and install operations mapped to code identifiers**
+**Diagram: Browse and choose operations mapped to code identifiers**
 
 ```mermaid
 graph TD
     subgraph "MarketplaceUserOperations"
         BrowseItems["Browse marketplace items"]
-        BrowseRoutes["Browse LLM routes"]
-        InstallRoute["Install or uninstall a route"]
+        BrowseRoutes["Browse model routes"]
+        ChooseRoute["Choose a route for an agent"]
     end
 
     subgraph "CodeEntities"
         ListItems["marketplace.py list_items"]
         MarketplaceFilter["Agent.owner_type marketplace"]
         RecipeFilter["WorkflowRecipe.owner_type marketplace"]
-        CatalogQuery["marketplace-llms-tab.tsx catalog query"]
-        RoutePath["llm-model-card.tsx routeActionPath"]
+        CatalogQuery["use-model-catalog.ts catalogue query"]
+        ModelSave["PUT /api/agents/{id}/model-config"]
         RouteIdentity["serving_provider:model_id"]
-        WorkspaceModel["WorkspaceModel"]
+        AgentModelConfig["Agent.model_config"]
     end
 
     BrowseItems --> ListItems
@@ -134,11 +134,11 @@ graph TD
     ListItems --> RecipeFilter
     BrowseRoutes --> CatalogQuery
     CatalogQuery --> RouteIdentity
-    InstallRoute --> RoutePath
-    RoutePath --> WorkspaceModel
+    ChooseRoute --> ModelSave
+    ModelSave --> AgentModelConfig
 ```
 
-Sources: [orchestrator/api/marketplace.py:54-72](), [orchestrator/api/marketplace.py:149-183](), [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:31-37](), [frontend/components/marketplace/marketplace-llms-tab.tsx:147-177](), [frontend/components/marketplace/llm-model-card.tsx:147-157]()
+Sources: [orchestrator/api/marketplace.py:54-72](), [orchestrator/api/marketplace.py:149-183](), [orchestrator/api/llm_marketplace.py](), [frontend/components/models/use-model-catalog.ts]()
 
 ---
 
@@ -191,65 +191,128 @@ Sources: [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
 
 ---
 
-## 3. LLM Marketplace Endpoints & Route Management
+## 3. The Model Catalogue & Route Identity
 
-The LLM marketplace represents an offering as a route keyed by `(serving_provider, model_id)`. The same vendor model ID can therefore appear as separate routes through different serving providers, with route-specific pricing. [orchestrator/api/llm_marketplace.py:5-10]() The API imports `LLMModel` and `WorkspaceModel`, and defines the router at `/api/marketplace/llm`. [orchestrator/api/llm_marketplace.py:22-37]()
+The model catalogue represents an offering as a route keyed by `(serving_provider, model_id)`. The same vendor model ID can therefore appear as separate routes through different serving providers, with route-specific pricing. [orchestrator/api/llm_marketplace.py]() The router is at `/api/marketplace/llm`; it serves the catalogue read and its refresh, and nothing is installed through it.
 
 ### Route Identity & Pricing Engine
 
-`route_key(serving_provider, model_id)` builds a composite key in the form `serving_provider:model_id`. [orchestrator/api/llm_marketplace.py:137-139]() The LLM tab also represents installed routes with route keys, and its installed-ID query reads the `routes` value into a set. [frontend/components/marketplace/marketplace-llms-tab.tsx:135-145]()
+`route_key(serving_provider, model_id)` builds a composite key in the form `serving_provider:model_id`. [orchestrator/api/llm_marketplace.py]()
 
-`route_price(m)` returns input and output costs per 1,000 tokens and a free-route boolean. When both catalogue cost fields are absent, it consults `list_rates`; that fallback is explicitly not treated as free. [orchestrator/api/llm_marketplace.py:124-135]() `price_tier_for` classifies a cost as `free`, `budget`, `mid`, or `premium` using the module’s configured thresholds. [orchestrator/api/llm_marketplace.py:39-43](), [orchestrator/api/llm_marketplace.py:113-121]()
+`route_price(m)` returns input and output costs per 1,000 tokens and a free-route boolean. When both catalogue cost fields are absent, it consults `list_rates`; that fallback is explicitly not treated as free. [orchestrator/api/llm_marketplace.py]() `price_tier_for` classifies a cost as `free`, `budget`, `mid`, or `premium` using the module’s configured thresholds. [orchestrator/api/llm_marketplace.py]()
 
-`route_capabilities` accepts dictionary-shaped capability data. If the database value is a non-empty non-dictionary value, it logs a warning and returns an empty dictionary rather than passing that value through. [orchestrator/api/llm_marketplace.py:141-153]()
+### Catalogue Response Schema
 
-### LLM Catalogue Response Schema
-
-`LLMModelOut` provides the catalogue response shape, including vendor and serving provider, route labels, pricing, capabilities, installation status, and route availability fields. [orchestrator/api/llm_marketplace.py:47-85]()
+`LLMModelOut` provides the catalogue response shape, including vendor and serving provider, route labels, pricing, the model's facts, and whether this workspace can call the route. [orchestrator/api/llm_marketplace.py]()
 
 | Schema field | Meaning in the API |
 |---|---|
-| `provider` / `vendor` | Vendor identity; the schema documents `provider` as the vendor and exposes `vendor` as its UI alias. [orchestrator/api/llm_marketplace.py:47-52]() |
-| `serving_provider` | Provider serving the route, distinct from the vendor. [orchestrator/api/llm_marketplace.py:49-53]() |
-| `route_label` | Human-readable route label. [orchestrator/api/llm_marketplace.py:51-55]() |
-| `input_cost_per_1k` / `output_cost_per_1k` | Input and output prices per 1,000 tokens. [orchestrator/api/llm_marketplace.py:58-64]() |
-| `price_known` / `price_tier` | Indicates whether catalogue or list pricing is known and classifies the route’s price tier. [orchestrator/api/llm_marketplace.py:62-65]() |
-| `capabilities` | Dictionary of route capability ratings. [orchestrator/api/llm_marketplace.py:63-69](), [orchestrator/api/llm_marketplace.py:141-153]() |
-| `install_count` | Route-level install-count field in the response schema. [orchestrator/api/llm_marketplace.py:75-80]() |
-| `is_installed` | Indicates installation of this route in the workspace. [orchestrator/api/llm_marketplace.py:75-80]() |
-| `key_available` | Indicates whether the workspace can call the route according to the schema description. [orchestrator/api/llm_marketplace.py:77-80]() |
+| `provider` / `vendor` | Vendor identity; the schema documents `provider` as the vendor and exposes `vendor` as its UI alias. |
+| `serving_provider` | Provider serving the route, distinct from the vendor. |
+| `route_label` | Human-readable route label. |
+| `input_cost_per_1k` / `output_cost_per_1k` | Input and output prices per 1,000 tokens. |
+| `price_known` / `price_tier` | Indicates whether catalogue or list pricing is known and classifies the route’s price tier. |
+| `supports_functions`, `supports_vision`, `input_modalities`, `supports_json_mode`, `supports_reasoning` | What the model can do and takes in, as the catalogue records it; empty where it is not known. The answer carries no ratings and no "recommended for" (D7). |
+| `key_available` | Whether the workspace can call the route now; the same answer as `callable`. |
 
-`CatalogOut` wraps the model list with a total, serving-provider counts and labels, vendor counts, last-sync information, and a list of syncable providers. [orchestrator/api/llm_marketplace.py:87-95]()
+`CatalogOut` wraps the model list with a total, serving-provider counts and labels, vendor counts, last-sync information, a list of syncable providers, and `provider_groups`. [orchestrator/api/llm_marketplace.py]()
 
-Sources: [orchestrator/api/llm_marketplace.py:5-16](), [orchestrator/api/llm_marketplace.py:22-37](), [orchestrator/api/llm_marketplace.py:39-43](), [orchestrator/api/llm_marketplace.py:47-95](), [orchestrator/api/llm_marketplace.py:113-153](), [frontend/components/marketplace/marketplace-llms-tab.tsx:135-145]()
+### What the model popup reads (PRD-287 US-301)
 
-### LLM Catalogue and Route Installation Data Flow
+`GET /api/marketplace/llm/catalog` takes the filters above (`search`, `provider`, `vendor`, `category`, `price_tier`, `min_context`, `max_cost`, `supports_tools`, `supports_vision`), pages with `limit` and `offset`, and takes the parameters below. With no `sort_by` (or `cost`, `context`, `name`, `newest`), the order is the same for every purpose: the providers this workspace can call first, then each provider's suggested model, then the display name, then the row id, so paging neither repeats nor skips a model. The catalogue records no release date, so the order has no "newest" key. The logic lives in `orchestrator/services/model_catalog_read.py` (the parameters, the providers block) and `orchestrator/services/model_choice.py` (the reasons, shared with the two model saves).
 
-The frontend constructs catalogue query parameters from provider, vendor, category, price tier, search, sorting, and capability filters, then requests `/api/marketplace/llm/catalog`. [frontend/components/marketplace/marketplace-llms-tab.tsx:147-177]() The model card builds install or uninstall paths that encode the model ID and, when present, pin the request to `serving_provider`. [frontend/components/marketplace/llm-model-card.tsx:147-152]()
+The model-choice parameters (an unknown value is a 422):
 
-**Diagram: LLM marketplace route from catalogue to workspace install**
+| Parameter | Values | What it does |
+|---|---|---|
+| `purpose` | `auto`, `agent`, `list` (default `list`) | What the model is chosen for. For `auto` and `agent`, a model that does not do tool calling, or whose tool calling is not known, is left out (D6); for `auto`, Auto's seat rules are applied too. |
+| `include_no_tools` | `true`, `false` (default) | For `auto` and `agent`: list the models without tool calling as well. They stay choosable and carry a `note`. |
+| `callable_only` | `true`, `false` (default) | Only models whose provider this workspace can call now. |
+| `accepts` | `text`, `image`, `file`, `audio`, `video` | Only models whose `input_modalities` include it. |
+| `can` | `tools`, `vision`, `json`, `reasoning` | Only models that say they can (`supports_functions`, `supports_vision`, `supports_json_mode`, `supports_reasoning`); not known is not "yes". |
+| `who_pays` | `own_key`, `credits`, `install_key`, `free`, `own_server` | Only models of the providers paid that way for this workspace. |
+
+Each model also carries:
+
+| Field | Meaning |
+|---|---|
+| `callable` | This workspace can call the model's provider now (`services.provider_access`). The same answer as `key_available`. |
+| `who_pays` | `own_key`, `credits`, `install_key`, `free` or `own_server`; empty while the model is not callable. |
+| `choosable` | False when a rule bars the model for the `purpose` asked. |
+| `not_choosable_reason` | `{code, message}`: the first rule that bars it, with that rule's own sentence. |
+| `note` | `{code, message}` on a model shown for `auto` or `agent` without tool calling: `no_tool_calling`, or `tool_calling_not_known`. It does not bar the model. |
+| `served_by` | `openrouter` when the model's own provider cannot be called and OpenRouter serves an agent already on it (R6); the model stays not choosable, so a new choice never relies on it. |
+
+Each model also carries the facts `input_modalities`, `supports_json_mode` and `supports_reasoning`, and `is_suggested`.
+
+The reasons, in the order the saves apply them:
+
+| Code | Rule it reuses |
+|---|---|
+| `locked` | The install lock (`model_policy_install.check_install_chat_model`). |
+| `quarantined` | The workspace quarantined the model (`workspace_models.approval_status`, `model_policy.workspace_row_refusal`). Every purpose. |
+| `not_approved_for_auto` | For `auto`: the workspace's role list for the model leaves out Auto's seat (`model_policy.workspace_row_refusal`). |
+| `quarantined_for_auto`, `not_on_auto_allowlist` | For `auto`: the platform's orchestrator quarantine and strict allowlist (`model_policy.orchestrator_list_refusal`). |
+| `outside_limit` | The workspace is limited to chosen models and the model has no active `workspace_models` row (PRD-287 US-401, `services/model_limit.py`). Only while the limit is on. |
+| `install_deployment_on_own_key`, `own_deployment_off_own_key` | A named Azure deployment on a key the workspace's Azure calls do not go out on (`model_choice.deployment_lane_reason`, from the access answer's lane): the install's deployment while the workspace calls Azure on its own key, or the workspace's own while it does not. The sentence says how to fix it. Such a row is not `callable`, and `callable_only` and `who_pays` leave it out. Your own model server keeps its own rules. |
+| `no_key`, `no_credits`, `own_key_only`, `key_refused`, `locked` | The model's provider is not callable (`services.provider_access`, with its sentence). `key_refused`: where the edition bills, the provider refused the workspace's own key, and the sentence names the key. |
+
+The answer also carries `provider_groups`: every chat provider in the registry, the callable ones first, each with `provider`, `label`, `callable`, `who_pays`, `reason` (`{code, message}` when closed), `key_state` (this workspace's own key: `works`, `refused`, `not_checked`, or empty with none; never the provider's own words about the key), `model_count` (its models this workspace may list) and `models_a_key_would_add` (its models this workspace cannot call now). It describes the caller's workspace only. The `providers` field is the count per serving provider.
+
+Under the install lock the answer is the lock's models and nothing else (also in the counts), and `provider_groups` is empty. A workspace's own rows (its named Azure deployments, the models on its own model server) are listed for that workspace alone.
+
+One request reads the access answer, the workspace's rows of the models on the page (`workspace_models`, for the quarantine only: a model with no row is not quarantined), and the workspace's key states once each, and for `auto` the platform's two orchestrator lists once each: nothing is read per model. A model carries no install state: there is nothing to install.
+
+Sources: [orchestrator/api/llm_marketplace.py](), [orchestrator/services/model_catalog_read.py](), [orchestrator/services/model_choice.py]()
+
+The answer also carries `limited` (PRD-287 US-401): true while the caller's workspace is limited to chosen models. Then `auto` and `agent` list and count only the workspace's list (models, `total`, `providers`, `provider_groups`), and `list` shows every model with those off the list not choosable (`outside_limit`). The switch is read once a request; the list narrows the page's own queries, so nothing is read per model. With the limit off, nothing changes.
+
+### The owner's limit (PRD-287 US-401)
+
+An optional switch, off by default: "Limit this workspace to chosen models". It is kept in `workspaces.settings["models_limited"]`; the list is the workspace's active `workspace_models` rows, and switching on writes no row. While it is on, a model off the list can be neither chosen (the catalogue, both model saves, Auto's agent tools) nor called by an agent. Owners and admins change it (`workspace:manage`); any member reads it (`agents:read`). Every route acts on the caller's workspace alone. Router: `orchestrator/api/model_limit.py`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/models/limit/models` | none | `LimitOut`: `limited`, `can_change`, `models` (each `provider`, `provider_label`, `model_id`, `display_name`), `default` (`provider`, `model_id`, `inside`). |
+| `PUT /api/models/limit/switch` | `{limited, confirm=false, move_agents=false}` | `ChangeOut` |
+| `POST /api/models/limit/models` | `{models: [{provider, model_id}]}` (1 to 200) | `LimitOut`. A model not in the catalogue, locked by the install or no longer offered is a 422 with a plain sentence, and nothing is added. |
+| `POST /api/models/limit/models/remove` | `{models: [...], confirm=false, move_agents=false}` | `ChangeOut`. A model not on the list is a 422. |
+
+`ChangeOut` is `{done, preview, moved, limit}`. Without `confirm` nothing changes: `done` is false and `preview` names the agents that would stop (`would_stop`: `agent_id`, `name`, `provider`, `model_id`), the workspace's default (the model Auto runs on, else the install's default; `services/workspace_default_model.workspace_default_route`), whether moving them to it is offered (`move_offered`) and, when it is not because the default is off the list, why (`no_move_reason`). With `confirm` the change is made; with `move_agents` too, each agent is moved to the default through the ordinary checked save, and all of it commits once. A move that is refused is a 409 naming the agent and the reason, and nothing changes. `moved` lists the agents moved; `limit` is the read after the change.
+
+### Agents that cannot run (PRD-287 US-403, US-405)
+
+Router: `orchestrator/api/agent_model_moves.py`. Both act on the caller's workspace alone.
+
+| Method and path | Who | Answer |
+|---|---|---|
+| `GET /api/models/agents/cannot-run` | Any member (`agents:read`) | `{agents, total, more, listed_max, running_by_fallback, limited}`. Each agent that cannot run, with its model, the reason (`not_callable`, `key_refused`, `retired`, `outside_limit`) and its sentence, and the fix when a provider is callable: that provider's suggested model. `running_by_fallback` names the agents OpenRouter serves because their own provider cannot be called. Session agents are left out. |
+| `POST /api/models/agents/move` | `agents:update` | Body `{agent_ids, to}` (1 to 100 ids), `to` being `default` (the workspace's default, the model Auto runs on) or `fix` (the fix worked out again on the server). Each agent goes through the ordinary checked save. Auto is moved only by `fix`, through Auto's own save's check, and only for an owner or admin (`workspace:manage`). The answer is `{moved, not_moved}`; an agent the save refuses is left, named with the reason. |
+
+### The Model Popup's Data Flow
+
+The popup builds its query from the search box and its filters and reads `/api/marketplace/llm/catalog`, sixty models at a time; choosing a model saves it on the agent. [frontend/components/models/use-model-catalog.ts]()
+
+**Diagram: from the catalogue to an agent's model**
 
 ```mermaid
 sequenceDiagram
-    participant Tab as "MarketplaceLlmsTab"
+    participant Popup as "Model popup"
     participant API as "apiClient"
     participant Router as "llm_marketplace router"
-    participant Catalog as "LLMModel catalogue"
-    participant Card as "LLMModelCard"
-    participant WorkspaceRoute as "WorkspaceModel"
+    participant Read as "model_catalog_read"
+    participant Save as "agent model-config save"
 
-    Tab->>API: "GET /api/marketplace/llm/catalog with filters"
+    Popup->>API: "GET /api/marketplace/llm/catalog with filters"
     API->>Router: "Catalogue request"
-    Router->>Catalog: "Represent route by serving_provider and model_id"
-    Catalog-->>Router: "LLMModel route rows"
-    Router-->>Tab: "CatalogOut with LLMModelOut entries"
-    Tab->>Card: "Render selected route"
-    Card->>API: "POST routeActionPath(model, install)"
-    API->>Router: "Install this serving-provider route"
-    Router->>WorkspaceRoute: "Associate route with workspace"
+    Router->>Read: "Access answer, lock, order, reasons"
+    Read-->>Router: "Route rows, judged for the purpose"
+    Router-->>Popup: "CatalogOut with LLMModelOut entries and provider_groups"
+    Popup->>API: "PUT /api/agents/{id}/model-config"
+    API->>Save: "Refuses a model the workspace cannot call, with the reason"
 ```
 
-Sources: [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_marketplace.py:31-37](), [orchestrator/api/llm_marketplace.py:47-95](), [frontend/components/marketplace/marketplace-llms-tab.tsx:147-177](), [frontend/components/marketplace/llm-model-card.tsx:147-152]()
+Sources: [orchestrator/api/llm_marketplace.py](), [orchestrator/services/model_catalog_read.py](), [frontend/components/models/use-model-catalog.ts]()
 
 ---
 
@@ -257,38 +320,13 @@ Sources: [orchestrator/api/llm_marketplace.py:5-10](), [orchestrator/api/llm_mar
 
 The core marketplace API defines `InstallRequest` and `InstallResponse` schemas. The response can report cloned items, installed dependencies, and warnings. [orchestrator/api/marketplace.py:115-125]() The cascade installer provides the agent clone implementation: it checks workspace quota, sets workspace ownership and source lineage, flushes the clone, and copies the source agent’s skills relationship. [orchestrator/modules/tools/discovery/cascade_installer.py:118-177]()
 
-The LLM marketplace describes installation as creating a `WorkspaceModel` row for a particular route; the route identity includes both serving provider and model ID. [orchestrator/api/llm_marketplace.py:5-10]() The frontend constructs install and uninstall URLs for that route using `routeActionPath`. [frontend/components/marketplace/llm-model-card.tsx:147-152]()
-
-### LLM Route Installation Sequence
-
-The LLM model card’s install helper checks sign-in requirements, selects install or uninstall based on `model.is_installed`, and posts to the route-specific path. [frontend/components/marketplace/llm-model-card.tsx:165-182]() The supplied lines establish the frontend request path; they do not show the backend route handler implementation or its transaction details.
-
-**Diagram: Route action request and UI state**
-
-```mermaid
-sequenceDiagram
-    participant User as "User"
-    participant Card as "useRouteInstallToggle"
-    participant Access as "useMarketplaceAccess"
-    participant Client as "apiClient"
-    participant Router as "llm_marketplace router"
-
-    User->>Card: "Select install or uninstall"
-    Card->>Access: "Check sign-in requirement"
-    Card->>Card: "Build routeActionPath"
-    Card->>Client: "POST /models/{model_id}/{action}?provider={serving_provider}"
-    Client->>Router: "Send route action request"
-```
-
-Sources: [frontend/components/marketplace/llm-model-card.tsx:147-182](), [orchestrator/api/llm_marketplace.py:22-37]()
-
 ### Install Statistics & Tracking
 
-The core marketplace item response includes `install_count`, and the LLM route response schema also includes `install_count`. [orchestrator/api/marketplace.py:79-94](), [orchestrator/api/llm_marketplace.py:47-80]() The platform-action agent browser orders marketplace agents by `Agent.install_count` and returns the count in each result. [orchestrator/modules/tools/discovery/handlers_marketplace.py:104-148]()
+The core marketplace item response includes `install_count`. [orchestrator/api/marketplace.py:79-94]() The platform-action agent browser orders marketplace agents by `Agent.install_count` and returns the count in each result. [orchestrator/modules/tools/discovery/handlers_marketplace.py:104-148]()
 
-The supplied code establishes that install counts are exposed or used for ordering. It does not show the complete core install handler or the LLM install handler, so the count-increment mechanism and its transaction semantics are not specified here.
+The supplied code establishes that install counts are exposed or used for ordering. It does not show the complete core install handler, so the count-increment mechanism and its transaction semantics are not specified here.
 
-Sources: [orchestrator/api/marketplace.py:79-94](), [orchestrator/api/llm_marketplace.py:47-80](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:104-148]()
+Sources: [orchestrator/api/marketplace.py:79-94](), [orchestrator/modules/tools/discovery/handlers_marketplace.py:104-148]()
 
 ---
 

@@ -28,7 +28,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/tests/test_818_every_make_target_has_its_commands_in_the_guide.py](orchestrator/tests/test_818_every_make_target_has_its_commands_in_the_guide.py)
 - [orchestrator/tests/test_compose_published_images.py](orchestrator/tests/test_compose_published_images.py)
 - [orchestrator/tests/test_f452_worker_cannot_regain_privileges.py](orchestrator/tests/test_f452_worker_cannot_regain_privileges.py)
-- [orchestrator/tests/test_prd262_agent_opt_worker_image.py](orchestrator/tests/test_prd262_agent_opt_worker_image.py)
 - [orchestrator/tests/test_prd262_core_stack.py](orchestrator/tests/test_prd262_core_stack.py)
 - [orchestrator/tests/test_prd262_dependabot.py](orchestrator/tests/test_prd262_dependabot.py)
 - [orchestrator/tests/test_prd262_media_render_esbuild.py](orchestrator/tests/test_prd262_media_render_esbuild.py)
@@ -38,10 +37,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/tests/test_setup_runbook.py](orchestrator/tests/test_setup_runbook.py)
 - [scripts/ci/image_worker_toolchain.py](scripts/ci/image_worker_toolchain.py)
 - [scripts/ci/smoke-core-stack.sh](scripts/ci/smoke-core-stack.sh)
-- [services/agent-opt-worker/Dockerfile](services/agent-opt-worker/Dockerfile)
-- [services/agent-opt-worker/overrides.txt](services/agent-opt-worker/overrides.txt)
-- [services/agent-opt-worker/requirements.in](services/agent-opt-worker/requirements.in)
-- [services/agent-opt-worker/requirements.lock](services/agent-opt-worker/requirements.lock)
 - [services/media-render/Dockerfile](services/media-render/Dockerfile)
 - [services/media-render/requirements.lock](services/media-render/requirements.lock)
 - [services/media-render/tests/test_image_esbuild.py](services/media-render/tests/test_image_esbuild.py)
@@ -55,7 +50,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes the production-oriented Docker images and build workflows for the orchestrator, frontend, workspace worker, agent optimization worker, media renderer, and voice TTS service. It covers the visible multi-stage build strategies, workspace-worker startup and privilege handling, image publishing and scanning, and the CI paths used to select image-related and production-parity tests. [.github/workflows/images.yml:1-48](), [.github/workflows/test.yml:20-23](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8](), [services/workspace-worker/entrypoint.sh:1-4]()
+This page describes the production-oriented Docker images and build workflows for the orchestrator, frontend, workspace worker, media renderer, and voice TTS service. It covers the visible multi-stage build strategies, workspace-worker startup and privilege handling, image publishing and scanning, and the CI paths used to select image-related and production-parity tests. [.github/workflows/images.yml:1-48](), [.github/workflows/test.yml:20-23](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8](), [services/workspace-worker/entrypoint.sh:1-4]()
 
 Sources: [.github/workflows/images.yml:1-48](), [.github/workflows/test.yml:20-23](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8](), [services/workspace-worker/entrypoint.sh:1-4]()
 
@@ -63,7 +58,7 @@ Sources: [.github/workflows/images.yml:1-48](), [.github/workflows/test.yml:20-2
 
 ## 1. Container Architecture and Multi-Stage Design
 
-The image set separates the application into independently built services. The image workflow identifies the API, frontend, workspace worker, agent-opt worker, media-render, and voice-tts images; it publishes the main application images to GHCR under `automatos-<image>` names, while agent-opt-worker, media-render, and voice-tts are built and scanned in the workflow but are not published there. [.github/workflows/images.yml:1-4](), [.github/workflows/images.yml:32-48]()
+The image set separates the application into independently built services. The image workflow identifies the API, frontend, workspace worker, media-render, and voice-tts images; it publishes the main application images to GHCR under `automatos-<image>` names, while media-render and voice-tts are built and scanned in the workflow but are not published there. [.github/workflows/images.yml:1-4](), [.github/workflows/images.yml:32-48]()
 
 The Dockerfiles use different build approaches. The orchestrator Dockerfile defines `uv`, `pybuild`, `base`, `development`, `compile`, and `production` stages. The frontend Dockerfile defines `base`, `development`, `builder`, `node-strip`, and `production` stages. The workspace-worker Dockerfile defines Node-related stages and a Python production stage. [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8]()
 
@@ -72,7 +67,6 @@ The Dockerfiles use different build approaches. The orchestrator Dockerfile defi
 | Orchestrator / API | Multi-stage Python 3.11 build; `uv` supplies the installer, and `pybuild` installs locked dependencies. The Dockerfile describes `compile` as a non-shipping stage and `production` as the optimized runtime stage. [orchestrator/Dockerfile:5-13](), [orchestrator/Dockerfile:20-31]() | The Compose documentation identifies the production images as the images CI builds and scans; the shown Dockerfile excerpt does not include the final runtime command. [docker-compose.yml:25-28]() |
 | Frontend | Node 24 on Alpine 3.24; locked npm dependencies are installed in `base`, and the production build is created in `builder`. [frontend/Dockerfile:5-10](), [frontend/Dockerfile:16-34](), [frontend/Dockerfile:54-67]() | The build accepts public configuration as build arguments and bakes those values into the Next.js bundle. [frontend/Dockerfile:69-110]() |
 | Workspace worker | Python 3.12 production image with a stripped Node.js 24 binary copied from a dedicated stage. [services/workspace-worker/Dockerfile:5-8](), [services/workspace-worker/Dockerfile:76-85]() | `entrypoint.sh` adjusts workspace ownership when needed and starts `python -m main` as the `worker` account using `setpriv`. [services/workspace-worker/entrypoint.sh:54-64](), [services/workspace-worker/entrypoint.sh:82-93]() |
-| Agent optimization worker | The image workflow builds this service for amd64 when its paths are in scope, and identifies it as an image that Railway builds itself rather than one GHCR publishes. [.github/workflows/images.yml:32-34]() | The supplied content does not include this service’s Dockerfile or application entrypoint, so their stage layout and runtime command are not specified here. [.github/workflows/images.yml:32-34]() |
 | Media renderer | The image workflow builds this service for amd64 and arm64 when its paths are in scope and keeps its image out of GHCR publication. [.github/workflows/images.yml:35-44]() | The workflow notes its GPL-licensed `espeak-ng`, phonemizer, and x264 components and uses a private GHCR build-cache reference. [.github/workflows/images.yml:35-44]() |
 | Voice TTS | The image workflow builds this service for amd64 and arm64 when its paths are in scope and does not publish it to GHCR. [.github/workflows/images.yml:45-48]() | The workflow identifies Kokoro and LAME as components and states Railway builds the image itself. [.github/workflows/images.yml:45-48]() |
 
@@ -80,7 +74,7 @@ Sources: [.github/workflows/images.yml:1-4](), [.github/workflows/images.yml:32-
 
 ### 1.1 Natural Language to Code Entity Mapping
 
-This diagram connects service names used in deployment and image workflows to Dockerfiles and the workspace worker’s concrete startup entities. The media-render, agent-opt-worker, and voice-tts mappings point to workflow image identifiers; their Dockerfile internals are not included in the supplied excerpts. [.github/workflows/images.yml:32-48](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8](), [services/workspace-worker/entrypoint.sh:82-93]()
+This diagram connects service names used in deployment and image workflows to Dockerfiles and the workspace worker’s concrete startup entities. The media-render and voice-tts mappings point to workflow image identifiers; their Dockerfile internals are not included in the supplied excerpts. [.github/workflows/images.yml:32-48](), [orchestrator/Dockerfile:1-13](), [frontend/Dockerfile:1-11](), [services/workspace-worker/Dockerfile:1-8](), [services/workspace-worker/entrypoint.sh:82-93]()
 
 **Diagram: Service names mapped to Docker and runtime entities**
 
@@ -90,7 +84,6 @@ flowchart LR
         API["Orchestrator API"]
         Web["Frontend"]
         Workspace["Workspace worker"]
-        AgentOpt["Agent optimization worker"]
         Media["Media renderer"]
         Voice["Voice TTS"]
     end
@@ -101,7 +94,6 @@ flowchart LR
         WorkerDocker["services/workspace-worker/Dockerfile"]
         WorkerEntrypoint["services/workspace-worker/entrypoint.sh"]
         WorkerMain["python -m main"]
-        AgentOptImage["agent-opt-worker image workflow"]
         MediaImage["media-render image workflow"]
         VoiceImage["voice-tts image workflow"]
     end
@@ -111,7 +103,6 @@ flowchart LR
     Workspace --> WorkerDocker
     WorkerDocker --> WorkerEntrypoint
     WorkerEntrypoint --> WorkerMain
-    AgentOpt --> AgentOptImage
     Media --> MediaImage
     Voice --> VoiceImage
 ```
@@ -183,9 +174,9 @@ The entrypoint also repairs ownership under `WORKSPACE_VOLUME_PATH` when require
 
 Sources: [services/workspace-worker/Dockerfile:5-29](), [services/workspace-worker/Dockerfile:31-74](), [services/workspace-worker/Dockerfile:76-85](), [services/workspace-worker/entrypoint.sh:4-19](), [services/workspace-worker/entrypoint.sh:21-52](), [services/workspace-worker/entrypoint.sh:54-80](), [services/workspace-worker/entrypoint.sh:82-93]()
 
-### 2.4 Agent Optimization Worker, Media Renderer, and Voice TTS
+### 2.4 Media Renderer and Voice TTS
 
-The image workflow defines CI behavior for these three images, but the supplied excerpts do not include their Dockerfiles or entrypoints. The workflow builds `agent-opt-worker` for amd64 and builds `media-render` and `voice-tts` for amd64 and arm64. These image jobs are path-gated on pull requests and run on main; the workflow states that Railway builds these images itself rather than publishing them to GHCR. [.github/workflows/images.yml:32-48]()
+The image workflow defines CI behavior for these two images, but the supplied excerpts do not include their Dockerfiles or entrypoints. The workflow builds `media-render` and `voice-tts` for amd64 and arm64. These image jobs are path-gated on pull requests and run on main; the workflow states that Railway builds these images itself rather than publishing them to GHCR. [.github/workflows/images.yml:32-48]()
 
 For media-render, the workflow calls out GPL-licensed `espeak-ng`, phonemizer, and x264 components, and uses a private GHCR build-cache reference. For voice-tts, it identifies Kokoro and LAME and retains the GitHub Actions cache. These workflow statements establish build and distribution policy, not the internal Dockerfile stage structure. [.github/workflows/images.yml:35-48]()
 
@@ -197,7 +188,7 @@ Sources: [.github/workflows/images.yml:32-48]()
 
 The image workflow builds Linux images on native amd64 and arm64 runners, pushes build outputs by digest, and scans those digests with Grype. Its stated scan policy blocks fixable Critical findings and any-severity matches on CISA’s Known Exploited Vulnerabilities list unless `.grype.yaml` permits them with a reason and expiry. On publishing runs, the workflow joins architecture digests into a multi-architecture index and signs it using GitHub OIDC-backed cosign. [.github/workflows/images.yml:1-31]()
 
-The workflow publishes only on main and `v*` tags. Pull requests and non-publishing runs use a temporary registry for build-and-scan work rather than publishing to GHCR. Its image set has exceptions: agent-opt-worker, media-render, and voice-tts are built for CI but are not published to GHCR by this workflow. [.github/workflows/images.yml:6-10](), [.github/workflows/images.yml:32-48]()
+The workflow publishes only on main and `v*` tags. Pull requests and non-publishing runs use a temporary registry for build-and-scan work rather than publishing to GHCR. Its image set has exceptions: media-render and voice-tts are built for CI but are not published to GHCR by this workflow. [.github/workflows/images.yml:6-10](), [.github/workflows/images.yml:32-48]()
 
 **Diagram: Image build, scan, and publication path**
 
@@ -225,7 +216,7 @@ flowchart LR
 
 Sources: [.github/workflows/images.yml:1-31](), [.github/workflows/test.yml:43-73]()
 
-The test workflow is the enforcement gate for the orchestrator pytest suite. It runs on pull requests, pushes to main, and manual dispatch; it uses concurrency cancellation for superseded runs and describes the orchestrator suite as running against a real PostgreSQL service with per-test timeouts. The workflow’s path-planning job exposes outputs for image, frontend, CLI-host, simulation, agent-opt-worker, reference, and backend lanes. [.github/workflows/test.yml:3-18](), [.github/workflows/test.yml:31-42](), [.github/workflows/test.yml:43-73]()
+The test workflow is the enforcement gate for the orchestrator pytest suite. It runs on pull requests, pushes to main, and manual dispatch; it uses concurrency cancellation for superseded runs and describes the orchestrator suite as running against a real PostgreSQL service with per-test timeouts. The workflow’s path-planning job exposes outputs for image, frontend, CLI-host, simulation, reference, and backend lanes. [.github/workflows/test.yml:3-18](), [.github/workflows/test.yml:31-42](), [.github/workflows/test.yml:43-73]()
 
 For image-related path selection, `PROD_IMAGE_PATHS` includes the frontend and orchestrator Dockerfiles and dependency inputs, the workspace-worker directory, and a set of image-inspection scripts and related fixtures. The workflow comments describe the production-parity lane as building three Railway-equivalent images on amd64 for pull requests that touch those paths. [.github/workflows/test.yml:89-102](), [.github/workflows/images.yml:92-96]()
 

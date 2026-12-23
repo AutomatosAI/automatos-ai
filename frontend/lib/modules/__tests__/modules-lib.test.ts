@@ -5,9 +5,12 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  ALLOWED_BASIS_LABELS,
+  MODULES_SETTINGS_HREF,
   NOT_READY_HERE,
   ROLE_HAS_NO_ACCESS,
   SWITCH_OFF_NOTHING_DELETED,
+  allowedBasisSentence,
   falseReasons,
   installRequestedSentence,
   moduleIdOf,
@@ -55,6 +58,17 @@ describe('the rules behind the words (labels.ts, parts.ts)', () => {
     expect(falseReasons(moduleRow({ on: { value: false, reason: '  ' } }))).toEqual([])
   })
 
+  it('says why a module is allowed, and nothing while it is not (PRD-290 §5.1)', () => {
+    const allowedBy = (basis: 'provider' | 'plan' | 'operator' | 'data_only') =>
+      allowedBasisSentence(moduleRow({ allowed: { value: true, reason: null, basis } }))
+    expect(allowedBy('operator')).toBe('Allowed by this install’s operator.')
+    expect(allowedBy('plan')).toBe(ALLOWED_BASIS_LABELS.plan)
+    expect(allowedBy('provider')).toBe(ALLOWED_BASIS_LABELS.provider)
+    expect(allowedBy('data_only')).toBe(ALLOWED_BASIS_LABELS.data_only)
+    expect(allowedBasisSentence(ROWS_BY_STATE.not_allowed)).toBeNull()
+    expect(allowedBasisSentence(moduleRow({ allowed: { value: true, reason: null } }))).toBeNull()
+  })
+
   it('says why the caller cannot use a module, or that their role is why', () => {
     const NOT_ON = 'No one has switched it on in this workspace.'
     const notAllowed = { ...ROWS_BY_STATE.not_allowed, on: { value: false, reason: NOT_ON } }
@@ -97,5 +111,9 @@ describe('the rules behind the words (labels.ts, parts.ts)', () => {
 
   it('makes the id from the page address', () => {
     expect(moduleIdOf('automatos', 'example')).toBe('automatos.example')
+  })
+
+  it('links to Settings → Modules at its own address (PRD-293 §4.3)', () => {
+    expect(MODULES_SETTINGS_HREF).toBe('/settings/modules')
   })
 })

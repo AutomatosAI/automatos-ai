@@ -34,7 +34,7 @@ Everything Bedrock embeddings need is read from the environment:
 
 **Why.** There is no supported way to change a stored setting while the API is not running: the settings page is the API's. A Bedrock install that refuses to start (below) is fixed in the environment alone.
 
-The settings page (Settings → System Settings → Embeddings) shows the stored rows. While the environment chooses Bedrock, those rows are not the ones in use.
+The install card of Settings → Models shows the stored rows. While the environment chooses Bedrock, those rows are not the ones in use.
 
 The three sizes default to 2,048. Every supported Bedrock model produces fewer, so **set them before the first start**.
 

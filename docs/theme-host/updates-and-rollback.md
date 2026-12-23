@@ -18,7 +18,7 @@ The following files were used as context for generating this page:
 - [orchestrator/api/themes_install.py](../../orchestrator/api/themes_install.py)
 - [orchestrator/api/marketplace_cloud_sync.py](../../orchestrator/api/marketplace_cloud_sync.py)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
-- [frontend/components/settings/themes/theme-pins.tsx](../../frontend/components/settings/themes/theme-pins.tsx)
+- [frontend/components/settings/sections/themes/settings-cards.tsx](../../frontend/components/settings/sections/themes/settings-cards.tsx)
 - [frontend/components/admin/themes/use-theme-review.ts](../../frontend/components/admin/themes/use-theme-review.ts)
 - [frontend/components/admin/themes/deactivate-form.tsx](../../frontend/components/admin/themes/deactivate-form.tsx)
 - [orchestrator/tests/test_prd261_theme_auto_update.py](../../orchestrator/tests/test_prd261_theme_auto_update.py)

@@ -22,6 +22,7 @@ from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from services.products import OWNS_A_PRODUCT, key_hash, refused_while_it_owns_a_product
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +59,7 @@ def owner(new_session):
     yield SimpleNamespace(id=ws, agent=slug)
     s = new_session.sweep()
     s.execute(text("DELETE FROM products WHERE owner_workspace_id = CAST(:id AS uuid)"), {"id": ws})
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})
+    remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid) OR settings->>'product_of_test' = :id"),
               {"id": ws})
     s.execute(text("DELETE FROM agents WHERE slug = :slug"), {"slug": slug})

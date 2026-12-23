@@ -69,6 +69,8 @@
 #   - Media: Add --profile media (media-render, the Socials video/image renderer;
 #     PRD-251 D3). Without it, rendering a post says it needs the media profile.
 #   - Voice: Add --profile voice (voice-tts, Auto's server voice) and VOICE_TTS_URL=http://voice-tts:8100 in .env
+#   - Sandbox: Add --profile sandbox (sandbox-runner) and SANDBOX_RUNNER_URL=http://sandbox-runner:8090
+#     (self-hosting.md §5a) for one isolated container per workspace; off by default.
 #   - Core, six containers without the worker (PRD-262 US-040): `make up CORE=1`, or
 #     docker compose -f docker-compose.yml -f docker-compose.core.yml up -d
 #     The override puts the workspace-worker behind a `workspace` profile, so
@@ -85,7 +87,7 @@ services:
   # PostgreSQL Database with pgvector
   # ===========================================================================
   postgres:
-    image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     container_name: automatos_postgres
     restart: unless-stopped
     environment:
@@ -109,8 +111,7 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Redis Cache & Session Store
@@ -144,8 +145,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # minio-volume-owner — hands MinIO's volume to MinIO's own user (PRD-262 US-041)
@@ -206,7 +206,7 @@ services:
     # `docker compose up` and the fresh-clone smoke lane. Chainguard publishes a
     # maintained build; its free tier offers only `latest`, so the digest pins it
     # and Dependabot moves the digest weekly (.github/dependabot.yml, PRD-262).
-    image: cgr.dev/chainguard/minio:latest@sha256:548147b5fc95a67e3e45285dff7e0e50326c3eb1977c6218039461771156c5e7
+    image: cgr.dev/chainguard/minio:latest@sha256:a5d54a78afeaed84a5e8b58e68bb19257945156cecf1ed3bf463e9301a514ac4
     container_name: automatos_minio
     restart: unless-stopped
     # No user: key. MinIO runs as the image's own user, uid 65532, never root
@@ -234,8 +234,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
   # (minio-init deleted — S4's storage factory calls ensure_bucket() on first
   # use for every bucket against any S3-compatible endpoint, so the one-shot mc
   # container was an extra 82 MB image doing work the app now does itself.)
@@ -247,15 +246,14 @@ services:
   # §3). Prod is unchanged (hosted Qdrant via its own QDRANT_URL).
   # ===========================================================================
   qdrant:
-    image: qdrant/qdrant:latest@sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac
+    image: qdrant/qdrant:latest@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
     container_name: automatos_qdrant
     restart: unless-stopped
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${QDRANT_PORT:-6333}:6333"
     volumes:
       - qdrant_data:/qdrant/storage
-    networks:
-      - automatos
+    networks: [automatos]
 
   backend:
     # The image CI publishes (PRD-262 US-036), pulled before anything is built.
@@ -330,21 +328,25 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      # Optional: pin the credential-encryption key instead of the auto-generated
-      # one on the backend_data volume (CREDENTIAL_KEY_FILE in envs/api.defaults).
+      # Optional: pin the credential-encryption key instead of the auto-generated one on the backend_data
+      # volume (CREDENTIAL_KEY_FILE in envs/api.defaults), and sign the audit log's rows (PRD-313).
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
+      AUDIT_SIGNING_KEYS_PREVIOUS: ${AUDIT_SIGNING_KEYS_PREVIOUS:-}
       # Composio (hosted tool integrations) — bring your own key; without it the
       # integrations surface stays empty (PRD-233 makes that honest in the UI).
-      # COMPOSIO_KEY is the canonical name (it matches the Railway variable);
-      # config.py accepts COMPOSIO_API_KEY as an alias. BOTH are forwarded — only
-      # COMPOSIO_API_KEY used to be, so a .env carrying COMPOSIO_KEY never reached
-      # the process and integrations stayed off with no way to tell why.
+      # COMPOSIO_KEY is the canonical name (it matches the Railway variable); config.py accepts
+      # COMPOSIO_API_KEY as an alias. BOTH are forwarded: a .env may carry either one.
       COMPOSIO_KEY: ${COMPOSIO_KEY:-}
       COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
       # Firecrawl (the onboarding site scan, api/wizard.py): config.py reads
       # FIRECRAWL_API_KEY but it was never forwarded — a .env key could not reach
       # the process and the scan reported "Firecrawl is not configured" regardless.
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      # Add to Slack (PRD-314): all three or none (docs/runbooks/slack-app.md).
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
       # PRD-240 — agents read and search the web. On by default in the local
       # edition; WEB_ACCESS_DENY blocks hosts (suffix match); WEB_SEARCH_PROVIDER
       # pins the search engine (auto = openrouter -> composio -> searxng).
@@ -396,9 +398,7 @@ services:
       
       # Security
       API_KEY: ${API_KEY:?API_KEY is required - set in .env file}
-      # Optional shared secret for the workspace-worker's internal HTTP API —
-      # sent as X-Internal-Token; must match the worker's value (empty = none,
-      # the worker port is never published outside the compose network).
+      # Shared secret for workspace-worker X-Internal-Token (empty allowed only in local dev).
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # The same, for media-render (the media profile). SOCIALS_RENDER_URL is in
       # envs/api.defaults.
@@ -459,8 +459,7 @@ services:
       # (Docker Engine 25 or later), so the frontend, which waits for a healthy
       # backend, starts within about 2 s of the backend answering /health.
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Frontend (Next.js)
@@ -514,8 +513,7 @@ services:
       NODE_ENV: production
     ports:
       - "${WEB_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${FRONTEND_PORT:-3000}:3000"
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Workspace Worker — the Code Canvas runtime (PRD-56 Phase 2 · PRD-170 · PRD-233 S1)
@@ -554,13 +552,8 @@ services:
     # the workspace volume (CHOWN; DAC_OVERRIDE to walk folders it doesn't own) and drop to
     # uid 1000 (SETUID, SETGID) with setpriv --no-new-privs; nothing after needs a capability.
     # The chart adds none: it never starts the worker as root.
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - SETUID
-      - SETGID
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
     depends_on:
       redis:
         condition: service_healthy
@@ -586,16 +579,25 @@ services:
       # Set the same value on the Railway workspace-worker service.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      # Optional shared secret for this service's internal HTTP API (the
-      # backend sends the same value as X-Internal-Token; empty = no token).
+      # Shared secret for X-Internal-Token (empty allowed only in local dev; hosted/prod fail closed).
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
       # Environment
+      AUTH_EDITION: ${AUTH_EDITION:-}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # The worker's log relay targets Railway's internal Loki push endpoint by
       # default (automatos_logging.py); off locally, like the backend.
       LOG_RELAY_ENABLED: "false"
       SERVICE_NAME: workspace-worker
+      # Opt-in command isolation (--profile sandbox, self-hosting.md §5a); empty = run in worker.
+      SANDBOX_RUNNER_URL: ${SANDBOX_RUNNER_URL:-}
+      SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
+      SANDBOX_WORKSPACE_IMAGE: ${SANDBOX_WORKSPACE_IMAGE:-}
+      SANDBOX_EXEC_CPU_LIMIT: ${SANDBOX_EXEC_CPU_LIMIT:-}
+      SANDBOX_EXEC_MEMORY_MB: ${SANDBOX_EXEC_MEMORY_MB:-}
+      SANDBOX_EXEC_PIDS_LIMIT: ${SANDBOX_EXEC_PIDS_LIMIT:-}
+      SANDBOX_EXEC_TTL_SECONDS: ${SANDBOX_EXEC_TTL_SECONDS:-}
+      SANDBOX_GIT_TRANSFER_MAX_BYTES: ${SANDBOX_GIT_TRANSFER_MAX_BYTES:-}
     volumes:
       # F220: every workspace's files (/workspaces/<workspace_id>/…) in a named
       # volume. Without it, any workspace but the local one lived in this
@@ -616,11 +618,7 @@ services:
       # your machine. LOCAL_PROJECTS_MOUNT=rw lets the Canvas editor save into
       # your repositories directly (decision D-B).
       - ${LOCAL_PROJECTS_DIR:-./workspaces/projects}:/workspaces/${DEFAULT_WORKSPACE_ID:-00000000-0000-0000-0000-0000000000c1}/projects:${LOCAL_PROJECTS_MOUNT:-ro}
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 2G
+    deploy: {resources: {limits: {cpus: '2.0', memory: 2G}}}
     # PRD-262 US-038: probed every second while it starts (start_interval, Docker Engine
     # 25 or later), within a start period long enough for a slow first start.
     healthcheck:
@@ -630,8 +628,7 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # media-render — the Socials renderer (PRD-251 D3). Add with: --profile media
@@ -673,11 +670,7 @@ services:
       - media_render_data:/var/lib/media-render
     # Chrome renders the frames; the CI job runs the image with 1 GB of /dev/shm too.
     shm_size: "1gb"
-    deploy:
-      resources:
-        limits:
-          cpus: '4.0'
-          memory: 8G
+    deploy: {resources: {limits: {cpus: '4.0', memory: 8G}}}
     healthcheck:
       # Python's urllib: the image carries no curl (PRD-262 US-051).
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
@@ -688,8 +681,7 @@ services:
       # PRD-262 US-038: probed every second while it starts (Docker Engine 25 or later),
       # within a start period long enough for the renderer's first start.
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # voice-tts: Auto's server voice, Kokoro streamed as MP3 (services/voice-tts).
   # Port 8100 stays inside the compose network. Add with: --profile voice
@@ -704,9 +696,7 @@ services:
       LOG_RELAY_ENABLED: "false"
       SERVICE_NAME: voice-tts
       VOICE_TTS_TOKEN: ${VOICE_TTS_TOKEN:-}
-    deploy:
-      resources:
-        limits: {cpus: '2.0', memory: 2G}
+    deploy: {resources: {limits: {cpus: '2.0', memory: 2G}}}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=4)"]
       interval: 30s
@@ -714,8 +704,36 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
+
+  # sandbox-runner — opt-in command isolation (--profile sandbox, self-hosting.md §5a).
+  # PRD-296 D3 (open): local sidecar with host Docker socket (no DB/Redis/LLM secrets);
+  # spawns one container per workspace on --internal automatos-sandbox-internal. Hosted runs none.
+  sandbox-runner:
+    build: {context: ./services/sandbox-runner, dockerfile: Dockerfile}
+    container_name: automatos_sandbox_runner
+    restart: unless-stopped
+    profiles: ["sandbox"]
+    group_add: ["${SANDBOX_DOCKER_GID:-0}"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SANDBOX_RUNNER_BACKEND: docker_local
+      SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
+      SANDBOX_ALLOWED_IMAGES: ${SANDBOX_ALLOWED_IMAGES:-}
+      SANDBOX_DOCKER_NETWORK: automatos-sandbox-internal
+      SANDBOX_CONTAINER_UID_GID: ${SANDBOX_CONTAINER_UID_GID:-1000:1000}
+      SANDBOX_DOCKER_PULL_POLICY: ${SANDBOX_DOCKER_PULL_POLICY:-never}
+      SANDBOX_WORKSPACES_HOST_ROOT: ${SANDBOX_WORKSPACES_HOST_ROOT:-}
+      SANDBOX_MAX_WORKSPACE_SESSIONS: ${SANDBOX_MAX_WORKSPACE_SESSIONS:-20}
+      SANDBOX_WORKSPACE_IDLE_SECONDS: ${SANDBOX_WORKSPACE_IDLE_SECONDS:-900}
+      SANDBOX_REAPER_INTERVAL_SECONDS: ${SANDBOX_REAPER_INTERVAL_SECONDS:-60}
+      DOCKER_CONFIG: /tmp/.docker
+    tmpfs: ["/tmp:size=16m"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    deploy: {resources: {limits: {cpus: '0.5', memory: 256M}}}
+    networks: [automatos]
 
   # ===========================================================================
   # ADMIN TOOLS PROFILE - Add with: --profile all
@@ -733,8 +751,7 @@ services:
       ADMINER_DESIGN: nette
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${ADMINER_PORT:-8080}:8080"
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # SearXNG - self-hosted web search for agents (PRD-240 S5). No key.
@@ -756,8 +773,7 @@ services:
       - searxng_cache:/var/cache/searxng
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${SEARXNG_PORT:-8888}:8080"
-    networks:
-      - automatos
+    networks: [automatos]
 
 # =============================================================================
 # Volumes - Persistent Data Storage
@@ -765,35 +781,19 @@ services:
 volumes:
   backend_data:
   searxng_cache:
-  postgres_data:
-    driver: local
-    name: automatos_postgres_data
-  redis_data:
-    driver: local
-    name: automatos_redis_data
-  minio_data:
-    driver: local
-    name: automatos_minio_data
-  qdrant_data:
-    driver: local
-    name: automatos_qdrant_data
-  backend_logs:
-    driver: local
-    name: automatos_backend_logs
+  postgres_data: {driver: local, name: automatos_postgres_data}
+  redis_data: {driver: local, name: automatos_redis_data}
+  minio_data: {driver: local, name: automatos_minio_data}
+  qdrant_data: {driver: local, name: automatos_qdrant_data}
+  backend_logs: {driver: local, name: automatos_backend_logs}
   # F220: every workspace's files but the local one's (which is your folder).
-  workspaces_data:
-    driver: local
-    name: automatos_workspaces_data
+  workspaces_data: {driver: local, name: automatos_workspaces_data}
   # PRD-264 EUAI-06b: media-render's own C2PA signing certificate (local edition).
-  media_render_data:
-    driver: local
-    name: automatos_media_render_data
+  media_render_data: {driver: local, name: automatos_media_render_data}
 
 # =============================================================================
 # Networks
 # =============================================================================
 networks:
-  automatos:
-    driver: bridge
-    name: automatos_network
+  automatos: {driver: bridge, name: automatos_network}
 

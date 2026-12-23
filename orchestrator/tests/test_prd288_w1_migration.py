@@ -1,9 +1,10 @@
 """PRD-288 Wave 1 (§9.2): prd288_w1_module_host_20261202, the wave's one migration.
 
 * The revision chains onto ``prd287_w1_key_state_and_facts_20261202``; PRD-287 Wave 2's
-  ``prd287_w2_suggested_model_20261202`` chains onto it, and PRD-289 Wave 1's ``prd289_w1_rooms_20261202``
-  onto that, the one head both head pins name (``test_prd209_alembic_single_head.py``'s
-  ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
+  ``prd287_w2_suggested_model_20261202`` chains onto it, PRD-289 Wave 1's ``prd289_w1_rooms_20261202``
+  onto that, and ``messages_chat_created_index_20261203`` onto that, and ``prd287_w4_key_tried_at_20261203`` onto that,
+  and ``prd288_w3_records_and_pages_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, ``prd290_w1_module_owner_20261203`` onto that, ``prd291_w3_agents_unmapped_columns_20261203`` onto that, ``prd294_w1_scoring_removed_20261205`` onto that, ``prd293_w1_dead_settings_20261205`` onto that, the one head both head pins name
+  (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * Its upgrade creates ``module_packages`` and ``workspace_modules`` and adds ``sdk_api_keys.module_id``
   and its index, each only when missing, writing no row; its downgrade drops exactly those.
 * The models declare what the DDL builds: every column, in both tables, and the key column. A package's
@@ -33,10 +34,15 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd288_w1_module_host_20261202", "prd287_w1_key_state_and_facts_20261202"
 CHILD = "prd287_w2_suggested_model_20261202"  # PRD-287 Wave 2's revision, on this one
-HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on CHILD
+HEAD = "product_spend_cap_20261113"  # PRD-304 Wave 2: multi-player Kanban owners/reviewers, optimistic lock_version, and deliverable creator, on PRD-303 US-C1: a product's end users in rooms, on the GDPR erasure audit change (audit_logs.workspace_id nullable), on PRD-301 US-104: a workspace's Studio look and its locks on theme_workspace_settings, on PRD-273 Wave 2: workspace_import_sources idempotency map, on PRD-300 W2 US-220: converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages, on PRD-300 W2 US-201: adds dashboard_feed_values.tried_at, when a tool feed last ran, on agent slugs unique per workspace on every database, on PRD-300 Wave 1: the tables of dashboards and of their stored feed values, on PRD-294 Wave 3: a HARNESS change can name the stored prompt it targets, on PRD-294: the tables of prompt test cases and test runs, on one live version per stored prompt, and the table of prompt changes, on PRD-293 Wave 2, US-210: a model key and a channel credential record when and by whom they were set, on PRD-293 Wave 2, US-111: reranking has one switch and the Cohere key moves to the install's key store, on PRD-293 Wave 2, US-202: the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here, on PRD-293 Wave 2, US-205 and US-117: the six seeded top P and penalty rows are deleted by category and key (bound parameters), on Auto's thinking level is Off in every workspace that never chose one, on PRD-293's spend limit, on who set a setting, on PRD-293 Wave 1's dead settings, on PRD-294 Wave 1's scoring drop, on PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("module_packages", "workspace_modules")
 KEY_INDEX = "ix_sdk_api_keys_module_id"
+# Columns a later revision adds to these tables: PRD-288 Wave 3's records_exported_at and
+# records_export_started_at (prd288_w3_records_and_pages_20261203, tests/test_prd288_w3_migration.py). This file
+# holds Wave 1's.
+LATER_COLUMNS = frozenset({("workspace_modules", "records_exported_at"),
+                           ("workspace_modules", "records_export_started_at")})
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME)\b", re.IGNORECASE)
 
 
@@ -93,8 +99,9 @@ def test_the_revision_chains_onto_prd287_w1_and_prd287_w2_chains_onto_it():
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-287 Wave 2 chained prd287_w2_suggested_model_20261202 onto this revision, and PRD-289 Wave 1
-    # prd289_w1_rooms_20261202 onto that, so the one head is PRD-289 Wave 1's
-    # (tests/test_prd289_w1_migration.py pins it).
+    # prd289_w1_rooms_20261202 onto that, and messages_chat_created_index_20261203 onto that, and
+    # prd287_w4_key_tried_at_20261203 onto that, and prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that, prd294_w1_scoring_removed_20261205 onto that, prd293_w1_dead_settings_20261205 onto that, prd293_w1_setting_set_by_20261205 onto that, prd293_w1_spend_limit_20261205 onto that, so the one head
+    # is PRD-293 Wave 1's (tests/test_prd289_w2_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
@@ -129,6 +136,8 @@ def test_the_models_declare_every_column_the_ddl_builds():
     for model in (ModulePackage, WorkspaceModule):
         assert f"CREATE TABLE IF NOT EXISTS {model.__tablename__}" in sql
         for column in model.__table__.columns:
+            if (model.__tablename__, column.name) in LATER_COLUMNS:
+                continue
             assert f"\n    {column.name} " in sql, (model.__tablename__, column.name)
     column = SdkApiKey.__table__.columns["module_id"]
     assert column.nullable and column.index and column.type.length == 64
@@ -155,11 +164,12 @@ def _run(db, step: str) -> None:
 
 
 def _columns(db) -> list:
+    """Wave 1's columns as the database has them (a later revision's are left out: ``LATER_COLUMNS``)."""
     return [tuple(row) for row in db.execute(text(
         "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
         "FROM information_schema.columns WHERE table_schema = current_schema() "
         "AND (table_name = ANY(:tables) OR (table_name = 'sdk_api_keys' AND column_name = 'module_id')) "
-        "ORDER BY table_name, column_name"), {"tables": list(TABLES)})]
+        "ORDER BY table_name, column_name"), {"tables": list(TABLES)}) if (row[0], row[1]) not in LATER_COLUMNS]
 
 
 def _constraints(db) -> list:

@@ -86,7 +86,7 @@ describe('DiscussionBar', () => {
   it('starts the discussion in a new conversation and says which ticket it is about', () => {
     render(<DiscussionBar />)
     expect(screen.getByTestId('discussion-bar')).toHaveTextContent('Discussing ticket #0042 · Welcome email')
-    expect(screen.getByText('ticket #0042').closest('a')).toHaveAttribute('href', '/command-center?tab=board&task_id=612')
+    expect(screen.getByText('ticket #0042').closest('a')).toHaveAttribute('href', '/command-center/board?task_id=612')
     expect(session.newDraft).toHaveBeenCalledTimes(1)
     expect(useDiscussionStore.getState().discussion).toMatchObject({ ticketId: '612', missionId: null })
     expect(screen.getByText(/To ask Words instead/)).toBeInTheDocument()

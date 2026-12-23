@@ -18,7 +18,7 @@ export interface PageManifestEntry {
   quick_prompts: PageQuickPrompt[]
 }
 
-export type PageKey = "chat" | "command-center" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
+export type PageKey = "chat" | "command-center" | "dashboards" | "missions" | "agents" | "documents" | "playbooks" | "deliverables" | "analytics" | "settings" | "team" | "tools" | "marketplace"
 
 export const PAGE_MANIFEST: PageManifestEntry[] = [
   {
@@ -27,7 +27,8 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "platform_search_memory",
       "platform_store_memory",
       "platform_create_mission",
-      "platform_create_task"
+      "platform_create_task",
+      "platform_create_room"
     ],
     "entities": [
       "chats",
@@ -87,7 +88,42 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "watchlist",
       "governance"
     ],
-    "title": "Command Centre"
+    "title": "Command Center"
+  },
+  {
+    "actions": [
+      "platform_read_dashboard",
+      "platform_list_dashboard_sources",
+      "platform_try_dashboard_feed",
+      "platform_draft_dashboard",
+      "platform_compose_dashboard",
+      "platform_change_dashboard",
+      "platform_save_dashboard",
+      "platform_update_dashboard",
+      "platform_read_dashboard_history",
+      "platform_restore_dashboard_version",
+      "platform_refresh_dashboard",
+      "platform_delete_dashboard"
+    ],
+    "entities": [
+      "dashboards",
+      "dashboard_feed_values",
+      "page_documents"
+    ],
+    "key": "dashboards",
+    "purpose": "Pages of live figures from the workspace's apps, agents and board: open one, or ask Auto to draft, change or save one.",
+    "quick_prompts": [
+      {
+        "text": "What dashboards do we have?"
+      },
+      {
+        "admin_only": true,
+        "text": "Draft me a dashboard of this week's work"
+      }
+    ],
+    "route": "/dashboards",
+    "tabs": [],
+    "title": "Dashboards"
   },
   {
     "actions": [

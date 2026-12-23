@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.best_effort import off_loop
@@ -252,6 +252,22 @@ def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any =
     return {"input_per_1k": 0.0, "output_per_1k": 0.0, "tier": kind, "source": "none", "multiplier": multiplier}
 
 
+def billed_prompt_tokens(model_id: Optional[str], provider: Optional[str], input_tokens: int,
+                         cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> float:
+    """The full-price tokens a prompt of ``input_tokens`` costs: its cached and written parts count at the vendor's
+    cache multipliers, a cache read at the model's own where ``list_prices`` holds one."""
+    from core.llm.providers import normalize_slug
+
+    slug = normalize_slug(provider) or ""
+    read_mult = CACHE_READ_PRICE_MULTIPLIER.get(slug)
+    read_mult = 1.0 if read_mult is None else cache_read_multiplier(model_id, read_mult)
+    write_mult = CACHE_WRITE_PRICE_MULTIPLIER.get(slug, 1.0)
+    cache_read = max(0, min(int(cache_read_tokens or 0), int(input_tokens or 0)))
+    cache_write = max(0, min(int(cache_write_tokens or 0), int(input_tokens or 0) - cache_read))
+    fresh = max(0, int(input_tokens or 0) - cache_read - cache_write)
+    return fresh + cache_read * read_mult + cache_write * write_mult
+
+
 def price_call(
     price: Dict[str, Any],
     *,
@@ -265,20 +281,12 @@ def price_call(
     cached and written parts are re-priced at the vendor's cache multipliers, a
     cache read at the model's own multiplier where ``list_prices`` holds one, and
     the whole call at the model's prompt-length tier (Haiku 5.5 over 100k)."""
-    from core.llm.providers import normalize_slug
-
-    slug = normalize_slug(provider) or ""
     model_id = price.get("model_id")
-    read_mult = CACHE_READ_PRICE_MULTIPLIER.get(slug)
-    read_mult = 1.0 if read_mult is None else cache_read_multiplier(model_id, read_mult)
-    write_mult = CACHE_WRITE_PRICE_MULTIPLIER.get(slug, 1.0)
-    cache_read = max(0, min(int(cache_read_tokens or 0), int(input_tokens or 0)))
-    cache_write = max(0, min(int(cache_write_tokens or 0), int(input_tokens or 0) - cache_read))
-    fresh = max(0, int(input_tokens or 0) - cache_read - cache_write)
+    billed = billed_prompt_tokens(model_id, provider, input_tokens, cache_read_tokens, cache_write_tokens)
     tier_in, tier_out = prompt_tier_factors(model_id, int(input_tokens or 0))
     per_1k_in = float(price.get("input_per_1k") or 0) * float(price.get("multiplier", 1.0)) * tier_in
     per_1k_out = float(price.get("output_per_1k") or 0) * float(price.get("multiplier", 1.0)) * tier_out
-    input_cost = (fresh + cache_read * read_mult + cache_write * write_mult) / 1000.0 * per_1k_in
+    input_cost = billed / 1000.0 * per_1k_in
     output_cost = int(output_tokens or 0) / 1000.0 * per_1k_out
     return input_cost, output_cost
 
@@ -344,6 +352,7 @@ class UsageTracker:
         cache_write_tokens: int = 0,
         reported_cost: Optional[float] = None,
         cost_override: Optional[Tuple[float, float]] = None,
+        prompt_versions: Optional[Mapping[str, Optional[int]]] = None,
     ) -> None:
         """Record one call. Runs in its own DB session so a failure here never
         touches the caller's transaction, and never raises. On an event loop it
@@ -354,6 +363,8 @@ class UsageTracker:
         explicit ``(input_cost, output_cost)`` for calls priced elsewhere
         (a subscription session books ``(0, 0)``; a rerank prices its search
         units). ``tier`` given explicitly wins over the route's kind.
+        ``prompt_versions`` (PRD-294 §4.4) names the stored prompts the call was
+        built from, slug to version number (None: the code's default was sent).
         """
         try:
             ws = _as_uuid(resolve_workspace_id(workspace_id))
@@ -362,9 +373,12 @@ class UsageTracker:
                 return
             from core.database.database import SessionLocal
             from core.models.core import LLMUsage
+            from services.budgets.notices import tell
+            from services.budgets.settle import settle
 
             db = SessionLocal()
             try:
+                unpriced = False
                 model_id = model_id or "unknown"
                 input_tokens = int(input_tokens or 0)
                 output_tokens = int(output_tokens or 0)
@@ -393,6 +407,7 @@ class UsageTracker:
                         input_cost = float(reported_cost) * share
                         output_cost = float(reported_cost) - input_cost
                     elif price["source"] == "none" and (input_tokens or output_tokens) and price["multiplier"] > 0:
+                        unpriced = True
                         logger.info(
                             "usage priced at $0: no price known for %s via %s (request_type=%s)",
                             model_id, provider, request_type,
@@ -421,11 +436,14 @@ class UsageTracker:
                     latency_ms=latency_ms,
                     status=status,
                     error_message=error_message,
+                    prompt_versions=dict(prompt_versions) if prompt_versions else None,
                 )
                 db.add(row)
                 if agent_id and status == STATUS_SUCCESS:
                     bump_agent_usage_stats(db, agent_id, total_tokens=total_tokens, total_cost=total_cost)
+                standing = settle(db, ws, row.total_cost, unpriced=unpriced)  # PRD-307: in this transaction
                 db.commit()
+                tell(standing)
             finally:
                 db.close()
         except Exception as e:  # noqa: BLE001 — usage tracking never breaks the main flow

@@ -19,14 +19,15 @@ import pytest
 from config import config
 from core.llm.clients.base import LLMResponse
 from core.llm.decisions.questions import TYPE_CHOICE, TYPE_NOUL, DecisionAnswer, DecisionResult
+from core.services.prompt_contracts import get_contract
 from evals.proactive import reply_chips, silence, triage
 from evals.proactive.__main__ import EVALS, main
 from evals.proactive.bars import BAR_TEXT
 from evals.proactive.gold import GoldSetUnavailable
 from evals.proactive.scoring import ACT_TODAY, CAN_WAIT
 from services.credits.classification import CUSTOMER_PURPOSES, OVERHEAD_PURPOSES
-from services.proactive.prompts import CHECK_IN_RULES
 
+CHECK_IN_RULES = get_contract("check-in-rules").default
 WORKSPACE = str(uuid4())
 URGENT = "Card payments fail for every customer"
 REASON = "Card payments have failed for every customer since 09:00."

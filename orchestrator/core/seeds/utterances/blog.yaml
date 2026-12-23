@@ -270,3 +270,42 @@ actions:
     source: authored
   - text: amend the blog post with the new numbers
     source: authored
+  platform_set_blog_post_status:
+  - text: publish the reviewed draft <post id>
+    source: example
+  - text: take the spring post off the blog
+    source: example
+  - text: publish blog post 12
+    source: authored
+  - text: put the draft post live
+    source: authored
+  - text: take blog post 8 off the blog
+    source: authored
+  - text: archive the spring post
+    source: authored
+  - text: move the post back to draft
+    source: authored
+  - text: unpublish the launch announcement
+    source: authored
+  - text: set post 5 to published
+    source: authored
+  - text: make the reviewed post go live
+    source: authored
+  - text: archive blog post 3
+    source: authored
+  - text: pull the old post down from the blog
+    source: authored
+  - text: bring the archived post back as a draft
+    source: authored
+  - text: the draft is approved, publish it
+    source: authored
+  - text: change the status of blog post 9 to draft
+    source: authored
+  - text: take the post offline
+    source: authored
+  - text: put the New Year post live on the blog
+    source: authored
+  - text: hide that post from the blog
+    source: authored
+  - text: switch post 14 to archived
+    source: authored

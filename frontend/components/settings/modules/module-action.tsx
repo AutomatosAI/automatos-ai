@@ -11,17 +11,19 @@
  * | on          | Switch off      |
  * | read_only   | none            |
  */
+import { hasServiceKey } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 
 import { AskForIt } from './ask-for-it'
 import { RequestInstall } from './request-install'
+import { RotateKey } from './rotate-key'
 import { SwitchOff } from './switch-off'
 import { SwitchOn } from './switch-on'
 
 interface ModuleActionProps {
   readonly row: ModuleRow
   /** Hands a newly minted key's secret to the list, which shows it once. */
-  readonly onKeyMinted: (secret: string) => void
+  readonly onKeyMinted: (secret: string, rotated?: boolean) => void
 }
 
 export function ModuleAction({ row, onKeyMinted }: ModuleActionProps) {
@@ -33,7 +35,12 @@ export function ModuleAction({ row, onKeyMinted }: ModuleActionProps) {
     case 'off':
       return <SwitchOn row={row} onKeyMinted={onKeyMinted} />
     case 'on':
-      return <SwitchOff row={row} />
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          {hasServiceKey(row) && <RotateKey row={row} onKeyMinted={onKeyMinted} />}
+          <SwitchOff row={row} />
+        </div>
+      )
     default:
       return null
   }

@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { readFileSync } from 'fs'
+import path from 'path'
 import type { ReactNode } from 'react'
 import { Bot } from 'lucide-react'
 
@@ -34,10 +36,28 @@ describe('PageHeader', () => {
     expect(container.querySelector('.cc-actions button')).toHaveTextContent('Add')
     expect(container.querySelector('.gradient-text')).toBeNull()
   })
-  it('Classic: the gradient title and subtitle, unchanged', () => {
-    const { container } = render(<PageHeader title="Knowledge" titleAccent="Bases" subtitle="Docs" />)
+  it('Studio: wide actions wrap beneath the head instead of squeezing the title and lede', () => {
+    const css = readFileSync(path.resolve(__dirname, '../../../app/globals.css'), 'utf8')
+    const compactIdx = css.indexOf('── Studio compact')
+    expect(compactIdx).toBeGreaterThan(0)
+    const desktop = css.slice(0, compactIdx)
+    expect(desktop).toContain(
+      ':is(.studio, .cc-page) .cc-headrow { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 18px; }',
+    )
+    expect(desktop).toContain(':is(.studio, .cc-page) .cc-headrow > .cc-head { flex: 1 1 320px; min-width: 0; }')
+    expect(desktop).toContain(
+      ':is(.studio, .cc-page) .cc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; max-width: 100%; }',
+    )
+  })
+  it('Classic: the gradient title and subtitle, unchanged, with wrapping actions', () => {
+    const { container } = render(
+      <PageHeader title="Knowledge" titleAccent="Bases" subtitle="Docs" actions={<button>Add</button>} />,
+    )
     expect(container.querySelector('.gradient-text')).toHaveTextContent('Bases')
     expect(container.querySelector('.cc-head')).toBeNull()
+    expect(container.firstElementChild).toHaveClass('sm:flex-wrap')
+    expect(container.firstElementChild?.children[0]).toHaveClass('flex-1', 'min-w-0', 'sm:basis-[320px]')
+    expect(container.firstElementChild?.children[1]).toHaveClass('flex-wrap', 'max-w-full')
   })
 })
 

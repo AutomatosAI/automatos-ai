@@ -72,14 +72,14 @@ class ChannelManager:
     @property
     def owns_polling(self) -> bool:
         """True on the worker that runs this process's polling adapters
-        (``channels.polling`` decides at boot); False on every other worker."""
+        (``channels.polling`` decides, by the scheduler lock); False on every other worker."""
         return self._owns_polling
 
     def take_polling_ownership(self) -> None:
         self._owns_polling = True
 
     def release_polling_ownership(self) -> None:
-        """At shutdown: a request still in flight must not start adapters again."""
+        """At shutdown, or when the lock is lost: a request still in flight must not start adapters again."""
         self._owns_polling = False
 
     def running_ids(self) -> Tuple[str, ...]:

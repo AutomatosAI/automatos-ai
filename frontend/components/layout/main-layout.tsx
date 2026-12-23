@@ -13,8 +13,10 @@ import { AutoWidget } from '../chatbot/chat-widget'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { ThemeFrameSlot } from '@/components/theme-host/theme-frame-slot'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { useLlmDefaultsLoader } from '@/hooks/use-llm-defaults-loader'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
 import { useIsStudio, useThemeLayout } from '@/hooks/use-studio-theme'
+import { shellMount } from '@/lib/theme-host/chrome-on-screen'
 
 interface MainLayoutProps {
   children: React.ReactNode
@@ -95,9 +97,9 @@ function StudioDesktopShell({ children, fullBleed, autoWidget }: DesktopShellPro
         ) : (
           <main className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16">
             <motion.div
-              initial={{ opacity: 0, y: 20 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5 }}
+              transition={{ duration: 0.25 }}
               className="max-w-[1720px] mx-auto"
             >
               {children}
@@ -136,10 +138,16 @@ const PAGE_BY_ROUTE: ReadonlyArray<readonly [string, string]> = [
 ]
 const HOME_PAGE = 'chat'
 const OTHER_PAGE = 'dashboard'
+const WIDGET_HIDDEN_PREFIXES: readonly string[] = ['/chat', '/rooms']
 
 function currentPageOf(pathname: string | null): string {
   if (pathname === '/') return HOME_PAGE
   return PAGE_BY_ROUTE.find(([prefix]) => pathname?.startsWith(prefix))?.[1] ?? OTHER_PAGE
+}
+
+function hidesAutoWidget(pathname: string | null): boolean {
+  if (!pathname) return false
+  return WIDGET_HIDDEN_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 }
 
 interface ClassicShellProps extends DesktopShellProps {
@@ -201,7 +209,7 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
             }
           >
             {isStudio ? (
-              <StudioRail />
+              <StudioRail onNavigate={() => setMobileMenuOpen(false)} />
             ) : (
               <MobileSidebar onNavigate={() => setMobileMenuOpen(false)} />
             )}
@@ -224,9 +232,9 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
           className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16'}
         >
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: isMobileLayout ? 0.2 : 0.5 }}
+            transition={{ duration: isMobileLayout ? 0.2 : 0.25 }}
             className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'max-w-[1720px] mx-auto'}
           >
             {children}
@@ -247,10 +255,11 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   const isStudio = useIsStudio()
   const themeLayout = useThemeLayout()
   const pathname = usePathname()
+  useLlmDefaultsLoader()
 
-  // Auto Widget — floating assistant on every page except /chat, in every shell
+  // Auto Widget — floating assistant on every page except /chat and /rooms, in every shell
   const autoWidget = (
-    <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={!pathname?.startsWith('/chat')} />
+    <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={!hidesAutoWidget(pathname)} />
   )
 
   // PRD-260 D7, PRD-261 A-04b: under a theme, from its entry's minWidth up, the theme's frame
@@ -258,10 +267,12 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   // chrome as for Studio. Under a theme while the width isn't known (the server, hydration),
   // nothing: a page mounted in one chrome and again in the other runs its effects twice
   // (P260-FX-25, M69). ThemeFrameSlot draws nothing while the host loads an installed theme, for
-  // the same reason.
-  if (themeLayout === 'pending') return null
-
+  // the same reason. The choice is lib/theme-host/chrome-on-screen.ts's `shellMount`, the rule
+  // useSubEntriesDrawn reads too (PRD-291 §4.10), so a page never disagrees with the chrome drawn.
   const studioDesktop = isStudio && !isMobileLayout
+  const mount = shellMount(themeLayout, studioDesktop)
+  if (mount === 'nothing') return null
+
   const chrome = studioDesktop ? (
     <StudioDesktopShell fullBleed={fullBleed} autoWidget={autoWidget}>{children}</StudioDesktopShell>
   ) : (
@@ -269,7 +280,7 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
       {children}
     </ClassicShell>
   )
-  if (themeLayout !== 'theme' && !studioDesktop) return chrome
+  if (mount === 'core') return chrome
 
   return (
     <ThemeFrameSlot fallback={chrome} fullBleed={fullBleed} autoWidget={autoWidget}>

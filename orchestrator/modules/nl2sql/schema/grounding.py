@@ -28,6 +28,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..connection import build_guarded_db_connection
+from ..query_audit import VALUES, recorded_query
+
 logger = logging.getLogger(__name__)
 
 VALUE_SET_MAX = 12            # a column with more distinct values is not a list to choose from
@@ -128,12 +131,14 @@ def remember_facts(source_id: Any, facts: Facts) -> None:
 
 
 def read_facts(service: Any, source: Any, credentials: Dict[str, Any]) -> Facts:
-    """Open the owner's database the way the query does (the service's connection
-    string, a per-statement timeout) and read every column's facts. Blocking: run it
+    """Open the owner's database the way the query does (the guarded connection
+    builder, a per-statement timeout) and read every column's facts. Blocking: run it
     on a thread."""
-    engine = create_engine(service._nl2sql_connection_string(credentials, source.dialect), pool_pre_ping=True)
+    conn_spec = build_guarded_db_connection(credentials, source.dialect)
+    engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
     try:
-        with engine.connect() as conn:
+        with recorded_query(source, VALUES) as query, engine.connect() as conn:
+            query.done = True
             timeout_sql = service._statement_timeout_sql(source.dialect, PROBE_TIMEOUT_SECONDS)
             if timeout_sql:
                 conn.execute(text(timeout_sql))

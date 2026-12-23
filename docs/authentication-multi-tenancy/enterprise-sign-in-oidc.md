@@ -400,7 +400,7 @@ The API refuses to start, with a message naming the setting, when:
 
 The chart stops rendering on most of the same mistakes, before anything is deployed.
 
-A provider that cannot be reached does not stop the API. `/health/bootstrap` shows the `oidc_provider` stage as failed, and sign-in answers `identity_provider_unavailable` [orchestrator/core/auth/sign_in_start_up.py:1-36](). The chart's ingress does not route `/health`; read it from inside the cluster.
+A provider that cannot be reached does not stop the API. `/health/bootstrap` shows the `oidc_provider` stage as failed, with the type of its error (for example `ProviderUnreachable`); the API's log holds the error's text. Sign-in answers `identity_provider_unavailable` [orchestrator/core/auth/sign_in_start_up.py:1-36](). The chart's ingress does not route `/health`; read it from inside the cluster.
 
 ---
 

@@ -1,0 +1,178 @@
+{
+  "kinds": [
+    {
+      "name": "bar",
+      "series": [
+        1,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "line",
+      "series": [
+        1,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "area",
+      "series": [
+        1,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "parts",
+      "series": [
+        1,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "bar-horizontal",
+      "series": [
+        1,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "bar-stacked",
+      "series": [
+        2,
+        5
+      ],
+      "data": "points",
+      "or_grid": true,
+      "one_scale": true
+    },
+    {
+      "name": "bar-line",
+      "series": [
+        2,
+        5
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": true
+    },
+    {
+      "name": "area-stacked",
+      "series": [
+        2,
+        5
+      ],
+      "data": "points",
+      "or_grid": true,
+      "one_scale": true
+    },
+    {
+      "name": "pie",
+      "series": [
+        1,
+        1
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "donut",
+      "series": [
+        1,
+        1
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "treemap",
+      "series": [
+        1,
+        1
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "funnel",
+      "series": [
+        1,
+        1
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "radar",
+      "series": [
+        1,
+        3
+      ],
+      "data": "points",
+      "or_grid": false,
+      "one_scale": true
+    },
+    {
+      "name": "scatter",
+      "series": [
+        1,
+        3
+      ],
+      "data": "pairs",
+      "or_grid": false,
+      "one_scale": false
+    },
+    {
+      "name": "heatmap",
+      "series": [
+        1,
+        1
+      ],
+      "data": "grid",
+      "or_grid": false,
+      "one_scale": false
+    }
+  ],
+  "shapes": {
+    "points": [
+      "series"
+    ],
+    "pairs": [
+      "pairs"
+    ],
+    "grid": [
+      "grid"
+    ]
+  },
+  "point_keys": [
+    "x",
+    "y",
+    "group",
+    "label"
+  ],
+  "limits": {
+    "trend_points": 12,
+    "trend_points_max": 31,
+    "pairs_max": 500,
+    "grid_columns_max": 31,
+    "grid_groups_max": 12
+  }
+}

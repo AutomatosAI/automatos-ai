@@ -55,6 +55,7 @@ export function MissionStepCheckToggle({ missionId }: MissionStepCheckToggleProp
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label="Check each step"
         onClick={toggle}
         disabled={disabled}
         className={cn(

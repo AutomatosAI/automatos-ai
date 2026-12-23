@@ -8,14 +8,14 @@
  *
  * Shown only where this install syncs with Automatos Cloud (the local edition, or an enterprise install
  * whose operator switched it on: hooks/use-hosted-services.ts; by edition, never by role), to a workspace
- * owner or admin (`canManageThemes`, the routes' `workspace:manage`), while the status says the Sync
+ * owner or admin (`isWorkspaceManager`, the routes' `workspace:manage`), while the status says the Sync
  * is on (`AUTOMATOS_CLOUD_URL` set). On the hosted edition nothing mounts, so nothing is asked; a
  * member asks nothing either. The server enforces every gate itself. The button is secondary: the
  * Marketplace's header has no ink primary of its own (DESIGN_SYSTEM.md §22).
  */
 import { Loader2, RefreshCw } from 'lucide-react'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useCloudSync, useCloudSyncStatus } from '@/hooks/use-cloud-sync'
@@ -41,18 +41,19 @@ function SyncStatusLine({ status }: { status: CloudSyncStatus }) {
 
 function CloudSyncControls() {
   const { workspace } = useWorkspace()
-  const canManage = canManageThemes(workspace?.role)
+  const canManage = isWorkspaceManager(workspace?.role)
   const status = useCloudSyncStatus(canManage)
   const sync = useCloudSync()
   if (!canManage || !status.data?.enabled) return null
   const syncing = sync.isLoading
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="cloud-sync">
+    <div className="flex flex-wrap items-center gap-2 max-w-full" data-testid="cloud-sync">
       <SyncStatusLine status={status.data} />
       <Button
         type="button"
         size="sm"
         variant="outline"
+        className="shrink-0"
         disabled={syncing}
         aria-busy={syncing}
         title={syncing ? SYNCING : undefined}

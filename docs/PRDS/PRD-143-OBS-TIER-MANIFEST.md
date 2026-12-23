@@ -12,7 +12,7 @@ reachable by Auto at `autonomy=full` under gates-and-logs (PRD-140 hierarchy
 checks, destructive backstop, Wave 4 audit + rollback, the human kill-switch),
 not exclusion.
 
-## super_admin_only actions (8)
+## super_admin_only actions (9)
 
 | Action | Source | Why super-admin |
 |---|---|---|
@@ -23,6 +23,7 @@ not exclusion.
 | `platform_list_services` | `orchestrator/modules/tools/discovery/actions_monitoring.py` | Obs read: the Railway service inventory is deployment topology. |
 | `platform_get_system_health` | `orchestrator/modules/tools/discovery/actions_workspace.py` | Obs read: host-level health (CPU/memory/disk, DB, Redis, RAG) is platform internals. |
 | `platform_set_autonomy_level` | `orchestrator/modules/tools/discovery/actions_autonomy.py` | Oversight control: the kill-switch dial stays HUMAN — Auto must never raise its own autonomy. |
+| `platform_list_system_settings` | `orchestrator/modules/tools/discovery/actions_workspace.py` | Oversight read: the install's own settings are not a workspace's, so only the platform operator lists them, as only the operator changes them. |
 | `platform_update_system_setting` | `orchestrator/modules/tools/discovery/actions_workspace.py` | Oversight control: system settings are platform-wide (every tenant's), so only the platform operator changes them (F147, 25 Sep). |
 
 `platform_get_autonomy_level` (read-only) stays **operator** — Auto may read
@@ -78,9 +79,9 @@ note does not re-lock it.
 
 Not in the table above: every endpoint in `kpi_api.py` (`/api/kpi/cost-tracker`,
 `/api/kpi/agent-performance`, `/api/kpi/playbook-metrics`, `/api/kpi/approval-gates`,
-`/api/kpi/decisions-needed`) is a read-only GET strictly filtered by
+`/api/kpi/decisions-needed`, `/api/kpi/roi-summary`) is a read-only GET strictly filtered by
 `ctx.workspace_id` backing Command Centre dashboard widgets (including the
-default-visible Cost Tracker). Like `analytics_real.py` (`ws_router`) and
+default-visible Cost Tracker) and the Costs page. Like `analytics_real.py` (`ws_router`) and
 `llm_analytics.py` (`router`), it carries router-wide `require_workspace_admin`
 so workspace owners/admins across Clerk, Enterprise OIDC sessions, and paired
 devices can read their own workspace's KPIs while plain members and API-key

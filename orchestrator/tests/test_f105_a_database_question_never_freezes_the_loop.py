@@ -10,9 +10,15 @@ NL2SQL calls between 01:41 and 01:57Z (01:46:49, 01:47:19, 01:53:19).
 
 A fake source, model and database hold their thread the way the real ones do;
 the tests watch the loop around them. No database, no model.
+
+The watch measures the service, not the test process: garbage is collected
+before it and collection is held off during it, so a full collection of what
+earlier tests in the same shard left behind never counts as the service
+holding the loop.
 """
 import asyncio
 import contextvars
+import gc
 import threading
 import time
 from types import SimpleNamespace
@@ -74,7 +80,7 @@ def service(monkeypatch):
     monkeypatch.setattr(f"{SERVICE}._emit_nl2sql_primitive", MagicMock())
     monkeypatch.setattr("core.database.database.SessionLocal", MagicMock())
     monkeypatch.setattr("core.credentials.service.CredentialStore", MagicMock(return_value=credentials))
-    monkeypatch.setattr("core.credentials.encryption.EncryptionService", MagicMock(return_value=encryption))
+    monkeypatch.setattr("core.credentials.encryption.get_encryption_service", lambda: encryption)
     monkeypatch.setattr("modules.context.ContextService", MagicMock())
     return svc
 
@@ -91,11 +97,16 @@ async def _watched(step):
             gaps.append(now - last)
             last = now
 
-    beat = asyncio.create_task(heartbeat())
-    await asyncio.sleep(0)
-    result = await step()
-    done.set()
-    await beat
+    gc.collect()
+    gc.disable()
+    try:
+        beat = asyncio.create_task(heartbeat())
+        await asyncio.sleep(0)
+        result = await step()
+        done.set()
+        await beat
+    finally:
+        gc.enable()
     return result, max(gaps)
 
 

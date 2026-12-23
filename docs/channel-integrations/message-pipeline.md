@@ -6,7 +6,7 @@
 The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md](docs/PRDS/55-AUTONOMOUS-ASSISTANT-PLATFORM.md)
-- [frontend/components/settings/ChannelsSettingsTab.tsx](frontend/components/settings/ChannelsSettingsTab.tsx)
+- [frontend/components/settings/sections/channels/channels-section.tsx](frontend/components/settings/sections/channels/channels-section.tsx)
 - [frontend/components/workflows/execution-kitchen.tsx](frontend/components/workflows/execution-kitchen.tsx)
 - [orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py](orchestrator/alembic/versions/20260215_add_heartbeat_and_channels.py)
 - [orchestrator/alembic/versions/prd008a4_channel_drivers.py](orchestrator/alembic/versions/prd008a4_channel_drivers.py)
@@ -203,11 +203,11 @@ Sources: [orchestrator/api/channels.py:89-141](), [orchestrator/channels/manager
 
 ## Channel Management UI
 
-Administrators configure and manage channel integrations through the `ChannelsSettingsTab` in the frontend:
-- **Platform Selectors:** Choose integrations (Telegram, Slack, Discord, WhatsApp, etc.) [frontend/components/settings/ChannelsSettingsTab.tsx:26-135]().
-- **Mode Toggles:** Switch between Webhook and Polling modes where supported [frontend/components/settings/ChannelsSettingsTab.tsx:140-153]().
-- **Credential Testing:** Validate connection integrity via backend driver `verify` calls [frontend/components/settings/ChannelsSettingsTab.tsx:181-205]().
+A workspace's owners and admins configure and manage channel integrations in Settings → Channels (`ChannelsSection`); editors and viewers read it:
+- **Platforms:** The platforms the server can connect, from `GET /api/channels/platforms` [frontend/components/settings/sections/channels/channel-list.tsx]().
+- **Mode choice:** Webhook or Polling where the platform's driver supports both [frontend/components/settings/sections/channels/connect-fields.tsx]().
+- **Credential testing:** Test re-checks the connection through the driver's `verify` call [frontend/components/settings/sections/channels/channel-commands.ts]().
 
-Sources: [frontend/components/settings/ChannelsSettingsTab.tsx:13-153]()
+Sources: [frontend/components/settings/sections/channels/channels-section.tsx]()
 
 ---

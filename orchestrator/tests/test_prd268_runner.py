@@ -226,6 +226,7 @@ def wired(shop, monkeypatch):
         return await original(self, action_name, params, caller_context)
 
     monkeypatch.setattr(manager, "read_system_setting", setting)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: setting("proactive", "mode"))
     monkeypatch.setattr(ContextService, "build_context", build_context)
     monkeypatch.setattr(runner, "_session", lambda: nullcontext(shop.db))
     monkeypatch.setattr(runner, "read_signals", signals)

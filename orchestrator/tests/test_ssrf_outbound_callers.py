@@ -79,9 +79,9 @@ def test_destinations_are_guarded_wherever_several_people_share_the_server(editi
 
 def test_resolve_host_refuses_each_blocked_range_and_pins_a_public_address():
     for host in BLOCKED_HOSTS:
-        target = wa.resolve_host(host, 5432)
+        target = wa.resolve_host(host, 5432, purpose="partner")
         assert not target.ok and "blocked range" in target.reason
-    target = wa.resolve_host("DB.example.com.", 5432)
+    target = wa.resolve_host("DB.example.com.", 5432, purpose="partner")
     assert (target.ok, target.host, target.ip, target.port, target.pinned) == (
         True, "db.example.com", PUBLIC_IP, 5432, True)
 
@@ -91,23 +91,23 @@ def test_resolve_host_checks_every_answer_not_just_the_first(monkeypatch):
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, port)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", port)),
     ])
-    assert not wa.resolve_host("mixed.example.com", 6379).ok
+    assert not wa.resolve_host("mixed.example.com", 6379, purpose="partner").ok
 
 
 def test_resolve_host_refuses_a_denied_host_a_bad_port_and_no_host(monkeypatch):
     monkeypatch.setattr(config, "WEB_ACCESS_DENY", ("example.com",), raising=False)
-    assert "WEB_ACCESS_DENY" in wa.resolve_host("db.example.com", 5432).reason
+    assert "WEB_ACCESS_DENY" in wa.resolve_host("db.example.com", 5432, purpose="partner").reason
     monkeypatch.setattr(config, "WEB_ACCESS_DENY", (), raising=False)
-    assert wa.resolve_host("db.example.com", 0).reason == "Malformed port"
-    assert wa.resolve_host("db.example.com", 70000).reason == "Malformed port"
-    assert wa.resolve_host("  ", 5432).reason == "No hostname given"
+    assert wa.resolve_host("db.example.com", 0, purpose="partner").reason == "Malformed port"
+    assert wa.resolve_host("db.example.com", 70000, purpose="partner").reason == "Malformed port"
+    assert wa.resolve_host("  ", 5432, purpose="partner").reason == "No hostname given"
 
 
 def test_a_single_operator_install_uses_the_destination_as_given(edition, monkeypatch):
     edition("local")
     monkeypatch.setattr(wa, "_getaddrinfo", _no_dns)
-    url_target = _run(wa.operator_destination_async("http://127.0.0.1:5678/hook"))
-    host_target = _run(wa.operator_host_async("localhost", 5432))
+    url_target = _run(wa.operator_destination_async("http://127.0.0.1:5678/hook", purpose="callback"))
+    host_target = _run(wa.operator_host_async("localhost", 5432, purpose="partner"))
     assert url_target.ok and not url_target.pinned
     assert host_target.ok and not host_target.pinned and host_target.host == "localhost"
 
@@ -362,3 +362,248 @@ def test_the_store_has_no_unguarded_test_paths_left():
     user's address with no check; credential tests go through ``CredentialTester``."""
     assert not hasattr(CredentialStore, "_test_api_call")
     assert not hasattr(CredentialStore, "_test_database_connection")
+
+
+# --------------------------------------------------------------------------- NL2SQL database connections
+
+
+NL2SQL_BLOCKED_HOSTS = (
+    "127.0.0.1",
+    "10.0.0.5",
+    "169.254.169.254",
+    "internal.example.com",
+    "loopback.example.com",
+    "metadata.example.com",
+)
+PUBLIC_IPV6 = "2606:2800:220:1:248:1893:25c8:1946"
+
+
+def _no_engine(*_args, **_kwargs):
+    raise AssertionError("create_engine must not be called for a blocked NL2SQL host")
+
+
+def _nl2sql_source(dialect: str = "postgresql"):
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        id=1,
+        credential_id=10,
+        dialect=dialect,
+        query_timeout_seconds=5,
+        max_rows_limit=1000,
+        tenant_id=1,
+        workspace_id="ws-1",
+        schema_metadata={"tables": [{"name": "orders", "columns": [{"name": "status", "type": "varchar"}]}]},
+    )
+
+
+@pytest.mark.parametrize("name", SHARED_EDITIONS)
+@pytest.mark.parametrize("host", NL2SQL_BLOCKED_HOSTS)
+def test_nl2sql_sinks_refuse_blocked_hosts_without_creating_engine(edition, monkeypatch, name, host):
+    from fastapi import HTTPException
+    from api import database_knowledge as dk
+    from modules.nl2sql import service as nl2sql_service_mod
+    from modules.nl2sql.connection import BlockedDatabaseHostError
+    from modules.nl2sql.schema import grounding, introspection
+
+    edition(name)
+    monkeypatch.setattr(introspection, "create_engine", _no_engine)
+    monkeypatch.setattr(nl2sql_service_mod, "create_engine", _no_engine)
+    monkeypatch.setattr(grounding, "create_engine", _no_engine)
+
+    creds = _postgres(host)
+    source = _nl2sql_source("postgresql")
+    svc = nl2sql_service_mod.DatabaseKnowledgeService.__new__(nl2sql_service_mod.DatabaseKnowledgeService)
+
+    with pytest.raises(BlockedDatabaseHostError):
+        introspection.DatabaseIntrospectionService(credential=creds, dialect="postgres")
+
+    with pytest.raises(BlockedDatabaseHostError):
+        svc._run_sql_with_guards(source, creds, "SELECT 1")
+
+    schema = {"tables": [{"name": "orders", "columns": [{"name": "status", "type": "varchar"}]}]}
+    svc._augment_schema_with_samples(source, creds, schema)
+    assert "samples" not in schema["tables"][0]["columns"][0]
+
+    with pytest.raises(BlockedDatabaseHostError):
+        grounding.read_facts(svc, source, creds)
+
+    with pytest.raises(HTTPException) as exc_info:
+        dk._execute_validated_sql_url(source, creds, "postgresql")
+    assert exc_info.value.status_code == 400
+
+
+def _loopback_listener():
+    """Start a real TCP listener on 127.0.0.1:<free_port>; yield (port, accepted_peers)."""
+    import contextlib
+    import threading
+
+    @contextlib.contextmanager
+    def _ctx():
+        accepted_peers: List[Any] = []
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        listener.settimeout(0.2)
+        stop = threading.Event()
+
+        def _accept_loop():
+            while not stop.is_set():
+                try:
+                    conn, peer = listener.accept()
+                    accepted_peers.append(peer)
+                    conn.close()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+
+        thread = threading.Thread(target=_accept_loop, daemon=True)
+        thread.start()
+        try:
+            yield listener.getsockname()[1], accepted_peers
+        finally:
+            stop.set()
+            listener.close()
+            thread.join(timeout=2)
+
+    return _ctx()
+
+
+def _fake_db_for(source):
+    class _FakeQuery:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return source
+
+    class _FakeDB:
+        def query(self, *_args, **_kwargs):
+            return _FakeQuery()
+
+        def add(self, _obj):
+            pass
+
+        def commit(self):
+            pass
+
+    return _FakeDB()
+
+
+def test_nl2sql_endpoints_fail_closed_with_http_400_and_zero_tcp_sockets(edition, monkeypatch):
+    """Real loopback TCP listener proof: introspect, refresh, and validated SQL open 0 sockets in saas."""
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from api import database_knowledge as dk
+
+    edition("saas")
+    monkeypatch.setattr(wa, "_getaddrinfo", socket.getaddrinfo)
+
+    with _loopback_listener() as (free_port, accepted_peers):
+        creds = _postgres("127.0.0.1", port=free_port)
+        source = _nl2sql_source("postgresql")
+
+        class _FakeCredStore:
+            def __init__(self, _db):
+                pass
+
+            def get_decrypted_credential(self, **_kwargs):
+                return creds
+
+        monkeypatch.setattr(dk, "CredentialStore", _FakeCredStore)
+        monkeypatch.setattr("core.credentials.service.CredentialStore", _FakeCredStore)
+        ctx = SimpleNamespace(workspace_id="ws-1")
+
+        for call in (
+            lambda: dk.introspect_and_persist(_fake_db_for(source), source),
+            lambda: dk.refresh_schema(1, ctx=ctx, db=_fake_db_for(source)),
+            lambda: dk.execute_validated_sql(1, payload={"sql": "SELECT status FROM orders"}, ctx=ctx, db=_fake_db_for(source)),
+        ):
+            with pytest.raises(HTTPException) as exc_info:
+                call()
+            assert exc_info.value.status_code == 400
+
+        assert accepted_peers == []
+
+
+def test_nl2sql_local_edition_allows_local_databases_without_dns(edition, monkeypatch):
+    from modules.nl2sql.connection import build_guarded_db_connection
+
+    edition("local")
+    monkeypatch.setattr(wa, "_getaddrinfo", _no_dns)
+
+    pg = build_guarded_db_connection(_postgres("127.0.0.1"), "postgresql")
+    assert pg.url.host == "127.0.0.1" and pg.url.port == 5432 and pg.connect_args == {}
+
+    v6 = build_guarded_db_connection(_postgres("[::1]", port="5432"), "postgres")
+    assert v6.url.host == "::1" and "[::1]:5432" in v6.url.render_as_string(hide_password=True)
+
+
+def test_nl2sql_pins_public_ip_and_preserves_tls_hostname_verification(edition, monkeypatch):
+    from modules.nl2sql.connection import build_guarded_db_connection
+
+    edition("saas")
+
+    pg = build_guarded_db_connection(_postgres("db.example.com"), "postgresql")
+    assert pg.url.host == "db.example.com"
+    assert pg.connect_args == {"hostaddr": PUBLIC_IP}
+
+    mysql = build_guarded_db_connection(
+        {"host": "db.example.com", "port": 3306, "database": "d", "user": "u", "password": "p", "ssl": "verify-full"},
+        "mysql",
+    )
+    assert mysql.url.host == PUBLIC_IP
+    ssl_ctx = mysql.connect_args["ssl"]
+    assert isinstance(ssl_ctx, ssl.SSLContext) and ssl_ctx.check_hostname and ssl_ctx.server_name == "db.example.com"
+
+    fake_dns(monkeypatch, {"ipv6.example.com": PUBLIC_IPV6})
+    pg_v6 = build_guarded_db_connection(_postgres("ipv6.example.com"), "postgres")
+    assert pg_v6.url.host == "ipv6.example.com"
+    assert pg_v6.connect_args == {"hostaddr": PUBLIC_IPV6}
+
+
+def test_nl2sql_honors_outbound_private_allow_in_enterprise_only(edition, monkeypatch):
+    from modules.nl2sql.connection import BlockedDatabaseHostError, build_guarded_db_connection
+
+    monkeypatch.setattr(config, "OUTBOUND_PRIVATE_ALLOW", "partner=internal.example.com:5432", raising=False)
+
+    edition("enterprise")
+    allowed = build_guarded_db_connection(_postgres("internal.example.com", port=5432), "postgresql")
+    assert allowed.connect_args == {"hostaddr": "10.0.0.5"}
+
+    with pytest.raises(BlockedDatabaseHostError):
+        build_guarded_db_connection(_postgres("internal.example.com", port=5433), "postgresql")
+    with pytest.raises(BlockedDatabaseHostError):
+        build_guarded_db_connection(_postgres("loopback.example.com", port=5432), "postgresql")
+
+    edition("saas")
+    with pytest.raises(BlockedDatabaseHostError):
+        build_guarded_db_connection(_postgres("internal.example.com", port=5432), "postgresql")
+
+
+def test_nl2sql_url_builder_escapes_special_credential_characters_and_validates_port(edition):
+    from modules.nl2sql.connection import build_guarded_db_connection
+
+    edition("saas")
+    creds = {
+        "host": "db.example.com",
+        "port": "5432",
+        "user": "admin@evil.com:99/x?y=1#z",
+        "password": "p@ss:w/ord?sslmode=disable#frag",
+        "database": "prod?sslmode=disable#x",
+    }
+    conn = build_guarded_db_connection(creds, "postgresql")
+    assert conn.url.host == "db.example.com"
+    assert conn.url.port == 5432
+    assert dict(conn.url.query) == {}
+    assert conn.url.username == creds["user"]
+    assert conn.url.password == creds["password"]
+    assert conn.url.database == creds["database"]
+    rendered = conn.url.render_as_string(hide_password=False)
+    assert "@db.example.com:5432/" in rendered
+    assert "evil.com:99" not in rendered
+
+    for bad_port in (0, 70000, "notaport", True):
+        with pytest.raises(ValueError):
+            build_guarded_db_connection(_postgres("db.example.com", port=bad_port), "postgresql")
+

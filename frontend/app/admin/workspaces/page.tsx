@@ -301,7 +301,7 @@ function AdminWorkspacesConsole() {
         <Card>
           <CardContent className="p-4 flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none z-10 h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search name or slug…"
                 value={search}
@@ -484,9 +484,9 @@ function AdminWorkspacesConsole() {
                               variant="outline"
                               onClick={() => handleRestore(w.id)}
                               disabled={actionId === w.id}
-                              title="Restore"
+                              title="Restore" aria-label="Restore"
                             >
-                              <RotateCcw className="h-3.5 w-3.5" />
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
                           ) : (
                             <>
@@ -496,9 +496,9 @@ function AdminWorkspacesConsole() {
                                   variant="outline"
                                   onClick={() => handleResume(w.id)}
                                   disabled={actionId === w.id}
-                                  title="Enable"
+                                  title="Enable" aria-label="Enable"
                                 >
-                                  <Play className="h-3.5 w-3.5" />
+                                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
                                 </Button>
                               ) : (
                                 <Button
@@ -509,9 +509,9 @@ function AdminWorkspacesConsole() {
                                     setPauseReason('')
                                   }}
                                   disabled={actionId === w.id}
-                                  title="Disable"
+                                  title="Disable" aria-label="Disable"
                                 >
-                                  <Pause className="h-3.5 w-3.5" />
+                                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
                                 </Button>
                               )}
                               <Button
@@ -523,9 +523,9 @@ function AdminWorkspacesConsole() {
                                 }}
                                 disabled={actionId === w.id}
                                 className="text-destructive hover:text-destructive/80"
-                                title="Delete"
+                                title="Delete" aria-label="Delete"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </Button>
                             </>
                           )}
@@ -568,11 +568,15 @@ function AdminWorkspacesConsole() {
 
         {/* Pause modal */}
         {pauseTarget && (
-          <div
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-            onClick={() => setPauseTarget(null)}
-          >
-            <Card className="max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+          <div className="fixed inset-0 flex items-center justify-center z-50 p-4">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Close disable workspace dialog"
+              className="fixed inset-0 bg-black/50 cursor-default"
+              onClick={() => setPauseTarget(null)}
+            />
+            <Card className="relative z-10 max-w-md w-full">
               <CardContent className="p-6 space-y-4">
                 <h2 className="text-lg font-semibold">
                   Disable workspace "{pauseTarget.name}"?
@@ -615,11 +619,15 @@ function AdminWorkspacesConsole() {
 
         {/* Delete confirmation modal */}
         {deleteTarget && (
-          <div
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-            onClick={() => setDeleteTarget(null)}
-          >
-            <Card className="max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+          <div className="fixed inset-0 flex items-center justify-center z-50 p-4">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Close delete workspace dialog"
+              className="fixed inset-0 bg-black/50 cursor-default"
+              onClick={() => setDeleteTarget(null)}
+            />
+            <Card className="relative z-10 max-w-md w-full">
               <CardContent className="p-6 space-y-4">
                 <div className="flex items-center gap-2 text-destructive">
                   <AlertTriangle className="h-5 w-5" />

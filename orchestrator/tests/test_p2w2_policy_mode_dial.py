@@ -296,14 +296,13 @@ _ASK = Verdict.ask(PolicyError(
 
 @_needs_executor
 def test_mode_off_is_byte_for_byte(monkeypatch):
-    """off ⇒ None, no bus fire, no classification, gate never constructed."""
+    """off ⇒ None, no bus fire, gate never constructed. The call is classified, to record it (PRD-313 US-105)."""
     _set_mode(monkeypatch, "off")
     ex = _make_executor()
 
     def _tripwire(*a, **k):
-        raise AssertionError("mode off must not classify / fire the bus / check the gate")
+        raise AssertionError("mode off must not fire the bus / check the gate")
 
-    monkeypatch.setattr(ex, "_classify_risk", _tripwire)
     monkeypatch.setattr(ex, "_fire_policy_bus", _tripwire)
     monkeypatch.setattr("modules.policy.PolicyGate.check", _tripwire, raising=False)
 

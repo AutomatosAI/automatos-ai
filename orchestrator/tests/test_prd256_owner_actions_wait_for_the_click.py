@@ -48,7 +48,21 @@ D1 = {"platform_update_task_status", "platform_update_task", "platform_assign_to
       # P256-FIX-N14-7: a skill made for the workspace.
       "platform_create_workspace_skill",
       # PRD-286 Wave 4 (US-401): an app disconnected for the whole workspace.
-      "platform_disconnect_app"}
+      "platform_disconnect_app",
+      # PRD-299 Wave 4 (11 Dec 2026): a Socials plan made starts making posts on its timers, as a post sent is
+      # owner-only; one resumed or ended changes what posts; a research run spends on the plan's behalf.
+      "platform_create_social_plan", "platform_set_social_plan_status", "platform_run_social_plan_research",
+      # PRD-299 Wave 4 (11 Dec 2026): the onboarding build makes a Mission, as platform_create_mission does.
+      "platform_plan_intake_build",
+      # PRD-299 Wave 4 (11 Dec 2026): a blog post put live, taken down or archived, as a publish is.
+      "platform_set_blog_post_status",
+      # PRD-299 Wave 4 (11 Dec 2026): a Mission made from a plan, as platform_create_mission makes one.
+      "platform_import_mission_plan",
+      # PRD-299 Wave 4 (11 Dec 2026): a Mission saved as a Playbook, as platform_create_playbook makes one.
+      "platform_save_mission_as_playbook",
+      # PRD-299 Wave 4 (11 Dec 2026): a scheduled task resumed registers its timer again, as
+      # platform_schedule_task sets one; a pause does not wait.
+      "platform_update_scheduled_task_status"}
 # Owner-only only when the call closes the card, or (an update) sets the playbook's timer.
 CONDITIONAL = {"platform_update_task_status", "platform_update_task", "platform_update_playbook"}
 
@@ -73,6 +87,14 @@ def test_every_other_d1_action_is_owner_only_and_a_read_is_not():
     assert is_owner_only("platform_update_playbook", {"playbook_id": 3, "name": "Daily Digest"}) is False
     assert is_owner_only("platform_get_task", {"task_id": 422}) is False
     assert is_owner_only("platform_create_task", {"title": "Reorder oat milk"}) is False
+
+
+@pytest.mark.parametrize("params, owner_only", [
+    ({"task_id": 5, "status": "active"}, True), ({"task_id": 5, "status": "paused"}, False),
+    ({"task_id": 5}, True), ('{"task_id": 5, "status": "paused"}', False),
+])
+def test_a_scheduled_tasks_resume_is_owner_only_and_its_pause_is_not(params, owner_only):
+    assert is_owner_only("platform_update_scheduled_task_status", params) is owner_only
 
 
 @pytest.mark.parametrize("slug, sends", [

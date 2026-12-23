@@ -7,16 +7,16 @@
 import { Edit, Loader2, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { ModelInfo } from '@/hooks/use-model-api'
+import type { CatalogModel } from '@/components/models/model-types'
 import { readsLabel } from './server-model-list'
 
 interface AddedModelListProps {
-  models: ModelInfo[]
+  models: CatalogModel[]
   isLoading: boolean
   /** The row being removed, so only its button spins. */
   removingId: number | null
-  onEdit: (model: ModelInfo) => void
-  onRemove: (model: ModelInfo) => void
+  onEdit: (model: CatalogModel) => void
+  onRemove: (model: CatalogModel) => void
 }
 
 export function AddedModelList({ models, isLoading, removingId, onEdit, onRemove }: AddedModelListProps) {
@@ -49,6 +49,9 @@ export function AddedModelList({ models, isLoading, removingId, onEdit, onRemove
               {model.supports_vision && (
                 <Badge variant="outline" className="text-xs">Can read images</Badge>
               )}
+              {model.supports_reasoning && (
+                <Badge variant="outline" className="text-xs">Thinks before it answers</Badge>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -57,9 +60,9 @@ export function AddedModelList({ models, isLoading, removingId, onEdit, onRemove
               size="sm"
               className="h-7 w-7 p-0"
               onClick={() => onEdit(model)}
-              title={`Edit ${model.model_id}`}
+              title={`Edit ${model.model_id}`} aria-label={`Edit ${model.model_id}`}
             >
-              <Edit className="h-3.5 w-3.5" />
+              <Edit className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"

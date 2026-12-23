@@ -18,7 +18,7 @@ import uuid
 import re
 import time
 from types import SimpleNamespace
-from typing import List, Optional, Dict, Any, AsyncGenerator, Set, Tuple
+from typing import List, Mapping, Optional, Dict, Any, AsyncGenerator, Set, Tuple
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
@@ -36,6 +36,7 @@ from modules.tools.execution.telemetry import resolve_action_name
 
 from core.models import Chat, Message, Vote
 from core.services.image_store import get_image_store
+from consumers.chatbot.plan_mode import with_plan_mode  # PRD-294: plan mode's stored prompt, second
 from config import config
 from core import editions
 from core.database.read_release import release_if_read_only
@@ -46,6 +47,7 @@ from consumers.chatbot.atom_prompt import (
     atom_memory_block, atom_system_prompt, resolve_atom_attachments, todays_line_off_loop,
 )
 from consumers.chatbot.chat_history import history_page  # PRD-266 US-007b: the paged chat list
+from consumers.chatbot.calls_counted import counts_to_cap  # PRD-300: guide reads spend no cap
 from consumers.chatbot.prompt_analyzer import get_prompt_analyzer
 from consumers.chatbot.primitive_heartbeat import _emit_chat_primitive
 from consumers.chatbot.streaming import get_streaming_handler
@@ -53,8 +55,8 @@ from consumers.chatbot.tool_summary import SKIPPED_SUMMARY, tool_result_summary
 from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET as _TOOL_RESULT_TOKEN_BUDGET, logs_what_the_cut_keeps
 from consumers.chatbot.tool_router import get_tool_router
 from consumers.chatbot.lean_turn import (  # Wave 2: a lean agent's turn, step by step
-    a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_pinned_documents_on_a_lean_turn,
-    no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
+    a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_claim_loop_on_a_lean_turn,
+    no_pinned_documents_on_a_lean_turn, no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
 )
 from consumers.chatbot.early_lookups import once_the_agent_is_active, starts_its_lookups_early  # voice latency D-2
 from consumers.chatbot.turn_embeddings import embeds_each_text_once  # voice latency D-3
@@ -63,12 +65,16 @@ from consumers.chatbot.reply_id import says_its_replys_id  # the reply's id on i
 from consumers.chatbot.message_workspace import message_workspace
 from consumers.chatbot.lean_request import NOTHING_ASKED
 from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject, turn_viewer
+from core.security.room_turn import turn_person
 from core.security.memory_audience import memory_reader, reader_for_agent_id
 
 # Import from modules — SINGLE SOURCE for tool schemas
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
+from services.budgets.errors import SpendingStop
+from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
+from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
 from services.page_context import (
     merge_into_trace,
     page_actions_from_context as _page_actions_from_context,
@@ -105,21 +111,6 @@ from consumers.chatbot.document_conversation import (  # F351 (night 10b)
 from consumers.chatbot.marked_reply_images import reply_images_are_marked  # PRD-264 EUAI-09
 
 logger = logging.getLogger(__name__)
-
-# Plan mode's system prompt: research and plan, no actions, no tools.
-PLAN_MODE_PROMPT = (
-    "You are in PLAN MODE. Your role is to research, analyze, and produce a structured plan. "
-    "Do NOT execute actions, call tools, or make changes. Focus entirely on strategy and planning.\n\n"
-    "Output format:\n"
-    "1. **Goal Summary** — 2-3 sentence overview of what will be accomplished\n"
-    "2. **Steps** — Numbered list of concrete steps with agent assignments and tool recommendations\n"
-    "3. **Dependencies** — What needs to happen before each step\n"
-    "4. **Risks & Mitigations** — Potential failure points and how to handle them\n"
-    "5. **Success Criteria** — How to verify the plan worked\n\n"
-    "The user will iterate on this plan conversationally. When they are satisfied, "
-    "they can launch it as a Mission. Keep plans actionable and specific — "
-    "name the agents, tools, and data sources that should be used."
-)
 
 NARRATED_ACTIONS_NOTICE = (
     "No tools ran in this reply, so nothing it describes was "
@@ -164,6 +155,8 @@ def build_tool_caller_context(
     model_provider: Optional[str] = None,
     driving_user_id: Optional[Any] = None,
     system_role: Optional[str] = None,
+    held_dashboard: Optional[Any] = None,
+    turn_drafts: Optional[Mapping[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Build the caller_context threaded into every chat tool execution (PRD-177 S2 / F017).
 
@@ -222,6 +215,10 @@ def build_tool_caller_context(
     # is written; every other principal stays fail-closed exactly as before.
     if system_role == "super_admin":
         ctx["system_role"] = "super_admin"
+    if held_dashboard is not None:  # PRD-300: the change waiting on the open dashboard, for Auto's read of it only
+        ctx[HELD_DASHBOARD_KEY] = held_dashboard
+    if turn_drafts:  # PRD-300 (13 Dec): the dashboard drafts handed over earlier in this turn, so changes stack
+        ctx[TURN_DRAFTS_KEY] = turn_drafts
     return ctx or None
 
 
@@ -273,10 +270,26 @@ def _session_agent_mismatch(db: Any, agent_id: Any) -> Optional[Exception]:
     return None
 
 
+def _usage_tokens(response: Any) -> Optional[int]:
+    """Total tokens reported on ``response.usage``, falling back to prompt/completion sums."""
+    usage = getattr(response, "usage", None)
+    if not isinstance(usage, Mapping):
+        return None
+    total = usage.get("total_tokens")
+    if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+        return int(total)
+    for in_key, out_key in (("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")):
+        left, right = usage.get(in_key), usage.get(out_key)
+        parts = [v for v in (left, right) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
+        if parts:
+            return int(sum(parts))
+    return None
+
+
 def _update_runtime_metrics(agent_runtime: Any, response: Any) -> None:
     """Count the turn on the agent runtime's in-process metrics, when it keeps any."""
     if hasattr(agent_runtime, 'update_metrics'):
-        tokens_used = response.usage.get('total_tokens', 0) if response.usage else 0
+        tokens_used = _usage_tokens(response) or 0
         agent_runtime.update_metrics(execution_time=1.0, tokens_used=tokens_used, success=True)
 
 
@@ -655,65 +668,6 @@ class StreamingChatService:
     # Internal helpers
     # ─────────────────────────────────────────────────────────────────────
 
-    def _resolve_file_parts(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        DEPRECATED (PRD-127): Resolve document:// file parts to inline text content.
-
-        This is a 30-day compat layer for old messages with document:// URLs.
-        New messages use attachment_ids which are resolved via ContextService.build_context().
-        Sunset date: 2026-05-10 (30 days after PRD-127 ship).
-        """
-        from sqlalchemy import text as sa_text
-
-        resolved = []
-        for msg in messages:
-            parts = msg.get("parts")
-            if not parts:
-                resolved.append(msg)
-                continue
-
-            new_parts = []
-            for part in parts:
-                url = part.get("url") or ""
-                if part.get("type") == "file" and url.startswith("document://"):
-                    doc_id_str = url.replace("document://", "")
-                    filename = part.get("filename", "uploaded file")
-                    try:
-                        doc_id = int(doc_id_str)
-                        result = self.db.execute(
-                            sa_text(
-                                "SELECT content FROM document_chunks "
-                                "WHERE document_id = :doc_id ORDER BY chunk_index"
-                            ),
-                            {"doc_id": doc_id}
-                        )
-                        chunks = result.fetchall()
-                        if chunks:
-                            content = "\n\n".join(row.content for row in chunks)
-                            new_parts.append({
-                                "type": "text",
-                                "text": f"[Attached file: {filename}]\n{content}"
-                            })
-                            logger.info(f"[file-resolve] Injected document {doc_id} ({filename}, {len(chunks)} chunks) into chat context")
-                        else:
-                            new_parts.append({
-                                "type": "text",
-                                "text": f"[Attached file: {filename} — document is still being processed, content not yet available]"
-                            })
-                            logger.warning(f"[file-resolve] Document {doc_id} has no chunks yet")
-                    except Exception as e:
-                        logger.error(f"[file-resolve] Failed to resolve document {doc_id_str}: {e}")
-                        new_parts.append({
-                            "type": "text",
-                            "text": f"[Attached file: {filename} — could not load content]"
-                        })
-                else:
-                    new_parts.append(part)
-
-            resolved.append({**msg, "parts": new_parts})
-
-        return resolved
-
     def _extract_attachment_ids(self, messages: List[Dict[str, Any]]) -> List[str]:
         """
         PRD-127: Extract attachment_ids from the latest user message.
@@ -833,6 +787,7 @@ class StreamingChatService:
             is_super_admin=is_super_admin,
             # F351: a document conversation's template actions survive the ranking too.
             page_actions=with_document_actions(page_actions, getattr(self, "_document_turn", False)),
+            driving_user_id=getattr(self, "_driving_user_id", None),
         )
         if skill_tools:
             all_tools = (all_tools or []) + skill_tools
@@ -899,9 +854,9 @@ class StreamingChatService:
         # Do NOT inject again here — double injection causes the model to echo
         # its intro twice (observed on Shopify widget).
 
-        # Plan mode: inject research-focused system prompt, disable tools
+        # Plan mode: the stored prompt (PRD-294 §4.2) as written, read off the loop; no tools
         if plan_mode:
-            llm_messages.insert(1, {"role": "system", "content": PLAN_MODE_PROMPT})
+            llm_messages = await with_plan_mode(llm_messages)
             use_tools = None  # Disable tool execution in plan mode
 
         llm_messages, use_tools = await self._guard_context(llm_messages, agent_runtime, use_tools)
@@ -990,7 +945,7 @@ class StreamingChatService:
         the opener is self-contained and the Mem0 read only adds latency.
         F232: the prompt carries the product facts the full path's section does.
         """
-        from modules.context.sections.product_facts import product_facts
+        from modules.context.sections.product_facts import product_facts_off_loop
         from modules.tools.data_routes import with_data_routes
         from modules.tools.first_class_tools import with_first_class  # PRD-256 US-006: Auto's writes, first-class
 
@@ -1010,11 +965,18 @@ class StreamingChatService:
             widget_mode=self.widget_mode,
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
         )
-        _atom_prompt = atom_system_prompt(
-            agent_runtime.metadata,
+        _facts = "" if self.widget_mode else await product_facts_off_loop(
+            self.db,
+            self.workspace_id,
+            driving_user_id=getattr(self, "_driving_user_id", None),
+            is_super_admin=bool(getattr(self, "_is_super_admin", False)),
+            agent_id=getattr(agent_runtime, "agent_id", None),
+        )
+        _atom_prompt = await asyncio.to_thread(  # PRD-294: it reads its stored prompts, off the loop
+            atom_system_prompt, agent_runtime.metadata,
             identity=atom_identity_clause(smart_chat.get_user_name()),
             memory_block=memory_block,
-            facts=product_facts(self.db, self.workspace_id),
+            facts=_facts,
             today=await todays_line_off_loop(self.db, self.workspace_id),  # F337: in the workspace's zone
         )
         llm_messages = self.prompt_analyzer.convert_to_llm_messages(
@@ -1055,6 +1017,8 @@ class StreamingChatService:
             model_id=model_id,
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
+            driving_user_id=getattr(self, "_driving_user_id", None),
+            is_super_admin=bool(getattr(self, "_is_super_admin", False)),
             llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
@@ -1210,13 +1174,28 @@ class StreamingChatService:
         F154: a widget turn is an anonymous visitor's, so it is for nobody —
         the widget's user_id only owns the chat row.
         """
-        person = None if self.widget_mode else user_id
+        # PRD-303: a room turn a product's end user asked for is for no person (``turn_person``).
+        person = None if self.widget_mode else turn_person(user_id)
         # PRD-274 W3: an end user's turn reads as the end user; a room's turn as no one (PRD-289), for the asker.
         self._viewer_subject_id = turn_viewer(f"user:{person}" if person else None)
         self._driving_user_id = person
 
+    def _bind_turn_super_admin(self, is_super_admin: bool) -> None:
+        """PRD-312 US-312-01: fail-closed super_admin flag for the active turn."""
+        from core.security.room_turn import nobodys_authority
+        from core.security.surface import keyed_turn
+
+        person = getattr(self, "_driving_user_id", None)
+        self._is_super_admin = (
+            bool(is_super_admin)
+            and not self.widget_mode
+            and person is not None
+            and not keyed_turn()
+            and not nobodys_authority()
+        )
+
     # ─────────────────────────────────────────────────────────────────────
-    # Post-response: memory, metrics, eval
+    # Post-response: memory, metrics
     # ─────────────────────────────────────────────────────────────────────
 
     async def _post_response(
@@ -1227,38 +1206,36 @@ class StreamingChatService:
         agent_runtime,
         agent_id: int,
         response,
-        orchestrated: Any,
         user_id: Optional[int] = None,
     ) -> AsyncGenerator[str, None]:
-        """Store memory, emit memory-stored event, update metrics, fire eval."""
+        """Store memory, emit memory-stored event, update metrics."""
+        # Capture turn duration BEFORE memory distillation so background memory work is excluded.
+        started = getattr(self, "_turn_started", None)
+        turn_duration_ms = (
+            round((time.perf_counter() - started) * 1000)
+            if isinstance(started, (int, float)) and not isinstance(started, bool)
+            else None
+        )
         async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
             yield chunk
 
-        # FutureAGI live scoring, in the background. The turn reads a cached flag and
-        # never the database (PRD-262 US-006).
-        from core.services.futureagi_service import futureagi_service
-        futureagi_service.schedule_live_eval(
-            latest_text, full_response, getattr(orchestrated, "system_prompt", "") or "",
-        )
-
         _update_runtime_metrics(agent_runtime, response)
 
-        # Persist task counter to DB
+        # Persist task counter and rolling averages to DB
         try:
             from core.models import Agent as AgentModel
+            from services.agent_usage_view import record_task_metrics
             from sqlalchemy.orm.attributes import flag_modified
             agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
             if agent_row:
-                metrics = dict(agent_row.performance_metrics or {})
-                total = metrics.get("total_tasks_executed", 0) + 1
-                successes = metrics.get("success_count", 0) + 1
-                metrics["total_tasks_executed"] = total
-                metrics["tasks_completed"] = total
-                metrics["success_count"] = successes
-                metrics["success_rate"] = round(successes / total, 4) if total > 0 else 0
-                metrics["last_task_at"] = datetime.now(timezone.utc).isoformat()
-                metrics["last_task_success"] = True
-                agent_row.performance_metrics = metrics
+                agent_row.performance_metrics = record_task_metrics(
+                    agent_row.performance_metrics,
+                    success=True,
+                    now_iso=datetime.now(timezone.utc).isoformat(),
+                    duration_ms=turn_duration_ms,
+                    tokens_used=_usage_tokens(response),
+                    usage_stats=getattr(agent_row, "model_usage_stats", None),
+                )
                 flag_modified(agent_row, "performance_metrics")
                 self.db.commit()
         except Exception as metric_err:
@@ -1340,12 +1317,12 @@ class StreamingChatService:
         yield {"_response": await task}
 
     @its_reads_are_receipted  # PRD-256 US-001: the automatic reads fold into one read receipt
+    @no_prefetch_on_a_lean_turn  # PRD-274 Wave 2: outside every read below, so a lean agent's turn runs none of them
     @grounds_the_cards  # F241 (night 8): the turn says which cards the owner named, and the call for each
     @answers_what_needs_you  # F307 (night 9): "what needs me?" reads the board's Needs you first
     @reads_the_waiting_asks  # F439 (night 16): "did it run?" names the cards still waiting for the click
     @reads_what_the_team_found  # F317 (night 9b): the cards that already answer, by number
     @fills_the_named_template  # F351 (night 10b): a template the owner names gets its fields and the rules
-    @no_prefetch_on_a_lean_turn  # Wave 2: none of the automatic reads on a lean agent's turn
     async def _retrieval_first(self, latest_text: str, llm_messages: List[Dict[str, Any]], agent_runtime,
                                chat_id: str, prefetched: List[Tuple[str, Dict[str, Any]]]) -> AsyncGenerator[str, None]:
         """F085-A: search the documents for a question (N17-11: or a drafting turn)
@@ -1372,6 +1349,7 @@ class StreamingChatService:
         if found.message:
             llm_messages.append(found.message)
 
+    @no_claim_loop_on_a_lean_turn  # PRD-274: a lean product agent is not bounced into Auto's claim loop
     @a_bare_pointer_goes_through_the_loop  # F419: or it only points to a draft the owner asked for here
     async def _first_reply_goes_through_the_loop(
         self, response: Any, use_tools: Optional[List[Dict[str, Any]]],
@@ -1487,7 +1465,8 @@ class StreamingChatService:
         # plan-ready / awaiting-approval notifications land for the right person.
         # F154: a widget turn is an anonymous visitor's, so its tool calls are made
         # for nobody; the widget's user_id only owns the chat row (a foreign key).
-        _driving_user = None if self.widget_mode else user_id
+        # PRD-303: nor is a room turn a product's end user asked for (``turn_person``): no person drives it.
+        _driving_user = None if self.widget_mode else turn_person(user_id)
         _driving_clerk: Optional[str] = None
         if _driving_user:
             try:
@@ -1503,6 +1482,9 @@ class StreamingChatService:
         # conversation grouping). conversation_id groups the whole conversation.
         _turn_id: str = uuid.uuid4().hex
         _prior_action: Optional[str] = None
+        # PRD-300 (13 Dec): the latest dashboard draft handed over in THIS turn, by dashboard (services.dashboards.
+        # turn_drafts): a read-only mapping replaced after each call, local to this turn, never stored or shared.
+        _turn_drafts = NO_DRAFTS
         cumulative_attempts: Dict[str, int] = {}
         # F120: the model responses (rounds) each tool was called in — eight
         # searches in ONE response are a batch, not eight retries.
@@ -1554,7 +1536,7 @@ class StreamingChatService:
             )
 
         async def _tool_callback(name: str, args: Dict[str, Any], call_id: str, ws_id) -> Dict[str, Any]:
-            nonlocal last_tool_name, empty_streak, _prior_action
+            nonlocal last_tool_name, empty_streak, _prior_action, _turn_drafts
 
             # PRD-192 S4: per-action Composio calls ride the SPINE. The legacy
             # shortcut here called ComposioToolService.execute_action raw and
@@ -1602,8 +1584,11 @@ class StreamingChatService:
                     model_provider=_turn_budget.get("model_provider"),
                     assign_lane=assign_lane,
                     system_role="super_admin" if is_super_admin else None,
+                    held_dashboard=getattr(self, "_held_dashboard", None),
+                    turn_drafts=_turn_drafts,
                 ),
             )
+            _turn_drafts = drafts_after(_turn_drafts, result.get("frontend_data"), bool(result.get("success")))
             # PRD-185 S7: capture retrieved doc ids (retrieval tools only).
             self._collect_tool_retrieval(name, result)
             # Record this call as the prior_action for the NEXT tool in the turn
@@ -1616,7 +1601,7 @@ class StreamingChatService:
             )
             last_tool_name = name
 
-            cumulative_attempts[name] = cumulative_attempts.get(name, 0) + 1
+            cumulative_attempts[name] = cumulative_attempts.get(name, 0) + counts_to_cap(name, args)
             tool_rounds.setdefault(name, set()).add(_round_index)
 
             # F030: the same tool failing the same way is not worth another go.
@@ -1807,6 +1792,8 @@ class StreamingChatService:
                 return await _note_round(_governor_track(await agent_runtime.llm_manager.generate_response(
                     messages=messages, tools=tools, on_delta=_on_delta,
                 )))
+            except SpendingStop:  # PRD-307: the workspace's limit; a shorter prompt is refused the same
+                raise
             except Exception as llm_err:
                 logger.warning(
                     f"LLM call failed in tool loop, attempting recovery: {llm_err}"
@@ -1820,6 +1807,8 @@ class StreamingChatService:
                         return await _note_round(_governor_track(await agent_runtime.llm_manager.generate_response(
                             messages=messages_new, tools=tools_new, on_delta=_on_delta,
                         )))
+                    raise
+                except SpendingStop:  # PRD-307: what ended the turn, not the error before it
                     raise
                 except Exception:
                     logger.error(
@@ -2331,6 +2320,8 @@ class StreamingChatService:
         spoken_mode: bool = False,
         locale: Optional[str] = None,  # the person's checked BCP 47 tag (api.chat_models), pt-BR
         lean_request: Any = None,  # a lean turn's model and app context (consumers.chatbot.lean_request)
+        held_dashboard: Any = None,  # PRD-300: the change waiting unsaved on the open dashboard (services.dashboards.held)
+        dashboards_model: Any = None,  # PRD-300: the model for dashboards the turn answers on (api.chat_dashboards_model)
     ) -> AsyncGenerator[str, None]:
         """Stream a chat response produced by the specified agent.
 
@@ -2342,13 +2333,15 @@ class StreamingChatService:
         """
         from core.llm.usage_context import LANE_CHAT, usage_scope
         from core.security.lean_grants import lean_grants
-        from core.security.surface import WIDGET, turn_surface
         from services.credits.asks import ask_scope
+        from core.security.surface import chat_turn_surface  # PRD-299: a key's MCP chat turn keeps its mark
 
         # F351 (night 10b): a document conversation keeps its document tools on a follow-up —
         # the full path (never the dispatcher-only ATOM lane) and the template actions ranked in.
         self._document_turn = not self.widget_mode and about_a_document(messages)
         self._reply_locale = locale  # read by reply_locale.replies_in_the_persons_locale; None: none named
+        self._held_dashboard = held_dashboard  # the turn's tool calls carry it (build_tool_caller_context); never stored
+        self._dashboards_model = dashboards_model  # read by spoken_model.TurnAgents; None: the agent's own model
         complexity_assessment = full_path_for_documents(complexity_assessment, self._document_turn, force_text_only)
         self._lean_actions = lean_grant_for(getattr(self, "db", None), agent_id)  # None unless a lean agent's
         self._lean_request = lean_request or NOTHING_ASKED
@@ -2359,8 +2352,8 @@ class StreamingChatService:
         # is off for it) leaves every action listing of the turn, the ATOM enum too.
         with usage_scope(request_type=LANE_CHAT, execution_id=f"chat:{chat_id}", agent_id=agent_id), \
                 ask_scope(LANE_CHAT, workspace_id=getattr(self, "workspace_id", None)), \
-                turn_surface(WIDGET if self.widget_mode else None, self.widget_scopes, self.widget_team,
-                             self.widget_agent_lock), \
+                chat_turn_surface(self.widget_mode, self.widget_scopes, self.widget_team,
+                                  self.widget_agent_lock), \
                 self._hidden_action_scope(agent_id), lean_grants(self._lean_actions), memory_reader(reader), \
                 end_user_turn(getattr(self._lean_request, "end_user", None)), keys_own_turn(self._lean_request):  # PRD-274: whose turn it is
             async for chunk in self._stream_response_with_agent_scoped(
@@ -2443,6 +2436,7 @@ class StreamingChatService:
         self._reset_turn_retrieval()
 
         self._bind_turn_person(user_id)
+        self._bind_turn_super_admin(is_super_admin)
 
         try:
             # Ensure workspace_id is available
@@ -2529,9 +2523,6 @@ class StreamingChatService:
                 _agent_info["agent"]["name"] = "Auto CTO"
             yield self.streaming_handler.format_aisdk_data(_agent_info)
             await asyncio.sleep(0)
-
-            # Resolve file attachments (legacy document:// URLs - sunset 2026-05-10)
-            messages = self._resolve_file_parts(messages)
 
             # PRD-127: Extract attachment_ids and model_id for multimodal resolution
             _attachment_ids = self._extract_attachment_ids(messages)
@@ -2912,10 +2903,10 @@ class StreamingChatService:
             if f187_verdict is not None:
                 f187_verdict.log(getattr(_saved, "id", None))
 
-            # Post-response: memory, metrics, eval
+            # Post-response: memory, metrics
             async for chunk in self._post_response(
                 latest_text, full_response, chat_id,
-                agent_runtime, agent_id, response, orchestrated,
+                agent_runtime, agent_id, response,
                 user_id=user_id,
             ):
                 yield chunk

@@ -2,8 +2,9 @@
 ``services.rooms.views``.
 
 * ``CreateRoomRequest``: ``{title, roomKind, members}``. ``roomKind`` (``room_kind`` is accepted too) is
-  ``channel`` (the default) or ``standup``; ``members`` is the first members besides the maker, each
-  ``{type: "user" | "agent", id, role?}``.
+  ``channel`` (the default), ``standup``, or a module's kind ``<module id>/<name>`` (PRD-290 §5.4: its grammar is
+  checked here; whether that module is on, and has the kind, is ``services.rooms.kinds``'); ``members`` is the
+  first members besides the maker, each ``{type: "user" | "agent", id, role?}``.
 * ``AddMemberRequest``: one ``{type, id, role?}``. ``role`` is ``owner``, ``member`` (the default) or
   ``viewer`` for a person; an agent is always ``member``.
 * ``RenameRoomRequest``: ``{title}``.
@@ -33,6 +34,7 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from core.models.rooms import CORE_ROOM_KINDS, MEMBER_ROLE_MEMBER, ROOM_KIND_CHANNEL
+from services.module_host.room_kinds import split_kind
 
 TITLE_MAX = 255  # chats.title
 ID_MAX = 2**31 - 1  # users.id, agents.id: integer columns
@@ -43,7 +45,8 @@ MESSAGE_TEXT_MAX = 20000  # the whole message, every part's text together
 PART_TEXT_MAX = MESSAGE_TEXT_MAX  # one part may hold the whole message
 TEXT_PART = "text"
 EMPTY_TITLE = "A room needs a title."
-UNKNOWN_ROOM_KIND = "A room's kind is one of: " + ", ".join(CORE_ROOM_KINDS) + "."
+UNKNOWN_ROOM_KIND = ("A room's kind is one of: " + ", ".join(CORE_ROOM_KINDS)
+                     + ", or the kind of a module that is on, written <module id>/<name>.")
 EMPTY_MESSAGE = "A message needs some text."
 EMPTY_PART = "Each part of a message needs some text."
 LONG_MESSAGE = f"A message is at most {MESSAGE_TEXT_MAX} characters."
@@ -74,6 +77,15 @@ class NewMemberRequest(MemberRef):
     role: str = MEMBER_ROLE_MEMBER
 
 
+def _check_positive_ids(values: Optional[List[int]]) -> Optional[List[int]]:
+    if values is None:
+        return None
+    for value in values:
+        if isinstance(value, bool) or value <= 0 or value > ID_MAX:
+            raise ValueError(f"Each agent id must be between 1 and {ID_MAX}.")
+    return values
+
+
 class CreateRoomRequest(BaseModel):
     """``POST /api/rooms``."""
 
@@ -82,6 +94,10 @@ class CreateRoomRequest(BaseModel):
     title: str = Field(..., max_length=TITLE_MAX)
     room_kind: str = Field(ROOM_KIND_CHANNEL, validation_alias=AliasChoices("roomKind", "room_kind"))
     members: List[NewMemberRequest] = Field(default_factory=list, max_length=MEMBERS_IN_ONE_REQUEST_MAX)
+    agent_ids: Optional[List[int]] = Field(
+        None, validation_alias=AliasChoices("agentIds", "agent_ids"), max_length=MEMBERS_IN_ONE_REQUEST_MAX
+    )
+    include_auto: Optional[bool] = Field(None, validation_alias=AliasChoices("includeAuto", "include_auto"))
 
     @field_validator("title")
     @classmethod
@@ -91,9 +107,35 @@ class CreateRoomRequest(BaseModel):
     @field_validator("room_kind")
     @classmethod
     def _known_kind(cls, value: str) -> str:
-        if value not in CORE_ROOM_KINDS:
+        if value not in CORE_ROOM_KINDS and split_kind(value) is None:
             raise ValueError(UNKNOWN_ROOM_KIND)
         return value
+
+    @field_validator("agent_ids")
+    @classmethod
+    def _valid_agent_ids(cls, value: Optional[List[int]]) -> Optional[List[int]]:
+        return _check_positive_ids(value)
+
+
+class SetRoomKindCrewRequest(BaseModel):
+    """``PUT /api/rooms/kinds/{module_id}/{kind_name}/crew`` (PRD-297 Wave 3, US-301)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_ids: List[int] = Field(
+        default_factory=list, validation_alias=AliasChoices("agentIds", "agent_ids"), max_length=MEMBERS_IN_ONE_REQUEST_MAX
+    )
+    include_auto: bool = Field(True, validation_alias=AliasChoices("includeAuto", "include_auto"))
+    revoke_module_agent_ids: List[int] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("revokeModuleAgentIds", "revoke_module_agent_ids"),
+        max_length=MEMBERS_IN_ONE_REQUEST_MAX,
+    )
+
+    @field_validator("agent_ids", "revoke_module_agent_ids")
+    @classmethod
+    def _valid_ids(cls, value: List[int]) -> List[int]:
+        return _check_positive_ids(value) or []
 
 
 class AddMemberRequest(NewMemberRequest):
@@ -144,12 +186,16 @@ class PostMessageRequest(BaseModel):
             return [part.text for part in self.parts]
         return [self.content] if self.content else []
 
+    def _may_be_wordless(self) -> bool:
+        """Whether the message may have no text: never for a person's (PRD-310: a product's post with a picture)."""
+        return False
+
     @model_validator(mode="after")
     def _bounded_text(self) -> "PostMessageRequest":
         if self.parts and self.content is not None:
             raise ValueError(PARTS_OR_CONTENT)
         texts = self._texts()
-        if not any(text.strip() for text in texts):
+        if not any(text.strip() for text in texts) and not self._may_be_wordless():
             raise ValueError(EMPTY_MESSAGE)
         if sum(len(text) for text in texts) > MESSAGE_TEXT_MAX:
             raise ValueError(LONG_MESSAGE)
@@ -191,5 +237,6 @@ __all__ = [
     "PostMessageRequest",
     "RenameRoomRequest",
     "RoomTextPart",
+    "SetRoomKindCrewRequest",
     "TITLE_MAX",
 ]

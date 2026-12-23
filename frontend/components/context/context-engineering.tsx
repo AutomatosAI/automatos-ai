@@ -285,7 +285,7 @@ export function ContextEngineering() {
                   <CardTitle className="flex items-center justify-between">
                     <span>RAG Performance Metrics</span>
                     <Select value={selectedTimeRange} onValueChange={setSelectedTimeRange}>
-                      <SelectTrigger className="w-24 bg-secondary/50">
+                      <SelectTrigger aria-label="RAG metrics time range" className="w-24 bg-secondary/50">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -434,7 +434,7 @@ export function ContextEngineering() {
             {/* Search and Filters */}
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Search className="pointer-events-none z-10 absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input
                   placeholder="Search recent queries..."
                   value={searchTerm}

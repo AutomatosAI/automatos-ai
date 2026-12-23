@@ -7,6 +7,7 @@
  */
 import { useState, useEffect } from 'react'
 import { apiClient } from '@/lib/api-client'
+import { isEnterprise } from '@/lib/auth-edition'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
 import { useWorkspace } from '@/hooks/use-workspace'
 import type { PendingInvitation, TeamMember } from './team-types'
@@ -19,6 +20,9 @@ import type { PendingInvitation, TeamMember } from './team-types'
 function patchMemberRole(workspaceId: string, memberId: number, role: string) {
     return apiClient.patch(`/api/workspaces/${workspaceId}/team/members/${memberId}/role`, { role })
 }
+
+/** PRD-315 3.6: what the members card says when they did not load, beside Try again. */
+export const MEMBERS_FAILED = 'Nothing was changed. Try again in a moment.'
 
 /** Members and pending invitations, loaded whenever the workspace id changes. */
 function useTeamRoster(workspaceId: string | null) {
@@ -33,13 +37,16 @@ function useTeamRoster(workspaceId: string | null) {
             setLoadingMembers(true)
             const [membersRes, invitesRes] = await Promise.all([
                 apiClient.request<TeamMember[]>(`/api/workspaces/${workspaceId}/team/members`),
-                apiClient.request<PendingInvitation[]>(`/api/workspaces/${workspaceId}/team/invitations`).catch(() => []),
+                !isEnterprise
+                    ? apiClient.request<PendingInvitation[]>(`/api/workspaces/${workspaceId}/team/invitations`).catch(() => [])
+                    : Promise.resolve<PendingInvitation[]>([]),
             ])
             setMembers(membersRes)
             setPendingInvites(invitesRes)
+            setError(null)
         } catch (err) {
             console.error("Failed to fetch members:", err)
-            setError("Failed to load team members.")
+            setError(MEMBERS_FAILED)
         } finally {
             setLoadingMembers(false)
         }
@@ -102,15 +109,19 @@ function useMemberActions(workspaceId: string | null, fetchMembers: () => Promis
 
 /**
  * The current workspace's roster and the actions on it. `loading` is true while either the
- * workspace or the roster is still loading.
+ * workspace or the roster is still loading. `error` says the members did not load, and `retry`
+ * asks for them again: for the page when it is the workspace itself that was not read.
  */
 export function useTeamMembers() {
-    const { workspaceId, loading: workspaceLoading } = useWorkspace()
+    const { workspaceId, loading: workspaceLoading, error: workspaceError } = useWorkspace()
     const roster = useTeamRoster(workspaceId)
     const actions = useMemberActions(workspaceId, roster.fetchMembers)
 
     // Combined loading state
     const loading = workspaceLoading || roster.loadingMembers
 
-    return { workspaceId, loading, ...roster, ...actions }
+    const error = !workspaceId && workspaceError ? MEMBERS_FAILED : roster.error
+    const retry = workspaceId ? roster.fetchMembers : () => window.location.reload()
+
+    return { workspaceId, loading, ...roster, ...actions, error, retry }
 }

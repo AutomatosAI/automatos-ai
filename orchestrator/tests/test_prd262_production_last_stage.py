@@ -12,7 +12,7 @@ This suite checks the order itself:
 
 - the Dockerfile of every Railway service built from this repo ends with the
   stage named `production`: the API, the frontend and media-render, which the
-  PRD names, plus the workspace worker and agent-opt-worker;
+  PRD names, plus the workspace worker and voice-tts;
 - that list matches the in-repo services in infrastructure/railway-manifest.json,
   so a new Railway service has to join it;
 - any other tracked Dockerfile that has a `production` stage keeps it last (FR-8);
@@ -37,13 +37,12 @@ THIS_REPO = "AutomatosAI/automatos-ai"
 PRODUCTION = "production"
 
 # The Dockerfiles Railway builds from this repo. The first three are the ones
-# PRD-262 US-010 names; the two workers became multi-stage in US-006 and US-007.
+# PRD-262 US-010 names; the workspace worker became multi-stage in US-007.
 RAILWAY_DOCKERFILES = (
     "orchestrator/Dockerfile",
     "frontend/Dockerfile",
     "services/media-render/Dockerfile",
     "services/workspace-worker/Dockerfile",
-    "services/agent-opt-worker/Dockerfile",
     "services/voice-tts/Dockerfile",
 )
 

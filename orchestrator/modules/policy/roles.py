@@ -137,7 +137,7 @@ ROLE_PERMISSIONS: Dict[WorkspaceRole, FrozenSet[str]] = {
     }),
     WorkspaceRole.ADMIN: frozenset({
         "workspace:manage",
-        "members:invite", "members:remove", "members:read",
+        "members:invite", "members:remove", "members:change_role", "members:read",
         "agents:*", "missions:*", "playbooks:*", "documents:*", "knowledge:*",
         "audit:view",
         "socials:approve",

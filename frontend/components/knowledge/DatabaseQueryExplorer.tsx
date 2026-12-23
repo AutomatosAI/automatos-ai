@@ -285,7 +285,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
               value={selectedSourceId}
               onValueChange={setSelectedSourceId}
             >
-              <SelectTrigger className="w-[250px]">
+              <SelectTrigger aria-label="Select database" className="w-[250px]">
                 <SelectValue placeholder="Select database" />
               </SelectTrigger>
               <SelectContent>
@@ -307,12 +307,12 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
                 onClick={handleDeleteClick}
                 disabled={isDeleting}
                 className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                title="Delete this database source"
+                title="Delete this database source" aria-label="Delete this database source"
               >
                 {isDeleting ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 )}
               </Button>
             )}
@@ -397,7 +397,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
                 )}
               </span>
               <div className="flex gap-2">
-                <Button
+                <Button aria-label="Copy SQL"
                   variant="ghost"
                   size="sm"
                   onClick={() => {
@@ -405,7 +405,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
                     toast.success('SQL copied to clipboard')
                   }}
                 >
-                  <Copy className="h-4 w-4" />
+                  <Copy className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </CardTitle>
@@ -533,16 +533,17 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
           <CardContent>
             <div className="space-y-2">
               {queryHistory.map((item, idx) => (
-                <div
+                <button
+                  type="button"
                   key={idx}
-                  className="p-3 border rounded-lg hover:bg-muted/50 cursor-pointer"
+                  className="w-full text-left p-3 border rounded-lg hover:bg-muted/50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                   onClick={() => setQuery(item.query)}
                 >
                   <p className="font-medium text-sm">{item.query}</p>
                   <p className="text-xs text-muted-foreground">
                     {new Date(item.timestamp).toLocaleString()} • {item.rowCount} rows
                   </p>
-                </div>
+                </button>
               ))}
             </div>
           </CardContent>

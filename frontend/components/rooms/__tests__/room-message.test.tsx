@@ -51,6 +51,80 @@ describe('RoomMessageItem', () => {
     expect(screen.getAllByText(FORMER_MEMBER)).toHaveLength(1)
     expect(screen.getByText('Old news')).toBeTruthy()
   })
+
+  it('renders a wide 7-column markdown table in an overflow-x-auto wrapper with non-wrapping headers', () => {
+    const tableMarkdown = [
+      '| ID | Title | Status | Service | Severity | Owner | Updated At |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+      '| INC-1042 | Checkout timeouts | Investigating | payments-api | SEV-1 | Platform | 2026-12-10 14:30 UTC |',
+    ].join('\n')
+
+    showAll([
+      message('m1', {
+        role: 'assistant',
+        author: { type: 'agent', id: 7, name: 'Ops' },
+        parts: [{ type: 'text', text: tableMarkdown }],
+      }),
+    ])
+
+    const table = screen.getByRole('table')
+    expect(table).toHaveClass('min-w-full', '[overflow-wrap:normal]')
+
+    const scrollWrapper = table.parentElement
+    expect(scrollWrapper).not.toBeNull()
+    expect(scrollWrapper!).toHaveClass('overflow-x-auto', 'max-w-full')
+
+    const headers = screen.getAllByRole('columnheader')
+    expect(headers).toHaveLength(7)
+    expect(headers.map((th) => th.textContent)).toEqual([
+      'ID',
+      'Title',
+      'Status',
+      'Service',
+      'Severity',
+      'Owner',
+      'Updated At',
+    ])
+    for (const th of headers) {
+      expect(th).toHaveClass('whitespace-nowrap')
+    }
+
+    const item = screen.getByRole('listitem')
+    const bubbleColumn = item.querySelector(':scope > div')
+    expect(bubbleColumn).toHaveClass('min-w-0', 'flex-1')
+  })
+
+  it('renders an accessible Reply button only when canPost is true and the message is neither removed nor pending', () => {
+    const onReply = vi.fn()
+    const messages: ShownMessage[] = [
+      message('m1', { role: 'assistant', author: { type: 'agent', id: 7, name: 'Auto' }, parts: [{ type: 'text', text: 'Need logs?' }] }),
+      message('m2', { author: { type: 'user', id: 5, name: 'Rita' }, parts: [{ type: 'text', text: 'Sending' }], pending: true }),
+      message('m3', { author: { type: 'user', id: 9, name: 'Gone' }, parts: [{ type: 'removed' }] }),
+    ]
+    const views = toMessageViews(messages, 5)
+    render(
+      <ol>
+        {views.map((view) => (
+          <RoomMessageItem key={view.id} view={view} canPost onReply={onReply} />
+        ))}
+      </ol>,
+    )
+    const buttons = screen.getAllByRole('button', { name: /reply/i })
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toHaveAccessibleName('Reply to Auto')
+    buttons[0].click()
+    expect(onReply).toHaveBeenCalledWith(views[0])
+
+    cleanup()
+    render(
+      <ol>
+        {views.map((view) => (
+          <RoomMessageItem key={view.id} view={view} canPost={false} onReply={onReply} />
+        ))}
+      </ol>,
+    )
+    expect(screen.queryByRole('button', { name: /reply/i })).toBeNull()
+  })
 })
 
 describe('RoomListItem', () => {

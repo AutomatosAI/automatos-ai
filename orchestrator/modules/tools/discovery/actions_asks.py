@@ -15,15 +15,14 @@ _ASK_PARAMETERS = {
     "properties": {
         "subject_type": {
             "type": "string",
-            "enum": ["board_task", "playbook_run", "tool_call"],
-            "description": "What the answer unblocks — the kind of work parked.",
+            "enum": ["board_task"],
+            "description": "What the answer unblocks — a board_task id to park asynchronously.",
         },
         "subject_id": {
             "type": "string",
             "description": (
                 "What to park: a board task by its number as the board shows it "
-                "(#0042), or the playbook run id or tool-call id. Must belong to your "
-                "workspace."
+                "(#0042) or integer id. Must belong to your workspace."
             ),
         },
         "question": {
@@ -58,15 +57,15 @@ def register_asks_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_ask_human",
         description=(
-            "Ask a human a question when the work genuinely cannot proceed without a "
-            "human decision, credential, or approval — then STOP and move on to other "
-            "work. This PARKS the subject (the board task / playbook run / tool call you "
-            "name) and returns immediately with an ask id; it does NOT wait for the "
-            "answer. Keep the question a short markdown decision (a sentence or two, "
-            "options if there are discrete choices) — never paste a report. Use it "
-            "sparingly: prefer deciding yourself when you reasonably can. In a playbook "
-            "step the run is the subject: pass only the question; the run stops after "
-            "that step, and the owner's answer runs the playbook again from step 1."
+            "Use only to park an asynchronous Board Task question; in /chat or a Room, "
+            "ask the person directly in your reply. Ask a human a question when a Board Task "
+            "genuinely cannot proceed without a human decision, credential, or approval — then "
+            "STOP and move on to other work. This PARKS the board task you name and returns "
+            "immediately with an ask id; it does NOT wait for the answer. Keep the question a "
+            "short markdown decision (a sentence or two, options if there are discrete choices) "
+            "— never paste a report. Use it sparingly: prefer deciding yourself when you "
+            "reasonably can. In a playbook step the run is the subject: pass only the question; "
+            "the run stops after that step, and the owner's answer runs the playbook again from step 1."
         ),
         category="governance",
         parameters=_ASK_PARAMETERS,

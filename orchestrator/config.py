@@ -10,6 +10,7 @@ import copy
 import json
 import os
 import logging
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 from dotenv import load_dotenv
@@ -70,6 +71,17 @@ def _build_version(raw):
     return (raw or "").strip() or UNVERSIONED_BUILD
 
 
+def _image_profile(raw):
+    """Normalized image build profile ('full' default, 'lite' for Dockerfile.lite)."""
+    value = (raw or "full").strip().lower()
+    if value in ("full", "lite"):
+        return value
+    logging.getLogger(__name__).warning(
+        "Unrecognized AUTOMATOS_IMAGE_PROFILE=%r; falling back to 'full'", raw,
+    )
+    return "full"
+
+
 def _whole_number_setting(name: str, default: int):
     """``name`` as an int; ``default`` when unset; the text as it was when it is not a number.
 
@@ -124,6 +136,13 @@ def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) 
     return default
 
 
+def _worker_count() -> int:
+    """``WEB_CONCURRENCY``, uvicorn's worker processes, as a whole number of at least 1: unset, 0 or anything but
+    digits is one process (the entrypoint resolves 0 and ``auto`` before the server starts). Never raises."""
+    raw = (os.getenv("WEB_CONCURRENCY") or "").strip()
+    return max(1, int(raw)) if raw.isascii() and raw.isdigit() else 1
+
+
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
@@ -143,6 +162,7 @@ class Config:
     POSTGRES_HOST: str = os.getenv("POSTGRES_HOST")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT")
     DATABASE_URL: str = os.getenv("DATABASE_URL")  # If set, overrides individual params
+    ALEMBIC_LOCK_TIMEOUT_MS: str = os.getenv("ALEMBIC_LOCK_TIMEOUT_MS", "10000")
     # PRD-278 W3: TLS on every connection to this database (core/database/tls.py). libpq's
     # sslmode, and the CA file verify-ca or verify-full checks against. Unset: as before.
     DATABASE_SSLMODE: str = os.getenv("DATABASE_SSLMODE")
@@ -159,6 +179,11 @@ class Config:
     # PRD-278: TLS (rediss://, certificate checked) for an address built from the parts
     # above. A REDIS_URL that is set says it itself. See core/redis/connection.py.
     REDIS_TLS: bool = os.getenv("REDIS_TLS", "false").lower() == "true"
+
+    @staticmethod
+    def env_is_set(name: str) -> bool:
+        """Return True when the named environment variable is explicitly set and non-empty."""
+        return bool((os.getenv(name) or "").strip())
 
     @staticmethod
     def redis_url_as_set():
@@ -306,11 +331,14 @@ class Config:
     # PRD-279 US-303: the version this API reports (/, /health, /api/system/health, OpenAPI):
     # the tag's version on a release, the commit id on any other images.yml build.
     AUTOMATOS_VERSION: str = _build_version(os.getenv("AUTOMATOS_VERSION"))
+    # PRD-305: image build profile ("full" default, "lite" for Dockerfile.lite).
+    AUTOMATOS_IMAGE_PROFILE: str = _image_profile(os.getenv("AUTOMATOS_IMAGE_PROFILE"))
 
     # The `local` edition *implies* the no-login posture: REQUIRE_AUTH is forced
     # false so operators set ONE flag, not three that can silently contradict
     # (PRD §4.1/§4.3). `enterprise` forces it true: it can never be turned off there
-    # (PRD-277 §5.1). In `saas`, REQUIRE_AUTH stays secure-by-default from env.
+    # (PRD-277 §5.1). In `saas`, REQUIRE_AUTH stays secure-by-default from env, and
+    # start-up refuses it false (validate_auth_edition).
     REQUIRE_AUTH: bool = (
         False if AUTH_EDITION == "local"
         else True if AUTH_EDITION == "enterprise"
@@ -349,6 +377,14 @@ class Config:
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY")
     # #873: resource URL; the client calls <endpoint>/openai/v1/ (no api-version, so AZURE_OPENAI_API_VERSION is retired)
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT")
+    # ENT-016: Entra ID / AKS Workload Identity auth for Microsoft Foundry and Azure Blob Storage (zero static keys).
+    AZURE_USE_WORKLOAD_IDENTITY: bool = os.getenv("AZURE_USE_WORKLOAD_IDENTITY", "false").lower() in ("true", "1", "yes")
+    AZURE_TENANT_ID: str = (os.getenv("AZURE_TENANT_ID", "") or "").strip()
+    AZURE_CLIENT_ID: str = (os.getenv("AZURE_CLIENT_ID", "") or "").strip()
+    AZURE_FEDERATED_TOKEN_FILE: str = (os.getenv("AZURE_FEDERATED_TOKEN_FILE", "") or "").strip()
+    AZURE_AUTHORITY_HOST: str = (
+        os.getenv("AZURE_AUTHORITY_HOST", "https://login.microsoftonline.com") or "https://login.microsoftonline.com"
+    ).strip()
     XAI_API_KEY: str = os.getenv("XAI_API_KEY")
     # PRD-236: BYO-key providers served through the generic OpenAI-compatible
     # adapter. NVIDIA (build.nvidia.com) is a TRIAL endpoint — the key is the
@@ -406,11 +442,9 @@ class Config:
         """
         from core.llm.defaults import DEFAULT_IMAGE_GEN_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting(
-                "content_creation", "blog_cover_model",
-                os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("content_creation", "blog_cover_model",
+                                 os.getenv("BLOG_COVER_MODEL"), DEFAULT_IMAGE_GEN_MODEL)
         except Exception:
             return os.getenv("BLOG_COVER_MODEL", DEFAULT_IMAGE_GEN_MODEL)
 
@@ -418,8 +452,8 @@ class Config:
     def PLANNER_MODEL(self) -> str:
         """Planner model — resolves to System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("PLANNER_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("PLANNER_MODEL"), None)
         except Exception:
             return os.getenv("PLANNER_MODEL")
 
@@ -437,8 +471,8 @@ class Config:
     def GRAPHIFY_MODEL(self) -> str:
         """Knowledge-graph extraction model — System LLM tier (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("system_llm", "model", os.getenv("GRAPHIFY_MODEL"))
+            from core.settings_register.resolver import setting_value
+            return setting_value("system_llm", "model", os.getenv("GRAPHIFY_MODEL"), None)
         except Exception:
             return os.getenv("GRAPHIFY_MODEL")
 
@@ -451,10 +485,9 @@ class Config:
         Gemini default 404'd on an Anthropic System LLM) → DEFAULT_LLM_MODEL."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
         try:
-            from core.llm.manager import get_system_setting
-            return (get_system_setting("memory", "distill_model")
-                    or os.getenv("MEMORY_DISTILL_MODEL")
-                    or get_system_setting("system_llm", "model", DEFAULT_LLM_MODEL))
+            from core.settings_register.resolver import setting_value
+            return (setting_value("memory", "distill_model", os.getenv("MEMORY_DISTILL_MODEL"), None)
+                    or setting_value("system_llm", "model", None, DEFAULT_LLM_MODEL))
         except Exception:
             return os.getenv("MEMORY_DISTILL_MODEL", DEFAULT_LLM_MODEL)
 
@@ -467,8 +500,8 @@ class Config:
         from MEMORY_DISTILL_MODEL's name (vendor_fit.fitted), so a name alone never selects your own
         model server. Set, it is used as given with MEMORY_DISTILL_MODEL."""
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("memory", "distill_provider") or os.getenv("MEMORY_DISTILL_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("memory", "distill_provider", os.getenv("MEMORY_DISTILL_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("MEMORY_DISTILL_PROVIDER", "")
         return (value or "").strip().lower()
@@ -480,8 +513,8 @@ class Config:
         Your own model server answers chat, not images: the tool refuses it (caller_routes)."""
         from core.llm.defaults import DEFAULT_IMAGE_GEN_PROVIDER
         try:
-            from core.llm.manager import get_system_setting
-            value = get_system_setting("content_creation", "blog_cover_provider") or os.getenv("BLOG_COVER_PROVIDER", "")
+            from core.settings_register.resolver import setting_value
+            value = setting_value("content_creation", "blog_cover_provider", os.getenv("BLOG_COVER_PROVIDER"), "")
         except Exception:  # noqa: BLE001 — DB may be unavailable before boot
             value = os.getenv("BLOG_COVER_PROVIDER", "")
         return (value or "").strip().lower() or DEFAULT_IMAGE_GEN_PROVIDER
@@ -494,11 +527,8 @@ class Config:
         junk can't leak into context. Resolves system_settings
         (memory.relevance_floor) → env MEMORY_RELEVANCE_FLOOR → 0.3."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting(
-                "memory", "relevance_floor",
-                os.getenv("MEMORY_RELEVANCE_FLOOR", "0.3"),
-            )
+            from core.settings_register.resolver import setting_value
+            val = setting_value("memory", "relevance_floor", os.getenv("MEMORY_RELEVANCE_FLOOR"), "0.3")
             return float(val)
         except Exception:
             try:
@@ -510,8 +540,8 @@ class Config:
     def COORDINATOR_TASK_MAX_TOKENS(self) -> int:
         """Mission task max_tokens — canonical System LLM max_tokens (PRD-136)."""
         try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
+            from core.settings_register.resolver import setting_value
+            val = setting_value("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS"), "8000")
             return int(val)
         except Exception:
             return int(os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
@@ -619,11 +649,6 @@ class Config:
         """Max tool-call turns per heartbeat tick."""
         return self._required_int_setting("agent_heartbeat", "max_tool_iterations")
 
-    @property
-    def COORDINATOR_TASK_MAX_TOOL_ITERATIONS(self) -> int:
-        """Max tool-call turns per orchestrated mission task."""
-        return self._required_int_setting("coordinator", "task_max_tool_iterations")
-
     # =============================================================================
     # ENVIRONMENT
     # =============================================================================
@@ -666,6 +691,24 @@ class Config:
         for h in (os.getenv("WEB_ACCESS_DENY", "") or "").split(",")
         if h.strip()
     )
+    # PRD-282 US-103/104 + PRD-295 D3: exact purpose=host:port private allowances
+    # (partner, model, mcp, git_proxy only; refused in saas).
+    OUTBOUND_PRIVATE_ALLOW: str = (os.getenv("OUTBOUND_PRIVATE_ALLOW") or "").strip()
+    # PRD-296 S1.1: Base URL for the host-side Zero-Token Git Branch-Guard Proxy
+    # (must be https:// off-loopback; http:// permitted on loopback only).
+    GIT_PROXY_BASE_URL: str = (os.getenv("GIT_PROXY_BASE_URL") or "").strip().rstrip("/")
+    GIT_PROXY_MAX_BODY_BYTES: int = int(os.getenv("GIT_PROXY_MAX_BODY_BYTES", str(50 * 1024 * 1024)))
+    # PRD-296 S2.1: Ephemeral coding sandbox lifecycle defaults and quotas.
+    SANDBOX_DEFAULT_DRIVER: str = (os.getenv("SANDBOX_DEFAULT_DRIVER") or "").strip()
+    SANDBOX_ALLOWED_IMAGES: str = (os.getenv("SANDBOX_ALLOWED_IMAGES") or "").strip()
+    SANDBOX_MAX_TTL_SECONDS: int = int(os.getenv("SANDBOX_MAX_TTL_SECONDS", "3600"))
+    SANDBOX_MAX_CONCURRENT_PER_WORKSPACE: int = int(os.getenv("SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", "3"))
+    SANDBOX_LOCAL_RUNNER_URL: str = (os.getenv("SANDBOX_LOCAL_RUNNER_URL") or "").strip().rstrip("/")
+    SANDBOX_K8S_RUNNER_URL: str = (os.getenv("SANDBOX_K8S_RUNNER_URL") or "").strip().rstrip("/")
+    SANDBOX_RUNNER_TOKEN: str = (os.getenv("SANDBOX_RUNNER_TOKEN") or "").strip()
+    SANDBOX_AGENTCORE_RUNTIME_ARN: str = (os.getenv("SANDBOX_AGENTCORE_RUNTIME_ARN") or "").strip()
+    SANDBOX_AGENTCORE_REGION: str = (os.getenv("SANDBOX_AGENTCORE_REGION") or "").strip()
+    SANDBOX_AGENTCORE_QUALIFIER: str = (os.getenv("SANDBOX_AGENTCORE_QUALIFIER") or "DEFAULT").strip() or "DEFAULT"
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()
@@ -686,8 +729,6 @@ class Config:
     WEB_FETCH_MAX_BYTES: int = int(os.getenv("WEB_FETCH_MAX_BYTES", str(2 * 1024 * 1024)))
     WEB_FETCH_TIMEOUT_SECONDS: int = int(os.getenv("WEB_FETCH_TIMEOUT_SECONDS", "20"))
 
-    NEXT_PUBLIC_API_URL: str = os.getenv("NEXT_PUBLIC_API_URL")
-    
     # =============================================================================
     # AUTH (Clerk, Workspaces)
     # =============================================================================
@@ -728,6 +769,22 @@ class Config:
     ENTERPRISE_CALLS_THEME_REVOCATIONS: str = (os.getenv("ENTERPRISE_CALLS_THEME_REVOCATIONS") or "false").strip().lower()
     ENTERPRISE_CALLS_CLOUD_SYNC: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_SYNC") or "false").strip().lower()
     ENTERPRISE_CALLS_CLOUD_ITEMS: str = (os.getenv("ENTERPRISE_CALLS_CLOUD_ITEMS") or "false").strip().lower()
+    ENTERPRISE_CALLS_COMPOSIO: str = (os.getenv("ENTERPRISE_CALLS_COMPOSIO") or "false").strip().lower()
+    # PRD-295 D7 / §5.4: in AUTH_EDITION=enterprise, write/destructive v2 partner-pack operations
+    # stay disabled by default until regulated Enterprise write rules are amended.
+    ENTERPRISE_PARTNER_WRITES_ENABLED: bool = (
+        os.getenv("ENTERPRISE_PARTNER_WRITES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
+    # PRD-295 D12 / §5.4: in AUTH_EDITION=enterprise, core PR merging stays disabled by default
+    # in favor of approver-signed branch-forward landing (read-only PR/check inspection stays active).
+    ENTERPRISE_CORE_PR_MERGE_ENABLED: bool = (
+        os.getenv("ENTERPRISE_CORE_PR_MERGE_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
+    # PRD-296 S2.1: in AUTH_EDITION=enterprise, coding sandboxes stay disabled by default
+    # until an operator explicitly configures k8s_sandbox_runner and enables this flag.
+    ENTERPRISE_CODING_SANDBOXES_ENABLED: bool = (
+        os.getenv("ENTERPRISE_CODING_SANDBOXES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
     # PRD-277 US-601, §5.10: whether phones pair in enterprise (on when unset; read as these three are).
     ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "true").strip().lower()
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.
@@ -747,6 +804,25 @@ class Config:
     DEFAULT_WORKSPACE_ID: str = os.getenv("DEFAULT_WORKSPACE_ID")
     WORKSPACE_ID: str = os.getenv("WORKSPACE_ID")
     CREDENTIAL_ENCRYPTION_KEY: str = os.getenv("CREDENTIAL_ENCRYPTION_KEY")
+    # PRD-281 / PRD-295 S0.2: comma-separated older Fernet keys (newest first) accepted
+    # for decryption only during zero-downtime multi-replica key rotation.
+    # Safe 2-phase multi-replica rollout:
+    #   (0) Deploy CREDENTIAL_ENCRYPTION_KEY=<old>, CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS=<new>
+    #   (1) Deploy CREDENTIAL_ENCRYPTION_KEY=<new>, CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS=<old>
+    #   (2) Run credentials.reencrypt until credentials.key_report reports previous == 0
+    #   (3) Remove <old> from CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
+    CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
+    # PRD-309 / ENT-021: External secret source guardrails (comma-separated deny lists & cache TTL).
+    # Names intentionally avoid SECRET_WORD ("credential") in Enterprise core_values.py.
+    EXTERNAL_VAULT_DENY_AWS_PREFIXES: str = (os.getenv("EXTERNAL_VAULT_DENY_AWS_PREFIXES") or "").strip()
+    EXTERNAL_VAULT_DENY_AZURE_VAULTS: str = (os.getenv("EXTERNAL_VAULT_DENY_AZURE_VAULTS") or "").strip()
+    EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST: str = (
+        os.getenv("EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST") or ""
+    ).strip()
+    AWS_ROLE_ARN: str = (os.getenv("AWS_ROLE_ARN") or "").strip()
+    CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS: int = max(
+        1, int(os.getenv("CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", "60"))
+    )
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the
     # image's writable layer — lost on container recreate). The local edition
@@ -843,6 +919,12 @@ class Config:
     GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
     GITHUB_APP_INSTALLATION_ID: str = os.getenv("GITHUB_APP_INSTALLATION_ID", "")
 
+    # PRD-314: the shared Slack app behind "Add to Slack" (docs/runbooks/slack-app.md). The button shows only
+    # when all three are set. The secret and the signing secret are credentials, never logged.
+    SLACK_CLIENT_ID: str = os.getenv("SLACK_CLIENT_ID", "").strip()
+    SLACK_CLIENT_SECRET: str = os.getenv("SLACK_CLIENT_SECRET", "").strip()
+    SLACK_SIGNING_SECRET: str = os.getenv("SLACK_SIGNING_SECRET", "").strip()
+
     # Webhooks / Widgets
     WEBHOOK_SECRET: str = os.getenv("WEBHOOK_SECRET")
     # PRD-266 US-016b: the Automatos moderation inbox for content reports. SaaS only
@@ -878,6 +960,10 @@ class Config:
     # PRD-274 W1: requests a minute any server key may make on the routes named for it
     # (services/key_limits.py); a key's own rate_limit_requests can only lower it.
     SERVER_KEY_REQUESTS_PER_MINUTE: int = int(os.getenv("SERVER_KEY_REQUESTS_PER_MINUTE", "600"))
+    # PRD-274 §8-8: the longest input POST /api/agents/{id}/execute takes, in characters. The environment twin of
+    # agent_runs.input_max_chars (Settings → Limits, which wins when set there); held from 1,000 to 100,000
+    # (core/agent_run_input.py).
+    AGENT_RUN_INPUT_MAX_CHARS: int = int(os.getenv("AGENT_RUN_INPUT_MAX_CHARS", "20000"))
     # PRD-276: the roles this process takes (api, worker, scheduler; all three by default, as the local
     # edition runs them), and the durable job queue's worker settings (core/jobs). The scheduler only
     # queues scheduled work (credit metering among it, Wave 2b): some process in the deployment must
@@ -971,6 +1057,12 @@ class Config:
     # burst waits for a slot holding no pool connection; keep it well under the
     # pool (10 + 20), since each call can hold its own connection plus one more.
     SESSION_TOOL_CONCURRENCY: int = int(os.getenv("SESSION_TOOL_CONCURRENCY", "6"))
+    # PRD-299 US-101: POST /api/v1/mcp, Automatos over MCP for a server key holding mcp:connect.
+    # Off by default: off, the route answers 404. Not edition-gated.
+    MCP_SERVER_ENABLED: bool = os.getenv("MCP_SERVER_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on")
+    # …and how many of its tool calls run at once in this process, through the same slots as
+    # SESSION_TOOL_CONCURRENCY (services/session_tool_slots.py), each setting its own pool.
+    MCP_SERVER_CONCURRENCY: int = int(os.getenv("MCP_SERVER_CONCURRENCY", "6"))
     # Ticket PR fields: a person's Approve merges the ticket's GitHub pull request (services/ticket_pr_merge.py).
     TICKET_APPROVE_MERGES_PR: bool = os.getenv("TICKET_APPROVE_MERGES_PR", "false").lower() == "true"
     TICKET_APPROVE_MERGES_PR_REPOS: str = os.getenv("TICKET_APPROVE_MERGES_PR_REPOS", "").strip()  # owner/repo,…; empty: none
@@ -1123,6 +1215,9 @@ class Config:
     # setting (core/monitoring/log_settings.py), and empty is the default.
     LOG_FORMAT: str = os.getenv("LOG_FORMAT", "")
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "")
+    # #1659: DEBUG logs are clamped to INFO on enterprise and saas unless explicitly opted in.
+    from core.monitoring.log_settings import is_truthy as _is_truthy  # noqa: PLC0415
+    ALLOW_DEBUG_LOGS: bool = _is_truthy(os.getenv("ALLOW_DEBUG_LOGS", "false"))
     # Log relay client (core/monitoring/automatos_logging.py).
     # PRD-176 F068: local-safe default host + OFF by default. SaaS points this at
     # log-relay.railway.internal and sets LOG_RELAY_ENABLED=true via env; a fresh
@@ -1174,6 +1269,24 @@ class Config:
             return max(1, max_req), max(1, window)
         except (TypeError, ValueError):
             return default_max, default_window
+
+    # =============================================================================
+    # SETTINGS — where a value comes from (PRD-293 §4.6, D24)
+    # =============================================================================
+    # A value set on a Settings screen wins over the environment, and the
+    # environment wins over the default. With this lock on, a setting the
+    # environment sets is read-only on the screens and a write to it is refused:
+    # for installs that deploy their configuration from code. Off by default.
+    SETTINGS_ENVIRONMENT_LOCK: bool = os.getenv("SETTINGS_ENVIRONMENT_LOCK", "false").lower() in ("true", "1", "yes")
+
+    @staticmethod
+    def environment_sets(name: str) -> bool:
+        """True when the environment variable ``name`` holds a value.
+
+        The settings resolver uses it to tell a value the environment set from
+        a default, which a config attribute alone cannot say.
+        """
+        return bool((os.getenv(name) or "").strip())
 
     # =============================================================================
     # FEATURE FLAGS
@@ -1270,14 +1383,27 @@ class Config:
     # migration; explicit budgets always win). 0 disables the default.
     AUTONOMY_DEFAULT_BUDGET_USD: float = float(os.getenv("AUTOMATOS_AUTONOMY_DEFAULT_BUDGET_USD", "50"))
 
+    # PRD-313 §4.6: signs each audit row as it is written, so that a changed one is caught. Any random text of at
+    # least 32 characters, the same for every process, kept outside the database. Without it, rows are not signed.
+    # To replace it, put the old one in AUDIT_SIGNING_KEYS_PREVIOUS (comma-separated): those check and never sign.
+    AUDIT_SIGNING_KEY: str = (os.getenv("AUDIT_SIGNING_KEY") or "").strip()
+    AUDIT_SIGNING_KEYS_PREVIOUS: str = (os.getenv("AUDIT_SIGNING_KEYS_PREVIOUS") or "").strip()
+
+    # How often new audit rows are sealed (PRD-313 D5). Until then, a row that somebody deletes is not missed.
+    AUDIT_SEAL_INTERVAL_SECONDS: int = max(10, int(os.getenv("AUDIT_SEAL_INTERVAL_SECONDS", "60")))
+
     # PRD-196 S5 — audit-log retention. EU-AI-Act Art.12 mandates >= 6 months
     # (a floor, so retention is a compliance requirement, not housekeeping) while
     # GDPR data-minimisation forbids forever. Platform-wide default 365 days; a
     # configured value below the 180-day Art.12 floor is CLAMPED UP at read
     # (services/audit_retention.effective_retention_days) — a config can never
-    # dip under the legal floor. No per-workspace override in v1 (Gerard's call).
+    # dip under the legal floor. A workspace's admins may keep theirs for longer, with a
+    # reason, and never for less (PRD-313 US-303, services/audit_retention.Windows).
     AUDIT_RETENTION_DAYS: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
-    # How often the retention sweep runs (default daily).
+    # PRD-313 US-304: the tool, database and credential logs keep their rows as long as the audit log does. What people
+    # wrote in them, the SQL and the error messages are cleared after this many days, never fewer than 35.
+    LOG_TEXT_RETENTION_DAYS: int = int(os.getenv("LOG_TEXT_RETENTION_DAYS", "90"))
+    # How often the retention sweeps run (default daily).
     AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS: int = int(
         os.getenv("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", "86400")
     )
@@ -1299,6 +1425,17 @@ class Config:
     # Where the export file is written before it goes to object storage; empty = the
     # system's temporary directory. Point it at a volume with room for a large workspace.
     WORKSPACE_EXPORT_TEMP_DIR: str = os.getenv("WORKSPACE_EXPORT_TEMP_DIR", "")
+    # PRD-273 Wave 2 — Move a workspace: the import (services/workspace_move/).
+    # Browser upload size limit (MB); larger files use ``python -m scripts.workspace_move import`` (§8-Q6).
+    WORKSPACE_IMPORT_MAX_UPLOAD_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_UPLOAD_MB", "512")))
+    # Maximum total uncompressed data (MB) accepted from one workspace file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_TOTAL_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_TOTAL_MB", "20480")))
+    # Maximum uncompressed size (MB) of any single entry in a workspace file.
+    WORKSPACE_IMPORT_MAX_PART_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_PART_MB", "2048")))
+    # Maximum rows imported from any single SQL table in one file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE", "250000")))
+    # A queued or running import older than this is taken as dead (its server restarted).
+    WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES: int = max(1, int(os.getenv("WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES", "180")))
 
     # PRD-185 S2 — per-lane telemetry canary. The type-poison outage S1 repaired
     # went unseen for ~2 months because nothing alarmed on "organic tool-execution
@@ -1373,12 +1510,10 @@ class Config:
     def COORDINATOR_VERIFIER_MODEL_MAPPING(self) -> str:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_mapping
-            return get_system_setting(
-                "coordination", "verifier_model_mapping",
-                os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", default_verifier_mapping()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_model_mapping",
+                                 os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING"), default_verifier_mapping())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_MODEL_MAPPING", "")
 
@@ -1387,12 +1522,10 @@ class Config:
         """setting → env → the System LLM vendor's default (core/llm/vendor_fit.py)."""
         from core.llm.defaults import VERIFIER_FALLBACK_MODEL
         try:
-            from core.llm.manager import get_system_setting
             from core.llm.vendor_fit import default_verifier_fallback
-            return get_system_setting(
-                "coordination", "verifier_fallback_model",
-                os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", default_verifier_fallback()),
-            )
+            from core.settings_register.resolver import setting_value
+            return setting_value("coordination", "verifier_fallback_model",
+                                 os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL"), default_verifier_fallback())
         except Exception:
             return os.getenv("COORDINATOR_VERIFIER_FALLBACK_MODEL", VERIFIER_FALLBACK_MODEL)
     # History-based agent scoring (PRD-82B US-003)
@@ -1455,18 +1588,14 @@ class Config:
     # ceiling lifted, rather than discarded after being paid for.
     GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS: int = int(os.getenv("GRAPH_EXTRACTION_RETRY_OUTPUT_TOKENS", "6000"))
 
-    # The spend guard's own dials (fix-order §4). The first version borrowed
-    # ``llm_cost_audit.daily_budget_alert_usd`` — a key whose name says "alert" —
-    # and counted from date_trunc('day', NOW()), which is wrong three ways for
-    # this workload: an overnight run spans two UTC days, so last night's spend
-    # counted against tonight's ceiling ($10.89 of night 2's $20 before it had
-    # spent anything); the window reset at 00:00Z = 01:00 local, in the MIDDLE of
-    # every run it governs; and NOW() is the server's clock, not the owner's.
+    # The spend guard's own dials: ``llm_cost_audit.spend_ceiling_usd`` is read
+    # first, then SPEND_CEILING_USD. Neither is set by default, so there is no
+    # daily limit until an operator sets one (PRD-293 D27).
     #
-    # A "spend day" therefore starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE —
-    # midday by default, so a run from the evening to the small hours sits
-    # wholly inside ONE window and last night sits wholly inside the previous
-    # one. 0 turns the ceiling off, which is the historical behaviour.
+    # A "spend day" starts at SPEND_DAY_START_HOUR in SPEND_TIMEZONE: midday by
+    # default, so a run from the evening to the small hours sits wholly inside
+    # ONE window, and the window does not reset in the middle of the work it
+    # governs. 0 means no limit.
     SPEND_CEILING_USD: float = float(os.getenv("SPEND_CEILING_USD", "0") or 0)
     SPEND_DAY_START_HOUR: int = int(os.getenv("SPEND_DAY_START_HOUR", "12"))
     SPEND_TIMEZONE: str = os.getenv("SPEND_TIMEZONE", "Europe/Lisbon")
@@ -1757,6 +1886,9 @@ class Config:
     # The share of new traces kept (0.0–1.0); a request whose caller sampled it follows the caller.
     # Kept as text and parsed when tracing starts, so a bad value can never stop a boot (otel.py).
     OTEL_TRACES_SAMPLER_RATIO: str = os.getenv("OTEL_TRACES_SAMPLER_RATIO", "1.0")
+    # Comma-separated hostnames or host:port entries allowed to receive W3C traceparent/tracestate
+    # on outbound HTTP calls, in addition to Automatos's own internal service URLs (#1113).
+    OTEL_PROPAGATE_TO_HOSTS: str = os.getenv("OTEL_PROPAGATE_TO_HOSTS", "")
 
     # =============================================================================
     # OBJECT STORAGE (S3 / MinIO) + AWS S3 VECTORS (PRD-42: Cloud Document Sync)
@@ -1772,6 +1904,11 @@ class Config:
     # Off by default: the default compose file sets them to the file store's user. Embeddings and storage ignore it.
     BEDROCK_USES_ENVIRONMENT_CREDENTIALS: bool = os.getenv(
         "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", "false").lower() in ("true", "1", "yes")
+    # ENT-016 / Part 18: object storage backend selector ("s3" default | "azure_blob").
+    STORAGE_BACKEND: str = (os.getenv("STORAGE_BACKEND", "s3") or "s3").strip().lower()
+    AZURE_STORAGE_ACCOUNT_URL: str = (os.getenv("AZURE_STORAGE_ACCOUNT_URL", "") or "").strip()
+    AZURE_STORAGE_PUBLIC_URL: str = (os.getenv("AZURE_STORAGE_PUBLIC_URL", "") or "").strip()
+
     # PRD-176 F089: S3 endpoint override for a local S3-compatible object store
     # (MinIO). Empty by default so prod/boto talks to real AWS S3; local compose
     # sets it to the MinIO endpoint so the knowledge flywheel persists outputs
@@ -1806,16 +1943,6 @@ class Config:
     GENERATED_IMAGE_STREAM_CHUNK_BYTES: int = int(
         os.getenv("GENERATED_IMAGE_STREAM_CHUNK_BYTES", str(64 * 1024))
     )
-
-    # =============================================================================
-    # PRD-58: FutureAGI Integration (Prompt Scoring & Optimization)
-    # =============================================================================
-    FUTUREAGI_API_KEY: str = os.getenv("FUTUREAGI_API_KEY")
-    # PRD-176 F068: local-safe default (SaaS sets the railway worker host via env).
-    AGENT_OPT_WORKER_URL: str = os.getenv("AGENT_OPT_WORKER_URL", "http://localhost:8080")
-    # PRD-262 US-006: sent as X-Internal-Token on every worker call. It must match the
-    # worker's own AGENT_OPT_WORKER_TOKEN, which the worker refuses to start without.
-    AGENT_OPT_WORKER_TOKEN: str = os.getenv("AGENT_OPT_WORKER_TOKEN", "").strip()
 
     # =============================================================================
     # JIRA BUG REPORTS (Pilot Helper Widget)
@@ -2106,6 +2233,8 @@ class Config:
     AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
     AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
+    # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
+    DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
     # F353: draw a document Deliverable's first page for its card, after it is made.
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 
@@ -2141,31 +2270,11 @@ class Config:
             return int(os.getenv("RAG_TOP_K", "5"))
     
     @property
-    def RAG_RERANK_ENABLED(self) -> bool:
-        """Rerank on the retrieval hot path (default: ON — PRD-188 S1).
-
-        Cohere stays a graceful-degrade seam: with no COHERE_API_KEY the
-        reranker returns identity order, never an error, so ON is safe even
-        before the key exists.
-        """
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_enabled", "true")
-            return str(val).lower() == "true" if val else True
-        except Exception:
-            return os.getenv("RAG_RERANK_ENABLED", "true").lower() == "true"
-
-    @property
     def RAG_RERANK_MODEL(self) -> str:
-        """Cohere rerank model id — the default lives here, not in
-        rerank_manager (PRD-188 S1). rerank-v3.5 is the current verified
-        Cohere id; upgrading is a setting/env flip, never a code change."""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "rerank_model", "rerank-v3.5")
-            return str(val) if val else "rerank-v3.5"
-        except Exception:
-            return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
+        """The Cohere rerank model when Settings names none (``embeddings.rerank_model``, read by
+        ``core/llm/rerank_manager``): ``RAG_RERANK_MODEL``, else rerank-v3.5, the current verified
+        Cohere id. Whether reranking is on is the setting ``embeddings.rerank_enabled`` alone."""
+        return os.getenv("RAG_RERANK_MODEL", "rerank-v3.5")
 
     # Cohere bills reranking per SEARCH UNIT (one query over up to 100 documents),
     # USD per 1,000 units — the analytics tracker prices each rerank call with it.
@@ -2311,6 +2420,9 @@ class Config:
     # Platform-wide daily ceiling on trial credits spent; new grants PAUSE once
     # today's trial spend reaches it. Grants already made keep working.
     TRIAL_GLOBAL_DAILY_CREDITS: int = int(os.getenv("TRIAL_GLOBAL_DAILY_CREDITS", "2500"))
+    # PRD-304 D2: opt-in trial abuse controls (disposable-domain block + custom-domain daily cap).
+    TRIAL_ABUSE_CONTROLS_ENABLED: bool = os.getenv("TRIAL_ABUSE_CONTROLS_ENABLED", "false").lower() == "true"
+    TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY: int = int(os.getenv("TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY", "5"))
     # Paid plans are on sale. False (the beta): checkout is open to platform admins
     # only (test mode, live card tests), and plan prices carry the "beta" label
     # (facts sheet §4). Credits are granted only by a verified Stripe payment,
@@ -2338,6 +2450,12 @@ class Config:
     # renewal hasn't been paid yet (Stripe retries a failed card for days); then
     # the hourly sweep expires them (services/credits/expiry.py).
     BILLING_MONTHLY_EXPIRY_GRACE_HOURS: int = int(os.getenv("BILLING_MONTHLY_EXPIRY_GRACE_HOURS", "24"))
+    # PRD-307 D2: a workspace's spending limit cannot be read and this process never read one for it, so whether
+    # there is a limit is unknown. True refuses the model call (503), false lets it go ahead. Default: true for
+    # Enterprise only. A workspace known to have a limit follows its own setting instead.
+    BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR: bool = os.getenv(
+        "BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR", "true" if AUTH_EDITION == "enterprise" else "false"
+    ).lower() == "true"
     # A top-up (PRD-265 §3): credits per pack, the display price, and how long they last.
     TOPUP_CREDITS: int = int(os.getenv("TOPUP_CREDITS", "1000"))
     TOPUP_PRICE_USD: int = int(os.getenv("TOPUP_PRICE_USD", "10"))
@@ -2534,6 +2652,9 @@ class Config:
     # A lean turn's app context (POST /api/chat appContext): what the host app knows, in the system
     # prompt for that turn only, never stored. Longer than this many characters is refused (422).
     APP_CONTEXT_MAX_CHARS: int = int(os.getenv("APP_CONTEXT_MAX_CHARS", "8000"))
+    # PRD-310: the one picture a server key's chat turn or a product room's post may carry, as base64 in the
+    # request; at most this many bytes once decoded (413 past it). Never stored: it reaches the model for that turn.
+    PICTURE_MAX_BYTES: int = int(os.getenv("PICTURE_MAX_BYTES", str(2 * 1024 * 1024)))
     # Memory profiles (Wave 4): an agent's or workspace's memory_profile says what distillation
     # keeps as a fact in its domain (modules/memory/memory_profiles.py). Off by default: until it
     # is on, every distillation is the general one, as before.
@@ -2551,8 +2672,84 @@ class Config:
     # installs with the credential that holds the partner's base URL and key (modules/tools/partner).
     # Off by default: until it is on, no pack installs, none is offered to an agent and none runs.
     PARTNER_TOOLS_ENABLED: bool = os.getenv("PARTNER_TOOLS_ENABLED", "false").strip().lower() == "true"
+    # Dashboards (PRD-300 Wave 1): a workspace's own pages of figures, charts and tables, each a document in
+    # A2UI 1.0, filled by feeds (services/a2ui_pages, services/dashboards). Off by default: until it is on,
+    # every dashboard route answers 404 and the feeds job does nothing.
+    DASHBOARDS_ENABLED: bool = os.getenv("DASHBOARDS_ENABLED", "false").strip().lower() == "true"
+    # Interview cards (PRD-306): Auto asks several decisions at once as a card in a chat or a room, and one person's
+    # submit locks the answers. Off by default: until it is on, the tool is not offered and the submit route answers
+    # 404; a card saved before it was switched off still shows.
+    GRILL_ME_CARDS_ENABLED: bool = os.getenv("GRILL_ME_CARDS_ENABLED", "false").strip().lower() == "true"
+    # How often, in seconds, the feeds job looks for tool feeds that are due.
+    DASHBOARD_FEEDS_TICK_SECONDS: int = int(os.getenv("DASHBOARD_FEEDS_TICK_SECONDS", "60"))
+    # The shortest interval, in seconds, a tool feed may ask to be run at.
+    DASHBOARD_FEED_MIN_SECONDS: int = int(os.getenv("DASHBOARD_FEED_MIN_SECONDS", "300"))
+    # The longest one run of a tool feed may take, in seconds; past it the run has failed.
+    DASHBOARD_FEED_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_FEED_TIMEOUT_SECONDS", "30"))
+    # The most tool feeds the shown dashboards of one workspace may hold; a save past it is refused.
+    DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
+    # The largest answer from an app a tool feed shapes, in bytes as JSON (default 5 MiB, as a telemetry
+    # response's cap); past it the run has failed with a sentence, and the shape is never applied.
+    DASHBOARD_FEED_MAX_ANSWER_BYTES: int = int(os.getenv("DASHBOARD_FEED_MAX_ANSWER_BYTES", str(5 * 1024 * 1024)))
+    # The most trial runs of a feed one workspace may make in an hour.
+    DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # How many tool feeds the feeds job runs at once in one tick, across workspaces, and of one workspace. Each run
+    # holds a database session of its own while it waits on the app (pool: 10, overflow 20 per process), so 10 at
+    # once leaves most of the pool to requests; 5 of one workspace lets its 10 claimed feeds run in two waves.
+    DASHBOARD_FEEDS_AT_ONCE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE", "10"))
+    DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", "5"))
+    # After this many failed runs in a row a tool feed is no longer run on its timer: its data is kept, its tile says
+    # so, and the dashboard's managers are told once; a refresh of the dashboard runs it again. Before it, each
+    # failure waits twice as long as the one before (feed_claims.backoff_seconds).
+    DASHBOARD_FEED_STOP_AFTER_FAILURES: int = int(os.getenv("DASHBOARD_FEED_STOP_AFTER_FAILURES", "8"))
+    # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
+    # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
+    DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"
+    # Timeout (seconds) for one outbound telemetry datasource query or metadata probe.
+    DASHBOARD_TELEMETRY_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TIMEOUT_SECONDS", "10"))
+    # Hard response-size cap (bytes) for one outbound telemetry response (default 5 MiB).
+    DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES: int = int(
+        os.getenv("DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES", str(5 * 1024 * 1024))
+    )
+    # Shortest allowed refresh interval (seconds) for datasource feeds on self-hosted / Enterprise / local installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL", "10"))
+    # Shortest allowed refresh interval (seconds) for datasource feeds on SaaS installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS", "60"))
+    # Maximum datasource feeds across shown dashboards in one workspace.
+    DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
+    # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
+    DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # The longest one run of a live (datasource) feed may take in the telemetry ticker, its reads included, in
+    # seconds; past it the run has failed and the tick goes on. Longer than DASHBOARD_TELEMETRY_TIMEOUT_SECONDS, so
+    # the query's own timeout comes first.
+    DASHBOARD_LIVE_FEED_DEADLINE_SECONDS: int = int(os.getenv("DASHBOARD_LIVE_FEED_DEADLINE_SECONDS", "15"))
+    # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
+    DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
+    # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
+    DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # uvicorn's worker processes in this server (PRD-262 US-029: the image's ENV, envs/api.defaults, resolved by
+    # docker-entrypoint.sh). Read here so the code can tell one process from several: a dashboard's live stream
+    # needs Redis to reach every worker's viewers, and is refused with several workers and no Redis.
+    WEB_CONCURRENCY: int = _worker_count()
+    # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
+    # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
+    # PRD-309 Wave 2 / ENT-021 D-193: Locked Enterprise cluster telemetry proxy settings.
+    # Base URL of the in-cluster automatos-telemetry-proxy (when set alongside TELEMETRY_PROXY_AUTH_FILE,
+    # enables server-locked auth_mode="cluster_proxy" and 1-click cluster Prometheus onboarding).
+    TELEMETRY_PROXY_URL: str = (os.getenv("TELEMETRY_PROXY_URL") or "").strip().rstrip("/")
+    TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
+    TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
+    TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
+    # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
+    # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
+    # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
+    MODULE_PAGES_V1_UNTIL: date = date.fromisoformat(os.getenv("MODULE_PAGES_V1_UNTIL", "2027-03-31").strip())
     # Rooms (PRD-289 Wave 1): a chat with members, people and agents (core/models/rooms.py, services/rooms).
     # Off by default: until Wave 1 is complete and it is on, the room routes answer 404.
+    # A mention's push (Wave 4) also needs Redis (REDIS_URL) for its once-only mark: without Redis no
+    # mention push is sent and a warning is logged; the mention is still in the room.
     ROOMS_ENABLED: bool = os.getenv("ROOMS_ENABLED", "false").strip().lower() == "true"
     # The most active members a room holds, people and agents together; of them, the most agents.
     ROOM_MAX_MEMBERS: int = int(os.getenv("ROOM_MAX_MEMBERS", "50"))
@@ -2561,12 +2758,66 @@ class Config:
     ROOM_MAX_MENTIONS_PER_MESSAGE: int = int(os.getenv("ROOM_MAX_MENTIONS_PER_MESSAGE", "3"))
     # The room's most recent messages a mentioned agent is given, with their authors (§5.4).
     ROOM_CONTEXT_MESSAGES: int = int(os.getenv("ROOM_CONTEXT_MESSAGES", "20"))
+    # The room's shared field (PRD-289 Wave 3, §5.8): the longest text one entry may hold, in characters, and
+    # the most entries one agent's turn may keep in it. Past either the write is refused, never cut.
+    ROOM_FIELD_ENTRY_MAX_CHARS: int = int(os.getenv("ROOM_FIELD_ENTRY_MAX_CHARS", "4000"))
+    ROOM_FIELD_WRITES_PER_TURN: int = int(os.getenv("ROOM_FIELD_WRITES_PER_TURN", "5"))
+    # The most entries one room's field holds: before a new one would pass it, its decayed entries go, then its
+    # weakest (never its current summary).
+    ROOM_FIELD_MAX_ENTRIES: int = int(os.getenv("ROOM_FIELD_MAX_ENTRIES", "200"))
+    # The room's most recent messages an agent is given when the room's field holds entries (US-303): fewer than
+    # ROOM_CONTEXT_MESSAGES, since it can search the field and read earlier messages with the chat-history tool.
+    ROOM_CONTEXT_MESSAGES_WITH_FIELD: int = int(os.getenv("ROOM_CONTEXT_MESSAGES_WITH_FIELD", "8"))
+    # The most active scheduled tasks one room holds, set by its agents in its live turns (PRD-289 §5.11).
+    ROOM_MAX_SCHEDULED_TASKS: int = int(os.getenv("ROOM_MAX_SCHEDULED_TASKS", "10"))
+    # The most live Watches one room holds, report-only, on board tickets (PRD-289 §5.11).
+    ROOM_MAX_WATCHES: int = int(os.getenv("ROOM_MAX_WATCHES", "10"))
+    # The shortest gap, in minutes, between two runs of a recurring schedule set in a room (PRD-289 §5.11).
+    ROOM_SCHEDULE_MIN_INTERVAL_MINUTES: int = int(os.getenv("ROOM_SCHEDULE_MIN_INTERVAL_MINUTES", "15"))
+    # The most board tickets one agent's turn in a room files (PRD-289 §5.3); past it a filing is refused, never queued.
+    ROOM_TICKETS_PER_TURN: int = int(os.getenv("ROOM_TICKETS_PER_TURN", "5"))
+    # PRD-297 §5.7, §5.9 (US-401): max tickets handed to agents from one room turn and max open at once from one room.
+    ROOM_MAX_TICKETS_PER_TURN: int = int(os.getenv("ROOM_MAX_TICKETS_PER_TURN", "5"))
+    ROOM_MAX_OPEN_TICKETS: int = int(os.getenv("ROOM_MAX_OPEN_TICKETS", "20"))
+    # Agents ask agents in a room (PRD-289 Wave 2, §5.5). The asks deep one person's message may go (each ask
+    # of an asked agent adds one); the agent turns one person's message may cause (each ask one, each late
+    # reply that wakes its asker one more); the most seconds an asker waits for a reply inside its own turn;
+    # the most characters an ask holds; the seconds after which an unanswered ask times out.
+    AGENT_ASK_MAX_HOPS: int = int(os.getenv("AGENT_ASK_MAX_HOPS", "5"))
+    AGENT_ASK_MAX_TURNS: int = int(os.getenv("AGENT_ASK_MAX_TURNS", "10"))
+    AGENT_ASK_MAX_WAIT_SECONDS: int = int(os.getenv("AGENT_ASK_MAX_WAIT_SECONDS", "90"))
+    AGENT_ASK_BODY_MAX_CHARS: int = int(os.getenv("AGENT_ASK_BODY_MAX_CHARS", "4000"))
+    AGENT_ASK_EXPIRES_SECONDS: int = int(os.getenv("AGENT_ASK_EXPIRES_SECONDS", "900"))
     # The module host (PRD-288 Wave 1). The most a module's package may hold, in bytes: its manifest and
     # the text of its files together (services/module_host/packages.py). 2 MiB by default.
     MODULE_PACKAGE_MAX_BYTES: int = int(os.getenv("MODULE_PACKAGE_MAX_BYTES", str(2 * 1024 * 1024)))
+    # Module records (PRD-288 Wave 3, §11.2): the most one record's data may hold, in bytes, as JSON
+    # (services/module_host/records/rules.py). 64 KiB by default.
+    MODULE_RECORD_MAX_BYTES: int = int(os.getenv("MODULE_RECORD_MAX_BYTES", str(64 * 1024)))
+    # How often the job that removes records older than their type's remove_after_days runs, in seconds
+    # (D37, services/module_host/records/retention.py). Daily by default.
+    MODULE_RECORD_RETENTION_INTERVAL_SECONDS: int = int(os.getenv("MODULE_RECORD_RETENTION_INTERVAL_SECONDS", "86400"))
+    # An agent's record tools (PRD-290 §5.3, US-104): the most record writes one turn makes through them, and the
+    # most seconds a read waits for a field to change (a larger wait asked for is cut to this).
+    MODULE_RECORD_TOOL_WRITES_PER_TURN: int = int(os.getenv("MODULE_RECORD_TOOL_WRITES_PER_TURN", "20"))
+    MODULE_RECORD_WAIT_MAX_SECONDS: int = int(os.getenv("MODULE_RECORD_WAIT_MAX_SECONDS", "60"))
+    # PRD-297 §5.1, §5.9 (US-101): the most modules one agent may be set to work with in its configuration.
+    AGENT_MAX_MODULES: int = int(os.getenv("AGENT_MAX_MODULES", "10"))
+    # PRD-311 D1: the most workspace telemetry datasources one agent may be granted in its configuration.
+    AGENT_MAX_TELEMETRY_DATASOURCES: int = int(os.getenv("AGENT_MAX_TELEMETRY_DATASOURCES", "10"))
+    # PRD-297 §5.4, §5.9 (US-201): the most tools one built-in module may register.
+    MODULE_MAX_TOOLS: int = int(os.getenv("MODULE_MAX_TOOLS", "20"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"
     # (an email address, a page, a sentence). Empty by default: the screen then names no one.
     MODULES_CONTACT: str = os.getenv("MODULES_CONTACT", "").strip()
+    # The operator's list (PRD-290 §5.1, D1): the ids of modules (<namespace>.<slug>) the person who runs
+    # this install allows although they have a service or built-in part, comma-separated. It widens only
+    # core's default answer: a registered provider and a hosted plan's list still answer first
+    # (services/module_host/entitlement.py, which ignores an entry that is not a module id, with one
+    # warning naming it). Empty by default: only modules made of data parts are allowed.
+    MODULES_ALLOWED: tuple[str, ...] = tuple(
+        name.strip() for name in os.getenv("MODULES_ALLOWED", "").split(",") if name.strip()
+    )
     # Built-in modules (PRD-288 Wave 2, D25): the importable Python packages of built-in module code that
     # start-up loads (services/module_host/built_in/loader.py), comma-separated. Empty by default: core then
     # imports no built-in code, and serves exactly the routes it serves without it.
@@ -3056,7 +3307,8 @@ class Config:
         - Clerk sign-in (``saas``) requires the Clerk env (``CLERK_JWKS_URL`` +
           ``CLERK_SECRET_KEY``). A saas boot with no Clerk is a misconfiguration,
           not a silent anonymous downgrade (the one real danger, review §5.3) —
-          it must be a loud boot failure.
+          it must be a loud boot failure. It also requires ``REQUIRE_AUTH`` true
+          (``_require_sign_in_on_clerk_edition``).
         - The anonymous operator (``local``) requires a ``DEFAULT_WORKSPACE_ID`` —
           the single local workspace the auto-authenticated local session resolves
           to (W6 seeds it). It requires NO Clerk env.
@@ -3105,6 +3357,7 @@ class Config:
                     "unauthenticated). Set the Clerk env, or set AUTH_EDITION=local "
                     "for a no-login local instance."
                 )
+            self._require_sign_in_on_clerk_edition()
         elif capabilities.anonymous_operator:
             if not (self.DEFAULT_WORKSPACE_ID or "").strip():
                 raise RuntimeError(
@@ -3122,6 +3375,34 @@ class Config:
                                       **self._install_model_env(),
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
+        self._validate_outbound_private_allow(capabilities)
+
+    def _validate_outbound_private_allow(self, capabilities: object) -> None:
+        from core.security.outbound_allow import validate_outbound_private_allow
+        validate_outbound_private_allow(
+            self.OUTBOUND_PRIVATE_ALLOW,
+            allow_private=not getattr(capabilities, "hosts_automatos_cloud", False),
+        )
+        if self.GIT_PROXY_BASE_URL:
+            from services.git_proxy.grants import validate_proxy_base_url
+            try:
+                validate_proxy_base_url(self.GIT_PROXY_BASE_URL)
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+    def _require_sign_in_on_clerk_edition(self) -> None:
+        """The hosted edition (``AUTH_EDITION=saas``, Clerk sign-in) starts only with
+        ``REQUIRE_AUTH`` true. It is the one edition that reads ``REQUIRE_AUTH`` from the
+        environment: ``local`` forces it false and ``enterprise`` forces it true.
+
+        Raises ``RuntimeError`` (aborting boot) when it is false.
+        """
+        if not self.REQUIRE_AUTH:
+            raise RuntimeError(
+                "AUTH_EDITION=saas requires REQUIRE_AUTH=true: the hosted edition does not start "
+                "with sign-in off. Unset REQUIRE_AUTH (it defaults to true) or set it to true, or "
+                "set AUTH_EDITION=local for a no-login local instance."
+            )
 
     def _install_model_env(self) -> dict[str, object]:
         """Raw env snapshot for PRD-284 install-wide model lock validation.
@@ -3350,11 +3631,11 @@ TOOL_FAMILIES: dict[str, list] = {
     "codegraph": ["platform_codegraph_"],  # prefix — all 9 first-class CodeGraph tools
     "nl2sql": [
         "platform_query_data",              # the NL2SQL data query
-        "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_workspace_stats",
-        "platform_get_success_rate", "platform_get_completion_time", "platform_get_error_rates",
-        "platform_get_queue_depth", "platform_get_efficiency_score", "platform_get_cost_per_execution",
-        "platform_get_peak_hours", "platform_get_bottlenecks", "platform_get_predictive_alerts",
-        "platform_get_agent_ranking",
+        "platform_get_llm_usage", "platform_get_cost_breakdown", "platform_workspace_stats", "platform_get_success_rate",
+        "platform_get_completion_time", "platform_get_error_rates", "platform_get_queue_depth", "platform_get_efficiency_score",
+        "platform_get_cost_per_execution", "platform_get_peak_hours", "platform_get_bottlenecks", "platform_get_predictive_alerts",
+        "platform_get_agent_ranking", "platform_get_llm_summary", "platform_get_model_comparison",
+        "platform_get_cost_projections", "platform_get_cost_recommendations", "platform_get_rag_feedback_stats",
     ],
     "team": [
         "platform_list_members", "platform_invite_member",

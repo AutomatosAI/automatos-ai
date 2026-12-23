@@ -15,6 +15,8 @@ const SOCKET_LABELS: Readonly<Record<string, string>> = {
   records: 'Records',
   screens: 'Screens',
   service: 'Service',
+  rooms: 'Room kinds',
+  toolset: 'Toolset',
 }
 
 const FORM_LABELS: Readonly<Record<string, string>> = {

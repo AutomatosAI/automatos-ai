@@ -46,6 +46,7 @@ from contextvars import ContextVar
 from typing import Any, MutableMapping, Optional
 
 from config import config
+from core import editions
 # PRD-282 US-301: LOG_FORMAT and LOG_LEVEL, the JSON line, and uvicorn's own lines (standard library only).
 from core.monitoring import log_settings
 from core.monitoring.json_log_format import JsonLineFormatter
@@ -391,11 +392,39 @@ CREDENTIALS_LOGGER = "core.credentials"
 # (core.utils.logging_adapter.install_request_context_logging).
 TEXT_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
+# The mark ``setup_logging`` puts on each root handler it creates: ``apply_log_level`` moves only those. A
+# handler someone else added keeps its own level (core.seeds.fingerprint.ErrorWatch counts ERROR records;
+# lowered, it would count INFO lines as errors).
+OWN_HANDLER_MARK = "automatos_follows_log_level"
+
+
+def _own(handler: logging.Handler) -> logging.Handler:
+    """``handler``, marked as one ``setup_logging`` created."""
+    setattr(handler, OWN_HANDLER_MARK, True)
+    return handler
+
 
 def _console_formatter(service: str, log_format: str) -> logging.Formatter:
     if log_format == log_settings.LOG_FORMAT_JSON:
         return JsonLineFormatter(service, config.AUTOMATOS_VERSION, request_log_fields)
     return logging.Formatter(TEXT_FORMAT)
+
+
+def _resolve_startup_logging(
+    log_format: Optional[str], level: Optional[int]
+) -> tuple[int, str, list[str]]:
+    """Resolve effective startup level, format, and warnings (enforcing #1659 edition guard)."""
+    format_raw = config.LOG_FORMAT if log_format is None else log_format
+    warnings = list(log_settings.unusable(format_raw, config.LOG_LEVEL if level is None else None))
+    if level is None:
+        level, debug_warning = log_settings.effective_log_level(
+            config.LOG_LEVEL,
+            edition=editions.current_name(),
+            allow_debug=config.ALLOW_DEBUG_LOGS,
+        )
+        if debug_warning:
+            warnings.append(debug_warning)
+    return level, log_settings.log_format(format_raw), warnings
 
 
 def setup_logging(
@@ -409,7 +438,7 @@ def setup_logging(
     """Configure Python logging with both console and log-relay output.
 
     Args:
-        service: Service name (e.g. "automatos-backend", "agent-opt-worker")
+        service: Service name (e.g. "automatos-backend", "workspace-worker")
         level: Logging level (default: LOG_LEVEL, INFO when unset)
         relay_url: Override LOG_RELAY_URL env var
         environment: Override ENVIRONMENT env var
@@ -423,10 +452,8 @@ def setup_logging(
     Returns:
         Root logger (already configured)
     """
-    format_raw = config.LOG_FORMAT if log_format is None else log_format
-    unusable = log_settings.unusable(format_raw, config.LOG_LEVEL if level is None else None)
-    level = log_settings.log_level(config.LOG_LEVEL) if level is None else level
-    console_formatter = _console_formatter(service, log_settings.log_format(format_raw))
+    level, resolved_format, warnings = _resolve_startup_logging(log_format, level)
+    console_formatter = _console_formatter(service, resolved_format)
     root = logging.getLogger()
     root.setLevel(level)
     logging.getLogger(CREDENTIALS_LOGGER).setLevel(max(level, logging.INFO))
@@ -445,7 +472,7 @@ def setup_logging(
 
     # Console handler (always present)
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
-        console = logging.StreamHandler()
+        console = _own(logging.StreamHandler())
         console.setLevel(level)
         console.setFormatter(console_formatter)
         root.addHandler(console)
@@ -453,11 +480,11 @@ def setup_logging(
     # Log-relay handler (ships to Loki via log-relay)
     should_enable = enable_relay if enable_relay is not None else LOG_RELAY_ENABLED
     if should_enable:
-        relay = LogRelayHandler(
+        relay = _own(LogRelayHandler(
             url=relay_url or LOG_RELAY_URL,
             service=service,
             environment=environment or ENVIRONMENT,
-        )
+        ))
         relay.setLevel(level)
         root.addHandler(relay)
 
@@ -467,9 +494,41 @@ def setup_logging(
     level_server_lines(level)
     guard_request_logs()
     guard_access_log_digests()   # PRD-264 FR-17: no checked file hash in the access log
-    for warning in unusable:
+    for warning in warnings:
         logging.getLogger(__name__).warning(warning)
     return root
+
+
+def apply_log_level(level: str) -> bool:
+    """Put the root logger, the root handlers ``setup_logging`` created and uvicorn's loggers at ``level`` (a
+    level name, any case), and change nothing else.
+
+    A root handler someone else added keeps its level (``OWN_HANDLER_MARK``). The format, the formatters and
+    the floors ``setup_logging`` gave the HTTP libraries and the credential loggers stay as they are. A name
+    logging cannot use is refused: one warning (never the value), the level stays as it was, and the answer
+    is False.
+    """
+    name = level.strip().upper() if isinstance(level, str) else ""
+    if name not in log_settings.LOG_LEVELS:
+        logging.getLogger(__name__).warning(
+            "The log level was not changed: it must be one of %s.", ", ".join(log_settings.LOG_LEVELS))
+        return False
+    value, debug_warning = log_settings.effective_log_level(
+        name,
+        edition=editions.current_name(),
+        allow_debug=config.ALLOW_DEBUG_LOGS,
+    )
+    if debug_warning:
+        logging.getLogger(__name__).warning(debug_warning)
+        name = log_settings.DEFAULT_LOG_LEVEL
+    root = logging.getLogger()
+    root.setLevel(value)
+    for handler in root.handlers:
+        if getattr(handler, OWN_HANDLER_MARK, False):
+            handler.setLevel(value)
+    level_server_lines(value)
+    logging.getLogger(__name__).info("The log level is now %s.", name)
+    return True
 
 
 # ─────────────────────────────────────────────

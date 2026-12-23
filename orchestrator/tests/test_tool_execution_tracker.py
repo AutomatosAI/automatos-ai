@@ -52,6 +52,29 @@ def test_default_tool_capped_at_limit():
     assert skip
 
 
+def test_an_mcp_out_tool_gets_its_own_higher_ceiling():
+    """PRD-295: a dish of six foods is six distinct catalogue lookups. An MCP-Out tool counts to
+    ``mcp_default`` (12), not the catch-all ``default`` (5)."""
+    tracker = ToolExecutionTracker()
+    cap = tracker.TOOL_RETRY_LIMITS['mcp_default']
+    assert cap > tracker.TOOL_RETRY_LIMITS['default']
+    name = "mcp_wgercatalogue_search_ingredients"
+    for i in range(cap + 2):
+        skip, _ = tracker.should_skip_execution(name, {"query": f"food {i}"})
+        if not skip:
+            tracker.record_execution(name, {"query": f"food {i}"})
+
+    assert tracker.tool_counts.get(name) == cap
+    skip, reason = tracker.should_skip_execution(name, {"query": "one more"})
+    assert skip and f"({cap})" in reason
+
+
+def test_a_name_that_only_starts_with_mcp_keeps_the_default_ceiling():
+    tracker = ToolExecutionTracker()
+    assert tracker._resolve_limit("mcp_") == tracker.TOOL_RETRY_LIMITS['default']
+    assert tracker._resolve_limit("mcp_Bad Server_tool") == tracker.TOOL_RETRY_LIMITS['default']
+
+
 # ── Exact-argument dedup ────────────────────────────────────────────
 
 

@@ -20,6 +20,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, result_shown
+
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
@@ -51,7 +53,8 @@ def _step_summaries(step_results: List[Mapping[str, Any]]) -> List[Dict[str, Any
     """Each stored step as Auto reads it, numbered as the playbook numbers it."""
     return [{"step": s.get("order"), "agent": s.get("agent_name"), "status": s.get("status", "unknown"),
              "output_preview": s.get("output_preview", ""), "error": s.get("error"),
-             "whole_output_kept": bool(s.get("log_url"))}
+             "whole_output_kept": bool(s.get("log_url")),
+             **{key: s[key] for key in REVIEW_KEYS if key in s}}  # PRD-298: a review's verdict, a redo's round
             for s in step_results if isinstance(s, Mapping)]
 
 
@@ -59,7 +62,8 @@ def step_output(step_results: List[Mapping[str, Any]], order: Any) -> Dict[str, 
     """Step ``order``'s whole answer and what it saved, from its log; or why not."""
     from services.playbook_run_result import read_step_log, saved_values
 
-    stored = next((s for s in step_results if isinstance(s, Mapping) and str(s.get("order")) == str(order)), None)
+    # PRD-298: a step a review gate ran again answers with its latest run.
+    stored = result_shown(step_results, lambda step: str(step) == str(order))
     if stored is None:
         return {"step": order, "error": f"This run has no step {order}."}
     if not stored.get("log_url"):
@@ -89,14 +93,18 @@ def _results(db: Session, workspace_id: Any, view: Dict[str, Any], step: Any) ->
 
 def gives_the_runs_results(handler: Handler) -> Handler:
     """Wrap ``get_playbook_execution``: a run by its card number, and its results.
-    A widget turn's visitor view is left as it is (F155)."""
+    A widget turn's visitor view is left as it is (F155). PRD-299 US-103: a server key holding
+    playbooks:read reads the results as the owner does, the question a run stopped on included
+    (``playbook_key_reads``), and finds a run by its card's number only when it also holds tasks:read
+    (a card's number is the board's)."""
     @functools.wraps(handler)
     async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-        from core.security.surface import widget_turn
+        from core.auth.scopes import PLAYBOOKS_READ, TASKS_READ
+        from core.security.surface import visitor_view
 
-        if widget_turn():
+        if visitor_view(PLAYBOOKS_READ):
             return await handler(db, workspace_id, params)
-        run_id = _run_id_for_card(db, workspace_id, params.get("execution_id"))
+        run_id = None if visitor_view(TASKS_READ) else _run_id_for_card(db, workspace_id, params.get("execution_id"))
         asked = {**params, "execution_id": run_id} if run_id else params
         result = await handler(db, workspace_id, asked)
         if not (isinstance(result, dict) and result.get("success") and isinstance(result.get("execution"), dict)):

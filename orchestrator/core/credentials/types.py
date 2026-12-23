@@ -1205,6 +1205,14 @@ ALL_CREDENTIAL_TYPES = [
         "description": "Basic HTTP authentication credentials",
         "schema_definition": [
             {
+                "displayName": "Base URL",
+                "name": "base_url",
+                "type": "string",
+                "required": False,
+                "placeholder": "https://api.example.com",
+                "description": "Optional HTTPS origin for custom connector packs using HTTP Basic auth",
+            },
+            {
                 "displayName": "Username",
                 "name": "username",
                 "type": "string",
@@ -1266,7 +1274,306 @@ ALL_CREDENTIAL_TYPES = [
         },
         "is_system": True
     },
-    
+
+    # ========================================================================
+    # PRD-295 PLANE 1: IN-CORE AUTH DRIVERS (GITHUB APP & OAUTH2 PKCE)
+    # ========================================================================
+    {
+        "name": "github_app",
+        "display_name": "GitHub App",
+        "category": "development",
+        "icon": "git-branch",
+        "domain": "github.com",
+        "description": "Workspace-scoped GitHub App installation minting short-lived single-repo tokens (supports GitHub.com and GitHub Enterprise Server)",
+        "documentation_url": "https://docs.github.com/en/apps",
+        "schema_definition": [
+            {
+                "displayName": "App ID",
+                "name": "app_id",
+                "type": "string",
+                "required": True,
+                "description": "Numeric GitHub App ID"
+            },
+            {
+                "displayName": "Installation ID",
+                "name": "installation_id",
+                "type": "string",
+                "required": True,
+                "description": "Target GitHub App Installation ID"
+            },
+            {
+                "displayName": "Private Key (PEM)",
+                "name": "private_key_pem",
+                "type": "password",
+                "required": True,
+                "typeOptions": {"password": True},
+                "description": "RSA private key in PEM format used to sign short-lived RS256 App JWTs"
+            },
+            {
+                "displayName": "API Base URL",
+                "name": "api_base_url",
+                "type": "string",
+                "required": False,
+                "default": "https://api.github.com",
+                "description": "GitHub API root (override for GitHub Enterprise Server, e.g. https://github.corp.internal/api/v3)"
+            },
+            {
+                "displayName": "Webhook Secret",
+                "name": "webhook_secret",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True},
+                "description": "Optional HMAC-SHA256 secret verifying inbound GitHub webhooks"
+            },
+            {
+                "displayName": "Allowed Repositories",
+                "name": "allowed_repositories",
+                "type": "string",
+                "required": False,
+                "description": "Optional comma-separated owner/repo allowlist restricting token minting"
+            }
+        ],
+        "is_system": True
+    },
+    {
+        "name": "oauth2_app_connection",
+        "display_name": "OAuth 2.0 App Connection (PKCE)",
+        "category": "api",
+        "icon": "key",
+        "description": "In-core OAuth 2.0 Authorization Code + S256 PKCE connection with workspace or per-user scope isolation",
+        "schema_definition": [
+            {
+                "displayName": "Provider",
+                "name": "provider",
+                "type": "string",
+                "required": True,
+                "description": "Short provider identifier (e.g. linear, jira, slack, hubspot)"
+            },
+            {
+                "displayName": "Client ID",
+                "name": "client_id",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Client Secret",
+                "name": "client_secret",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Authorize URL",
+                "name": "authorize_url",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Token URL",
+                "name": "token_url",
+                "type": "string",
+                "required": True
+            },
+            {
+                "displayName": "Scopes",
+                "name": "scopes",
+                "type": "string",
+                "required": False,
+                "default": ""
+            },
+            {
+                "displayName": "Scope Kind",
+                "name": "scope_kind",
+                "type": "options",
+                "required": True,
+                "default": "workspace",
+                "typeOptions": {
+                    "options": [
+                        {"name": "Workspace Shared", "value": "workspace"},
+                        {"name": "Personal User", "value": "user"}
+                    ]
+                }
+            },
+            {
+                "displayName": "Owner User ID",
+                "name": "owner_user_id",
+                "type": "hidden",
+                "required": False
+            },
+            {
+                "displayName": "Access Token",
+                "name": "access_token",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Refresh Token",
+                "name": "refresh_token",
+                "type": "password",
+                "required": False,
+                "typeOptions": {"password": True}
+            },
+            {
+                "displayName": "Expires At (ISO-8601 UTC)",
+                "name": "expires_at",
+                "type": "hidden",
+                "required": False
+            }
+        ],
+        "is_system": True
+    },
+
+    {
+        "name": "mtls_client_cert",
+        "display_name": "mTLS Client Certificate",
+        "category": "infrastructure",
+        "icon": "shield",
+        "description": "Mutual TLS client certificate and private key for private/enterprise endpoints (PRD-296 S3.1)",
+        "schema_definition": [
+            {
+                "displayName": "Client Certificate (PEM)",
+                "name": "client_cert_pem",
+                "type": "string",
+                "required": True,
+                "description": "PEM-encoded X.509 client certificate",
+                "typeOptions": {"rows": 6},
+            },
+            {
+                "displayName": "Client Private Key (PEM)",
+                "name": "client_key_pem",
+                "type": "password",
+                "required": True,
+                "description": "PEM-encoded private key (never returned in API responses)",
+                "typeOptions": {"password": True, "rows": 6},
+            },
+            {
+                "displayName": "CA Bundle (PEM)",
+                "name": "ca_bundle_pem",
+                "type": "string",
+                "required": False,
+                "description": "Optional custom PEM CA certificate bundle",
+                "typeOptions": {"rows": 6},
+            },
+            {
+                "displayName": "Allowed Host",
+                "name": "allowed_host",
+                "type": "string",
+                "required": False,
+                "description": "Optional target hostname pin for this mTLS certificate",
+            },
+        ],
+        "is_system": True,
+    },
+
+    {
+        "name": "aws_iam_workload_identity",
+        "display_name": "AWS IAM Workload Identity (SigV4)",
+        "category": "cloud",
+        "icon": "cloud",
+        "description": "Workload-identity AWS SigV4 signing via IRSA or EKS Pod Identity (no static keys)",
+        "schema_definition": [
+            {
+                "displayName": "AWS Service",
+                "name": "service",
+                "type": "string",
+                "required": True,
+                "description": "Allowlisted AWS service name (e.g. execute-api, bedrock-runtime, s3, logs)",
+            },
+            {
+                "displayName": "AWS Region",
+                "name": "region",
+                "type": "string",
+                "required": True,
+                "description": "AWS region (e.g. us-east-1, eu-west-1)",
+            },
+            {
+                "displayName": "Role ARN",
+                "name": "role_arn",
+                "type": "string",
+                "required": True,
+                "description": "Workspace-scoped IAM Role ARN assumed via workload identity",
+            },
+            {
+                "displayName": "Allowed Host",
+                "name": "allowed_host",
+                "type": "string",
+                "required": False,
+                "description": "Optional target endpoint hostname pin",
+            },
+        ],
+        "is_system": True,
+    },
+    {
+        "name": "telemetry_bearer_token",
+        "display_name": "Telemetry Bearer Token (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "Bearer token for read-only Prometheus or Loki telemetry datasources (local encrypted or external vault)",
+        "schema_definition": [
+            {
+                "displayName": "Bearer Token",
+                "name": "token",
+                "type": "password",
+                "required": True,
+                "description": "Bearer token sent in Authorization header",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
+    {
+        "name": "telemetry_basic_auth",
+        "display_name": "Telemetry Basic Auth (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "HTTP Basic credentials for read-only Prometheus or Loki telemetry datasources",
+        "schema_definition": [
+            {
+                "displayName": "Username",
+                "name": "username",
+                "type": "string",
+                "required": True,
+                "description": "HTTP Basic username",
+            },
+            {
+                "displayName": "Password",
+                "name": "password",
+                "type": "password",
+                "required": True,
+                "description": "HTTP Basic password or API token",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
+    {
+        "name": "telemetry_custom_header",
+        "display_name": "Telemetry Custom Header (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "Custom authentication header for read-only Prometheus or Loki telemetry datasources",
+        "schema_definition": [
+            {
+                "displayName": "Header Name",
+                "name": "header_name",
+                "type": "string",
+                "required": True,
+                "placeholder": "X-API-Key",
+                "description": "HTTP header name",
+            },
+            {
+                "displayName": "Header Value",
+                "name": "header_value",
+                "type": "password",
+                "required": True,
+                "description": "Secret header value",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
+
     # Add more credential types here... (n8n has 400+)
     # This is a curated subset - the system supports unlimited custom types
 ]

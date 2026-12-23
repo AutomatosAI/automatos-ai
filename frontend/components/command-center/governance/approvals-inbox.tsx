@@ -5,8 +5,10 @@
  *
  * The front door for durable approval grants: pending grants first (subject,
  * tool, risk tier, Art.14 oversight rationale, estimated cost, requested/expires),
- * decided grants below with a status filter. Grant / Deny call the API gated to
- * owners, admins and editors (PRD-266 D16; a viewer's 403 says so plainly),
+ * then the ones nobody waits for any more, folded (PRD-315 2.1, ./expired-approvals),
+ * decided grants below with a status filter. Pending holds what a person can still act on,
+ * so its number is the Command Center's for approvals. Grant / Deny call the API gated to
+ * owners, admins and editors (PRD-266 D16; a member's or viewer's 403 says so plainly),
  * Revoke the ws-admin-gated one (PRD-196 S2); each refreshes on decision.
  *
  * Reuses the approval cards' oversight presentation (OversightNote: the tier
@@ -14,6 +16,7 @@
  */
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { Check, X, Ban, Clock, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
@@ -31,22 +34,21 @@ import {
   useRejectMission,
   useUpdateMissionPlan,
 } from '@/hooks/use-missions-api'
-import type { ApprovalGrant } from '@/lib/api-client'
-import { ownerLine } from '@/lib/grant-owner'
-import { grantsLoadErrorLine } from '@/lib/grant-refusal'
+import { countShown, groupApprovals, isOpenQuestion, type ListedGrant } from '@/lib/governance/approval-groups'
+import { ownerLine, ticketLabel } from '@/lib/grant-owner'
+import { useCanAct } from '../use-can-act'
+import { ExpiredApprovals } from './expired-approvals'
+import { decisionFailedLine, decisionLine, grantAction, grantSubject, whenLabel } from './grant-words'
+import { APPROVALS_REFUSAL_LINE, grantsLoadErrorLine } from '@/lib/grant-refusal'
 import { executedOutcomeLine, executedResultOf, refusedClickLine } from '@/lib/grant-outcome'
+import { QUESTIONS_HREF } from '@/lib/ticket-links'
 import type { MissionResponse } from '@/types/missions'
 
 const PENDING = 'pending'
 const DECIDED_STATUSES = ['granted', 'denied', 'revoked', 'expired'] as const
 const LOAD_ERROR = 'Could not load approvals.'
-
-function whenLabel(iso: string | null): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-}
+/** The most missions one read answers (`GET /api/missions`); its `total` counts them all. */
+const MISSIONS_PER_READ = 100
 
 function statusTone(status: string): string {
   switch (status) {
@@ -62,46 +64,53 @@ function statusTone(status: string): string {
   }
 }
 
-/** One grant with its decision buttons; a ticket shows its own (PRD-252 R1, ticket-approvals.tsx). */
-export function GrantCard({ grant }: { grant: ApprovalGrant }) {
+/**
+ * One grant with its decision buttons; a ticket shows its own (PRD-252 R1, ticket-approvals.tsx). PRD-292 §4.7: it
+ * names what it allows and its ticket by number and title, never `subject_type:id`; §4.10: a viewer reads it, and
+ * Grant, Deny and Revoke are not drawn.
+ */
+export function GrantCard({ grant }: { grant: ListedGrant }) {
   const grantMut = useGrantApproval()
   const denyMut = useDenyApproval()
   const revokeMut = useRevokeApproval()
+  const canAct = useCanAct()
   const busy = grantMut.isLoading || denyMut.isLoading || revokeMut.isLoading
 
   const act = async (
     mut: { mutateAsync: (id: number) => Promise<unknown> },
-    verb: string,
+    decision: 'granted' | 'denied' | 'revoked',
   ) => {
     try {
       const res = await mut.mutateAsync(grant.id)
       // P256-FIX-N17-2 (F444): a yes whose call failed says so, never "granted".
       const executed = mut === grantMut ? executedResultOf(res) : undefined
       if (executed?.success === false) toast.error(executedOutcomeLine(executed))
-      else toast.success(`Grant ${grant.id} ${verb}`)
+      else toast.success(decisionLine(grant, decision))
     } catch (err) {
       // P256-FIX-N17-3 (F439): an expired or replaced card says so, in the server's words.
-      toast.error(refusedClickLine(err, `Failed to ${verb.replace(/ed$/, '')} grant ${grant.id}`))
+      toast.error(refusedClickLine(err, decisionFailedLine(grant, decision)))
     }
   }
 
   const oversight = grant.oversight
   const cost = grant.estimated_cost_usd
+  // The owner line names the ticket when the server sent it; the subject names one it did not.
+  const subject = ticketLabel(grant.owner) ? null : grantSubject(grant)
 
   return (
     <div className="flex flex-col gap-2 rounded border border-border bg-background/50 p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium truncate">
-            {grant.tool_name || grant.subject_type}
-            <span className="text-xs text-muted-foreground"> · {grant.subject_type}:{grant.subject_id}</span>
+            {grantAction(grant)}
+            {subject && <span className="text-xs text-muted-foreground"> · {subject}</span>}
           </p>
           {ownerLine(grant.owner) && (
             <p className="text-xs text-muted-foreground mt-0.5 truncate">{ownerLine(grant.owner)}</p>
           )}
           <p className="text-xs text-muted-foreground mt-0.5">
             Requested {whenLabel(grant.requested_at)}
-            {grant.expires_at && <> · expires {whenLabel(grant.expires_at)}</>}
+            {grant.expires_at && <> · {grant.stopped_waiting === 'expired' ? 'expired' : 'expires'} {whenLabel(grant.expires_at)}</>}
             {cost && <> · est. ${cost}</>}
           </p>
         </div>
@@ -123,7 +132,7 @@ export function GrantCard({ grant }: { grant: ApprovalGrant }) {
         <p className="text-xs whitespace-pre-line break-words">{grant.question_md}</p>
       ) : grant.reason && <p className="text-xs text-muted-foreground">{grant.reason}</p>}
 
-      {grant.status === PENDING && (
+      {canAct && grant.status === PENDING && (
         <CardActions>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(denyMut, 'denied')} className={CARD_ACTION_BUTTON}>
             <X className={CARD_ACTION_ICON} /> Deny
@@ -133,7 +142,7 @@ export function GrantCard({ grant }: { grant: ApprovalGrant }) {
           </Button>
         </CardActions>
       )}
-      {grant.status === 'granted' && (
+      {canAct && grant.status === 'granted' && (
         <CardActions>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(revokeMut, 'revoked')} className={CARD_ACTION_BUTTON}>
             <Ban className={CARD_ACTION_ICON} /> Revoke
@@ -179,6 +188,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
   const approve = useApproveMission()
   const reject = useRejectMission()
   const updatePlan = useUpdateMissionPlan()
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the plan; Approve, Edit and Reject are not drawn
   const [editing, setEditing] = useState(false)
   const busy = approve.isLoading || reject.isLoading || updatePlan.isLoading
 
@@ -225,7 +235,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         <div className="min-w-0">
           <p className="text-sm font-medium truncate">
             {mission.goal || 'Mission'}
-            <span className="text-xs text-muted-foreground"> · mission</span>
+            <span className="text-xs text-muted-foreground"> · Mission</span>
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
             Requested {whenLabel(mission.created_at)}
@@ -267,7 +277,7 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         </ol>
       )}
 
-      <CardActions>
+      {canAct && <CardActions>
         <Button size="sm" variant="outline" disabled={busy} onClick={handleReject} className={CARD_ACTION_BUTTON}>
           <X className={CARD_ACTION_ICON} /> Reject
         </Button>
@@ -277,91 +287,123 @@ function MissionApprovalCard({ mission }: { mission: MissionResponse }) {
         <Button size="sm" disabled={busy} onClick={handleApprove} className={CARD_ACTION_BUTTON}>
           <Check className={CARD_ACTION_ICON} /> Approve
         </Button>
-      </CardActions>
+      </CardActions>}
     </div>
   )
 }
 
+/** What a person can still act on: missions waiting for their plan's approval, then approvals, newest first. */
+function PendingSection({ missions, missionCount, grants, listLength, questionsOpen }: {
+  readonly missions: readonly MissionResponse[]
+  readonly missionCount: number
+  readonly grants: readonly ListedGrant[]
+  /** How many rows the list the approvals came from holds: only one full of waiting approvals leaves some out. */
+  readonly listLength: number
+  readonly questionsOpen: boolean
+}) {
+  const count = grants.length + missionCount
+  return (
+    <section>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+        Pending {count > 0 && <span className="text-foreground">({grants.length === listLength ? countShown(count, listLength) : count})</span>}
+      </h3>
+      {count === 0 ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Clock className="h-4 w-4" /> No approvals pending. Auto is running within its guardrails.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {missions.map((m) => (
+            <MissionApprovalCard key={m.id} mission={m} />
+          ))}
+          {grants.map((g) => (
+            <GrantCard key={g.id} grant={g} />
+          ))}
+        </div>
+      )}
+      {questionsOpen && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          Agents have open questions too. <Link href={QUESTIONS_HREF} className="underline underline-offset-2 hover:text-foreground">Answer them in Questions</Link>
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** The answered approvals, with a filter by what the answer was. */
+function DecidedSection({ grants }: { readonly grants: readonly ListedGrant[] }) {
+  const [filter, setFilter] = useState<string>('all')
+  const shown = filter === 'all' ? grants : grants.filter((g) => g.status === filter)
+  return (
+    <section>
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Decided</h3>
+        <select
+          aria-label="Filter decided grants by status"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="rounded border border-border bg-background px-2 py-0.5 text-xs"
+        >
+          <option value="all">All</option>
+          {DECIDED_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </div>
+      {shown.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No decided grants{filter !== 'all' ? ` (${filter})` : ''}.</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {shown.map((g) => (
+            <GrantCard key={g.id} grant={g} />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+const NO_GRANTS: readonly ListedGrant[] = Object.freeze([])
+
 export function ApprovalsInbox() {
-  const { data, isLoading, isError, error } = useApprovalGrants()
+  // The pending approvals are read on their own, so old answers never push a waiting one off the list.
+  const approvals = useApprovalGrants(PENDING, 'approval')
+  const everything = useApprovalGrants()
   // PRD-200 S3: parked missions are the second pending source (client-composed
   // from the existing state-filtered list — Q4, no new route). A missions-query
   // failure must not blank the grants inbox, so it defaults to empty rather than
   // gating the whole surface.
-  const missionsQuery = useMissions({ state: 'awaiting_approval' })
-  const awaitingMissions = missionsQuery.data?.missions ?? []
-  const [decidedFilter, setDecidedFilter] = useState<string>('all')
+  const missions = useMissions({ state: 'awaiting_approval', limit: MISSIONS_PER_READ }).data
 
-  const { pending, decided } = useMemo(() => {
-    const grants = data?.grants ?? []
-    const p = grants.filter((g) => g.status === PENDING)
-    const d = grants.filter((g) => g.status !== PENDING)
-    return { pending: p, decided: d }
-  }, [data])
+  const listed: readonly ListedGrant[] = approvals.data?.grants ?? NO_GRANTS
+  const all: readonly ListedGrant[] = everything.data?.grants ?? NO_GRANTS
+  const { waiting, expired } = useMemo(() => groupApprovals(listed), [listed])
+  const decided = useMemo(() => all.filter((g) => g.status !== PENDING), [all])
 
-  const pendingCount = pending.length + awaitingMissions.length
-
-  const decidedShown = useMemo(
-    () => (decidedFilter === 'all' ? decided : decided.filter((g) => g.status === decidedFilter)),
-    [decided, decidedFilter],
-  )
-
-  if (isLoading) {
+  if (approvals.isLoading || everything.isLoading) {
     return <p className="text-sm text-muted-foreground p-3">Loading approvals…</p>
   }
-  if (isError) {
-    return <p className="text-sm text-muted-foreground p-3">{grantsLoadErrorLine(error, LOAD_ERROR)}</p>
+  if (approvals.isError || everything.isError) {
+    return (
+      <p className="text-sm text-muted-foreground p-3">
+        {grantsLoadErrorLine(approvals.error ?? everything.error, LOAD_ERROR, APPROVALS_REFUSAL_LINE)}
+      </p>
+    )
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <section>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-          Pending {pendingCount > 0 && <span className="text-foreground">({pendingCount})</span>}
-        </h3>
-        {pendingCount === 0 ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Clock className="h-4 w-4" /> No approvals pending. Auto is running within its guardrails.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {awaitingMissions.map((m) => (
-              <MissionApprovalCard key={m.id} mission={m} />
-            ))}
-            {pending.map((g) => (
-              <GrantCard key={g.id} grant={g} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section>
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Decided</h3>
-          <select
-            aria-label="Filter decided grants by status"
-            value={decidedFilter}
-            onChange={(e) => setDecidedFilter(e.target.value)}
-            className="rounded border border-border bg-background px-2 py-0.5 text-xs"
-          >
-            <option value="all">All</option>
-            {DECIDED_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </div>
-        {decidedShown.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No decided grants{decidedFilter !== 'all' ? ` (${decidedFilter})` : ''}.</p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {decidedShown.map((g) => (
-              <GrantCard key={g.id} grant={g} />
-            ))}
-          </div>
-        )}
-      </section>
+      <PendingSection
+        missions={missions?.missions ?? []}
+        missionCount={missions?.total ?? missions?.missions.length ?? 0}
+        grants={waiting}
+        listLength={listed.length}
+        questionsOpen={all.some(isOpenQuestion)}
+      />
+      <ExpiredApprovals grants={expired} listLength={listed.length} />
+      <DecidedSection grants={decided} />
     </div>
   )
 }

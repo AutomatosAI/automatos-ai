@@ -33,6 +33,9 @@ Rules enforced here, once:
   as author, refused when that agent (or the person it acts for) is not an
   active member, announced by ``notify_room_event`` and never by an
   ``auto_message`` notice. A personal chat's post is unchanged.
+- PRD-289 (§5.11): under a room's mark a post never falls back to the person's
+  Auto thread (none is made for it) and never lands in another room; under a
+  room's later mark it lands in that room or nowhere (``_off_the_marks_room``).
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.rooms import CHAT_KIND_ROOM
+from core.security.room_turn import current_room_turn
 from services.chat_parts import checked_parts
 
 logger = logging.getLogger(__name__)
@@ -181,12 +185,30 @@ def _is_room(chat: Any) -> bool:
     return getattr(chat, "kind", None) == CHAT_KIND_ROOM
 
 
+def _off_the_marks_room(chat: Any) -> bool:
+    """PRD-289: whether a post under a room's mark may not land in ``chat`` (None: no chat was honoured). Under any
+    room's mark: never the Auto-thread fallback and never another room. Under a later mark: nothing but its own room
+    (a later run's one output is its post there). A personal chat the post names and owns is left to the live turn,
+    as in Wave 1."""
+    turn = current_room_turn()
+    if turn is None:
+        return False
+    if chat is not None and _is_room(chat):
+        return str(chat.id) != str(turn.room_id)
+    return chat is None or turn.later
+
+
 def _target_chat(db: Session, ws_uuid: uuid.UUID, chat_id: Optional[str],
                  clerk_user_id: Optional[str], owner_int_id: Optional[int]):
     """The chat a background message lands in: the honoured originating chat, else the
     owner's Auto thread; None when neither is resolvable. The owner (clerk → int users.id)
-    is resolved once by the caller, for the ownership check and the Auto-thread fallback."""
+    is resolved once by the caller, for the ownership check and the Auto-thread fallback.
+    PRD-289: under a room's mark there is no fallback (``_off_the_marks_room``)."""
     target_chat = _honoured_chat(db, ws_uuid, chat_id, owner_int_id, clerk_user_id)
+    if _off_the_marks_room(target_chat):
+        logger.warning("[ChatMessenger] chat_id %s is not where a post under room %s's mark may land — nothing "
+                       "posted", chat_id, current_room_turn().room_id)
+        return None
     if target_chat is not None:
         return target_chat
     if owner_int_id is None:

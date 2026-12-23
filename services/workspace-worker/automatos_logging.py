@@ -273,6 +273,21 @@ def _console_formatter(service: str, log_format: str) -> logging.Formatter:
     return TextLineFormatter()
 
 
+def _resolve_startup_logging(level: Optional[int]) -> tuple[int, str, list[str]]:
+    """Resolve effective startup level, format, and warnings (enforcing #1659 edition guard)."""
+    format_raw, level_raw = worker_config.log_format_setting(), worker_config.log_level_setting()
+    warnings = list(log_settings.unusable(format_raw, level_raw if level is None else None))
+    if level is None:
+        level, debug_warning = log_settings.effective_log_level(
+            level_raw,
+            edition=worker_config.auth_edition_setting(),
+            allow_debug=worker_config.allow_debug_logs_setting(),
+        )
+        if debug_warning:
+            warnings.append(debug_warning)
+    return level, log_settings.log_format(format_raw), warnings
+
+
 def setup_logging(
     service: str,
     level: Optional[int] = None,
@@ -292,11 +307,7 @@ def setup_logging(
     Returns:
         Root logger
     """
-    format_raw, level_raw = worker_config.log_format_setting(), worker_config.log_level_setting()
-    unusable = log_settings.unusable(format_raw, level_raw if level is None else None)
-    log_format = log_settings.log_format(format_raw)
-    if level is None:
-        level = log_settings.log_level(level_raw)
+    level, log_format, warnings = _resolve_startup_logging(level)
 
     root = logging.getLogger()
     root.setLevel(level)
@@ -333,6 +344,6 @@ def setup_logging(
         )
 
     # PRD-282: a LOG_FORMAT or LOG_LEVEL it cannot use is the default, and says so once.
-    for warning in unusable:
+    for warning in warnings:
         logging.getLogger(service).warning(warning)
     return root

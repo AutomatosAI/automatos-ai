@@ -18,7 +18,7 @@ Semantics (decided PRD-223 §2 / D2):
 
 import json
 import logging
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from core.llm.model_policy_install import check_install_chat_model
 
@@ -27,6 +27,13 @@ logger = logging.getLogger(__name__)
 MODEL_POLICY_CATEGORY = "model_policy"
 ORCHESTRATOR_QUARANTINE_KEY = "orchestrator_quarantine"
 ORCHESTRATOR_ALLOWLIST_KEY = "orchestrator_allowlist"
+
+# Why a rule below bars a model: stable codes the model catalogue shows beside each rule's own reason
+# (PRD-287 US-301). The saves still answer with the reason alone.
+REFUSED_QUARANTINED = "quarantined"                       # the workspace's row (every agent)
+REFUSED_NOT_APPROVED_FOR_AUTO = "not_approved_for_auto"   # the workspace's row omits the orchestrator role
+REFUSED_QUARANTINED_FOR_AUTO = "quarantined_for_auto"     # the platform's orchestrator quarantine
+REFUSED_NOT_ON_AUTO_ALLOWLIST = "not_on_auto_allowlist"   # the platform's strict orchestrator allowlist
 
 # PRD-223 D4: the fixed role taxonomy (v1). A model is granted roles by the
 # promotion gate; 'orchestrator' is the highest-trust seat (Auto).
@@ -76,21 +83,34 @@ def check_orchestrator_model(model_id: str, *, provider: Optional[str] = None) -
     if not install_allowed:
         return False, install_reason
 
-    quarantined = _load_model_list(ORCHESTRATOR_QUARANTINE_KEY)
+    refusal = orchestrator_list_refusal(candidate, *orchestrator_lists())
+    if refusal is not None:
+        return False, refusal[1]
+    return True, "allowed"
+
+
+def orchestrator_lists() -> Tuple[List[str], List[str]]:
+    """The platform's (quarantine, allowlist) for the orchestrator seat, each read once. A reader that
+    judges many models (the model catalogue, PRD-287 US-301) reads them once and judges each with
+    ``orchestrator_list_refusal``."""
+    return _load_model_list(ORCHESTRATOR_QUARANTINE_KEY), _load_model_list(ORCHESTRATOR_ALLOWLIST_KEY)
+
+
+def orchestrator_list_refusal(candidate: str, quarantined: List[str],
+                              allowlist: List[str]) -> Optional[Tuple[str, str]]:
+    """(code, reason) when the platform's lists bar ``candidate`` from the orchestrator seat, else None:
+    a quarantined model always; with a non-empty allowlist (strict mode), any model not on it."""
     if candidate in quarantined:
-        return False, (
+        return REFUSED_QUARANTINED_FOR_AUTO, (
             f"model '{candidate}' is quarantined for the orchestrator role "
             "(model_policy.orchestrator_quarantine)"
         )
-
-    allowlist = _load_model_list(ORCHESTRATOR_ALLOWLIST_KEY)
     if allowlist and candidate not in allowlist:
-        return False, (
+        return REFUSED_NOT_ON_AUTO_ALLOWLIST, (
             f"model '{candidate}' is not on the orchestrator allowlist "
             "(model_policy.orchestrator_allowlist is in strict mode)"
         )
-
-    return True, "allowed"
+    return None
 
 
 def _check_workspace_approval_row(
@@ -125,15 +145,24 @@ def _check_workspace_approval_row(
     row = q.first()
     if row is None:
         return None
+    refusal = workspace_row_refusal(row, candidate, orchestrator_seat=orchestrator_seat)
+    return None if refusal is None else (False, refusal[1])
+
+
+def workspace_row_refusal(row: Any, candidate: str, *, orchestrator_seat: bool) -> Optional[Tuple[str, str]]:
+    """(code, reason) when a workspace's ``WorkspaceModel`` row bars ``candidate``, else None (defer to
+    platform policy): a quarantined row for every agent; for the orchestrator seat, a non-empty
+    ``approved_roles`` that omits 'orchestrator'. The model catalogue (PRD-287 US-301) judges the rows it
+    read once with this, as the saves judge the one row they read."""
     if getattr(row, "approval_status", None) == "quarantined":
-        return False, (
+        return REFUSED_QUARANTINED, (
             f"model '{candidate}' is quarantined in this workspace "
             "(workspace_models.approval_status)"
         )
     if orchestrator_seat:
         roles = list(getattr(row, "approved_roles", None) or [])
         if roles and "orchestrator" not in roles:
-            return False, (
+            return REFUSED_NOT_APPROVED_FOR_AUTO, (
                 f"model '{candidate}' is not approved for the "
                 f"orchestrator role in this workspace (approved roles: {roles})"
             )

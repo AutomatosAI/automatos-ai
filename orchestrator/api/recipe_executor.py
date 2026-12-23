@@ -38,13 +38,15 @@ from core.database.tls import create_app_engine as create_engine
 from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
 from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTemplate as WorkflowRecipe
-from core.security.surface import origin_surface, widget_scopes, widget_turn
+from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
+from core.security.surface import keyed_turn, origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
 from core.services.playbook_scratchpad import answer_for_next_step
 from core.services.playbook_step_refs import resolve_step_references, step_values
 from services.step_lessons import a_playbook_step_carries_its_lessons
 from services.playbook_usage import books_spend_to_the_run, books_the_step_to_its_agent  # F321
 from services.brand_hooks import a_playbook_step_is_on_brand
+from services.budgets.errors import is_spending_stop  # PRD-307
 from modules.tools.execution.held_context import acts_for_its_run  # P256-FIX-RVW-2
 from api.recipe_step_outcome import (  # P256-FIX-T6: a call waiting on the owner's click
     call_summary, is_waiting, normalize_tool_calls as _normalize_tool_calls, records_the_wait, waiting_on, with_the_wait)
@@ -91,27 +93,31 @@ async def _dispatch_playbook_event(
     agent_id: Optional[int] = None,
     agent_name: Optional[str] = None,
     status: str = "ok",
-) -> None:
+) -> frozenset:
     """Fire a playbook-related event through NotificationDispatcher.
 
     Uses the executor's DB session so the notification row joins whatever
     commit follows (per-step persist or final completion). Failures are
-    logged but never block playbook execution.
+    logged but never block playbook execution. Returns where the notice was
+    delivered (PRD-315 3.4: the run's report is not announced there again).
     """
     try:
         from core.services.notification_dispatcher import NotificationDispatcher
+        from core.services.notification_once import one_notice_each, told_so_far
 
         dispatcher = NotificationDispatcher(db, str(workspace_id))
-        await dispatcher.dispatch(
-            event_type=event_type,
-            title=title,
-            message=message,
-            link_type="playbook",
-            link_id=recipe_execution_id,
-            agent_id=agent_id,
-            agent_name=agent_name,
-            status=status,
-        )
+        with one_notice_each():
+            await dispatcher.dispatch(
+                event_type=event_type,
+                title=title,
+                message=message,
+                link_type="playbook",
+                link_id=recipe_execution_id,
+                agent_id=agent_id,
+                agent_name=agent_name,
+                status=status,
+            )
+            return told_so_far()
     except Exception:
         logger.error(
             "[recipe_direct] %s dispatch failed for %s",
@@ -119,6 +125,7 @@ async def _dispatch_playbook_event(
             recipe_execution_id,
             exc_info=True,
         )
+        return frozenset()
 
 
 # ---------------------------------------------------------------------------
@@ -350,6 +357,7 @@ async def _execute_step(
     total_steps: int = 1,
     recipe_execution_id: Optional[str] = None,
     progress: Optional[Callable[[], None]] = None,
+    calls_made: Optional[List[dict]] = None,
 ) -> dict:
     """
     Execute a single recipe step using the chatbot's exact component path.
@@ -370,6 +378,8 @@ async def _execute_step(
             Configurable per step via step.max_iterations, per agent via
             agent.configuration.max_iterations. If None, falls back to
             system_settings recipe.default_max_iterations.
+        calls_made: The list the step's tool calls are recorded on, so the caller still has
+            them when the step raises (PRD-307).
 
     Returns:
         Dict with status, result, and execution metadata.
@@ -390,7 +400,7 @@ async def _execute_step(
 
     from services.cli_ticket_lane import RECIPE_SOURCE_TYPE, is_cli_agent, run_cli_ticket_and_wait
     if is_cli_agent(db, agent.id):
-        if widget_turn():
+        if keyed_turn():
             return {"status": "error", "error": WIDGET_SESSION_REFUSAL,
                     "execution": {"tokens_used": 0, "tool_calls": [], "messages": []}}
         import uuid as _uuid
@@ -416,6 +426,7 @@ async def _execute_step(
     from modules.tools.services.composio_tool_service import ComposioToolService
     from core.composio.tool_executor import resolve_file_uploads
     from core.composio.deny_list import composio_action_denial_async
+    from core.composio.gate import composio_allowed
     from core.composio.off_loop import ComposioLookupTimeout, composio_lookup
     from core.composio.post_gate import post_action_refusal
     from modules.agents.factory.agent_factory import AgentFactory
@@ -474,7 +485,8 @@ async def _execute_step(
     composio_timed_out = False
     lookup_agent_id = agent.id
     lookup_prompt = prompt_for_hints or clean_prompt
-    if not widget_turn():
+    _composio_enabled = composio_allowed()
+    if not keyed_turn() and _composio_enabled:
         try:
             composio_result = await composio_lookup(
                 lambda session: ComposioToolService(session).get_tools_for_step(
@@ -497,7 +509,7 @@ async def _execute_step(
             f"[recipe_step] SDK search: strategy={composio_result.strategy} "
             f"actions={len(composio_result.action_set)} search_ms={composio_result.search_ms}"
         )
-    elif not widget_turn() and not composio_timed_out:
+    elif not keyed_turn() and _composio_enabled and not composio_timed_out:
         # Fallback: existing hint service with composio_execute mega-tool
         if composio_result:
             composio_result.strategy = "hint_fallback"
@@ -571,7 +583,7 @@ async def _execute_step(
 
     # 7. Generate + tool loop
     tool_router = get_tool_router()
-    all_tool_calls = []
+    all_tool_calls = calls_made if calls_made is not None else []
     _composio_call_cache: Dict[str, str] = {}  # dedup: "ACTION|args_hash" → cached result
     response = None
     owner_ask: Optional[Dict[str, Any]] = None  # F140: the step's question to the owner
@@ -640,6 +652,8 @@ async def _execute_step(
                             fallback_llm._tracking_ctx["execution_id"] = recipe_execution_id
                         response = await fallback_llm.generate_response(messages=messages, tools=tools)
                     except Exception as fallback_exc:
+                        if is_spending_stop(fallback_exc):
+                            raise
                         logger.error(
                             "[recipe_direct] Fallback model %s also failed at step %d iter %d: %s",
                             fallback_model, step_order, iteration, fallback_exc,
@@ -833,10 +847,14 @@ async def _execute_step(
                     "composio_direct": True,
                     "success": call_ok,
                 })
+                from modules.tools.untrusted_output import fence_external_tool_output
+                fenced_composio_text = fence_external_tool_output(
+                    result_text, source="composio", tool_name=tool_name, max_chars=20000,
+                )
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_id,
-                    "content": result_text[:20000],
+                    "content": fenced_composio_text,
                 })
                 continue
 
@@ -923,12 +941,13 @@ def _upload_step_log_to_s3(
     execution_id: str,
     step_order: int,
     log_data: Dict[str, Any],
+    run: int = 1,
 ) -> Optional[str]:
     """
     Upload full verbose step log to S3.
 
     Returns the S3 URL on success, None on failure.
-    Path: workspaces/{workspace_id}/logs/executions/{execution_id}/step_{order}.json
+    Path: workspaces/{workspace_id}/logs/executions/{execution_id}/step_{order}.json (step_{order}_run_{run}.json from a step's 2nd run, PRD-298)
     """
     try:
         from config import config
@@ -938,7 +957,8 @@ def _upload_step_log_to_s3(
         if not bucket:
             return None
 
-        s3_key = f"workspaces/{workspace_id}/logs/executions/{execution_id}/step_{step_order}.json"
+        name = f"step_{step_order}" if run <= 1 else f"step_{step_order}_run_{run}"
+        s3_key = f"workspaces/{workspace_id}/logs/executions/{execution_id}/{name}.json"
 
         ensure_bucket(bucket)
         s3 = get_s3_client()
@@ -990,6 +1010,7 @@ def _build_compact_step_result(
         "retries": step_result.get("retries", 0),
         "started_at": step_result.get("started_at"),
         "completed_at": step_result.get("completed_at"),
+        **{key: step_result[key] for key in REVIEW_KEYS if key in step_result},  # PRD-298 §4.7
     }
 
     if log_url:
@@ -1323,7 +1344,7 @@ async def _execute_recipe_inner(
         # --- Pre-execution: load Mem0 memories ---
         # F155: none for a run a widget turn started — they are the owner's runs.
         recipe_memories = None
-        if not widget_turn():
+        if not keyed_turn():
             try:
                 from core.services.playbook_memory_service import PlaybookMemoryService
                 memory_svc = PlaybookMemoryService(db=db)
@@ -1361,9 +1382,10 @@ async def _execute_recipe_inner(
         )
 
         # F140: a rerun after the owner answered carries the answers in every step's prompt.
-        from services.playbook_owner_ask import NEEDS_YOU, owner_answers_block, owner_question, stop_for_owner
+        from services.playbook_owner_ask import NEEDS_YOU, ask_owner_or_fail, owner_answers_block, owner_question
 
         owner_answers = owner_answers_block(execution.execution_metadata)
+        gated = GatedRun(steps)  # PRD-298: the loop's cursor; a review gate can send it back
 
         # Execute each step sequentially
         step_results: List[Dict[str, Any]] = []
@@ -1373,7 +1395,7 @@ async def _execute_recipe_inner(
         finished_steps: Dict[int, Dict[str, Any]] = {}
         execution_start = time.time()
 
-        for idx, step in enumerate(steps):
+        for idx, step in gated:
             # Cancellation check — re-read execution row to detect external cancel
             db.expire(execution)
             db.refresh(execution)
@@ -1393,9 +1415,9 @@ async def _execute_recipe_inner(
                 _persist_step_results(db, execution, step_results)
                 # F123: out of time after finished work: say so, and keep the work.
                 stop = _budget_stop(
-                    f"Out of time after step {idx} of {total_steps} "
+                    f"Out of time after step {gated.finished(idx)} of {total_steps} "
                     f"({_span(elapsed)}; budget {_span(total_timeout_sec)})",
-                    idx + 1, step_results, step_result,
+                    idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                 )
                 await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                       step_results=step_results, review_card=stop[1] if stop else None)
@@ -1413,9 +1435,8 @@ async def _execute_recipe_inner(
                 )
                 from services.budget_ceiling import playbook_can_afford
 
-                # Estimate this step at the average per-step spend so far (or a
-                # single step's floor when nothing has run yet).
-                per_step_est = (used_usd / max(1, idx)) if idx > 0 else 0.0
+                # This step at the average spend per step run so far (PRD-298: steps may repeat).
+                per_step_est = (used_usd / len(step_results)) if step_results else 0.0
                 if not playbook_can_afford(
                     ceiling_usd=ceiling_usd, used_usd=used_usd, next_step_usd=per_step_est
                 ):
@@ -1427,9 +1448,9 @@ async def _execute_recipe_inner(
                     _persist_step_results(db, execution, step_results)
                     # F123: the dollar ceiling stops the same honest way.
                     stop = _budget_stop(
-                        f"Budget ceiling ${ceiling_usd:.2f} reached after step {idx} of "
+                        f"Budget ceiling ${ceiling_usd:.2f} reached after step {gated.finished(idx)} of "
                         f"{total_steps} (${used_usd:.4f} spent)",
-                        idx + 1, step_results, step_result,
+                        idx + 1, step_results, step_result, gated.runs_of(idx) > 1,
                     )
                     await _fail_execution(db, recipe_execution_id, stop[0] if stop else msg,
                                           step_results=step_results, review_card=stop[1] if stop else None)
@@ -1439,7 +1460,7 @@ async def _execute_recipe_inner(
             step_order = step.get('order', idx + 1)
             agent_id = step.get('agent_id')
             prompt_template = (step.get('prompt_template') or '').strip()
-            error_handling = step.get('error_handling', 'stop')
+            error_handling = error_handling_of(step)  # PRD-298 §4.6: a gate step always stops
             max_retries = step.get('max_retries', 1)
             output_key = step.get('output_key', f'step_{step_order}')
             agent = agent_map.get(agent_id)
@@ -1506,6 +1527,7 @@ async def _execute_recipe_inner(
                 "completed_at": None,
                 "error": None,
                 "retries": 0,
+                **gated.round_of(idx),  # PRD-298: a step a review gate sent the work back to
             }
 
             # Build clean step prompt: input substitutions + trigger context
@@ -1768,6 +1790,7 @@ async def _execute_recipe_inner(
 
             if owner_answers:  # after the F055 check: an answer is the owner's text, not a template
                 clean_step_prompt = f"{clean_step_prompt}\n\n{owner_answers}"
+            clean_step_prompt += gated.take_prompt_tail(idx, step)  # PRD-298: the review's feedback, the verdict ask
 
             # Execute with retries
             attempt = 0
@@ -1775,12 +1798,15 @@ async def _execute_recipe_inner(
             last_error = None
             exec_messages = []
             owner_ask = None
+            limit_stop: Optional[str] = None  # PRD-307: the spending limit stopped the step, in its words
+            calls_by_attempt: List[List[dict]] = []
 
             while attempt <= max_retries and not success:
                 if attempt > 0:
                     logger.info(f"[recipe_direct] Retrying step {step_order}, attempt {attempt + 1}")
                     step_result["retries"] = attempt
 
+                calls_by_attempt.append([])
                 try:
                     result = await asyncio.wait_for(
                         _execute_step(
@@ -1798,6 +1824,7 @@ async def _execute_recipe_inner(
                             total_steps=total_steps,
                             recipe_execution_id=recipe_execution_id,
                             progress=_mark_progress,
+                            calls_made=calls_by_attempt[-1],
                         ),
                         timeout=step_deadline,
                     )
@@ -1833,7 +1860,7 @@ async def _execute_recipe_inner(
                         # F140: a step that asks the owner stops the run and asks them,
                         # never retried. Before F131's rule: B4's step 1 failed to read
                         # the file AND asked for its path; the owner can answer that.
-                        owner_ask = owner_question(step_result["output"], result, prompt_template)
+                        owner_ask = owner_question(answer_for_owner_check(step, step_result["output"]), result, prompt_template)
                         if owner_ask is not None:
                             break
 
@@ -1871,6 +1898,9 @@ async def _execute_recipe_inner(
                     last_error = f"Step timed out after {step_deadline:.0f}s"
                     logger.warning(f"[recipe_direct] Step {step_order} timed out ({step_deadline:.0f}s)")
                 except Exception as e:
+                    if is_spending_stop(e):  # never retried or skipped: the run is held below
+                        limit_stop = str(e)
+                        break
                     last_error = owner_error_text(e)
                     logger.error(f"[recipe_direct] Step {step_order} exception: {e}", exc_info=True)
 
@@ -1880,18 +1910,24 @@ async def _execute_recipe_inner(
             step_result["duration_ms"] = int((time.time() - step_start) * 1000)
             step_result["completed_at"] = datetime.now(timezone.utc).isoformat()
 
+            if limit_stop is not None:
+                from services.budgets.playbook_holds import hold_run
+
+                step_calls = _normalize_tool_calls([call for calls in calls_by_attempt for call in calls])
+                step_result.update(status="failed", error=limit_stop, tool_calls=step_calls)
+                step_results.append(_build_compact_step_result(step_result))
+                _persist_step_results(db, execution, step_results)
+                await hold_run(db, execution=execution, recipe=recipe, step_result=step_result, reason=limit_stop,
+                               step_results=step_results, step_calls=step_calls, fail=_fail_execution)
+                return
+
             if owner_ask is not None:
                 step_result["status"] = "failed"
                 step_result["error"] = f"{NEEDS_YOU} {owner_ask['question']}"
                 step_results.append(_build_compact_step_result(step_result))
                 _persist_step_results(db, execution, step_results)
-                asked = await stop_for_owner(
-                    db, execution=execution, recipe=recipe, step_order=step_order, agent_id=agent_id,
-                    agent_name=agent_name, ask=owner_ask, step_results=step_results,
-                    step_calls=step_result["tool_calls"],
-                )
-                if not asked:
-                    await _fail_execution(db, recipe_execution_id, step_result["error"], step_results=step_results)
+                await ask_owner_or_fail(db, execution=execution, recipe=recipe, step_result=step_result, ask=owner_ask,
+                                        step_results=step_results, step_calls=step_result["tool_calls"], fail=_fail_execution)
                 return
 
             if not success:
@@ -1923,6 +1959,7 @@ async def _execute_recipe_inner(
                     )
                     return
 
+            step_result, review = gated.review(idx, step, step_result)  # PRD-298 §4.4: the gate's verdict
             # --- S3: upload full verbose log ---
             full_log = {
                 "step_id": step_id,
@@ -1936,7 +1973,7 @@ async def _execute_recipe_inner(
                 "tokens_used": step_result.get("tokens_used", 0),
                 "duration_ms": step_result.get("duration_ms", 0),
             }
-            log_url = _upload_step_log_to_s3(workspace_id, recipe_execution_id, step_order, full_log)
+            log_url = _upload_step_log_to_s3(workspace_id, recipe_execution_id, step_order, full_log, run=gated.runs_of(idx))
 
             # --- DB: store compact summary ---
             compact = _build_compact_step_result(step_result, log_url=log_url)
@@ -1960,9 +1997,13 @@ async def _execute_recipe_inner(
             # Update board task progress
             try:
                 from services.board_task_bridge import update_recipe_board_task_progress
-                update_recipe_board_task_progress(db, recipe_execution_id, len(step_results), total_steps)
+                update_recipe_board_task_progress(db, recipe_execution_id, idx + 1, total_steps)  # never past total
             except Exception:
                 db.rollback()
+            if review is not None and review.ask:  # PRD-298 §4.5: the gate stops the run for the owner
+                await ask_owner_or_fail(db, execution=execution, recipe=recipe, step_result=step_result, ask=review.ask,
+                                        step_results=step_results, step_calls=[], fail=_fail_execution)
+                return
 
         # All steps completed successfully
         total_duration = int((time.time() - execution_start) * 1000)
@@ -1999,7 +2040,7 @@ async def _execute_recipe_inner(
         # PRD-128: dispatch playbook_complete before final commit so the
         # notification row persists in the same transaction as the status
         # update.
-        await _dispatch_playbook_event(
+        told = await _dispatch_playbook_event(
             db=db,
             workspace_id=workspace_id,
             recipe_execution_id=recipe_execution_id,
@@ -2051,6 +2092,7 @@ async def _execute_recipe_inner(
                 total_tokens=total_tokens,
                 final_output=final_output,
                 success=True,
+                told=told,
             )
         except Exception as report_err:
             logger.warning(
@@ -2067,7 +2109,7 @@ async def _execute_recipe_inner(
         # would recall it.
         post_exec_config = recipe.execution_config or {}
         learning_result = None
-        remembered = not widget_turn()
+        remembered = not keyed_turn()
         if remembered and (post_exec_config.get('auto_learning') or post_exec_config.get('auto_learn', False)):
             try:
                 from core.services.playbook_learning_service import PlaybookLearningService
@@ -2302,27 +2344,30 @@ def _budget_stop(
     next_step: int,
     step_results: List[dict],
     last_step: Dict[str, Any],
+    ran_before: bool = False,
 ) -> Optional[Tuple[str, str]]:
     """F123: a run out of budget after finished work fails honestly. Returns
     (error_message, card_result): the reason first, then every completed step,
     then the last one's output. None when no step completed: today's failure
-    stands, with no work to show."""
-    done = [s for s in step_results if s.get("status") == "completed"]
-    if not done:
+    stands, with no work to show. PRD-298: in a run a review gate looped, each
+    step is named once, and a next step that already ran "did not run again"."""
+    ran = [s for s in step_results if s.get("status") == "completed"]
+    if not ran:
         return None
+    done = [s for s in latest_per_step(step_results) if s.get("status") == "completed"] or ran
     orders = [s.get("order") for s in done]
     if len(orders) == 1:
         finished = f"Step {orders[0]} completed; its output is below."
     else:
         finished = f"Steps {_step_numbers(orders)} completed; the last one's output is below."
-    message = f"{reason}. Step {next_step} never started. {finished}"
+    message = f"{reason}. Step {next_step} {'did not run again' if ran_before else 'never started'}. {finished}"
     lines = [message, "", "Completed steps:"]
     for s in done:
         line = (f"- Step {s.get('order')} ({s.get('agent_name')}): completed in "
                 f"{_span((s.get('duration_ms') or 0) / 1000)}, {s.get('tokens_used') or 0:,} tokens")
         lines.append(f"{line}, log {s['log_url']}" if s.get("log_url") else line)
-    lines += ["", f"Step {done[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
-    return message, _card_text("\n".join(lines), done[-1].get("log_url"))
+    lines += ["", f"Step {ran[-1].get('order')}'s output:", _final_output(step_results, last_step) or ""]
+    return message, _card_text("\n".join(lines), ran[-1].get("log_url"))
 
 
 def _persist_step_results(db: Session, execution: RecipeExecution, step_results: List[dict]):
@@ -2402,8 +2447,9 @@ async def _fail_execution(
             # the failure — mirrors playbook_complete on the success path. Its
             # absence made a ~17-day OpenRouter 402 outage silent (board closed
             # 'done', no event, nobody notified).
+            told: frozenset = frozenset()
             try:
-                await _dispatch_playbook_event(
+                told = await _dispatch_playbook_event(
                     db=db,
                     workspace_id=execution.workspace_id,
                     recipe_execution_id=execution_id,
@@ -2440,6 +2486,7 @@ async def _fail_execution(
                         total_tokens=total_tokens,
                         final_output=error_message,
                         success=False,
+                        told=told,
                     )
             except Exception as rep_err:
                 logger.warning(
@@ -2466,43 +2513,66 @@ async def _fail_execution(
         db.rollback()
 
 
+def _safe_agent_id(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
+
+
+def _positive_finite(value: Any) -> float:
+    import math
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return float(value)
+    return 0.0
+
+
+def _agent_step_totals(step_results: List[dict]) -> Dict[int, tuple[float, float]]:
+    """Per-agent ``(duration_ms, tokens_used)`` summed across this execution's steps."""
+    totals: Dict[int, tuple[float, float]] = {}
+    for step in step_results:
+        agent_id = _safe_agent_id(step.get("agent_id")) if isinstance(step, dict) else None
+        if agent_id is None:
+            continue
+        prev_ms, prev_tokens = totals.get(agent_id, (0.0, 0.0))
+        totals[agent_id] = (
+            prev_ms + _positive_finite(step.get("duration_ms")),
+            prev_tokens + _positive_finite(step.get("tokens_used")),
+        )
+    return totals
+
+
 def _update_agent_performance_metrics(
     db: Session,
     step_results: List[dict],
     success: bool,
 ):
-    """Update performance_metrics on every agent that participated in this execution.
-
-    Increments tasks_completed, tracks success/failure counts, and recalculates
-    success_rate.  Follows the same JSONB pattern as UsageTracker.track().
-    """
+    """Update performance_metrics on every agent that participated in this execution."""
+    from services.agent_usage_view import record_task_metrics
     from sqlalchemy.orm.attributes import flag_modified
 
-    # Collect unique agent IDs from step results
-    agent_ids = list({
-        s.get("agent_id") for s in step_results
-        if s.get("agent_id")
-    })
-    if not agent_ids:
+    totals = _agent_step_totals(step_results)
+    if not totals:
         return
 
     try:
-        agents = db.query(Agent).filter(Agent.id.in_(agent_ids)).all()
+        agents = db.query(Agent).filter(Agent.id.in_(list(totals))).all()
+        now_iso = datetime.now(timezone.utc).isoformat()
         for agent in agents:
-            metrics = dict(agent.performance_metrics or {})
-            total = metrics.get("total_tasks_executed", 0) + 1
-            successes = metrics.get("success_count", 0) + (1 if success else 0)
-            failures = metrics.get("failure_count", 0) + (0 if success else 1)
-
-            metrics["total_tasks_executed"] = total
-            metrics["tasks_completed"] = total
-            metrics["success_count"] = successes
-            metrics["failure_count"] = failures
-            metrics["success_rate"] = round(successes / total, 4) if total > 0 else 0
-            metrics["last_task_at"] = datetime.now(timezone.utc).isoformat()
-            metrics["last_task_success"] = success
-
-            agent.performance_metrics = metrics
+            duration_ms, tokens_used = totals.get(agent.id, (0.0, 0.0))
+            agent.performance_metrics = record_task_metrics(
+                agent.performance_metrics,
+                success=success,
+                now_iso=now_iso,
+                duration_ms=duration_ms or None,
+                tokens_used=int(tokens_used) if tokens_used > 0 else None,
+                usage_stats=getattr(agent, "model_usage_stats", None),
+            )
             flag_modified(agent, "performance_metrics")
 
         db.commit()

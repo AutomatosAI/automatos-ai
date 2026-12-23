@@ -13,7 +13,7 @@ import type { BoardTask } from '@/types/board'
 export const LIVE_TASK_REFETCH_MS = 5000
 export const LIVE_TASK_STALE_MS = 3000
 
-export function useLiveTask(task: BoardTask | null) {
+export function useLiveTask(task: BoardTask | null): BoardTask | null {
   const isActive = task?.status === 'in_progress'
 
   const { data } = useQuery({
@@ -32,10 +32,12 @@ export function useLiveTask(task: BoardTask | null) {
     status: data.status ?? task.status,
     result: data.result ?? task.result,
     error_message: data.error_message ?? task.error_message,
+    created_at: data.created_at ?? task.created_at,  // PRD-315 2.24
     started_at: data.started_at ?? task.started_at,
     completed_at: data.completed_at ?? task.completed_at,
     step_progress: data.step_progress ?? task.step_progress,
     runtime_ref: data.runtime_ref ?? task.runtime_ref,
     pull_request: pullRequestOf(data.pull_request) ?? task.pull_request,
+    linked_room: 'linked_room' in data ? data.linked_room : task.linked_room,
   } as BoardTask
 }

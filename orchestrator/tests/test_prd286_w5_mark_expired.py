@@ -376,7 +376,7 @@ def test_the_event_is_valid_and_pushes_as_needs_answer_with_its_line():
     assert payload.push_type_for("app_sign_in_expired") == "needs_answer"
     assert "app_sign_in_expired" in payload.PUSH_TYPE_EVENTS["needs_answer"]
     assert payload.GENERIC_LINES["app_sign_in_expired"] == payload.SIGN_IN_EXPIRED_LINE == "An app needs reconnecting"
-    assert payload.FOLLOWS_SWITCH == {"app_sign_in_expired": "approval_pending"}
+    assert payload.FOLLOWS_SWITCH["app_sign_in_expired"] == "approval_pending"
     assert "app_sign_in_expired" in PUSH_SWITCH_EVENTS
 
 

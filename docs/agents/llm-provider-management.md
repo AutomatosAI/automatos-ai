@@ -9,9 +9,9 @@ The following files were used as context for generating this wiki page:
 - [docs/ANALYTICS-COST-TRACKING.md](docs/ANALYTICS-COST-TRACKING.md)
 - [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
 - [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
-- [frontend/components/settings/ApiKeysSettingsTab.tsx](frontend/components/settings/ApiKeysSettingsTab.tsx)
-- [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
+- [frontend/components/settings/sections/models/models-section.tsx](frontend/components/settings/sections/models/models-section.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
+- [frontend/components/settings/shell/use-system-settings.ts](frontend/components/settings/shell/use-system-settings.ts)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
 - [orchestrator/.env.example](orchestrator/.env.example)
@@ -44,7 +44,7 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/core/monitoring/automatos_alerts.py](orchestrator/core/monitoring/automatos_alerts.py)
 - [orchestrator/core/monitoring/automatos_logs_api.py](orchestrator/core/monitoring/automatos_logs_api.py)
 - [orchestrator/core/seeds/seed_system_settings.py](orchestrator/core/seeds/seed_system_settings.py)
-- [orchestrator/core/services/audit_service.py](orchestrator/core/services/audit_service.py)
+- [orchestrator/core/workspaces/audit.py](orchestrator/core/workspaces/audit.py)
 - [orchestrator/core/services/plugin_cache.py](orchestrator/core/services/plugin_cache.py)
 - [orchestrator/modules/attachments/resolver.py](orchestrator/modules/attachments/resolver.py)
 - [orchestrator/modules/attachments/validation.py](orchestrator/modules/attachments/validation.py)
@@ -64,7 +64,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes how Automatos AI configures LLM service tiers, resolves provider and model settings, manages user-supplied API keys, and exposes model routes through the LLM Marketplace. The available source excerpts document `SERVICE_CATEGORY_MAP`, settings lookup and credential resolution entry points, BYOK API schemas, and marketplace route metadata. They do not show the `LLMManager` class body or the embeddings and rerank manager implementations, so this page does not infer those implementations. [orchestrator/core/llm/manager.py:40-180](), [orchestrator/core/seeds/seed_system_settings.py:35-71](), [orchestrator/api/user_api_keys.py:31-77]()
+This page describes how Automatos AI configures LLM service tiers, resolves provider and model settings, manages user-supplied API keys, and exposes model routes through the model catalogue that the model popup reads. The available source excerpts document `SERVICE_CATEGORY_MAP`, settings lookup and credential resolution entry points, BYOK API schemas, and marketplace route metadata. They do not show the `LLMManager` class body or the embeddings and rerank manager implementations, so this page does not infer those implementations. [orchestrator/core/llm/manager.py:40-180](), [orchestrator/core/seeds/seed_system_settings.py:35-71](), [orchestrator/api/user_api_keys.py:31-77]()
 
 Sources: `orchestrator/core/llm/manager.py`, `orchestrator/core/seeds/seed_system_settings.py`, `orchestrator/api/user_api_keys.py`
 
@@ -164,7 +164,6 @@ flowchart LR
         EmbeddingsCategory["embeddings settings category"]
         SeedBuilder["_llm_tier_settings"]
         TierRoute["tier_route_settings"]
-        TierCall["tier_call_settings"]
         EmbeddingConfig["EmbeddingConfig"]
         GetSystemDimension["_get_system_dimension"]
         SystemSetting["SystemSetting"]
@@ -176,7 +175,6 @@ flowchart LR
     EmbeddingsService --> EmbeddingsCategory
     EmbeddingsCategory --> SeedBuilder
     SeedBuilder --> TierRoute
-    SeedBuilder --> TierCall
     EmbeddingsCategory --> GetSystemDimension
     GetSystemDimension --> SystemSetting
     EmbeddingConfig --> GetSystemDimension
@@ -208,7 +206,19 @@ Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/core/llm/manager.py`
 
 The supplied excerpt does not include the save endpoint’s complete implementation, so it does not establish exactly when each helper is invoked or how a validation result changes the persisted key’s active status. [orchestrator/api/user_api_keys.py:152-183]()
 
-Sources: `orchestrator/api/user_api_keys.py`
+### Key state and who pays
+
+Each saved key records when a person saved it and who (`user_api_keys.set_at`, `set_by`; PRD-293 US-210); `GET /api/keys` and the save's answer give `set_at` and that person's name as `set_by_name`, never the key. A key saved with no person behind the request records neither, and a key saved before this was recorded answers both as `null`.
+
+Each saved key has a state, `works`, `refused` or `not_checked`, with when it was checked (`user_api_keys.check_status`, `checked_at`). Save, **Test**, the daily key check and a call the provider refuses for the key itself write it. A workspace's own key counts only while that provider's "use my key" switch is on. Where the edition bills, a refused key stops that workspace's calls to the provider, with a sentence that names the key and says to replace it or switch it off to run on credits; where it does not bill, the install's key takes over (`orchestrator/core/llm/refused_key.py`).
+
+One function answers, for a workspace and a provider, whether it can be called, who pays and, when it cannot, why: `workspace_provider_access` in `orchestrator/services/provider_access.py`. Who pays is one of `own_key` ("Your key"), `credits` ("Paid with credits", the install's key where the edition bills), `install_key` ("Install's key", where it does not bill), `free` and `own_server` ("Your server"). The model popup, the model saves and Auto all read it, and it agrees with the key the call uses. With `WORKSPACE_KEYS_ALLOWED` off, the install keeps model keys to itself: the key routes refuse a workspace's own key and the resolver skips it.
+
+### Why a control is locked
+
+`GET /api/models/policy` says, before any save, what the operator's model policy locks (PRD-293 US-216, `orchestrator/core/llm/model_policy_locks.py`). Locked or not, the answer carries `workspace_keys_allowed` (false: the install keeps model keys to itself) and `controls`, one `{locked, reason}` per control: `provider`, `model`, `embeddings`, `install_keys`, `workspace_keys` and `use_own_key`. A reason is a sentence that names the operator and the rule, never a person. Under an install lock every control is locked; with keys kept to the install, `workspace_keys` and `use_own_key` are, and their reason is that one, because the server refuses for it first. The facts change nothing the server refuses; `orchestrator/tests/test_prd293_us216_lock_reasons.py` holds each control to the check that refuses its write.
+
+Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/api/models_endpoints.py`, `orchestrator/core/llm/model_policy_locks.py`
 
 ---
 
@@ -236,22 +246,35 @@ Sources: `orchestrator/api/user_api_keys.py`, `orchestrator/core/llm/manager.py`
 
 ---
 
-## LLM Marketplace & Route Management
+## The Model Catalogue & Route Management
 
-The provided file contents do not include `orchestrator/api/llm_marketplace.py`. Therefore, this section cannot be generated based on the provided information.
+A model is a route: one `llm_models` row per serving provider and model id, so the same model served by NVIDIA and by OpenRouter is two routes with two prices. The catalogue (`GET /api/marketplace/llm/catalog`, `orchestrator/api/llm_marketplace.py` and `orchestrator/services/model_catalog_read.py`) lists every route a workspace may choose and says, for each, whether this workspace can call it, who pays, and why it cannot be chosen for the purpose asked. The model popup reads it wherever a model is chosen (an agent, Auto, the install's defaults), with the providers this workspace can call first.
+
+Nothing is added to a workspace before it is used. Choosing a model saves its route on the agent (`PUT /api/agents/{id}/model-config`) or on Auto (`PUT /api/workspaces/current/orchestrator`); each save refuses a model under the install lock, a model the workspace quarantined (`workspace_models.approval_status`), a model outside the owner's limit while the limit is on (off by default; `/api/models/limit/*`), and a change to a model the workspace cannot call, with the reason. A save that keeps the model the agent already holds is never refused for want of a key. A model a workspace adds itself, on its own model server or as a named Azure deployment, is its own `llm_models` row (`workspace_id` set), listed and called for that workspace alone.
+
+Each provider's list is refreshed from the provider: when a key that works is saved, once a day for every provider the install can call (job `models.catalog_refresh`), and by a system admin with **Update list** in Settings → Models (`POST /api/marketplace/llm/sync/{provider}`). Keys and models are managed in **Settings → Models**.
+
+Sources: `orchestrator/api/llm_marketplace.py`, `orchestrator/services/model_catalog_read.py`, `orchestrator/services/model_choice.py`, `orchestrator/api/agent_model_config.py`
 
 ---
 
 ## Configuration UI
 
-`SystemSettingsTab` is the main component for managing system-wide configuration settings, replacing `.env` files with database-backed settings. It loads settings by category and statistics, handles saving updates for specific categories via `bulkUpdateSettings`, and supports resetting settings to defaults. [frontend/components/settings/SystemSettingsTab.tsx:1-7](), [frontend/components/settings/SystemSettingsTab.tsx:52-71](), [frontend/components/settings/SystemSettingsTab.tsx:74-109](), [frontend/components/settings/SystemSettingsTab.tsx:111-127]()
+The install's database-backed settings (in place of `.env` values) are read and written through `frontend/lib/api/system-settings.ts`: rows by category, each with where its value comes from (`source`: default, set here, or the environment) and whether only the environment can change it (`locked`); `bulkUpdateSettings` for a save (each row saved here is marked `set_here`), `resetSetting` for one row and `resetSettingsToDefaults` for one category. There is no single System Settings screen: each category belongs to a Settings section, and each section draws its own cards "For the whole install" for the install's operator. [frontend/lib/api/system-settings.ts](), [frontend/components/settings/shell/use-system-settings.ts]()
 
-The component organizes settings into tabs, including `GeneralSettingsTab`, `LLMModelsSettingsTab`, `SystemLoggingSettingsTab`, `APIRateLimitingSettingsTab`, `BackendAPIKeysSettingsTab`, `CredentialAuditTab`, `SystemPromptsTab`, `SystemIconsSettingsTab`, `VoiceLiveArmingTab`, `SocialsSettingsTab`, and `ComposioDenyListTab`. [frontend/components/settings/SystemSettingsTab.tsx:28-38](), [frontend/components/settings/SystemSettingsTab.tsx:193-195]()
+- **Models** draws the operator's cards after the workspace's: the three tiers (the platform default for Auto `orchestrator_llm`, the system model `system_llm`, and `embeddings`), reranking (one switch and the Cohere key), the install's provider keys, the model lists and the install's Azure deployments (`frontend/components/settings/sections/models/install-cards.tsx`).
+- **Voice** has the operator's card with the install's voice settings (`frontend/components/settings/sections/voice/`).
+- **Socials** has the operator's card with the install's Socials switch and the category's reset (`frontend/components/settings/sections/socials/`).
+- **Limits** has the workspace's own spending limit, which owners and admins set (`frontend/components/settings/sections/limits/budget/`), and the operator's card with the install's daily spend limit and request limits (`frontend/components/settings/sections/limits/`).
+- The Platform sections: **Logging** (`sections/logging/`), **Prompts** (`sections/prompts/`), **Blocked actions** (the Composio deny list, `sections/blocked-actions/`) and **Icons** (`sections/icons/`), all under `frontend/components/settings/`.
+- A section's live keys that a person rarely changes (for example Socials' post action list) are in the folded **Advanced** card the page draws under that section (`frontend/components/settings/shell/advanced/`).
 
-The `LLMModelsSettingsTab` is specifically responsible for configuring LLM models. It would display settings related to `orchestrator_llm`, `system_llm`, and `embeddings` categories, allowing users to select providers and models for each tier. [frontend/components/settings/SystemSettingsTab.tsx:29]()
+Which section holds what, and the routes each calls, are in [Settings panels](../frontend-architecture/settings-panels.md).
+
+On the two chat tiers the model is one closed model field that opens the model popup, so a model that is not in the catalogue cannot be saved; a pick writes the tier's `provider` and `model` rows together. The Embeddings card keeps its own provider and model rows. A row the environment holds is drawn locked with that reason. [frontend/components/settings/sections/models/tier-card.tsx]()
 
 The seed script ensures that when system settings are updated or created, existing user values are preserved, while `default_value`, `description`, `validation`, and `required`/`sensitive` flags are updated. New settings are created with their `default_value` as the initial value. [orchestrator/core/seeds/seed_system_settings.py:5-16]()
 
-Sources: `frontend/components/settings/SystemSettingsTab.tsx`, `orchestrator/core/seeds/seed_system_settings.py`
+Sources: `frontend/lib/api/system-settings.ts`, `frontend/components/settings/sections/models/install-cards.tsx`, `orchestrator/core/seeds/seed_system_settings.py`
 
 ---

@@ -29,12 +29,20 @@ from typing import Any, Iterable, Optional
 from sqlalchemy import text
 
 from core.llm import key_resolver
+from services.budgets.errors import SPENDING_STOP_CODES
 from services.credits.ledger import BUCKET_TRIAL, SPEND_ORDER, Balance, read_balance
 
 logger = logging.getLogger(__name__)
 
 CREDITS_EXHAUSTED_CODE = "credits_exhausted"
-CREDIT_STOP_CODES = frozenset({CREDITS_EXHAUSTED_CODE})
+WORKSPACE_CAP_CODE = "workspace_cap_reached"  # PRD-274: a product's workspace spent its month's cap (caps.py)
+# PRD-287 D26: a call stopped because the workspace's own key for its provider was refused (where it bills).
+KEY_REFUSED_CODE = "key_refused"
+# PRD-287 D28: a call on the install's key, where it bills, for a model with no known price.
+MODEL_UNPRICED_CODE = "model_unpriced"
+# With PRD-307's two: a call the workspace's own spending limit stopped ends the work the same way.
+CREDIT_STOP_CODES = frozenset(
+    {CREDITS_EXHAUSTED_CODE, WORKSPACE_CAP_CODE, KEY_REFUSED_CODE, MODEL_UNPRICED_CODE}) | SPENDING_STOP_CODES
 
 FUNDED_BY_OWN_KEY = "own_key"
 FUNDED_BY_CREDITS = "credits"
@@ -66,9 +74,50 @@ class CreditsExhaustedError(Exception):
         super().__init__(self.message)
 
 
+class WorkspaceCapReachedError(CreditsExhaustedError):
+    """A product's workspace has spent its month's cap of its owner's credits (``services/credits/caps``). It stops
+    work as a run-out does, with its own code, so the product can tell its customer their plan's limit is reached;
+    calls on the workspace's own keys keep working."""
+
+    error_code = WORKSPACE_CAP_CODE
+
+    def __init__(self, message: Optional[str] = None):
+        super().__init__(message or "This workspace has reached its monthly limit, so work on Automatos's AI keys "
+                                    "is paused until next month. Your own AI keys keep working.")
+
+
+class OwnKeyRefusedError(CreditsExhaustedError):
+    """Where the edition bills, a call to a provider whose own key the provider refused, with "use my key"
+    on for it, stops (PRD-287 D26): moving it to the install's key would spend credits the owner chose not
+    to spend. The message names the key by its display name, never the key, and gives both ways out.
+
+    A credit stop of its own code (``KEY_REFUSED_CODE``): it ends the work like one, is never retried, and
+    the agent factory hands it to the caller instead of a generic activation failure."""
+
+    error_code = KEY_REFUSED_CODE
+
+    def __init__(self, message: str, *, provider: str) -> None:
+        super().__init__(message)
+        self.provider = provider
+
+
+class UnpricedModelError(CreditsExhaustedError):
+    """Where the edition bills, a call on the install's key for a model with no known price is refused
+    before it is made (PRD-287 D28): the meter would book it at nothing, so credits cannot pay for it. The
+    message says so and gives the way out, a key of the workspace's own (``core.llm.unpriced_call``)."""
+
+    error_code = MODEL_UNPRICED_CODE
+
+    def __init__(self, message: str, *, provider: str, model: str) -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.model = model
+
+
 def is_credit_stop(exc: BaseException) -> bool:
-    """True for a credit stop (work paused for want of credits): it ends the work
-    with its own code and is never retried, compacted or folded into a reply."""
+    """True for a credit stop (work paused for want of credits, or stopped where credits would otherwise
+    pay: ``OwnKeyRefusedError``, ``UnpricedModelError``): it ends the work with its own code and is never retried, compacted or
+    folded into a reply."""
     return getattr(exc, "error_code", None) in CREDIT_STOP_CODES
 
 
@@ -185,6 +234,9 @@ def background_allowed(db: Any, workspace_id: Any) -> bool:
     platform call the run makes without credits."""
     from core.models.workspaces import Workspace
 
-    if can_pay(workspace_funding(db, workspace_id, background=True), 1):
+    from services.credits.caps import under_cap
+
+    funding = workspace_funding(db, workspace_id, background=True)
+    if can_pay(funding, 1) and under_cap(db, workspace_id, funding):
         return True
     return has_own_keys(db.query(Workspace).get(workspace_id))

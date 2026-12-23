@@ -8,7 +8,6 @@ import { CATALOG_ENDPOINT, PUBLIC_COUNTS_ENDPOINT, PUBLIC_FEATURED_ENDPOINT } fr
 import { ARCADE_NEW, HUD, catalog, publicAnswer, publicEntry } from '@/lib/marketplace/__tests__/public-fixtures'
 
 export const PLUGIN_ID = '0b6c2f4e-8d1a-4c3b-9e7f-1a2b3c4d5e6f'
-export const LLM_KEY = 'anthropic:claude-opus'
 
 export const RESEARCHER = publicEntry({ key: '7', name: 'Research Assistant' })
 export const WRITER = publicEntry({ key: '8', name: 'Writer', description: 'Drafts posts.', requiredApps: [] })
@@ -19,12 +18,6 @@ export const PAGES: Readonly<Record<string, unknown>> = {
   playbooks: publicAnswer('playbooks', [WEEKLY_REPORT]),
   packages: publicAnswer('packages', [
     publicEntry({ key: 'socials', name: 'Socials', members: [{ type: 'agent', name: 'Social Writer' }], requiredApps: ['instagram'] }),
-  ]),
-  llms: publicAnswer('llms', [
-    publicEntry({
-      key: LLM_KEY, name: 'Claude Opus', icon: null, publisher: 'Anthropic', provider: 'anthropic', vendor: 'anthropic',
-      contextWindow: 200000, priceTier: 'premium', capabilities: [{ name: 'reasoning', rating: 'excellent' }],
-    }),
   ]),
   plugins: publicAnswer('plugins', [
     publicEntry({ key: PLUGIN_ID, name: 'Code review', category: 'Engineering', version: '1.2.0', skillsCount: 3, publisher: 'Ada' }),

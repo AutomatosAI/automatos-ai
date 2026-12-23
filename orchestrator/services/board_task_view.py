@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from core.services.ticket_reasons import blocked_code, review_reason
+from core.utils.agent_resolver import public_id_text
 from services.owner_knowledge import CARD_TAG, with_knowledge_ids
 from services.proactive.display_state import ticket_status
 from services.ticket_numbers import ticket_numbers
@@ -36,18 +37,40 @@ def board_dict(task: BoardTask, number: Optional[str] = None) -> Dict[str, Any]:
             **ticket_status(task, reason)}
 
 
-def enrich_with_agents(tasks: List[BoardTask], db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
-    """Join agent info onto task dicts, and (PRE-11) each card's
+def _without_linked_room_id(served: Dict[str, Any], linked_room: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Never expose raw ``runtime_ref.linked_room_id`` unless the caller is an active room member."""
+    if linked_room and linked_room.get("id"):
+        return served
+    ref = served.get("runtime_ref")
+    if not isinstance(ref, dict) or "linked_room_id" not in ref:
+        return served
+    return {**served, "runtime_ref": {k: v for k, v in ref.items() if k != "linked_room_id"}}
+
+
+def enrich_with_agents(
+    tasks: List[BoardTask],
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Join agent info, viewer-scoped linked room (PRD-297 W5), and (PRE-11) each card's
     ``knowledge_document_id``: the owner's copy of its answer, or None.
 
-    Agents are resolved within ``workspace_id`` only: a task whose
-    ``assigned_agent_id`` points at another workspace's agent yields no ``agent``
-    block rather than leaking that agent's name/icon (defense-in-depth tenant
-    isolation — board reads are now reachable by per-workspace SDK keys).
+    Agents are resolved within ``workspace_id`` only; linked rooms are disclosed only to active
+    members of the room (non-members see ``{exists: True, member: False}`` and SDK keys see None).
     """
+    from services.rooms.ticket_rooms import linked_rooms_for_tasks
+
     numbers = ticket_numbers(db, workspace_id, tasks)
     agents = _workspace_agents(db, workspace_id, tasks)
-    shown = [_with_agent(board_dict(t, numbers.get(t.id)), agents.get(t.assigned_agent_id)) for t in tasks]
+    rooms = linked_rooms_for_tasks(db, workspace_id, tasks, viewer_user_id=viewer_user_id)
+    shown = []
+    for t in tasks:
+        linked = rooms.get(t.id)
+        item = _with_agent(board_dict(t, numbers.get(t.id)), agents.get(t.assigned_agent_id))
+        item = _without_linked_room_id(item, linked)
+        shown.append({**item, "linked_room": linked})
     return with_knowledge_ids(db, workspace_id, shown, CARD_TAG)
 
 
@@ -65,7 +88,12 @@ def _workspace_agents(db: Session, workspace_id: Any, tasks: List[BoardTask]) ->
 
 
 def _with_agent(served: Dict[str, Any], agent: Any) -> Dict[str, Any]:
+    """The ticket with its agent: ``agent`` (integer id, name, icon) when the workspace has it, and always
+    ``agent_public_id``, beside ``assigned_agent_id``: the agent's public id as text, or None when there is no
+    agent of the workspace or it carries none. The run a product starts names its agent so in the execute
+    answer and the callback too (PRD-274 decision 37)."""
+    with_public_id = {**served, "agent_public_id": public_id_text(getattr(agent, "public_id", None))}
     if not agent:
-        return served
-    return {**served, "agent": {"id": agent.id, "name": agent.name,
-                                "agent_icon": getattr(agent, "premium_icon", None)}}
+        return with_public_id
+    return {**with_public_id, "agent": {"id": agent.id, "name": agent.name,
+                                        "agent_icon": getattr(agent, "premium_icon", None)}}

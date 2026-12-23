@@ -66,6 +66,13 @@ def _extract_query_from_args(tool_name: str, tool_args: Dict[str, Any]) -> Optio
     return None
 
 
+def _is_mcp_out_tool(name: str) -> bool:
+    """``name`` is a workspace MCP-Out server's tool, by its full ``mcp_<server>_<tool>`` name."""
+    from modules.tools.mcp_out.registry import split_mcp_tool_name
+
+    return split_mcp_tool_name(name) is not None
+
+
 class ToolExecutionTracker:
     """Tracks tool executions within one conversation turn to prevent looping.
 
@@ -97,6 +104,10 @@ class ToolExecutionTracker:
         "write_file": 5,
         "platform_default": 25,
         "workspace_default": 8,
+        # A workspace MCP-Out server's tool (``mcp_<server>_<tool>``, PRD-295): a ceiling, as for
+        # search_knowledge (F120). A dish of six foods is six distinct lookups; at the default 5
+        # the sixth went unlooked-up. Repeats are still caught by the exact and similar checks.
+        "mcp_default": 12,
         "default": 5,
     }
 
@@ -167,6 +178,8 @@ class ToolExecutionTracker:
             return self.TOOL_RETRY_LIMITS.get("workspace_default", self.TOOL_RETRY_LIMITS["default"])
         if effective_key.startswith("platform_") or counting_key.startswith("platform_"):
             return self.TOOL_RETRY_LIMITS.get("platform_default", self.TOOL_RETRY_LIMITS["default"])
+        if _is_mcp_out_tool(effective_key):
+            return self.TOOL_RETRY_LIMITS["mcp_default"]
         return self.TOOL_RETRY_LIMITS["default"]
 
     def should_skip_execution(
@@ -250,7 +263,9 @@ class ToolExecutionTracker:
         F351 (night 10b): a refused document call leaves only ``MAKE_REFUSED``.
         P256-FIX-RVW-4: an ask for the owner's click (the executor's own, or inside the chat's
         envelope) is waiting: neither failed, refused nor succeeded."""
-        from .call_effects import call_params, done_effects, refused_effects, what_it_said
+        from .call_effects import (
+            answers_in, call_params, command_exit_reason, command_failed, done_effects, refused_effects, what_it_said,
+        )
         from .card_raised import for_the_model
 
         action = self._recorded_as(tool_name, tool_args)
@@ -259,9 +274,10 @@ class ToolExecutionTracker:
         if card:
             self.waiting[(tool_name, self._hash_args(tool_args))] = card
             return
-        if isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False):
+        if (isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)) \
+                or command_failed(action, result):
             self.failed.add(action)
-            said = what_it_said(result) or "it reported a failure"
+            said = what_it_said(result) or command_exit_reason(action, answers_in(result)) or "it reported a failure"
             self.refused[(tool_name, self._hash_args(tool_args))] = said[:REFUSAL_CHARS]
             self.succeeded.update(refused_effects(action))
             return

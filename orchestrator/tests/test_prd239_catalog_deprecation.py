@@ -48,6 +48,14 @@ class _UpdateQuery:
         self._record["filtered"] = True
         return self
 
+    def with_for_update(self):
+        """PRD-287 US-406: the routes about to be retired are locked first, and read."""
+        self._record["locked"] = True
+        return self
+
+    def all(self):
+        return [SimpleNamespace(model_id="moonshotai/kimi-k2")]  # a route the cache no longer lists
+
     def update(self, values, synchronize_session=None):
         self._record["values"] = values
         return 3
@@ -83,6 +91,7 @@ def test_projection_deprecates_openrouter_routes_the_cache_no_longer_lists(monke
     assert upserts == [("openrouter", "moonshotai/kimi-k3")]
     assert out == {"provider": "openrouter", "rows": 1, "deprecated": 3}
     assert record["values"] == {"status": "deprecated"} and record["filtered"] is True
+    assert record["locked"] is True
 
 
 def test_an_empty_cache_deprecates_nothing():

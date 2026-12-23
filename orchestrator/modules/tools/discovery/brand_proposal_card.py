@@ -17,14 +17,18 @@ import json
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from core.models.approval_grants import BRAND_KIT_PROPOSAL_MARKER
+
 APPROVE, REVISE = "Approve", "Revise"
 CARD_OPTIONS = (APPROVE, REVISE)
 # ApprovalGrant.details[PROPOSAL_MARKER] = {proposal, board_path, base, saved_at?}
-PROPOSAL_MARKER = "brand_kit_proposal"
+PROPOSAL_MARKER = BRAND_KIT_PROPOSAL_MARKER
 PENDING, ANSWERED = "pending", "granted"   # a question's status: open, answered (PRD-225)
-# Who may approve a kit change: an answer from the Questions tab, whose route requires a
-# workspace owner or admin (api/approval_grants.py, require_workspace_admin) and records
-# "user:<id>". A Telegram reply ("telegram:<id>") proves no role: it never saves the kit.
+# Who may approve a kit change: an answer from the Questions tab, whose route decides a card
+# carrying PROPOSAL_MARKER by the approvals rule (an owner, admin or editor:
+# core.auth.workspace_admin.require_grant_answerer, PRD-266 D16, PRD-292) and records
+# "user:<id>". The save checks only that prefix, so that route is what limits who may approve.
+# A Telegram reply ("telegram:<id>") proves no role: it never saves the kit.
 ADMIN_ANSWER_PREFIX = "user:"
 # The card shows every change in full (the owner approves what they saw, never a cut of it):
 # a proposal whose card would be longer is refused, to be split. Under Telegram's 4096.

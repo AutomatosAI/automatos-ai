@@ -1,7 +1,7 @@
 """#942: the owner chooses, per agent, which platform tool groups its sessions get.
 
 ``agent.configuration["session_tool_groups"]`` is a list of group ids. Absent means
-``DEFAULT_SESSION_TOOL_GROUPS`` (every group: a fixed constant, never derived from
+``DEFAULT_SESSION_TOOL_GROUPS`` (every group but the opt-in ones: a fixed constant, never derived from
 the workspace, so what an agent is offered moves only when the owner changes the
 agent); ``[]`` means the core tools only. A group added to the catalogue reaches
 every agent on the default at once (F430: Socials), and an agent whose owner saved
@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from services import session_tools as st
+from services.session_dashboard_tools import DASHBOARD_TOOLS
 
 GROUPS_KEY = "session_tool_groups"
 
@@ -68,7 +69,29 @@ SESSION_TOOL_GROUPS: Tuple[ToolGroup, ...] = (
 )
 GROUP_IDS: Tuple[str, ...] = tuple(g.id for g in SESSION_TOOL_GROUPS)
 DEFAULT_SESSION_TOOL_GROUPS: Tuple[str, ...] = GROUP_IDS
-_GROUPED = {name for g in SESSION_TOOL_GROUPS for name in g.tools}
+# PRD-295 S1.3: an opt-in group is on only where the owner turned it on. ``connectors`` is the group exposing assigned workspace custom connector packs
+# without mutating existing agents' default tool lists or mid-session prompt cache.
+OPT_IN_TOOL_GROUPS: Tuple[ToolGroup, ...] = (
+    ToolGroup(
+        "connectors",
+        "Custom Connectors",
+        "Expose this agent's assigned workspace custom connector packs (v1/v2); fixed at session start.",
+        (),
+    ),
+    # PRD-300 (15 Dec 2026): what a CLI agent makes here goes live on its call, so the owner picks the agents.
+    ToolGroup(
+        "dashboards",
+        "Dashboards",
+        "Build and change the workspace's dashboards from a ticket: list what a feed can read, try a feed, check, "
+        "save, change, bring an older version back. What it saves is shown at once; it never sees a figure, and a "
+        "delete waits for a person.",
+        DASHBOARD_TOOLS,
+    ),
+)
+OPT_IN_GROUP_IDS: Tuple[str, ...] = tuple(g.id for g in OPT_IN_TOOL_GROUPS)
+ALL_GROUP_IDS: Tuple[str, ...] = GROUP_IDS + OPT_IN_GROUP_IDS
+CATALOGUE: Tuple[ToolGroup, ...] = SESSION_TOOL_GROUPS + OPT_IN_TOOL_GROUPS
+_GROUPED = {name for g in CATALOGUE for name in g.tools}
 # Always on: every session tool no group owns, in the list's own order.
 CORE_TOOLS: Tuple[str, ...] = tuple(n for n in st.tool_names() if n not in _GROUPED)
 
@@ -82,14 +105,14 @@ def parse_groups(value: Any) -> List[str]:
     order. Raises :class:`UnknownToolGroup` for anything else."""
     items = value.split(",") if isinstance(value, str) else value
     if not isinstance(items, (list, tuple)):
-        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(GROUP_IDS)}")
+        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(ALL_GROUP_IDS)}")
     asked = [str(i).strip() for i in items if str(i).strip()]
-    unknown = [i for i in asked if i not in GROUP_IDS]
+    unknown = [i for i in asked if i not in ALL_GROUP_IDS]
     if unknown:
         raise UnknownToolGroup(
-            f"unknown session tool group(s): {', '.join(unknown)}. The groups are: {', '.join(GROUP_IDS)}."
+            f"unknown session tool group(s): {', '.join(unknown)}. The groups are: {', '.join(ALL_GROUP_IDS)}."
         )
-    return [g for g in GROUP_IDS if g in asked]
+    return [g for g in ALL_GROUP_IDS if g in asked]
 
 
 def check_configuration(configuration: Any) -> None:
@@ -99,7 +122,7 @@ def check_configuration(configuration: Any) -> None:
     if raw is None:
         return
     if not isinstance(raw, (list, tuple)):
-        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(GROUP_IDS)}")
+        raise UnknownToolGroup(f"{GROUPS_KEY} must be a list of group ids: {', '.join(ALL_GROUP_IDS)}")
     parse_groups(raw)
 
 
@@ -116,14 +139,25 @@ def effective_groups(agent: Any) -> List[str]:
         return list(DEFAULT_SESSION_TOOL_GROUPS)
     raw = agent.configuration.get(GROUPS_KEY)
     known = {str(i).strip() for i in raw} if isinstance(raw, (list, tuple)) else set()
-    return [g for g in GROUP_IDS if g in known]
+    return [g for g in ALL_GROUP_IDS if g in known]
+
+
+def connector_tools_for_agent(db: Any, agent: Any) -> List[str]:
+    """Fixed per-agent custom connector tool names when the opt-in ``connectors`` group is enabled."""
+    if "connectors" not in effective_groups(agent):
+        return []
+    from consumers.chatbot.lean_turn import is_lean, lean_partner_writes_allowed
+    from modules.tools.partner.offer import partner_tool_names
+
+    read_only = is_lean(agent) and not lean_partner_writes_allowed(agent)
+    return sorted(partner_tool_names(db, agent, read_only=read_only))
 
 
 def tools_for_groups(groups: Iterable[str]) -> List[str]:
     """The tool names those groups give: core first, then each group's tools in
     catalogue order, whatever order ``groups`` came in."""
     chosen = set(groups)
-    grouped = [name for g in SESSION_TOOL_GROUPS if g.id in chosen for name in g.tools]
+    grouped = [name for g in CATALOGUE if g.id in chosen for name in g.tools]
     return list(CORE_TOOLS) + grouped
 
 
@@ -161,7 +195,7 @@ def offered_tool(ctx: st.SessionContext, name: Any) -> Optional[st.SessionTool]:
 
 
 def group_of(name: str) -> Optional[ToolGroup]:
-    return next((g for g in SESSION_TOOL_GROUPS if name in g.tools), None)
+    return next((g for g in CATALOGUE if name in g.tools), None)
 
 
 def not_offered_text(ctx: st.SessionContext, name: Any) -> str:
@@ -185,5 +219,8 @@ def groups_payload(agent: Any, enabled: Optional[List[str]] = None) -> Dict[str,
         "available": [
             {"id": g.id, "label": g.label, "description": g.description, "tools": list(g.tools)}
             for g in SESSION_TOOL_GROUPS
+        ] + [
+            {"id": g.id, "label": g.label, "description": g.description, "tools": list(g.tools), "opt_in": True}
+            for g in OPT_IN_TOOL_GROUPS
         ],
     }

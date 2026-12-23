@@ -104,7 +104,10 @@ def sync_playbook_schedule(playbook) -> str:
     if not service.hosts_jobs:
         cron_trigger(sc["cron_expression"], sc.get("timezone") or SERVER_ZONE)
         return SYNC_DEFERRED
-    service.schedule_playbook(playbook)
+    from core.security.surface import as_the_workspaces_own
+
+    with as_the_workspaces_own():  # PRD-299 W2: the scheduler's timer, and every fire on it, carry no key's mark
+        service.schedule_playbook(playbook)
     return SYNC_SCHEDULED
 
 

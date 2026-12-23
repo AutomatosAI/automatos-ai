@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from core.models.approval_grants import SUBJECT_BOARD_TASK
+from core.models.approval_grants import CLI_PLAN_MARKER, SUBJECT_BOARD_TASK
 from core.models.core import Agent, BoardTask
 from services.ticket_numbers import ticket_label
 from services.cli_host_service import (
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 PLANS_KEY = "session_plans"      # ``runtime_ref[<key>] = [{kind, version, attempt, plan, grant_id, asked_at, answer?, …}]``
 PLAN_KIND = "plan"
-PLAN_MARKER = "cli_plan"         # ``ApprovalGrant.details[<marker>] = {task_id, version, attempt}``
+PLAN_MARKER = CLI_PLAN_MARKER    # ``ApprovalGrant.details[<marker>] = {task_id, version, attempt}``
 # The host's event (services/cli-host … permission_modes.PLAN_EVENT), kept in step
 # by test_cli_presets_parity.py.
 PLAN_EVENT = "PlanReady"

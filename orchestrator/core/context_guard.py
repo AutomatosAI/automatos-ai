@@ -399,6 +399,16 @@ def _keep_context_window(model_name: str, window: int) -> None:
 COMPACT_THRESHOLD = 0.80   # Compact when >80% of context used
 KEEP_RECENT_TURNS = 6      # Always keep the last N user+assistant messages
 SUMMARY_MAX_TOKENS = 500   # Max tokens for the compaction summary
+SUMMARY_INPUT_CHARS = 12000  # The conversation a summary call reads, so the call itself never overflows
+
+
+def summary_messages(system_text: str, text: str) -> List[Dict[str, str]]:
+    """The summary call's messages: ``system_text`` (the stored prompt "conversation-summary"), then the
+    conversation's text, cut to ``SUMMARY_INPUT_CHARS``."""
+    if len(text) > SUMMARY_INPUT_CHARS:
+        text = text[:SUMMARY_INPUT_CHARS] + "\n... [truncated]"
+    return [{"role": "system", "content": system_text},
+            {"role": "user", "content": f"Summarize this conversation:\n\n{text}"}]
 
 
 def _thresholds_for_model(context_window: int) -> Tuple[float, int]:
@@ -646,25 +656,12 @@ class ContextGuard:
         if not text.strip():
             return "No significant conversation history."
 
-        # Truncate input if very long (avoid context overflow in the summary call itself)
-        max_input_chars = 12000
-        if len(text) > max_input_chars:
-            text = text[:max_input_chars] + "\n... [truncated]"
+        # The stored prompt as it is live now (PRD-294 §4.2), read off the event loop. Imported here: this
+        # module stays light at import.
+        from core.services.prompt_registry import live_prompt
 
-        summary_prompt = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a conversation summarizer. Produce a concise summary of the "
-                    "conversation below. Focus on: key decisions, user preferences, "
-                    "action items, and important facts. Keep under 300 words."
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"Summarize this conversation:\n\n{text}",
-            },
-        ]
+        prompt = await asyncio.to_thread(live_prompt, "conversation-summary")
+        summary_prompt = summary_messages(prompt.text, text)
 
         try:
             response = await llm_manager.generate_response(

@@ -21,11 +21,16 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.skill_key_writes import CREATE, DELETE, UPDATE, a_keys_skill_write
+from core.workspaces.audit_capture import changes_to
+
 logger = logging.getLogger(__name__)
 
 
 _BLOCKING_SEVERITIES = {"critical"}
 _WARNING_SEVERITIES = {"high"}
+_LIKE_ESCAPE = "\\"
+SCANNER_UNAVAILABLE = "The skill's content could not be checked, so it was not saved. Try again in a moment."
 
 
 # ---------------------------------------------------------------------------
@@ -47,12 +52,15 @@ def _findings_to_payload(findings: list) -> List[Dict[str, Any]]:
 
 
 def _scan(content: str, filename: str, acknowledge_warnings: bool) -> Dict[str, Any]:
-    """Run the security scanner. Returns a dict with status: ok | blocked | warnings."""
+    """Run the security scanner. Returns a dict with status: ok | blocked | warnings.
+
+    The scanner ships with every edition, so a scanner that cannot be loaded is a
+    fault: the content is refused, unchecked content is never saved."""
     try:
         from core.services.plugin_security_scanner import quick_scan
-    except Exception as e:
-        logger.warning("[skills] Scanner unavailable, allowing save: %s", e)
-        return {"status": "ok", "findings": []}
+    except Exception:
+        logger.exception("[skills] Scanner unavailable, refusing the save")
+        return {"status": "blocked", "findings": [], "error": SCANNER_UNAVAILABLE}
 
     findings = quick_scan(content, filename=filename)
     blocking = [f for f in findings if f.severity in _BLOCKING_SEVERITIES]
@@ -137,15 +145,38 @@ def points_at_documents_advice(content: str) -> Optional[str]:
             "often, put them in the skill, so agents don't depend on a search each time.")
 
 
-def _invalidate_skill_cache(skill_name: str, db: Session) -> None:
+def _invalidate_skill_cache(skill_id: int, db: Session) -> None:
     """Clear SkillLoader caches so updated content is served immediately."""
     try:
         from modules.agents.services.skill_loader import get_skill_loader
         loader = get_skill_loader(db)
-        loader.metadata_cache.pop(skill_name, None)
-        loader.core_content_cache.pop(skill_name, None)
+        loader.invalidate_skill(skill_id)
     except Exception:
         pass
+
+
+def _like_literal(text: str) -> str:
+    """``text`` as a LIKE pattern that matches itself only: ``%`` and ``_`` are not wildcards."""
+    escaped = text.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+    return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
+
+
+def _skill_named(query, skill_name: str, workspace_id: UUID):
+    """The visible skill called ``skill_name``: an exact name (any case) first, then a name
+    that contains it. Either way the workspace's own skill comes first, then a shared one the
+    workspace has enabled, then any other, then the oldest row, so the same name always
+    reads the same skill."""
+    from sqlalchemy import exists
+
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+
+    enabled_here = exists().where(
+        WorkspaceEnabledSkill.workspace_id == workspace_id, WorkspaceEnabledSkill.skill_id == Skill.id)
+    order = (Skill.workspace_id.isnot(None).desc(), enabled_here.desc(), Skill.id)
+    exact = query.filter(Skill.name.ilike(_like_literal(skill_name), escape=_LIKE_ESCAPE))
+    return exact.order_by(*order).first() or query.filter(
+        Skill.name.ilike(f"%{skill_name}%")).order_by(*order).first()
 
 
 # ---------------------------------------------------------------------------
@@ -164,17 +195,12 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
     query = db.query(Skill).filter(Skill.is_active == True)
-    if skill_id:
-        query = query.filter(Skill.id == skill_id)
-    else:
-        query = query.filter(Skill.name.ilike(f"%{skill_name}%"))
-
     # Restrict to skills this workspace can see: own forks + marketplace
     query = query.filter(
         (Skill.workspace_id.is_(None)) | (Skill.workspace_id == workspace_id)
     )
 
-    skill = query.first()
+    skill = query.filter(Skill.id == skill_id).first() if skill_id else _skill_named(query, str(skill_name), workspace_id)
     if not skill:
         return {"success": False, "error": "Skill not found or not accessible to this workspace"}
 
@@ -214,6 +240,7 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
     }
 
 
+@a_keys_skill_write(CREATE)  # PRD-299 Wave 3: a key's skill: instructions only, scanned, recorded as the key's
 async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a new workspace-owned skill from SKILL.md content."""
     from core.models.core import Skill
@@ -235,7 +262,7 @@ async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
             "success": False,
             "status": scan_result["status"],
             "findings": scan_result["findings"],
-            "error": (
+            "error": scan_result.get("error") or (
                 "Skill contains critical security issues — fix the flagged patterns and try again."
                 if scan_result["status"] == "blocked" else
                 "Skill contains high-severity findings — review and resubmit with acknowledge_warnings=true."
@@ -297,6 +324,7 @@ async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
     return result
 
 
+@a_keys_skill_write(UPDATE)  # PRD-299 Wave 3: a key changes only its workspace's own skill, scanned
 async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update a skill's content. Forks-on-edit if the target is a marketplace skill."""
     from sqlalchemy import and_
@@ -343,7 +371,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             "success": False,
             "status": scan_result["status"],
             "findings": scan_result["findings"],
-            "error": (
+            "error": scan_result.get("error") or (
                 "Skill contains critical security issues — fix the flagged patterns and try again."
                 if scan_result["status"] == "blocked" else
                 "Skill contains high-severity findings — review and resubmit with acknowledge_warnings=true."
@@ -383,17 +411,18 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
                     )
                 )
             ).fetchall()
-            for row in existing:
-                db.execute(agent_skills_table.delete().where(
-                    and_(
-                        agent_skills_table.c.agent_id == row.agent_id,
-                        agent_skills_table.c.skill_id == target.id,
-                    )
-                ))
-                db.execute(agent_skills_table.insert().values(
-                    agent_id=row.agent_id, skill_id=fork.id,
-                ))
-                migrated += 1
+            with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target.id, fork.id]):
+                for row in existing:
+                    db.execute(agent_skills_table.delete().where(
+                        and_(
+                            agent_skills_table.c.agent_id == row.agent_id,
+                            agent_skills_table.c.skill_id == target.id,
+                        )
+                    ))
+                    db.execute(agent_skills_table.insert().values(
+                        agent_id=row.agent_id, skill_id=fork.id,
+                    ))
+                    migrated += 1
 
         # Drop the marketplace junction so listing surfaces the fork
         db.query(WorkspaceEnabledSkill).filter(
@@ -402,7 +431,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         ).delete()
 
         db.commit()
-        _invalidate_skill_cache(fork.name, db)
+        _invalidate_skill_cache(fork.id, db)
         logger.info(
             "[skills] Forked marketplace skill %d -> workspace skill %d (name=%s, %d agent assignments migrated)",
             target.id, fork.id, fork.name, migrated,
@@ -422,7 +451,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     target.prompt_template = content
     _apply_frontmatter(target, content, params)
     db.commit()
-    _invalidate_skill_cache(target.name, db)
+    _invalidate_skill_cache(target.id, db)
     logger.info("[skills] Updated workspace skill %d (name=%s)", target.id, target.name)
     return {
         "success": True,
@@ -434,6 +463,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@a_keys_skill_write(DELETE)  # PRD-299 Wave 3: a key's delete, after a person's yes
 async def delete_workspace_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Delete a workspace-owned skill. Refuses for marketplace skills."""
     from sqlalchemy import and_, delete
@@ -477,7 +507,7 @@ async def delete_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
     name = skill.name
     db.delete(skill)
     db.commit()
-    _invalidate_skill_cache(name, db)
+    _invalidate_skill_cache(skill_id, db)
 
     logger.info("[skills] Deleted workspace skill %d (name=%s) for workspace %s", skill_id, name, workspace_id)
     return {"success": True, "skill_id": skill_id, "name": name, "message": f"Skill '{name}' deleted."}

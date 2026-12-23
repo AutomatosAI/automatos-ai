@@ -37,6 +37,8 @@ export const CLOUD_INSTALL_UNCHECKED = "Couldn't check where this item comes fro
 export const CLOUD_INSTALL_ELSEWHERE = 'Open it in the Marketplace to see what it will use, then add it there.'
 export const CLOUD_INSTALL_BUSY = 'Finish the review that is open first, then add this.'
 
+export const CLOUD_REVIEW_TOKEN_HEADER = 'X-Automatos-Cloud-Review-Token'
+
 /** How long the gate keeps the Cloud items it read itself (no layer mounted). */
 export const GATE_ITEMS_CACHE_MS = 60_000
 /** How long an allowance waits for its install call (it is made right after Add). */
@@ -63,13 +65,19 @@ export interface CloudGateClient {
   get<T = unknown>(endpoint: string): Promise<T>
 }
 
-/** The mounted layer: shows one Cloud item's disclosure (true on Add, false on Close), and reads the items. */
+/** Result of showing one Cloud item's disclosure: `{ ok: true, reviewToken }` on Add, `{ ok: false }` on Close. */
+export interface CloudInstallApproval {
+  ok: boolean
+  reviewToken?: string
+}
+
+/** The mounted layer: shows one Cloud item's disclosure, and reads the items. */
 export interface CloudInstallOpener {
-  open(call: CloudInstallCall): Promise<boolean>
+  open(call: CloudInstallCall): Promise<CloudInstallApproval>
   items(): Promise<CloudItems>
 }
 
-interface Allowance { kind: CloudItemKind; key: string; until: number }
+interface Allowance { kind: CloudItemKind; key: string; until: number; reviewToken?: string }
 
 let opener: CloudInstallOpener | null = null
 let ownRead: { items: Promise<CloudItems>; at: number } | null = null
@@ -87,21 +95,24 @@ export function registerCloudInstallOpener(next: CloudInstallOpener): () => void
 }
 
 /** Lets the next install of `kind` `key` through without asking, once, within ALLOWANCE_MS. */
-export function allowNext(kind: CloudItemKind, key: CloudItemKey): void {
+export function allowNext(kind: CloudItemKind, key: CloudItemKey, reviewToken?: string): void {
   const allowed = installKey(kind, key)
   // A key no install route could take allows nothing.
   if (allowed === null) return
   const now = Date.now()
-  allowances = [...allowances.filter((held) => held.until > now), { kind, key: String(allowed), until: now + ALLOWANCE_MS }]
+  allowances = [
+    ...allowances.filter((held) => held.until > now),
+    { kind, key: String(allowed), until: now + ALLOWANCE_MS, reviewToken },
+  ]
 }
 
 /** Uses up the allowance this call has, if any. */
-function takeAllowance(call: CloudInstallCall): boolean {
+function takeAllowance(call: CloudInstallCall): { matched: true; reviewToken?: string } | { matched: false } {
   const now = Date.now()
   const key = String(call.key)
   const match = allowances.find((allowed) => allowed.kind === call.kind && allowed.key === key && allowed.until > now)
   allowances = allowances.filter((allowed) => allowed !== match && allowed.until > now)
-  return match !== undefined
+  return match !== undefined ? { matched: true, reviewToken: match.reviewToken } : { matched: false }
 }
 
 function ownItems(client: CloudGateClient): Promise<CloudItems> {
@@ -125,23 +136,30 @@ async function cloudItems(client: CloudGateClient): Promise<CloudItems> {
   }
 }
 
-async function reviewed(call: CloudInstallCall, client: CloudGateClient): Promise<void> {
-  if (takeAllowance(call)) return
+async function reviewed(call: CloudInstallCall, client: CloudGateClient): Promise<string | undefined> {
+  const allowance = takeAllowance(call)
+  if (allowance.matched) return allowance.reviewToken
   const items = await cloudItems(client)
-  if (!isCloudItem(items, call.kind, call.key)) return
+  if (!isCloudItem(items, call.kind, call.key)) return undefined
   const shown = opener
   if (!shown) throw new CloudInstallRefused(CLOUD_INSTALL_ELSEWHERE)
-  if (!(await shown.open(call))) throw new CloudInstallDeclined()
+  const approval = await shown.open(call)
+  if (!approval.ok) throw new CloudInstallDeclined()
+  return approval.reviewToken
 }
 
 /**
  * Called once by apiClient.request() before it sends anything. Returns at once (nothing to await) for any
  * request that isn't one of K19's four install calls, and for every request on the hosted edition; for an
  * install call where this install may hold Cloud items (the local and enterprise editions:
- * lib/hosted-services.ts `holdsCloudItems`), resolves when the request may go and throws a
- * `CloudInstallRefused` when it may not.
+ * lib/hosted-services.ts `holdsCloudItems`), resolves to the disclosure review token (if any) when the
+ * request may go and throws a `CloudInstallRefused` when it may not.
  */
-export function cloudInstallGate(endpoint: string, options: RequestInit, client: CloudGateClient): Promise<void> | undefined {
+export function cloudInstallGate(
+  endpoint: string,
+  options: RequestInit,
+  client: CloudGateClient,
+): Promise<string | undefined> | undefined {
   if (!holdsCloudItems()) return undefined
   const call = installCallOf(endpoint, options)
   if (call === null) return undefined

@@ -70,7 +70,7 @@ def test_building_guided_connects_are_the_shopify_two_step_never_auto():
     low = _render_stage("building").lower()
     assert "connect card" in low                        # step ② guided connects
     assert "auto-connect" in low                        # "never auto-connect" (FR-4)
-    assert "settings" in low and "widget sdk" in low    # the Site two-step truth
+    assert "settings → widget → sync" in low            # the Site two-step truth
 
 
 def test_boom_activates_with_first_playbook_and_checklist():

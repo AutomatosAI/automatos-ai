@@ -27,9 +27,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime
 from functools import lru_cache
-from collections import OrderedDict
 
 from core.builtin_skills import builtin_skill_paths, read_seed
+from modules.agents.services.skill_cache import StampedSkillCache
 from core.security.git_sanitizer import (
     validate_git_url as _secure_validate_git_url,
     validate_branch as _secure_validate_branch,
@@ -184,37 +184,6 @@ def extract_repo_name(git_url: str) -> str:
 # LRU Cache for Resource Loading (Level 3)
 # ============================================================================
 
-class LRUCache:
-    """Simple LRU cache implementation"""
-    
-    def __init__(self, max_size: int):
-        self.cache = OrderedDict()
-        self.max_size = max_size
-    
-    def get(self, key: str) -> Optional[Any]:
-        """Get value and move to end (most recent)"""
-        if key not in self.cache:
-            return None
-        
-        self.cache.move_to_end(key)
-        return self.cache[key]
-    
-    def put(self, key: str, value: Any):
-        """Put value and evict oldest if needed"""
-        if key in self.cache:
-            self.cache.move_to_end(key)
-        else:
-            if len(self.cache) >= self.max_size:
-                # Remove oldest (first item)
-                self.cache.popitem(last=False)
-        
-        self.cache[key] = value
-    
-    def clear(self):
-        """Clear all cached items"""
-        self.cache.clear()
-
-
 def _resolve_and_validate_source_name(
     git_url: str, source_name: Optional[str]
 ) -> Tuple[Optional[str], Optional[str]]:
@@ -259,10 +228,11 @@ class SkillLoader:
         # Create base directory
         os.makedirs(SkillLoaderConfig.SKILLS_BASE_DIR, exist_ok=True)
         
-        # Initialize caches
-        self.metadata_cache: Dict[str, Dict] = {}  # Level 1: {skill_name: metadata}
-        self.core_content_cache: Dict[str, str] = {}  # Level 2: {skill_name: core_content}
-        self.resource_cache = LRUCache(SkillLoaderConfig.RESOURCE_CACHE_SIZE)  # Level 3: LRU
+        # Keyed by skill.id (no cross-workspace collisions) and checked against the row's
+        # version on every read, so a write in any process shows on the next read.
+        self.metadata_cache = StampedSkillCache()  # Level 1
+        self.core_content_cache = StampedSkillCache()  # Level 2
+        self.resource_cache = StampedSkillCache(SkillLoaderConfig.RESOURCE_CACHE_SIZE)  # Level 3, part = resource path
         
         logger.info("SkillLoader initialized")
     
@@ -926,6 +896,35 @@ class SkillLoader:
     # Progressive Disclosure - Level 1: Metadata
     # ========================================================================
     
+    def load_metadata_for_skill(self, skill: Skill) -> Optional[Dict[str, Any]]:
+        """Load Level 1 metadata for an already-resolved Skill row, cached by skill.id."""
+        if not skill:
+            return None
+
+        cached = self.metadata_cache.get(skill)
+        if cached is not None:
+            logger.debug(f"Metadata cache hit: skill_id={skill.id}")
+            return dict(cached)
+
+        if skill.skill_metadata:
+            metadata = dict(skill.skill_metadata)
+        else:
+            metadata = {
+                "name": skill.name,
+                "description": skill.description,
+                "version": skill.skill_version or "1.0.0",
+                "skill_type": skill.skill_type,
+                "category": skill.category,
+                "tags": list(skill.tags) if skill.tags else [],
+            }
+
+        metadata["id"] = skill.id
+
+        self.metadata_cache.put(skill, metadata)
+
+        logger.debug(f"Loaded metadata for skill_id={skill.id} ({skill.name})")
+        return dict(metadata)
+
     def load_skill_metadata(
         self,
         skill_name: str,
@@ -943,18 +942,12 @@ class SkillLoader:
         Returns:
             Metadata dict or None if skill not found
         """
-        # Check cache first
-        if skill_name in self.metadata_cache:
-            logger.debug(f"Metadata cache hit: {skill_name}")
-            return self.metadata_cache[skill_name]
-        
         db = db or self.db
         
         if not db:
             raise ValueError("Database session required")
         
         try:
-            # Query database
             skill = db.query(Skill).filter(
                 Skill.name == skill_name,
                 Skill.is_active == True
@@ -963,30 +956,8 @@ class SkillLoader:
             if not skill:
                 logger.warning(f"Skill not found: {skill_name}")
                 return None
-            
-            # If skill_metadata exists (PRD-22 skill), use it
-            if skill.skill_metadata:
-                metadata = skill.skill_metadata
-            else:
-                # Legacy skill - construct metadata from DB fields
-                metadata = {
-                    "name": skill.name,
-                    "description": skill.description,
-                    "version": skill.skill_version or "1.0.0",
-                    "skill_type": skill.skill_type,
-                    "category": skill.category,
-                    "tags": skill.tags or []
-                }
-            
-            # Add ID for convenience
-            metadata["id"] = skill.id
-            
-            # Cache it
-            self.metadata_cache[skill_name] = metadata
-            
-            logger.debug(f"Loaded metadata for: {skill_name}")
-            
-            return metadata
+
+            return self.load_metadata_for_skill(skill)
             
         except Exception as e:
             logger.error(f"Error loading skill metadata: {e}", exc_info=True)
@@ -1047,18 +1018,12 @@ class SkillLoader:
         Returns:
             Core content string or None if skill not found
         """
-        # Check cache first
-        if skill_name in self.core_content_cache:
-            logger.debug(f"Core content cache hit: {skill_name}")
-            return self.core_content_cache[skill_name]
-        
         db = db or self.db
         
         if not db:
             raise ValueError("Database session required")
         
         try:
-            # Query database
             skill = db.query(Skill).filter(
                 Skill.name == skill_name,
                 Skill.is_active == True
@@ -1068,55 +1033,129 @@ class SkillLoader:
                 logger.warning(f"Skill not found: {skill_name}")
                 return None
 
-            core_content = self.load_core_for_skill(skill, db)
-            self.core_content_cache[skill_name] = core_content
-            return core_content
+            return self.load_core_for_skill(skill, db)
         except Exception as e:
             logger.error(f"Error loading skill core content: {e}", exc_info=True)
             return None
 
-    def load_core_for_skill(self, skill: Skill, db: Session) -> Optional[str]:
-        """Level 2 body of a row the caller already resolved: no name lookup, no cache.
-
-        A lookup by name can return another row of that name (a workspace fork, a git
-        import); Auto's skills section reads its own linked row here (PRD-263 US-062).
-        """
+    def _resolve_core_content(self, skill: Skill, db: Session) -> Optional[str]:
+        """Resolve Level 2 core body from builtin seed, DB prompt_template, SKILL.md, or legacy fields."""
         # Builtin freshness check. PRD-202 S1: the canonical scheme matches the legacy
         # tags (``builtin-core``/``builtin-seeds``) and ``builtin:<name>`` alike.
         from modules.agents.services.skill_source_scheme import scheme_of
         if scheme_of(skill.skill_source) == "builtin":
-            core_content = self._refresh_builtin_if_stale(skill, db)
-            if core_content:
-                return core_content
+            refreshed = self._refresh_builtin_if_stale(skill, db)
+            if refreshed:
+                return refreshed
 
-        core_content = None
         if skill.prompt_template:
-            # PRD-22 skill - use prompt_template
-            core_content = skill.prompt_template
-        elif skill.filesystem_path:
-            # Try to read SKILL.md from filesystem
+            return skill.prompt_template
+
+        if skill.filesystem_path:
             skill_md_path = Path(skill.filesystem_path) / "SKILL.md"
             if skill_md_path.exists():
                 content = skill_md_path.read_text(encoding='utf-8')
-                yaml_data, markdown_body = parse_yaml_frontmatter(content)
-                core_content = markdown_body
+                _, markdown_body = parse_yaml_frontmatter(content)
+                if markdown_body:
+                    return markdown_body
 
-        if not core_content:
-            # Legacy skill - use implementation field
-            core_content = skill.implementation or skill.description
+        return skill.implementation or skill.description
+
+    def load_core_for_skill(self, skill: Skill, db: Session) -> Optional[str]:
+        """Level 2 body of a row the caller already resolved: no name lookup, cached by skill.id.
+
+        A lookup by name can return another row of that name (a workspace fork, a git
+        import); callers holding a resolved Skill row read it here (PRD-263 US-062).
+        """
+        if not skill:
+            return None
+
+        cached = self.core_content_cache.get(skill)
+        if cached is not None:
+            logger.debug(f"Core content cache hit: skill_id={skill.id}")
+            return cached
+
+        core_content = self._resolve_core_content(skill, db)
 
         if core_content:
+            self.core_content_cache.put(skill, core_content)
             tokens = estimate_tokens(core_content)
-            logger.info(f"Loaded core content for {skill.name}: ~{tokens} tokens")
+            logger.info(f"Loaded core content for skill_id={skill.id} ({skill.name}): ~{tokens} tokens")
         else:
-            logger.warning(f"No core content found for {skill.name}")
+            logger.warning(f"No core content found for skill_id={skill.id} ({skill.name})")
 
         return core_content
 
     # ========================================================================
     # Progressive Disclosure - Level 3: Resources
     # ========================================================================
-    
+
+    def _record_resource_load(
+        self,
+        skill: Skill,
+        resource_path: str,
+        content: str,
+        db: Optional[Session],
+    ) -> None:
+        """Log and audit a Level 3 resource load."""
+        tokens = estimate_tokens(content)
+        logger.info(f"Loaded resource {resource_path} for skill_id={skill.id} ({skill.name}): ~{tokens} tokens")
+        audit_db = db or self.db
+        if audit_db is not None:
+            self._log_audit(
+                db=audit_db,
+                skill_id=skill.id,
+                action="load_resource",
+                status="success",
+                action_details={"resource_path": resource_path, "tokens": tokens}
+            )
+
+    def load_resource_for_skill(
+        self,
+        skill: Skill,
+        resource_path: str,
+        db: Optional[Session] = None
+    ) -> Optional[str]:
+        """Load Level 3 resource file for an already-resolved Skill row, cached by skill.id."""
+        if not skill or not skill.filesystem_path:
+            logger.warning(f"Skill not found or no filesystem path: skill_id={getattr(skill, 'id', None)}")
+            return None
+
+        # CodeQL py/path-injection: resource_path is caller-supplied; validate with
+        # _secure_validate_skill_path and confine via os.path.realpath + prefix guard
+        # so filesystem operations only ever touch the normalized, bounded path.
+        is_valid, error_msg = _secure_validate_skill_path(resource_path, skill.filesystem_path)
+        if not is_valid:
+            logger.warning(f"Rejected resource path for skill_id={skill.id} ({skill.name}): {error_msg}")
+            return None
+
+        base_dir = os.path.realpath(skill.filesystem_path)
+        full_path = os.path.realpath(os.path.join(base_dir, resource_path))
+        if not full_path.startswith(base_dir + os.sep):
+            logger.warning(f"Rejected resource path for skill_id={skill.id} ({skill.name}): escapes base directory")
+            return None
+
+        cached = self.resource_cache.get(skill, resource_path)
+        if cached is not None:
+            logger.debug(f"Resource cache hit: skill_id={skill.id} {resource_path}")
+            return cached
+
+        if not os.path.isfile(full_path):
+            logger.warning(f"Resource not found: {full_path}")
+            return None
+
+        try:
+            with open(full_path, encoding='utf-8') as f:
+                content = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            logger.error(f"Error reading skill resource {full_path}: {e}", exc_info=True)
+            return None
+
+        self.resource_cache.put(skill, content, resource_path)
+
+        self._record_resource_load(skill, resource_path, content, db)
+        return content
+
     def load_skill_resource(
         self,
         skill_name: str,
@@ -1136,63 +1175,22 @@ class SkillLoader:
         Returns:
             Resource content string or None if not found
         """
-        cache_key = f"{skill_name}:{resource_path}"
-        
-        # Check LRU cache
-        cached = self.resource_cache.get(cache_key)
-        if cached:
-            logger.debug(f"Resource cache hit: {cache_key}")
-            return cached
-        
         db = db or self.db
         
         if not db:
             raise ValueError("Database session required")
         
         try:
-            # Get skill
             skill = db.query(Skill).filter(
                 Skill.name == skill_name,
                 Skill.is_active == True
             ).first()
             
-            if not skill or not skill.filesystem_path:
-                logger.warning(f"Skill not found or no filesystem path: {skill_name}")
+            if not skill:
+                logger.warning(f"Skill not found: {skill_name}")
                 return None
 
-            # CodeQL py/path-injection: resource_path is caller-supplied; it must
-            # resolve inside the skill's own filesystem_path, never escape it.
-            is_valid, error_msg = _secure_validate_skill_path(resource_path, skill.filesystem_path)
-            if not is_valid:
-                logger.warning(f"Rejected resource path for {skill_name}: {error_msg}")
-                return None
-
-            # Construct full path
-            full_path = Path(skill.filesystem_path) / resource_path
-
-            if not full_path.exists():
-                logger.warning(f"Resource not found: {full_path}")
-                return None
-            
-            # Read resource
-            content = full_path.read_text(encoding='utf-8')
-            
-            # Cache in LRU
-            self.resource_cache.put(cache_key, content)
-            
-            # Log access
-            tokens = estimate_tokens(content)
-            logger.info(f"Loaded resource {resource_path} for {skill_name}: ~{tokens} tokens")
-            
-            self._log_audit(
-                db=db,
-                skill_id=skill.id,
-                action="load_resource",
-                status="success",
-                action_details={"resource_path": resource_path, "tokens": tokens}
-            )
-            
-            return content
+            return self.load_resource_for_skill(skill, resource_path, db=db)
             
         except Exception as e:
             logger.error(f"Error loading skill resource: {e}", exc_info=True)
@@ -1256,6 +1254,12 @@ class SkillLoader:
     # Utilities
     # ========================================================================
     
+    def invalidate_skill(self, skill_id: int) -> None:
+        """Evict a skill's entries in this process; other processes see the write through the row stamp."""
+        self.metadata_cache.evict(skill_id)
+        self.core_content_cache.evict(skill_id)
+        self.resource_cache.evict(skill_id)
+
     def clear_caches(self):
         """Clear all caches"""
         self.metadata_cache.clear()

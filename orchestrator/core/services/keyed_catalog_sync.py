@@ -48,7 +48,7 @@ KEYED_JOB_TYPES: Dict[str, str] = {slug: f"{slug}_sync" for slug in KEYED_LIST_P
 SOURCING_DIRECT = "direct"
 ACTIVE = "active"
 NO_KEY_MESSAGE = (
-    "No {label} API key is available to this workspace. Add your {label} key in Settings > Model keys "
+    "No {label} API key is available to this workspace. Add your {label} key in Settings > Models "
     "and switch it on, then sync again."
 )
 NEW_ROW_DESCRIPTION = "{name}, served directly by {label}."

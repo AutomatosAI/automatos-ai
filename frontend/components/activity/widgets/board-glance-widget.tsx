@@ -6,12 +6,15 @@
  * work, workload per agent. The Board tab is the full thing.
  */
 import { useMemo } from 'react'
+import Link from 'next/link'
 import { Bot, CheckSquare, FolderKanban, Loader2, PieChart as PieChartIcon, RefreshCw } from 'lucide-react'
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts'
 import { Button } from '@/components/ui/button'
 import { PremiumIcon } from '@/components/shared'
 import { useBoardStats } from '@/hooks/use-activity-api'
+import { commandCenterHref } from '@/lib/command-center/sections'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 const STATUS_COLORS: Record<string, string> = {
   inbox: 'hsl(var(--muted-foreground))',
@@ -72,12 +75,20 @@ function DonutTooltip({ active, payload }: any) {
 
 interface BoardGlanceWidgetProps {
   period: string
-  onViewAll?: () => void
   className?: string
 }
 
-export function BoardGlanceWidget({ period, onViewAll, className }: BoardGlanceWidgetProps) {
-  const { data, isLoading } = useBoardStats(period)
+/** The header's count: the task total, a muted dash when the read failed (PRD-292 US-205), nothing while loading. */
+function HeaderCount({ failed, isLoading, total }: { failed: boolean; isLoading: boolean; total: number }) {
+  if (failed) return <NotLoadedDash />
+  if (isLoading || total === 0) return null
+  return <span className="text-xs text-muted-foreground">{total} task{total === 1 ? '' : 's'}</span>
+}
+
+export function BoardGlanceWidget({ period, className }: BoardGlanceWidgetProps) {
+  const query = useBoardStats(period)
+  const { data, isLoading } = query
+  const failed = readFailed(query)
   const columns = data?.columns ?? []
   const total = data?.total_tasks ?? 0
   const chart = useMemo(
@@ -97,20 +108,23 @@ export function BoardGlanceWidget({ period, onViewAll, className }: BoardGlanceW
         <div className="flex items-center gap-2">
           <PieChartIcon className="w-4 h-4 text-primary" />
           <h3 className="text-sm font-semibold">Board at a glance</h3>
-          {!isLoading && total > 0 && <span className="text-xs text-muted-foreground">{total} task{total === 1 ? '' : 's'}</span>}
+          <HeaderCount failed={failed} isLoading={isLoading} total={total} />
         </div>
-        {onViewAll && (
-          <Button variant="ghost" size="sm" className="text-xs h-6" onClick={onViewAll}>
+        {/* PRD-292 §4.7 (US-204): opens Board. It was wired to the Activity section. */}
+        <Button asChild variant="ghost" size="sm" className="text-xs h-6">
+          <Link href={commandCenterHref('board')} scroll={false}>
             View board →
-          </Button>
-        )}
+          </Link>
+        </Button>
       </div>
 
-      <div className="flex-1 px-4 py-3">
+      <div className="flex-1 overflow-y-auto px-4 py-3">
         {isLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : failed ? (
+          <WidgetNotLoaded what="The board" />
         ) : total === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <PieChartIcon className="w-8 h-8 mb-2 opacity-30" />

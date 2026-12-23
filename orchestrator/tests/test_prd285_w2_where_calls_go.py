@@ -9,8 +9,8 @@ setting a person changes, and whether it runs. Pinned here:
 - each caller's provider follows its own setting, and ``on_own_server`` is true only for
   ``own_server``;
 - no key, no address path and no workspace key in the answer;
-- the route is in the route manifest, has the same permission as ``/api/models/policy``, and is
-  declared before ``/api/models/{model_id}``.
+- the route is in the route manifest, has the same permission as ``/api/models/policy``, and no
+  ``/api/models/{model_id}`` route is left to take its path.
 
 The settings and keys are faked (``helpers_prd285_w2_call_map``); the route runs through a test
 client under ``permitted_context``.
@@ -32,13 +32,14 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import call_map
+from core.settings_register import entry_for
 from tests.helpers_prd285_w1_own_server import permitted_context, sqlite_sessions
 from tests.helpers_prd285_w2_call_map import an_install
 
 PATH = "/api/models/where-calls-go"
 ORDER = ["orchestrator", "system", "memory_distilling", "decision_engine", "spoken_model", "blog_cover_image",
          "embeddings", "rerank"]
-ENTRY_KEYS = {"key", "label", "provider", "provider_label", "model", "on_own_server", "set_by", "state"}
+ENTRY_KEYS = {"key", "label", "provider", "provider_label", "model", "on_own_server", "set_by", "setting", "state"}
 OWN = "own_server"
 MODEL = "gpt-oss-20b"
 EMBEDDER = "nomic-embed-text"
@@ -105,6 +106,22 @@ def test_the_route_answers_the_shape_in_order(every_caller_set):
     assert all(entry["label"] and entry["set_by"] for entry in answer["callers"])
 
 
+def test_each_caller_names_the_setting_that_moves_it_and_the_register_holds_it(every_caller_set):
+    """PRD-315 1.4: the page links each line to the card that changes it, by the setting's place in the
+    settings register. Only the spoken model has none: the server's configuration alone sets it."""
+    answer = _client("ws-1").get(PATH).json()
+    named = {key: entry["setting"] for key, entry in _by_key(answer).items()}
+
+    assert named["orchestrator"] == {"category": "orchestrator_llm", "key": "model"}
+    assert named["system"] == {"category": "system_llm", "key": "model"}
+    assert named["embeddings"] == {"category": "embeddings", "key": "model"}
+    assert named["rerank"] == {"category": "embeddings", "key": "rerank_model"}
+    assert [key for key, setting in named.items() if setting is None] == ["spoken_model"]
+    for setting in filter(None, named.values()):
+        entry = entry_for(setting["category"], setting["key"])
+        assert entry is not None and entry.section == "models"
+
+
 def test_no_key_no_address_path_and_no_credential_in_the_answer(every_caller_set, monkeypatch):
     # A workspace's own keys are never read for the list: only the install's settings are.
     monkeypatch.setattr("core.llm.key_resolver.own_key_row", lambda *a, **k: pytest.fail("a workspace key was read"))
@@ -126,9 +143,9 @@ def test_the_route_has_the_same_gate_as_the_policy_route():
     assert gates(PATH) == gates("/api/models/policy") == ["agents:read"]
 
 
-def test_the_route_is_declared_before_the_model_id_route():
+def test_no_model_id_route_takes_the_path():
     paths = [route.path for route in models_endpoints.router.routes]
-    assert paths.index(PATH) < paths.index("/api/models/{model_id}")
+    assert PATH in paths and "/api/models/{model_id}" not in paths  # PRD-287 US-306 deleted it
 
 
 def test_the_route_is_in_the_route_manifest():

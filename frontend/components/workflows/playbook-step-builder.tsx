@@ -17,8 +17,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { agentModelName } from '@/components/agents/model-name'
 import { useAgents } from '@/hooks/use-agent-api'
 import type { PlaybookFormValues } from './create-playbook-modal'
+import { ErrorHandlingField, ReviewGateControl, keepGatesValid } from './review-gate/review-gate-control'
 
 interface Agent {
   id: number
@@ -31,27 +33,6 @@ interface Agent {
   skills?: Array<{ id: string; name: string }>
   status: string
 }
-
-const getModelDisplayName = (modelId?: string): string => {
-  if (!modelId) return 'Unknown'
-  const modelNames: Record<string, string> = {
-    'gpt-4': 'GPT-4',
-    'gpt-4-turbo': 'GPT-4 Turbo',
-    'gpt-4-turbo-preview': 'GPT-4 Turbo',
-    'gpt-3.5-turbo': 'GPT-3.5',
-    'claude-3-opus-20240229': 'Claude 3 Opus',
-    'claude-3-sonnet-20240229': 'Claude 3 Sonnet',
-    'claude-3-haiku-20240307': 'Claude 3 Haiku',
-  }
-  return modelNames[modelId] || modelId.split('-')[0].toUpperCase()
-}
-
-const ERROR_HANDLING_OPTIONS = [
-  { value: 'stop', label: 'Stop Execution' },
-  { value: 'skip', label: 'Skip Step' },
-  { value: 'retry', label: 'Retry Step' },
-  { value: 'fallback', label: 'Use Fallback' },
-]
 
 function VariableHighlightTextarea({
   value,
@@ -141,7 +122,7 @@ export function PlaybookStepBuilder() {
       ...step,
       pass_to: step.pass_to === removedId ? undefined : step.pass_to,
     }))
-    methods.setValue('steps', cleaned)
+    methods.setValue('steps', keepGatesValid(steps, cleaned))
   }
 
   const moveStep = (index: number, direction: 'up' | 'down') => {
@@ -155,7 +136,7 @@ export function PlaybookStepBuilder() {
 
     // Re-number orders
     const reordered = updated.map((step, i) => ({ ...step, order: i + 1 }))
-    methods.setValue('steps', reordered)
+    methods.setValue('steps', keepGatesValid(steps, reordered))
   }
 
   const updateStep = (index: number, field: keyof PlaybookFormValues['steps'][0], value: string | undefined) => {
@@ -253,7 +234,7 @@ export function PlaybookStepBuilder() {
                 </span>
               </div>
               <div className="flex items-center gap-1">
-                <Button
+                <Button aria-label="Move step up"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -261,9 +242,9 @@ export function PlaybookStepBuilder() {
                   disabled={index === 0}
                   onClick={() => moveStep(index, 'up')}
                 >
-                  <ChevronUp className="w-3.5 h-3.5" />
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Move step down"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -271,16 +252,16 @@ export function PlaybookStepBuilder() {
                   disabled={index === steps.length - 1}
                   onClick={() => moveStep(index, 'down')}
                 >
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Remove step"
                   type="button"
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 text-[hsl(var(--destructive))] hover:text-[hsl(var(--destructive))]/80 hover:bg-[hsl(var(--destructive))]/10"
                   onClick={() => removeStep(index)}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
               </div>
             </div>
@@ -298,7 +279,7 @@ export function PlaybookStepBuilder() {
                 <option value="">Select an agent...</option>
                 {agentsLoading && <option disabled>Loading agents...</option>}
                 {agents.map((agent) => {
-                  const model = getModelDisplayName(
+                  const model = agentModelName(
                     agent.agent_model_config?.model_id || agent.model_config?.model_id
                   )
                   const toolCount = agent.skills?.length || 0
@@ -313,7 +294,7 @@ export function PlaybookStepBuilder() {
               {step.agent_id && (() => {
                 const selected = agents.find((a) => String(a.id) === String(step.agent_id))
                 if (!selected) return null
-                const model = getModelDisplayName(
+                const model = agentModelName(
                   selected.agent_model_config?.model_id || selected.model_config?.model_id
                 )
                 const toolCount = selected.skills?.length || 0
@@ -390,21 +371,10 @@ export function PlaybookStepBuilder() {
                 </select>
               </div>
 
-              <div>
-                <Label className="text-xs text-muted-foreground">Error Handling</Label>
-                <select
-                  value={step.error_handling}
-                  onChange={(e) => updateStep(index, 'error_handling', e.target.value)}
-                  className="w-full mt-1 bg-secondary/50 rounded-xl border border-border/30 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 appearance-none cursor-pointer"
-                >
-                  {ERROR_HANDLING_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <ErrorHandlingField index={index} />
             </div>
+
+            <ReviewGateControl index={index} agents={agents} />
           </motion.div>
         ))}
       </AnimatePresence>

@@ -92,6 +92,10 @@ def sessions(monkeypatch):
         opened.append(_Session())
         return opened[-1]
 
+    # Import recipe_executor before patching database.SessionLocal so its module-level
+    # binding captures the real SessionLocal instead of this fixture's temporary fake.
+    import api.recipe_executor  # noqa: F401
+
     monkeypatch.setattr("core.database.database.SessionLocal", _open)
     return opened
 

@@ -168,15 +168,17 @@ def evidence_blocked(db: "Session", grant: ApprovalGrant) -> bool:
 
 
 def current_value(db: "Session", row: HarnessTaskLedger) -> Optional[Dict[str, Any]]:
-    """The row's target setting now, read by its change kind's prior-value reader; None when
-    the kind applies nothing, the agent is not in the workspace or the change cannot be read."""
-    from services.harness_changes import KINDS
+    """The row's target setting now, read by its change kind's prior-value reader on the row's
+    target (its agent, or for a prompt change its ``target_slug``); None when the kind applies
+    nothing, the row names no target, the target is not there or the change cannot be read."""
+    from services.harness_changes import KINDS, target_for
 
     kind = KINDS.get(row.kind)
-    if kind is None or not kind.applies or row.target_agent_id is None:
+    target = target_for(row.kind, row.target_agent_id, row.target_slug)
+    if kind is None or not kind.applies or target is None:
         return None
     try:
-        return kind.prior_value_reader(db, row.workspace_id, row.target_agent_id, row.proposed_value or {})
+        return kind.prior_value_reader(db, row.workspace_id, target, row.proposed_value or {})
     except ValueError:
         logger.warning("[HARNESS] Ledger row %s holds a change its kind cannot read", row.id)
         return None
@@ -234,19 +236,45 @@ def proposals_on(db: "Session", workspace_id: Union[UUID, str]) -> bool:
     return workspace is not None and harness_mode(workspace.settings) == PROPOSE
 
 
+def _raisable(workspace_id: UUID, rx: Mapping[str, Any]) -> bool:
+    """An apply-kind proposal; one that changes a stored prompt, install-wide, only in the
+    install's default workspace (PRD-294 D12)."""
+    from services.harness_changes import targets_a_prompt
+    from services.harness_prompt_change import is_default_workspace
+
+    if rx.get("apply_kind") is not True:
+        return False
+    return not targets_a_prompt(rx.get("change_type")) or is_default_workspace(workspace_id)
+
+
+def _held_per(target_id: Any, slug: Any, kind: Any) -> Tuple[Any, Any, Any]:
+    """What one open card is held per: an agent and the kind; a stored prompt, whatever the kind (one
+    open card per prompt, PRD-294 §4.7: a change and its rollback never wait side by side)."""
+    from services.harness_changes import TARGET_PROMPT, targets_a_prompt
+
+    return (target_id, slug, TARGET_PROMPT if targets_a_prompt(kind) else kind)
+
+
+def _target_key(rx: Mapping[str, Any]) -> Tuple[Any, Any, Any]:
+    """What one open card is held per, for a proposal (:func:`_held_per`)."""
+    return _held_per(rx.get("target_id"), rx.get("target_slug"), rx.get("change_type"))
+
+
 def _due(db: "Session", workspace_id: UUID, proposals: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
-    """The valid apply-kind proposals to raise: none for an agent and kind that already
-    has an open ledger row (a card waiting for its click, or being applied)."""
-    taken: Set[Tuple[Optional[int], Optional[str]]] = set(
-        db.query(HarnessTaskLedger.target_agent_id, HarnessTaskLedger.kind)
-        .filter(HarnessTaskLedger.workspace_id == workspace_id, HarnessTaskLedger.state.in_(OPEN_STATES)).all())
+    """The valid apply-kind proposals to raise: none for an agent and kind (or a stored prompt)
+    that already has an open ledger row (a card waiting for its click, or being applied), and
+    no prompt change outside the install's default workspace (_raisable)."""
+    taken: Set[Tuple[Any, Any, Any]] = {
+        _held_per(*row) for row in
+        db.query(HarnessTaskLedger.target_agent_id, HarnessTaskLedger.target_slug, HarnessTaskLedger.kind)
+        .filter(HarnessTaskLedger.workspace_id == workspace_id, HarnessTaskLedger.state.in_(OPEN_STATES)).all()}
+    raisable = [rx for rx in proposals if _raisable(workspace_id, rx)]
     due: List[Mapping[str, Any]] = []
-    for rx in proposals:
-        pair = (rx.get("target_id"), rx.get("change_type"))
-        if rx.get("apply_kind") is True and pair not in taken:
-            taken = taken | {pair}
+    for rx in raisable:
+        if _target_key(rx) not in taken:
+            taken = taken | {_target_key(rx)}
             due.append(rx)
-    skipped = sum(1 for rx in proposals if rx.get("apply_kind") is True) - len(due)
+    skipped = len(raisable) - len(due)
     if skipped:
         logger.info("[HARNESS] %d proposal(s) in %s already have an open card; none raised for them",
                     skipped, workspace_id)
@@ -256,11 +284,12 @@ def _due(db: "Session", workspace_id: UUID, proposals: Sequence[Mapping[str, Any
 def _still_reads(db: "Session", workspace_id: UUID, rx: Mapping[str, Any]) -> bool:
     """Whether the target setting reads now, through its kind's prior-value reader, the
     value the detector saw: that is the prior value the click is checked against."""
-    from services.harness_changes import KINDS
+    from services.harness_changes import KINDS, target_for
 
     kind = KINDS[rx["change_type"]]
+    target = target_for(kind.name, rx.get("target_id"), rx.get("target_slug"))
     try:
-        now = kind.prior_value_reader(db, workspace_id, rx["target_id"], rx.get("proposed_value") or {})
+        now = kind.prior_value_reader(db, workspace_id, target, rx.get("proposed_value") or {})
     except ValueError:
         return False
     return now is not None and now == rx.get("current_value")
@@ -271,8 +300,8 @@ def _ledger_row(workspace_id: UUID, run_id: int, rx: Mapping[str, Any], state: s
     entry: Dict[str, Any] = {EVIDENCE_KEY: task_id, **({REASON_KEY: reason} if reason else {})}
     return HarnessTaskLedger(
         workspace_id=workspace_id, state=state, rx_id=rx["prescription_id"], run_id=run_id, grant_id=grant_id,
-        kind=rx["change_type"], target_agent_id=rx["target_id"], prior_value=rx.get("current_value"),
-        proposed_value=rx.get("proposed_value"), entry=entry,
+        kind=rx["change_type"], target_agent_id=rx.get("target_id"), target_slug=rx.get("target_slug"),
+        prior_value=rx.get("current_value"), proposed_value=rx.get("proposed_value"), entry=entry,
     )
 
 

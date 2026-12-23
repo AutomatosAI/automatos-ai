@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from core.security.end_user_turn import sessions_while_consented, shared_with_no_end_user, skipped_log
+from modules.memory.failed_read import FailedRead
 
 logger = logging.getLogger(__name__)
 
@@ -404,7 +405,7 @@ class UnifiedMemoryService:
             include_workspace: With an agent, also read the workspace namespace, where facts are filed (PRD-274 Wave 0).
 
         Returns:
-            List of memory item dicts (may be empty on failure).
+            List of memory item dicts; when the store fails, an empty ``FailedRead`` (the error is logged).
         """
         ns = self.namespace(workspace_id)
         user_id = ns.resolve(agent_id)
@@ -439,7 +440,7 @@ class UnifiedMemoryService:
                 user_id,
                 exc_info=True,
             )
-            return []
+            return FailedRead()
 
     async def get_all_memories(
         self,
@@ -456,7 +457,7 @@ class UnifiedMemoryService:
             limit: Maximum items.
 
         Returns:
-            List of memory item dicts.
+            List of memory item dicts; when the store fails, an empty ``FailedRead`` (the error is logged).
         """
         ns = self.namespace(workspace_id)
         user_id = ns.resolve(agent_id)
@@ -475,7 +476,7 @@ class UnifiedMemoryService:
                 user_id,
                 exc_info=True,
             )
-            return []
+            return FailedRead()
 
     async def delete_memory(
         self,

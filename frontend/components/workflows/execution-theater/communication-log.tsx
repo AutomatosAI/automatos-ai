@@ -276,12 +276,12 @@ export function CommunicationLog({ workflowId, isExecuting, workflow }: Communic
             {autoScroll ? 'Auto-scroll On' : 'Auto-scroll Off'}
           </Button>
 
-          <Button
+          <Button aria-label="Clear logs"
             variant="ghost"
             size="sm"
             onClick={() => setLogs([])}
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </div>

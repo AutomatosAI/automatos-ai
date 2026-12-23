@@ -44,9 +44,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.workspace_client import WorkspaceClient
+from core.workspaces.audit_capture import changes_to
 from modules.documents.thumbnails.eligibility import thumbnail_url_for
 from services.deliverable_filters import list_filter
 from services.deliverable_tags import card_tags_on_register, tags_in
+from services.tool_call_markup import as_written
 from modules.documents.thumbnails.schedule import thumbnail_after_register
 
 logger = logging.getLogger(__name__)
@@ -225,6 +227,7 @@ class DeliverableService:
         preview_type: Optional[str] = None,
         extra: Optional[Dict[str, Any]] = None,
         status: str = "ready",
+        created_by_user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Idempotently register a deliverable.
 
@@ -250,6 +253,7 @@ class DeliverableService:
         params = self._build_register_params(
             file_path, source_type, source_id, agent_id, agent_name, inferred_type,
             summary, storage_type, file_size_bytes, extra, status, fields,
+            created_by_user_id=created_by_user_id,
         )
         return self._upsert_and_log_deliverable(params)
 
@@ -267,6 +271,7 @@ class DeliverableService:
         extra: Optional[Dict[str, Any]],
         status: str,
         fields: Dict[str, Optional[str]],
+        created_by_user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Assemble the bound-parameter dict for the deliverables upsert."""
         return {
@@ -287,6 +292,7 @@ class DeliverableService:
             "preview_type": fields["preview_type"],
             "extra": json.dumps(extra or {}),
             "status": status,
+            "created_by_user_id": created_by_user_id,
         }
 
     def _upsert_and_log_deliverable(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -350,49 +356,93 @@ class DeliverableService:
             "preview_type": preview_type,
         }
 
+    _UPSERT_SQL_NO_CREATOR = text("""
+        INSERT INTO deliverables (
+            workspace_id, source_type, source_id,
+            agent_id, agent_name,
+            artifact_type, title, summary,
+            storage_type, file_path, file_name, file_type, file_size_bytes,
+            preview_url, preview_type,
+            extra, status, created_at, updated_at
+        ) VALUES (
+            :workspace_id, :source_type, :source_id,
+            :agent_id, :agent_name,
+            :artifact_type, :title, :summary,
+            :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
+            :preview_url, :preview_type,
+            CAST(:extra AS JSONB), :status, NOW(), NOW()
+        )
+        ON CONFLICT (workspace_id, file_path)
+            WHERE deleted_at IS NULL
+        DO UPDATE SET
+            source_type     = EXCLUDED.source_type,
+            source_id       = EXCLUDED.source_id,
+            agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
+            agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
+            artifact_type   = EXCLUDED.artifact_type,
+            title           = EXCLUDED.title,
+            summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
+            storage_type    = EXCLUDED.storage_type,
+            file_name       = EXCLUDED.file_name,
+            file_type       = EXCLUDED.file_type,
+            file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
+            preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
+            preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
+            extra           = deliverables.extra || EXCLUDED.extra,
+            status          = EXCLUDED.status,
+            updated_at      = NOW()
+        RETURNING id, (xmax = 0) AS inserted
+    """)
+
+    _UPSERT_SQL_WITH_CREATOR = text("""
+        INSERT INTO deliverables (
+            workspace_id, source_type, source_id,
+            agent_id, agent_name,
+            artifact_type, title, summary,
+            storage_type, file_path, file_name, file_type, file_size_bytes,
+            preview_url, preview_type,
+            extra, status, created_by_user_id, created_at, updated_at
+        ) VALUES (
+            :workspace_id, :source_type, :source_id,
+            :agent_id, :agent_name,
+            :artifact_type, :title, :summary,
+            :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
+            :preview_url, :preview_type,
+            CAST(:extra AS JSONB), :status, :created_by_user_id, NOW(), NOW()
+        )
+        ON CONFLICT (workspace_id, file_path)
+            WHERE deleted_at IS NULL
+        DO UPDATE SET
+            source_type     = EXCLUDED.source_type,
+            source_id       = EXCLUDED.source_id,
+            agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
+            agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
+            artifact_type   = EXCLUDED.artifact_type,
+            title           = EXCLUDED.title,
+            summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
+            storage_type    = EXCLUDED.storage_type,
+            file_name       = EXCLUDED.file_name,
+            file_type       = EXCLUDED.file_type,
+            file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
+            preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
+            preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
+            extra           = deliverables.extra || EXCLUDED.extra,
+            status          = EXCLUDED.status,
+            updated_at      = NOW()
+        RETURNING id, (xmax = 0) AS inserted
+    """)
+
     def _upsert_deliverable_row(self, params: Dict[str, Any]) -> Tuple[Optional[str], bool]:
         """Run the idempotent INSERT ... ON CONFLICT upsert; return (id, was_insert)."""
-        result = self.db.execute(
-            text("""
-                INSERT INTO deliverables (
-                    workspace_id, source_type, source_id,
-                    agent_id, agent_name,
-                    artifact_type, title, summary,
-                    storage_type, file_path, file_name, file_type, file_size_bytes,
-                    preview_url, preview_type,
-                    extra, status, created_at, updated_at
-                ) VALUES (
-                    :workspace_id, :source_type, :source_id,
-                    :agent_id, :agent_name,
-                    :artifact_type, :title, :summary,
-                    :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
-                    :preview_url, :preview_type,
-                    CAST(:extra AS JSONB), :status, NOW(), NOW()
-                )
-                ON CONFLICT (workspace_id, file_path)
-                    WHERE deleted_at IS NULL
-                DO UPDATE SET
-                    source_type     = EXCLUDED.source_type,
-                    source_id       = EXCLUDED.source_id,
-                    agent_id        = COALESCE(EXCLUDED.agent_id, deliverables.agent_id),
-                    agent_name      = COALESCE(EXCLUDED.agent_name, deliverables.agent_name),
-                    artifact_type   = EXCLUDED.artifact_type,
-                    title           = EXCLUDED.title,
-                    summary         = COALESCE(EXCLUDED.summary, deliverables.summary),
-                    storage_type    = EXCLUDED.storage_type,
-                    file_name       = EXCLUDED.file_name,
-                    file_type       = EXCLUDED.file_type,
-                    file_size_bytes = COALESCE(EXCLUDED.file_size_bytes, deliverables.file_size_bytes),
-                    preview_url     = COALESCE(EXCLUDED.preview_url, deliverables.preview_url),
-                    preview_type    = COALESCE(EXCLUDED.preview_type, deliverables.preview_type),
-                    extra           = deliverables.extra || EXCLUDED.extra,
-                    status          = EXCLUDED.status,
-                    updated_at      = NOW()
-                RETURNING id, (xmax = 0) AS inserted
-            """),
-            params,
+        stmt = (
+            self._UPSERT_SQL_WITH_CREATOR
+            if params.get("created_by_user_id") is not None
+            else self._UPSERT_SQL_NO_CREATOR
         )
-        row = result.fetchone()
+        # PRD-313: the live output at this path, which the upsert makes or changes
+        with changes_to(self.db, "deliverables", workspace_id=params["workspace_id"], file_path=params["file_path"],
+                        deleted_at=None):
+            row = self.db.execute(stmt, params).fetchone()
         self.db.commit()
         deliverable_id = str(row[0]) if row else None
         was_insert = bool(row[1]) if row else False
@@ -717,6 +767,30 @@ class DeliverableService:
         "report":    "agent_reports",
     }
 
+    def can_editor_delete_own_draft(self, deliverable_id: str, caller_user_id: int) -> bool:
+        """PRD-304 Wave 2: true iff ``deliverable_id`` is an unshared draft in ``deliverables``
+        created by ``caller_user_id`` inside this workspace."""
+        try:
+            normalized_id = str(UUID(str(deliverable_id)))
+        except (TypeError, ValueError):
+            return False
+        row = self.db.execute(
+            text("""
+                SELECT 1
+                  FROM deliverables
+                 WHERE id = CAST(:id AS uuid)
+                   AND workspace_id = CAST(:workspace_id AS uuid)
+                   AND deleted_at IS NULL
+                   AND created_by_user_id = :uid
+                   AND COALESCE(status, 'draft') = 'draft'
+                   AND LOWER(COALESCE(extra->>'shared', 'false')) NOT IN ('true', 't', '1', 'yes')
+                 LIMIT 1
+                 FOR UPDATE
+            """),
+            {"id": normalized_id, "workspace_id": str(self.workspace_id), "uid": int(caller_user_id)},
+        ).fetchone()
+        return row is not None
+
     def soft_delete(self, deliverable_id: str) -> Dict[str, Any]:
         """Mark output as deleted (sets deleted_at = NOW()) on the correct
         source table based on artifact_type."""
@@ -738,16 +812,12 @@ class DeliverableService:
 
             target_table = self._SOFT_DELETE_TARGET.get(row.artifact_type, "deliverables")
             # Table name is from a fixed allow-list above — safe to interpolate.
-            self.db.execute(
-                text(f"""
-                    UPDATE {target_table}
-                       SET deleted_at = NOW(), updated_at = NOW()
-                     WHERE id = :id
-                       AND workspace_id = :workspace_id
-                       AND deleted_at IS NULL
-                """),
-                {"id": deliverable_id, "workspace_id": str(self.workspace_id)},
-            )
+            with changes_to(self.db, target_table, id=deliverable_id):
+                self.db.execute(
+                    text(f"UPDATE {target_table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — the list above
+                         "WHERE id = :id AND workspace_id = :workspace_id AND deleted_at IS NULL"),
+                    {"id": deliverable_id, "workspace_id": str(self.workspace_id)},
+                )
             self.db.commit()
 
             logger.info(
@@ -831,19 +901,16 @@ class DeliverableService:
                    AND heartbeat_result_id IS NOT NULL
                    AND deleted_at          IS NULL
             )
-            UPDATE agent_reports
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        result = self.db.execute(
+        old = self.db.execute(
             rank_sql,
             {
                 "workspace_id": str(self.workspace_id),
                 "keep": keep_per_agent,
             },
-        )
-        return [str(r.id) for r in result.fetchall()]
+        ).scalars().all()
+        return self._soft_delete("agent_reports", old)
 
     def _prune_old_deliverables(self, source_type: str, keep_per_agent: int) -> list[str]:
         """Soft-delete deliverables of source_type beyond keep_per_agent per agent.
@@ -862,20 +929,29 @@ class DeliverableService:
                    AND source_type  = :source_type
                    AND deleted_at   IS NULL
             )
-            UPDATE deliverables
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        result = self.db.execute(
+        old = self.db.execute(
             rank_sql,
             {
                 "workspace_id": str(self.workspace_id),
                 "source_type": source_type,
                 "keep": keep_per_agent,
             },
-        )
-        return [str(r.id) for r in result.fetchall()]
+        ).scalars().all()
+        return self._soft_delete("deliverables", old)
+
+    def _soft_delete(self, table: str, ids: list) -> list[str]:
+        """Mark the rows deleted and record each one; the ids of those that were not already."""
+        if not ids:
+            return []
+        with changes_to(self.db, table, id=ids):
+            gone = self.db.execute(
+                text(f"UPDATE {table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — one of two names
+                     "WHERE CAST(id AS text) = ANY(:ids) AND deleted_at IS NULL RETURNING id"),
+                {"ids": [str(each) for each in ids]},
+            ).scalars().all()
+        return [str(each) for each in gone]
 
     # ------------------------------------------------------------------
     # helpers
@@ -892,8 +968,7 @@ class DeliverableService:
             "agent_id": row.agent_id,
             "agent_name": row.agent_name,
             "artifact_type": row.artifact_type,
-            "title": row.title,
-            "summary": row.summary,
+            "title": row.title, "summary": as_written(row.summary),  # PRD-315 2.3
             "storage_type": row.storage_type,
             "file_path": row.file_path,
             "file_name": row.file_name,

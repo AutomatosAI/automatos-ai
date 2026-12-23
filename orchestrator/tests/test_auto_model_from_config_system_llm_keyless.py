@@ -89,6 +89,6 @@ def test_the_create_copy_names_the_platform_default_not_the_literal():
     from modules.tools.discovery.actions_agent_create import OMIT_MODEL_ID
 
     action = get_action_registry().get("platform_create_agent")
-    copy = json.dumps(action.parameters)
+    copy = json.dumps(action.parameters, ensure_ascii=False)
     assert OMIT_MODEL_ID in copy and f"Omit it for the default model, {DEFAULT_LLM_MODEL}" not in copy
     assert "runtime" in action.parameters["properties"]          # still registered through takes_the_runtime

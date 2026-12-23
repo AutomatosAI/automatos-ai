@@ -21,14 +21,18 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import require_workspace_admin
 from core.auth.workspace_eraser import require_workspace_eraser
 from core.database.database import get_db
+from services.gdpr_audit import REQUESTED_BY_PERSON
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/gdpr", tags=["gdpr"])
 
 
-def _actor_ref(ctx: RequestContext) -> str:
-    uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
-    return f"user:{uid}" if uid is not None else "user:unknown"
+def _actor_ref(db: Session, ctx: RequestContext) -> str:
+    """Who asked, as ``user:<users.id>``. Read before the erasure, which may remove their row."""
+    from core.auth.principal import resolve_user_pk
+
+    user_id = resolve_user_pk(db, ctx)
+    return f"{REQUESTED_BY_PERSON}{user_id}" if user_id is not None else "user:unknown"
 
 
 # PRD-196 S7: consolidated onto the canonical ``require_workspace_admin``
@@ -45,7 +49,7 @@ def export_my_workspace(
     """Export this workspace's data (SQL + field memory + durable memory) as a JSON bundle."""
     from services.gdpr_service import export_workspace
 
-    bundle = export_workspace(db, ctx.workspace_id, requested_by=_actor_ref(ctx))
+    bundle = export_workspace(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
     return JSONResponse(content=bundle)
 
 
@@ -70,7 +74,7 @@ def erase_my_workspace(
     from services.gdpr_service import erase_workspace
 
     try:
-        result = erase_workspace(db, ctx.workspace_id, requested_by=_actor_ref(ctx))
+        result = erase_workspace(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
     except Exception:
         # CodeQL py/stack-trace-exposure: the service's own exception text (a DB
         # error, a store's internals) must never reach this irreversible-erase
@@ -80,7 +84,15 @@ def erase_my_workspace(
     return erasure_answer([result])  # #1442: an incomplete erasure is a 503 the caller retries
 
 
-_PUBLIC_SQL_COUNTS = ("workspace_row_deleted", "s3_objects_deleted", "s3_errors")
+_PUBLIC_SQL_COUNTS = (
+    "workspace_row_deleted",
+    "s3_objects_deleted",
+    "s3_errors",
+    "s3_vectors_deleted",
+    "s3_vectors_errors",
+    "local_files_deleted",
+    "local_file_errors",
+)
 
 
 def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -88,36 +100,59 @@ def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
     complete; never an exception's text or an internal sign-in id."""
     # A purge's own reasons for stopping pass as they are; any other is "failed" to the caller,
     # the detail being in the server log (workspace_purge logs it).
+    from services.legal_holds import UNDER_LEGAL_HOLD
     from services.products import OWNS_A_PRODUCT
     from services.workspace_purge import (
-        MEMORY_ERASE_FAILED, NOT_SOFT_DELETED, S3_DELETE_FAILED, WORKSPACE_NOT_FOUND,
+        MEMORY_ERASE_FAILED,
+        NOT_SOFT_DELETED,
+        S3_DELETE_FAILED,
+        SQL_DELETE_FAILED,
+        WORKSPACE_NOT_FOUND,
+    )
+    from services.workspace_purge_stores import (
+        LOCAL_DELETE_FAILED,
+        S3_VECTORS_DELETE_FAILED,
     )
 
     sql = result.get("sql") or {}
     reason = sql.get("skipped_reason")
     public_sql = {key: sql.get(key) for key in _PUBLIC_SQL_COUNTS}
     public_sql["rows_deleted"] = {str(t): int(n) for t, n in (sql.get("rows_deleted") or {}).items()}
-    public_reasons = (WORKSPACE_NOT_FOUND, NOT_SOFT_DELETED, MEMORY_ERASE_FAILED, S3_DELETE_FAILED, OWNS_A_PRODUCT)
+    public_reasons = (
+        WORKSPACE_NOT_FOUND,
+        NOT_SOFT_DELETED,
+        MEMORY_ERASE_FAILED,
+        S3_DELETE_FAILED,
+        S3_VECTORS_DELETE_FAILED,
+        LOCAL_DELETE_FAILED,
+        SQL_DELETE_FAILED,
+        OWNS_A_PRODUCT,
+        UNDER_LEGAL_HOLD,
+    )
     public_sql["skipped_reason"] = None if reason is None else (reason if reason in public_reasons else "failed")
     return {
         "workspace_id": str(result.get("workspace_id")), "erased_at": result.get("erased_at"),
         "requested_by": result.get("requested_by"), "sql": public_sql,
         "derived": dict(result.get("derived") or {}), "failed": list(result.get("failed") or []),
         "complete": bool(result.get("complete")),
+        "held": bool(result.get("held")), "reference": result.get("reference"),
     }
 
 
-def erasure_answer(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def erasure_answer(results: List[Dict[str, Any]]) -> Any:
     """What an erase route answers (#1442): one workspace's result as it is, several as
     ``{"complete", "workspaces"}``. An erasure that is not complete is a 503 carrying that
     answer, so the caller (Shopify's ``shop/redact`` retries) asks again; the workspace is
-    already closed, and the retry finds it and finishes the job."""
+    already closed, and the retry finds it and finishes the job. One that waits for a legal hold is a 202:
+    asking again would not help, and it is done once the hold is lifted (PRD-313 US-303)."""
     public = [public_erasure(r) for r in results]
     answer = public[0] if len(public) == 1 else {
         "complete": all(r["complete"] for r in public), "workspaces": public,
     }
-    if not answer["complete"]:
+    if any(not (r["complete"] or r["held"]) for r in public):
         raise HTTPException(status_code=503, detail=answer)
+    if not answer["complete"]:
+        return JSONResponse(status_code=202, content=answer)
     return answer
 
 
@@ -126,7 +161,7 @@ def erase_subject(
     body: Dict[str, Any] = Body(...),
     ctx: RequestContext = Depends(require_workspace_admin),
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> Any:
     """Erase a single data subject's data within this workspace where a subject
     tag exists (PRD-196 S6 made field + durable real deletes). Stores lacking a
     subject tag (SQL) are reported in ``gaps``; pre-tag rows in ``untagged_history``.
@@ -142,12 +177,10 @@ def erase_subject(
 
     try:
         result = erase_data_subject(
-            db, workspace_id=ctx.workspace_id, subject_id=subject_id, requested_by=_actor_ref(ctx)
+            db, workspace_id=ctx.workspace_id, subject_id=subject_id, requested_by=_actor_ref(db, ctx)
         )
     except Exception:
         # CodeQL py/stack-trace-exposure: see erase_my_workspace above.
-        logger.exception(
-            "[gdpr] erase_data_subject failed for ws=%s subject=%s", ctx.workspace_id, subject_id
-        )
+        logger.exception("[gdpr] erase_data_subject failed for ws=%s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail="Subject erasure failed") from None
-    return result
+    return JSONResponse(status_code=202, content=result) if result["held"] else result

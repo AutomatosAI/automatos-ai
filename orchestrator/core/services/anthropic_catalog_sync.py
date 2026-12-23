@@ -77,9 +77,9 @@ ANTHROPIC_TAG = "anthropic"
 
 NO_KEY_MESSAGE = (
     "No Anthropic API key is available to this workspace. Add your Anthropic key "
-    "in Settings > Model keys and switch it on, then sync again."
+    "in Settings > Models and switch it on, then sync again."
 )
-REJECTED_KEY_MESSAGE = "Anthropic refused the API key (HTTP {status}). Check the Anthropic key in Settings > Model keys."
+REJECTED_KEY_MESSAGE = "Anthropic refused the API key (HTTP {status}). Check the Anthropic key in Settings > Models."
 HTTP_ERROR_MESSAGE = "Anthropic's Models API answered HTTP {status}."
 UNREACHABLE_MESSAGE = "Could not reach Anthropic's Models API ({error})."
 ENDLESS_PAGES_MESSAGE = "Anthropic's Models API kept paging past {pages} pages; nothing was synced."
@@ -164,39 +164,15 @@ def _sync_listed(catalog: Any, api_key: str, install_key: bool = True) -> Dict[s
         if priced_routes.store_listed_route(catalog, PROVIDER, model_id, values, insert_only, bills):
             kept.append(model_id)
     listed_ids = [model["id"] for model in models]
-    deprecated = _deprecate_unlisted(catalog.db, listed_ids) if install_key and kept else 0
+    # Active Anthropic routes of the install the API no longer lists stop being offered, unless the route is an
+    # alias of a listed id (Anthropic still answers it); a workspace's route is never touched (PRD-287). Retired
+    # through the catalogue's one door, which notes them for the owners' notice (US-406).
+    deprecated = (catalog._deprecate_unlisted(PROVIDER, listed_ids, spare=is_alias_of_listed)
+                  if install_key and kept else 0)
     return {
         "provider": PROVIDER, "status": "completed", "models_synced": len(kept), "listed": len(models),
         "left_out_unpriced": len(models) - len(kept), "deprecated": deprecated,
     }
-
-
-def _deprecate_unlisted(db: Session, kept: List[str]) -> int:
-    """Active Anthropic routes of the install the API no longer lists stop being offered,
-    unless the route is an alias of a listed id (Anthropic still answers it). A route
-    that belongs to a workspace is never touched (PRD-287)."""
-    if not kept:
-        return 0
-    unlisted = (
-        db.query(LLMModel.model_id)
-        .filter(
-            LLMModel.serving_provider == PROVIDER,
-            LLMModel.workspace_id.is_(None),
-            LLMModel.status == "active",
-            ~LLMModel.model_id.in_(kept),
-        )
-        .all()
-    )
-    retired = [model_id for (model_id,) in unlisted if not is_alias_of_listed(model_id, kept)]
-    if not retired:
-        return 0
-    deprecated = (
-        db.query(LLMModel)
-        .filter(LLMModel.serving_provider == PROVIDER, LLMModel.workspace_id.is_(None),
-                LLMModel.status == "active", LLMModel.model_id.in_(retired))
-        .update({"status": "deprecated"}, synchronize_session=False)
-    )
-    return int(deprecated or 0)
 
 
 def is_alias_of_listed(model_id: str, listed: List[str]) -> bool:

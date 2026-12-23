@@ -40,11 +40,18 @@ TRUTH_TABLE = {
         "calls_theme_revocations": True,
         "calls_cloud_sync": True,
         "calls_cloud_items": True,
+        "calls_composio": True,
+        "partner_writes": True,
+        "core_pr_merge": True,
+        "allows_autonomous_webhook_triggers": True,
+        "allows_coding_sandboxes": True,
+        "allowed_sandbox_drivers": frozenset({"docker_local"}),
         "hosted_services_by_setting": False,
         "push_needs_consent": True,
         "operator_is_user": True,
         "guards_user_endpoints": False,
         "seeds_first_run_content": True,
+        "generates_first_run_credential_key": True,
         "chat_seeds_user_name": True,
         "install_description": "own_computer",
         "live_agent_named_apart": True,
@@ -58,6 +65,9 @@ TRUTH_TABLE = {
         "exposure_profile": "local",
         "module_entitlement": "default",
         "all_workspaces_admin": False,
+        "page_changes_need_approval": False,
+        "optional_setup_in_attention": True,
+        "workspace_import": True,
     },
     "saas": {
         "sign_in": "clerk",
@@ -73,11 +83,18 @@ TRUTH_TABLE = {
         "calls_theme_revocations": False,
         "calls_cloud_sync": False,
         "calls_cloud_items": False,
+        "calls_composio": True,
+        "partner_writes": True,
+        "core_pr_merge": True,
+        "allows_autonomous_webhook_triggers": True,
+        "allows_coding_sandboxes": False,
+        "allowed_sandbox_drivers": frozenset(),
         "hosted_services_by_setting": False,
         "push_needs_consent": False,
         "operator_is_user": False,
         "guards_user_endpoints": True,
         "seeds_first_run_content": False,
+        "generates_first_run_credential_key": False,
         "chat_seeds_user_name": False,
         "install_description": "hosted",
         "live_agent_named_apart": False,
@@ -91,6 +108,9 @@ TRUTH_TABLE = {
         "exposure_profile": "plan",
         "module_entitlement": "plan",
         "all_workspaces_admin": True,
+        "page_changes_need_approval": False,
+        "optional_setup_in_attention": True,
+        "workspace_import": False,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -106,11 +126,18 @@ TRUTH_TABLE = {
         "calls_theme_revocations": False,               # D-12, US-704: off until the operator switches it on
         "calls_cloud_sync": False,                      # D-12, US-704
         "calls_cloud_items": False,                     # D-12, US-704
+        "calls_composio": False,                        # PRD-295 D1: off until ENTERPRISE_CALLS_COMPOSIO=true
+        "partner_writes": False,                        # PRD-295 D7: off until ENTERPRISE_PARTNER_WRITES_ENABLED=true
+        "core_pr_merge": False,                         # PRD-295 S2.3: off until ENTERPRISE_CORE_PR_MERGE_ENABLED=true
+        "allows_autonomous_webhook_triggers": False,    # PRD-295 S2.4: enterprise signals stay ticket-only
+        "allows_coding_sandboxes": False,               # PRD-296 S2.1: off until ENTERPRISE_CODING_SANDBOXES_ENABLED=true
+        "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner", "agentcore"}),  # PRD-296: enterprise runners
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2
         "guards_user_endpoints": True,                  # G-3
         "seeds_first_run_content": False,               # G-4
+        "generates_first_run_credential_key": False,    # PRD-281 / PRD-295 S0.2: never auto-generate outside local
         "chat_seeds_user_name": True,                   # G-6
         "install_description": "organisation",          # G-5
         "live_agent_named_apart": False,                # G-7
@@ -124,6 +151,9 @@ TRUTH_TABLE = {
         "exposure_profile": "enterprise",               # PRD-284 US-301: honest enterprise exposure
         "module_entitlement": "default",                # PRD-288 §9.5: core's default, or a registered provider
         "all_workspaces_admin": False,                  # PRD-288 US-105: Workspace Admin stays the hosted console
+        "page_changes_need_approval": True,             # PRD-288 D42: another manager approves a page's version
+        "optional_setup_in_attention": False,           # #1823: optional web search / Expo push stay off sidebar badges
+        "workspace_import": True,                       # PRD-273 §8-Q8: self-hosted installs accept workspace imports
     },
 }
 
@@ -133,7 +163,8 @@ TRUTH_TABLE = {
 LOCAL_TRUE = (
     "anonymous_operator", "profile_editable", "device_pairing", "session_mode",
     "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "push_needs_consent", "operator_is_user",
-    "seeds_first_run_content", "chat_seeds_user_name", "live_agent_named_apart",
+    "seeds_first_run_content", "generates_first_run_credential_key",
+    "chat_seeds_user_name", "live_agent_named_apart", "allows_coding_sandboxes", "workspace_import",
 )
 SAAS_TRUE = (
     "multi_person", "billing", "hosts_automatos_cloud", "guards_user_endpoints",
@@ -141,11 +172,19 @@ SAAS_TRUE = (
 )
 # Capabilities no comparison ever made: new with enterprise, so off in local and saas (PRD-277
 # Wave 3 sessions, US-704's settings, D-12's agent host list, US-601's pairing setting, US-602's one
-# public address, PRD-278 D-6's verified database connection, US-601's device token maximum age). Each
-# is False on both, so neither edition's behaviour moves.
+# public address, PRD-278 D-6's verified database connection, US-601's device token maximum age, PRD-288
+# D42's approval of a page's version). Each is False on both, so neither edition's behaviour moves.
 ENTERPRISE_ONLY = ("issues_sessions", "hosted_services_by_setting", "agent_http_own_hosts_only",
                    "device_pairing_by_setting", "api_on_public_address", "requires_verified_database_tls",
-                   "device_tokens_age_out")
+                   "device_tokens_age_out", "page_changes_need_approval")
+# Capabilities True on both local and saas, off by default in enterprise (PRD-295 D1).
+NON_ENTERPRISE_TRUE = (
+    "calls_composio",
+    "partner_writes",
+    "core_pr_merge",
+    "allows_autonomous_webhook_triggers",
+    "optional_setup_in_attention",
+)
 
 
 @pytest.mark.parametrize("edition", ["local", "saas", "enterprise"])
@@ -162,9 +201,11 @@ def test_enterprise_never_has_the_operator_and_never_bills():
 
 def test_the_boolean_lists_cover_every_boolean_capability():
     booleans = {f.name for f in dataclasses.fields(EditionCapabilities) if f.type in (bool, "bool")}
-    assert booleans == set(LOCAL_TRUE) | set(SAAS_TRUE) | set(ENTERPRISE_ONLY)
-    assert not set(LOCAL_TRUE) & set(SAAS_TRUE)
-    assert not (set(LOCAL_TRUE) | set(SAAS_TRUE)) & set(ENTERPRISE_ONLY)
+    sets = (set(LOCAL_TRUE), set(SAAS_TRUE), set(ENTERPRISE_ONLY), set(NON_ENTERPRISE_TRUE))
+    assert booleans == set().union(*sets)
+    for i, left in enumerate(sets):
+        for right in sets[i + 1:]:
+            assert not (left & right)
 
 
 def test_exactly_local_saas_and_enterprise_have_rows():
@@ -230,6 +271,8 @@ def test_capabilities_match_todays_edition_comparisons(monkeypatch, edition):
         assert getattr(caps, name) is (config.AUTH_EDITION == "saas"), name
     for name in ENTERPRISE_ONLY:
         assert getattr(caps, name) is False, name
+    for name in NON_ENTERPRISE_TRUE:
+        assert getattr(caps, name) is True, name
 
 
 def test_only_enterprise_issues_sessions():

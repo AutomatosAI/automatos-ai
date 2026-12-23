@@ -77,6 +77,8 @@ export function StudioChatShell({
 }: StudioChatShellProps) {
   const [threads, setThreads] = useState<ChatType[]>([])
   const [loadingThreads, setLoadingThreads] = useState(true)
+  const [threadsError, setThreadsError] = useState(false)
+  const [threadsReloadKey, setThreadsReloadKey] = useState(0)
   const [openingThreadId, setOpeningThreadId] = useState<string | null>(null)
   // Desktop: the two columns collapse and remember it. Compact: they are
   // sheets, which always start closed — a collapse preference stored on a
@@ -139,12 +141,17 @@ export function StudioChatShell({
   useEffect(() => {
     let cancelled = false
     setLoadingThreads(true)
+    setThreadsError(false)
     getChatHistory(20)
       .then((rows) => {
         if (!cancelled) setThreads(rows)
       })
-      .catch(() => {
-        if (!cancelled) setThreads([])
+      .catch((err) => {
+        console.error('Failed to load chat history:', err)
+        if (!cancelled) {
+          setThreads([])
+          setThreadsError(true)
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingThreads(false)
@@ -152,14 +159,19 @@ export function StudioChatShell({
     return () => {
       cancelled = true
     }
-  }, [selectedChatId])
+  }, [selectedChatId, threadsReloadKey])
 
   const handleThreadClick = async (t: ChatType) => {
-    if (t.id === selectedChatId || openingThreadId) return
+    if (t.id === selectedChatId) {
+      setThreadsSheetOpen(false)
+      return
+    }
+    if (openingThreadId) return
     setOpeningThreadId(t.id)
     try {
       const messages = await getChatMessages(t.id)
       onSelectChat(t, messages)
+      setThreadsSheetOpen(false)
     } catch (err) {
       console.error('Failed to load chat messages:', err)
       toast.error('Failed to load chat')
@@ -170,7 +182,11 @@ export function StudioChatShell({
 
   // PRD-237: an open tab may not be in the recent rows — fetch it on click.
   const handleOpenTabClick = async (chatId: string) => {
-    if (chatId === selectedChatId || openingThreadId) return
+    if (chatId === selectedChatId) {
+      setThreadsSheetOpen(false)
+      return
+    }
+    if (openingThreadId) return
     const known = threads.find((t) => t.id === chatId)
     if (known) {
       await handleThreadClick(known)
@@ -180,12 +196,18 @@ export function StudioChatShell({
     try {
       const [chat, messages] = await Promise.all([getChat(chatId), getChatMessages(chatId)])
       onSelectChat(chat, messages)
+      setThreadsSheetOpen(false)
     } catch (err) {
       console.error('Failed to load chat:', err)
       toast.error('Failed to load chat')
     } finally {
       setOpeningThreadId(null)
     }
+  }
+
+  const handleNewChatClick = () => {
+    onNewChat()
+    setThreadsSheetOpen(false)
   }
 
   const activeTitle = selectedChat?.title ?? titles[selectedChatId] ?? 'New conversation'
@@ -203,15 +225,15 @@ export function StudioChatShell({
   // the grid's side columns; a compact viewport puts the same JSX in a Sheet.
   const threadsPanel = (
     <>
-      <div className="sh-chat-threads-head">
+      <div className={isCompact ? 'sh-chat-threads-head !pr-11' : 'sh-chat-threads-head'}>
         <span className="sh-chat-eyebrow-mono">Threads</span>
-        <button type="button" className="sh-chat-act" onClick={onNewChat}>
+        <button type="button" className="sh-chat-act" onClick={handleNewChatClick}>
           <Plus style={{ width: 11, height: 11 }} />
           <span>New</span>
         </button>
       </div>
       {openChatIds.length > 0 && (
-        <div className="sh-chat-thread-list" aria-label="Open conversations">
+        <div className="sh-chat-thread-list open" aria-label="Open conversations">
           <div className="sh-chat-thread-empty" style={{ paddingBottom: 2 }}>Open</div>
           {openChatIds.map((chatId) => {
             const isActive = chatId === selectedChatId
@@ -256,12 +278,25 @@ export function StudioChatShell({
               </div>
             )
           })}
-          <div className="sh-chat-thread-empty" style={{ paddingTop: 8, paddingBottom: 2 }}>Recent</div>
         </div>
+      )}
+      {openChatIds.length > 0 && (
+        <div className="sh-chat-thread-empty" style={{ paddingTop: 8, paddingBottom: 2 }}>Recent</div>
       )}
       <div className="sh-chat-thread-list">
         {loadingThreads ? (
           <div className="sh-chat-thread-empty">Loading…</div>
+        ) : threadsError ? (
+          <div className="sh-chat-thread-empty flex flex-col items-start gap-2" role="alert">
+            <span>Couldn&apos;t load conversations</span>
+            <button
+              type="button"
+              className="sh-chat-act"
+              onClick={() => setThreadsReloadKey((k) => k + 1)}
+            >
+              Retry
+            </button>
+          </div>
         ) : threads.length === 0 ? (
           <div className="sh-chat-thread-empty">No conversations yet</div>
         ) : (
@@ -411,8 +446,8 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
       <div className="sh-chat-rail-empty" aria-label="Mission">
         <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
         <p className="sh-chat-rail-empty-body">
-          No mission attached. Ask the agent to plan one, or open Mission
-          Mode from the composer to start tracking work here.
+          No Mission in this chat yet. Ask for one: once you start it, its
+          progress shows here. The Mission button under the message box opens your Missions.
         </p>
       </div>
     )

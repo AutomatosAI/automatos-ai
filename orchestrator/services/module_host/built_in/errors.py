@@ -17,8 +17,9 @@ from __future__ import annotations
 #              gate, or changes something with only the read key
 # 'job'        the durable queue refused a job's options, or core already has a job of that kind
 # 'tables'     a module's tables or their chain (``built_in/tables.py``)
+# 'tool'       a module's tool registration (``built_in/tools.py``)
 BUILT_IN_REFUSAL_CODES = (
-    "package", "id", "register", "duplicate", "twice", "closed", "name", "route", "job", "tables",
+    "package", "id", "register", "duplicate", "twice", "closed", "name", "route", "job", "tables", "tool",
 )
 
 

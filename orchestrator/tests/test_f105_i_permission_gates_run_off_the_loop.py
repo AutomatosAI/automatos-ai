@@ -6,7 +6,9 @@ guard the rest of their families. Each was ``async def`` over a synchronous sess
 awaited nothing, so every gated request read the caller's role on the event loop, and a
 query waiting for a pooled connection stopped every request on that worker. They are plain
 ``def`` now, which FastAPI runs in its threadpool. What each lets through is unchanged
-(their own tests pin it).
+(their own tests pin it). PRD-292's two question gates (``require_workspace_question_reader``,
+``require_grant_answerer``) read the database the same way and are plain ``def`` too, as is
+PRD-294's revoke gate (``require_grant_revoker``), which reads whether the card is a prompt change's.
 """
 from __future__ import annotations
 
@@ -14,7 +16,13 @@ import inspect
 
 import pytest
 
-from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer
+from core.auth.workspace_admin import (
+    require_grant_answerer,
+    require_grant_revoker,
+    require_workspace_admin,
+    require_workspace_answerer,
+    require_workspace_question_reader,
+)
 from core.auth.workspace_permission import require_workspace_permission
 from modules.socials.settings import require_socials_enabled
 
@@ -22,6 +30,9 @@ GATES = {
     "require_workspace_permission": require_workspace_permission("agents:create"),
     "require_workspace_admin": require_workspace_admin,
     "require_workspace_answerer": require_workspace_answerer,
+    "require_workspace_question_reader": require_workspace_question_reader,
+    "require_grant_answerer": require_grant_answerer,
+    "require_grant_revoker": require_grant_revoker,
     "require_socials_enabled": require_socials_enabled,
 }
 

@@ -26,6 +26,7 @@ from core.database.database import get_db
 from core.media_render_client import NOT_CONFIGURED, WORKSPACE_BUSY, MediaRenderError, MediaRenderUnavailable
 from core.media_render_quota import RenderQuotaExceeded
 from core.social_templates import InvalidVariableValues, SocialTemplateError
+from core.utils.optional_deps import OptionalCapabilityUnavailable
 from config import config
 from modules.documents.models import UnresolvedDeliverableError
 from modules.documents.template_formats import UnsupportedTemplateFormat
@@ -367,6 +368,8 @@ async def preview_template(
         raise _social_render_error(e)
     except UnsupportedTemplateFormat as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Document preview failed: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Document preview failed")
@@ -452,23 +455,24 @@ async def generate_document(
     response carries the same links an agent gets: the in-app feed and a
     no-sign-in share link when object storage holds a copy.
     """
-    from modules.documents.generation_service import DocumentGenerationService
+    from modules.documents.generate_registered import generate_and_register
 
     try:
         template_uuid = UUID(body.template_id) if body.template_id else None
     except ValueError:
         raise HTTPException(status_code=400, detail="template_id must be a UUID")
 
-    service = DocumentGenerationService(db, ctx.workspace_id)
     try:
-        result = await service.generate(
+        made = await generate_and_register(
+            db,
+            ctx.workspace_id,
             title=body.title,
             format=body.format,
             data=body.data,
-            workspace_id=ctx.workspace_id,
             template_name=body.template_name,
             template_id=template_uuid,
             user_id=resolve_user_pk(db, ctx),
+            tags=body.tags,
         )
     except UnresolvedDeliverableError as e:
         logger.warning(f"Document generation blocked by unresolved variables: {e}")
@@ -482,35 +486,32 @@ async def generate_document(
     except (ValueError, FileNotFoundError) as e:
         logger.warning(f"Document generation validation error: {e}")
         raise HTTPException(status_code=400, detail="Invalid document generation request")
+    except OptionalCapabilityUnavailable:
+        raise
     except ImportError as e:
         logger.error(f"Document generation import error: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
     except Exception as e:
         logger.exception("Document generation failed")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return _registered_response(service, result, body.title, body.tags)
+    return _registered_response(made)
 
 
-def _registered_response(service, result, title: str, tags: List[str]) -> GenerateDocumentResponse:
-    """Register a UI/API generation as a Deliverable, with its tags, and answer with its links (PRD-242 S4)."""
+def _registered_response(made) -> GenerateDocumentResponse:
+    """A UI/API generation, registered as a Deliverable with its tags
+    (modules/documents/generate_registered.py), answered with its links (PRD-242 S4)."""
     from modules.documents.generation_service import deliverables_app_url
 
-    registration = service.register_as_deliverable(
-        result,
-        title=title,
-        source_type="document",
-        template_id=UUID(result.template_id) if result.template_id else None,
-        tags=tags,
-    )
+    result = made.result
     return GenerateDocumentResponse(
         status="success",
         filename=result.filename,
         format=result.format,
         download_url=result.download_url,
         size_kb=result.size // 1024,
-        deliverable_id=(registration or {}).get("deliverable_id"),
+        deliverable_id=made.deliverable_id,
         app_url=deliverables_app_url(),
-        share_url=service.share_link(result),
+        share_url=made.service.share_link(result),
         template_id=result.template_id,
         template_name=result.template_name,
     )

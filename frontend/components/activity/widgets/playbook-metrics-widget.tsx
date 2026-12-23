@@ -3,6 +3,7 @@
 import { BookOpen, Loader2 } from 'lucide-react'
 import { usePlaybookMetrics } from '@/hooks/use-kpi-api'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 interface PlaybookMetricsWidgetProps {
   period: string
@@ -18,8 +19,11 @@ function formatDuration(seconds: number): string {
 }
 
 export function PlaybookMetricsWidget({ period, className, enabled = true }: PlaybookMetricsWidgetProps) {
-  const { data, isLoading } = usePlaybookMetrics(period, { enabled })
+  const query = usePlaybookMetrics(period, { enabled })
+  const { data, isLoading } = query
   const loading = enabled && isLoading
+  // PRD-292 US-205: a failed read is not "No playbook runs yet".
+  const failed = enabled && readFailed(query)
 
   const playbooks = data?.playbooks ?? []
 
@@ -30,6 +34,7 @@ export function PlaybookMetricsWidget({ period, className, enabled = true }: Pla
           <BookOpen className="w-4 h-4 text-violet-400" />
           <h3 className="text-sm font-semibold">Playbook Metrics</h3>
         </div>
+        {failed && <NotLoadedDash />}
         {!loading && playbooks.length > 0 && (
           <span className="text-[10px] text-muted-foreground">{playbooks.length} playbooks</span>
         )}
@@ -40,6 +45,8 @@ export function PlaybookMetricsWidget({ period, className, enabled = true }: Pla
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : failed ? (
+          <WidgetNotLoaded what="Playbook runs" />
         ) : playbooks.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
             <BookOpen className="w-8 h-8 mb-2 opacity-30" />

@@ -1,16 +1,17 @@
 'use client'
 
 import { useMemo } from 'react'
+import Link from 'next/link'
 import { Calendar, Clock, RefreshCw, ChefHat } from 'lucide-react'
 import { useActivitySchedule } from '@/hooks/use-activity-api'
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import { format, startOfWeek, addDays, isToday, isSameDay, parseISO } from 'date-fns'
 import { cn } from '@/lib/utils'
-import { isPausedItem } from '@/components/command-center/calendar-actions'
+import { commandCenterHref } from '@/lib/command-center/sections'
+import { isPausedItem, soonestFirst } from '@/components/command-center/calendar-actions'
 
 interface ScheduleWidgetProps {
   className?: string
-  onViewAll?: () => void
 }
 
 function WeekCalendar({ items }: { items: ScheduleItem[] }) {
@@ -62,6 +63,10 @@ function WeekCalendar({ items }: { items: ScheduleItem[] }) {
   )
 }
 
+/** How many items Upcoming lists. */
+const UPCOMING_SHOWN = 5
+
+/** PRD-315 2.4: what runs next, soonest first, with nothing whose time has passed (`soonestFirst`). */
 function UpcomingList({ items }: { items: ScheduleItem[] }) {
   if (items.length === 0) {
     return (
@@ -73,7 +78,7 @@ function UpcomingList({ items }: { items: ScheduleItem[] }) {
 
   return (
     <div className="space-y-2">
-      {items.slice(0, 5).map((item) => {
+      {items.slice(0, UPCOMING_SHOWN).map((item) => {
         const nextRun = item.next_run_at ? parseISO(item.next_run_at) : null
         const timeStr = nextRun ? format(nextRun, 'HH:mm') : '--:--'
         const isItemToday = nextRun ? isToday(nextRun) : false
@@ -106,12 +111,12 @@ function UpcomingList({ items }: { items: ScheduleItem[] }) {
   )
 }
 
-export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
+export function ScheduleWidget({ className }: ScheduleWidgetProps) {
   const { data, isLoading, isError } = useActivitySchedule('7d')
   const items = data?.scheduled ?? []
   // PRD-266 D27: a paused task stays in the feed, but it will not run, so it is
   // neither upcoming nor a dot on its day (the calendar's Next up skips it too).
-  const upcoming = items.filter((item) => !isPausedItem(item))
+  const active = items.filter((item) => !isPausedItem(item))
   const schedulerActive = data?.scheduler_active ?? false
 
   return (
@@ -121,16 +126,10 @@ export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
           <Calendar className="w-4 h-4 text-[hsl(var(--success))]" />
           <h3 className="text-sm font-semibold">Schedule</h3>
         </div>
-        {onViewAll ? (
-          <button
-            onClick={onViewAll}
-            className="text-[10px] text-primary hover:underline"
-          >
-            View All →
-          </button>
-        ) : (
-          <span className="text-[10px] text-muted-foreground">This Week</span>
-        )}
+        {/* PRD-292 §4.7 (US-204): opens the Calendar section. */}
+        <Link href={commandCenterHref('calendar')} scroll={false} className="text-[10px] text-primary hover:underline">
+          View All →
+        </Link>
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
@@ -146,7 +145,7 @@ export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
           </p>
         ) : (
           <>
-            <WeekCalendar items={upcoming} />
+            <WeekCalendar items={active} />
             <div>
               <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-2">
                 Upcoming
@@ -156,7 +155,7 @@ export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
                   Scheduler starting up...
                 </p>
               ) : (
-                <UpcomingList items={upcoming} />
+                <UpcomingList items={soonestFirst(items, Date.now())} />
               )}
             </div>
           </>

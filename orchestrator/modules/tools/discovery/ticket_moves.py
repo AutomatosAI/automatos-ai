@@ -275,11 +275,11 @@ def _refused(task: Any, why: str) -> Dict[str, Any]:
 
 
 def _as_id(ref: Any) -> Optional[int]:
-    if isinstance(ref, bool):
-        return None
-    if isinstance(ref, int):
-        return ref
-    return int(ref) if isinstance(ref, str) and ref.strip().isdigit() else None
+    """The ticket id ``ref`` gives, read as the handler reads it (``ticket_numbers.card_id``): one it
+    can't read is refused there, so no move skips the board's rules."""
+    from services.ticket_numbers import card_id
+
+    return card_id(ref)
 
 
 def _bulk_answer(status: Any, requested: int, decided: Dict[int, Dict[str, Any]], tool: Any) -> Dict[str, Any]:

@@ -1,6 +1,6 @@
 /**
  * PRD-286 Wave 2 — the one app shape Tools & Integrations draws (app-view.ts): the three API shapes
- * mapped once, the browser search of Your apps, the sort, and the stats row.
+ * mapped once, the browser search of Your apps, and the sort.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -13,7 +13,6 @@ import {
   matchesSearch,
   needsConnectingView,
   sortApps,
-  toolsStats,
 } from '../app-view'
 
 const gmail = connectedAppView({
@@ -71,13 +70,6 @@ describe('the browser search and the sort of Your apps', () => {
     expect(sortApps(apps, 'updated').map((app) => app.name)).toEqual(['ASANA', 'GMAIL'])
     expect(sortApps([asana, gmail], 'updated').map((app) => app.name)).toEqual(['ASANA', 'GMAIL'])
     expect(apps.map((app) => app.name)).toEqual(['GMAIL', 'ASANA'])
-  })
-})
-
-describe('the stats row', () => {
-  it('counts the connected apps, the apps agents need, and the connected apps’ tools and triggers', () => {
-    const needed = [needsConnectingView({ app_name: 'SLACK', action_count: 30 })]
-    expect(toolsStats([gmail, asana], needed)).toEqual({ connectedApps: 2, needsConnecting: 1, toolsAvailable: 17, triggers: 2 })
   })
 })
 

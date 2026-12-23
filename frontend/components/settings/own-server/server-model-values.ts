@@ -6,7 +6,7 @@
  * model too small to work is refused with 422 and the reason); this only stops a form
  * that is empty or not a number.
  */
-import type { ModelInfo } from '@/hooks/use-model-api'
+import type { CatalogModel } from '@/components/models/model-types'
 import type { OwnServerModelChanges, OwnServerModelCreate, ServerModelFormValues } from './own-server-types'
 
 export const NAME_REQUIRED = "Enter the model's name, as your server calls it."
@@ -18,7 +18,7 @@ export const MAX_TOKEN_COUNT = 10_000_000
 
 const WHOLE_NUMBER = /^\d+$/
 
-/** A new model's values: tools on, images off (PRD-285 §5.4), the size when the server gave one. */
+/** A new model's values: tools on, images and thinking off (PRD-285 §5.4), the size when the server gave one. */
 export function newModelValues(modelId = '', contextWindow: number | null = null): ServerModelFormValues {
   return {
     model_id: modelId,
@@ -26,17 +26,19 @@ export function newModelValues(modelId = '', contextWindow: number | null = null
     max_output_tokens: '',
     supports_functions: true,
     supports_vision: false,
+    supports_reasoning: false,
   }
 }
 
 /** An added model's values, to change them. */
-export function addedModelValues(model: ModelInfo): ServerModelFormValues {
+export function addedModelValues(model: CatalogModel): ServerModelFormValues {
   return {
     model_id: model.model_id,
     context_window: model.context_window > 0 ? String(model.context_window) : '',
     max_output_tokens: model.max_output_tokens > 0 ? String(model.max_output_tokens) : '',
     supports_functions: model.supports_functions,
     supports_vision: model.supports_vision,
+    supports_reasoning: model.supports_reasoning ?? false,
   }
 }
 
@@ -64,6 +66,7 @@ export function readModelValues(values: ServerModelFormValues): ReadValues {
     context_window: contextWindow,
     supports_functions: values.supports_functions,
     supports_vision: values.supports_vision,
+    supports_reasoning: values.supports_reasoning,
     ...(maxOutput === null ? {} : { max_output_tokens: maxOutput }),
   }
   return { ok: true, body }
@@ -81,6 +84,7 @@ export function changesOf(body: OwnServerModelCreate, original: ServerModelFormV
     context_window: body.context_window,
     supports_functions: body.supports_functions,
     supports_vision: body.supports_vision,
+    supports_reasoning: body.supports_reasoning,
     ...(after === before ? {} : { max_output_tokens: after }),
   }
 }

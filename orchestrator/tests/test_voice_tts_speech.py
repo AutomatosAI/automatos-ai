@@ -683,6 +683,7 @@ def test_discovery_lists_tts_only_while_voice_tts_url_is_set(monkeypatch, editio
     monkeypatch.setattr(config, "CHAT_TURN_TIMING_ENABLED", True)
     monkeypatch.setattr(config, "SPOKEN_MODE_UNIT_ENDS", True)
     monkeypatch.setattr(config, "VOICE_TTS_FIRST_CLAUSE", True)
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)  # PRD-289 W4: rooms are listed only while on
     assert discovery.offered_capabilities() == sorted(discovery.CAPABILITY_ROUTES)
 
 

@@ -49,6 +49,7 @@ from core.seeds.socials_research_prompts import RESEARCH_PROMPT as _RESEARCH_PRO
 from core.seeds.socials_research_prompts import RESEARCH_PROMPT_251B as _RESEARCH_PROMPT_251B
 from core.seeds.socials_research_prompts import RESEARCH_PROMPT_251C as _RESEARCH_PROMPT_251C
 from core.seeds.socials_research_prompts import RESEARCH_PROMPT_F383 as _RESEARCH_PROMPT_F383
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -652,7 +653,8 @@ def _link_skills(db: Session, agent: Agent, wanted: List[str]) -> Dict[str, List
         skill_id = found.get(name)
         if skill_id is None or skill_id in linked:
             continue
-        db.execute(agent_skills.insert().values(agent_id=agent.id, skill_id=skill_id, priority=len(wanted) - index))
+        with changes_to(db, "agent_skills", agent_id=agent.id):
+            db.execute(agent_skills.insert().values(agent_id=agent.id, skill_id=skill_id, priority=len(wanted) - index))
         attached.append(name)
     if attached:
         db.expire(agent, ["skills"])

@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2 — the card on file and the invoices, in the Billing tab (owner/admin only).
+ * PRD-265 W2 — the card on file and the invoices, in the Billing section (owner/admin only).
  *
  * - `GET /api/v1/billing/payment-method`: the card the workspace pays with (brand, last four
  *   digits, expiry), or null.

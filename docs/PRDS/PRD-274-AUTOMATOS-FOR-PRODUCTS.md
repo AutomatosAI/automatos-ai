@@ -169,6 +169,39 @@ admin. The product's key calls find-or-create by external id, lists its workspac
 `purge_test_workspace.py`'s guarded purge as a service). Sub-tenant workspaces carry `settings.product_id` and are
 invisible to other products. Shopify becomes the first product record; its provisioner keeps its hooks.
 
+The product's own routes (`orchestrator/api/products.py`), each called with the product's key
+(`Authorization: Bearer ak_prod_…`), never a workspace's key or a person's session:
+
+- `POST /api/products/{product_id}/workspaces` finds or creates a customer's workspace by `external_id`: 201
+  when created, 200 when found. Both answers carry `workspace_id`, `name`, `external_id`, `api_key` (once),
+  `key_minted`, `agents_installed`, `is_new`, and `agents`: the roster's agents as they are in that workspace,
+  each as `{"id": "<public id>", "name": "…", "slug": "…"}`, oldest first: the workspace's agents that carry one of
+  the product's roster slugs (a slug is unique in a workspace). The id is the agent's public id (`agents.public_id`);
+  the slug is the roster's own name for the agent, the same in every workspace the product makes. A row without a
+  public id is left out of the answer and logged. Both routes a key starts an agent on take that public id:
+  `POST /api/agents/{id}/execute` (which takes the integer id as well) and the chat turn's `agentId`.
+- `GET /api/products/{product_id}/workspaces` lists the product's workspaces; `DELETE …/{workspace_id}` closes
+  one, and `POST …/{workspace_id}/restore` opens it again within its grace (decision 25).
+- `GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret` answers
+  `{"secret": "whsec_…"}`: the secret that workspace's run callbacks are signed with (§8-8), made on first use and
+  the same on every read until it is rotated. The secret is shared by design (decision 36): a workspace has one
+  signing secret, and the product that made the workspace reads it here with its own key. A member of that
+  workspace with `workspace:manage` (owner or admin) reads the same secret at `GET /api/v1/callbacks/signing-secret`
+  and can rotate it (`POST …/signing-secret/rotate`); a rotation leaves the product's stored copy stale until the
+  product reads it again. A product-made workspace is created with no member and no owner, but nothing stops one
+  being added later (decision 36 lists how). Since the product holds the secret, it can sign a callback as the
+  workspace: a callback receiver the product must not be able to sign for should not rely on a product-made
+  workspace's secret. A workspace
+  that is another product's, or closed, answers 404 with the body of an unknown one. Each read is written to the
+  owner workspace's audit log (`product.workspace_signing_secret_read`, with the caller's address and user agent),
+  never the secret itself, and that row is committed before the secret is answered: when it can't be written the
+  answer is 503 and carries no secret. The answer is sent with `Cache-Control: no-store`.
+
+Only the product's own key reaches these routes: it is checked against the product's stored hash
+(`services/products.product_for_key`), which no workspace key, public key or session token can match, and none of
+them rides the shared auth dependency (held by `tests/test_p2w2_authz_boundary_sweep.py`). The app-wide per-address
+request limit applies to them, as to any route outside the server-key lane. 404 while `PRODUCTS_ENABLED` is off.
+
 ### 5.2 Headless access: scoped server keys on named routes
 
 **Who else:** any SaaS embedding Automatos, partner backends, machine customers, client integrations.
@@ -263,10 +296,19 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 ### Wave 1: headless access (built)
 
 - A real `POST /api/agents/{id}/execute`: the run is a board ticket assigned to the agent, answered at once with
-  its id (#1461), in place of the fixed response (§8-8).
+  its id (#1461), in place of the fixed response (§8-8). `{id}` is the agent's integer id or its public id
+  (`agents.public_id`), resolved within the caller's workspace; a public id of another workspace, or of none, is
+  answered as an unknown integer id is, and a retry by public id under an `Idempotency-Key` replays the run. The
+  answer, the run's read and its callback name the agent by `agent_public_id` beside the integer (decision 37). Its `input` is at most `agent_runs.input_max_chars`
+  characters, a setting of the install (Settings → Limits, Advanced; environment twin `AGENT_RUN_INPUT_MAX_CHARS`):
+  20,000 unless set, held from 1,000 to 100,000 (`orchestrator/core/agent_run_input.py` says why). A longer input
+  is a 422 with the error type, message, location and context FastAPI gives a body field over its `max_length`,
+  naming the setting's number; it is never cut. Two things differ from FastAPI's own: the published schema shows
+  the ceiling (100,000) as `maxLength`, not the install's cap, and the error is raised once the rest of the body
+  is valid, so it is never listed together with another field's.
 - Signed completion callbacks with the run id: an https `callback_url`, checked against private addresses when the
   run is asked for and before every send, an HMAC-SHA256 signature with the workspace's rotatable signing secret,
-  and three attempts (#1462).
+  and five attempts (#1462).
 - `Idempotency-Key` on `/execute`: a repeat answers with the run it started, the same key on a different request
   is a 409, and a race files one ticket (#1463).
 - `Idempotency-Key` on a server key's chat turn (`POST /api/chat`): a repeat of a turn that answered gets its saved
@@ -324,6 +366,9 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
   - each conversation is one end user's (`chats.end_user_id`), and erasing them deletes their conversations and
     those conversations' sessions (#1487). The erase marks them first (`end_users.erasing_at`), so a turn still
     running writes nothing more for them, and a failed erase is finished by the next one.
+    An install with no durable memory (no `QDRANT_URL`) stored no memory for them, so there the erase deletes
+    their conversations, sessions and record and reports no memory deleted; before 12 Dec 2026 it answered 503
+    and deleted nothing.
 - A key's turn that names no end user stores no memory anywhere, and every product turn (a key's own or an end
   user's) follows §5.5 for what it reads and for the work done after it (decision 35, 16 Nov 2026).
 - Retention: once a day, each end user's facts made before their `retention_days`, retired ones too, their
@@ -367,6 +412,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
     is given the product's `default_retention_days`; an explicit value, `null` included, is kept, and an end user
     who already exists never takes the default (decision 28). An update changes an end user's retention only when
     it sends `retention_days`, so a consent refresh keeps what they were told (Gerard's review of #1517).
+  - Fixed, 11 Dec 2026: a fresh install (and an older database) kept a table-wide unique index on an agent's slug
+    (`idx_agents_slug_unique`) that a later migration meant to replace with the per-workspace rule, so seeding a
+    roster, whose copies keep the marketplace agents' slugs, failed there. `agents_slug_per_workspace_20261211` drops
+    it: a slug is unique per workspace on every database.
 
 ### Follow-ups from Wave 1 (open)
 
@@ -383,10 +432,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 | Follow-up | Waiting on |
 | --- | --- |
 | Delete `SHOPIFY_INTERNAL_API_KEY` and `BUDSTACKS_INTERNAL_API_KEY`, the seed's key read and the key check's environment fallback (decision 30) | Done in the PR that deletes them, merged after the deploy that seeded BudStacks' record; then Gerard removes the Railway variable. Shopify had no key set, so it has no record: an admin creates one when Shopify becomes a product |
-| A per-workspace spend cap for a product's workspaces: today the owner's balance is their only limit | Gerard, before `PRODUCTS_ENABLED` is turned on: the proposal below |
+| A per-workspace spend cap for a product's workspaces: today the owner's balance is their only limit | Done, except the owner's view of each workspace's month against its cap: built to the proposal below (#1522). Gerard agreed to it on 22 Dec 2026 |
 | Products on in hosted | Gerard: `PRODUCTS_ENABLED`, and an owner for each vertical that becomes a product. Only BudStacks' key is set on Railway, so only BudStacks would |
 
-### Proposal: a spend cap per product workspace (for Gerard to decide)
+### A spend cap per product workspace (agreed 22 Dec 2026)
 
 **The gap.** Since 5d, a product's workspaces spend their owner's credits, and the owner's balance is the only
 limit. One customer's runaway agent, a loop, or a scraper behind a storefront can spend the whole balance, and then
@@ -409,9 +458,8 @@ spend up to N".
 the per-workspace route, the two notices, and the error code; about one PR. It goes before `PRODUCTS_ENABLED` is
 turned on for BudStacks.
 
-**For Gerard:** yes or no to the recommendation; the default when a product sets none (none, or a number); and
-whether the 80% notice should also go to the product (a signed callback, as run callbacks are) as well as to the
-owner.
+**Gerard's answers (22 Dec 2026):** yes to the recommendation; no cap when a product sets none; and both notices go
+to the owner only, not to the product.
 
 ## 7. Rollout
 
@@ -534,6 +582,34 @@ Flagged in their PRs, for Gerard to confirm:
     pile up. Shopify's record sets it off: its re-provision is its key recovery.
 34. **A product's workspace sees only whether its work is paused**, never its owner's plan or balance (#1512).
     When the owner runs out of credits, all of the product's workspaces pause together.
+
+### Decided 10 Dec 2026 (Gerard)
+
+36. **A product-made workspace's callback signing secret is shared, by design.** A workspace has one signing secret.
+    The product that made the workspace reads it with its own key
+    (`GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret`, a permissions change
+    approved as such). A member of the workspace with `workspace:manage` (owner or admin) reads the same secret
+    through the member route and can rotate it; a rotation makes the product's stored copy stale until the product
+    reads it again. So anyone holding it can sign a callback as the workspace, the product included, and a callback
+    receiver the product must not be able to sign for should not rely on a product-made workspace's secret. The
+    member routes are unchanged.
+    *Members today:* a product-made workspace is created with no membership row and no owner
+    (`services/product_workspaces.py`), and the product's routes add none. Nothing refuses one later, and no path
+    that adds a membership checks `settings.product_id`: a platform super-admin may name any workspace and passes
+    its permission checks, so can invite a person to it (`POST /api/workspaces/{id}/team/invite`, the invitee
+    joining on accepting) or give it to a person waiting for a workspace (`POST /api/workspaces/{id}/team/waiting/
+    {user_id}`); an install's sign-in hook may set a membership in any workspace; and a member made admin may invite
+    others.
+37. **A run's answers name its agent by public id as well as by integer.** The execute answer (the first and a
+    replay), the `agent_run.finished` callback body and the run's read (`GET /api/v1/tasks/{task_id}`, the
+    `task_url`) carry `agent_public_id` beside the integer `agent_id` (`assigned_agent_id` in the run's read): the
+    agent's public id as text, or null when the agent carries none or, in the callback, was deleted since. The
+    board's list carries it too, as the read does; the board's create and edit answers (`POST /api/v1/tasks` and
+    `PATCH /api/v1/tasks/{task_id}`, which answer the ticket's own columns, not the board's view of it) are unchanged
+    and still give `assigned_agent_id` only. A
+    product's server holds agents by public id only (the workspace answer gives no integer), so without it the
+    product could not match the agent these answers name. Additive: every existing field keeps its meaning. (Not:
+    turning `agent_id` into the public id, which would break any caller that reads the integer.)
 
 ### Made while building, 16 Nov 2026 (approved by Gerard)
 

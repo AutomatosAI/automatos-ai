@@ -29,9 +29,6 @@ name: images
 #   leaves the digest untagged and unsigned. The merge job joins the digests
 #   into one multi-arch index and signs it with cosign (keyless, through
 #   GitHub OIDC).
-# - agent-opt-worker (PRD-262 US-006) builds for amd64 only, on pull requests
-#   that touch it and on main. It is measured and scanned like the others and
-#   pushed only to the job's registry, never to GHCR: Railway builds it itself.
 # - media-render (PRD-262 US-054) builds for amd64 and arm64, on pull requests
 #   that touch it and on main, and is pushed only to the job's registry, never
 #   published: it carries GPL-3.0 espeak-ng and phonemizer and GPL x264, and
@@ -187,7 +184,6 @@ on:
       - "frontend/scripts/check-standalone-image.sh"
       - "frontend/scripts/check-enterprise-image.sh"
       - "services/workspace-worker/**"
-      - "services/agent-opt-worker/**"
       - "services/media-render/**"
       - "services/voice-tts/**"
   # The weekly OS rebuild (PRD-262 US-011).
@@ -205,9 +201,10 @@ on:
         default: false
 
 concurrency:
-  # A media-assets run has its own group: GitHub keeps one pending run per group,
-  # so sharing main's would let it replace a queued publish, or be replaced by one.
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.media_assets && '-media-assets' || '' }}
+  # Media-assets and weekly schedule runs each have their own group: GitHub keeps one
+  # pending run per group, so sharing main's would let a push replace a queued publish
+  # or uncached OS rebuild, or be replaced by one.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.media_assets && '-media-assets' || '' }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   # Supersede stale PR builds; never cancel a publish half-way.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -334,8 +331,7 @@ jobs:
           # `edge`.
           # cache_mode: `min` for the API, whose pybuild output `max` would
           # export and never reuse; `max` for the frontend's builder
-          # node_modules, and for the worker as before; `min` for
-          # agent-opt-worker, whose one stage is all the image.
+          # node_modules, and for the worker as before.
           # no_cache_filters: the stages whose apt or apk packages ship in the
           # image, which the weekly run rebuilds without the cache (PRD-262
           # US-011; orchestrator/tests/test_prd262_weekly_rebuild.py reads them
@@ -407,11 +403,6 @@ jobs:
                "cache_mode": "max", "no_cache_filters": ["production"],
                "arches": ["amd64", "arm64"], "publish": true,
                "inputs": ["services/workspace-worker/**"]},
-              {"name": "agent-opt-worker", "context": "services/agent-opt-worker", "target": "production",
-               "build_args": [],
-               "cache_mode": "min", "no_cache_filters": [],
-               "arches": ["amd64"], "publish": false,
-               "inputs": ["services/agent-opt-worker/**"]},
               {"name": "media-render", "context": "services/media-render", "target": "production",
                "build_args": [],
                "cache_mode": "max", "cache": "registry", "no_cache_filters": ["runtime"],
@@ -485,7 +476,7 @@ jobs:
       # 0.118.0, whose JSON the scan policy reads (`knownExploited` on a match).
       - name: Install Grype
         id: grype
-        uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           grype-version: v0.118.0
 
@@ -516,7 +507,10 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          version: v0.39.1
+          driver-opts: |
+            network=host
+            image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # To publish, and to read or write a registry build cache (media-render,
       # PRD-262 US-054), which lives in a private GHCR package.
@@ -910,7 +904,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
           # docker-compose.yml's database image, the one the worker writes task status to.
-          POSTGRES_IMAGE: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+          POSTGRES_IMAGE: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
         run: |
           docker pull --quiet "${IMAGE}@${DIGEST}"
           docker network create worker-probe > /dev/null
@@ -1017,6 +1011,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1078,7 +1075,7 @@ jobs:
             --built "${RUNNER_TEMP}/digests" --image "$IMAGE" --outputs "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign (keyless)
         env:
@@ -1177,6 +1174,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1336,7 +1336,7 @@ jobs:
         run: python scripts/ci/release_digests.py chart --push-log "${RUNNER_TEMP}/helm-push.log" --chart "$CHART" --version "$VERSION" --package "$PACKAGE" --outputs "$GITHUB_OUTPUT"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
@@ -1424,7 +1424,7 @@ jobs:
   # media-render's build is to copy the Kokoro model and voices and the music tracks
   # from it, pinned as its own stage (`FROM …automatos-media-assets:<tag>@sha256:…
   # AS assets-image`, FR-9, picked by its MEDIA_ASSETS build arg), instead of fetching
-  # them from GitHub releases and ende.app on every build. PR builds never push to
+  # them from GitHub releases on every build. PR builds never push to
   # GHCR, so this job publishes it, and only on a manual run on main with
   # `media_assets`.
   # - scripts/ci/media_assets.py fetches every file services/media-render/kokoro/
@@ -1476,6 +1476,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1539,7 +1542,7 @@ jobs:
           done
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign (keyless)
         env:

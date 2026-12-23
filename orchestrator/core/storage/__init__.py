@@ -22,6 +22,7 @@ from .s3 import (
     ensure_bucket,
     get_public_s3_client,
     get_s3_client,
+    is_azure_blob_backend,
     is_storage_configured,
     reset_s3_client,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "ensure_bucket",
     "get_public_s3_client",
     "get_s3_client",
+    "is_azure_blob_backend",
     "is_storage_configured",
     "reset_s3_client",
 ]

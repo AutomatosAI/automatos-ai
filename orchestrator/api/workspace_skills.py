@@ -21,7 +21,7 @@ import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -60,28 +61,6 @@ class EnableSkillBody(BaseModel):
     skill_id: int = Field(..., description="ID of the marketplace skill to enable")
 
 
-class WorkspaceSkillOut(BaseModel):
-    skill_id: int
-    name: str
-    description: Optional[str] = None
-    category: Optional[str] = None
-    skill_version: Optional[str] = None
-    tags: Optional[List[str]] = None
-    estimated_tokens: int = 0
-    skill_source: Optional[str] = None
-    enabled_at: Optional[str] = None
-    # Origin: 'marketplace' = enabled via junction (read-only original),
-    # 'workspace' = workspace-owned (forked or user-created, editable).
-    origin: str = "marketplace"
-    # If origin='workspace' and this skill was forked, the marketplace id it came from.
-    forked_from_skill_id: Optional[int] = None
-    # Number of agents in this workspace that have this skill assigned.
-    assigned_agent_count: int = 0
-
-    class Config:
-        from_attributes = True
-
-
 class ScannerFinding(BaseModel):
     """A single security finding surfaced to the UI."""
     type: str
@@ -107,6 +86,7 @@ class UpdateSkillBody(BaseModel):
     category: Optional[str] = None
     tags: Optional[List[str]] = None
     acknowledge_warnings: bool = False
+    expected_version: Optional[int] = None
 
 
 class MarketplaceSkillOut(BaseModel):
@@ -123,103 +103,6 @@ class MarketplaceSkillOut(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-def _list_workspace_skills_assignment_counts(db: Session, workspace_id: UUID) -> Dict[int, int]:
-    """Agents in this workspace that each skill is assigned to, by skill_id."""
-    from sqlalchemy import func
-    from core.models.core import Agent, agent_skills as agent_skills_table
-
-    workspace_agent_ids_subq = (
-        db.query(Agent.id)
-        .filter(Agent.workspace_id == workspace_id)
-        .subquery()
-    )
-    assignment_rows = (
-        db.query(agent_skills_table.c.skill_id, func.count().label("agent_count"))
-        .filter(agent_skills_table.c.agent_id.in_(workspace_agent_ids_subq))
-        .group_by(agent_skills_table.c.skill_id)
-        .all()
-    )
-    assigned_count_by_skill: Dict[int, int] = {row.skill_id: row.agent_count for row in assignment_rows}
-    return assigned_count_by_skill
-
-
-def _list_workspace_skills_owned(
-    db: Session, workspace_id: UUID, assigned_count_by_skill: Dict[int, int]
-):
-    """Workspace-owned skills (forked or user-created): (items, seen_skill_ids)."""
-    from core.models.core import Skill
-
-    items: List[WorkspaceSkillOut] = []
-    seen_skill_ids: set[int] = set()
-    owned_skills = (
-        db.query(Skill)
-        .filter(
-            Skill.workspace_id == workspace_id,
-            Skill.is_active == True,
-        )
-        .order_by(Skill.name)
-        .all()
-    )
-    for skill in owned_skills:
-        tokens = (len(skill.prompt_template) // 4) if skill.prompt_template else 0
-        metadata = skill.skill_metadata if isinstance(skill.skill_metadata, dict) else {}
-        items.append(WorkspaceSkillOut(
-            skill_id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            category=skill.category,
-            skill_version=skill.skill_version,
-            tags=skill.tags,
-            estimated_tokens=tokens,
-            skill_source=skill.skill_source,
-            enabled_at=skill.created_at.isoformat() if skill.created_at else None,
-            origin="workspace",
-            forked_from_skill_id=metadata.get("forked_from_skill_id"),
-            assigned_agent_count=assigned_count_by_skill.get(skill.id, 0),
-        ))
-        seen_skill_ids.add(skill.id)
-    return items, seen_skill_ids
-
-
-def _list_workspace_skills_marketplace(
-    db: Session,
-    workspace_id: UUID,
-    items: List[WorkspaceSkillOut],
-    seen_skill_ids: set,
-    assigned_count_by_skill: Dict[int, int],
-) -> None:
-    """Append the marketplace skills enabled for the workspace to ``items``."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-
-    forked_origin_ids = {
-        i.forked_from_skill_id for i in items if i.forked_from_skill_id is not None
-    }
-    rows = (
-        db.query(WorkspaceEnabledSkill, Skill)
-        .join(Skill, Skill.id == WorkspaceEnabledSkill.skill_id)
-        .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-        .all()
-    )
-    for wes, skill in rows:
-        if skill.id in seen_skill_ids or skill.id in forked_origin_ids:
-            continue
-        tokens = (len(skill.prompt_template) // 4) if skill.prompt_template else 0
-        items.append(WorkspaceSkillOut(
-            skill_id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            category=skill.category,
-            skill_version=skill.skill_version,
-            tags=skill.tags,
-            estimated_tokens=tokens,
-            skill_source=skill.skill_source,
-            enabled_at=wes.enabled_at.isoformat() if wes.enabled_at else None,
-            origin="marketplace",
-            assigned_agent_count=assigned_count_by_skill.get(skill.id, 0),
-        ))
 
 
 # ===================================================================
@@ -240,34 +123,12 @@ def list_workspace_skills(
     _assert_workspace_access(ctx, workspace_id)
 
     try:
-        from core.models.core import Skill
+        # The list platform_list_workspace_skills reads too (services.workspace_skill_listing): the
+        # assignment counts per skill, the owned skills, the switched-on Marketplace skills a fork does not
+        # shadow, and the Marketplace's size, so the UI renders "Marketplace (Enabled) X of Y".
+        from services.workspace_skill_listing import workspace_skills
 
-        # Pre-compute assignment counts per skill_id, scoped to agents in this workspace,
-        # so the "assigned / unassigned" filter and the remove-when-unused affordance
-        # don't need an N+1 round trip from the UI.
-        assigned_count_by_skill = _list_workspace_skills_assignment_counts(db, workspace_id)
-
-        # Workspace-owned skills (forked or user-created)
-        items, seen_skill_ids = _list_workspace_skills_owned(db, workspace_id, assigned_count_by_skill)
-
-        # Marketplace skills enabled via junction (skip any already shadowed by a fork
-        # that points back at the same marketplace id — see PATCH/fork below)
-        _list_workspace_skills_marketplace(db, workspace_id, items, seen_skill_ids, assigned_count_by_skill)
-
-        # Marketplace catalogue size — total active skills with workspace_id IS NULL.
-        # Shipped so the UI can render "Marketplace (Enabled) X of Y" instead of
-        # the misleading bare count that suggests the workspace's enabled set IS
-        # the catalogue.
-        marketplace_total = (
-            db.query(Skill)
-            .filter(Skill.workspace_id.is_(None), Skill.is_active == True)
-            .count()
-        )
-
-        return {
-            "items": [item.model_dump() for item in items],
-            "marketplace_total": marketplace_total,
-        }
+        return workspace_skills(db, workspace_id)
 
     except HTTPException:
         raise
@@ -436,46 +297,13 @@ def disable_skill(
     _assert_workspace_access(ctx, workspace_id)
 
     try:
-        from core.models.core import Agent, agent_skills as agent_skills_table
-        from core.models.marketplace_plugins import WorkspaceEnabledSkill
+        # The switch platform_uninstall_skill turns off too (services.workspace_skill_switch).
+        from services.workspace_skill_switch import disable_skill as switch_off
 
-        junction = db.query(WorkspaceEnabledSkill).filter(
-            WorkspaceEnabledSkill.workspace_id == workspace_id,
-            WorkspaceEnabledSkill.skill_id == skill_id,
-        ).first()
-
-        if not junction:
+        switched_off = switch_off(db, workspace_id, skill_id)
+        if switched_off is None:
             raise HTTPException(status_code=404, detail="Skill is not enabled for this workspace")
-
-        # Remove agent assignments for this skill from agents in this workspace
-        workspace_agent_ids = [
-            a.id for a in db.query(Agent.id).filter(
-                Agent.workspace_id == workspace_id,
-            ).all()
-        ]
-
-        removed_agent_count = 0
-        if workspace_agent_ids:
-            from sqlalchemy import and_, delete
-            stmt = delete(agent_skills_table).where(
-                and_(
-                    agent_skills_table.c.agent_id.in_(workspace_agent_ids),
-                    agent_skills_table.c.skill_id == skill_id,
-                )
-            )
-            result = db.execute(stmt)
-            removed_agent_count = result.rowcount
-
-        db.delete(junction)
-        db.commit()
-
-        return {
-            "success": True,
-            "message": "Skill disabled for workspace",
-            "skill_id": skill_id,
-            "workspace_id": str(workspace_id),
-            "agents_unassigned": removed_agent_count,
-        }
+        return {"success": True, "message": "Skill disabled for workspace", **switched_off}
 
     except HTTPException:
         raise
@@ -534,13 +362,12 @@ def _resolve_user_id(ctx: RequestContext, db: Session) -> Optional[int]:
     return user.id if user else None
 
 
-def _invalidate_skill_cache(skill_name: str, db: Session) -> None:
+def _invalidate_skill_cache(skill_id: int, db: Session) -> None:
     """Clear SkillLoader caches so updated content is served immediately."""
     try:
         from modules.agents.services.skill_loader import get_skill_loader
         loader = get_skill_loader(db)
-        loader.metadata_cache.pop(skill_name, None)
-        loader.core_content_cache.pop(skill_name, None)
+        loader.invalidate_skill(skill_id)
     except Exception:  # SkillLoader not initialized — nothing to clear
         pass
 
@@ -650,6 +477,7 @@ def get_workspace_skill_content(
         "category": skill.category,
         "tags": skill.tags or [],
         "skill_version": skill.skill_version,
+        "lock_version": skill.lock_version or 1,
         "skill_source": skill.skill_source,
         "content": skill.prompt_template or "",
         "origin": "workspace" if skill.workspace_id is not None else "marketplace",
@@ -742,17 +570,18 @@ def _update_workspace_skill_migrate(db: Session, workspace_id: UUID, target_id: 
                 )
             )
         ).fetchall()
-        for row in existing:
-            db.execute(agent_skills_table.delete().where(
-                and_(
-                    agent_skills_table.c.agent_id == row.agent_id,
-                    agent_skills_table.c.skill_id == target_id,
-                )
-            ))
-            db.execute(agent_skills_table.insert().values(
-                agent_id=row.agent_id, skill_id=fork_id,
-            ))
-            migrated += 1
+        with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target_id, fork_id]):
+            for row in existing:
+                db.execute(agent_skills_table.delete().where(
+                    and_(
+                        agent_skills_table.c.agent_id == row.agent_id,
+                        agent_skills_table.c.skill_id == target_id,
+                    )
+                ))
+                db.execute(agent_skills_table.insert().values(
+                    agent_id=row.agent_id, skill_id=fork_id,
+                ))
+                migrated += 1
     return migrated
 
 
@@ -795,7 +624,7 @@ def _update_workspace_skill_fork(
     ).delete()
 
     db.commit()
-    _invalidate_skill_cache(fork.name, db)
+    _invalidate_skill_cache(fork.id, db)
     logger.info(
         "Forked marketplace skill %d -> workspace skill %d (name=%s, %d agent assignments migrated)",
         target.id, fork.id, fork.name, migrated,
@@ -803,6 +632,7 @@ def _update_workspace_skill_fork(
     return {
         "success": True,
         "skill_id": fork.id,
+        "lock_version": int(fork.lock_version or 1),
         "forked": True,
         "forked_from_skill_id": target.id,
         "agents_migrated": migrated,
@@ -810,11 +640,58 @@ def _update_workspace_skill_fork(
     }
 
 
+def _authorize_and_lock_skill(
+    db: Session,
+    workspace_id: UUID,
+    skill_id: int,
+    body: UpdateSkillBody,
+    if_match: Optional[str],
+):
+    """Authorize access to ``skill_id`` before acquiring FOR UPDATE on workspace-owned skills."""
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
+
+    target = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    if target.workspace_id is not None and target.workspace_id != workspace_id:
+        raise HTTPException(status_code=403, detail="Skill does not belong to this workspace")
+    if target.workspace_id is None:
+        enabled = db.query(WorkspaceEnabledSkill).filter(
+            WorkspaceEnabledSkill.workspace_id == workspace_id,
+            WorkspaceEnabledSkill.skill_id == skill_id,
+        ).first()
+        if not enabled:
+            raise HTTPException(status_code=403, detail="Skill is not enabled for this workspace")
+        return target
+
+    locked = first_for_update(
+        db.query(Skill).filter(
+            Skill.id == skill_id,
+            Skill.workspace_id == workspace_id,
+            Skill.is_active == True,
+        )
+    )
+    if not locked:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    expected_version = parse_expected_version(body.expected_version, if_match)
+    assert_lock_version(
+        locked.lock_version,
+        expected_version,
+        resource=f"Skill '{locked.name}'",
+        updated_by=None,
+        updated_at=locked.updated_at,
+    )
+    return locked
+
+
 @router.patch("/{workspace_id}/skills/{skill_id}", dependencies=[Depends(require_workspace_permission("agents:update"))])
 def update_workspace_skill(
     workspace_id: UUID,
     skill_id: int,
     body: UpdateSkillBody,
+    if_match: Optional[str] = Header(None, alias="If-Match"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -829,26 +706,7 @@ def update_workspace_skill(
     Returns the (possibly new) skill_id of the workspace-owned record.
     """
     _assert_workspace_access(ctx, workspace_id)
-
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-
-    target = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Skill not found")
-
-    # Authorization
-    if target.workspace_id is not None and target.workspace_id != workspace_id:
-        raise HTTPException(status_code=403, detail="Skill does not belong to this workspace")
-
-    if target.workspace_id is None:
-        # Must be enabled for this workspace to be forkable
-        enabled = db.query(WorkspaceEnabledSkill).filter(
-            WorkspaceEnabledSkill.workspace_id == workspace_id,
-            WorkspaceEnabledSkill.skill_id == skill_id,
-        ).first()
-        if not enabled:
-            raise HTTPException(status_code=403, detail="Skill is not enabled for this workspace")
+    target = _authorize_and_lock_skill(db, workspace_id, skill_id, body, if_match)
 
     findings = _scan_or_raise(body.content, filename=f"{target.name}.md", acknowledge_warnings=body.acknowledge_warnings)
 
@@ -860,12 +718,14 @@ def update_workspace_skill(
     # In-place update (already workspace-owned)
     target.prompt_template = body.content
     _apply_frontmatter(target, body.content, body)
+    target.lock_version = int(target.lock_version or 1) + 1
     db.commit()
-    _invalidate_skill_cache(target.name, db)
+    _invalidate_skill_cache(target.id, db)
     logger.info("Updated workspace skill %d (name=%s)", target.id, target.name)
     return {
         "success": True,
         "skill_id": target.id,
+        "lock_version": target.lock_version,
         "forked": False,
         "warnings": _findings_to_payload([f for f in findings if f.severity in _WARNING_SEVERITIES]),
     }
@@ -915,7 +775,7 @@ def delete_workspace_owned_skill(
     name = skill.name
     db.delete(skill)
     db.commit()
-    _invalidate_skill_cache(name, db)
+    _invalidate_skill_cache(skill_id, db)
 
     logger.info("Deleted workspace-owned skill %d (name=%s) for workspace %s", skill_id, name, workspace_id)
     return {"success": True, "skill_id": skill_id}

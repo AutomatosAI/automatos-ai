@@ -190,7 +190,8 @@ const nextConfig = {
       { source: '/workspace/blog', destination: '/deliverables?tab=blogs', permanent: true },
       { source: '/activity', destination: '/command-center', permanent: true },
       { source: '/activity/blog', destination: '/deliverables?tab=blogs', permanent: true },
-      { source: '/activity/board', destination: '/command-center?tab=board', permanent: true },
+      // PRD-292 §4.1: the Board section's own address.
+      { source: '/activity/board', destination: '/command-center/board', permanent: true },
     ]
   },
 

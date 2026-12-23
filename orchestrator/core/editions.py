@@ -175,6 +175,15 @@ class EditionCapabilities:
         (``/admin/workspaces``: pause, resume, delete, plans and credits), the hosted service's console
         for its tenants. The menu shows the entry only where this is on (PRD-288 US-105), as the
         browser did for the hosted edition alone; elsewhere it is off.
+    page_changes_need_approval: a workspace's own version of a module's page waits until another
+        workspace manager approves it, and until then everyone sees what was shown before (PRD-288
+        §11.6, D42). Where it is off, a saved version is shown at once.
+    optional_setup_in_attention: whether optional setup findings (unconfigured external web search,
+        unanswered Expo push consent) raise red sidebar attention badges in ``GET /api/settings/attention``.
+        True on local and SaaS; False on enterprise where those hosted/external features are opt-in.
+    workspace_import: a workspace owner or admin may import a ``.automatos-workspace`` file into this
+        install (PRD-273 §8-Q8: on for self-hosted ``local`` and ``enterprise`` installs; off on hosted
+        ``saas`` in v1).
     """
 
     sign_in: str
@@ -190,11 +199,18 @@ class EditionCapabilities:
     calls_theme_revocations: bool
     calls_cloud_sync: bool
     calls_cloud_items: bool
+    calls_composio: bool
+    partner_writes: bool
+    core_pr_merge: bool
+    allows_autonomous_webhook_triggers: bool
+    allows_coding_sandboxes: bool
+    allowed_sandbox_drivers: FrozenSet[str]
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
     guards_user_endpoints: bool
     seeds_first_run_content: bool
+    generates_first_run_credential_key: bool
     chat_seeds_user_name: bool
     install_description: str
     live_agent_named_apart: bool
@@ -208,6 +224,9 @@ class EditionCapabilities:
     exposure_profile: str
     module_entitlement: str
     all_workspaces_admin: bool
+    page_changes_need_approval: bool
+    optional_setup_in_attention: bool
+    workspace_import: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -224,11 +243,18 @@ _LOCAL = EditionCapabilities(
     calls_theme_revocations=True,
     calls_cloud_sync=True,
     calls_cloud_items=True,
+    calls_composio=True,
+    partner_writes=True,
+    core_pr_merge=True,
+    allows_autonomous_webhook_triggers=True,
+    allows_coding_sandboxes=True,
+    allowed_sandbox_drivers=frozenset({"docker_local"}),
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
     guards_user_endpoints=False,
     seeds_first_run_content=True,
+    generates_first_run_credential_key=True,
     chat_seeds_user_name=True,
     install_description=INSTALL_OWN_COMPUTER,
     live_agent_named_apart=True,
@@ -242,6 +268,9 @@ _LOCAL = EditionCapabilities(
     exposure_profile=EXPOSURE_LOCAL,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
+    page_changes_need_approval=False,
+    optional_setup_in_attention=True,
+    workspace_import=True,
 )
 
 _SAAS = EditionCapabilities(
@@ -258,11 +287,18 @@ _SAAS = EditionCapabilities(
     calls_theme_revocations=False,
     calls_cloud_sync=False,
     calls_cloud_items=False,
+    calls_composio=True,
+    partner_writes=True,
+    core_pr_merge=True,
+    allows_autonomous_webhook_triggers=True,
+    allows_coding_sandboxes=False,
+    allowed_sandbox_drivers=frozenset(),
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
     guards_user_endpoints=True,
     seeds_first_run_content=False,
+    generates_first_run_credential_key=False,
     chat_seeds_user_name=False,
     install_description=INSTALL_HOSTED,
     live_agent_named_apart=False,
@@ -276,6 +312,9 @@ _SAAS = EditionCapabilities(
     exposure_profile=EXPOSURE_PLAN,
     module_entitlement=MODULE_ENTITLEMENT_PLAN,
     all_workspaces_admin=True,
+    page_changes_need_approval=False,
+    optional_setup_in_attention=True,
+    workspace_import=False,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -296,11 +335,18 @@ _ENTERPRISE = EditionCapabilities(
     calls_theme_revocations=False,
     calls_cloud_sync=False,
     calls_cloud_items=False,
+    calls_composio=False,
+    partner_writes=False,
+    core_pr_merge=False,
+    allows_autonomous_webhook_triggers=False,
+    allows_coding_sandboxes=False,
+    allowed_sandbox_drivers=frozenset({"k8s_sandbox_runner", "agentcore"}),
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
     guards_user_endpoints=True,
     seeds_first_run_content=False,
+    generates_first_run_credential_key=False,
     chat_seeds_user_name=True,
     install_description=INSTALL_ORGANISATION,
     live_agent_named_apart=False,
@@ -314,6 +360,9 @@ _ENTERPRISE = EditionCapabilities(
     exposure_profile=EXPOSURE_ENTERPRISE,
     module_entitlement=MODULE_ENTITLEMENT_DEFAULT,
     all_workspaces_admin=False,
+    page_changes_need_approval=True,
+    optional_setup_in_attention=False,
+    workspace_import=True,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
@@ -329,6 +378,7 @@ HOSTED_SERVICE_SETTINGS: Mapping[str, str] = MappingProxyType({
     "calls_theme_revocations": "ENTERPRISE_CALLS_THEME_REVOCATIONS",
     "calls_cloud_sync": "ENTERPRISE_CALLS_CLOUD_SYNC",
     "calls_cloud_items": "ENTERPRISE_CALLS_CLOUD_ITEMS",
+    "calls_composio": "ENTERPRISE_CALLS_COMPOSIO",
 })
 # The forms config.py's other switches read as on ("1", "true", "yes", "on"), and their plain
 # off forms. A setting's value is trimmed and lower-cased first; unset is off.
@@ -452,7 +502,16 @@ def current() -> EditionCapabilities:
 
     settings = {name: getattr(config, name, None) for name in HOSTED_SERVICE_SETTINGS.values()}
     hosted = with_hosted_service_settings(row, settings)
-    return with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
+    paired = with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
+    partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
+    core_pr_merge = bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False))
+    coding_sandboxes = bool(getattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", False))
+    return replace(
+        paired,
+        partner_writes=partner_writes,
+        core_pr_merge=core_pr_merge,
+        allows_coding_sandboxes=coding_sandboxes,
+    )
 
 
 __all__ = [

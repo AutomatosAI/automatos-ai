@@ -102,6 +102,7 @@ CARD_ACTIONS = frozenset({
     "platform_get_mission", "platform_approve_mission", "platform_reject_mission", "platform_pause_mission",
     "platform_resume_mission", "platform_cancel_mission", "platform_replan_mission",
     "platform_update_mission_plan", "platform_get_playbook_execution",
+    "platform_delete_task", "platform_save_mission_as_playbook",  # PRD-299 Wave 4: a card deleted, a Mission's saved
 })
 # What a call works on, by the words in its name, as the owner would say it.
 KINDS = (

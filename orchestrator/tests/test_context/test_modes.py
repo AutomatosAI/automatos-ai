@@ -116,7 +116,7 @@ class TestSectionRegistry:
         "identity", "skills", "composio", "plugins",
         "platform_actions", "memory", "tools",
         "task_context", "playbook_context", "datetime_context",
-        "business_graph", "field_memory", "conversation", "custom",
+        "business_graph", "field_memory", "conversation",
         "onboarding", "mission_context", "agent_roster",
         "planning_knowledge", "planning_history",
         "documents_inventory",   # F085-B

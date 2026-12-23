@@ -28,7 +28,7 @@ export function MemberPicker({ label, rows, picked, onToggle }: MemberPickerProp
           return (
             <li key={key} className="flex items-center gap-2">
               <Checkbox id={id} checked={picked.includes(key)} onCheckedChange={(on) => onToggle(key, on === true)} />
-              <label htmlFor={id} className="truncate text-sm">{row.name}</label>
+              <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer truncate text-sm">{row.name}</label>
             </li>
           )
         })}

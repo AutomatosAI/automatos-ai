@@ -42,6 +42,18 @@ HANDLER_MODULES = (
     "services.proactive.retention",  # proactive.runs_prune (Wave 2c)
     "services.workspace_move.jobs",  # workspace_move.export_sweep (Wave 2c)
     "services.product_purge",  # products.purge_closed (PRD-274 Wave 5c)
+    "services.rooms.ask_jobs",  # room_ask.deliver (an ask delivered, its asker woken), room_ask.expire (PRD-289 W2)
+    "services.rooms.approval_followup",  # room_approval.followup (post-approval agent wake-up, #1805)
+    "services.prompt_route_jobs",  # prompt_route.check, prompt_route.verdict (PRD-294 US-301, US-302)
+    "core.services.prompt_test_runner",  # prompt_test.run (a stored prompt's Test, PRD-294 US-203)
+    "services.harness_prompt_jobs",  # harness_prompt.tick, .draft, .propose (HARNESS and stored prompts, PRD-294 §4.7)
+    "core.credentials.rotation",  # credentials.reencrypt, credentials.key_report (PRD-281 / PRD-295 S0.2)
+    "services.connector_signals",  # connectors.process_webhook (PRD-295 S2.4)
+    "services.connector_poller",  # connectors.poll_reconcile (PRD-295 S2.4)
+    "services.sandbox.reaper",  # sandbox.reap_expired (PRD-296 S2.1)
+    "services.slack_events",  # slack.event: a message to the shared Slack app (PRD-314)
+    "services.slack_replies",  # slack.reply: a reply Slack did not take, sent again (PRD-314)
+    "services.dashboards.feed_scheduler",  # dashboards.feeds (PRD-300 US-111)
 )
 MIN_POLL_SECONDS = 0.5  # a zero or negative JOBS_POLL_SECONDS would spin the loop
 WORKER_ROLE = "worker"

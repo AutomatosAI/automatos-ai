@@ -106,7 +106,7 @@ SENTENCES = {
 INSTALL_ADDRESS_NOT_FOUND = (f"The model server at {HOST} answered \"not found\" for this address. Check "
                              "OWN_MODEL_BASE_URL on the API service, including /v1 where the server needs it.")
 WORKSPACE_ADDRESS_NOT_FOUND = (f"The model server at {SAVED_HOST} answered \"not found\" for this address. Check "
-                               "the address in Settings → Model keys, including /v1 where the server needs it.")
+                               "the address in Settings → Models, including /v1 where the server needs it.")
 DROPPED = f"The model server at {HOST} closed the connection before the reply was finished."
 ALL_REASONS = (*SENTENCES, own_server_errors.ADDRESS_NOT_FOUND, own_server_errors.CONNECTION_DROPPED)
 BARE_404 = {"detail": "Not Found"}

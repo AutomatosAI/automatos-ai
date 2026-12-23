@@ -6,12 +6,14 @@ import { Button } from '@/components/ui/button'
 import { PremiumIcon } from '@/components/shared'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
-import { useMarketplaceItems, useInstallMarketplaceItem } from '@/hooks/use-marketplace-api'
+import { useMarketplaceItemPages, useInstallMarketplaceItem } from '@/hooks/use-marketplace-api'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { AGENT_CATEGORIES as UNIFIED_CATEGORIES } from '@/lib/agent-constants'
+import { ListEnd } from '@/components/shared/list-end'
 import { MarketplaceItemModal } from './marketplace-item-modal'
 import { useSystemRole } from '@/contexts/role-context'
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { VisitorCatalogError } from './public/visitor-catalog-error'
 import {
   AgentGridCard,
   AgentListRow,
@@ -63,6 +65,8 @@ function CategoryFilter({ selected, onSelect, iconMappings }: {
 }
 
 const AGENTS_TAB = 'agents'
+const AGENTS_PAGE = 100
+const AGENTS_STALE_MS = 1000 * 60 * 5
 
 function useAgentInstallState(): AgentInstallState {
   const installMutation = useInstallMarketplaceItem()
@@ -91,13 +95,12 @@ export function MarketplaceAgentsTab({ searchQuery }: MarketplaceAgentsTabProps)
   const { isAdmin } = useSystemRole()
   const { signedIn } = useMarketplaceAccess()
 
-  // Fetch all marketplace agents (filter client-side by unified category)
-  const { data: rawAgents = [], isLoading, refetch } = useMarketplaceItems({
-    type: 'agent',
-    search: searchQuery || undefined,
-    limit: 100
+  // Fetch the marketplace agents a page at a time (filter client-side by unified category)
+  const pages = useMarketplaceItemPages({
+    type: 'agent', search: searchQuery || undefined, pageSize: AGENTS_PAGE, staleTime: AGENTS_STALE_MS,
   })
-  const agents = (rawAgents as MarketplaceAgent[]).filter((a) =>
+  const { isLoading, isError, isFetching, refetch } = pages
+  const agents = (pages.items as MarketplaceAgent[]).filter((a) =>
     selectedCategory === 'all' || normalizeCategory(a.category) === selectedCategory
   )
 
@@ -115,6 +118,8 @@ export function MarketplaceAgentsTab({ searchQuery }: MarketplaceAgentsTabProps)
 
       {isLoading ? (
         <AgentsLoading list={viewMode === 'list'} />
+      ) : !signedIn && isError ? (
+        <VisitorCatalogError subject="agents" retrying={isFetching} onRetry={() => void refetch()} />
       ) : agents.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <Bot className="w-12 h-12 mx-auto mb-4 opacity-50" />
@@ -134,6 +139,15 @@ export function MarketplaceAgentsTab({ searchQuery }: MarketplaceAgentsTabProps)
           ))}
         </div>
       )}
+
+      <ListEnd
+        shown={pages.items.length}
+        total={pages.total}
+        filtered={selectedCategory !== 'all'}
+        hasMore={pages.hasMore}
+        busy={pages.loadingMore}
+        onMore={() => void pages.showMore()}
+      />
 
       {selectedAgentId && (
         <MarketplaceItemModal itemId={selectedAgentId} itemType="agent" onClose={() => setSelectedAgentId(null)} />

@@ -9,6 +9,19 @@
 
 export const MENU_SCHEMA = 'automatos-menu/v1'
 
+/**
+ * PRD-291 §4.10 — one sub-entry of an entry, one level only. Its id is `<entry id>/<slug>`; it is
+ * active on its `match` prefixes, read by the entry's own rule (lib/menu/active.ts).
+ */
+export interface MenuChild {
+  readonly id: string
+  readonly label: string
+  /** A path inside the app. */
+  readonly href: string
+  /** The paths this sub-entry is active on. */
+  readonly match: readonly string[]
+}
+
 export interface MenuEntry {
   readonly id: string
   readonly label: string
@@ -25,6 +38,8 @@ export interface MenuEntry {
   readonly external: boolean
   /** The paths this entry is active on (lib/menu/active.ts). */
   readonly match: readonly string[]
+  /** PRD-291 §4.10 — the entry's sub-entries, in order; absent when it has none (never empty). */
+  readonly children?: readonly MenuChild[]
 }
 
 /** The module a section belongs to; null for core's own sections. */

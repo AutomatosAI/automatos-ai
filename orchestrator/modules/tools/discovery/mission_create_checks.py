@@ -16,6 +16,10 @@ raised "start a mission"; the owner clicked it, the click refused NOT_THEIR_GOAL
 was given back, and they learned it only by asking. Now the rules run before the card
 (``refused_before_the_mission_card``, read by ``owner_only``), and the click itself checks
 only for a copy still waiting (``clicked``): words said after the card do not undo it.
+
+PRD-299 Wave 2: on a server key's turn the copy check compares the goal only with the Missions that
+key itself started (``created_by`` and the server-set ``started_by`` both name it), and names such
+a Mission by its id: never by a card's number, and never another caller's goal.
 """
 from __future__ import annotations
 
@@ -48,6 +52,9 @@ A_PLAYBOOK_ASKED = ("The owner asked to run one of their playbooks, so no missio
 ALREADY_WAITING = ("Mission {number} '{goal}' was made {minutes} min ago with this goal and is waiting for the "
                    "owner's approval, so no copy was made. If the owner said go ahead, approve it: "
                    "platform_approve_mission {{mission_id: \"{number}\"}}.")
+# PRD-299 Wave 2: a server key's own copy, named by its id alone.
+KEYS_COPY_WAITING = ("Mission {mission_id}, which this server key started {minutes} min ago with much the same goal, "
+                     "is waiting for a person's approval, so no copy was made. Nothing was changed.")
 NOT_THEIR_GOAL = ("The goal isn't what the owner asked for (none of '{goal}' is in their words), so no mission was "
                   "made. Use their words for the goal.")
 
@@ -93,21 +100,50 @@ def _a_playbook(db: Session, workspace_id: Any, goal: str, said: Sequence[str]) 
 
 
 def _already_waiting(db: Session, workspace_id: Any, goal: str) -> Optional[str]:
-    from core.models.orchestration import OrchestrationRun
-
     if not goal:
         return None
-    since = datetime.now(timezone.utc) - RECENT
-    for run in (db.query(OrchestrationRun).filter(OrchestrationRun.workspace_id == workspace_id,
-                                                  OrchestrationRun.state.in_(WAITING),
-                                                  OrchestrationRun.created_at >= since)
-                .order_by(OrchestrationRun.created_at.desc()).all()):
+    from services.mission_key_record import key_principal
+
+    principal = key_principal()  # PRD-299: None on any turn but a server key's
+    if principal is not None:
+        return _the_keys_copy_waiting(db, workspace_id, goal, principal)
+    for run in _recent_waiting(db, workspace_id):
         earlier = str(getattr(run, "goal", None) or "")
         if earlier and share_of_words(goal, [earlier]) >= SAME_GOAL and getattr(run, "created_at", None):
-            minutes = max(1, int((datetime.now(timezone.utc) - _aware(run.created_at)).total_seconds() // 60))
             return ALREADY_WAITING.format(number=_card_number(db, workspace_id, run) or str(run.id),
-                                          goal=_short(run.goal), minutes=minutes)
+                                          goal=_short(run.goal), minutes=_minutes_ago(run))
     return None
+
+
+def _recent_waiting(db: Session, workspace_id: Any, created_by: Optional[str] = None) -> List[Any]:
+    """The workspace's Missions made in the last hour that still wait, newest first (only those
+    ``created_by`` made, when it is given)."""
+    from core.models.orchestration import OrchestrationRun
+
+    since = datetime.now(timezone.utc) - RECENT
+    query = db.query(OrchestrationRun).filter(OrchestrationRun.workspace_id == workspace_id,
+                                              OrchestrationRun.state.in_(WAITING),
+                                              OrchestrationRun.created_at >= since)
+    if created_by is not None:
+        query = query.filter(OrchestrationRun.created_by == created_by)
+    return query.order_by(OrchestrationRun.created_at.desc()).all()
+
+
+def _the_keys_copy_waiting(db: Session, workspace_id: Any, goal: str, principal: str) -> Optional[str]:
+    """PRD-299 Wave 2: a Mission this server key started that waits with much the same goal, by its id."""
+    from services.mission_key_record import BY, STARTED_BY
+
+    for run in _recent_waiting(db, workspace_id, created_by=principal):
+        started = (run.config or {}).get(STARTED_BY)
+        if not (isinstance(started, dict) and started.get(BY) == principal) or not run.created_at:
+            continue
+        if share_of_words(goal, [str(run.goal or "")]) >= SAME_GOAL:
+            return KEYS_COPY_WAITING.format(mission_id=run.id, minutes=_minutes_ago(run))
+    return None
+
+
+def _minutes_ago(run: Any) -> int:
+    return max(1, int((datetime.now(timezone.utc) - _aware(run.created_at)).total_seconds() // 60))
 
 
 def _not_their_goal(goal: str, said: Sequence[str]) -> Optional[str]:

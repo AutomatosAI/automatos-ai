@@ -198,18 +198,21 @@ export function EmailComposer({
   // ---------------------------------------------------------------------------
   if (isMinimized) {
     return (
-      <div
+      <button
+        type="button"
         className={cn(
-          'flex items-center justify-between px-3 py-2',
-          'bg-muted/50 border-t border-border/30 cursor-pointer'
+          'w-full text-left flex items-center justify-between px-3 py-2',
+          'bg-muted/50 border-t border-border/30 cursor-pointer',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
         )}
         onClick={onMinimize}
+        aria-expanded={false}
       >
         <span className="text-sm font-medium truncate">
           {replyTo ? `Re: ${replyTo.subject}` : 'New Message'}
         </span>
-        <ChevronUp className="h-4 w-4 text-muted-foreground" />
-      </div>
+        <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+      </button>
     )
   }
 
@@ -230,9 +233,9 @@ export function EmailComposer({
               size="icon"
               className="h-7 w-7"
               onClick={onMinimize}
-              title="Minimize"
+              title="Minimize" aria-label="Minimize"
             >
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
           <Button
@@ -240,9 +243,9 @@ export function EmailComposer({
             size="icon"
             className="h-7 w-7"
             onClick={handleDiscard}
-            title="Discard"
+            title="Discard" aria-label="Discard"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -365,10 +368,10 @@ export function EmailComposer({
               variant="ghost"
               size="sm"
               className="h-8"
-              title="Attach file (not yet implemented)"
+              title="Attach file (not yet implemented)" aria-label="Attach file (not yet implemented)"
               disabled
             >
-              <Paperclip className="h-4 w-4" />
+              <Paperclip className="h-4 w-4" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"

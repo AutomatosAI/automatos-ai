@@ -9,6 +9,8 @@
 - ``manage``: making a room, adding and removing members, leaving, renaming, deleting (``/api/rooms``).
 - ``reads``, ``views``: what the room routes read, and the shapes they answer.
 - ``mentions``: who a room message may mention (members only; a mention is data, never text).
+- ``field``, ``field_turn``, ``field_erasure``: the room's shared field (Wave 3): its store and mark, what one
+  turn may keep in it, and its clearing when a person is erased.
 
 A room's event on the workspace's stream is ``services.board_events.notify_room_event``.
 

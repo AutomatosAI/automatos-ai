@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
 - [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
 - [orchestrator/api/api_keys.py](orchestrator/api/api_keys.py)
 - [orchestrator/api/credentials.py](orchestrator/api/credentials.py)
@@ -153,11 +153,11 @@ sequenceDiagram
 
 ## Frontend Integration
 
-The `DynamicCredentialForm` component ([frontend/components/settings/DynamicCredentialForm.tsx]()) dynamically renders input fields based on the `schema_definition` of a `CredentialType`.
+Settings → Credentials (`CredentialStoreSection`, [frontend/components/settings/sections/credential-store/credential-store-section.tsx]()) renders the add form's fields from the `schema_definition` of a `CredentialType` ([frontend/components/settings/sections/credential-store/add-fields.tsx]()).
 
 ### Field Overrides
-To improve UX, the frontend applies overrides to technical schema names (e.g., changing "accessToken" to "Partner App Client ID") for specific integrations like Shopify [frontend/components/settings/DynamicCredentialForm.tsx:47-66]().
+To improve UX, the frontend applies overrides to technical schema names (e.g., changing "accessToken" to "Partner App Client ID") for specific integrations like Shopify [frontend/components/settings/sections/credential-store/field-overrides.ts]().
 
-**Sources:** [frontend/components/settings/DynamicCredentialForm.tsx:102-158](), [orchestrator/core/models/credentials.py:147-168]()
+**Sources:** [frontend/components/settings/sections/credential-store/add-fields.tsx](), [frontend/components/settings/sections/credential-store/field-overrides.ts](), [orchestrator/core/models/credentials.py:147-168]()
 
 ---

@@ -29,11 +29,12 @@ from core.credentials.resolver import CredentialResolver
 from core.llm import LLMProvider
 from modules.rag import RAGService
 from modules.search.services.context_engineering_service import ContextEngineeringService
-from core.services.audit_service import AuditService
 
 # Module-internal imports
+from .connection import BlockedDatabaseHostError, build_guarded_db_connection
+from .query_audit import QUESTION, TEMPLATE, VALUES, recorded_query
 from .query.nl2sql_service import NaturalLanguageToSQLService
-from .query.validator import SQLValidator
+from .query.validator import SQLValidator, parser_dialect
 from .primitive_heartbeat import _emit_nl2sql_primitive
 from .schema.grounding import grounded
 from modules.tools.services.pandas_ai_service import get_pandasai_service
@@ -69,13 +70,11 @@ class DatabaseKnowledgeService:
         llm_provider: LLMProvider,
         rag_service: RAGService,
         context_engineering: ContextEngineeringService,
-        audit_service: AuditService
     ):
         self.credential_resolver = credential_resolver
         self.llm_provider = llm_provider
         self.rag_service = rag_service
         self.context_engineering = context_engineering
-        self.audit_service = audit_service
         self.schema_cache = {}
         self.analytics_engine = get_pandasai_service()
     
@@ -125,7 +124,7 @@ class DatabaseKnowledgeService:
         # Step 1: Resolve and test credentials
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
         
         db_session = SessionLocal()
         try:
@@ -134,9 +133,9 @@ class DatabaseKnowledgeService:
             if not credential:
                 raise ValueError(f"Credential {credential_id} not found")
             
-            # Decrypt the credential data
-            encryption = EncryptionService()
-            credentials = encryption.decrypt_dict(credential.encrypted_data)
+            # Verify the credential resolves (internal or external secret source)
+            from core.credentials.resolver import resolve_credential_row_sync
+            resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
         
@@ -227,20 +226,6 @@ class DatabaseKnowledgeService:
             return "`" + str(ident).replace("`", "``") + "`"
         return '"' + str(ident).replace('"', '""') + '"'
 
-    def _nl2sql_connection_string(self, credentials: Dict[str, Any], dialect: str) -> str:
-        """Build a SQLAlchemy URL for a knowledge source's database."""
-        host = credentials.get("host")
-        port = credentials.get("port")
-        database = credentials.get("database")
-        user = credentials.get("user") or credentials.get("username")
-        password = credentials.get("password")
-        d = (dialect or "").lower()
-        if d.startswith("postgres"):
-            return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{database}"
-        if d.startswith("mysql"):
-            return f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}"
-        raise ValueError(f"Unsupported dialect: {dialect}")
-
     @staticmethod
     def _statement_timeout_sql(dialect: str, seconds: int) -> Optional[str]:
         ms = int(max(1, seconds) * 1000)
@@ -267,12 +252,13 @@ class DatabaseKnowledgeService:
         execution (``:name`` placeholders), kept as binds so values are never
         string-interpolated into the SQL.
         """
-        conn_str = self._nl2sql_connection_string(credentials, source.dialect)
+        conn_spec = build_guarded_db_connection(credentials, source.dialect)
         timeout_s = getattr(source, "query_timeout_seconds", None) or 30
         binds = params or {}
-        engine = create_engine(conn_str, pool_pre_ping=True)
+        came_from = QUESTION if params is None else TEMPLATE
+        engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, came_from) as query, engine.connect() as conn:
                 timeout_sql = self._statement_timeout_sql(source.dialect, timeout_s)
                 if timeout_sql:
                     conn.execute(text(timeout_sql))
@@ -280,6 +266,7 @@ class DatabaseKnowledgeService:
                 result = conn.execute(text(sql), binds)
                 columns = list(result.keys())
                 rows = [dict(zip(columns, row)) for row in result.fetchall()]
+                query.rows = len(rows)
                 return columns, rows
         finally:
             engine.dispose()
@@ -292,7 +279,7 @@ class DatabaseKnowledgeService:
         Returns rows as dicts; raises on validation or execution failure
         (the benchmark scores a raise as a non-match)."""
         credentials = self._decrypt_source_credentials(source)
-        validated, _ = SQLValidator().validate_and_rewrite(
+        validated, _ = SQLValidator(dialect=parser_dialect(source.dialect)).validate_and_rewrite(
             sql, schema_metadata=source.schema_metadata or {}
         )
         _columns, rows = await asyncio.to_thread(
@@ -323,13 +310,14 @@ class DatabaseKnowledgeService:
         if not tables:
             return
         try:
-            conn_str = self._nl2sql_connection_string(credentials, source.dialect)
+            conn_spec = build_guarded_db_connection(credentials, source.dialect)
         except ValueError:
             return
-        engine = create_engine(conn_str, pool_pre_ping=True)
+        engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         sampled = 0
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, VALUES) as query, engine.connect() as conn:
+                query.done = True
                 to = self._statement_timeout_sql(source.dialect, 5)
                 if to:
                     conn.execute(text(to))
@@ -398,7 +386,7 @@ class DatabaseKnowledgeService:
         from sqlalchemy import create_engine, text
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
 
         start_time = datetime.utcnow()
 
@@ -421,8 +409,8 @@ class DatabaseKnowledgeService:
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
 
-            encryption = EncryptionService()
-            credentials = encryption.decrypt_dict(credential.encrypted_data)
+            from core.credentials.resolver import resolve_credential_row_sync
+            credentials = resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
 
@@ -532,7 +520,7 @@ class DatabaseKnowledgeService:
                 }
 
             # Step 5: Validate SQL
-            validator = SQLValidator()
+            validator = SQLValidator(dialect=parser_dialect(source.dialect))
             try:
                 validated_sql, warnings = validator.validate_and_rewrite(
                     sql=generated_sql,
@@ -609,6 +597,16 @@ class DatabaseKnowledgeService:
                     "confidence": confidence_data,
                 }
 
+            except BlockedDatabaseHostError as e:
+                _emit_nl2sql_primitive(_emit_ws_id, success=False, detail=str(e))
+                return {
+                    "success": False,
+                    "error": str(e),
+                    "sql": None,
+                    "data": [],
+                    "row_count": 0,
+                    "attempts": attempt + 1,
+                }
             except Exception as e:
                 last_error = f"Execution error: {str(e)}"
                 attempted_sqls.append({"sql": validated_sql, "error": last_error})
@@ -904,7 +902,7 @@ class DatabaseKnowledgeService:
         and PRD-160 S4 template execution)."""
         from core.credentials.service import CredentialStore
         from core.database.database import SessionLocal
-        from core.credentials.encryption import EncryptionService
+        from core.credentials.encryption import get_encryption_service
 
         db_session = SessionLocal()
         try:
@@ -912,8 +910,8 @@ class DatabaseKnowledgeService:
             credential = cred_store.get_credential(source.credential_id)
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
-            encryption = EncryptionService()
-            return encryption.decrypt_dict(credential.encrypted_data)
+            from core.credentials.resolver import resolve_credential_row_sync
+            return resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
 
@@ -963,7 +961,8 @@ class DatabaseKnowledgeService:
         credentials = self._decrypt_source_credentials(source)
 
         validator = SQLValidator(
-            max_limit=min(int(max_rows or 1000), source.max_rows_limit or 1000)
+            max_limit=min(int(max_rows or 1000), source.max_rows_limit or 1000),
+            dialect=parser_dialect(source.dialect),
         )
         try:
             validated_sql, _ = validator.validate_and_rewrite(
@@ -1091,6 +1090,5 @@ def get_database_knowledge_service() -> "DatabaseKnowledgeService":
             llm_provider=create_llm_manager(service_name="orchestrator"),
             rag_service=RAGService(),
             context_engineering=ContextEngineeringService(),
-            audit_service=AuditService(),
         )
     return _db_knowledge_service_singleton

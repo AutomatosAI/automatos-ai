@@ -39,12 +39,16 @@ without overrides. Never loops -- ``action_budget`` is the hard rail.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
+
+from core.services.prompt_registry import live_prompt
+from services.watch_decider_prompts import decider_messages, diagnosis_prompt, tweak_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -119,25 +123,9 @@ class Diagnosis:
     confidence: float = 0.5
 
 
-_DIAGNOSIS_SYSTEM_PROMPT = """\
-You are the diagnosis step of a work supervisor. A launched unit of work
-finished badly (failed, or scored below its quality bar). Read the evidence
-and answer with ONE root cause and ONE proposed next action.
-
-Rules:
-- cause: one paragraph, concrete, grounded in the evidence given.
-- proposed_action: exactly one of the allowed actions you are given.
-- step_overrides: ONLY when you propose tweak_rerun and can write a better
-  prompt for a specific step id; otherwise null.
-- Return ONLY a single JSON object.
-"""
-
-_TWEAK_SYSTEM_PROMPT = """\
-You are drafting a one-shot prompt tweak for a playbook step that produced
-weak output. Rewrite the step prompt to fix the diagnosed problem while
-keeping the step's original job. Return ONLY a JSON object:
-{"step_overrides": {"<step_id>": {"prompt_template": "..."}}}
-"""
+# The two jobs' system prompts are the stored prompts "watch-diagnosis" and "watch-tweak" (PRD-294 §4.2). The tweak's
+# answer shape, which draft_tweak parses, is code appended after the stored text (diagnosis: in its user prompt).
+_TWEAK_ANSWER_FORMAT = ' Return ONLY a JSON object:\n{"step_overrides": {"<step_id>": {"prompt_template": "..."}}}\n'
 
 
 def _default_llm_factory(watch, model: Optional[str] = None):
@@ -175,35 +163,12 @@ class WatchDiagnoser:
         """Single diagnosis call. None on any failure (caller falls back to
         the deterministic default action)."""
         evidence = self._collect_evidence(db, watch, terminal_state)
-        prompt = f"""\
-## What was asked
-{getattr(watch, 'success_criteria', None) or getattr(watch, 'title', '')}
-
-## What happened
-Terminal state: {terminal_state}
-{f"Verdict reasoning: {verdict_reasoning}" if verdict_reasoning else ""}
-
-## Evidence
-{evidence}
-
-## Allowed actions
-{allowed_actions}
-
-## Required JSON output
-{{
-  "cause": "one-paragraph root cause",
-  "proposed_action": "one of {allowed_actions}",
-  "step_overrides": {{"<step_id>": {{"prompt_template": "..."}}}} or null,
-  "confidence": 0.0-1.0
-}}
-"""
-        raw = await self._call_json(
-            watch,
-            [
-                {"role": "system", "content": _DIAGNOSIS_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
+        prompt = diagnosis_prompt(
+            success_criteria=getattr(watch, 'success_criteria', None) or getattr(watch, 'title', ''),
+            terminal_state=terminal_state, verdict_reasoning=verdict_reasoning, evidence=evidence,
+            allowed_actions=allowed_actions,
         )
+        raw = await self._call_json(watch, "watch-diagnosis", prompt)
         if raw is None:
             return None
 
@@ -234,22 +199,8 @@ Terminal state: {terminal_state}
         steps_text = self._collect_recipe_steps(db, watch)
         if not steps_text:
             return None
-        prompt = f"""\
-## Diagnosed problem
-{diagnosis.cause}
-
-## Playbook steps (id + current prompt)
-{steps_text}
-
-Return the JSON tweak now.
-"""
-        raw = await self._call_json(
-            watch,
-            [
-                {"role": "system", "content": _TWEAK_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-        )
+        prompt = tweak_prompt(diagnosis.cause, steps_text)
+        raw = await self._call_json(watch, "watch-tweak", prompt, _TWEAK_ANSWER_FORMAT)
         if raw is None:
             return None
         overrides = raw.get("step_overrides")
@@ -257,10 +208,13 @@ Return the JSON tweak now.
 
     # -- internals -----------------------------------------------------
 
-    async def _call_json(self, watch, messages) -> Optional[Dict[str, Any]]:
+    async def _call_json(self, watch, slug: str, prompt: str, answer_format: str = "") -> Optional[Dict[str, Any]]:
+        """One call: the stored prompt ``slug`` (read off the event loop), then the code's answer format, as system."""
         from modules.coordination.verification import _extract_judge_json
 
         try:
+            system_prompt = await asyncio.to_thread(live_prompt, slug)
+            messages = decider_messages(system_prompt.text, prompt, answer_format)
             llm = self._llm_factory(watch)
             response = await llm.generate_response(messages)
             return _extract_judge_json(getattr(response, "content", None))

@@ -35,12 +35,15 @@ from core.auth.dependencies import RequestContext
 from core.auth.server_key_gate import API_KEY_FILER
 from core.models import Agent
 from core.models.core import BoardTask
-from services.board_consent import WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket
+from services.board_consent import (
+    WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket, filed_by_a_person,
+)
 from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
 from services.board_task_view import board_dict
-from services.module_host.module_keys import is_host_tag, module_tag
+from services.module_host.module_keys import module_tag, without_host_tags
+from services.module_host.module_paused import agent_pause_refusal
 from services.ticket_numbers import ticket_number
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,9 @@ DEFAULT_PRIORITY = "medium"
 DEFAULT_REVIEW_MODE = "auto"
 DEFAULT_SOURCE_TYPE = "user"
 NO_SUCH_AGENT = "Assigned agent not found in workspace"
+NO_SUCH_PARENT = "Parent ticket not found in workspace"
+PARENT_ID_REFUSAL = "parent_task_id must be a ticket's id (a whole number), or null"
+MAX_TICKET_ID = 2**31 - 1  # board_tasks.id is a Postgres integer
 # F293: the columns that hold finished work, which no new card starts in.
 FINISHED_COLUMNS = {"review": "Review", "done": "Done"}
 NOTHING_DONE_YET = ("A new card has had no work on it yet, so it can't start in {column}: it goes to the Inbox, "
@@ -59,21 +65,27 @@ NOTHING_DONE_YET = ("A new card has had no work on it yet, so it can't start in 
 def new_ticket_columns(db: Session, workspace_id: Any, body: Dict[str, Any]) -> Dict[str, Any]:
     """The columns a request's ``body`` gives a new ticket. Every field is checked
     before anything is written: a field of the wrong kind is a 422 (F195), and so
-    is a kind of ticket only the platform files (F194); an agent of another
-    workspace is a 404."""
+    is a kind of ticket only the platform files (F194); an agent or a parent
+    ticket of another workspace is a 404."""
     title = _text_of(body.get("title"), "title")
     if not title:
         raise HTTPException(status_code=422, detail="title is required")
     agent_id = _assignee(db, workspace_id, body.get("assigned_agent_id"))
+    parent_id = parent_ticket_id(db, workspace_id, body.get("parent_task_id"))
     priority = _named(body, "priority", VALID_PRIORITIES, DEFAULT_PRIORITY)
     review_mode = _named(body, "review_mode", VALID_REVIEW_MODES, DEFAULT_REVIEW_MODE)
     planning_data = _planning_data(body)
     _no_finished_start(body.get("status"), planning_data)
     attachment_ids = _attachments(body)
+    first_status = _first_status(planning_data, agent_id)
+    if first_status != "inbox" or agent_id is not None:
+        from api.board_task_patch import EVER_LEFT_INBOX_KEY
+
+        planning_data = {**(planning_data or {}), EVER_LEFT_INBOX_KEY: True}
     return {
         "title": title, "description": body.get("description"), "raw_prompt": body.get("raw_prompt"),
-        "status": _first_status(planning_data, agent_id), "priority": priority, "review_mode": review_mode,
-        "assigned_agent_id": agent_id, "parent_task_id": body.get("parent_task_id"),
+        "status": first_status, "priority": priority, "review_mode": review_mode,
+        "assigned_agent_id": agent_id, "parent_task_id": parent_id,
         "source_type": _source_type(body), "source_id": body.get("source_id"), "tags": body.get("tags", []),
         "planning_data": planning_data, "attachment_ids": attachment_ids,
     }
@@ -88,15 +100,21 @@ def created_ticket_answer(db: Session, task: BoardTask) -> Dict[str, Any]:
 
 def with_module_tag(ctx: Any, columns: Dict[str, Any]) -> Dict[str, Any]:
     """``columns`` with the tag ``module:<id>`` when a module's key files the ticket (PRD-288 D17), so the
-    board shows which module made it; the same ``columns`` for anyone else. Any tag only the module host
-    gives (``module:...``, ``module-install``) that the key sent is dropped first: a module names itself
-    and no other."""
+    board shows which module made it. Any tag only the module host gives (``module:...``,
+    ``module-install``) that the request sent is dropped first: a module names itself and no other, and
+    a person or a plain key names no module. Only the host's own install request (its source type, which
+    no request may give) files those tags; ``columns`` with no such tag to drop is returned as it is."""
+    from services.module_host.install_request import SOURCE_TYPE as FILED_BY_THE_HOST
+
     module_id = getattr(ctx, "module_id", None)
-    if not module_id:
+    if not module_id and columns.get("source_type") == FILED_BY_THE_HOST:
         return columns
     tags = columns.get("tags")
     listed = list(tags) if isinstance(tags, (list, tuple)) else ([tags] if tags else [])
-    return {**columns, "tags": [*(tag for tag in listed if not is_host_tag(tag)), module_tag(module_id)]}
+    kept = without_host_tags(listed)
+    if not module_id:
+        return columns if len(kept) == len(listed) else {**columns, "tags": kept}
+    return {**columns, "tags": [*kept, module_tag(module_id)]}
 
 
 def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
@@ -113,6 +131,10 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
         **with_module_tag(ctx, columns),
     )
+    if task.status != "inbox" or task.assigned_agent_id is not None:
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     db.add(task)
     db.flush()  # the id the consent and the notice carry
     if attach is not None:
@@ -121,11 +143,13 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
     # PRD-234 D16: the operator created AND assigned it — on the local edition that
     # is the approval, staged here so it commits with the ticket: committed after it,
     # the dispatcher could claim the row first and park it. PRD-274 W1: a server key
-    # is not the operator; its ticket meets the workspace's approval policy.
+    # is not the operator; its ticket meets the workspace's approval policy. 2026-12-18: on every
+    # edition a person's own ticket is their approval (board_consent.filed_by_a_person).
     if dispatched and task.created_by_type != API_KEY_FILER:
         consent_for_created_ticket(
             db, workspace_id=ctx.workspace_id, task=task,
             actor=actor_ref(ctx), why=WHY_CREATED_AND_ASSIGNED, commit=False,
+            by_a_person=filed_by_a_person(ctx),
         )
 
     # PRD-180 S1 (F090): push the new card to subscribed Command Centres.
@@ -166,7 +190,36 @@ def _assignee(db: Session, workspace_id: Any, raw: Any) -> Optional[int]:
     agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
     if not agent:
         raise HTTPException(status_code=404, detail=NO_SUCH_AGENT)
+    paused = agent_pause_refusal(db, agent)  # PRD-290 US-103: an agent its module paused takes no ticket
+    if paused is not None:
+        raise HTTPException(status_code=409, detail=paused)
     return agent_id
+
+
+def parent_ticket_id(db: Session, workspace_id: Any, raw: Any) -> Optional[int]:
+    """The ticket a new ticket is filed under, one of this workspace's; None for none.
+    Anything but a whole number is a 422; a ticket of another workspace answers as one
+    that does not exist, a 404. The board's create and Auto's filing both check here."""
+    if raw is None:
+        return None
+    parent_id = _whole_number(raw)
+    if parent_id is None:
+        raise HTTPException(status_code=422, detail=PARENT_ID_REFUSAL)
+    found = 0 < parent_id <= MAX_TICKET_ID and db.query(BoardTask.id).filter(
+        BoardTask.id == parent_id, BoardTask.workspace_id == workspace_id).first() is not None
+    if not found:
+        raise HTTPException(status_code=404, detail=NO_SUCH_PARENT)
+    return parent_id
+
+
+def _whole_number(raw: Any) -> Optional[int]:
+    """``raw`` as a whole number (an int, or a string of digits), else None; true is not 1."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return int(raw)
+    text = raw.strip() if isinstance(raw, str) else ""
+    return int(text) if text.isascii() and text.isdigit() else None
 
 
 def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
@@ -179,12 +232,17 @@ def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
 
 
 def _planning_data(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The ticket's planning data: an object, or none. Anything else is a 422: the
-    board reads it as an object wherever it shows the ticket (services/ticket_redo)."""
+    """The ticket's planning data: an object (stripped of server-only keys), or none."""
+    from api.board_task_patch import EVER_LEFT_INBOX_KEY
+    from services.rooms.ticket_handoff import strip_room_handoff
+
     planning_data = body.get("planning_data")
     if planning_data is not None and not isinstance(planning_data, dict):
         raise HTTPException(status_code=422, detail="planning_data must be an object, or null")
-    return planning_data
+    cleaned = strip_room_handoff(planning_data)
+    if isinstance(cleaned, dict) and EVER_LEFT_INBOX_KEY in cleaned:
+        cleaned = {k: v for k, v in cleaned.items() if k != EVER_LEFT_INBOX_KEY}
+    return cleaned
 
 
 def _no_finished_start(requested: Any, planning_data: Optional[Dict[str, Any]]) -> None:
@@ -228,4 +286,4 @@ def _source_type(body: Dict[str, Any]) -> str:
     return source_type
 
 
-__all__ = ["created_ticket_answer", "new_ticket_columns"]
+__all__ = ["created_ticket_answer", "new_ticket_columns", "parent_ticket_id"]

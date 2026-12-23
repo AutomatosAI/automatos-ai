@@ -135,7 +135,7 @@ def test_every_workspace_role_reads_the_menu(built, role):
     body = resp.json()
     assert body["schema"] == "automatos-menu/v1"
     assert "chat" in _entry_ids(body) and "admin" not in _entry_ids(body)
-    assert [entry["id"] for entry in body["footer"]] == ["docs"]
+    assert [entry["id"] for entry in body["footer"]] == ["docs", "settings"]
     assert built == [WS]
 
 

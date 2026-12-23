@@ -49,7 +49,7 @@ The `UniversalRouter._classify_with_llm` method executes the intent evaluation l
 ### Execution Steps
 1. **Agent Enumeration**: Queries active `Agent` entities within the current `workspace_id` [orchestrator/core/routing/engine.py:332-345]().
 2. **Context Enrichment**: Resolves third-party application bindings via `AgentAppAssignment` [orchestrator/core/routing/engine.py:435-445]().
-3. **Prompt Generation**: Constructs a classification prompt bundling the user content and agent capabilities [orchestrator/core/routing/engine.py:460-475]().
+3. **Prompt Generation**: Reads the live version of the stored prompt `routing-classifier` (Settings → Prompts), fills in the message, the agent list and the semantic hint, and appends the JSON answer format the parser reads. The answer format is code, so an edit to the prompt cannot remove it. When the store cannot be read, the code's own text is sent (`get_contract("routing-classifier").default` in `orchestrator/core/services/prompt_contracts/`).
 4. **LLM Inference**: Invokes `LLMManager` using the `orchestrator_llm` service tier configuration [orchestrator/core/routing/engine.py:380-400](), [orchestrator/core/llm/manager.py:34-36]().
 5. **Threshold Validation**: Evaluates the returned confidence against `config.ROUTING_LLM_CONFIDENCE_THRESHOLD` [orchestrator/core/routing/engine.py:47-48](), [orchestrator/core/routing/engine.py:410-420]().
 
@@ -107,6 +107,8 @@ Sources: [orchestrator/core/routing/engine.py:435-458](), [orchestrator/core/mod
 Within chat ingestors, `AutoBrain` performs a progressive complexity assessment (`ATOM` to `ORGANISM`) that runs alongside routing [orchestrator/consumers/chatbot/auto.py:47-54](). 
 
 AutoBrain utilizes its own Tier 3 LLM fallback mechanism constrained by a lean roster limit (`_ROSTER_LIMIT = 40`) to maintain low latency on chat hot paths [orchestrator/consumers/chatbot/auto.py:37-45]().
+
+Its instructions and rubric are the stored prompt `complexity-analyzer` (Settings → Prompts), read live and filled in with the message, the conversation turn and the agent roster. The JSON answer format the verdict parser reads (`_ASSESSMENT_OUTPUT`) is code, appended after the stored text.
 
 Title: "Complexity and Routing Logic Bridge"
 ```mermaid

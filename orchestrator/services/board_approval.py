@@ -34,6 +34,9 @@ _NOTIFY_TASKS: Set["asyncio.Task"] = set()
 
 # The reason a task the policy lets run gives (no rule asked, so no rule sentence).
 AUTO_APPROVED_REASON = "auto-approved by workspace policy"
+# The bell's title for a held ticket: the ticket as the board names it ("ticket #0522"), never its row
+# id, which reads like another ticket's number (18 Dec 2026: "board task 522" was not #0522).
+APPROVAL_TITLE = "Approval needed: {ticket}"
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ def _audit_governance(db: Any, workspace_id: UUID | str, action: str, **details:
     try:
         from core.workspaces.audit import AuditService
 
-        AuditService(db).log(
+        AuditService(db).save(
             workspace_id=str(workspace_id) if workspace_id is not None else None,
             user_id=None,
             actor_type="system",
@@ -237,7 +240,7 @@ async def _dispatch_approval_pending(
             message = f"{message} [risk: {risk_tier}]"
         await NotificationDispatcher(db, workspace_id).dispatch(
             event_type="approval_pending",
-            title=f"Approval needed: board task {subject_id}",
+            title=approval_title(db, workspace_id, subject_id),
             message=message,
             link_type="approval_grant",
             link_id=str(grant_id) if grant_id is not None else None,
@@ -252,6 +255,22 @@ async def _dispatch_approval_pending(
         db.rollback()
     finally:
         db.close()
+
+
+def approval_title(db: Any, workspace_id: UUID | str, subject_id: Any) -> str:
+    """``APPROVAL_TITLE`` for the held ticket ``subject_id`` (its row id): "Approval needed: ticket
+    #0522", or "ticket 612" for a row from before numbering (``ticket_numbers.ticket_label``)."""
+    from services.ticket_numbers import ticket_label_for
+
+    said = str(subject_id or "").strip()
+    if not said.isdigit():
+        return APPROVAL_TITLE.format(ticket=f"ticket {said}")
+    try:
+        ticket = ticket_label_for(db, UUID(str(workspace_id)), int(said))
+    except Exception:  # noqa: BLE001 — the bell row still goes out, naming the ticket plainly
+        logger.exception("[board_approval] could not read ticket %s's number for its approval title", said)
+        ticket = f"ticket {said}"
+    return APPROVAL_TITLE.format(ticket=ticket)
 
 
 def _notify_approval_pending(

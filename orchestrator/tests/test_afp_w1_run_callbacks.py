@@ -64,10 +64,10 @@ def seeded(new_session):
 @pytest.fixture
 def reachable(monkeypatch):
     """hooks.example.com resolves to a public address, at request time and at send time."""
-    async def resolve_async(url, *, enforce_switch=True):
+    async def resolve_async(url, *, purpose="", enforce_switch=True):
         return PUBLIC
 
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: PUBLIC)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: PUBLIC)
     monkeypatch.setattr("core.security.web_access.resolve_outbound_async", resolve_async)
 
 
@@ -195,7 +195,7 @@ def test_a_callback_to_a_blocked_address_is_refused(url):
 
 def test_a_callback_must_be_https(monkeypatch):
     plain = OutboundTarget(ok=True, reason="", host="hooks.example.com", ip="93.184.216.34", port=80, scheme="http")
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: plain)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: plain)
     with pytest.raises(rc.CallbackUrlRefused, match="https"):
         rc.check_callback_url("http://hooks.example.com/runs")
 
@@ -206,7 +206,7 @@ def test_a_refused_callback_files_nothing_and_an_accepted_one_rides_the_tickets_
 
     ws, agent_id = seeded
     monkeypatch.setattr("core.security.web_access.resolve_outbound",
-                        lambda url, *, enforce_switch=True: OutboundTarget(ok=False, reason="blocked range"))
+                        lambda url, *, purpose="", enforce_switch=True: OutboundTarget(ok=False, reason="blocked range"))
     with pytest.raises(HTTPException) as refused:
         _run(new_session, ws, agent_id, "https://intranet.example.com/hook")
     s = new_session()
@@ -214,7 +214,7 @@ def test_a_refused_callback_files_nothing_and_an_accepted_one_rides_the_tickets_
     s.close()
     assert refused.value.status_code == 422 and "blocked range" in refused.value.detail and filed == 0
 
-    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, enforce_switch=True: PUBLIC)
+    monkeypatch.setattr("core.security.web_access.resolve_outbound", lambda url, *, purpose="", enforce_switch=True: PUBLIC)
     answer = _run(new_session, ws, agent_id)
     row = _callback(new_session, answer["task_id"])
     assert answer["callback_url"] == HOOK and (row.url, row.status, row.attempts) == (HOOK, "pending", 0)
@@ -246,6 +246,86 @@ def test_the_ending_is_posted_signed_with_the_run_id(seeded, new_session, reacha
     assert _deliver(new_session, task_id) is None  # delivered once, never again
 
 
+def _set_public_id(new_session, agent_id, public_id):
+    """Gives the agent a public id, or none (None). The seeded agent is inserted by raw SQL, and the model's default
+    is Python-side, so it has none until a test gives it one."""
+    from sqlalchemy import text
+
+    s = new_session()
+    s.execute(text("UPDATE agents SET public_id = CAST(:p AS uuid) WHERE id = :a"), {"p": public_id, "a": agent_id})
+    s.commit()
+    s.close()
+
+
+def test_the_callback_names_the_agent_by_its_public_id_and_keeps_its_body_across_attempts(
+        seeded, new_session, reachable, monkeypatch):
+    """PRD-274 decision 37: the body carries agent_public_id beside agent_id, as the execute answer does, and a
+    retried attempt of one delivery sends the same body."""
+    ws, agent_id = seeded
+    public_id = str(uuid.uuid4())
+    _set_public_id(new_session, agent_id, public_id)
+    got = _receiver(monkeypatch, 503, 200)
+    answer = _run(new_session, ws, agent_id)
+    _end(new_session, answer["task_id"])
+    assert _deliver(new_session, answer["task_id"]) == "delivered" and len(got) == 2
+
+    first, retried = got
+    assert retried.content == first.content
+    assert retried.headers[rc.DELIVERY_HEADER] == first.headers[rc.DELIVERY_HEADER]
+    sent = json.loads(first.content)
+    assert (sent["agent_id"], sent["agent_public_id"]) == (agent_id, public_id)
+    assert (answer["agent_id"], answer["agent_public_id"]) == (agent_id, public_id)
+
+
+def test_an_agent_without_a_public_id_is_named_null_and_the_callback_goes_out(seeded, new_session, reachable,
+                                                                            monkeypatch):
+    ws, agent_id = seeded
+    _set_public_id(new_session, agent_id, None)
+    got = _receiver(monkeypatch, 200)
+    answer = _run(new_session, ws, agent_id)
+    _end(new_session, answer["task_id"])
+    assert _deliver(new_session, answer["task_id"]) == "delivered"
+    (request,) = got
+    sent = json.loads(request.content)
+    assert (sent["agent_id"], sent["agent_public_id"]) == (agent_id, None)
+    assert answer["agent_public_id"] is None
+
+
+def test_a_callback_for_an_agent_since_deleted_names_no_agent_and_still_goes_out(seeded, new_session, reachable,
+                                                                               monkeypatch):
+    from sqlalchemy import text
+
+    ws, agent_id = seeded
+    _set_public_id(new_session, agent_id, str(uuid.uuid4()))
+    got = _receiver(monkeypatch, 200)
+    task_id = _run(new_session, ws, agent_id)["task_id"]
+    _end(new_session, task_id)
+    _do(new_session, lambda s: s.execute(text("DELETE FROM agents WHERE id = :a"), {"a": agent_id}))
+    assert _deliver(new_session, task_id) == "delivered"
+    (request,) = got
+    sent = json.loads(request.content)
+    assert (sent["task_id"], sent["agent_id"], sent["agent_public_id"]) == (task_id, None, None)
+
+
+def test_the_public_id_lookup_answers_none_for_no_agent_or_another_workspaces(seeded, new_session):
+    from sqlalchemy import text
+
+    from core.utils.agent_resolver import public_id_of_agent
+
+    ws, agent_id = seeded
+    public_id = str(uuid.uuid4())
+    _set_public_id(new_session, agent_id, public_id)
+    s = new_session()
+    try:
+        missing = s.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM agents")).scalar()
+        assert public_id_of_agent(s, agent_id, uuid.UUID(ws)) == public_id
+        assert public_id_of_agent(s, agent_id, uuid.uuid4()) is None
+        assert public_id_of_agent(s, missing, uuid.UUID(ws)) is None
+        assert public_id_of_agent(s, None, uuid.UUID(ws)) is None
+    finally:
+        s.close()
+
+
 def test_a_5xx_or_429_is_retried_and_a_4xx_is_the_receivers_answer(seeded, new_session, reachable, monkeypatch):
     ws, agent_id = seeded
     retried = _receiver(monkeypatch, 503, 429, 200)
@@ -267,7 +347,7 @@ def test_an_address_that_turns_private_by_send_time_is_never_posted_to(seeded, n
     task_id = _run(new_session, ws, agent_id)["task_id"]
     _end(new_session, task_id)
 
-    async def rebound(url, *, enforce_switch=True):
+    async def rebound(url, *, purpose="", enforce_switch=True):
         return OutboundTarget(ok=False, reason="resolves to a blocked range")
 
     monkeypatch.setattr("core.security.web_access.resolve_outbound_async", rebound)

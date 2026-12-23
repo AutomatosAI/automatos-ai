@@ -26,29 +26,35 @@ still reviewed before anyone adds it. Plain ``def`` handlers over the synchronou
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from core import editions
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from services.marketplace_bundles.disclosure import NotACloudItem, disclosure
 from services.marketplace_bundles.local_reads import cloud_items
-from services.marketplace_bundles.updates import updates
+from services.marketplace_bundles.review_tokens import (
+    REVIEW_UNAVAILABLE_DETAIL,
+    ReviewSigningKeyUnavailable,
+    actor_id_of,
+    issue_review_token,
+)
+from services.marketplace_bundles.updates import HOSTED_NO_CLOUD_ITEMS, cloud_items_held, updates
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/cloud-sync", tags=["Marketplace"])
 
 NOT_FOUND = 404
-HOSTED_NO_CLOUD_ITEMS = "The hosted edition is Automatos Cloud: it holds no items brought from Automatos Cloud to show."
 NOT_A_CLOUD_ITEM = "That isn't an item this install brought from Automatos Cloud."
 
 
 def require_local_edition() -> None:
     """404 in the hosted edition, before the caller is looked at: every other install may hold Cloud items."""
-    if editions.current().hosts_automatos_cloud:
+    if not cloud_items_held():
         raise HTTPException(status_code=NOT_FOUND, detail=HOSTED_NO_CLOUD_ITEMS)
 
 
@@ -67,15 +73,27 @@ def get_cloud_item_disclosure(
     kind: str,
     key: str,
     _local: None = Depends(require_local_edition),
-    _ctx: RequestContext = Depends(get_request_context_hybrid),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Everything the Cloud item will use (its prompt, model, apps, skills, plugins, steps, members or reports),
     from this install's rows; 404 unless it is a Cloud item of that kind."""
     try:
-        return disclosure(db, kind, key)
+        payload = disclosure(db, kind, key)
     except NotACloudItem:
         raise HTTPException(status_code=NOT_FOUND, detail=NOT_A_CLOUD_ITEM) from None
+    try:
+        token = issue_review_token(
+            workspace_id=ctx.workspace_id,
+            actor_id=actor_id_of(db, ctx),
+            kind=kind,
+            key=key,
+            disclosure_payload=payload,
+        )
+    except ReviewSigningKeyUnavailable:
+        logger.error("Cloud disclosure review unavailable: signing key is missing or weak")
+        raise HTTPException(status_code=503, detail=REVIEW_UNAVAILABLE_DETAIL) from None
+    return {**payload, "review_token": token}
 
 
 @router.get("/updates")
@@ -89,4 +107,4 @@ def get_cloud_updates(
     return updates(db, ctx.workspace_id)
 
 
-__all__ = ["require_local_edition", "router"]
+__all__ = ["HOSTED_NO_CLOUD_ITEMS", "require_local_edition", "router"]

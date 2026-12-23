@@ -622,7 +622,7 @@ def route(monkeypatch):
                registry=_NoRedis(), noted=[], held=[])
 
     async def _lane(*args, **kwargs):
-        return NS(agent_id=AUTO, assessment=None, session_agent=state.session_agent, suggest_mission=False,
+        return NS(agent_id=AUTO, assessment=None, dashboards_model=None, session_agent=state.session_agent, suggest_mission=False,
                   skip_composio=False)
 
     async def _note(workspace_id, chat_id, message_id, *, cancelled):

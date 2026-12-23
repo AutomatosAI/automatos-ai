@@ -1,17 +1,10 @@
 /**
  * Workflow Streaming Configuration
  * 
- * Centralized configuration for AI SDK streaming endpoints and settings.
+ * Centralized configuration for AI SDK streaming settings.
  */
 
 export const STREAM_CONFIG = {
-    // API Endpoints
-    endpoints: {
-        workflowStream: '/api/workflows/stream',
-        executionStream: (executionId: number) => `/api/workflows/executions/${executionId}/stream`,
-        executionStreamAISDK: (executionId: number) => `/api/workflows/executions/${executionId}/stream/aisdk`,
-    },
-
     // Retry Configuration
     retry: {
         maxRetries: 3,

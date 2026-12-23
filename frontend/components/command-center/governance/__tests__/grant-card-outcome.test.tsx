@@ -82,8 +82,18 @@ describe('GrantCard — what the click ran', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Grant 2827 granted'))
+    // PRD-292 §4.7: what was allowed, never the grant's row number.
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Allowed: Update task status'))
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  // PRD-315 2.1: a ticket still offers its own lapsed card (the server takes a late yes there), and says it expired.
+  it('a card past its time says it expired, not that it will', () => {
+    const lapsed = { ...grant({ expires_at: '2026-10-17T10:00:00Z' }), stopped_waiting: 'expired' as const }
+    const { rerender } = render(<GrantCard grant={lapsed} />)
+    expect(screen.getByText(/· expired 17 Oct/)).toBeInTheDocument()
+    rerender(<GrantCard grant={{ ...lapsed, stopped_waiting: undefined }} />)
+    expect(screen.getByText(/· expires 17 Oct/)).toBeInTheDocument()
   })
 
   it('a revoke is never read as a failed run, whatever the grant ran before', async () => {
@@ -92,7 +102,7 @@ describe('GrantCard — what the click ran', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Revoke/ }))
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Grant 2827 revoked'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('No longer allowed: Update task status'))
     expect(toast.error).not.toHaveBeenCalled()
   })
 })

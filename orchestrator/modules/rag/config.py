@@ -5,69 +5,56 @@ RAG Module Configuration
 Central configuration for RAG module components.
 """
 
+import logging
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 from enum import Enum
+
+logger = logging.getLogger(__name__)
+
+# The system_settings category RAG's settings are read from, by key (PRD-293 D14).
+RAG_SETTINGS_CATEGORY = "embeddings"
+# Tokens of retrieved context a search hands over when no setting names a budget.
+CONTEXT_TOKEN_BUDGET = 8000
 
 
 def _get_system_dimension() -> int:
     """Get embedding dimension from system settings"""
-    try:
-        from core.database.database import SessionLocal
-        from core.models.system_settings import SystemSetting
-        db = SessionLocal()
-        try:
-            # PRD-197 S2: PRD-136 renamed the row to (embeddings, dimensions);
-            # the old key-only lookup missed on every read since.
-            setting = db.query(SystemSetting).filter(
-                SystemSetting.category == "embeddings",
-                SystemSetting.key == "dimensions",
-            ).first()
-            if setting and setting.value:
-                return int(setting.value)
-        finally:
-            db.close()
-    except Exception:
-        pass
-    return 2048  # Fallback if DB unavailable
+    return _get_system_setting_int("dimensions", 2048)  # 2048 when the DB is unavailable
 
 
 def _get_system_setting_int(key: str, default: int) -> int:
-    """Get integer setting from system settings"""
-    try:
-        from core.database.database import SessionLocal
-        from core.models.system_settings import SystemSetting
-        db = SessionLocal()
-        try:
-            setting = db.query(SystemSetting).filter(
-                SystemSetting.key == key
-            ).first()
-            if setting and setting.value:
-                return int(setting.value)
-        finally:
-            db.close()
-    except Exception:
-        pass
-    return default
+    """An integer RAG setting (``RAG_SETTINGS_CATEGORY``, ``key``), else ``default``."""
+    return _stored_rag_setting(key, int, default)
 
 
 def _get_system_setting_float(key: str, default: float) -> float:
-    """Get float setting from system settings"""
+    """A decimal RAG setting (``RAG_SETTINGS_CATEGORY``, ``key``), else ``default``."""
+    return _stored_rag_setting(key, float, default)
+
+
+def _stored_rag_setting(key: str, kind: Callable[[str], Any], default: Any) -> Any:
+    """The RAG setting ``key`` read as ``kind``; ``default`` when no row holds a value, the value is not
+    of that kind, or the row cannot be read (logged)."""
     try:
         from core.database.database import SessionLocal
         from core.models.system_settings import SystemSetting
         db = SessionLocal()
         try:
             setting = db.query(SystemSetting).filter(
-                SystemSetting.key == key
+                SystemSetting.category == RAG_SETTINGS_CATEGORY,
+                SystemSetting.key == key,
             ).first()
-            if setting and setting.value:
-                return float(setting.value)
+            return kind(setting.value) if setting and setting.value else default
         finally:
             db.close()
+    except (TypeError, ValueError):
+        logger.warning("The RAG setting %s.%s is not a %s; its default applies",
+                       RAG_SETTINGS_CATEGORY, key, kind.__name__)
+        return default
     except Exception:
-        pass
-    return default
+        logger.exception("The RAG setting %s.%s could not be read; its default applies", RAG_SETTINGS_CATEGORY, key)
+        return default
 
 
 class ChunkingStrategy(Enum):
@@ -105,7 +92,7 @@ class EmbeddingConfig:
 class RetrievalConfig:
     """Configuration for retrieval - reads from system settings"""
     default_top_k: int = field(default_factory=lambda: _get_system_setting_int("rag_default_top_k", 8))
-    max_tokens: int = field(default_factory=lambda: _get_system_setting_int("max_tokens", 2000))
+    max_tokens: int = field(default_factory=lambda: _get_system_setting_int("max_tokens", CONTEXT_TOKEN_BUDGET))
     min_similarity: float = field(default_factory=lambda: _get_system_setting_float("min_similarity", 0.5))
     diversity_factor: float = field(default_factory=lambda: _get_system_setting_float("diversity_factor", 0.3))
     rerank: bool = False

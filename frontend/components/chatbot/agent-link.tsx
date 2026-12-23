@@ -36,6 +36,7 @@ export interface PendingAgentLink {
 }
 
 const AgentLinkContext = createContext<PendingAgentLink | null>(null)
+const AgentLinkResetContext = createContext<() => void>(() => {})
 
 /** The agent id a link names: a positive whole number, else null. */
 export function agentIdFromLink(params: Pick<URLSearchParams, 'get'> | null): number | null {
@@ -51,16 +52,29 @@ export function AgentLinkProvider({ children }: { readonly children: ReactNode }
     if (linked === null) setTaken(null)
   }, [linked])
   const take = useCallback(() => setTaken(linked), [linked])
+  const reset = useCallback(() => setTaken(null), [])
   const pending = useMemo(
     () => (linked !== null && linked !== taken ? { agentId: linked, take } : null),
     [linked, taken, take],
   )
-  return <AgentLinkContext.Provider value={pending}>{children}</AgentLinkContext.Provider>
+  return (
+    <AgentLinkResetContext.Provider value={reset}>
+      <AgentLinkContext.Provider value={pending}>{children}</AgentLinkContext.Provider>
+    </AgentLinkResetContext.Provider>
+  )
 }
 
 /** The link's agent still waiting to be picked; null with none (or outside /chat). */
 export function usePendingAgentLink(): PendingAgentLink | null {
   return useContext(AgentLinkContext)
+}
+
+/**
+ * Re-arm the current `/chat?agent=<id>` link so a freshly opened draft chat (`+ New`) inherits the
+ * URL's agent even if the user previously switched the composer to another agent in that tab.
+ */
+export function useResetAgentLink(): () => void {
+  return useContext(AgentLinkResetContext)
 }
 
 /** The composer's conversation is the one the session shows, and a conversation or a new chat is open. */

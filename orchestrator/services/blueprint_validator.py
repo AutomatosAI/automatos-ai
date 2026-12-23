@@ -15,6 +15,20 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+# require_system_prompt: a prompt shorter than this counts as no prompt.
+MIN_SYSTEM_PROMPT_CHARS = 10
+
+
+def _agent_system_prompt(agent: Any) -> str:
+    """An agent's system prompt: the ``custom_persona_prompt`` column the agent tools write it to."""
+    return agent.custom_persona_prompt or ""
+
+
+def _agent_model_id(agent: Any) -> Optional[str]:
+    """An agent's model id: ``model_config["model_id"]``, or None when no model is set."""
+    model_config = agent.model_config if isinstance(agent.model_config, dict) else {}
+    return model_config.get("model_id")
+
 
 def get_default_blueprint(db: Session, workspace_id: UUID) -> Optional[Any]:
     """Get the default blueprint for a workspace, or None."""
@@ -103,7 +117,7 @@ def validate_agent(
 
     # Rule: require_system_prompt
     if rules.get("require_system_prompt"):
-        if not agent.system_prompt or len(agent.system_prompt.strip()) < 10:
+        if len(_agent_system_prompt(agent).strip()) < MIN_SYSTEM_PROMPT_CHARS:
             failures.append("Agent has no system prompt (or it's too short)")
 
     # Rule: required_tags
@@ -116,9 +130,10 @@ def validate_agent(
 
     # Rule: allowed_models
     allowed_models = rules.get("allowed_models")
-    if allowed_models and agent.model:
-        if agent.model not in allowed_models:
-            warnings.append(f"Agent model '{agent.model}' not in allowed list: {', '.join(allowed_models)}")
+    model_id = _agent_model_id(agent)
+    if allowed_models and model_id:
+        if model_id not in allowed_models:
+            warnings.append(f"Agent model '{model_id}' not in allowed list: {', '.join(allowed_models)}")
 
     passed = len(failures) == 0
 

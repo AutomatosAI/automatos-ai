@@ -76,6 +76,7 @@ beforeEach(() => {
   router.replace.mockReset()
   workspace.id = 'ws-1'
   window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 afterEach(() => {
@@ -202,6 +203,17 @@ describe('BriefOnOpen: refusals and blocked storage', () => {
     expect(opened()).toHaveLength(2)
     expect(briefWarnings(warn)).toEqual([])
     expect(briefWarnings(error)).toEqual([])
+  })
+
+  it('remembers brief_off for the tab session so route remounts do not re-post 404 (#1815)', async () => {
+    postMock.mockRejectedValueOnce(refusal(404, 'brief_off'))
+    const first = load()
+    await waitFor(() => expect(opened()).toHaveLength(1))
+    await settle()
+    first.unmount()
+    load()
+    await settle()
+    expect(opened()).toHaveLength(1)
   })
 
   it('still logs a 404 with any other code', async () => {

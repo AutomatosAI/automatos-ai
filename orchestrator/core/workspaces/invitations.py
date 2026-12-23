@@ -23,6 +23,9 @@ from datetime import datetime, timedelta
 # token, so an install that does not use Clerk (the enterprise edition) has no invitations.
 INVITATIONS_OFF = "Invitations are not available on this install."
 
+# Least-privilege default role shared across REST invites, the DB model, and agent tools.
+DEFAULT_INVITE_ROLE = "viewer"
+
 
 def invitations_available() -> bool:
     """True where invitations can be sent and accepted: the install uses Clerk."""
@@ -40,7 +43,7 @@ class WorkspaceInvitation(Base):
     
     # Invitation details
     email = Column(String(255), nullable=False)
-    role = Column(String(50), default="member", nullable=False)
+    role = Column(String(50), default=DEFAULT_INVITE_ROLE, nullable=False)
     token = Column(String(255), unique=True, nullable=False)
     
     # Status tracking
@@ -153,6 +156,8 @@ async def invite_member_to_workspace(
     role: str,
     inviter_internal_id: int,
     inviter_email=None,
+    *,
+    actor_role=None,
 ) -> "WorkspaceInvitation":
     """Validate, create and send a workspace invitation — the single invite flow.
 
@@ -197,6 +202,11 @@ async def invite_member_to_workspace(
     valid_roles = [r.value for r in WorkspaceRole if r != WorkspaceRole.OWNER]
     if role not in valid_roles:
         raise ValueError(f"Invalid role: {role}. Must be one of {valid_roles}")
+    if actor_role is not None and actor_role not in (WorkspaceRole.OWNER.value, "super_admin"):
+        if actor_role != WorkspaceRole.ADMIN.value:
+            raise ValueError("Only workspace owners or admins can invite members.")
+        if role not in (WorkspaceRole.EDITOR.value, WorkspaceRole.VIEWER.value):
+            raise ValueError("Only the workspace owner can invite an admin.")
 
     invitation_service = InvitationService(db)
     clerk_invite_data = {}

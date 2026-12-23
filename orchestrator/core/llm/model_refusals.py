@@ -82,8 +82,12 @@ def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, 
     own session, and never raised into the call that was refused. Nothing is
     recorded for a provider whose refusals are not remembered (``remembers_refusals``).
     ``own_key``: the refused call ran on the workspace's own key, so the shared row
-    is left as it is (``_retire_route``); the agent is stamped either way."""
+    is left as it is (``_retire_route``); the agent is stamped either way.
+
+    When this record retired the row (its UPDATE changes only a row not yet deprecated), each
+    workspace with an agent on the model is told once it is committed (PRD-287 US-406)."""
     from core.database.database import SessionLocal
+    from core.llm.model_notice import tell_models_retired
 
     if not remembers_refusals(provider):
         logger.info("[model-refusal] %s's answer about %s is not remembered", provider, model)
@@ -111,6 +115,8 @@ def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, 
             "[model-refusal] %s refused %s for good (%s): %d route row(s) deprecated; agent %s %s",
             provider, model, said[:200], routes or 0, agent_id, "stamped" if stamped else "not stamped",
         )
+        if routes:
+            tell_models_retired(db, ((provider, model),))  # never raises
     except Exception:  # noqa: BLE001 — a record must never be why a turn fails differently
         db.rollback()
         logger.warning("[model-refusal] could not record %s refusing %s", provider, model, exc_info=True)
@@ -131,11 +137,24 @@ def unavailable_reason(db: Any, agent: Any) -> Optional[str]:
     if not isinstance(config, Mapping) or not config.get("model_id"):
         return None
     model = str(config["model_id"])
-    stamp = config.get(UNAVAILABLE_KEY)
-    refused = isinstance(stamp, Mapping) and stamp.get("model_id") == model
-    if not refused and not _route_is_retired(db, config.get("provider"), model):
+    if not refusal_stamped(config) and not _route_is_retired(db, config.get("provider"), model):
         return None
-    return f"{getattr(agent, 'name', None) or 'The agent'}'s model {model} is not available from its provider"
+    return unavailable_sentence(getattr(agent, "name", None), model)
+
+
+def refusal_stamped(config: Optional[Mapping[str, Any]]) -> bool:
+    """Does ``config`` (an agent's model_config) carry a provider's refusal of its own model? A stamp
+    that names another model is void."""
+    if not isinstance(config, Mapping) or not config.get("model_id"):
+        return False
+    stamp = config.get(UNAVAILABLE_KEY)
+    return isinstance(stamp, Mapping) and stamp.get("model_id") == str(config["model_id"])
+
+
+def unavailable_sentence(agent_name: Optional[str], model: str) -> str:
+    """"<agent>'s model <model> is not available from its provider": the one wording, for the chat's
+    routing (``unavailable_reason``) and for the list of agents that cannot run (PRD-287 §4.7)."""
+    return f"{agent_name or 'The agent'}'s model {model} is not available from its provider"
 
 
 def _route_is_retired(db: Any, provider: Optional[str], model: str) -> bool:

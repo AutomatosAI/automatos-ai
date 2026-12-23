@@ -55,10 +55,11 @@ export function StudioAssignmentsHub() {
   // The same strip behaviour as the Command Centre — one hook, not a copy.
   const tabStrip = useTabStripScroll(tab)
 
-  const { data: missionData } = useMissions({ limit: 30 })
+  // One row is enough: the count is the server's total, however many the list holds (PRD-315 2.30).
+  const { data: missionData } = useMissions({ limit: 1 })
   const { data: playbookData } = useWorkflowPlaybooks({ limit: 1 })
 
-  const missionCount = missionData?.missions?.length ?? 0
+  const missionCount = missionData?.total ?? missionData?.missions?.length ?? 0
   const totalPlaybooks =
     (playbookData as { total?: number; items?: unknown[] } | undefined)?.total ??
     (playbookData as { items?: unknown[] } | undefined)?.items?.length ??
@@ -160,7 +161,11 @@ export function StudioAssignmentsHub() {
       </section>
 
       {/* Tab body */}
-      {tab === 'playbooks' ? <PlaybooksBody /> : <MissionsBody />}
+      {tab === 'playbooks' ? (
+        <PlaybooksBody onCreate={() => setPlaybookOpen(true)} />
+      ) : (
+        <MissionsBody onCreate={() => setMissionOpen(true)} />
+      )}
 
       <CreateMissionModal open={missionOpen} onOpenChange={setMissionOpen} />
       <CreatePlaybookModal

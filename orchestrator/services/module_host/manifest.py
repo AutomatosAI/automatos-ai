@@ -7,14 +7,18 @@ refused with a sentence that names the field and the name that broke the rule:
 
 * the module's id is ``<namespace>.<slug>`` (``ids.py``);
 * ``needs``: each id valid, none the module's own, none twice, none in both lists;
-* each part's socket and form are known, and the socket takes that form (``records``: data; ``screens``: data or
-  built-in; ``service``: service);
+* each part's socket and form are known, and the socket takes that form (``records``, ``rooms`` and ``toolset``:
+  data; ``screens``: data or built-in; ``service``: service). A ``toolset`` part's files are checked against their
+  digest like every data part's (``check_files``) and nothing in core reads them: their format is the program's that
+  serves them (PRD-290 §5.5). A ``rooms`` part's file is read by ``room_kinds.py`` (PRD-290 §5.4);
 * a data part lists files; no other part does; a service part names its chart and images, and no other part does;
 * a path is relative, with no empty, ``.`` or ``..`` segment, no backslash and no control character, and appears
   once in the manifest;
 * a part's ``needs`` are ids from ``needs.optional``;
-* a built-in ``screens`` part lists 1 to 50 ``pages`` and no other part lists any; each page's id and path are on
-  their grammar and once in the manifest, and its label is not empty (``manifest_pages.py``, §10.4);
+* only a ``screens`` part lists ``pages``: a built-in one lists 1 to 50, none naming a document (§10.4); a data one
+  lists described pages, each naming its ``document``, one of that part's files, each file the document of exactly
+  one page (§11.5, D40); each page's id and path are on their grammar and once in the manifest across both kinds,
+  and its label is not empty (``manifest_pages.py``);
 * every permission key is ``<id>:<name>`` and appears once; every scope is one core can give a server key
   (``core.auth.scopes.VALID_PERMISSIONS``, D15) and appears once.
 
@@ -33,29 +37,34 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
-from core.auth.scopes import VALID_PERMISSIONS
+from core.auth.scopes import AUDIT_READ, VALID_PERMISSIONS
 from services.marketplace_bundles.canonical import revision_of
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.schema import MODULE_TYPE, is_plain_text
 from services.marketplace_bundles.validate import validate_bundle
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import KEY_SEPARATOR, parse_module_id, permission_key_name
-from services.module_host.manifest_pages import Page, check_pages_once, checked_pages
+from services.module_host.manifest_pages import KIND_BUILT_IN, KIND_DESCRIBED, Page, check_pages_once, checked_pages
 
 WHERE = "bundle.module"
 SOCKETS: Tuple[str, ...] = (
     "theme", "marketplace-item", "partner-pack", "signal-source", "fix-template", "adapter", "metric-source",
-    "records", "screens", "service",
+    "records", "screens", "service", "rooms", "toolset",
 )
 FORM_DATA, FORM_SERVICE, FORM_BUILT_IN = "data", "service", "built-in"
 FORMS: Tuple[str, ...] = (FORM_DATA, FORM_SERVICE, FORM_BUILT_IN)
 SCREENS_SOCKET = "screens"
+ROOMS_SOCKET, TOOLSET_SOCKET = "rooms", "toolset"
 # The sockets that take only some forms (§9.1); every other socket takes any form.
 SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "records": (FORM_DATA,),
     SCREENS_SOCKET: (FORM_DATA, FORM_BUILT_IN),
     "service": (FORM_SERVICE,),
+    ROOMS_SOCKET: (FORM_DATA,),  # PRD-290 §5.5
+    TOOLSET_SOCKET: (FORM_DATA,),
 })
+# The kind of page a screens part of each form lists (§10.4, §11.5).
+SCREENS_PAGE_KINDS: Mapping[str, str] = MappingProxyType({FORM_BUILT_IN: KIND_BUILT_IN, FORM_DATA: KIND_DESCRIBED})
 SERVICE_KEYS: Tuple[str, ...] = ("chart", "images")
 PATH_SEPARATOR = "/"
 BAD_SEGMENTS = frozenset({"", ".", ".."})
@@ -101,7 +110,8 @@ class PartFile:
 @dataclass(frozen=True)
 class Part:
     """One part of a module: the socket it fills, its form, its files (data), its chart and images (service), the
-    optional modules it waits for, and its pages (a built-in screens part's; empty on every other part)."""
+    optional modules it waits for, and its pages (a screens part's, built-in or described; empty on every other
+    part)."""
 
     socket: str
     form: str
@@ -145,7 +155,7 @@ class Manifest:
 
     @property
     def pages(self) -> Tuple[Page, ...]:
-        """Every page of every part, in the manifest's order (§10.4)."""
+        """Every page of every part, built-in and described, in the manifest's order (§10.4, §11.5)."""
         return tuple(page for part in self.parts for page in part.pages)
 
 
@@ -227,7 +237,7 @@ def _checked_scopes(scopes: Sequence[str]) -> Tuple[str, ...]:
     """The scopes, each one core can give a server key (D15), none twice."""
 
     def check(scope: str, where: str) -> None:
-        if scope not in VALID_PERMISSIONS:
+        if scope not in VALID_PERMISSIONS or scope == AUDIT_READ:  # PRD-313: only an admin gives that one, alone
             raise ManifestRefused("scope", NOT_A_SCOPE.format(field=where, value=shown(scope)))
 
     return _listed_once(scopes, f"{WHERE}.scopes", "scope", check)
@@ -255,8 +265,8 @@ def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]
             field=f"{where}.form", value=shown(form), socket=shown(socket), allowed=" or ".join(allowed)))
     files = _checked_files(part, socket, form, where)
     _check_service_keys(part, socket, form, where)
-    pages = checked_pages(part.get("pages") or (), where, socket=socket, form=form,
-                          takes_pages=socket == SCREENS_SOCKET and form == FORM_BUILT_IN)
+    pages = checked_pages(part.get("pages") or (), where, socket=socket, form=form, kind=_page_kind(socket, form),
+                          files=tuple(item.path for item in files))
     needs = tuple(part.get("needs", ()))
     for index, need in enumerate(needs):
         if need not in optional:
@@ -264,6 +274,13 @@ def _checked_part(part: Mapping[str, Any], where: str, optional: Tuple[str, ...]
     images = tuple(part.get("images", ()))
     return Part(socket=socket, form=form, files=files, chart=part.get("chart"), images=images, needs=needs,
                 pages=pages)
+
+
+def _page_kind(socket: str, form: str) -> Optional[str]:
+    """The kind of page a part lists: built-in on a built-in screens part, described on a data one, else None."""
+    if socket != SCREENS_SOCKET:
+        return None
+    return SCREENS_PAGE_KINDS.get(form)
 
 
 def _known(value: str, allowed: Tuple[str, ...], field: str, message: str) -> str:
@@ -375,7 +392,8 @@ def files_complete(manifest: Manifest, files: Mapping[str, str]) -> bool:
 
 
 __all__ = [
-    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "SCREENS_SOCKET",
-    "SOCKETS", "SOCKET_FORMS", "check_files", "files_complete", "is_relative_path", "manifest_digest",
+    "FORMS", "FORM_BUILT_IN", "FORM_DATA", "FORM_SERVICE", "Manifest", "Page", "Part", "PartFile", "ROOMS_SOCKET",
+    "SCREENS_SOCKET", "SOCKETS", "SOCKET_FORMS", "TOOLSET_SOCKET", "check_files", "files_complete",
+    "is_relative_path", "manifest_digest",
     "manifest_document", "parse_manifest",
 ]

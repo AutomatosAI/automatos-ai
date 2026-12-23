@@ -12,6 +12,7 @@ import { GitPullRequest } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { useRemovePullRequest } from '@/hooks/use-board-tasks'
+import { useCanAct } from '@/components/command-center/use-can-act'
 import {
   APPROVE_WILL_MERGE,
   BRANCH_LABEL,
@@ -33,6 +34,7 @@ import {
 } from '@/lib/ticket-pull-request'
 
 export function TicketPullRequestSection({ pullRequest, taskId }: { pullRequest?: TicketPullRequest | null; taskId?: string }) {
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the pull request; Remove is not drawn
   if (!pullRequest) return null
   const { url, branch, commits, tested } = pullRequest
   return (
@@ -40,7 +42,7 @@ export function TicketPullRequestSection({ pullRequest, taskId }: { pullRequest?
       <div className="flex items-center gap-1.5 mb-2">
         <GitPullRequest className="w-3 h-3 text-muted-foreground" />
         <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{PULL_REQUEST_SECTION}</h4>
-        {taskId && <RemovePullRequest taskId={taskId} />}
+        {canAct && taskId && <RemovePullRequest taskId={taskId} />}
       </div>
       <div className="glass-card rounded-lg p-4 text-sm space-y-3">
         {url && (

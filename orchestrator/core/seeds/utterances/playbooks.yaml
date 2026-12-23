@@ -473,3 +473,210 @@ actions:
     source: authored
   - text: rewrite the prompt for step 1 of playbook 3
     source: authored
+  platform_analyze_playbook_execution:
+  - text: why did the last onboarding run fail?
+    source: example
+  - text: score the quality of run exec-1a2b3c4d5e6f
+    source: example
+  - text: analyse the last run of the Playbook
+    source: authored
+  - text: why did run 412 fail?
+    source: authored
+  - text: score the quality of the last run
+    source: authored
+  - text: find the failure patterns in that run
+    source: authored
+  - text: run only the learning analysis on the run
+    source: authored
+  - text: which step was the bottleneck in that run?
+    source: authored
+  - text: grade the run of the weekly report Playbook
+    source: authored
+  - text: suggest prompt changes based on the last run
+    source: authored
+  - text: how efficient was the latest onboarding run?
+    source: authored
+  - text: look at execution exec-1a2b3c4d5e6f and tell me what went wrong
+    source: authored
+  - text: give me a quality score for run 88
+    source: authored
+  - text: check that finished run for slow steps
+    source: authored
+  - text: what should I change in the Playbook after that run?
+    source: authored
+  - text: analyze the run, learning and quality both
+    source: authored
+  - text: did the run have empty outputs?
+    source: authored
+  - text: review how the last run of the intake Playbook went
+    source: authored
+  - text: which steps were retried in that run?
+    source: authored
+  - text: score run 15 and add it to the Playbook's quality score
+    source: authored
+  platform_cancel_playbook_execution:
+  - text: stop that playbook run
+    source: example
+  - text: cancel run 412 of the weekly report playbook
+    source: example
+  - text: stop the Playbook run
+    source: authored
+  - text: cancel run 412
+    source: authored
+  - text: stop the running onboarding playbook
+    source: authored
+  - text: cancel that execution
+    source: authored
+  - text: kill the pending run of the weekly report Playbook
+    source: authored
+  - text: halt the run exec-1a2b3c4d5e6f
+    source: authored
+  - text: I started a run by mistake, cancel it
+    source: authored
+  - text: stop the playbook that is still running
+    source: authored
+  - text: cancel the run and its tickets
+    source: authored
+  - text: abort that Playbook execution
+    source: authored
+  - text: please stop run 88 of the intake Playbook
+    source: authored
+  - text: the run is stuck, cancel it
+    source: authored
+  - text: don't let that run go on, stop it
+    source: authored
+  - text: cancel the pending execution
+    source: authored
+  - text: end the current run of the Playbook
+    source: authored
+  - text: stop the last run, it is using too many tokens
+    source: authored
+  - text: cancel rerun-9f8e7d6c5b4a
+    source: authored
+  - text: can you cancel the run that is in progress?
+    source: authored
+  platform_get_playbook_stats:
+  - text: how are my playbooks doing?
+    source: example
+  - text: why does the onboarding playbook keep failing?
+    source: example
+  - text: which playbook runs the most?
+    source: example
+  - text: playbook stats
+    source: authored
+  - text: how many Playbooks and runs do we have?
+    source: authored
+  - text: which Playbook has the best success rate?
+    source: authored
+  - text: average quality of our Playbooks
+    source: authored
+  - text: show the run status breakdown for the last 7 days
+    source: authored
+  - text: how often does the weekly report Playbook succeed?
+    source: authored
+  - text: numbers for one Playbook over 90 days
+    source: authored
+  - text: what are the improvement suggestions for the onboarding Playbook?
+    source: authored
+  - text: which Playbooks are used the most?
+    source: authored
+  - text: average duration of the Playbook runs this month
+    source: authored
+  - text: how did the Playbooks do today?
+    source: authored
+  - text: give me the top ten Playbooks by runs
+    source: authored
+  - text: success percentage per Playbook
+    source: authored
+  - text: show the stats of the intake Playbook
+    source: authored
+  - text: how healthy are our Playbooks?
+    source: authored
+  - text: which Playbook is the slowest?
+    source: authored
+  - text: quality score of the onboarding Playbook
+    source: authored
+  - text: Playbook performance over the last 30 days
+    source: authored
+  platform_rerun_playbook_execution:
+  - text: run that again
+    source: example
+  - text: rerun the last failed run with a shorter prompt in step 2
+    source: example
+  - text: run the last run again
+    source: authored
+  - text: rerun execution 412
+    source: authored
+  - text: repeat the failed run with the same inputs
+    source: authored
+  - text: run it again but change the prompt of step 3
+    source: authored
+  - text: rerun the weekly report Playbook's last run
+    source: authored
+  - text: redo run exec-1a2b3c4d5e6f
+    source: authored
+  - text: repeat that run, same inputs
+    source: authored
+  - text: try that run again with a shorter prompt
+    source: authored
+  - text: run the onboarding run once more
+    source: authored
+  - text: rerun run 88 for this time only with a new prompt for step 1
+    source: authored
+  - text: do the last run over
+    source: authored
+  - text: re-run the failed one
+    source: authored
+  - text: run the same thing again as before
+    source: authored
+  - text: repeat the run, but use a different prompt in the second step
+    source: authored
+  - text: start a rerun of the previous execution
+    source: authored
+  - text: I want to run that run again with identical inputs
+    source: authored
+  - text: rerun the intake Playbook's last run
+    source: authored
+  - text: repeat run 15
+    source: authored
+  platform_save_mission_as_playbook:
+  - text: "save mission #0188 as a playbook called Weekly supplier check"
+    source: example
+  - text: turn the mission that just finished into a reusable playbook
+    source: example
+  - text: save the mission as a Playbook
+    source: authored
+  - text: "turn mission #0204 into a reusable Playbook"
+    source: authored
+  - text: make a playbook out of the completed mission
+    source: authored
+  - text: save that finished mission as a playbook called Weekly intake
+    source: authored
+  - text: convert the mission to a Playbook with the tag ops
+    source: authored
+  - text: I want to reuse this mission, save it as a Playbook
+    source: authored
+  - text: create a Playbook from the mission that just completed
+    source: authored
+  - text: save mission 12 as a Playbook named Supplier check
+    source: authored
+  - text: make the supplier check mission a playbook with a description
+    source: authored
+  - text: keep this mission's steps as a Playbook
+    source: authored
+  - text: turn the finished mission into a template Playbook
+    source: authored
+  - text: save the mission as a reusable Playbook, call it Onboarding flow
+    source: authored
+  - text: "create a playbook from mission #0150"
+    source: authored
+  - text: make that completed Mission repeatable as a Playbook
+    source: authored
+  - text: can I save this mission as a Playbook?
+    source: authored
+  - text: mission to playbook, name it Monthly report
+    source: authored
+  - text: build a Playbook from the Mission I just ran
+    source: authored
+  - text: save the mission's steps as a Playbook tagged finance
+    source: authored

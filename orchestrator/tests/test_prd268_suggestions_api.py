@@ -47,6 +47,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from tests.helpers_audit_rows import remove_audit_rows
 
 ORCH = Path(__file__).resolve().parents[1]
 MANIFEST = ORCH / "reports" / "route-manifest.json"
@@ -581,8 +582,9 @@ def live(new_session):
     team = _team(seed)
     yield team
     sweep = new_session.sweep()
-    for statement in ("DELETE FROM audit_logs WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",
-                      "DELETE FROM watches WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",
+    remove_audit_rows(sweep, "workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))", a=str(team.ws),
+                      b=str(team.other_ws))
+    for statement in ("DELETE FROM watches WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",
                       "DELETE FROM board_tasks WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",
                       "DELETE FROM proactive_suggestions WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",
                       "DELETE FROM agents WHERE workspace_id IN (CAST(:a AS uuid), CAST(:b AS uuid))",

@@ -1,5 +1,6 @@
 /**
  * PRD-288 Wave 1 (US-105, §9.4) — the host's own plain page at /m/<namespace>/<slug>/...
+ * (an address no page names lists the module's built-in and described pages, §11.5)
  *
  * It loads `GET /api/modules/{namespace.slug}` and shows the module's name, version and state, its
  * parts and any part left out with the module it waits for; when the caller can't use the module,
@@ -39,6 +40,10 @@ vi.mock('next/link', () => ({
 vi.mock('@/components/layout/main-layout', () => ({
   MainLayout: ({ children }: { children: ReactNode }) => <div data-testid="main-layout">{children}</div>,
 }))
+// The route can draw a described page, whose change bar is lane E's (PRD-288 §11.7): not under test here.
+vi.mock('@/components/described-pages/edit/page-change-bar', () => ({
+  PageChangeBar: () => <div data-testid="page-change-bar-stub" />,
+}))
 
 import ModulePage from '@/app/m/[namespace]/[slug]/[[...rest]]/page'
 import {
@@ -52,6 +57,7 @@ import {
 } from '@/lib/modules/labels'
 import { EXAMPLE_PAGES, MODULE_ID, ROWS_BY_STATE, moduleRow, rowWithPages } from '@/lib/modules/__tests__/module-row-fixture'
 import { refusal, renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
+import { DESCRIBED_PAGES, rowWithDescribedPages } from '@/lib/described-pages/__tests__/page-fixtures'
 
 const PARTS = [
   { socket: 'records', form: 'data' as const, files: ['records.json'], left_out_for: null },
@@ -96,6 +102,17 @@ describe('what the page says about pages', () => {
     )
     expect(within(facts).getByText(PAGE_NOT_HERE)).toBeInTheDocument()
     expect(within(facts).queryByText(PAGE_NOT_YET)).toBeNull()
+  })
+
+  it('lists a module’s described pages too, for an address none of them names', async () => {
+    api.getModule.mockResolvedValue(rowWithDescribedPages())
+    renderPage()
+
+    await screen.findByTestId('module-facts')
+    const links = within(screen.getByTestId('module-page-links')).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual(
+      DESCRIBED_PAGES.map((page) => [page.label, page.href]),
+    )
   })
 
   it('keeps the sentence about no pages of its own for a module that names none', async () => {

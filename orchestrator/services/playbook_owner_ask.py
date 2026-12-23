@@ -41,7 +41,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -254,7 +254,9 @@ def _defers_to_the_owner(text: str) -> bool:
 # The question the owner reads
 # ---------------------------------------------------------------------------
 
-def _changes_something(action: str) -> bool:
+def changes_something(action: str) -> bool:
+    """Whether an action that worked changed something outside its run: by the registry's permission level, and by
+    the words of its name when it is not registered."""
     if not action or action in _RUN_OWN:
         return False
     try:
@@ -264,7 +266,8 @@ def _changes_something(action: str) -> bool:
     except Exception:  # noqa: BLE001 -- no registry: judge by the name
         definition = None
     if definition is not None:
-        return definition.permission_level in ("write", "destructive")
+        from modules.tools.discovery.action_registry import is_mutating_permission
+        return is_mutating_permission(definition.permission_level)
     words = set(re.split(r"[^a-z0-9]+", action.lower()))
     return not (words & _READ_VERBS)
 
@@ -289,10 +292,10 @@ def changes_so_far(db: Session, step_results: List[dict], step_order: Any,
             sessions.append(step.get("order"))
         for line in step.get("tool_calls_summary") or []:
             found = _SUMMARY.match(str(line))
-            if found and found.group("how") == "success" and _changes_something(found.group("action")):
+            if found and found.group("how") == "success" and changes_something(found.group("action")):
                 changes.append((step.get("order"), found.group("action")))
     for call in step_calls:
-        if call.get("success") is True and _changes_something(str(call.get("action") or "")):
+        if call.get("success") is True and changes_something(str(call.get("action") or "")):
             changes.append((step_order, str(call["action"])))
     return changes, sessions
 
@@ -340,11 +343,11 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
     started never reaches the owner's Questions) or when nothing of the stop was
     saved; the caller then fails the run as before. ``inputs`` names the inputs
     the run stopped for (F182), which the answer's rerun is given."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
     from modules.tools.discovery.handlers_asks import stage_question
     from services.cli_host_service import MAX_ASK_QUESTION_KEPT
 
-    if widget_turn():
+    if keyed_turn():
         return False
     question = ask["question"].strip()
     if len(question) > MAX_ASK_QUESTION_KEPT:
@@ -389,6 +392,22 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
     logger.info("[F140] %s stopped at step %s to ask the owner (ask #%s)",
                 execution.execution_id, step_order, staged["ask_id"])
     return True
+
+
+async def ask_owner_or_fail(db: Session, *, execution: Any, recipe: Any, step_result: Dict[str, Any],
+                            ask: Dict[str, Any], step_results: List[dict], step_calls: List[dict],
+                            fail: Callable[..., Awaitable[Any]]) -> None:
+    """Stop the run at ``step_result``'s step to ask the owner (``stop_for_owner``);
+    where the run may not ask, or the stop was not saved, ``fail`` it (the
+    executor's ``_fail_execution``) with "Needs you: <question>". A step that asked
+    (F140) and a review gate that stops for the owner (PRD-298) both end here."""
+    asked = await stop_for_owner(
+        db, execution=execution, recipe=recipe, step_order=step_result.get("order"),
+        agent_id=step_result.get("agent_id"), agent_name=step_result.get("agent_name"), ask=ask,
+        step_results=step_results, step_calls=step_calls,
+    )
+    if not asked:
+        await fail(db, execution.execution_id, f"{NEEDS_YOU} {ask['question']}", step_results=step_results)
 
 
 def _stop_saved(db: Session, execution: Any) -> bool:

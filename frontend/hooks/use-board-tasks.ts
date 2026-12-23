@@ -309,6 +309,7 @@ function mapTaskToBoardTask(item: any): BoardTask {
     mission_id: item.orchestration_run_id ? String(item.orchestration_run_id) : undefined,
     assignee: assigneeOf(item.agent),
     review_mode: item.review_mode ?? 'auto',
+    created_at: item.created_at ?? undefined,
     started_at: item.started_at ?? undefined,
     completed_at: item.completed_at ?? undefined,
     error_message: item.error_message ?? undefined,
@@ -333,6 +334,7 @@ function mapTaskToBoardTask(item: any): BoardTask {
     kept_draft: item.kept_draft ?? null,  // F243: a failed redo keeps the draft it corrected
     knowledge_document_id: item.knowledge_document_id ?? null,  // PRE-11: its answer is in Knowledge
     pull_request: pullRequestOf(item.pull_request),  // Ticket PR fields: the pull request its session opened
+    linked_room: item.linked_room ?? null,  // PRD-297 Wave 5 (US-501): the room opened from this ticket
     ...rowStatusOf(item),  // PRD-268 US-W04: display_state, next_step and retry, each checked
   }
 }

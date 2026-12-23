@@ -32,7 +32,7 @@ function readiness(state: 'ready' | 'not_checked' | 'needs_setup', checkedAt: st
         label: 'Web search',
         detail: 'Not connected',
         state,
-        fix: { label: 'Connect web search', href: '/settings?tab=integrations' },
+        fix: { label: 'Connect web search', href: '/settings/models' },
         needed_by: ['check_in'],
       },
     ],
@@ -64,7 +64,7 @@ describe('useReadiness', () => {
       ['core', 'ready'],
       ['web_search', 'needs_setup'],
     ])
-    expect(result.current.data?.items[1].fix).toEqual({ label: 'Connect web search', href: '/settings?tab=integrations' })
+    expect(result.current.data?.items[1].fix).toEqual({ label: 'Connect web search', href: '/settings/models' })
   })
 
   it('drops a fix that is not an app path and an item that is not one', async () => {

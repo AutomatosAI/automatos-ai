@@ -68,11 +68,9 @@ from core.seeds.seed_auto_agent import seed_auto_agent
 
 from modules.documents.seed_templates import seed_starter_templates
 # NOTE: nothing from core.services is imported here on purpose. The seed
-# loader (core/database/load_seed_data.py) puts /app/core at sys.path[0], so
-# under it `core/services/__init__` → analytics_engine → core.redis resolves
-# `import redis` to the app's own core/redis package and dies with
-# "No module named 'redis.asyncio'". Keep this module's import chain to
-# models + the Auto seeder.
+# loader (core/database/load_seed_data.py) runs before the app starts, and
+# `core/services/__init__` loads the analytics engine and Redis with it. Keep
+# this module's import chain to models + the Auto seeder.
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +94,10 @@ LOCAL_OPERATOR_PLACEHOLDER_NAME = "Local Operator"  # PRD-233 S6 makes it editab
 # ``current_fingerprints()`` before editing) so untouched rows keep refreshing.
 # Rows hashing to none of current ∪ prior are user edits and are never touched.
 PRIOR_SEED_FINGERPRINTS: frozenset[str] = frozenset({
-    # The welcome post before the BYOK tab was renamed Model keys (17 Nov 2026): "Settings → API Keys".
+    # The welcome post when the BYOK tab was named API Keys: "Settings → API Keys".
     "967f89d65fec16bd21e1c06136aa107b23011841db78001933ac7c93685b5691",
+    # The welcome post when the BYOK tab was named Model keys: "Settings → Model keys".
+    "a01a468ffab8c7417df649c9c4631baf3a78e1d2197ba3816ac0eb39981142ed",
 })
 
 # ── Roster ───────────────────────────────────────────────────────────────────
@@ -303,7 +303,7 @@ This workspace runs entirely on your machine — the API, Postgres, Redis and ob
 
 ## The one thing to do first
 
-Agents need a language model. Add an API key under **Settings → Model keys** (OpenRouter, OpenAI, Anthropic, Google and others are supported). Nothing answers until a key is present; everything listed above works with only that key.
+Agents need a language model. Add an API key under **Settings → Models** (OpenRouter, OpenAI, Anthropic, Google and others are supported). Nothing answers until a key is present; everything listed above works with only that key.
 
 ## Try it
 
@@ -643,12 +643,15 @@ def _record_ledger(workspace: Workspace, ctx: _SeedContext) -> bool:
 
 # ── Upserts ──────────────────────────────────────────────────────────────────
 
-# agents.slug is GLOBALLY unique (idx_agents_slug_unique), while the roster's
-# identity is per workspace. One local install has one workspace, so the plain
-# slug is the norm; when another workspace already owns it (the CI seed tests'
-# throwaway workspaces, a second local workspace), THIS workspace stores a
-# suffixed slug. Every lookup and fingerprint maps back to the base slug, so the
-# seed's refresh contract is identical in both cases.
+# agents.slug is unique per workspace (uq_agent_workspace_slug), and the roster's
+# identity is per workspace too. Until agents_slug_per_workspace_20261211 a
+# database could also carry a table-wide unique index on the slug
+# (idx_agents_slug_unique, on fresh installs and older databases), so this seed
+# stores a suffixed slug when another workspace already owns the plain one (the
+# CI seed tests' throwaway workspaces, a second local workspace). Workspaces
+# seeded that way keep their suffixed slugs, and every lookup and fingerprint
+# maps back to the base slug, so the seed's refresh contract is identical in
+# both cases. One local install has one workspace, so the plain slug is the norm.
 def _ws_suffix(workspace_id: UUID) -> str:
     return str(workspace_id).replace("-", "")[:8]
 

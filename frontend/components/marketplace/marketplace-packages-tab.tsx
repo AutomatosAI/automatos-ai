@@ -13,6 +13,7 @@ import { PackageDetailModal } from './package-detail-modal'
 import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { PublicItemDetail } from './public/public-item-detail'
+import { VisitorCatalogError } from './public/visitor-catalog-error'
 
 interface MarketplacePackagesTabProps {
   searchQuery?: string
@@ -124,6 +125,8 @@ function PackageCard({
 export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePackagesTabProps) {
   const [items, setItems] = useState<MarketplacePackage[]>(packages || [])
   const [loading, setLoading] = useState(!packages)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState<MarketplacePackage | null>(null)
   const { signedIn, source } = useMarketplaceAccess() // signed out on SaaS: the public reads (PRD-270 §5.7)
 
@@ -131,10 +134,12 @@ export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePac
     if (packages) {
       setItems(packages)
       setLoading(false)
+      setLoadFailed(false)
       return
     }
     let active = true
     setLoading(true)
+    setLoadFailed(false)
     source
       .packages()
       .then((data: MarketplacePackage[]) => {
@@ -142,6 +147,7 @@ export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePac
       })
       .catch((error) => {
         console.error('Failed to fetch packages:', error)
+        if (active) setLoadFailed(true)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -149,7 +155,7 @@ export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePac
     return () => {
       active = false
     }
-  }, [packages, source])
+  }, [packages, source, attempt])
 
   const q = (searchQuery || '').trim().toLowerCase()
   const filtered = q
@@ -172,6 +178,10 @@ export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePac
         ))}
       </div>
     )
+  }
+
+  if (!signedIn && loadFailed) {
+    return <VisitorCatalogError subject="packages" onRetry={() => setAttempt((n) => n + 1)} />
   }
 
   if (filtered.length === 0) {

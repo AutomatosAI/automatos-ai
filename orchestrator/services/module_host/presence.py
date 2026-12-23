@@ -3,8 +3,10 @@
 A module is present when every file its manifest lists is stored (``all_files_stored``), the operator
 has confirmed every service part runs (``services_confirmed``), and, when it has a built-in part, this
 build has its code (D32): its package is loaded (``built_in.registry.is_loaded``) and every page its
-manifest names (``manifest.pages``) is one the package registered (``registered_pages``). A manifest
-alone, with no files, is a module the install knows and does not have (D24).
+built-in parts name (``built_in_pages``) is one the package registered (``registered_pages``). A described
+page (a data screens part's, §11.5) is a file the package stores, so it needs nothing of the build: it is
+there when the files are. A manifest alone, with no files, is a module the install knows and does not
+have (D24).
 
 Presence reads no file text. Each file is checked against the sha256 its manifest lists when the
 package is stored (``manifest.check_files``), and ``all_files_stored`` is set then, so presence reads
@@ -19,7 +21,7 @@ from typing import Optional, Tuple
 
 from core.models.module_host import ModulePackage
 from services.module_host.built_in.registry import is_loaded, registered_pages
-from services.module_host.manifest import Manifest
+from services.module_host.manifest import Manifest, Page
 
 FORM_BUILT_IN = "built-in"
 FORM_SERVICE = "service"
@@ -49,14 +51,20 @@ def has_built_in_part(manifest: Manifest) -> bool:
     return any(part.form == FORM_BUILT_IN for part in manifest.parts)
 
 
+def built_in_pages(manifest: Manifest) -> Tuple[Page, ...]:
+    """The pages the module's built-in parts list, in the manifest's order: those the build must ship (D32). A
+    described page is not one of them (§11.5)."""
+    return tuple(page for part in manifest.parts if part.form == FORM_BUILT_IN for page in part.pages)
+
+
 def built_in_gap(manifest: Manifest) -> Optional[str]:
-    """What this build lacks of the module's built-in code, or None (D32): its package, or pages it names."""
+    """What this build lacks of the module's built-in code, or None (D32): its package, or built-in pages it names."""
     if not has_built_in_part(manifest):
         return None
     if not is_loaded(manifest.id):
         return BUILT_IN_NOT_HERE
     registered = registered_pages(manifest.id)
-    missing = [page.id for page in manifest.pages if page.id not in registered]
+    missing = [page.id for page in built_in_pages(manifest) if page.id not in registered]
     return PAGES_NOT_HERE.format(pages=", ".join(missing)) if missing else None
 
 
@@ -79,5 +87,5 @@ def presence_of(package: ModulePackage, manifest: Manifest) -> Presence:
 
 __all__ = [
     "BUILT_IN_NOT_HERE", "FILES_MISSING", "FORM_BUILT_IN", "FORM_SERVICE", "PAGES_NOT_HERE", "Presence",
-    "built_in_gap", "has_built_in_part", "has_service_part", "listed_paths", "presence_of",
+    "built_in_gap", "built_in_pages", "has_built_in_part", "has_service_part", "listed_paths", "presence_of",
 ]

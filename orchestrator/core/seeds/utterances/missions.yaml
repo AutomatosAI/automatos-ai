@@ -424,3 +424,290 @@ actions:
     source: authored
   - text: before running, hand task 1 to the auditor
     source: authored
+  platform_delete_mission:
+  - text: delete that finished mission
+    source: example
+  - text: remove the cancelled mission
+    source: example
+  - text: delete the mission
+    source: authored
+  - text: "remove mission #0188"
+    source: authored
+  - text: delete the failed mission about the supplier check
+    source: authored
+  - text: get rid of that cancelled mission
+    source: authored
+  - text: clear out the completed mission and its board cards
+    source: authored
+  - text: delete the finished mission called Spring menu
+    source: authored
+  - text: please remove the mission I cancelled yesterday
+    source: authored
+  - text: "delete mission #0204 for good"
+    source: authored
+  - text: erase the old mission and its steps
+    source: authored
+  - text: I don't need that completed mission any more, delete it
+    source: authored
+  - text: remove the mission with the title Weekly report
+    source: authored
+  - text: delete the mission and its events
+    source: authored
+  - text: take the failed mission off the board
+    source: authored
+  - text: delete a finished mission
+    source: authored
+  - text: trash mission 12, it has finished
+    source: authored
+  - text: remove the mission that failed last week
+    source: authored
+  - text: delete the cancelled mission, no need to keep it
+    source: authored
+  - text: "wipe the completed mission #0150"
+    source: authored
+  platform_get_agent_mission_history:
+  - text: how has the researcher done on missions?
+    source: example
+  - text: what missions did agent 12 work on?
+    source: example
+  - text: how has the Support agent done on missions
+    source: authored
+  - text: agent 7 mission history
+    source: authored
+  - text: show the failure rate of the researcher on Missions
+    source: authored
+  - text: how many mission steps did the writer agent finish?
+    source: authored
+  - text: what missions did the Plain Speaker agent work on?
+    source: authored
+  - text: average tokens per step for agent 3
+    source: authored
+  - text: is this agent reliable on Missions?
+    source: authored
+  - text: show the latest mission steps for agent 12
+    source: authored
+  - text: how does the Sentinel agent perform on missions?
+    source: authored
+  - text: list the last 5 steps this agent did on Missions
+    source: authored
+  - text: which missions has the analyst agent been part of?
+    source: authored
+  - text: agent performance on missions
+    source: authored
+  - text: check the track record of agent 4 on Missions
+    source: authored
+  - text: how often does the researcher fail a mission step?
+    source: authored
+  - text: what has the Support agent done in Missions lately?
+    source: authored
+  - text: mission record for one agent
+    source: authored
+  - text: how many steps has agent 9 completed on Missions?
+    source: authored
+  - text: give me an agent's mission history with the goals
+    source: authored
+  platform_get_archived_mission:
+  - text: show that archived mission
+    source: example
+  - text: what did the archived mission do
+    source: example
+  - text: open the archived mission
+    source: authored
+  - text: show archive 42
+    source: authored
+  - text: read the archived mission about the supplier check
+    source: authored
+  - text: what was the plan of that archived mission?
+    source: authored
+  - text: details of an old mission from the archive
+    source: authored
+  - text: which steps failed in the archived mission?
+    source: authored
+  - text: show the result of each step in the archived mission
+    source: authored
+  - text: let me see the archived mission's events
+    source: authored
+  - text: look at archived mission 17
+    source: authored
+  - text: what was the goal of that archived mission?
+    source: authored
+  - text: when did the archived mission finish?
+    source: authored
+  - text: pull up the archived Mission with its steps and errors
+    source: authored
+  - text: read one archived mission
+    source: authored
+  - text: what happened in that old mission?
+    source: authored
+  - text: view the archive entry for the spring menu mission
+    source: authored
+  - text: open archive id 8
+    source: authored
+  - text: show me the final state and dates of the archived mission
+    source: authored
+  - text: which agent roles ran the steps of the archived mission?
+    source: authored
+  platform_get_mission_stats:
+  - text: how are missions going
+    source: example
+  - text: mission success rate this quarter
+    source: example
+  - text: mission stats
+    source: authored
+  - text: mission success rate for the last 7 days
+    source: authored
+  - text: how many missions did we run this month?
+    source: authored
+  - text: average mission duration over 90 days
+    source: authored
+  - text: which agents finish the most mission steps?
+    source: authored
+  - text: what are the most common mission failure reasons?
+    source: authored
+  - text: show Missions numbers for all time
+    source: authored
+  - text: how long does a mission usually take?
+    source: authored
+  - text: average tokens per mission
+    source: authored
+  - text: give me the mission statistics for the last 30 days
+    source: authored
+  - text: what is the mission failure rate this week?
+    source: authored
+  - text: how many steps does a Mission usually have?
+    source: authored
+  - text: mission numbers for the quarter
+    source: authored
+  - text: which agent finished the most steps on Missions?
+    source: authored
+  - text: how are Missions doing overall?
+    source: authored
+  - text: success rate of missions over 90d
+    source: authored
+  - text: why do missions fail most often?
+    source: authored
+  - text: give me the Mission figures for the past week
+    source: authored
+  platform_import_mission_plan:
+  - text: run the plan we agreed exactly as it is
+    source: example
+  - text: make a mission from this plan
+    source: example
+  - text: create a mission from this plan
+    source: authored
+  - text: import this plan as a Mission
+    source: authored
+  - text: use my plan for the mission as it is, don't change the steps
+    source: authored
+  - text: I already have a plan, make a Mission out of it
+    source: authored
+  - text: turn these steps into a mission without re-planning
+    source: authored
+  - text: run the plan I wrote exactly as written
+    source: authored
+  - text: here is the plan with steps and dependencies, create the Mission
+    source: authored
+  - text: make a Mission from the steps I gave you
+    source: authored
+  - text: keep my plan as it is and start a mission
+    source: authored
+  - text: import the plan we agreed on as a Mission
+    source: authored
+  - text: build a mission from my own plan, wait for my approval
+    source: authored
+  - text: set up a Mission from a plan I paste in
+    source: authored
+  - text: take this plan and make it a mission, no re-planning
+    source: authored
+  - text: use these five steps as the mission plan
+    source: authored
+  - text: load the plan into a new mission
+    source: authored
+  - text: create a mission with my steps in the order I gave
+    source: authored
+  - text: make a Mission from the plan, goal is the supplier check
+    source: authored
+  - text: import a plan with agent roles and order
+    source: authored
+  platform_list_archived_missions:
+  - text: find the archived mission about the spring menu
+    source: example
+  - text: list old missions that failed
+    source: example
+  - text: list archived missions
+    source: authored
+  - text: show old missions that were archived
+    source: authored
+  - text: find archived missions about the supplier check
+    source: authored
+  - text: which archived missions failed?
+    source: authored
+  - text: list archived missions that completed
+    source: authored
+  - text: search the mission archive for menu
+    source: authored
+  - text: show me the oldest archive entries
+    source: authored
+  - text: archived missions please
+    source: authored
+  - text: any cancelled missions in the archive?
+    source: authored
+  - text: look through the archive for the spring launch
+    source: authored
+  - text: page through archived missions, 20 at a time
+    source: authored
+  - text: list the archive, newest first
+    source: authored
+  - text: find failed missions in the archive
+    source: authored
+  - text: what missions have been archived?
+    source: authored
+  - text: search archived Missions for onboarding
+    source: authored
+  - text: show the archive of finished missions
+    source: authored
+  - text: skip the first 20 archived missions
+    source: authored
+  - text: get the archive ids of old missions
+    source: authored
+  platform_list_mission_events:
+  - text: why did that mission pause
+    source: example
+  - text: show the mission's event history
+    source: example
+  - text: show the event history of the mission
+    source: authored
+  - text: "what happened in mission #0188?"
+    source: authored
+  - text: why was the mission paused?
+    source: authored
+  - text: list the events for that mission
+    source: authored
+  - text: "show only task_started events for the mission"
+    source: authored
+  - text: "when did the mission run_paused?"
+    source: authored
+  - text: which step failed verification in the mission?
+    source: authored
+  - text: "give me the timeline of mission #0204"
+    source: authored
+  - text: what moved the mission from running to paused?
+    source: authored
+  - text: show the latest events of the mission
+    source: authored
+  - text: events of the supplier check mission
+    source: authored
+  - text: list the mission's events, 20 at a time
+    source: authored
+  - text: show me when each step of the mission started
+    source: authored
+  - text: what events does this mission have?
+    source: authored
+  - text: history of mission 12
+    source: authored
+  - text: see the log of state changes for the mission
+    source: authored
+  - text: what did the agents do in the mission, event by event?
+    source: authored
+  - text: "show task_verification_failed events for the mission"
+    source: authored

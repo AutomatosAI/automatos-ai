@@ -20,12 +20,19 @@ from apscheduler.jobstores.memory import MemoryJobStore
 from apscheduler.triggers.cron import CronTrigger
 
 from core.best_effort import off_loop
+from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
+from core.services.notification_once import report_then_notify
 
+from services.budgets.errors import SpendingStop
 from services.credits.asks import runs_as_an_ask
+from services.heartbeat_outcome import failed_check
+from services.module_host.module_paused import agent_pause_refusal
+from services.heartbeats.orchestrator_schedule import OrchestratorHeartbeatSchedule
 from services.heartbeats.triage_shadow import (
     shadow_heartbeat_triage as _shadow_heartbeat_triage,
 )
-from services.proactive.heartbeat_bridge import agent_job, orchestrator_job
+from services.proactive.heartbeat_bridge import agent_job
+from services.tool_call_markup import as_written
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +40,17 @@ logger = logging.getLogger(__name__)
 def durable_probe_enabled(app_config: Any) -> bool:
     """PRD-238 S10: the durable-memory probe only makes sense with a Qdrant URL."""
     return bool(getattr(app_config, "QDRANT_URL", ""))
+
+
+SPENDING_LIMIT = "spending_limit"  # PRD-307: a skip's reason, and the check of a tick the limit stopped part-way
+
+
+async def _skip_at_the_limit(workspace_id: str, what: str) -> Optional[Dict[str, Any]]:
+    """A visible skip while the workspace is at its spending limit, or None. The next tick asks again."""
+    from services.budgets.holds import why_not_start
+
+    reason = await asyncio.to_thread(why_not_start, workspace_id, what)
+    return {"status": "skipped", "reason": SPENDING_LIMIT, "detail": reason} if reason else None
 
 
 class _ProbeNotConfigured(Exception):
@@ -143,6 +161,21 @@ def emit_primitive_finding(
         return False
 
 
+def _agent_cannot_tick(db: Any, agent: Any, result: Dict[str, Any]) -> bool:
+    """Whether an agent's tick stops before it starts, saying why in ``result``: the agent is gone (an error), or
+    its module paused it (skipped, PRD-290 US-103)."""
+    if not agent:
+        result["status"] = "error"
+        result["findings"].append({"check": "error", "detail": "Agent not found"})
+        return True
+    paused = agent_pause_refusal(db, agent)
+    if paused is None:
+        return False
+    result["status"] = "skipped"
+    result["findings"].append({"check": "paused", "detail": paused})
+    return True
+
+
 class HeartbeatService:
     """
     Manages periodic heartbeat ticks for orchestrator and agents.
@@ -163,6 +196,7 @@ class HeartbeatService:
         # agent_id -> heartbeat_signature(...) of the job currently registered,
         # so the reconcile tick re-adds a job only when its config changed.
         self._hb_signatures: Dict[int, str] = {}
+        self.orchestrator_schedule = OrchestratorHeartbeatSchedule(self)  # the orch_hb_* jobs (PRD-293 US-106)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -356,7 +390,7 @@ class HeartbeatService:
                 orch = settings.get("orchestrator", {})
                 hb = orch.get("heartbeat", {})
                 if hb.get("enabled"):
-                    self.schedule_orchestrator_heartbeat(str(ws.id), hb)
+                    self.orchestrator_schedule.schedule(str(ws.id), hb)
 
             # Schedule agent heartbeats
             agents = db.query(Agent).all()
@@ -390,32 +424,10 @@ class HeartbeatService:
 
         return scheduler_cron_trigger(interval_to_cron(minutes))  # F240: Monday's weekly fires Monday
 
-    def schedule_orchestrator_heartbeat(
-        self, workspace_id: str, hb_config: dict
-    ):
-        """Schedule or reschedule an orchestrator heartbeat job."""
-        job_id = f"orch_hb_{workspace_id}"
-        interval_minutes = hb_config.get("interval_minutes", 30)
-
-        if self._scheduler.get_job(job_id):
-            self._scheduler.remove_job(job_id)
-
-        trigger = self._interval_to_cron_trigger(interval_minutes)
-
-        self._scheduler.add_job(
-            orchestrator_job(self),  # PRD-268 US-C04b: the tick, a check-in, or both, by mode
-            trigger,
-            id=job_id,
-            args=[workspace_id, hb_config],
-            replace_existing=True,
-            max_instances=1,
-        )
-        logger.info(
-            "[Heartbeat] Scheduled orchestrator heartbeat for ws=%s every %dm (cron: %s)",
-            workspace_id,
-            interval_minutes,
-            trigger,
-        )
+    def reconcile_orchestrator_heartbeats(self, db) -> Dict[str, int]:
+        """The orchestrator's side of the leader's reconcile tick: every workspace's saved
+        ``orchestrator.heartbeat`` block decides its ``orch_hb_*`` job (PRD-293 US-106)."""
+        return self.orchestrator_schedule.reconcile(db)
 
     @staticmethod
     def heartbeat_signature(workspace_id: str, hb_config: dict) -> str:
@@ -692,6 +704,10 @@ class HeartbeatService:
         ):
             return {"status": "skipped", "reason": "already_ran_this_period"}
 
+        at_limit = await _skip_at_the_limit(workspace_id, "the orchestrator heartbeat")
+        if at_limit:
+            return at_limit
+
         self._running_ticks[tick_key] = True
         result: Dict[str, Any] = {
             "source_type": "orchestrator",
@@ -719,22 +735,22 @@ class HeartbeatService:
             # Try LLM-powered tick; fall back to shallow analysis on failure
             try:
                 await self._orchestrator_tick_llm(workspace_id, hb_config, result)
+            except SpendingStop as stop:  # PRD-307: it stopped part-way; never filed as a check that ran
+                result["status"] = "error"
+                result["findings"].append({"check": SPENDING_LIMIT, "detail": str(stop)})
             except Exception as llm_err:
                 logger.warning(
                     "[Heartbeat] LLM tick failed for ws=%s, falling back to shallow: %s",
                     workspace_id, llm_err, exc_info=True,
                 )
-                result["findings"].append(
-                    {"check": "llm_error", "detail": f"LLM unavailable: {str(llm_err)[:200]}"}
-                )
+                result["findings"].append(failed_check("llm_error"))
                 await self._orchestrator_tick_shallow(workspace_id, hb_config, result)
 
             await self._store_heartbeat_result(result)
 
-            if _proactive_level != "silent":
-                await self._dispatch_heartbeat_notification(result)
-
-            await self._auto_create_orchestrator_report(workspace_id, result)
+            await report_then_notify(self._auto_create_orchestrator_report(workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result),
+                                     silent=_proactive_level == "silent")
 
             logger.info(
                 "[Heartbeat] Orchestrator tick completed for ws=%s: %d findings, %d tokens",
@@ -747,11 +763,11 @@ class HeartbeatService:
                 workspace_id, e, exc_info=True,
             )
             result["status"] = "error"
-            result["findings"].append({"check": "error", "detail": str(e)})
+            result["findings"].append(failed_check("error"))
             await self._store_heartbeat_result(result)
-            if _proactive_level != "silent":
-                await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_orchestrator_report(workspace_id, result)
+            await report_then_notify(self._auto_create_orchestrator_report(workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result),
+                                     silent=_proactive_level == "silent")
         finally:
             self._running_ticks.pop(tick_key, None)
 
@@ -871,9 +887,7 @@ class HeartbeatService:
                     # No more tool calls — capture final response
                     content = getattr(response, "content", "") or ""
                     if content:
-                        result["findings"].append(
-                            {"check": "llm_analysis", "detail": str(content)[:1000]}
-                        )
+                        result["findings"].append({"check": "llm_analysis", "detail": as_written(str(content))[:1000]})
                     break
 
                 # Build assistant message with all tool calls, then execute each
@@ -1037,12 +1051,12 @@ class HeartbeatService:
             db = SessionLocal()
             try:
                 agent = db.query(Agent).get(agent_id)
-                if not agent:
-                    result["status"] = "error"
-                    result["findings"].append(
-                        {"check": "error", "detail": "Agent not found"}
-                    )
+                if _agent_cannot_tick(db, agent, result):
                     return
+                if runtime_kind_of(agent.configuration or {}) != RUNTIME_CLI:  # a session is on the user's own plan
+                    at_limit = await _skip_at_the_limit(workspace_id, f"the heartbeat of agent {agent_id}")
+                    if at_limit:
+                        return at_limit
 
                 heartbeat_prompt = hb_config.get(
                     "prompt",
@@ -1077,7 +1091,6 @@ class HeartbeatService:
                 # paired host runs as the user's own session — never a factory call
                 # (the factory refuses cli agents by design). One open heartbeat
                 # ticket per agent at a time.
-                from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
                 cli_ticket_filed = False
                 if runtime_kind_of(agent.configuration or {}) == RUNTIME_CLI:
                     from services.cli_ticket_lane import file_cli_ticket, queued_line, source_id_for
@@ -1107,46 +1120,37 @@ class HeartbeatService:
                         # green 'llm_analysis' finding, so a failing agent looked healthy.
                         llm_text, is_error, error_detail = read_exec_outcome(exec_result)
                         if is_error:
-                            result["status"] = "error"
+                            logger.error("[Heartbeat] Agent run failed for agent=%s: %s", agent_id, error_detail)
+                            result["status"] = "error"  # the factory's answer is worded for the owner (F197)
                             result["findings"].append({"check": "exec_error", "detail": error_detail})
                         else:
                             result["findings"].append(
                                 {"check": "llm_analysis", "detail": llm_text or str(exec_result)[:500]}
                             )
                         result["tokens_used"] = tokens_of(exec_result)
-                    except Exception as exec_err:
-                        logger.warning(
-                            "[Heartbeat] Agent execution failed for agent=%s: %s",
-                            agent_id,
-                            exec_err,
-                        )
-                        result["findings"].append(
-                            {
-                                "check": "exec_error",
-                                "detail": f"Agent execution failed: {str(exec_err)[:200]}",
-                            }
-                        )
+                    except Exception:
+                        logger.exception("[Heartbeat] Agent execution failed for agent=%s", agent_id)
+                        result["status"] = "error"
+                        result["findings"].append(failed_check("exec_error"))
             finally:
                 db.close()
 
             result["_run_completed_at"] = datetime.utcnow()
             await self._store_heartbeat_result(result)
-            await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_report(agent_id, workspace_id, result)
+            await report_then_notify(self._auto_create_report(agent_id, workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result))
             logger.info(
                 "[Heartbeat] Agent tick completed for agent=%s", agent_id
             )
 
-        except Exception as e:
-            logger.error(
-                "[Heartbeat] Agent tick failed for agent=%s: %s", agent_id, e
-            )
+        except Exception:
+            logger.exception("[Heartbeat] Agent tick failed for agent=%s", agent_id)
             result["status"] = "error"
-            result["findings"].append({"check": "error", "detail": str(e)})
+            result["findings"].append(failed_check("error"))
             result["_run_completed_at"] = datetime.utcnow()
             await self._store_heartbeat_result(result)
-            await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_report(agent_id, workspace_id, result)
+            await report_then_notify(self._auto_create_report(agent_id, workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result))
         finally:
             self._running_ticks.pop(tick_key, None)
 
@@ -1394,7 +1398,7 @@ class HeartbeatService:
             from core.security.web_access import build_pinned_request, resolve_outbound_async
 
             # Off the event loop and bounded (RESOLVE_TIMEOUT_SECONDS).
-            target = await resolve_outbound_async(webhook_url, enforce_switch=False)
+            target = await resolve_outbound_async(webhook_url, purpose="callback", enforce_switch=False)
             if not target.ok:
                 logger.warning(
                     "[Heartbeat] report_to=webhook refused for agent=%s: %s",
@@ -1539,6 +1543,7 @@ class HeartbeatService:
         """
         try:
             from core.database.database import SessionLocal
+            from services.heartbeat_report import summary_of
             from services.report_service import ReportService
 
             findings = result.get("findings", [])
@@ -1580,13 +1585,6 @@ class HeartbeatService:
             if any(f.get("check") == "error" for f in findings):
                 report_status = "critical"
 
-            summary = None
-            for f in findings:
-                detail = f.get("detail", "")
-                if detail and f.get("check") != "error":
-                    summary = detail[:497] + "..." if len(detail) > 497 else detail
-                    break
-
             db = SessionLocal()
             try:
                 svc = ReportService(db, workspace_id)
@@ -1597,7 +1595,7 @@ class HeartbeatService:
                     content=content,
                     report_type="standup",
                     status=report_status,
-                    summary=summary,
+                    summary=summary_of(findings),
                     metrics={
                         "tokens_used": tokens,
                         "findings_count": len(findings),

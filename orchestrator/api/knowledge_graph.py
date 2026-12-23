@@ -16,6 +16,10 @@ import logging
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.utils.optional_deps import OptionalCapabilityUnavailable
+from core.workspaces.audit_route import records
+from modules.tools.discovery.graph_key_writes import label_text_refusal
+from modules.tools.discovery.handlers_graph_writes import DELETE_INCOMPLETE, IMPORT_FAILED
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +31,13 @@ router = APIRouter(prefix="/api/knowledge", tags=["🧠 Knowledge Graph"])
 # ============================================================================
 
 _MAX_GRAPH_IMPORT_SIZE = 50 * 1024 * 1024  # 50MB
+# What a failed build answers; the detail is in the log. A failed import or delete answers the sentence its
+# platform action answers (handlers_graph_writes).
+BUILD_FAILED = "The Knowledge Graph could not be built. Try again later."
 
 
 @router.post("/graph/import", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
+@records("knowledge_graph:imported", "knowledge_graph", details=["merge"])
 async def import_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     file: UploadFile = File(...),
@@ -54,14 +62,13 @@ async def import_graph(
     try:
         graph_data = json.loads(content)
     except (json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}")
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}") from exc
 
-    # Validate it looks like node_link_data
-    if not isinstance(graph_data, dict) or "nodes" not in graph_data:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid graph format — expected NetworkX node_link_data with 'nodes' and 'links' keys",
-        )
+    # Validate it looks like node_link_data (the check platform_import_knowledge_graph makes too)
+    from modules.knowledge.graph_lifecycle import import_shape_problem
+    problem = import_shape_problem(graph_data)
+    if problem is not None:
+        raise HTTPException(status_code=400, detail=problem)
 
     try:
         from modules.knowledge.graph_service import get_graph_service
@@ -70,10 +77,12 @@ async def import_graph(
             str(ctx.workspace_id), graph_data, merge=merge,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as exc:
         logger.exception("Graph import failed for workspace %s", ctx.workspace_id)
-        raise HTTPException(status_code=500, detail=f"Import failed: {exc}")
+        raise HTTPException(status_code=500, detail=IMPORT_FAILED) from exc
 
     return {
         "success": True,
@@ -83,23 +92,21 @@ async def import_graph(
 
 
 @router.delete("/graph", dependencies=[Depends(require_workspace_permission("knowledge:delete"))])
+@records("knowledge_graph:deleted", "knowledge_graph")
 async def delete_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Delete the workspace knowledge graph (all artefacts)."""
-    from core.graph_storage import DbWorkspaceClient
-    ws = DbWorkspaceClient(str(ctx.workspace_id))
-    for path in ["graph/graph.json", "graph/meta.json", "graph/communities.json", "graph/graph.html"]:
-        try:
-            await ws.delete_file(path)
-        except Exception:
-            pass
-    from modules.knowledge.graph_service import get_graph_service
-    get_graph_service()._cache.pop(str(ctx.workspace_id), None)
+    """Delete the workspace knowledge graph (all artefacts). An artefact that could not be deleted is logged
+    (graph_lifecycle.delete_workspace_graph, which platform_delete_knowledge_graph calls too) and the call
+    answers 500 with one sentence, never success."""
+    from modules.knowledge.graph_lifecycle import delete_workspace_graph
+    if await delete_workspace_graph(ctx.workspace_id):
+        raise HTTPException(status_code=500, detail=DELETE_INCOMPLETE)
     return {"success": True, "message": "Graph deleted"}
 
 
 @router.post("/graph/build", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
+@records("knowledge_graph:build_started", "knowledge_graph")
 async def trigger_graph_build(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
@@ -108,9 +115,11 @@ async def trigger_graph_build(
         from modules.knowledge.graph_service import get_graph_service
         service = get_graph_service()
         meta = await service.build_graph(str(ctx.workspace_id))
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as exc:
         logger.exception("Graph build failed for workspace %s", ctx.workspace_id)
-        raise HTTPException(status_code=500, detail=f"Build failed: {exc}")
+        raise HTTPException(status_code=500, detail=BUILD_FAILED) from exc
 
     return {
         "success": True,
@@ -152,7 +161,7 @@ async def _read_communities(ctx: RequestContext) -> list:
     try:
         return json.loads(result["content"])
     except (json.JSONDecodeError, TypeError):
-        raise HTTPException(status_code=500, detail="Corrupt communities data.")
+        raise HTTPException(status_code=500, detail="Corrupt communities data.") from None
 
 
 @router.get("/graph/communities")
@@ -248,16 +257,18 @@ async def search_graph_nodes(
 
 
 @router.patch("/graph/community/{community_id}/label", dependencies=[Depends(require_workspace_permission("knowledge:update"))])
+@records("knowledge_graph:label_set", "knowledge_graph", id="community_id")
 async def set_community_label(
     community_id: int,
     payload: dict = Body(...),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Rename a community / edit its summary (PRD-165 S3 — editable labels)."""
-    title = (payload.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="title is required")
-    summary = payload.get("summary")
+    """Rename a community / edit its summary (PRD-165 S3 — editable labels). A title or summary the label action
+    refuses (graph_key_writes.label_text_refusal: over-long or not text) answers 400 with its sentence, never cut."""
+    said = label_text_refusal({**payload, "community_id": community_id})
+    if said is not None:
+        raise HTTPException(status_code=400, detail=said)
+    title, summary = payload["title"].strip(), payload.get("summary")
 
     from modules.knowledge.graph_service import get_graph_service
     ok = await get_graph_service().set_community_label(

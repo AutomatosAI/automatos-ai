@@ -37,8 +37,10 @@
 # - the agent-files claim the chart makes (the operator's two claims are used instead; the
 #   chart's own claim is in e2e.sh's values and the unit tests);
 # - placement that keeps a pod off a node, or spreads pods over several (one node);
-# - more than one API replica (kind's storage is ReadWriteOnce, and values.yaml keeps
-#   one replica for the schedulers).
+# - an API data volume on ReadWriteOnce, the chart's default: here it is ReadWriteMany, on one
+#   folder of the node (strict-api-data.yaml), so `strict.sh replicas` can raise the API to two
+#   replicas. e2e.sh installs the default.
+# - the loss of a machine with several API replicas (one node).
 existingSecret: automatos-secrets
 
 config:
@@ -46,7 +48,6 @@ config:
   LOG_LEVEL: INFO
   LOG_RELAY_ENABLED: "false"
   QDRANT_URL: ""
-  AGENT_OPT_WORKER_URL: ""
   LOKI_URL: ""
   PROMETHEUS_URL: ""
 
@@ -61,6 +62,8 @@ api:
   data:
     enabled: true
     size: 1Gi
+    storageClass: automatos-ci-shared
+    accessModes: [ReadWriteMany]
   resources:
     requests: {cpu: 100m, memory: 512Mi}
     limits: {memory: 2Gi}

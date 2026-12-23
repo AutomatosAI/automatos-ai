@@ -216,9 +216,10 @@ def test_seed_module_reads_config_only_and_carries_no_personal_data():
     assert "clerk" not in content.lower()
 
 
-def test_the_welcome_post_from_before_model_keys_is_a_prior_version():
-    """An untouched welcome post still saying "Settings → API Keys" is refreshed, not kept as a user edit."""
-    old = WELCOME_CONTENT.replace("**Settings → Model keys**", "**Settings → API Keys**")
+@pytest.mark.parametrize("old_tab", ["API Keys", "Model keys"])
+def test_the_welcome_post_naming_an_old_tab_is_a_prior_version(old_tab):
+    """An untouched welcome post still naming the tab by an old name is refreshed, not kept as a user edit."""
+    old = WELCOME_CONTENT.replace("**Settings → Models**", f"**Settings → {old_tab}**")
     assert old != WELCOME_CONTENT
     columns = {**seed_mod._post_columns(uuid.UUID(int=0), None), "content": old,
                "reading_time_minutes": seed_mod._reading_time_minutes(old)}

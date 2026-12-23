@@ -5,33 +5,35 @@ import { FileText } from 'lucide-react'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useSystemRole } from '@/contexts/role-context'
+import { useMarketplaceItemPages } from '@/hooks/use-marketplace-api'
 import { useInstallPlaybookFromMarketplace } from '@/hooks/use-playbook-api'
 import { ViewPlaybookModal } from '@/components/workflows/view-playbook-modal'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { PLAYBOOK_TYPE } from './access/public-shapes'
+import { ListEnd } from '@/components/shared/list-end'
 import { MarketplaceItemModal } from './marketplace-item-modal'
-import { PlaybookGridCard, PlaybookListRow, PlaybookTypeFilter } from './marketplace-playbook-cards'
+import { VisitorCatalogError } from './public/visitor-catalog-error'
+import { PlaybookGridCard, PlaybookListRow } from './marketplace-playbook-cards'
 
 interface MarketplacePlaybooksTabProps {
   searchQuery: string
 }
 
 const PLAYBOOKS_TAB = 'recipes'
-const PLAYBOOKS_LIMIT = 50
+const PLAYBOOKS_PAGE = 50
 
 export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTabProps) {
   const [viewMode, setViewMode] = useViewMode('mp-recipes')
-  const [selectedType, setSelectedType] = useState('all')
   const [installingPlaybookId, setInstallingRecipeId] = useState<number | null>(null)
   const [selectedPlaybook, setSelectedRecipe] = useState<any>(null)
   const [showViewModal, setShowViewModal] = useState(false)
   const queryClient = useQueryClient()
   const installMutation = useInstallPlaybookFromMarketplace()
   // Signed out on SaaS: the public reads, and every add goes to sign-in (PRD-270 §5.7).
-  const { signedIn, requireSignIn, source } = useMarketplaceAccess()
+  const { signedIn, requireSignIn } = useMarketplaceAccess()
   const { data: iconMappings = {} } = useSystemIcons(signedIn)
 
   // Admin check (same pattern as agents tab)
@@ -40,10 +42,14 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
   // fresh local install sees Import from GitHub; a Clerk email domain never did.
   const { isAdmin } = useSystemRole()
 
-  const { data: recipes = [], isLoading } = useQuery({
-    queryKey: ['marketplacePlaybooks', selectedType, searchQuery, source.kind],
-    queryFn: () => source.items({ type: PLAYBOOK_TYPE, search: searchQuery || undefined, limit: PLAYBOOKS_LIMIT }),
+  const pages = useMarketplaceItemPages({
+    queryKey: ['marketplacePlaybooks', searchQuery],
+    type: PLAYBOOK_TYPE,
+    search: searchQuery || undefined,
+    pageSize: PLAYBOOKS_PAGE,
+    ...(signedIn ? {} : { retry: false }),
   })
+  const { items: recipes, isLoading, isError, isFetching, refetch } = pages
 
   const handleViewPlaybook = (recipe: any) => {
     setSelectedRecipe(recipe)
@@ -77,8 +83,7 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <PlaybookTypeFilter selected={selectedType} onSelect={setSelectedType} />
+      <div className="flex items-center justify-end gap-4">
         <ViewToggle value={viewMode} onChange={setViewMode} />
       </div>
 
@@ -96,6 +101,8 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
             ))}
           </div>
         )
+      ) : !signedIn && isError ? (
+        <VisitorCatalogError subject="Playbooks" retrying={isFetching} onRetry={() => void refetch()} />
       ) : recipes.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
@@ -116,6 +123,8 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
           ))}
         </div>
       )}
+
+      <ListEnd shown={recipes.length} total={pages.total} hasMore={pages.hasMore} busy={pages.loadingMore} onMore={() => void pages.showMore()} />
 
       {/* View Recipe Modal; signed out, the item dialog (its steps aren't public) */}
       {!signedIn && showViewModal && selectedPlaybook && (

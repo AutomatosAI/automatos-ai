@@ -2,7 +2,7 @@
 /**
  * PRD-261: test.yml starts frontend-ci for a pull request only when one of its files matches
  * FRONTEND_PATHS. Several frontend tests read server files as text so that drift fails them:
- * scan-report.test.ts reads review_stage.py and scan.py, appearance-tab.test.tsx reads optin.py,
+ * scan-report.test.ts reads review_stage.py and scan.py, theme-section.test.tsx reads optin.py,
  * validator-parity.test.ts the validators, the api-client theme tests the dicts their types
  * mirror. A pull request that changes only such a file has to start frontend-ci too. Otherwise
  * the drift turns up later, as an unrelated red on the next pull request that touches frontend/.
@@ -27,7 +27,7 @@ const PY_LITERAL = /['"](\w+\.py)['"]/g
 const SOURCE_FILE = /\.(ts|tsx|js|mjs)$/
 const TEST_FILE = /\.test\.[jt]sx?$/
 const TESTS_DIR = '__tests__'
-/** Modules scan-report.test.ts and appearance-tab.test.tsx read: the scan must keep finding them. */
+/** Modules scan-report.test.ts and theme-section.test.tsx read: the scan must keep finding them. */
 const KNOWN_MODULE_STEMS = ['review_stage', 'scan', 'optin']
 /** A theme module no frontend test reads, which the lane must not match. */
 const UNREAD_MODULE = `${THEMES_PY}/not_read_by_the_frontend.py`
@@ -35,8 +35,12 @@ const UNREAD_MODULE = `${THEMES_PY}/not_read_by_the_frontend.py`
 const OTHER_SERVER_FILES = [
   'orchestrator/reports/route-manifest.json', // scripts/check-route-contract.js, the api-client route tests
   'orchestrator/contracts/page-manifest.json', // lib/__tests__/page-manifest-contract.test.ts
+  'orchestrator/contracts/a2ui-pages-catalogue.json', // lib/a2ui/__tests__/catalogue-contract.test.ts
   'orchestrator/tests/fixtures/themes/cases.json', // validator-parity.test.ts, contrast-parity.test.ts
   'orchestrator/tests/fixtures/themes/look-storage.json', // lib/theme-host/looks/__tests__/hello-looks.ts
+  'orchestrator/services/themes/data/studio_presets.json', // lib/studio-look/__tests__/contract-data.test.ts
+  'orchestrator/services/themes/data/studio_fonts.json', // lib/studio-look/__tests__/contract-data.test.ts
+  'orchestrator/services/themes/data/studio_look_limits.json', // lib/studio-look/__tests__/contract-data.test.ts
   'orchestrator/core/auth/step_up.py', // lib/theme-host/__tests__/api-hint.test.ts
   'orchestrator/core/cli_presets.py', // lib/__tests__/session-clis.test.ts
   'e2e/browser/fixtures/hello-a09b/boot.json', // boot-server.test.ts, hello-looks.ts

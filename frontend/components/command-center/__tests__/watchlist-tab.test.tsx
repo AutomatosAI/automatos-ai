@@ -4,7 +4,7 @@
  * Empty state is honest ("Nothing being watched"); a populated list renders
  * title/type/status/last-check/score columns off the watch registry shape
  * (score is the backend's x10 display string); rows link to the watched
- * mission / playbook execution; cancel goes through the house confirm
+ * work; cancel goes through the house confirm
  * primitive (PRD-169 -- no window.confirm) and calls the cancel mutation;
  * closed watches offer no cancel.
  */
@@ -87,10 +87,11 @@ describe('WatchlistTab -- PRD-204 S11', () => {
     setWatches([watch()])
     render(<WatchlistTab />)
     expect(screen.getByText('Watch: Draft the Q4 memo')).toBeInTheDocument()
-    expect(screen.getByText('mission')).toBeInTheDocument()
+    // PRD-292 §4.7: the type and the missing score in words, not `mission` and "unscored".
+    expect(screen.getByText('Mission')).toBeInTheDocument()
     expect(screen.getByText('watching')).toBeInTheDocument()
     expect(screen.getByText(/minutes ago/)).toBeInTheDocument()
-    expect(screen.getByText('unscored')).toBeInTheDocument()
+    expect(screen.getByText('Not scored')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Cancel/ })).toBeInTheDocument()
   })
 
@@ -111,23 +112,24 @@ describe('WatchlistTab -- PRD-204 S11', () => {
     expect(screen.queryByRole('button', { name: /Cancel/ })).not.toBeInTheDocument()
   })
 
-  it('links the row to the watched mission / playbook execution', () => {
+  // PRD-315 2.25: a mission's row landed on the Missions list, and a run's address named a run nothing read.
+  it('links each row to the work it watches', () => {
     setWatches([
       watch(),
-      watch({
-        id: 'w-3',
-        title: 'Watch: Weekly digest',
-        target_type: 'playbook_execution',
-        target_id: 'exec-9',
-      }),
+      watch({ id: 'w-3', title: 'Watch: Weekly digest', target_type: 'playbook_execution', target_id: 'exec-9', playbook_id: 7 }),
+      watch({ id: 'w-6', title: 'Watch: Deleted run', target_type: 'playbook_execution', target_id: 'exec-1', playbook_id: null }),
+      watch({ id: 'w-4', title: 'Watch: Friday post', target_type: 'scheduled_playbook', target_id: '7' }),
+      watch({ id: 'w-5', title: 'Watch: Price list', target_type: 'board_task', target_id: '42' }),
     ])
     render(<WatchlistTab />)
     expect(
       screen.getByRole('link', { name: 'Watch: Draft the Q4 memo' }),
-    ).toHaveAttribute('href', '/assignments?tab=missions&mission=run-42')
-    expect(
-      screen.getByRole('link', { name: 'Watch: Weekly digest' }),
-    ).toHaveAttribute('href', '/assignments?tab=playbooks&execution=exec-9')
+    ).toHaveAttribute('href', '/missions/run-42')
+    expect(screen.getByRole('link', { name: 'Watch: Weekly digest' })).toHaveAttribute('href', '/activity/execution?id=exec-9&recipeId=7')
+    // The run's page is empty without its Playbook, so a run that is gone opens the list.
+    expect(screen.getByRole('link', { name: 'Watch: Deleted run' })).toHaveAttribute('href', '/assignments?tab=playbooks')
+    expect(screen.getByRole('link', { name: 'Watch: Friday post' })).toHaveAttribute('href', '/assignments?tab=playbooks&id=7')
+    expect(screen.getByRole('link', { name: 'Watch: Price list' })).toHaveAttribute('href', '/command-center/board?task_id=42')
   })
 
   it('cancel rides the house confirm primitive and calls the mutation', async () => {

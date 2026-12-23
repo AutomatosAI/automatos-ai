@@ -48,6 +48,8 @@ STEP_WORK_KEYS = ("objective", "description", "does", "task", "output", "prompt_
 STEP_AGENT_KEYS = ("agent", "agent_name", "agent_id", "assigned_agent", "assigned_agent_name")
 STEP_WAITS_KEYS = ("pause_before_start", "pause_after", WAIT_FOR_ME, "wait", "requires_approval")
 STEPS_HEADING = "The owner's steps, in order:"
+# PRD-299 Wave 2: a server key's steps are its request on record, never the owner's words.
+KEY_STEPS_HEADING = "The steps a server key sent with this mission, in order:"
 STAFFING_NOT_USED = ("staffing named no agent's work, so it pinned nobody: each step goes to the agent that fits "
                      "it. To pin one, give each agent its work, in the owner's words: "
                      "[{\"agent\": \"Analyst\", \"does\": \"works out the coffee\"}].")
@@ -132,7 +134,13 @@ def _steps_text(steps: Any) -> Tuple[str, bool]:
             text = str(step).strip()
         if text:
             lines.append(f"{n}. {text}")
-    return (STEPS_HEADING + "\n" + "\n".join(lines)) if lines else "", waits
+    return (_steps_heading() + "\n" + "\n".join(lines)) if lines else "", waits
+
+
+def _steps_heading() -> str:
+    from core.security.surface import server_key_turn
+
+    return KEY_STEPS_HEADING if server_key_turn() else STEPS_HEADING
 
 
 def _tags(tags: Any) -> List[str]:

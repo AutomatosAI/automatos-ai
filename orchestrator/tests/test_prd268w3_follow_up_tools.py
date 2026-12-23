@@ -35,6 +35,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine, text
+from tests.helpers_audit_rows import remove_audit_rows
 
 SCHEDULE, LIST, CANCEL = "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up"
 REASON = "Check whether the Lisbon card moved; Ana said the landlord may pull out"
@@ -111,7 +112,8 @@ def _chat(s, ws, user):
 
 def _sweep(new_session, workspaces, clerks):
     s = new_session.sweep()
-    for table in ("audit_logs", "agent_scheduled_tasks", "proactive_person_settings", "chats", "workspace_members",
+    remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:w)", w=workspaces)
+    for table in ("agent_scheduled_tasks", "proactive_person_settings", "chats", "workspace_members",
                   "agents"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = ANY(:w)"), {"w": workspaces})
@@ -139,6 +141,7 @@ def team(engine, new_session, monkeypatch):
     s.commit()
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: team.mode["value"] if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: team.mode["value"])
     monkeypatch.setattr(ScheduledTaskService, "_register_with_scheduler",
                         lambda self, *args: team.registered.append(args))
     monkeypatch.setattr(ScheduledTaskService, "_reschedule", lambda self, *args: team.unscheduled.append(args))
@@ -627,7 +630,7 @@ def test_the_check_in_surface_offers_none_of_the_chat_only_tools_and_the_lane_re
     )
     from modules.tools.discovery.platform_executor import PlatformActionExecutor
 
-    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies"}
+    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies", "platform_ask_interview"}
     registry = get_action_registry()
     for name in CHAT_ONLY_ACTIONS:
         action = registry.get(name)

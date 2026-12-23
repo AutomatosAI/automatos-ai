@@ -47,6 +47,8 @@ LEDGER_DRIFTED = "drifted"
 LEDGER_WITHDRAWN = "withdrawn"
 LEDGER_RAISE_FAILED = "raise_failed"
 LEDGER_ROLLED_BACK = "rolled_back"
+# harness_task_ledger.target_slug: as long as system_prompts.slug.
+TARGET_SLUG_MAX_CHARS = 120
 
 # harness_runs.status: a run in flight, the two ends a run that passes the
 # dormancy check reaches, and the dormant ends of one that does not.
@@ -81,6 +83,10 @@ class HarnessTaskLedger(Base):
     value_at_apply = Column(JSONB, nullable=True)
     frozen_ref_start = Column(DateTime(timezone=True), nullable=True)
     frozen_ref_end = Column(DateTime(timezone=True), nullable=True)
+    # PRD-294 US-303: a change to a stored prompt names its slug here (install-wide, so
+    # target_agent_id stays NULL); an agent's change leaves it NULL. The Alembic revision
+    # prd294_w3_harness_target_slug_20261205 adds the same column.
+    target_slug = Column(String(TARGET_SLUG_MAX_CHARS), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("workspace_id", "board_task_id", name="uq_harness_task_ledger_task"),

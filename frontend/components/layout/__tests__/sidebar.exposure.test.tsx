@@ -33,7 +33,7 @@ describe('Sidebar — what the plan shows, as served (US-024)', () => {
     expect(screen.queryByText('Team Management')).toBeNull()
     // Ungated surfaces remain on the rail.
     expect(screen.getByText('Chat')).toBeInTheDocument()
-    expect(screen.getByText('Command Centre')).toBeInTheDocument()
+    expect(screen.getByText('Command Center')).toBeInTheDocument()
     expect(screen.getByText('Marketplace')).toBeInTheDocument()
   })
 

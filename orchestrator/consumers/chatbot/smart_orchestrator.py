@@ -173,6 +173,8 @@ class SmartChatOrchestrator:
         attachment_ids: Optional[List[str]] = None,
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
+        driving_user_id: Optional[int] = None,
+        is_super_admin: bool = False,
         llm_manager: Optional[Any] = None,
     ) -> OrchestratedRequest:
         """
@@ -272,6 +274,8 @@ class SmartChatOrchestrator:
             user_name=self.state.user_name,
             # PRD-206 S7: the driving human for the Q7 private-scope guard.
             viewer_subject_id=viewer_subject_id,
+            driving_user_id=driving_user_id,
+            is_super_admin=is_super_admin,
             llm_manager=llm_manager,  # PRD-285 §5.5: sized to the call's own model
         )
 

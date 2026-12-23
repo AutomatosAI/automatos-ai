@@ -37,7 +37,7 @@ from .base import LaunchContext, Prepared, PresetAdapter, Refusal, Reply, ToolCl
 log = logging.getLogger("automatos.cli_host.adapters.antigravity")
 
 VERSION_FLOOR: Tuple[int, int, int] = (1, 5, 20)
-LAST_VERIFIED_VERSION: Tuple[int, int, int] = (1, 5, 20)
+LAST_VERIFIED_VERSION: Tuple[int, int, int] = (1, 5, 25)
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _WARNED_NEWER_VERSIONS: set = set()
 
@@ -184,15 +184,16 @@ class AntigravityAdapter(PresetAdapter):
         return Refusal(probe.code, probe.refusal)
 
     def preflight(self) -> Optional[Refusal]:
-        if self._platform != "darwin":
+        if self._platform not in ("darwin", "linux"):
             return Refusal("antigravity_platform_unverified",
-                           "Antigravity CLI Session Mode is currently verified on macOS only (PRD-283 S2.2).")
-        if not self.resolve_binary():
+                           "Antigravity CLI Session Mode is currently verified on macOS and Linux only (PRD-283 S2.2).")
+        binary = self.resolve_binary()
+        if not binary:
             return Refusal("antigravity_missing", self.preset.install_hint or "Antigravity CLI is not installed")
         refusal = self._too_old() or self.logged_in()
         if refusal is not None:
             return refusal
-        reason = sandbox_unavailable_reason(self.sandbox, platform=self._platform)
+        reason = sandbox_unavailable_reason(self.sandbox, platform=self._platform, binary=binary)
         return Refusal("antigravity_sandbox_unavailable", reason) if reason else None
 
     # ── launch ──────────────────────────────────────────────────────────────

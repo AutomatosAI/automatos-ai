@@ -4,6 +4,8 @@ agent out, so an app only it needs is not shown as needing a connection (PRD-286
 """
 from __future__ import annotations
 
-INACTIVE_AGENT_STATUSES = frozenset({"inactive", "disabled", "paused", "archived", "suspended"})
+# PRD-290 D4: the status a module sets on its agents while it is off (one of the statuses above).
+MODULE_PAUSED_STATUS = "paused"
+INACTIVE_AGENT_STATUSES = frozenset({"inactive", "disabled", MODULE_PAUSED_STATUS, "archived", "suspended"})
 
-__all__ = ["INACTIVE_AGENT_STATUSES"]
+__all__ = ["INACTIVE_AGENT_STATUSES", "MODULE_PAUSED_STATUS"]

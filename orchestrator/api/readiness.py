@@ -3,9 +3,8 @@
 * ``GET /api/readiness`` — ``Readiness@1``: the workspace's last check while it is held (the
   check window), else a check now.
 * ``POST /api/readiness/check`` — "Check again": a check now, held for the next ``GET``.
-  Limited per workspace to ``readiness_check`` in ``DEFAULT_LIMITS``, counted in the shared
-  Redis window by ``RateLimitStore`` (the ``api/mobile_devices.py`` pattern; Redis
-  unreachable lets the check through and logs an ERROR naming this limiter). Over it is 429
+  Limited per workspace to ``readiness_check`` in ``DEFAULT_LIMITS``, the one allowance
+  ``platform_get_readiness`` spends too (``services.readiness.limit``). Over it is 429
   ``{"code": "checked_recently", "detail"}`` with ``Retry-After``, and nothing is checked.
 
 Any member of the workspace, in both editions; a caller with no workspace is 404
@@ -21,23 +20,20 @@ from typing import Any, Dict, Optional, Union
 from fastapi import APIRouter, Depends, Header
 from fastapi.responses import JSONResponse
 
-from api.widgets.rate_limit import RateLimitStore
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
-from core.security.rate_limiter import DEFAULT_LIMITS
 from modules.proactive.locale import request_locale
-from services.readiness import service
+from services.readiness import limit, service
 from services.readiness.strings import CHECKED_RECENTLY, NO_WORKSPACE, say
 
 router = APIRouter(prefix="/api/readiness", tags=["readiness"])
 
 # Every workspace role holds it.
 MEMBER_PERMISSION = "members:read"
-RATE_LIMITER_LABEL = "readiness check rate limiter"
 HTTP_NOT_FOUND, HTTP_TOO_MANY_REQUESTS = 404, 429
 
 # Module-level so a test can hand it a fake Redis (RateLimitStore's redis_factory seam).
-_rate_store = RateLimitStore()
+_rate_store = limit.store
 
 
 def _refused(locale: str, code: str, status_code: int, headers: Optional[Dict[str, str]] = None) -> JSONResponse:
@@ -47,13 +43,10 @@ def _refused(locale: str, code: str, status_code: int, headers: Optional[Dict[st
 
 def _checked_recently(workspace_id: Any, locale: str) -> Optional[JSONResponse]:
     """429 once this workspace has spent its checks in the window, else None (and the check counted)."""
-    limit, window = DEFAULT_LIMITS[service.CHECK_OPERATION]
-    allowed, _limit, _remaining, reset_seconds = _rate_store.check(
-        f"{service.CHECK_OPERATION}:{workspace_id}", limit, window, label=RATE_LIMITER_LABEL,
-    )
-    if allowed:
+    retry_after = limit.spend_a_check(workspace_id, _rate_store)
+    if retry_after is None:
         return None
-    return _refused(locale, CHECKED_RECENTLY, HTTP_TOO_MANY_REQUESTS, {"Retry-After": str(reset_seconds)})
+    return _refused(locale, CHECKED_RECENTLY, HTTP_TOO_MANY_REQUESTS, {"Retry-After": str(retry_after)})
 
 
 @router.get("", response_model=None)

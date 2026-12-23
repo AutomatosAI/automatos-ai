@@ -24,13 +24,11 @@ from core.security.end_user_turn import IN_A_ROOM, keys_own_turn
 from core.security.room_turn import RoomTurn, room_turn
 from tests.test_afp_keys_own_turn_stores_no_memory import (ASKED, PERSONS_LEAN_REQUEST, SAID, _memory_plane,
                                                            _post_response, _section_for, _settled, _turn_service)
-from tests.test_afp_keys_own_turn_stores_no_memory import no_live_eval  # noqa: F401 - fixture used by name
 from tests.test_afp_product_turn_holds import WS, _checkpoint_seams, _every_write, _Plane, _smart_memory
 
 ASKER, OTHER_PERSON = 9, 12
 ROOM = RoomTurn(room_id="5d1c2f9e-0000-4000-8000-000000000001", workspace_id=WS, asker_id=ASKER, agent_id=42)
 PERSON = LeanRequest()
-FIXTURES = (no_live_eval,)
 
 
 def _private(owner: int, words: str) -> dict:
@@ -63,7 +61,7 @@ def test_every_write_a_turn_can_make_reaches_no_store_in_a_room(monkeypatch, in_
 
 
 @pytest.mark.asyncio
-async def test_everything_after_a_rooms_reply_writes_no_memory(no_live_eval):
+async def test_everything_after_a_rooms_reply_writes_no_memory():
     _store, service, written = _memory_plane()
     with room_turn(ROOM):
         assert await _post_response(service, PERSONS_LEAN_REQUEST) == []

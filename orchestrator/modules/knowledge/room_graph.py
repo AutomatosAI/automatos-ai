@@ -9,6 +9,12 @@ node. A node or edge that names no document is shown only when the platform drew
 starts with ``PLATFORM_SOURCE``: the roster, the blueprints, the database schema, the connected apps); any
 other (an older build, an upload named by file only) is hidden. A check that fails hides everything a
 document drew.
+
+PRD-299 US-301: a server key's turn reads the graph through the same view, with one rule more: it reads only what
+the documents it may read drew. Nothing the platform drew itself (a node or an edge whose ``source_file`` starts
+with ``PLATFORM_SOURCE``) is shown on its turn: the agents, the blueprints, the database schema and the connected
+apps are other categories' records, each read through its own actions under its own scope. Every other turn (a
+room's, a person's) reads exactly what it read before.
 """
 from __future__ import annotations
 
@@ -42,27 +48,36 @@ def readable_documents(document_ids: Iterable[Any]) -> Set[str]:
         db.close()
 
 
-def _shown(attrs: Dict[str, Any], readable: Set[str]) -> bool:
+def _platform_drawn(attrs: Dict[str, Any]) -> bool:
+    return str(attrs.get("source_file") or "").startswith(PLATFORM_SOURCE)
+
+
+def _shown(attrs: Dict[str, Any], readable: Set[str], platform_shown: bool = True) -> bool:
     from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR
 
+    if not platform_shown and _platform_drawn(attrs):
+        return False
     source = attrs.get(SOURCE_DOC_ATTR)
     if source is None:
-        return str(attrs.get("source_file") or "").startswith(PLATFORM_SOURCE)
+        return _platform_drawn(attrs)
     return str(source) in readable
 
 
 def room_view(graph: Any) -> Any:
-    """A copy of ``graph`` with only what a room's turn may read."""
+    """A copy of ``graph`` with only what a room's turn may read; on a server key's turn (PRD-299), also without
+    anything the platform drew itself."""
+    from core.security.surface import server_key_turn
     from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR
 
+    platform_shown = not server_key_turn()
     named = [attrs.get(SOURCE_DOC_ATTR) for _, attrs in graph.nodes(data=True)]
     named += [edge[-1].get(SOURCE_DOC_ATTR) for edge in graph.edges(data=True)]
     readable = readable_documents(d for d in named if d is not None)
     visible = [node for node, attrs in graph.nodes(data=True)
-               if not attrs.get("team_access") and _shown(attrs, readable)]
+               if not attrs.get("team_access") and _shown(attrs, readable, platform_shown)]
     view = graph.subgraph(visible).copy()
     edges = list(view.edges(keys=True, data=True) if view.is_multigraph() else view.edges(data=True))
-    view.remove_edges_from([edge[:-1] for edge in edges if not _shown(edge[-1], readable)])
+    view.remove_edges_from([edge[:-1] for edge in edges if not _shown(edge[-1], readable, platform_shown)])
     return view
 
 

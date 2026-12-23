@@ -108,7 +108,10 @@ English or Portuguese (Brazil) by `Accept-Language` (or the body's `locale`). An
 403.
 
 Roles: `workspace:manage` is owners and admins; `agents:execute` adds editors; `members:read` is every role.
-"Answerer" (`require_workspace_answerer`) is an owner, admin, editor or the super admin.
+"Answerer" (`require_workspace_answerer`) is an owner, admin, editor or the super admin. It is the approvals rule;
+questions on `/api/v1/approval-grants` follow their own (PRD-292): every role reads them and members answer them too,
+except question cards answered as approvals (held commands, session plans, brand kit proposals), which stay with Answerer.
+The routes below keep Answerer.
 
 | Method and path | Auth | Returns | Refusals |
 |---|---|---|---|
@@ -116,7 +119,7 @@ Roles: `workspace:manage` is owners and admins; `agents:execute` adds editors; `
 | `POST /api/proactive/suggestions/{suggestion_id}/start` `{via?}` | Answerer | `{suggestion, opens}`; `opens` is `{type: 'board_task', board_task_id}` or `{type: 'chat', suggestion_id}` | 404 `not_found`; 409 `already_started`, `already_hidden`, `expired`, `not_available`, `spend_ceiling`; 503 `unavailable` |
 | `POST /api/proactive/suggestions/{suggestion_id}/hide` `{reason?, via?}` | Answerer; the addressee, or an owner or admin | `{suggestion}` | 403 `not_yours`; 404 `not_found`; 409 `already_started`, `expired`; 503 `unavailable` |
 | `GET /api/proactive/runs?since=&limit=` | `workspace:manage` | `{runs}` since `since` (7 days default), 200 default, 500 max | 404 `no_workspace`, 503 `unreadable` |
-| `GET /api/proactive/settings` | `workspace:manage` | `{enabled, caps, platform_caps, effective_mode}` | 404 `no_workspace`, 409 `caps_stored_wrong`, 503 `settings_unreadable` |
+| `GET /api/proactive/settings` | `members:read` (editors and viewers read it for Settings → Auto, read-only) | `{enabled, caps, platform_caps, effective_mode}` | 404 `no_workspace`, 409 `caps_stored_wrong`, 503 `settings_unreadable` |
 | `PUT /api/proactive/settings` `{enabled?, caps?}` | `workspace:manage` | `{enabled, caps, platform_caps}`; audited | 422 `caps_looser`, `caps_wrong`; 503 `settings_unavailable` |
 | `GET /api/proactive/me` | `members:read` | `{paused, quiet_start, quiet_end, timezone, effective_mode}` | 403 `no_person`, 503 `settings_unreadable` |
 | `PUT /api/proactive/me` `{paused?, quiet_start?, quiet_end?, timezone?}` | `members:read` | `{paused, quiet_start, quiet_end, timezone}`; audited | 422 on a partial or equal pair of times; 403 `no_person`; 503 `settings_unavailable` |
@@ -154,6 +157,8 @@ client that doesn't know a part type drops it and shows the text.
 | `calibration@1` | A calibration (origin `calibration`) | The `Calibration@1` |
 | `reply_chips@1` | A chat turn that offered chips (`consumers/chatbot/turn_parts.py`) | `{replies}` |
 | `follow_up@1` | A chat turn that scheduled a follow-up | `{follow_up_id, at}` |
+| `dashboard_card@1` | A chat turn whose `platform_show_dashboard_tile` succeeded (PRD-300, 13 Dec 2026); at most one, the last, after the turn's other parts | `{title, described_as, document}`: a one-tile dashboard document, layout and feed definition only, never a figure; at most 16 KiB. The web chat reads its figures through `POST /api/dashboards/draft`; Automatos Go draws no dashboard yet, so it drops the part and shows the text |
+| `grill_me_card@1` | A chat or room turn whose `platform_ask_interview` succeeded (PRD-306, while `GRILL_ME_CARDS_ENABLED` is on); at most one, the last, after every other part | `{card_id, title, context, questions, target_task_id, target_deliverable_id, target_task_label, target_deliverable_label, locked, answers, answered_by, answered_at}`; at most 16 KiB before it is answered. Its live frame also carries `message_id`. `PATCH /api/chat/messages/{message_id}/interviews/{card_id}` with `{answers}` locks it once (409 after) and answers `{card, follow_up, linked_writes, linked_write_skipped}`; the client sends `follow_up` as the person's own message. A client that doesn't know the part shows the reply's text |
 
 `services/chat_parts.py` `STRUCTURED_PART_TYPES` is the list a background post may carry: `brief@1`, `suggestion@1`,
 `calibration@1`.

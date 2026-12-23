@@ -35,7 +35,7 @@ from core.utils.background_tasks import launch_guarded
 from core.cli_runtime import RUNTIME_API, RUNTIME_CLI, runtime_kind_of  # PRD-234 S1a
 from services.board_consent import (  # PRD-234: a human's board action is the approval
     WHY_ASSIGNED_BY_HAND, WHY_MOVED_TO_IN_PROGRESS, WHY_RUN_NOW, actor_ref as _operator_ref,
-    consent_for_created_ticket, record_operator_consent,
+    consent_for_created_ticket, filed_by_a_person, record_operator_consent,
 )
 from services.board_dispatcher import RUN_ID_KEY, notify_task_available
 from services.run_callbacks import sends_run_callback
@@ -43,7 +43,9 @@ from services.ticket_redo import RUN_NOW, SENT_BACK, SENT_BACK_WITHOUT_A_NOTE, r
 from services.brand_hooks import a_cards_answer_is_on_brand  # brand kit at generation (night 9b)
 from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
+from core.services.prompt_registry import collect_prompt_reads, live_prompt
 from services.board_task_view import board_dict, enrich_with_agents
+from services.mission_card_key_view import as_the_caller_reads  # a key reads why a Mission stopped as one sentence
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
 from services.ticket_numbers import ticket_label, ticket_number, title_or_number  # PRD-252 R4
 from services.board_events import board_event_stream, notify_board_event
@@ -54,6 +56,7 @@ from services.board_drag_rules import (  # PRD-252 R6
     UNFINISHED_BY_HAND, drag_refusal, question_refusal,
 )
 from api import board_task_patch  # F259: the general PATCH's checks and writes
+from api.board_task_planning import answers_text, plan_questions_messages, plan_refine_messages  # PRD-294 §4.5
 from api.board_card_moves import after_its_action, approve_outside_review, call_off, done_by_hand, its_merge_stands, left_as_it_is  # F294
 from api.board_mission_card import (  # F291: a mission's card waiting for its plan
     approve_from_its_card, is_mission_card, mission_card_refusal, start_its_mission, starts_its_mission,
@@ -89,7 +92,8 @@ MAX_REVIEW_FEEDBACK_CHARS = 4000
 # than a silent 200 (F060).
 PATCHABLE_TASK_FIELDS = frozenset({
     "title", "description", "status", "blocked_reason", "priority", "review_mode",
-    "assigned_agent_id", "result", "error_message", "tags", "planning_data",
+    "assigned_agent_id", "owner_user_id", "reviewer_user_id", "expected_version",
+    "result", "error_message", "tags", "planning_data",
     "note", "review_feedback",
 })
 VALID_PRIORITIES = {"urgent", "high", "medium", "low"}
@@ -287,6 +291,16 @@ async def create_task(
     from api.board_task_create import created_ticket_answer, file_ticket, new_ticket_columns
 
     task = file_ticket(db, ctx, new_ticket_columns(db, ctx.workspace_id, await request.json()))
+    if isinstance(task.description, str) and "@" in task.description:
+        from core.auth.principal import resolve_user_pk
+        from services.board_mentions import notify_board_mentions
+
+        notified = notify_board_mentions(
+            db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
+            (task.description,), author_user_id=resolve_user_pk(db, ctx),
+        )
+        if notified:
+            db.commit()
     return {**created_ticket_answer(db, task), **card_assignment_warning(db, task)}
 
 
@@ -324,10 +338,18 @@ def list_tasks(
         tasks = open_tasks + finished
     else:
         tasks = query.order_by(BoardTask.created_at.desc()).offset(offset).limit(limit).all()
-    return {
-        "tasks": enrich_with_agents(tasks, db, ctx.workspace_id),
-        "total": total,
-    }
+    served = enrich_with_agents(tasks, db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
+    return {"tasks": as_the_caller_reads(db, ctx, served), "total": total}
+
+
+def _viewer_user_id_for_tasks(db: Session, ctx: RequestContext) -> Optional[int]:
+    """Resolve the person id for room-membership visibility on task views; None for server/SDK keys."""
+    from core.auth.principal import resolve_user_pk
+    from core.auth.server_key_gate import is_server_key
+
+    if is_server_key(ctx):
+        return None
+    return resolve_user_pk(db, ctx)
 
 
 # F225: the board windows only these; every other ticket is open and always shown.
@@ -408,8 +430,8 @@ def get_task(
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    enriched = enrich_with_agents([task], db, ctx.workspace_id)
-    detail = dict(enriched[0])
+    enriched = enrich_with_agents([task], db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
+    detail = dict(as_the_caller_reads(db, ctx, enriched)[0])
     detail["cost"] = ticket_cost(db, task.id)
     return detail
 
@@ -473,6 +495,58 @@ def ticket_cost(db: Session, task_id: int) -> Dict[str, Any]:
     }
 
 
+def _lock_task_for_patch(
+    db: Session,
+    ctx: RequestContext,
+    task_id: int,
+    body: Dict[str, Any],
+    if_match: Optional[str],
+) -> BoardTask:
+    """Lock ``task_id`` non-blockingly (F209) inside ``ctx.workspace_id`` and enforce optimistic version."""
+    from services.optimistic_lock import assert_lock_version, parse_expected_version
+
+    task = db.query(BoardTask).filter(
+        BoardTask.id == task_id,
+        BoardTask.workspace_id == ctx.workspace_id,
+    ).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if isinstance(db, Session):
+        _hold_before_starting(db, task)
+    expected_version = parse_expected_version(body.get("expected_version"), if_match)
+    assert_lock_version(
+        task.lock_version,
+        expected_version,
+        resource=f"Board task #{task.id}",
+        updated_by=None,
+        updated_at=task.updated_at,
+    )
+    return task
+
+
+def _notify_patch_mentions(
+    db: Session,
+    ctx: RequestContext,
+    task: BoardTask,
+    body: Dict[str, Any],
+    *,
+    prev_description: Optional[str] = None,
+) -> None:
+    fields = ("note", "review_feedback")
+    mention_texts = [body.get(k) for k in fields if isinstance(body.get(k), str)]
+    if isinstance(body.get("description"), str) and body.get("description") != prev_description:
+        mention_texts.append(body["description"])
+    if not mention_texts:
+        return
+    from core.auth.principal import resolve_user_pk
+    from services.board_mentions import notify_board_mentions
+
+    notify_board_mentions(
+        db, ctx.workspace_id, task.id, task.title or f"Task #{task.id}",
+        mention_texts, author_user_id=resolve_user_pk(db, ctx),
+    )
+
+
 @router.patch("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:update"))])
 async def update_task(
     task_id: int,
@@ -487,25 +561,29 @@ async def update_task(
     it, Run now's start and Cancel's stop. A refusal comes before anything is
     committed, and the fields it carried are not stored either.
     """
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
     body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object")
+
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     was = task.status
     new_status = board_task_patch.patch_status(db, task, body)
     agent = board_task_patch.patch_agent(db, ctx.workspace_id, task, body)
     board_task_patch.refuse_the_patch(db, task, body, new_status, agent, ctx=ctx)
+    board_task_patch.patch_human_assignees(db, ctx.workspace_id, task, body)
 
     if "assigned_agent_id" in body:
-        board_task_patch.note_the_assign(db, task, agent)  # F294: the card says who it went to
+        board_task_patch.note_the_assign(db, task, agent, ctx=ctx)  # F294: the card says who it went to
         task.assigned_agent_id = agent
-    board_task_patch.patch_fields(task, body)
+        if agent is not None:
+            board_task_patch.mark_left_inbox(task)
+    prev_description = task.description
+    board_task_patch.patch_fields(task, body, ctx=ctx)
+    task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
+    _notify_patch_mentions(db, ctx, task, body, prev_description=prev_description)
     if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition
         await _dispatch_task_complete(db, ctx.workspace_id, task)
 
@@ -519,8 +597,8 @@ async def update_task(
             and task.assigned_agent_id and task.source_type != "recipe":
         # F275: the owner's Assign is their approval, as creating it assigned is
         # (PRD-234 D16): #0192 waited on grant #1220 for the owner's own click.
-        consent_for_created_ticket(db, workspace_id=ctx.workspace_id, task=task,
-                                   actor=_operator_ref(ctx), why=WHY_ASSIGNED_BY_HAND)
+        consent_for_created_ticket(db, workspace_id=ctx.workspace_id, task=task, actor=_operator_ref(ctx),
+                                   why=WHY_ASSIGNED_BY_HAND, by_a_person=filed_by_a_person(ctx))
         _note_no_host_for_cli(db, task)  # F272: the line says who it waits for now, as on create
         # PRD-161: assigning notifies the dispatch loop (single spine); the loop
         # claims 'assigned' tasks only, so re-assigning a running task is a no-op.
@@ -535,25 +613,82 @@ async def update_task(
     return {**board_dict(task, ticket_number(db, task)), **({"message": said} if said else {}), **warned}
 
 
-@router.delete("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:delete"))])
+@router.delete("/{task_id}", dependencies=[Depends(require_workspace_permission("missions:update"))])
 def delete_task(
     task_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Delete a board task."""
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
+    """Delete a board task.
 
-    db.delete(task)
+    Callers with ``missions:delete`` (owner/admin) may delete any task in the workspace.
+    An ``editor`` (PRD-304 Wave 2) may delete only an ``inbox`` draft task they created
+    (route-level ownership check — never widens global ``missions:delete``).
+    """
+    from core.auth.workspace_permission import workspace_permission_granted
+    from services.board_task_delete import delete_board_task
+
+    if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "missions:delete"):
+        from services.optimistic_lock import first_for_update
+
+        task = first_for_update(
+            db.query(BoardTask).filter(
+                BoardTask.id == task_id,
+                BoardTask.workspace_id == ctx.workspace_id,
+            )
+        )
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if not _is_editor_own_unstarted_inbox_draft(db, ctx, task):
+            raise HTTPException(status_code=403, detail="Permission denied: missions:delete")
+
+    deleted = delete_board_task(db, ctx.workspace_id, task_id)
+    if not deleted["success"]:
+        raise HTTPException(status_code=404, detail=deleted["error"])
     db.commit()
+    return deleted
 
-    logger.info("[BoardTasks] Deleted task %d", task.id)
-    return {"success": True, "deleted_id": task_id}
+
+def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
+    """True only when ``task`` is an unexecuted ``inbox`` draft created by the authenticated caller."""
+    planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+    runtime = task.runtime_ref if isinstance(task.runtime_ref, dict) else {}
+    has_runtime_history = any(runtime.get(k) for k in ("run_id", "cancelled", "session_notes", "host_id"))
+    return (
+        task.status == "inbox"
+        and task.created_by_type == "user"
+        and task.assigned_agent_id is None
+        and task.started_at is None
+        and task.completed_at is None
+        and task.blocked_at is None
+        and (task.attempts or 0) == 0
+        and not (task.result or "").strip()
+        and not (task.error_message or "").strip()
+        and not (task.review_feedback or "").strip()
+        and not (task.blocked_reason or "").strip()
+        and not planning.get("previous_runs")
+        and not planning.get(board_task_patch.EVER_LEFT_INBOX_KEY)
+        and not has_runtime_history
+        and _caller_owns_board_task(db, ctx, task)
+    )
+
+
+def _caller_owns_board_task(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
+    """True when ``task.created_by_id`` names the authenticated person (by PK, Clerk ID, or email)."""
+    from core.auth.actor import resolve_recorded_person
+    from core.auth.principal import resolve_user_pk
+
+    recorded = str(task.created_by_id or "").strip()
+    if not recorded:
+        return False
+    caller_uid = resolve_user_pk(db, ctx)
+    if caller_uid is not None:
+        if recorded in {str(caller_uid), f"user:{caller_uid}"}:
+            return True
+        if resolve_recorded_person(db, recorded) == caller_uid:
+            return True
+    clerk_uid = getattr(getattr(ctx, "user", None), "clerk_user_id", None)
+    return bool(clerk_uid and recorded == clerk_uid)
 
 
 # ── Status shortcut (drag-and-drop) ─────────────────────────────────
@@ -725,7 +860,7 @@ async def approve_task(
     if is_mission_card(task):  # F291: Approve on a mission's card approves its waiting plan
         return approve_from_its_card(db, ctx, task, note=note)
     if task.status != "review":  # F294: in words; a card that finished by itself keeps the note
-        return approve_outside_review(db, task, note)
+        return await approve_outside_review(db, ctx, task, note)
     by_a_person = done_by_hand(db, ctx, task)  # PRD-256 US-005 (#0065): a person's closes it; any other's needs it
     action_result, approval_action = None, (task.planning_data or {}).get("approval_action")
 
@@ -1018,6 +1153,7 @@ def _redispatch_task(db: Session, task: BoardTask) -> bool:
         return False
     task.runtime_ref = {**(task.runtime_ref or {}), RUN_ID_KEY: None}
     task.planning_data = with_link(getattr(task, "planning_data", None))  # PRD-256 O4: linked to this request too
+    board_task_patch.mark_left_inbox(task)
     task.status = "assigned"
     task.lease_until = None
     task.attempts = 0
@@ -1177,17 +1313,13 @@ async def update_task_status(
     progress is Run Now; a move into Cancelled is Cancel (F245); a move that
     needs a verdict is refused, naming the button that gives it.
     """
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-
     body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object")
+
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     new_status = _text_of(body.get("status"), "status")
-    if new_status == "in_progress" and task.status != "in_progress":
-        _hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
     if new_status not in VALID_STATUSES:
         raise HTTPException(status_code=422, detail=f"Invalid status: {new_status}")
     refusal = drag_refusal(task, new_status, running=_running_now(db, task),
@@ -1195,9 +1327,10 @@ async def update_task_status(
         or done_refusal(db, task, new_status, ctx=ctx)  # PRD-256 US-005: only a person's skips the artifact
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
+    task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason"))
     if moved is not None:
-        return moved
+        return {**moved, "lock_version": int(task.lock_version or 1)}
 
     # PRD-128: dispatch task_complete on drag-to-done transitions
     if new_status == "done":
@@ -1211,7 +1344,7 @@ async def update_task_status(
     )
     db.commit()
     db.refresh(task)
-    return {"id": task.id, "status": task.status}
+    return {"id": task.id, "status": task.status, "lock_version": task.lock_version}
 
 
 def _move_by_hand(db: Session, ctx: RequestContext, task: BoardTask, new_status: str,
@@ -1252,6 +1385,8 @@ def _set_status_by_hand(task: BoardTask, new_status: str, blocked_reason: Any, *
         task.error_message = None
         task.result = None
     task.status = new_status
+    if old_status != "inbox" or new_status != "inbox":
+        board_task_patch.mark_left_inbox(task)
     end_session_claim(task, old_status, new_status)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)
@@ -1490,6 +1625,9 @@ def _board_task_blocked_pending_approval(
                 f"Awaiting human approval (grant #{grant_id}): {outcome.reason}"
             )
             db.commit()
+            from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+            notify_room_of_ticket_state(db, task, state="approval_pending", detail=outcome.reason)
             logger.info(
                 "[BoardTasks] task %s blocked pending approval grant #%s",
                 task_id, grant_id,
@@ -1733,6 +1871,9 @@ async def finalize_board_task_run(
         )[:500]
         task.completed_at = datetime.now(timezone.utc)
         db.commit()
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="failed", detail=task.error_message)
         await _dispatch_task_failed(db, workspace_id, task)
         # Surface failures the same way successes are surfaced. The result text is
         # blanked (the error is on the task); the session facts stay so a failed
@@ -1753,6 +1894,9 @@ async def finalize_board_task_run(
             event="task_cancelled",
         )
         db.commit()
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="cancelled")
         # PRD-238 S5: "supervised — I'll report back when it's done" must hold
         # for EVERY ending. A cancelled session only fired a board event; its
         # watch stayed `watching` forever and the chat never heard. Fail-soft,
@@ -1780,6 +1924,9 @@ async def finalize_board_task_run(
     # across a suspension here either.
     if await park_if_the_result_asks(db, task=task, workspace_id=workspace_id, agent_id=agent_id,
                                      output=str(llm_text or ""), exec_result=exec_result):
+        from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+        notify_room_of_ticket_state(db, task, state="approval_pending", detail=getattr(task, "blocked_reason", None))
         return task.status
     if file_check is not None:
         task.result = f"{task.result or ''}\n\n{file_check.note}".strip()
@@ -1822,6 +1969,9 @@ async def finalize_board_task_run(
     # report. Before, the same interruption lost the result too: the ticket stayed
     # in_progress and the boot reaper failed it.
     db.commit()
+    from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+    notify_room_of_ticket_state(db, task, state=status)
     # PRD-128: dispatch task_complete only on terminal 'done'
     if status == "done":
         await _dispatch_task_complete(db, workspace_id, task)
@@ -1851,8 +2001,10 @@ async def _named_file_check(db: Session, task_id: int, workspace_id: str, llm_te
         return None
 
 
-def _park_over_budget(db: Session, task_id: int, reason: str) -> None:
-    """Hold a ticket that would have started over the day's ceiling.
+def _park_over_budget(db: Session, task_id: int, reason: str, *, run_id: Optional[str] = None) -> None:
+    """Hold a ticket that would have started over the day's ceiling, or that the
+    workspace's spending limit stopped (PRD-307). ``run_id``: only while the ticket
+    is still on that run (F209).
 
     ``blocked`` with the reason on it, so the board says why. PRD-252 R3: the
     hold is marked, and the dispatch loop sends the ticket back to Assigned
@@ -1862,6 +2014,8 @@ def _park_over_budget(db: Session, task_id: int, reason: str) -> None:
     try:
         task = db.query(BoardTask).get(task_id)
         if not task or task.status not in ("assigned", "in_progress"):
+            return
+        if run_id is not None and (task.runtime_ref or {}).get(RUN_ID_KEY) != run_id:
             return
         task.status = "blocked"
         task.blocked_at = datetime.now(timezone.utc)
@@ -1888,6 +2042,7 @@ def _launch_task_execution(
     review_mode: str = "auto",
     attachment_ids: Optional[list] = None,  # PRD-127
     run_id: Optional[str] = None,  # F209: the run this launch is; finalize writes only for it
+    caller_context: Optional[Dict[str, Any]] = None,  # PRD-297 US-401: person who confirmed room ticket
 ):
     """Launch agent execution for a board task as a background coroutine."""
 
@@ -1929,23 +2084,65 @@ def _launch_task_execution(
                 db.close()
                 return
 
+            # PRD-307: at the workspace's own limit the ticket waits, as at the operator's ceiling above.
+            from services.budgets.errors import stopped_by_limit
+            from services.budgets.holds import why_not_start
+
+            at_limit = await asyncio.to_thread(why_not_start, workspace_id, f"board task {task_id}")
+            if at_limit:
+                _park_over_budget(db, task_id, at_limit, run_id=run_id)
+                return  # the finally below ends the heartbeat and the session
+
             from modules.agents.factory.agent_factory import AgentFactory
             from services.draft_guides import guides_for_draft
+            from services.rooms.ticket_handoff import (
+                confirmer_ineligible_reason,
+                notify_room_of_ticket_state,
+                task_caller_context,
+            )
+
+            task_row = db.get(BoardTask, task_id)
+            ineligible = confirmer_ineligible_reason(db, task_row)
+            if ineligible is not None and task_row is not None:
+                task_row.status = "failed"
+                task_row.result = ineligible
+                db.commit()
+                notify_room_of_ticket_state(db, task_row, state="failed", detail=ineligible)
+                heartbeat.cancel()
+                db.close()
+                return
 
             # F201: a draft for a customer is written from the workspace's guides.
             run_prompt = await guides_for_draft(db, workspace_id, agent_id, prompt)
+            resolved_caller = caller_context
+            if resolved_caller is None:
+                resolved_caller = task_caller_context(db, task_row)
+            run_context: Dict[str, Any] = {
+                "source": "board_task",
+                "task_id": task_id,
+                "workspace_id": workspace_id,
+            }
+            planning = getattr(task_row, "planning_data", None)
+            handoff = planning.get("alert_handoff") if isinstance(planning, dict) else None
+            raw_cap = handoff.get("token_budget_cap") if isinstance(handoff, dict) else None
+            if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0:
+                run_context["token_budget_cap"] = raw_cap
+            if resolved_caller:
+                run_context["caller_context"] = resolved_caller
             factory = AgentFactory(db_session=db)
             exec_result = await factory.execute_with_prompt(
                 agent=agent_id,
                 prompt=run_prompt,
-                context={
-                    "source": "board_task",
-                    "task_id": task_id,
-                    "workspace_id": workspace_id,
-                },
+                context=run_context,
                 use_memory=False,
                 attachment_ids=attachment_ids,  # PRD-127
             )
+
+            if stopped_by_limit(exec_result):  # PRD-307: it waits, or a person decides; it did not fail
+                from services.budgets.ticket_holds import hold_ticket
+
+                await hold_ticket(db, task_id, exec_result, run_id=run_id, park=_park_over_budget)
+                return
 
             # PRD-234 S1a: ONE completion writer for both runtimes (an API run
             # here, a CLI-host result via api/cli_hosts). Behaviour is the PRD-171
@@ -1987,6 +2184,9 @@ def _launch_task_execution(
                     task.error_message = plain_failure(e)[:500]
                     task.completed_at = datetime.now(timezone.utc)
                     db.commit()
+                    from services.rooms.ticket_handoff import notify_room_of_ticket_state
+
+                    notify_room_of_ticket_state(db, task, state="failed", detail=task.error_message)
                     await _dispatch_task_failed(db, workspace_id, task)
                     # Surface failures the same way successes are surfaced.
                     await _auto_create_task_report(
@@ -2074,42 +2274,15 @@ async def plan_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. The user wants to create a task for an AI agent.\n"
-        "Generate exactly 3-4 multiple choice questions to clarify the task scope.\n\n"
-        "Return JSON ONLY in this format:\n"
-        "{\n"
-        '  "questions": [\n'
-        "    {\n"
-        '      "id": "q1",\n'
-        '      "question": "What is the scope?",\n'
-        '      "options": ["Option A", "Option B", "Option C"],\n'
-        '      "default": 0\n'
-        "    }\n"
-        "  ],\n"
-        '  "suggested_title": "A clear task title",\n'
-        '  "suggested_priority": "medium"\n'
-        "}"
-    )
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-questions")  # the stored prompt, live (PRD-294 §4.2)
 
-    # PRD-164 S1 (Q61): ground the questions in what the platform knows —
-    # workspace knowledge, prior mission failures, roster.
-    messages = [{"role": "system", "content": system}]
-    planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
-    if planning_context:
-        messages.append({
-            "role": "system",
-            "content": (
-                f"{planning_context}\n\n"
-                "Use this platform context: ground your questions in the "
-                "workspace's actual documents and agents, and if similar work "
-                "previously failed, ask questions that steer the task away "
-                "from the failed approach."
-            ),
-        })
-    messages.append({"role": "user", "content": f"Plan this task: {raw_prompt}"})
+        # PRD-164 S1 (Q61): ground the questions in what the platform knows —
+        # workspace knowledge, prior mission failures, roster.
+        planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
+        messages = plan_questions_messages(system.text, raw_prompt, planning_context)
 
-    response = await llm.generate_response(messages=messages)
+        response = await llm.generate_response(messages=messages)
 
     # Extract text from response
     text = _extract_llm_text(response)
@@ -2154,28 +2327,12 @@ async def refine_task(
         request_type="planning",
     )
 
-    system = (
-        "You are a task planning assistant. Based on the user's task description and their answers "
-        "to clarifying questions, generate a refined, clear task description that an AI agent can execute.\n\n"
-        "Return JSON ONLY:\n"
-        "{\n"
-        '  "title": "Clear task title",\n'
-        '  "description": "Detailed task description with specific instructions based on the answers",\n'
-        '  "priority": "medium",\n'
-        '  "suggested_tags": ["tag1", "tag2"]\n'
-        "}"
-    )
+    with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
+        system = await asyncio.to_thread(live_prompt, "task-plan-refine")  # the stored prompt, live (PRD-294 §4.2)
 
-    answers_text = "\n".join(
-        [f"Q: {a.get('question', '')} -> A: {a.get('answer', '')}" for a in answers]
-    )
-
-    response = await llm.generate_response(
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": f"Original request: {raw_prompt}\n\nAnswers:\n{answers_text}"},
-        ]
-    )
+        response = await llm.generate_response(
+            messages=plan_refine_messages(system.text, raw_prompt, answers_text(answers))
+        )
 
     text = _extract_llm_text(response)
 

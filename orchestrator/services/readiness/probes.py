@@ -17,6 +17,10 @@
   was silently off on a self-hosted install). Each loads its provider once, so a key added
   after one loaded reads "needs setup" until a restart, as memory itself does. A check-in's
   field memory embeds too. Loading them reads settings and the key store.
+* ``questions_channel`` — where Auto's questions (``platform_notify_owner``) go: ready when they
+  stay in the app (no outside channel chosen) or the platform their send picks has a connected
+  channel in the workspace; needs setup when a chosen channel is not connected
+  (``services.readiness.questions_channel``). Reads the workspace's settings and its channels.
 
 Each runs on its own session, opened and closed by the runner. A probe returns what it
 found; an error it cannot place escapes to the runner, which logs it and reads the item as
@@ -42,6 +46,7 @@ from services.proactive.runner import heartbeat_llm
 from services.push import consent
 from services.push.expo import EXPO_SEND_URL
 from services.readiness import items as i
+from services.readiness import questions_channel as questions
 from services.readiness.items import NEEDS_SETUP, READY, Finding, Item
 
 logger = logging.getLogger(__name__)
@@ -89,7 +94,7 @@ def model_route(db: Session, workspace_id: UUID) -> Finding:
     except ValueError:
         return Finding(NEEDS_SETUP, i.MODEL_UNSET, fix=i.CHOOSE_MODEL)
     named = _model_named(manager.config)
-    if not manager.config.api_key:
+    if not manager.config.api_key and not getattr(manager.config, "workload_identity", False):
         return Finding(NEEDS_SETUP, i.MODEL_NO_KEY, fix=i.ADD_KEY, where=named)
     return Finding(READY, i.MODEL_READY, where=named)
 
@@ -136,10 +141,23 @@ def embeddings(db: Session, workspace_id: UUID) -> Finding:
     return Finding(NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY)
 
 
+def questions_channel(db: Session, workspace_id: UUID) -> Finding:
+    """Where Auto's questions go (``services.readiness.questions_channel``). No outside channel chosen is a
+    working state: the questions stay in the app, ready, with its own sentence. A channel chosen and not
+    connected needs setting up; the finding names the platform."""
+    platform = questions.question_platform(questions.workspace_settings(db, workspace_id))
+    if platform is None:
+        return Finding(READY, i.QUESTIONS_IN_APP)
+    if not questions.reaches(db, workspace_id, platform):
+        return Finding(NEEDS_SETUP, i.QUESTIONS_NOT_CONNECTED, fix=i.CONNECT_CHANNEL, where=platform)
+    return Finding(READY, i.QUESTIONS_READY, where=platform)
+
+
 ITEMS = (
     Item(i.CORE, (i.FOR_BRIEF, i.FOR_VOICE, i.FOR_PUSH, i.FOR_CHECK_IN), core),
     Item(i.MODEL_ROUTE, (i.FOR_BRIEF, i.FOR_CHECK_IN), model_route),
     Item(i.WEB_SEARCH, (i.FOR_VOICE,), web_search),
     Item(i.PUSH, (i.FOR_PUSH,), push),
     Item(i.EMBEDDINGS, (i.FOR_CHECK_IN,), embeddings),
+    Item(i.QUESTIONS_CHANNEL, (i.FOR_CHECK_IN,), questions_channel),
 )

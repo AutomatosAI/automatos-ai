@@ -36,7 +36,8 @@ never what it holds. Included by automatos.validateApi and the worker's template
 
 {{/*
 Stops the render on a LOG_LEVEL the API cannot use, naming the value's key and never what it
-holds. Included by automatos.validateApi.
+holds. In enterprise, stops on DEBUG unless config.ALLOW_DEBUG_LOGS is truthy. Included by
+automatos.validateApi.
 */}}
 {{- define "automatos.validateLogLevel" -}}
 {{- $config := .Values.config | default dict -}}
@@ -44,6 +45,10 @@ holds. Included by automatos.validateApi.
 {{- $level := get $config "LOG_LEVEL" | toString | trim | upper -}}
 {{- if and $level (not (has $level (include "automatos.logLevels" . | splitList " "))) }}
 {{- fail "config.LOG_LEVEL must be DEBUG, INFO, WARNING, WARN, ERROR, CRITICAL or FATAL, or unset for INFO" }}
+{{- end }}
+{{- $allowDebug := has (get $config "ALLOW_DEBUG_LOGS" | default "" | toString | trim | lower) (list "1" "true" "yes" "on") -}}
+{{- if and (eq $level "DEBUG") (include "automatos.enterprise" .) (not $allowDebug) }}
+{{- fail "config.LOG_LEVEL cannot be DEBUG in the enterprise edition unless config.ALLOW_DEBUG_LOGS is true" }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -54,5 +59,14 @@ holds. Included by automatos.validateApi.
 {{- if hasKey $config "LOG_FORMAT" }}
 - name: LOG_FORMAT
   value: {{ get $config "LOG_FORMAT" | toString | quote }}
+{{- end }}
+{{- end }}
+
+{{/* The worker's ALLOW_DEBUG_LOGS, from config.ALLOW_DEBUG_LOGS; nothing when it is unset. */}}
+{{- define "automatos.workerAllowDebugLogsEnv" -}}
+{{- $config := .Values.config | default dict -}}
+{{- if hasKey $config "ALLOW_DEBUG_LOGS" }}
+- name: ALLOW_DEBUG_LOGS
+  value: {{ get $config "ALLOW_DEBUG_LOGS" | toString | quote }}
 {{- end }}
 {{- end }}

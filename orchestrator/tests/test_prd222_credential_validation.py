@@ -73,6 +73,10 @@ class _KeysDB:
     def query(self, _model):
         return _FakeQuery(self._ws)
 
+    def execute(self, *_args, **_kwargs):
+        """The save's look-up of the person behind the request (PRD-293 US-210): nobody is found."""
+        return SimpleNamespace(fetchone=lambda: None)
+
     def add(self, obj):
         self.added.append(obj)
         if getattr(obj, "id", None) is None:

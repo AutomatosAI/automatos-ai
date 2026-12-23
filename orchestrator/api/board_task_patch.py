@@ -18,17 +18,42 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
+from services.key_work_marks import WORDED_BY_KEYS
+from services.module_host.module_keys import without_host_tags
+from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
 FIELDS_AS_SENT = ("description", "priority", "review_mode", "result", "error_message", "tags", "planning_data")
+EVER_LEFT_INBOX_KEY = "_ever_left_inbox"
+_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY, WORDED_BY_KEYS)
+
+
+def mark_left_inbox(task: BoardTask) -> None:
+    """Stamp an immutable server marker once ``task`` has left ``inbox`` or been dispatched."""
+    current = task.planning_data if isinstance(task.planning_data, dict) else {}
+    if not current.get(EVER_LEFT_INBOX_KEY):
+        task.planning_data = {**current, EVER_LEFT_INBOX_KEY: True}
+
+
+def _merge_preserved_planning_data(existing: Any, incoming: Any) -> Any:
+    """Preserve server-managed ``planning_data`` markers across user PATCHes (even ``{}`` or ``None``)."""
+    from services.rooms.ticket_handoff import ROOM_HANDOFF_KEY, strip_room_handoff
+
+    cleaned = strip_room_handoff(incoming)
+    if isinstance(cleaned, dict):
+        cleaned = {k: v for k, v in cleaned.items() if k != EVER_LEFT_INBOX_KEY}
+    prev = existing if isinstance(existing, dict) else {}
+    preserved = {k: prev[k] for k in (ROOM_HANDOFF_KEY, *_SERVER_PLANNING_KEYS) if prev.get(k) is not None}
+    if not preserved:
+        return cleaned
+    if isinstance(cleaned, dict):
+        return {**cleaned, **preserved}
+    return dict(preserved)
 
 
 def patch_status(db: Session, task: BoardTask, body: Dict[str, Any]) -> Optional[str]:
     """The status this PATCH sets, checked, or None when it sets none."""
     from api import board_tasks as bt
-
-    if body.get("status") == "in_progress" and task.status != "in_progress":
-        bt._hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins
 
     # F060: this route accepted any key, returned 200 and echoed the task back,
     # while storing only the eleven fields below. `review_feedback` — the field
@@ -62,11 +87,15 @@ def patch_agent(db: Session, workspace_id: Any, task: BoardTask, body: Dict[str,
     if "assigned_agent_id" not in body:
         return task.assigned_agent_id
     agent_id = bt._agent_id_of(body["assigned_agent_id"])
-    if agent_id is not None and not db.query(Agent).filter(
-        Agent.id == agent_id,
-        Agent.workspace_id == workspace_id,
-    ).first():
+    if agent_id is None:
+        return None
+    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == workspace_id).first()
+    if not agent:
         raise HTTPException(status_code=404, detail="Assigned agent not found in workspace")
+    # PRD-290 US-103: a new assignee its module paused takes no ticket (409, as a create says it)
+    paused = agent_pause_refusal(db, agent) if agent_id != task.assigned_agent_id else None
+    if paused is not None:
+        raise HTTPException(status_code=409, detail=paused)
     return agent_id
 
 
@@ -94,6 +123,52 @@ def refuse_the_patch(db: Session, task: BoardTask, body: Dict[str, Any], new_sta
         raise HTTPException(status_code=409, detail=refusal)
 
 
+_MAX_INT4 = 2_147_483_647
+
+
+def _parse_optional_user_id(raw: Any, field_name: str) -> Optional[int]:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (bool, float)):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null")
+    try:
+        uid = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be an integer user id or null") from exc
+    if uid < 1 or uid > _MAX_INT4:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a positive integer")
+    return uid
+
+
+def patch_human_assignees(db: Session, workspace_id: Any, task: BoardTask, body: Dict[str, Any]) -> None:
+    """Validate and store ``owner_user_id`` / ``reviewer_user_id`` strictly for active workspace members."""
+    from sqlalchemy import text
+
+    validated: Dict[str, Optional[int]] = {}
+    for field in ("owner_user_id", "reviewer_user_id"):
+        if field not in body:
+            continue
+        uid = _parse_optional_user_id(body[field], field)
+        if uid is not None:
+            member = db.execute(
+                text(
+                    "SELECT 1 FROM workspace_members wm "
+                    "JOIN users u ON u.id = wm.user_id "
+                    "WHERE wm.workspace_id = CAST(:ws AS uuid) "
+                    "  AND wm.user_id = :uid "
+                    "  AND wm.is_active = TRUE "
+                    "  AND u.is_active IS NOT FALSE "
+                    "LIMIT 1"
+                ),
+                {"ws": str(workspace_id), "uid": uid},
+            ).fetchone()
+            if not member:
+                raise HTTPException(status_code=404, detail=f"{field} is not an active member of this workspace")
+        validated[field] = uid
+    for field, uid in validated.items():
+        setattr(task, field, uid)
+
+
 def check_fields(body: Dict[str, Any]) -> None:
     """A field the PATCH can't store as sent is a 422."""
     from api import board_tasks as bt
@@ -106,8 +181,37 @@ def check_fields(body: Dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=f"Invalid review_mode: {body['review_mode']}")
 
 
-def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
-    """Write the fields the PATCH sets, all but its agent and its status."""
+def _operator_note_by(ctx: Any) -> str:
+    """Attribute a human operator note to ``user:<id>`` on multi-person human sessions, else ``'you'``.
+
+    Supports Clerk (``clerk``) and Enterprise OIDC browser sessions (``session``). Uses
+    ``claimed_user_pk`` on the session lane (where ``ctx.user.id`` holds email) and refuses any
+    identifier containing ``'@'`` so raw email PII is never stored in
+    ``runtime_ref.session_notes[].by``.
+    """
+    from core import editions
+    from core.auth.principal import CLERK_AUTH_TYPE, claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+    from services.board_consent import actor_from_user_id
+
+    if ctx is None or not editions.current().multi_person:
+        return "you"
+    auth_type = getattr(ctx, "auth_type", None)
+    if auth_type not in (CLERK_AUTH_TYPE, SESSION_AUTH_TYPE):
+        return "you"
+    uid: Any = claimed_user_pk(ctx) if auth_type == SESSION_AUTH_TYPE else None
+    if uid is None:
+        uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
+    if uid is None and auth_type == CLERK_AUTH_TYPE:
+        uid = getattr(getattr(ctx, "user", None), "id", None)
+    if not uid or "@" in str(uid):
+        return "you"
+    return actor_from_user_id(uid)
+
+
+def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> None:
+    """Write the fields the PATCH sets, all but its agent and its status. A tag only the module host
+    gives (``module:<id>``, ``module-install``) that the body sent is dropped."""
     from api import board_tasks as bt
 
     if "review_feedback" in body:
@@ -119,9 +223,12 @@ def patch_fields(task: BoardTask, body: Dict[str, Any]) -> None:
         task.title = bt._text_of(body["title"], "title")
     for field in FIELDS_AS_SENT:
         if field in body:
-            setattr(task, field, body[field])
+            value = body[field] if field != "tags" else without_host_tags(body[field])   # never a host's tag
+            if field == "planning_data":
+                value = _merge_preserved_planning_data(task.planning_data, value)
+            setattr(task, field, value)
     if body.get("note"):
-        add_operator_note(task, body["note"])
+        add_operator_note(task, body["note"], by=_operator_note_by(ctx))
 
 
 def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Optional[str]) -> None:
@@ -137,7 +244,7 @@ def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Opt
     add_operator_note(task, closed_without(db, task) or "")
 
 
-def note_the_assign(db: Session, task: BoardTask, agent: Optional[int]) -> None:
+def note_the_assign(db: Session, task: BoardTask, agent: Optional[int], *, ctx: Any = None) -> None:
     """F294 (#0313, #0332): the board's Assign says on the card who it went to, as
     Auto's does ("Auto · Gave this to Analyst, in chat."). Nothing when the agent is
     the same."""
@@ -145,10 +252,10 @@ def note_the_assign(db: Session, task: BoardTask, agent: Optional[int]) -> None:
 
     said = assign_note(db, task.workspace_id, task.assigned_agent_id, agent)
     if said:
-        add_operator_note(task, said)
+        add_operator_note(task, said, by=_operator_note_by(ctx))
 
 
-def add_operator_note(task: BoardTask, note: Any) -> None:
+def add_operator_note(task: BoardTask, note: Any, *, by: str = "you") -> None:
     """An operator note — a remark on the ticket that is NOT a rejection.
 
     Night 1 (2026-09-18): the only way to say anything to a ticket was to
@@ -161,11 +268,12 @@ def add_operator_note(task: BoardTask, note: Any) -> None:
     note_text = str(note).strip()[:bt.MAX_TASK_NOTE_CHARS]
     if not note_text:
         return
+    author = (by or "").strip() or "you"
     ref = dict(task.runtime_ref or {})
     ref["session_notes"] = (ref.get("session_notes") or []) + [{
         "note": note_text,
         "at": datetime.now(timezone.utc).isoformat(),
-        "by": "you",
+        "by": author,
     }]
     task.runtime_ref = ref   # rebuilt, never mutated in place (JSONB)
 

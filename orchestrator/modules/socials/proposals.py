@@ -18,7 +18,7 @@ propose nothing. Pure over what the caller read.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from statistics import mean
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -126,6 +126,12 @@ def proposals(plan: Any, posts: Sequence[ReadPost]) -> List[Proposal]:
     rows = plans.cadence_rows(plan)
     found = [_time_proposal(rows, posts), _format_proposal(rows, posts), _angle_proposal(plans.validate_sources(plan.sources), posts)]
     return [item for item in found if item is not None]
+
+
+def recent(db: Any, plan: Any, now: datetime) -> List[Proposal]:
+    """The plan's proposals from its posts of the last ``LOOKBACK_DAYS`` before ``now``: what ``GET
+    .../proposals`` and ``platform_get_social_plan_insights`` both answer (PRD-299 Wave 4)."""
+    return proposals(plan, read_posts(db, plan, now - timedelta(days=LOOKBACK_DAYS)))
 
 
 def _aware(moment: Optional[datetime]) -> datetime:

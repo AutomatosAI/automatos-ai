@@ -55,6 +55,21 @@ describe('S10 global search — behaviour', () => {
     expect(result.current.error).toBeNull()
   })
 
+  it('PRD-291 US-111: picking an agent opens the agent page at /agents/<id>', async () => {
+    vi.spyOn(apiClient, 'request').mockImplementation((url: string) => {
+      if (url.startsWith('/api/agents')) return Promise.resolve([{ id: 7, name: 'Seeded Agent' }]) as any
+      return Promise.resolve([]) as any
+    })
+
+    const { result } = renderHook(() => useGlobalSearch())
+    act(() => result.current.setQuery('seeded'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+
+    expect(result.current.agents[0].path).toBe('/agents/7')
+  })
+
   it('surfaces an error when a source fails instead of blanking silently', async () => {
     vi.spyOn(apiClient, 'request').mockImplementation((url: string) => {
       if (url.startsWith('/api/agents')) return Promise.reject(new Error('boom')) as any

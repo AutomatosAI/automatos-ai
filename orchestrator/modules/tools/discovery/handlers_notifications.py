@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.board_task_numbers import numbers_its_tickets
+from modules.tools.discovery.notify_key_writes import notifies_as_the_key
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 _VALID_URGENCIES = {"low", "normal", "high", "urgent"}
 
 
+@notifies_as_the_key  # PRD-299 Wave 3: a server key's message is the key's, with no ticket for Auto
 @numbers_its_tickets  # P256-FIX-N15-9 (F429): the ticket it files is named by its board number too
 async def notify_owner(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Send a message to the workspace owner via their configured channel.

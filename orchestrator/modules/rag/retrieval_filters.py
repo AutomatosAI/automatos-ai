@@ -39,7 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, List, Optional, Sequence, Set
 
-from core.security.room_turn import in_a_room_turn
+from core.security.surface import reads_only_the_shared
 from core.team_access import normalize_teams
 
 
@@ -126,7 +126,7 @@ def build_retrieval_filters(
         raw_terms = [context["team"]]
 
     return RetrievalFilters(workspace_id=ws or "", team_terms=normalize_teams(raw_terms),
-                            shared_only=in_a_room_turn())
+                            shared_only=reads_only_the_shared())
 
 
 # --- Scope application ------------------------------------------------------

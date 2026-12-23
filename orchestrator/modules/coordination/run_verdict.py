@@ -39,6 +39,7 @@ closes by outcome (v1 semantics) instead of blocking the watch forever.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -48,10 +49,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from config import Config
+from core.services.prompt_registry import live_prompt
 from modules.coordination.verification import (
     _extract_judge_json,
     _select_verifier_model,
 )
+from services.budgets.errors import SpendingStop
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +79,18 @@ DIMENSION_WEIGHTS: Dict[str, float] = {dim: 1.0 / len(ALL_DIMENSIONS) for dim in
 MAX_OUTPUT_CHARS = 12000
 # Per-task / per-step excerpt cap when composing the run output bundle.
 EXCERPT_CHARS = 600
+
+
+def _review_of(step_result: Dict[str, Any]) -> Dict[str, Any]:
+    """PRD-298: a review step's verdict and outcome, and a redone step's round,
+    for the step record, so a repeated order reads as a send-back."""
+    review = step_result.get("review")
+    shown: Dict[str, Any] = {}
+    if isinstance(review, dict):
+        shown["review"] = {"verdict": review.get("verdict"), "outcome": review.get("outcome")}
+    if "review_round" in step_result:
+        shown["review_round"] = step_result["review_round"]
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -182,26 +197,9 @@ def _compact(value: Any, limit: int = EXCERPT_CHARS) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Judge prompt
+# Judge prompt: the system prompt is the stored prompt "run-judge" (PRD-294
+# §4.2); the JSON shape the parser reads is the user prompt's, code.
 # ---------------------------------------------------------------------------
-
-_RUN_JUDGE_SYSTEM_PROMPT = """\
-You are a business-quality reviewer for an AI agent platform. You review the
-FINAL OUTPUT of a completed unit of work (a mission or a playbook run)
-against the intent it was launched with, from the perspective of the person
-who asked for it.
-
-Rules:
-- Score each dimension 0.0 to 1.0, absolute (not relative to other runs).
-- business_usefulness: would the requester act on this as delivered?
-- completeness: does it cover everything the intent asked for?
-- evidence_quality: are claims grounded/attributed rather than asserted?
-- clarity: is it immediately understandable without cleanup?
-- actionability: are next steps / conclusions concrete and usable?
-- Shorter is not worse; longer is not better.
-- List concrete caveats the requester should know before trusting the output.
-- Return ONLY a single JSON object (no markdown, no prose outside JSON).
-"""
 
 
 def _inputs_section(inputs: Optional[Dict[str, Any]]) -> str:
@@ -448,6 +446,7 @@ class RunVerdictService:
                     "status": sr.get("status"),
                     "error": (str(sr.get("error"))[:200] if sr.get("error") else None),
                     "retries": sr.get("retries", 0),
+                    **_review_of(sr),  # PRD-298: a send-back, not a duplicate step
                 }
                 for sr in step_results
                 if isinstance(sr, dict)
@@ -580,8 +579,9 @@ class RunVerdictService:
             or "Deliver the launched work successfully."
         )
         prompt = build_run_judge_prompt(success_criteria=criteria, bundle=bundle)
+        system_prompt = await asyncio.to_thread(live_prompt, "run-judge")  # a store read, off the loop
         messages = [
-            {"role": "system", "content": _RUN_JUDGE_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt.text},
             {"role": "user", "content": prompt},
         ]
 
@@ -649,6 +649,10 @@ class RunVerdictService:
                     tokens_used=tokens_used,
                     output_hash=output_hash,
                 )
+            except SpendingStop as stop:  # PRD-307: refused before it was asked, and again if asked again
+                last_error = str(stop)
+                logger.warning("[RunVerdict] watch %s is not scored: %s", watch.id, stop)
+                break
             except Exception as exc:  # noqa: BLE001 -- judged fail-soft below
                 last_error = f"judge call failed on attempt {attempt}: {exc}"
                 logger.error(

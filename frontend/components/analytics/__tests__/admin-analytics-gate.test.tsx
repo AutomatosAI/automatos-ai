@@ -13,6 +13,17 @@ const roleRef = vi.hoisted(() => ({
   current: { systemRole: 'admin' as 'super_admin' | 'admin' | 'user', isAdmin: true, isSuperAdmin: false, isLoading: false },
 }))
 const requestMock = vi.hoisted(() => vi.fn())
+/** The address of the page: the tab that is open is kept there (PRD-315 2.33). */
+const address = vi.hoisted(() => {
+  const at = { query: '', replace: vi.fn() }
+  at.replace.mockImplementation((href: string) => { at.query = href.split('?')[1] ?? '' })
+  return at
+})
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: address.replace }),
+  useSearchParams: () => new URLSearchParams(address.query),
+}))
 
 vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => roleRef.current,
@@ -23,10 +34,10 @@ vi.mock('@/lib/api-client', () => ({
   setAdminWorkspaceOverride: vi.fn(),
 }))
 vi.mock('@/components/analytics/analytics-overview', () => ({ AnalyticsOverview: () => <div>OverviewBody</div> }))
-vi.mock('@/components/analytics/analytics-agents', () => ({ AnalyticsAgents: () => null }))
+vi.mock('@/components/analytics/analytics-agents', () => ({ AnalyticsAgents: () => <div>AgentsBody</div> }))
 vi.mock('@/components/analytics/analytics-workflows', () => ({ AnalyticsWorkflows: () => null }))
 vi.mock('@/components/analytics/analytics-documents', () => ({ AnalyticsDocuments: () => null }))
-vi.mock('@/components/analytics/analytics-costs', () => ({ AnalyticsCosts: () => null }))
+vi.mock('@/components/analytics/analytics-costs', () => ({ AnalyticsCosts: () => <div>CostsBody</div> }))
 vi.mock('@/components/analytics/analytics-composio', () => ({ AnalyticsComposio: () => null }))
 vi.mock('@/components/analytics/analytics-admin', () => ({ AnalyticsAdmin: () => <div>AdminAnalyticsBody</div> }))
 
@@ -40,6 +51,8 @@ function wrap(ui: React.ReactElement) {
 
 afterEach(() => {
   requestMock.mockReset()
+  address.replace.mockClear()
+  address.query = ''
 })
 
 describe('super-admin gating for /api/admin/analytics/dashboard', () => {
@@ -86,7 +99,9 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
     expect(toolsTab).toBeTruthy()
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/admin/analytics/dashboard?period=30d'))
 
-    fireEvent.click(toolsTab)
+    // A Radix tab opens on mouse down.
+    fireEvent.mouseDown(toolsTab, { button: 0 })
+    expect(address.query).toBe('tab=tools')
     roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
     rerender(
       <QueryClientProvider client={client}>
@@ -95,5 +110,33 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
     )
     expect(screen.queryByRole('tab', { name: /Tools & Integrations/i })).toBeNull()
     expect(screen.getByText('OverviewBody')).toBeTruthy()
+  })
+})
+
+describe('the open tab is kept in the address (PRD-315 2.33)', () => {
+  const asMember = () => { roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false } }
+
+  it('opens the tab the address names', () => {
+    asMember()
+    address.query = 'tab=costs'
+    wrap(<AnalyticsPage />)
+    expect(screen.getByText('CostsBody')).toBeTruthy()
+    expect(screen.queryByText('OverviewBody')).toBeNull()
+  })
+
+  it.each(['', 'tab=nothing', 'tab=admin', 'tab=tools'])('opens Overview for "%s"', (query) => {
+    asMember()
+    address.query = query
+    wrap(<AnalyticsPage />)
+    expect(screen.getByText('OverviewBody')).toBeTruthy()
+    expect(screen.queryByText('AdminAnalyticsBody')).toBeNull()
+  })
+
+  it('writes a picked tab to the address in place, so Back leaves the page', () => {
+    asMember()
+    wrap(<AnalyticsPage />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Agents/i }), { button: 0 })
+    expect(address.replace).toHaveBeenCalledTimes(1)
+    expect(address.replace).toHaveBeenCalledWith('/analytics?tab=agents', { scroll: false })
   })
 })

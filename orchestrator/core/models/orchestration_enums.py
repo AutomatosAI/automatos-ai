@@ -206,6 +206,8 @@ class StopReason(str, Enum):
     DEPENDENCY_FAILED = "dependency_failed"    # Upstream task failed, downstream can't run
     STALLED = "stalled"                        # PRD-164 S4: joiner halt — loop without progress, replans exhausted
     OUT_OF_CREDIT = "out_of_credit"            # F247: paused (never failed) when the AI credit ran out; Resume carries on
+    SPENDING_LIMIT = "spending_limit"          # PRD-307: paused at the workspace's spending limit; it resumes by itself
+    SPENDING_LIMIT_ASKS = "spending_limit_asks"  # PRD-307: the limit stopped a step a person must restart: Resume
 
 
 # ---------------------------------------------------------------------------
@@ -298,8 +300,9 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     # F286 (night 8): a step built from one the owner sent back waits for that redo, then runs
     # again (modules/coordination/redo_dependents), from QUEUED, COMPLETED, VERIFYING, VERIFIED or RETRYING
     TaskState.COMPLETED: frozenset({TaskState.VERIFYING, TaskState.SKIPPED, TaskState.PENDING}),
+    # PRD-307: a check the spending limit refused gave no verdict; the step waits to be checked again
     TaskState.VERIFYING: frozenset({TaskState.VERIFIED, TaskState.RETRYING, TaskState.FAILED, TaskState.SKIPPED,
-                                    TaskState.PENDING}),
+                                    TaskState.PENDING, TaskState.COMPLETED}),
     TaskState.VERIFIED: frozenset({TaskState.RETRYING, TaskState.PENDING}),  # human rejection re-queues for retry
     # skip during replan; F247: a retried mission's failed step waits to run again
     TaskState.FAILED: frozenset({TaskState.SKIPPED, TaskState.PENDING}),
@@ -313,8 +316,10 @@ ALLOWED_RUN_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
     RunState.PENDING: frozenset({RunState.PLANNING, RunState.CANCELLED}),
     RunState.PLANNING: frozenset({RunState.AWAITING_APPROVAL, RunState.RUNNING, RunState.FAILED, RunState.CANCELLED}),
     RunState.AWAITING_APPROVAL: frozenset({RunState.RUNNING, RunState.FAILED, RunState.CANCELLED}),
-    RunState.RUNNING: frozenset({RunState.PAUSED, RunState.REPLANNING, RunState.VERIFYING, RunState.FAILED, RunState.CANCELLED}),
-    RunState.PAUSED: frozenset({RunState.RUNNING, RunState.CANCELLED}),
+    # PRD-299 Wave 2: a plan a server key changes or has replanned waits for a person's approval again
+    RunState.RUNNING: frozenset({RunState.PAUSED, RunState.REPLANNING, RunState.VERIFYING, RunState.FAILED, RunState.CANCELLED,
+                                 RunState.AWAITING_APPROVAL}),
+    RunState.PAUSED: frozenset({RunState.RUNNING, RunState.CANCELLED, RunState.AWAITING_APPROVAL}),
     RunState.REPLANNING: frozenset({RunState.RUNNING, RunState.FAILED}),
     # F284 (night 8): a step the owner sends back opens a mission that finished (or stopped while
     # verifying) again, and it runs (services/mission_reopen); a cancelled one never does

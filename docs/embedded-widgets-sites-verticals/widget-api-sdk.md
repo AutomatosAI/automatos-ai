@@ -181,13 +181,13 @@ Sources: `orchestrator/api/widgets/chat.py:13-15`, `orchestrator/api/widgets/cha
 
 ---
 
-## 5. Configuration, Sites, i18n & WidgetSdkTab
+## 5. Configuration, Sites, i18n & Settings → Widget
 
 The chat router imports `resolve_ai_disclosure` from `api.widgets.config`, showing that widget chat has a configuration-backed AI disclosure path. Separately, the provided tests for `build_widget_config()` specify that public configuration includes an AI disclosure even when workspace settings are missing or empty, and that private settings such as Shopify access tokens and domains must not be projected to the browser. [orchestrator/api/widgets/chat.py:32-35](), [orchestrator/tests/test_widget_proactive_prd007.py:69-115]()
 
 The supplied configuration tests also establish that `widget_proactive` is a public projection when present in workspace settings. They do not expose the full implementation of `build_widget_config()`, so additional projection rules are not described here. [orchestrator/tests/test_widget_proactive_prd007.py:90-115]()
 
-The `WidgetSdkTab` dashboard panel and widget i18n implementation are named in the page scope, but their source files were not included in the supplied excerpts. Their component structure, localization catalog, and settings interactions therefore cannot be documented at implementation level from the available material. [orchestrator/api/widgets/chat.py:32-35]()
+A workspace's Sites (cart-idle, callback handoff, catalog sync) are set on Settings → Widget (`frontend/components/settings/sections/widget/`), described in the Sites, Callbacks & Destinations page. The widget i18n implementation is named in the page scope, but its source files were not included in the supplied excerpts, so its localization catalog cannot be documented at implementation level from the available material. [orchestrator/api/widgets/chat.py:32-35]()
 
 **Configuration projection: Natural Language Space to Code Entity Space**
 
@@ -252,6 +252,8 @@ Sources: `orchestrator/api/api_keys.py:37-57`, `orchestrator/api/widgets/auth.py
 | Missions | `missions:read`, `missions:execute` | Accepted key permission values, but do not authorize starting mission work that continues after the widget turn. [orchestrator/api/api_keys.py:50-51](), [orchestrator/tests/test_f155_widget_scopes.py:101-110]() |
 | Playbooks | `playbooks:read`, `playbooks:execute` | Accepted key permission values, but do not authorize starting playbook work that continues after the widget turn. [orchestrator/api/api_keys.py:52-53](), [orchestrator/tests/test_f155_widget_scopes.py:101-110]() |
 | Tasks | `TASKS_READ` | Included in the key permission vocabulary; its concrete value and widget route behavior are not shown in the supplied excerpts. [orchestrator/api/api_keys.py:54-57]() |
+| Rooms | `rooms:read`, `rooms:post`, `rooms:manage` | A server key's product rooms only (PRD-303), never a room of the workspace's people; an agent in a room answers in front of everyone, so app context for a room turn holds only what every member of that room may see. See [Product Rooms API](../chat-interface/product-rooms-api.md). |
+| Dashboards | `dashboards:read`, `dashboards:write` | A server key reads and builds the workspace's dashboards (PRD-300). A save is shown at once, unless the install holds page changes for approval; a delete waits for a person. No key reads a figure. See [Dashboards](../dashboards/_index.md#keys-and-agents). |
 
 Sources: `orchestrator/api/api_keys.py:37-57`, `orchestrator/tests/test_f155_widget_scopes.py:43-119`
 

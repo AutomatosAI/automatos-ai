@@ -31,6 +31,18 @@ PRD-266 D16 (Gerard, 20 Oct; reverses PRD-196's owner/admin posture for these ve
 **editor** of the workspace (or the super-admin) answers its questions and grants or
 denies its approvals; a viewer, an API key, an SDK key and the saas anonymous principal
 do not. Revoking a grant and every health tile stay behind ``require_workspace_admin``.
+
+PRD-292 (owner's decision, 4 Dec 2026): questions are read by every workspace role and answered by
+members too; approvals unchanged. An agent's question (an approval grant of kind ``question``,
+PRD-225) is read by anyone with a role in the workspace (``require_workspace_question_reader``:
+owner, admin, editor, member or viewer) and answered by an owner, admin, editor or member
+(``may_answer_workspace_questions``); a viewer reads it and does not answer it. Granting or denying
+any other grant, and everything else ``require_workspace_answerer`` gates, stays an owner's, admin's
+or editor's (``may_answer_workspace_approvals``). The grant verbs (grant, deny, answer) pick the
+rule by the grant itself (``require_grant_answerer``): a question whose answer lets work run or
+changes the workspace (a held command, a session's plan, a brand kit proposal, or a question on
+any subject but a ticket or a step) is answered as an approval. API keys, SDK keys and the saas
+anonymous principal hold no role, so every rule here refuses them, as before.
 """
 from __future__ import annotations
 
@@ -46,13 +58,26 @@ from core.auth.principal import claimed_user_pk, resolve_user_pk
 from core.auth.session_lane import SESSION_AUTH_TYPE
 from core.auth.super_admin import SUPER_ADMIN_ROLE
 from core.database.database import get_db
+from core.models.approval_grants import ApprovalGrant, answered_as_a_question
 from modules.policy.roles import WorkspaceRole
 
 # workspace_members.role values that administer a workspace.
 WORKSPACE_ADMIN_ROLES = (WorkspaceRole.OWNER.value, WorkspaceRole.ADMIN.value)
-# PRD-266 D16: the workspace_members.role values that answer questions and approvals.
+# PRD-266 D16: the workspace_members.role values that grant or deny approvals.
 WORKSPACE_ANSWERER_ROLES = (*WORKSPACE_ADMIN_ROLES, WorkspaceRole.EDITOR.value)
-ANSWERER_ONLY = "Only owners, admins and editors can answer questions."
+ANSWERER_ONLY = "Only owners, admins and editors can grant or deny approvals."
+# A workspace_members.role value the table allows beside WorkspaceRole's four (the first schema's
+# 'member'); it holds no permission of the matrix in modules.policy.roles.
+WORKSPACE_MEMBER_ROLE = "member"
+# PRD-292: the roles that answer an agent's question, and the roles that read one (every role).
+WORKSPACE_QUESTION_ANSWERER_ROLES = (*WORKSPACE_ANSWERER_ROLES, WORKSPACE_MEMBER_ROLE)
+WORKSPACE_QUESTION_READER_ROLES = (*WORKSPACE_QUESTION_ANSWERER_ROLES, WorkspaceRole.VIEWER.value)
+QUESTION_ANSWERER_ONLY = "Only owners, admins, editors and members can answer questions."
+QUESTION_READER_ONLY = "Only people in this workspace can read its questions."
+# PRD-294 D19: a HARNESS change to a stored prompt is decided by a system admin alone.
+# PRD-300: an editor can't change a dashboard, so an editor's yes doesn't either.
+DASHBOARD_CARD_ADMIN_ONLY = "Only a workspace owner or admin can decide a change to a dashboard."
+SYSTEM_ADMIN_ONLY = "Only a system admin, signed in as a person, can decide a change to a stored prompt."
 
 
 def _is_device_member_in(db, ctx: RequestContext, roles: Sequence[str]) -> bool:
@@ -111,14 +136,29 @@ def may_see_own_workspace_health(db, ctx: RequestContext) -> bool:
     return _super_admin_or_member_in(db, ctx, WORKSPACE_ADMIN_ROLES)
 
 
-def may_answer_workspace_questions(db, ctx: RequestContext) -> bool:
-    """Pure decision (PRD-266 D16): may this principal answer the workspace's
-    questions and grant or deny its approvals?
+def may_answer_workspace_approvals(db, ctx: RequestContext) -> bool:
+    """Pure decision (PRD-266 D16): may this principal grant or deny the workspace's
+    approvals (and take the other steps ``require_workspace_answerer`` gates)?
 
     Owner, admin or editor of ``ctx.workspace_id``, or the super-admin; a device by
     its bound person's role. Split out so the Needs-you counts read the same rule.
     """
     return _super_admin_or_member_in(db, ctx, WORKSPACE_ANSWERER_ROLES)
+
+
+def may_answer_workspace_questions(db, ctx: RequestContext) -> bool:
+    """Pure decision (PRD-292): may this principal answer the workspace's questions?
+
+    Owner, admin, editor or member of ``ctx.workspace_id``, or the super-admin; a device or
+    a signed-in person by their bound person's role. A viewer reads a question, never answers it.
+    """
+    return _super_admin_or_member_in(db, ctx, WORKSPACE_QUESTION_ANSWERER_ROLES)
+
+
+def may_read_workspace_questions(db, ctx: RequestContext) -> bool:
+    """Pure decision (PRD-292): may this principal read the workspace's questions? Anyone
+    with a role in ``ctx.workspace_id`` (its owner always), or the super-admin."""
+    return _super_admin_or_member_in(db, ctx, WORKSPACE_QUESTION_READER_ROLES)
 
 
 def require_workspace_admin(
@@ -138,7 +178,100 @@ def require_workspace_answerer(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db=Depends(get_db),
 ) -> RequestContext:
-    """403 unless the caller may answer this workspace's questions and approvals (D16)."""
-    if may_answer_workspace_questions(db, ctx):
+    """403 unless the caller may grant or deny this workspace's approvals (D16)."""
+    if may_answer_workspace_approvals(db, ctx):
         return ctx
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ANSWERER_ONLY)
+
+
+def require_workspace_question_reader(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db=Depends(get_db),
+) -> RequestContext:
+    """403 unless the caller may read this workspace's questions (PRD-292: any workspace role).
+    A route that also serves other grants checks ``may_answer_workspace_approvals`` for them."""
+    if may_read_workspace_questions(db, ctx):
+        return ctx
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=QUESTION_READER_ONLY)
+
+
+def _answered_as_a_question(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant ``grant_id`` names in the caller's workspace is answered by the question rule
+    (``answered_as_a_question``); False when the workspace holds no such grant."""
+    if ctx.workspace_id is None:
+        return False
+    row = (
+        db.query(ApprovalGrant.kind, ApprovalGrant.subject_type, ApprovalGrant.details)
+        .filter(ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == ctx.workspace_id)
+        .first()
+    )
+    return row is not None and answered_as_a_question(row)
+
+
+def is_system_admin_person(ctx: RequestContext) -> bool:
+    """Pure decision (PRD-294 D19): a system admin (``caller_is_admin``) signed in as a person: a Clerk
+    or session sign-in, a paired phone, or the local edition's operator. A key never is, whatever its role."""
+    from core.auth.roles import caller_is_admin
+    from services.themes.membership import PERSON_AUTH_TYPES, is_local_operator
+
+    person = getattr(ctx, "auth_type", None) in PERSON_AUTH_TYPES or is_local_operator(ctx)
+    user = getattr(ctx, "user", None)
+    return bool(person and user is not None and caller_is_admin(user))
+
+
+def _a_prompt_card(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant is the Approvals card of a HARNESS change to a stored prompt (PRD-294 D19)."""
+    from services.harness_prompt_change import is_prompt_card
+
+    return is_prompt_card(db, ctx.workspace_id, grant_id)
+
+
+def _a_dashboard_card(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant is the card of a dashboard's save, change or delete (PRD-300 §5.9)."""
+    from modules.tools.discovery.dashboard_standing import is_dashboard_card
+
+    return is_dashboard_card(db, ctx.workspace_id, grant_id)
+
+
+def require_grant_answerer(
+    grant_id: int,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db=Depends(get_db),
+) -> RequestContext:
+    """403 unless the caller may answer the grant ``grant_id`` names (grant, deny, answer).
+
+    A HARNESS change to a stored prompt (PRD-294 D19: install-wide) is decided by a system admin
+    signed in as a person, and by no one else: a workspace owner, admin or editor who is not one gets
+    ``SYSTEM_ADMIN_ONLY``. The card of a dashboard's save, change or delete (PRD-300) is an owner's or
+    admin's, as the act itself is. A plain question is answered by the question rule (PRD-292: owner, admin,
+    editor or member). Any other grant, a question whose answer lets work run or changes the workspace
+    (``core.models.approval_grants.answered_as_a_question``), and an id this workspace does not
+    hold, by the approvals rule (PRD-266 D16), so the answer never says which ids exist to someone
+    who may not decide them.
+    """
+    if _a_prompt_card(db, ctx, grant_id):
+        if is_system_admin_person(ctx):
+            return ctx
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
+    if _a_dashboard_card(db, ctx, grant_id):
+        if _super_admin_or_member_in(db, ctx, WORKSPACE_ADMIN_ROLES):
+            return ctx
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DASHBOARD_CARD_ADMIN_ONLY)
+    if _answered_as_a_question(db, ctx, grant_id):
+        if may_answer_workspace_questions(db, ctx):
+            return ctx
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=QUESTION_ANSWERER_ONLY)
+    return require_workspace_answerer(ctx=ctx, db=db)
+
+
+def require_grant_revoker(
+    grant_id: int,
+    ctx: RequestContext = Depends(require_workspace_admin),
+    db=Depends(get_db),
+) -> RequestContext:
+    """403 unless the caller may revoke the grant ``grant_id`` names: a workspace owner or admin
+    (``require_workspace_admin``, PRD-185 S12) and, for a HARNESS change to a stored prompt (PRD-294
+    D19), a system admin signed in as a person too, so no one else withdraws that card."""
+    if _a_prompt_card(db, ctx, grant_id) and not is_system_admin_person(ctx):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
+    return ctx

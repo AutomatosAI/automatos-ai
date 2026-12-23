@@ -3,8 +3,8 @@
 A package's signature is checked once, when it is added (``signature.check_signature``), and only the id
 of the key that verified it is stored (``module_packages.signed_key_id``). That key can be retired or
 revoked afterwards, in the keys file or by the hosted revocation feed. So every read asks again whether
-the stored key is still an active key nobody revoked, as themes do on load, with their own check
-(``themes.signature_state.key_still_trusted``):
+the stored key is still an active key that signs modules and that nobody revoked, as themes do on load,
+with their own check (``themes.signature_state.key_still_trusted``, with ``SIGNS_MODULES``):
 
 * ``reviewed`` is true only while it is;
 * a module in a reserved namespace (``ids.RESERVED_NAMESPACES``) whose key no longer counts is not
@@ -24,19 +24,20 @@ from sqlalchemy.orm import Session
 from services.module_host.ids import RESERVED_NAMESPACES
 from services.module_host.manifest import Manifest
 from services.themes.signature_state import current_key_set, key_still_trusted
+from services.themes.signature_verify import SIGNS_MODULES
 
 UNTRUSTED_SIGNER = ("The key that signed this module is no longer trusted, so this install can't use it until a "
                     "trusted key signs it again.")
 
 
 def trusted_signers(db: Session, packages: Iterable[Any]) -> FrozenSet[str]:
-    """The stored signing key ids among ``packages`` that are still active and unrevoked: the keys file
-    and the feed are read once, and not at all when no package is signed."""
+    """The stored signing key ids among ``packages`` that are still active, sign modules and are unrevoked: the
+    keys file and the feed are read once, and not at all when no package is signed."""
     key_ids = frozenset(package.signed_key_id for package in packages if package.signed_key_id)
     if not key_ids:
         return frozenset()
     key_set = current_key_set(db)
-    return frozenset(key_id for key_id in key_ids if key_still_trusted(key_set, key_id))
+    return frozenset(key_id for key_id in key_ids if key_still_trusted(key_set, key_id, kind=SIGNS_MODULES))
 
 
 def is_reviewed(package: Any, trusted: FrozenSet[str]) -> bool:

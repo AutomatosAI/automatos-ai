@@ -24,6 +24,7 @@ from consumers.chatbot.auto import Action, AutoBrain, Complexity, build_assessme
 from consumers.chatbot.verdict_parser import (
     VerdictUnreadable, lost_the_lane, read_action, read_complexity, read_verdict,
 )
+from core.services.prompt_contracts import get_contract
 
 OPS = NS(id=267, name="OPS", job_title="Operations Manager")
 RESEARCHER = NS(id=57, name="RESEARCHER", job_title="Market researcher")
@@ -157,7 +158,7 @@ def test_the_lost_lane_keeps_the_tools():
 # ── the rubric names the two fields' values once more ─────────────────────────
 
 def test_the_output_format_names_each_fields_allowed_values():
-    prompt = build_assessment_prompt(GET_OPS, 3)
+    prompt = build_assessment_prompt(get_contract("complexity-analyzer").default, GET_OPS, 3)
 
     assert "complexity is ONLY one of atom|molecule|cell|organ|organism" in prompt
     assert "action ONLY one of respond|assign|mission" in prompt

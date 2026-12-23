@@ -81,7 +81,7 @@ export function importLook(rules: ThemeLookRules, text: string, saved: readonly 
 }
 
 /** A Blob's text through FileReader (every browser, and jsdom). */
-function readText(file: Blob): Promise<string> {
+export function readText(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')

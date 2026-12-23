@@ -9,10 +9,12 @@
  * fails if one comes back. Only the sampling defaults below live here.
  *
  * LLM_DEFAULTS.provider and .model_id are getters on that cache. Read before the API
- * has answered (the first paint after a page load, or a read that went out before the
- * auth token was installed) they are '' and the read is retried. A model_config that
- * names no model is harmless: the backend refuses to save one (422,
- * api/agent_model_config.py), so the agent keeps the model it has.
+ * has answered they are ''. A model_config that names no model is harmless: the backend
+ * refuses to save one (422, api/agent_model_config.py), so the agent keeps the model it has.
+ *
+ * PRD-315 2.12: the API is asked only once a session is ready (hooks/use-llm-defaults-loader.ts
+ * says when). Asked while this module loaded, before sign-in was, it answered 401, and on a slow
+ * connection a signed-in person was told their session had ended.
  */
 import { apiClient } from '@/lib/api-client'
 
@@ -34,16 +36,23 @@ export interface LLMDefaults extends ModelRoute {
   top_p: number
   frequency_penalty: number
   presence_penalty: number
-  fallback_model_id: string | null
 }
 
 // The platform default as last read from the API, and the read in flight (one at a time).
 let platformDefaultRoute: ModelRoute = NO_MODEL_ROUTE
 let priming: Promise<void> | null = null
+// Whether there is a session to ask with. Until there is, nothing here calls the API.
+let sessionReady = false
 
 /** Remember the platform default route (a reply naming no model leaves the cache as it was). */
 export function setPlatformDefaultRoute(route: ModelRoute | null | undefined): void {
   if (route?.model_id) platformDefaultRoute = { provider: route.provider, model_id: route.model_id }
+}
+
+/** Say whether a session is ready to ask with; once it is, the cache is filled. */
+export function setPlatformDefaultSession(ready: boolean): void {
+  sessionReady = ready
+  if (ready) void primePlatformDefaultRoute()
 }
 
 /** The platform default route, from the API. */
@@ -54,9 +63,11 @@ export function fetchPlatformDefaultRoute(): Promise<ModelRoute> {
 /**
  * Read the platform default into the cache. Concurrent calls share one read; a read
  * that leaves the cache empty (a failure, a reply naming no model, a stub apiClient
- * that throws or returns no promise) is swallowed, and the next call reads again.
+ * that throws or returns no promise) is swallowed, and the next call reads again. With no
+ * session yet, it asks nothing.
  */
 export function primePlatformDefaultRoute(): Promise<void> {
+  if (!sessionReady) return Promise.resolve()
   if (!priming) {
     priming = Promise.resolve()
       .then(() => fetchPlatformDefaultRoute())
@@ -67,9 +78,9 @@ export function primePlatformDefaultRoute(): Promise<void> {
   return priming
 }
 
-/** The cached route; an empty cache on the client asks the API (again). */
+/** The cached route; an empty cache asks the API (again), once a session is ready. */
 function cachedRoute(): ModelRoute {
-  if (!platformDefaultRoute.model_id && typeof window !== 'undefined') void primePlatformDefaultRoute()
+  if (!platformDefaultRoute.model_id) void primePlatformDefaultRoute()
   return platformDefaultRoute
 }
 
@@ -81,7 +92,6 @@ export const LLM_DEFAULTS: LLMDefaults = {
   top_p: 1.0,
   frequency_penalty: 0.0,
   presence_penalty: 0.0,
-  fallback_model_id: null,
 }
 
 /**
@@ -91,5 +101,3 @@ export const LLM_DEFAULTS: LLMDefaults = {
 export function getDefaultModelConfig(route?: ModelRoute): LLMDefaults {
   return { ...LLM_DEFAULTS, ...route }
 }
-
-if (typeof window !== 'undefined') void primePlatformDefaultRoute()

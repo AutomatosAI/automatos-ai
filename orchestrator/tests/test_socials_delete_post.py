@@ -29,7 +29,7 @@ _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
-import api.socials_delete as delete_api  # noqa: E402
+import services.socials_post_delete as delete_service  # noqa: E402
 import tests.test_prd251_api as api_harness  # noqa: E402
 from core.models.socials import SocialPost, SocialPostTarget, SocialTopic  # noqa: E402
 from modules.socials import plans  # noqa: E402
@@ -63,7 +63,7 @@ def content_bank(api):
 @pytest.fixture
 def cancelled(monkeypatch, content_bank):
     seen = []
-    monkeypatch.setattr(delete_api.schedule_jobs, "cancel_job", lambda post_id: seen.append(str(post_id)))
+    monkeypatch.setattr(delete_service.schedule_jobs, "cancel_job", lambda post_id: seen.append(str(post_id)))
     return seen
 
 
@@ -83,10 +83,10 @@ def test_an_editor_cannot_delete(api, cancelled):
 
 
 @pytest.mark.parametrize("status, refused", [
-    ("published", delete_api.WENT_OUT_MESSAGE),
-    ("partially_published", delete_api.WENT_OUT_MESSAGE),
-    ("rendering", delete_api.BUSY_MESSAGE),
-    ("publishing", delete_api.BUSY_MESSAGE),
+    ("published", delete_service.WENT_OUT_MESSAGE),
+    ("partially_published", delete_service.WENT_OUT_MESSAGE),
+    ("rendering", delete_service.BUSY_MESSAGE),
+    ("publishing", delete_service.BUSY_MESSAGE),
 ])
 def test_a_post_that_went_out_or_is_busy_stays(api, cancelled, status, refused):
     post = _create(api)
@@ -109,7 +109,7 @@ def test_a_channel_row_that_went_out_keeps_the_post(api, cancelled):
 
 def test_the_files_of_a_post_with_media_leave_deliverables_after_the_delete(api, cancelled, monkeypatch):
     retired = []
-    monkeypatch.setattr(delete_api, "_retire_its_files", lambda db, ws, pid: retired.append((ws, str(pid))) or 2)
+    monkeypatch.setattr(delete_service, "_retire_its_files", lambda db, ws, pid: retired.append((ws, str(pid))) or 2)
     post = _create(api)
     _set(api, post["id"], media={"4:5": [{"name": "image-4x5.png"}]})
     assert _delete(api, post["id"]).status_code == 204
@@ -129,8 +129,8 @@ def test_retiring_soft_deletes_each_of_the_posts_own_files(monkeypatch):
 
     db = SimpleNamespace(execute=lambda sql, params: SimpleNamespace(
         fetchall=lambda: [SimpleNamespace(id="d-1"), SimpleNamespace(id="d-locked")]))
-    monkeypatch.setattr(delete_api, "DeliverableService", _Deliverables)
-    assert delete_api._retire_its_files(db, WS_A, uuid.uuid4()) == 1
+    monkeypatch.setattr(delete_service, "DeliverableService", _Deliverables)
+    assert delete_service._retire_its_files(db, WS_A, uuid.uuid4()) == 1
     assert soft_deleted == ["d-1", "d-locked"]
 
 
@@ -148,12 +148,12 @@ def _plan_db(topics, plan):
 
 def test_a_plans_post_frees_its_idea_and_skips_its_slot(monkeypatch):
     moved = []
-    monkeypatch.setattr(delete_api.plan_store, "move_slot", lambda plan, key, *, to, skip: moved.append((key, to, skip)))
+    monkeypatch.setattr(delete_service.plan_store, "move_slot", lambda plan, key, *, to, skip: moved.append((key, to, skip)))
     topic = SimpleNamespace(used_post_id=uuid.uuid4(), used_at="2026-10-03")
     plan = SimpleNamespace(id=uuid.uuid4(), kind=plans.PLAN)
     post = SimpleNamespace(id=topic.used_post_id, slot_key="row-1:2026-10-04", campaign_id=plan.id)
 
-    delete_api._free_its_plan_slot(_plan_db([topic], plan), post)
+    delete_service._free_its_plan_slot(_plan_db([topic], plan), post)
 
     assert (topic.used_post_id, topic.used_at) == (None, None)
     assert moved == [("row-1:2026-10-04", None, True)]
@@ -163,11 +163,11 @@ def test_a_slot_that_left_the_plan_is_logged_and_a_campaign_post_skips_nothing(m
     def gone(plan, key, *, to, skip):
         raise plans.InvalidPlan("no planned slot has that key")
 
-    monkeypatch.setattr(delete_api.plan_store, "move_slot", gone)
+    monkeypatch.setattr(delete_service.plan_store, "move_slot", gone)
     plan = SimpleNamespace(id=uuid.uuid4(), kind=plans.PLAN)
     post = SimpleNamespace(id=uuid.uuid4(), slot_key="row-1:2026-10-04", campaign_id=plan.id)
-    delete_api._free_its_plan_slot(_plan_db([], plan), post)  # never raises
+    delete_service._free_its_plan_slot(_plan_db([], plan), post)  # never raises
     assert "was not skipped" in caplog.text
 
     campaign = SimpleNamespace(id=uuid.uuid4(), kind="campaign")
-    delete_api._free_its_plan_slot(_plan_db([], campaign), SimpleNamespace(id=uuid.uuid4(), slot_key="k", campaign_id=campaign.id))
+    delete_service._free_its_plan_slot(_plan_db([], campaign), SimpleNamespace(id=uuid.uuid4(), slot_key="k", campaign_id=campaign.id))

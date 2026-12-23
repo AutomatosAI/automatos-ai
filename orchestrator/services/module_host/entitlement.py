@@ -1,6 +1,6 @@
 """The one question: may this workspace use this module? (PRD-288 §9.5, US-101, D18.)
 
-``may_use(db, workspace_id, manifest)`` answers ``Answer(allowed, read_only, reason)``. Asked in
+``may_use(db, workspace_id, manifest)`` answers ``Answer(allowed, read_only, reason, basis)``. Asked in
 this order, the first that answers wins:
 
 1. **A provider registered at start-up** (none in open core). An enterprise install registers its
@@ -12,8 +12,14 @@ this order, the first that answers wins:
 2. **The hosted edition's plan** (the ``module_entitlement`` capability is ``plan``): a plan with a
    ``modules`` list (``services/plan_tiers.plan_modules``) allows exactly the ids in it and no other;
    an empty list allows none. Only a plan with no list gives core's default.
-3. **Core's default.** A module made only of data parts is allowed. Any other is not, and the reason
-   says so.
+3. **Core's default.** A module made only of data parts is allowed. So is one the operator's list
+   names (``MODULES_ALLOWED``, PRD-290 §5.1, D1): the ids of modules the person who runs the install
+   allows although they have a service or built-in part. Any other is not, and the reason says so.
+   The operator's list widens this step only: it never overrides a provider, nor a plan with a list.
+   An entry that is not a module id (``ids.parse_module_id``) is ignored, with one warning naming it.
+
+An answer that allows says why in ``basis``: ``provider``, ``plan``, ``operator`` or ``data_only``
+(``BASIS_*``); a refusal has none. The Modules screen shows it (PRD-290 §5.1).
 
 The edition is read only through its capability (``core.editions``), never compared.
 
@@ -26,13 +32,17 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any, Callable, FrozenSet, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from core import editions
+from config import config
 from core.auth.sign_in_methods import AlreadyRegistered, RegistrationClosed
+from services.module_host.errors import ManifestRefused
+from services.module_host.ids import parse_module_id
 from services.module_host.manifest import Manifest
 
 logger = logging.getLogger(__name__)
@@ -43,14 +53,24 @@ PLAN_REFUSED = "This workspace's plan does not include this module."
 PROVIDER_FAILED = "Whether this workspace may use this module could not be checked. Try again later."
 NOT_ALLOWED = "This workspace may not use this module."
 
+# Why an answer allows (``Answer.basis``): the step that answered, or what in core's default allowed it.
+BASIS_PROVIDER = "provider"
+BASIS_PLAN = "plan"
+BASIS_OPERATOR = "operator"
+BASIS_DATA_ONLY = "data_only"
+BASES = (BASIS_PROVIDER, BASIS_PLAN, BASIS_OPERATOR, BASIS_DATA_ONLY)
+OPERATOR_SETTING = "MODULES_ALLOWED"
+
 
 @dataclass(frozen=True)
 class Answer:
-    """The answer to the one question: allowed, read-only (reads work, writes stop), and why not."""
+    """The answer to the one question: allowed, read-only (reads work, writes stop), why not, and, when it
+    allows, why (``basis``, one of ``BASES``)."""
 
     allowed: bool
     read_only: bool = False
     reason: Optional[str] = None
+    basis: Optional[str] = None
 
 
 ModuleProvider = Callable[[Session, Any, Manifest], Answer]
@@ -104,10 +124,32 @@ def close_registration() -> None:
 
 
 def default_answer(manifest: Manifest) -> Answer:
-    """Core's own answer: a module made only of data parts is allowed; any other is not."""
+    """Core's own answer: a module made only of data parts is allowed, and so is one the operator's list
+    names; any other is not."""
     if manifest.data_only:
-        return Answer(allowed=True)
+        return Answer(allowed=True, basis=BASIS_DATA_ONLY)
+    if manifest.id in operator_allowed():
+        return Answer(allowed=True, basis=BASIS_OPERATOR)
     return Answer(allowed=False, reason=DEFAULT_REFUSED)
+
+
+def operator_allowed() -> FrozenSet[str]:
+    """The module ids the operator's list (``config.MODULES_ALLOWED``) names; an entry that is not a module
+    id is left out, with one warning naming it."""
+    return _valid_ids(tuple(config.MODULES_ALLOWED))
+
+
+@lru_cache(maxsize=8)
+def _valid_ids(listed: Tuple[str, ...]) -> FrozenSet[str]:
+    """``listed``'s module ids. Cached by the list itself, so each bad entry is logged once per process."""
+    valid = []
+    for entry in listed:
+        try:
+            valid.append(str(parse_module_id(entry, field=OPERATOR_SETTING)))
+        except ManifestRefused:
+            logger.warning("[module-host] %s names %r, which is not a module id (<namespace>.<slug>); "
+                           "it is ignored", OPERATOR_SETTING, entry)
+    return frozenset(valid)
 
 
 @dataclass(frozen=True)
@@ -138,7 +180,9 @@ def may_use(db: Session, workspace_id: Any, manifest: Manifest, listing: Optiona
     if editions.current().module_entitlement == editions.MODULE_ENTITLEMENT_PLAN:
         plan = listing if listing is not None else plan_listing(db, workspace_id)
         if plan is not None and plan.ids is not None:
-            return Answer(allowed=True) if manifest.id in plan.ids else Answer(allowed=False, reason=PLAN_REFUSED)
+            if manifest.id in plan.ids:
+                return Answer(allowed=True, basis=BASIS_PLAN)
+            return Answer(allowed=False, reason=PLAN_REFUSED)
     return default_answer(manifest)
 
 
@@ -151,9 +195,9 @@ def _asked(provider: ModuleProvider, db: Session, workspace_id: Any, manifest: M
     if not isinstance(answer, Answer):
         logger.error("[module-host] the module provider answered %r for %s; read as a refusal", answer, manifest.id)
         return Answer(allowed=False, reason=PROVIDER_FAILED)
-    if not answer.allowed and not answer.reason:
-        return Answer(allowed=False, read_only=answer.read_only, reason=NOT_ALLOWED)
-    return answer
+    if not answer.allowed:
+        return Answer(allowed=False, read_only=answer.read_only, reason=answer.reason or NOT_ALLOWED)
+    return replace(answer, basis=BASIS_PROVIDER)
 
 
 def _plan_modules(db: Session, workspace_id: Any) -> Optional[Tuple[str, ...]]:
@@ -165,7 +209,8 @@ def _plan_modules(db: Session, workspace_id: Any) -> Optional[Tuple[str, ...]]:
 
 
 __all__ = [
-    "DEFAULT_REFUSED", "NOT_ALLOWED", "PLAN_REFUSED", "PROVIDER_FAILED", "REGISTRY", "Answer", "ModuleProvider",
-    "PlanListing", "ProviderRegistry", "close_registration", "default_answer", "may_use", "plan_listing",
+    "BASES", "BASIS_DATA_ONLY", "BASIS_OPERATOR", "BASIS_PLAN", "BASIS_PROVIDER", "DEFAULT_REFUSED", "NOT_ALLOWED",
+    "OPERATOR_SETTING", "PLAN_REFUSED", "PROVIDER_FAILED", "REGISTRY", "Answer", "ModuleProvider", "PlanListing",
+    "ProviderRegistry", "close_registration", "default_answer", "may_use", "operator_allowed", "plan_listing",
     "register_provider",
 ]

@@ -111,9 +111,11 @@ async def _refused():
 
 
 def test_every_429_the_routes_raise_carries_the_words():
-    source = (Path(__file__).resolve().parents[1] / "api" / "workflow_recipes.py").read_text()
-    assert source.count('"detail": concurrency.refusal') == 3
-    assert '"detail": concurrency.reason' not in source
+    # The run's and the webhook's raises are in the routes' file; the rerun's moved with its start (PRD-299 W4).
+    api = Path(__file__).resolve().parents[1] / "api"
+    sources = [(api / name).read_text() for name in ("workflow_recipes.py", "playbook_run_start.py")]
+    assert [source.count('"detail": concurrency.refusal') for source in sources] == [2, 1]
+    assert not any('"detail": concurrency.reason' in source for source in sources)
 
 
 # ── deleting an agent clears the routing rows that name it ──────────────────

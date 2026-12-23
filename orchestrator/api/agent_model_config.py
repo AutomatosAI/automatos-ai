@@ -7,7 +7,7 @@ catalog and policy checks below. ``checked_model_config`` is the one entry point
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -44,6 +44,20 @@ def _refuse_a_model_the_policy_bars(db: Session, workspace_id: Any, agent: Agent
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Model rejected: {_reason}")
 
 
+def _refuse_a_change_the_choice_rules_bar(db: Session, workspace_id: Any, agent: Agent, model: Any,
+                                          requested_provider: Any) -> None:
+    """PRD-287: a CHANGE to a model outside the owner's limit (US-401) is refused with the limit's sentence,
+    and one to a model this workspace cannot call (US-301) with the no-key sentence
+    (``services.model_choice.change_refusal``). A save that keeps the agent's model is never refused for
+    either, so its other settings can still be saved."""
+    from services.model_choice import change_refusal, current_route
+
+    sentence = change_refusal(db, workspace_id, model, current=current_route(getattr(agent, "model_config", None)),
+                              requested_provider=requested_provider)
+    if sentence:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=sentence)
+
+
 def _unknown_model_sentence(db: Session, workspace_id: Any, model_id: str, provider: Any) -> str:
     """Why a model with no catalogue row is refused. PRD-285: on your own model server, that it has not
     been added to the server that serves this workspace, and where to add it. PRD-287 US-204: on Azure,
@@ -52,31 +66,6 @@ def _unknown_model_sentence(db: Session, workspace_id: Any, model_id: str, provi
 
     return (own_server_models.not_named_sentence(db, model_id, workspace_id, provider)
             or f"Invalid model_id: {model_id}")
-
-
-def switch_target(db: Session, workspace_id: Any, model_id: str, provider: Any) -> Tuple[Any, Dict[str, Any]]:
-    """The model POST /api/agents/{id}/switch-model gives the agent, and its details for the answer.
-
-    With a provider: the route row the workspace may give an agent (``route_for_workspace``), so a
-    model on your own model server is the row for the server that serves this workspace (PRD-285
-    §5.4), and a model it has not added is refused with where to add it. With a name only: the
-    registry's model by name, as before (HTTP 400 when it holds none).
-    """
-    from core.llm.model_registry import ModelRegistry
-
-    registry = ModelRegistry(db)
-    if not provider:
-        info = registry.get_model(model_id)
-        if not info:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid model_id: {model_id}")
-        return info, info.to_dict()
-    from api.llm_marketplace import route_for_workspace
-
-    row = route_for_workspace(db, model_id, provider, workspace_id)
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=_unknown_model_sentence(db, workspace_id, model_id, provider))
-    return row, registry._model_to_info(row).to_dict()
 
 
 def checked_model_config(db: Session, workspace_id: Any, agent: Agent, model_config: Dict[str, Any]) -> Dict[str, Any]:
@@ -89,7 +78,9 @@ def checked_model_config(db: Session, workspace_id: Any, agent: Agent, model_con
     (19 Oct 2026). Any marketplace model, including one only in the OpenRouter
     cache, can be assigned (``_get_or_create_from_cache``); a model on your own model
     server only through its row for the server that serves this workspace (PRD-285,
-    ``route_for_workspace``)."""
+    ``route_for_workspace``). A change to a model outside the owner's limit (PRD-287
+    US-401), or one this workspace cannot call (US-301), is refused; keeping the agent's
+    model never is."""
     model_id = model_config.get("model_id")
     if not model_id:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -103,6 +94,7 @@ def checked_model_config(db: Session, workspace_id: Any, agent: Agent, model_con
                             detail=_unknown_model_sentence(db, workspace_id, model_id, model_config.get("provider")))
     _refuse_a_deprecated_route(model, model_id)
     _refuse_a_model_the_policy_bars(db, workspace_id, agent, model, model_id)
+    _refuse_a_change_the_choice_rules_bar(db, workspace_id, agent, model, model_config.get("provider"))
     # PRD-236 W1: the stored provider is the ROUTE that serves the row (openrouter /
     # nvidia / openai …), never the vendor: the factory routes to it as tagged.
     return without_refusal({**model_config, "provider": model.serving_provider})

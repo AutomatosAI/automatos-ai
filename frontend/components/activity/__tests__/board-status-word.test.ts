@@ -25,10 +25,10 @@ describe('boardStatusWord', () => {
   })
 
   it('every feed view uses it', () => {
+    // PRD-292 D1: Classic's History tab is gone; its stream is Activity (activity-feed.tsx).
     for (const view of [
       'components/command-center/activity-tab.tsx',
       'components/activity/activity-feed.tsx',
-      'components/activity/command-center-history.tsx',
       'components/activity/widgets/activity-widget.tsx',
     ]) {
       expect(read(view), view).toContain('boardStatusWord(')

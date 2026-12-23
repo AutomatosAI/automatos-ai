@@ -18,9 +18,10 @@ It assembles each part, every read scoped to the caller's workspace:
 * ``state_hash`` is Auto's Read's (the thumbs on the card answer it); ``generated_at`` now.
 
 The language (K7) is ``language``'s table (``strings.brief_language``): its own, its
-language's, else English. ``may_answer`` False (a viewer, PRD-266 D16) lists no question and no
-approval row in "Needs you", a Mission's plan included (``services.brief.needs``): its count
-stays the badge's, and its fold counts only the rows the viewer may see. It runs on a worker
+language's, else English. ``answers`` says which asks the person may answer: without questions (a
+viewer, PRD-292) "Needs you" lists no question row, without approvals (a member or a viewer, PRD-266
+D16) no approval row, a Mission's plan included (``services.brief.needs``): its count stays the
+badge's, and its fold counts only the rows the person may see. It runs on a worker
 thread (a plain ``def`` route's threadpool, the digest job's ``to_thread``): ``generate_digest``
 is a coroutine, so it runs on a loop of its own there, as ``services.mobile.digest`` runs it.
 It writes nothing.
@@ -61,6 +62,7 @@ from services.brief.suggested import suggestion_rows
 from services.brief.today import today_rows
 from services.brief.unchecked import unchecked_rows
 from services.digest_service import generate_digest
+from services.needs_you import Answers
 
 __all__ = ["brief_copy", "build_brief", "read_digest", "spoken_words"]
 
@@ -71,7 +73,7 @@ Listed = Dict[str, Tuple[int, List[BriefRow]]]
 
 def build_brief(
     db: Session, workspace_id: Any, user_id: int, local_date: date, language: Optional[str], *,
-    may_answer: bool, zone: Optional[str] = None, digest: Optional[Mapping[str, Any]] = None,
+    answers: Answers, zone: Optional[str] = None, digest: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The person's ``Brief@1`` for ``local_date`` as JSON-ready values (optional fields left
     out when empty). ``zone`` is their IANA timezone (UTC when unknown); ``digest`` is
@@ -79,7 +81,7 @@ def build_brief(
     workspace, lang, tz = UUID(str(workspace_id)), brief_language(language), _zone(zone)
     now = datetime.now(timezone.utc)
     read = dict(digest) if digest is not None else read_digest(db, workspace)
-    needs = needs_rows(db, workspace, lang, may_answer=may_answer)
+    needs = needs_rows(db, workspace, lang, answers=answers)
     rest = _sections(db, workspace, int(user_id), local_date, lang, zone=tz, now=now)
     listed = {NEEDS_YOU: (needs.seen, needs.rows), **rest}
     folded = {name: fold(rows, count) for name, (count, rows) in listed.items()}

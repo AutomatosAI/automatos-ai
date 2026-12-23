@@ -17,7 +17,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import api.llm_marketplace as mp
 import api.own_server_models as osm
 from config import OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT, config
 from core.auth.hybrid import get_request_context_hybrid
@@ -101,8 +100,7 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):
-        monkeypatch.setattr(module, "callable_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})
     return sqlite_sessions()
 
 

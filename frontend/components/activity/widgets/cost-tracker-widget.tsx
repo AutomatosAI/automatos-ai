@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { useCostTracker } from '@/hooks/use-kpi-api'
 import { cn } from '@/lib/utils'
+import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
 
 function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload?.[0]) return null
@@ -27,9 +28,33 @@ interface CostTrackerWidgetProps {
   enabled?: boolean
 }
 
+/** The change since the last period, toned; a muted dash when the read failed (PRD-292 US-205), never "0%". */
+function ChangeBadge({ failed, changePct }: { failed: boolean; changePct: number }) {
+  if (failed) return <NotLoadedDash />
+  return (
+    <div className="flex items-center gap-1 text-xs">
+      {changePct !== 0 && (
+        changePct > 0 ? (
+          <TrendingUp className="w-3 h-3 text-destructive" />
+        ) : (
+          <TrendingDown className="w-3 h-3 text-success" />
+        )
+      )}
+      <span className={cn(
+        'font-medium',
+        changePct > 0 ? 'text-destructive' : changePct < 0 ? 'text-success' : 'text-muted-foreground'
+      )}>
+        {changePct > 0 ? '+' : ''}{changePct}%
+      </span>
+    </div>
+  )
+}
+
 export function CostTrackerWidget({ period, className, enabled = true }: CostTrackerWidgetProps) {
-  const { data, isLoading } = useCostTracker(period, { enabled })
+  const query = useCostTracker(period, { enabled })
+  const { data, isLoading } = query
   const loading = enabled && isLoading
+  const failed = enabled && readFailed(query)
 
   const totalCost = data?.total_cost ?? 0
   const changePct = data?.change_pct ?? 0
@@ -44,30 +69,16 @@ export function CostTrackerWidget({ period, className, enabled = true }: CostTra
           <DollarSign className="w-4 h-4 text-success" />
           <h3 className="text-sm font-semibold">Cost Tracker</h3>
         </div>
-        {!loading && (
-          <div className="flex items-center gap-1 text-xs">
-            {changePct !== 0 && (
-              changePct > 0 ? (
-                <TrendingUp className="w-3 h-3 text-destructive" />
-              ) : (
-                <TrendingDown className="w-3 h-3 text-success" />
-              )
-            )}
-            <span className={cn(
-              'font-medium',
-              changePct > 0 ? 'text-destructive' : changePct < 0 ? 'text-success' : 'text-muted-foreground'
-            )}>
-              {changePct > 0 ? '+' : ''}{changePct}%
-            </span>
-          </div>
-        )}
+        {!loading && <ChangeBadge failed={failed} changePct={changePct} />}
       </div>
 
-      <div className="flex-1 px-4 py-3 space-y-3 overflow-hidden">
+      <div className="flex-1 px-4 py-3 space-y-3 overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
+        ) : failed ? (
+          <WidgetNotLoaded what="Spend" />
         ) : totalCost === 0 && trend.length === 0 && topAgents.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
             <DollarSign className="w-8 h-8 opacity-40" />

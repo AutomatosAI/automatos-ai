@@ -24,6 +24,9 @@ spec:
     metadata:
       labels:
         {{- include "automatos.selectorLabels" (dict "ctx" $ "component" "api") | nindent 8 }}
+        {{- with include "automatos.apiPodLabels" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "automatos.serviceAccountName" (dict "ctx" $ "component" "api") }}
       # Nothing in the API calls the cluster's own API (PRD-280 US-101).
@@ -105,6 +108,11 @@ spec:
             {{- with include "automatos.oidcCaMount" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if and .Values.api.telemetryProxyClient .Values.api.telemetryProxyClient.secretName }}
+            - name: telemetry-proxy-client
+              mountPath: {{ .Values.api.telemetryProxyClient.mountPath | default "/var/run/secrets/automatos/telemetry-proxy" | quote }}
+              readOnly: true
+            {{- end }}
             {{- if .Values.api.readOnlyRootFilesystem }}
             # A read-only root (PRD-280 US-104): a scratch volume for each path the API
             # writes outside its volumes (docs/PRDS/PRD-280-US-103-WRITE-PATHS.md). Keep
@@ -146,6 +154,12 @@ spec:
         {{- end }}
         {{- with include "automatos.oidcCaVolume" . | trim }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if and .Values.api.telemetryProxyClient .Values.api.telemetryProxyClient.secretName }}
+        - name: telemetry-proxy-client
+          secret:
+            secretName: {{ .Values.api.telemetryProxyClient.secretName | quote }}
+            defaultMode: 288 # 0440
         {{- end }}
         {{- if .Values.api.readOnlyRootFilesystem }}
         - name: tmp

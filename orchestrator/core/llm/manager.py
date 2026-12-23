@@ -37,6 +37,8 @@ from .list_prices import list_rates
 from core.llm import failover, key_refusals, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
+from services.budgets.gate import within_spending_limit, within_spending_limit_sync
+from services.budgets.waiting import pass_the_gate, pass_the_gate_sync
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +275,7 @@ def _settings_model(service_name: str) -> str:
     if not model:
         raise ValueError(
             f"No model configured for service '{service_name}'. "
-            f"Please set the model in Settings > System LLM."
+            "Please set the model in Settings → Models."
         )
     return model
 
@@ -414,7 +416,8 @@ class LLMManager:
     @staticmethod
     def _with_stored_credential(config: LLMConfig, service_name: str) -> LLMConfig:
         """A config given without an api_key, with the credential store's key
-        for its provider (unchanged when the store has none)."""
+        for its provider (unchanged when the store has none). Only the key changes: every other
+        field is the given config's (PRD-293: Auto's thinking level and its saved budget too)."""
         logger.debug(f"Config provided without api_key, looking up credential for {config.provider.value}")
         cred_data = get_credential_data(config.provider.value, service_name=service_name)
         if config.provider == LLMProvider.HUGGINGFACE:
@@ -424,15 +427,7 @@ class LLMManager:
         if not api_key:
             return config
         logger.info(f"Credential found for {config.provider.value}")
-        return LLMConfig(
-            provider=config.provider,
-            model=config.model,
-            temperature=config.temperature,
-            max_tokens=config.max_tokens,
-            api_key=api_key,
-            base_url=config.base_url,
-            output_ceiling=config.output_ceiling,
-        )
+        return replace(config, api_key=api_key)
 
     def _load_config_from_settings(
         self,
@@ -528,6 +523,7 @@ class LLMManager:
 
     @reprompts_in_the_users_turn  # F295 (8): a re-prompt after the model's reply is the user's turn
     @traced_llm_call  # PRD-256 O3: one GenAI span per call
+    @within_spending_limit  # PRD-307: what the gate reserved is given back however the call ends
     async def generate_response(
         self,
         messages: List[Dict[str, str]],
@@ -544,7 +540,7 @@ class LLMManager:
         """
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
-        await asyncio.to_thread(self._credit_gate)
+        await pass_the_gate(self._credit_gate)  # PRD-307: it may wait for the calls under way
         tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
@@ -582,9 +578,10 @@ class LLMManager:
                              "Please select a different model in Settings.") from exc
 
     @traced_llm_call  # PRD-256 O3: the same span as the async path
+    @within_spending_limit_sync  # PRD-307: as on the async path
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> Any:
         """Generate response using the configured provider (synchronous), with usage tracking."""
-        self._credit_gate()
+        pass_the_gate_sync(self._credit_gate)
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()
@@ -629,18 +626,23 @@ class LLMManager:
         ``CreditsExhaustedError`` BEFORE any provider call (no credits, or the ask's
         running cost has reached the workspace's balance).
 
-        First ``ModelNotAdded`` refuses a call with no row it may run on (``calling_workspace``'s)."""
-        from core.llm.own_server_models import refuse_a_model_not_added
+        First ``call_checks`` refuses a call with no row it may run on, or outside the owner's limit (D21), for
+        ``calling_workspace``; then ``UnpricedModelError`` one the install's key would run at no price (D28).
+        Last, on any key and in any edition, the workspace's own spending limit (PRD-307 ``before_budgeted_call``)."""
+        from core.llm.call_checks import refuse_a_call_it_may_not_make
+        from core.llm.task_token_budget import before_token_budget_call
+        from core.llm.unpriced_call import refuse_an_unpriced_call
         from core.llm.usage_tracker import calling_workspace
+        from services.budgets.gate import before_budgeted_call
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
-        caller = calling_workspace(ctx.get("workspace_id"))
-        refuse_a_model_not_added(getattr(self, "config", None), caller, bool(ctx.get("is_byok")))
-        before_platform_call(
-            workspace_id=self._credit_workspace(), is_byok=bool(ctx.get("is_byok")),
-            purpose=self._credit_purpose(),
-        )
+        caller, is_byok, workspace = calling_workspace(ctx.get("workspace_id")), bool(ctx.get("is_byok")), self._credit_workspace()
+        before_token_budget_call()
+        refuse_a_call_it_may_not_make(getattr(self, "config", None), caller, is_byok, getattr(self, "_from_settings", False))
+        refuse_an_unpriced_call(getattr(self, "config", None), workspace, is_byok, self._credit_purpose())
+        before_platform_call(workspace_id=workspace, is_byok=is_byok, purpose=self._credit_purpose())
+        before_budgeted_call(self, caller)
 
     def _note_ask_cost(self, counts: UsageCounts) -> None:
         """PRD-265: the call's cost counts against its ask's budget (the balance
@@ -648,7 +650,9 @@ class LLMManager:
         try:
             from services.credits.gate import after_platform_call
 
-            cost, _source = self.call_cost(counts.input_tokens, counts.output_tokens, counts.reported_cost)
+            cost, source = self.call_cost(counts.input_tokens, counts.output_tokens, counts.reported_cost)
+            if source == "estimate":
+                cost -= self._cache_saving(counts)
             after_platform_call(
                 workspace_id=self._credit_workspace(), is_byok=bool(self._tracking_ctx.get("is_byok")),
                 purpose=self._credit_purpose(), cost_usd=cost,
@@ -731,22 +735,29 @@ class LLMManager:
         )
         self._record_usage(counts, latency_ms, status)
         self._note_ask_cost(counts)
+        from core.llm.task_token_budget import after_token_budget_call
+
+        after_token_budget_call(counts.input_tokens, counts.output_tokens)
 
     def _record_usage(self, counts: UsageCounts, latency_ms: int, status: str) -> None:
         """Usage tracking — the scope's lane/execution over the constructor's.
         PRD-265: the row is written under its charge class (customer work or
         absorbed overhead, ``services.credits.classification``) for the meter."""
         try:
+            from core.services.prompt_registry import take_prompt_versions
+            from services.budgets.reservation import handed_over
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
             from .usage_tracker import UsageTracker, calling_workspace
 
             scope = current_usage_scope()
+            prompt_versions = take_prompt_versions()  # PRD-294 §4.4: taken here, on the caller's context
             ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
-            with usage_scope(charge_class=call_class(self._credit_purpose())):
+            with (usage_scope(charge_class=call_class(self._credit_purpose())),
+                  usage_scope(budget_reservation=handed_over())):
                 UsageTracker.track(
                     workspace_id=ws,
                     model_id=self.config.model or "unknown",
@@ -755,11 +766,9 @@ class LLMManager:
                     output_tokens=counts.output_tokens,
                     agent_id=self._tracking_ctx.get("agent_id") or scope.get("agent_id"),
                     execution_id=scope.get("execution_id") or self._tracking_ctx.get("execution_id"),
-                    request_type=(
-                        scope.get("request_type")
-                        or self._tracking_ctx.get("request_type")
-                        or self.service_name
-                    ),
+                    request_type=(scope.get("request_type") or self._tracking_ctx.get("request_type")
+                                  or self.service_name),
+                    prompt_versions=prompt_versions,
                     latency_ms=latency_ms,
                     status=status,
                     is_byok=self._tracking_ctx.get("is_byok", False),
@@ -788,6 +797,18 @@ class LLMManager:
 
         provider = self.config.provider.value if self.config.provider else None
         return estimate_cost_usd(self.config.model, input_tokens, output_tokens) * price_multiplier_for(provider)
+
+    def _cache_saving(self, counts: UsageCounts) -> float:
+        """What the prompt's cached part takes off the estimate, as the usage row the meter charges has it (a
+        cache write can cost more than a plain token: then it is negative)."""
+        from core.llm.usage_tracker import billed_prompt_tokens
+
+        if counts.input_tokens <= 0:
+            return 0.0
+        provider = self.config.provider.value if self.config.provider else None
+        billed = billed_prompt_tokens(self.config.model, provider, counts.input_tokens,
+                                      counts.cache_read_tokens, counts.cache_write_tokens)
+        return self._estimate_cost(counts.input_tokens, 0) * (1 - billed / counts.input_tokens)
 
     def call_cost(self, input_tokens: int, output_tokens: int,
                   reported_cost: Optional[float] = None) -> Tuple[float, str]:

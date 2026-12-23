@@ -32,7 +32,7 @@ export const documentQueryKeys = {
 
 // Common error handler for mutations
 const handleApiError = (error: any, message = 'API request failed'): void => {
-  logger.error(message, error)
+  ;(logger ?? console).error(message, error)
   toast.error(message)
 }
 

@@ -147,6 +147,17 @@ def workspace_permission_granted(db: Any, ctx: Any, permission: str) -> bool:
     return workspace_has_permission(role, permission)
 
 
+# A workspace's webhook address is shown to the people who can change the workspace's settings.
+WEBHOOK_ADDRESS_PERMISSION = "workspace:manage"
+
+
+def may_see_webhook_address(db: Any, ctx: Any) -> bool:
+    """Pure decision: is this principal shown the workspace's webhook addresses (the workspace's
+    own and each connected channel's)? The people who connect a channel and change the workspace's
+    settings are (``workspace:manage``); every other role reads the same answers without them."""
+    return workspace_permission_granted(db, ctx, WEBHOOK_ADDRESS_PERMISSION)
+
+
 def require_workspace_permission(permission: str) -> Callable:
     """Dependency factory: 403 unless the caller's workspace role grants
     ``permission`` (matrix + wildcards in ``modules/policy/roles.py``)."""

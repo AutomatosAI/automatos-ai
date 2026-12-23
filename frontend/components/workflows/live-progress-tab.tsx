@@ -189,7 +189,7 @@ export function LiveProgressTab() {
                           </p>
                         </div>
                       </div>
-                      <Button
+                      <Button aria-label="View live progress"
                         variant="ghost"
                         size="sm"
                         onClick={() => {
@@ -197,7 +197,7 @@ export function LiveProgressTab() {
                           setShowLivePanel(true)
                         }}
                       >
-                        <Eye className="w-3 h-3" />
+                        <Eye className="w-3 h-3" aria-hidden="true" />
                       </Button>
                     </div>
                   </CardContent>

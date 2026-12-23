@@ -88,7 +88,7 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
         if self.client is None:
             raise ValueError(
                 "OpenAI API key not configured. Cannot generate embedding. "
-                "Please configure embedding provider in Settings > General"
+                "Please configure the embedding provider in Settings → Models"
             )
         
         try:

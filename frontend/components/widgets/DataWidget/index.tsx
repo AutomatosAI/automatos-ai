@@ -206,7 +206,7 @@ export function DataWidget({
         {/* Search */}
         <div className="p-2 border-b border-border/30">
           <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search className="pointer-events-none z-10 absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search rows..."
               value={searchTerm}
@@ -279,19 +279,19 @@ export function DataWidget({
               {filteredRows.length}
             </span>
             <div className="flex items-center gap-1">
-              <Button
+              <Button aria-label="Previous page"
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </Button>
               <span className="text-xs text-muted-foreground px-2 font-mono">
                 {currentPage}/{totalPages}
               </span>
-              <Button
+              <Button aria-label="Next page"
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0"
@@ -300,7 +300,7 @@ export function DataWidget({
                 }
                 disabled={currentPage === totalPages}
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             </div>
           </div>

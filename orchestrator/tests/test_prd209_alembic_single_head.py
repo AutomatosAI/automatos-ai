@@ -108,7 +108,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-10-19: auto_haiku_default_20261019 chains onto prd263_harness_runs — a data
 # migration: the platform default for Auto becomes Haiku 5.5 and the Auto rows on it move.
 # 2026-10-19 (PRD-262 US-030): prd262_boot_columns chains onto auto_haiku_default_20261019 —
-# the two columns main.py added with an ALTER on every boot (system_prompts.futureagi_eval_enabled,
+# the two columns main.py added with an ALTER on every boot (a system_prompts flag,
 # skills.content_hash) become a revision.
 # 2026-10-20 (PRD-263 PR-3D): prd263_harness_ledger_grants chains onto prd262_boot_columns
 # — harness_task_ledger gains the governed apply columns, and its held rows become expired.
@@ -220,7 +220,95 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto
 # prd287_w2_suggested_model_20261202 — rooms: chats.kind allows 'room', chats.room_kind, the
 # chat_members table, and four nullable columns on messages (authors, mentions, reply_to).
-EXPECTED_HEAD = "prd289_w1_rooms_20261202"
+# 2026-12-03: messages_chat_created_index_20261203 chains onto prd289_w1_rooms_20261202 —
+# ix_messages_chat_created on messages (chat_id, created_at, id), built CONCURRENTLY: a chat's messages
+# read without scanning the table. No column, no row.
+# 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto
+# messages_chat_created_index_20261203 — user_api_keys.check_tried_at (nullable): when the daily
+# key check last tried a key. No row is written.
+# 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto
+# prd287_w4_key_tried_at_20261203 — module_records and page_documents (new tables) and
+# two new nullable columns on workspace_modules (when an export started and when it finished): a module's records, a workspace's page versions.
+# 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto it — chat_members.muted
+# (BOOLEAN NOT NULL DEFAULT false) and the push-type CHECK widened to room_mention.
+# 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto that — the agent_asks table
+# (an agent's ask of another agent in a room).
+# 2026-12-03 (PRD-290 Wave 1, US-102): prd290_w1_module_owner_20261203 chains onto that — the owner_type rules
+# of agents and Playbooks widened to a module's own rows (``module``).
+# 2026-12-03 (PRD-291 Wave 3, US-304, D23): prd291_w3_agents_unmapped_columns_20261203 chains onto
+# prd290_w1_module_owner_20261203 — agents.priority_level, agents.max_concurrent_tasks and agents.auto_start
+# dropped IF EXISTS (no model ever mapped them; a database create_all built never had them). No row is read
+# or written.
+# 2026-12-05 (PRD-294 Wave 1, US-101): prd294_w1_scoring_removed_20261205 chains onto
+# prd291_w3_agents_unmapped_columns_20261203 — the removed prompt scoring's runs table, its per-prompt switch
+# on system_prompts and system_prompt_versions.eval_scores dropped IF EXISTS. No row is kept.
+# 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto
+# prd294_w1_scoring_removed_20261205 — the 50 seeded system_settings rows nothing reads are
+# deleted by category and key (bound parameters; an absent row matches nothing). No column changes.
+# 2026-12-05 (PRD-293 Wave 1, US-109): prd293_w1_setting_set_by_20261205 chains onto
+# prd293_w1_dead_settings_20261205 — system_settings gains set_at and set_by, both nullable, added
+# IF NOT EXISTS; set_at is back-filled only where a value differs from its default.
+# 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto
+# prd293_w1_setting_set_by_20261205 — a daily spend limit somebody chose is carried from
+# llm_cost_audit.daily_budget_alert_usd to spend_ceiling_usd and the legacy row is deleted (bound parameters).
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_thinking_off_20261205 chains onto
+# prd293_w1_spend_limit_20261205 — Auto's thinking level is Off in every workspace that never chose one
+# 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_sampling_rows_20261205 chains onto
+# prd293_w2_thinking_off_20261205 — the six seeded top P and penalty rows are deleted by category and key (bound parameters)
+# 2026-12-05 (PRD-293 Wave 2, US-202): prd293_w2_limit_keys_20261205 chains onto
+# prd293_w2_sampling_rows_20261205 — the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here
+# 2026-12-05 (PRD-293 Wave 2, US-111): prd293_w2_rerank_key_20261205 chains onto
+# prd293_w2_limit_keys_20261205 — reranking has one switch and the Cohere key moves to the install's key store
+# 2026-12-05 (PRD-293 Wave 2, US-210): prd293_w2b_set_by_20261205 chains onto
+# prd293_w2_rerank_key_20261205 — a model key and a channel credential record when and by whom they were set
+# 2026-12-05 (PRD-294): prd294_w1_prompt_changes_20261205 chains onto
+# prd293_w2b_set_by_20261205 — one live version per stored prompt, and the table of prompt changes
+# 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto
+# prd294_w1_prompt_changes_20261205 — the tables of prompt test cases and test runs
+# 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto
+# prd294_w2_test_cases_20261205 — a HARNESS change can name the stored prompt it targets
+# 2026-12-10 (PRD-297 Wave 3 US-301): prd297_w3_room_kind_crews_20261210 chains onto
+# prd296_w2_sandbox_sessions_20261206 — workspace_room_kind_crews table.
+# 2026-12-10 (Issue #1806): rooms_member_last_read_at_20261210 chains onto
+# prd297_w3_room_kind_crews_20261210 — chat_members.last_read_at (nullable TIMESTAMPTZ).
+# 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto
+# rooms_member_last_read_at_20261210 — the tables of dashboards and of their stored feed values
+# 2026-12-11 (PRD-274): agents_slug_per_workspace_20261211 chains onto
+# prd300_w1_dashboards_20261210 — the table-wide slug index goes, so agent slugs are unique per workspace everywhere
+# 2026-12-11 (PRD-300 W2 US-201): prd300_w2_feed_tried_at_20261211 chains onto
+# agents_slug_per_workspace_20261211 — adds dashboard_feed_values.tried_at, when a tool feed last ran
+# 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto
+# prd300_w2_feed_tried_at_20261211 — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages
+# 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto
+# prd300_w2_module_pages_a2ui_20261211 — workspace_import_sources idempotency map for workspace move imports
+# 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto
+# prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks
+# 2026-12-13 (GDPR erasure audit persistence): gdpr_audit_logs_ws_nullable_20261213 chains onto
+# prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK so post-erasure receipts persist
+# 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto
+# gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member and as a message's author.
+# 2026-12-22 (PRD-314): prd314_slack_team_id_20261222 chains onto
+# prd311_w1_allow_agent_read_20261216 — channel_connections.slack_team_id, and one connection per Slack team.
+# 2026-12-22 (PRD-307 Wave 1): prd307_w1_workspace_budgets_20261222 chains onto
+# prd314_slack_team_id_20261222 — the tables of a workspace's spending limits, spend, reservations and alerts.
+# 2026-12-22 (PRD-313 US-201): prd313_w2_audit_erasure_20261222 chains onto
+# prd307_w1_workspace_budgets_20261222 — audit_logs loses its foreign keys and gains the erased marks; audit_receipts
+# 2026-12-22 (PRD-313 US-203): prd313_w2_audit_guard_20261222 chains onto
+# prd313_w2_audit_erasure_20261222 — a trigger refuses to change or delete an audit row, outside erasure and retention
+# 2026-12-22 (PRD-313 US-204): prd313_w2_audit_signed_rows_20261222 chains onto
+# prd313_w2_audit_guard_20261222 — audit rows and receipts get their digests and signature
+# 2026-12-22 (PRD-313 US-205): prd313_w2_audit_seals_20261222 chains onto
+# prd313_w2_audit_signed_rows_20261222 — audit_seals and audit_seal_rows, and the sealing job's place in the guard
+# 2026-12-22 (PRD-313 US-301): prd313_w3_audit_resource_20261222 chains onto
+# prd313_w2_audit_seals_20261222 — an index for the history of one thing in the audit log
+# 2026-12-22 (PRD-313 US-303): prd313_w3_legal_holds_20261222 chains onto
+# prd313_w3_audit_resource_20261222 — legal_holds, waiting_erasures and audit_windows
+# 2026-12-22 (PRD-313 US-401): prd313_w4_feed_readers_20261222 chains onto
+# prd313_w3_legal_holds_20261222 — audit_feed_readers, how far each reader of the audit log got
+# 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto
+# prd313_w4_feed_readers_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
+# product_workspace_spend (a new table): what a product's workspace spent this month.
+EXPECTED_HEAD = "product_spend_cap_20261113"
 
 
 def _literal(node: ast.AST):

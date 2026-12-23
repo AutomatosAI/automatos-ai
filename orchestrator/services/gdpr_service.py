@@ -10,9 +10,14 @@ cascade — it reaches every store, primary and derived:
     ``export_workspace`` (workspace_id payload filter, PRD-166 S1).
   - **durable memories** — ``UnifiedMemoryService.erase_workspace_memories``
     (one workspace-filter delete on the in-process Qdrant store, PRD-187 S1).
-  - **RAG document vectors** — S3-Vectors objects live under the
-    ``workspaces/{id}/`` prefix and are already wiped by the SQL purge's S3 step;
-    pgvector rows carry ``workspace_id`` and are caught by the SQL purge.
+  - **RAG document vectors** — S3 Vectors chunks are deleted via
+    ``S3VectorsBackend.delete_keys`` (with ``delete_workspace_files`` fallback)
+    during workspace purge; pgvector rows carry ``workspace_id`` and are caught
+    by the SQL purge.
+  - **Known remaining gap:** files stored on the separate ``workspace-worker``
+    volume (``/workspaces/<id>/``) are not yet deleted by this backend-only purge
+    because the backend mounts that volume read-only and the worker does not yet
+    expose a workspace-delete endpoint.
 
 Every export and every erasure is audited (governance action).
 
@@ -39,6 +44,9 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
+from core.workspaces.legal_holds import A_SUBJECT, A_WORKSPACE
+from services import audit_erasure, legal_holds
+from services.gdpr_audit import audit_gdpr
 from services.workspace_move.rows import redacted as without_redacted_keys
 from services.workspace_move.rules import looks_secret
 from services.workspace_move.table_map import SECRET_TABLES, TABLE_RULES
@@ -133,10 +141,11 @@ def _export_field_memory(workspace_id: UUID | str, subject_id: Optional[str] = N
 
     if not getattr(_config, "QDRANT_URL", ""):
         return []  # PRD-238 S10: field memory is off in this edition — nothing to export
+    from modules.context.adapters.room_field import export_with_rooms
     from modules.context.adapters.vector_field import VectorFieldSharedContext
 
     svc = VectorFieldSharedContext()
-    return _run_async(svc.export_workspace(str(workspace_id)))
+    return _run_async(export_with_rooms(svc, str(workspace_id)))  # PRD-289 W3: its rooms' fields travel too
 
 
 def _export_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = None) -> List[dict]:
@@ -189,9 +198,9 @@ def _erase_subject_sql(db: Any, workspace_id: UUID | str, subject_id: str) -> Di
     # This returns 0 and the gap is surfaced; workspace-level SQL erasure is the
     # supported path today.
     logger.warning(
-        "[gdpr] subject-level SQL erasure requested for subject=%s ws=%s but no "
+        "[gdpr] subject-level SQL erasure requested for ws=%s but no "
         "generic data-subject column exists (GDPR-GAP) — 0 rows",
-        subject_id, workspace_id,
+        workspace_id,
     )
     return {"deleted": 0}
 
@@ -218,26 +227,6 @@ def _erase_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = 
     return _run_async(svc.erase_workspace_memories(str(workspace_id)))
 
 
-def _audit_gdpr(db: Any, workspace_id: UUID | str, action: str, **details: Any) -> None:
-    """Write a GDPR governance AuditLog row (S1 nullable-user path)."""
-    try:
-        from core.workspaces.audit import AuditService
-
-        actor = details.get("requested_by")
-        AuditService(db).log(
-            workspace_id=str(workspace_id) if workspace_id is not None else None,
-            user_id=None,
-            actor_type="system",
-            action=action,
-            resource_type="workspace",
-            resource_id=str(workspace_id),
-            resource_name=details.get("subject_id"),
-            details={**details, "actor": actor},
-        )
-    except Exception:
-        logger.warning("[gdpr] audit failed for %s", action, exc_info=True)
-
-
 # ---------------------------------------------------------------------------
 # Gap ledger — the stores that still lack a data-subject tag, surfaced (never
 # hidden) on a subject-level operation. PRD-196 S6 closed field_memory and
@@ -245,6 +234,23 @@ def _audit_gdpr(db: Any, workspace_id: UUID | str, action: str, **details: Any) 
 # structural gap. Pre-tag rows in the tagged stores are reported separately as
 # an untagged-history caveat (below) — never claimed erased.
 # ---------------------------------------------------------------------------
+
+_AUDIT_GAP: Dict[str, str] = {
+    "store": "audit_log",
+    "reason": "The audit log could not be changed; ask again to finish.",
+}
+
+
+def _erase_from_audit(db: Any, workspace_id: UUID | str, subject_id: str, reference: str) -> Dict[str, Any]:
+    """What the audit log says about them (PRD-313 §4.7), committed."""
+    try:
+        erased = audit_erasure.erase_subject(db, workspace_id, subject_id, reference=reference)
+        db.commit()
+        return erased
+    except Exception:
+        db.rollback()
+        raise
+
 
 _SUBJECT_GAPS: List[Dict[str, str]] = [
     {
@@ -286,7 +292,7 @@ def export_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str = "
             "durable_memory": _export_durable_memory(workspace_id),
         },
     }
-    _audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by)
+    audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by)
     return bundle
 
 
@@ -307,6 +313,8 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
     objects it could not delete.
     """
     closed = _safe(lambda: _close_workspace(workspace_id), "close")
+    if closed is not None and (reference := _workspace_waits(workspace_id, requested_by)):
+        return _held_workspace(db, workspace_id, requested_by, reference)
     field_deleted, durable_deleted = _erase_memories_once_closed(workspace_id, closed)
     sql_result = _purge_unless_memories_remain(workspace_id, field_deleted, durable_deleted)
     failed = _failed_steps(
@@ -327,10 +335,18 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         "failed": failed,
         "complete": not failed,
     }
-    _audit_gdpr(
+    audit_gdpr(
         db, workspace_id, "gdpr:erasure",
+        workspace_absent=bool(
+            sql_result.get("workspace_row_deleted")
+            or sql_result.get("skipped_reason") == "workspace_not_found"
+            or closed is False
+        ),
         requested_by=requested_by,
         scope="workspace",
+        workspace_row_deleted=bool(sql_result.get("workspace_row_deleted")),
+        clerk_user_delete_attempted=bool(sql_result.get("clerk_user_id")),
+        clerk_user_deleted=bool(sql_result.get("clerk_user_deleted")),
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
         sql_rows=sql_result.get("rows_deleted"),
@@ -338,6 +354,33 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         complete=not failed,
     )
     return result
+
+
+def _workspace_waits(workspace_id: UUID | str, requested_by: str) -> Optional[str]:
+    """PRD-313 US-303: the reference of the erasure that waits, when a legal hold keeps anything in the workspace. It
+    is closed all the same, and erased once the hold is lifted."""
+    from core.database.database import SessionLocal
+
+    with SessionLocal() as db:
+        if not legal_holds.keeps_workspace(db, workspace_id):
+            return None
+        reference = legal_holds.ask_again_later(db, A_WORKSPACE, workspace_id, [], requested_by=requested_by)
+        db.commit()
+    return reference
+
+
+def _held_workspace(db: Any, workspace_id: UUID | str, requested_by: str, reference: str) -> Dict[str, Any]:
+    audit_gdpr(db, workspace_id, "gdpr:erasure", requested_by=requested_by, scope="workspace", reference=reference,
+               held=True, complete=False)
+    return {
+        "workspace_id": str(workspace_id),
+        "requested_by": requested_by,
+        "reference": reference,
+        "held": True,
+        "sql": {"skipped_reason": legal_holds.UNDER_LEGAL_HOLD},
+        "failed": [],
+        "complete": False,
+    }
 
 
 def _erase_memories_once_closed(workspace_id: UUID | str, closed: Any) -> tuple:
@@ -364,17 +407,35 @@ def _purge_unless_memories_remain(workspace_id: UUID | str, field_deleted: Any, 
 
 def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> List[str]:
     """The erasure steps that did not do their job (#1442): a step ``_safe`` caught raising
-    (None), an SQL purge that left the workspace row, and S3 objects left behind."""
+    (None), an SQL purge that left the workspace row or errored on any table (``-1`` sentinel
+    or ``failed_tables``), and S3 / S3 Vectors / local-file errors.
+
+    Post-commit ``cache_errors`` are logged best-effort and intentionally do NOT flip
+    ``complete=False`` once the workspace row has already been committed as deleted.
+    """
     failed = [name for name, outcome in steps.items() if outcome is None]
-    if not sql_result.get("workspace_row_deleted"):
+    rows_deleted = sql_result.get("rows_deleted") or {}
+    has_sql_table_errors = (
+        any(isinstance(v, int) and v < 0 for v in rows_deleted.values())
+        or bool(sql_result.get("failed_tables"))
+    )
+    if (
+        not sql_result.get("workspace_row_deleted")
+        or has_sql_table_errors
+        or bool(sql_result.get("skipped_reason"))
+    ):
         failed.append("sql")
     if sql_result.get("s3_errors"):
         failed.append("s3")
+    if sql_result.get("s3_vectors_errors"):
+        failed.append("s3_vectors")
+    if sql_result.get("local_file_errors"):
+        failed.append("local_files")
     return failed
 
 
 def erase_data_subject(
-    db: Any, *, workspace_id: UUID | str, subject_id: str, requested_by: str
+    db: Any, *, workspace_id: UUID | str, subject_id: str, requested_by: str, reference: Optional[str] = None
 ) -> Dict[str, Any]:
     """Erase a single data subject's data where a subject tag exists (S4).
 
@@ -382,16 +443,23 @@ def erase_data_subject(
     webhook calls. Cascades to each store's subject eraser; where a store lacks a
     data-subject tag the erasure returns 0 and the gap is reported in ``gaps`` —
     the caller is never told a subject was erased from a store where it was not.
+    Under a legal hold nothing is erased, and it is done once the hold is lifted (``held``).
     """
+    reference = reference or audit_erasure.new_reference()
+    if waits_as := _subject_waits(workspace_id, subject_id, requested_by, reference):
+        return _held_subject(db, workspace_id, subject_id, requested_by, waits_as)
     field_deleted = _safe(lambda: _erase_field_memory(workspace_id, subject_id), "field_memory")
     durable_deleted = _safe(lambda: _erase_durable_memory(workspace_id, subject_id), "durable_memory")
     sql_result = _safe(lambda: _erase_subject_sql(db, workspace_id, subject_id), "sql") or {"deleted": 0}
+    audit_log = _safe(lambda: _erase_from_audit(db, workspace_id, subject_id, reference), "audit_log")
+    gaps = [*_SUBJECT_GAPS, *([_AUDIT_GAP] if audit_log is None else [])]
 
     # Dynamic + honest (PRD-196 S6): field/durable report real deleted counts;
     # SQL stays a documented gap; pre-tag rows are an untagged-history caveat.
     result = {
         "workspace_id": str(workspace_id),
         "subject_id": subject_id,
+        "reference": reference,  # the one the audit log keeps: it never says who was erased
         "erased_at": datetime.now(timezone.utc).isoformat(),
         "requested_by": requested_by,
         "sql": sql_result,
@@ -399,20 +467,45 @@ def erase_data_subject(
             "field_memory_deleted": field_deleted or 0,
             "durable_memory_deleted": durable_deleted or 0,
         },
-        "gaps": list(_SUBJECT_GAPS),
+        "audit_log": audit_log or {},
+        "held": False,
+        "failed": [name for name, outcome in (("field_memory", field_deleted), ("durable_memory", durable_deleted),
+                                              ("audit_log", audit_log)) if outcome is None],
+        "gaps": gaps,
         "untagged_history": dict(_UNTAGGED_HISTORY_CAVEAT),
     }
-    _audit_gdpr(
+    audit_gdpr(
         db, workspace_id, "gdpr:erasure",
         requested_by=requested_by,
         scope="subject",
-        subject_id=subject_id,
+        reference=reference,
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
-        gaps=[g["store"] for g in _SUBJECT_GAPS],
+        gaps=[g["store"] for g in gaps],
         untagged_history=True,
     )
     return result
+
+
+def _subject_waits(workspace_id: UUID | str, subject_id: str, requested_by: str, reference: str) -> Optional[str]:
+    """The reference of the erasure that waits, when a legal hold keeps them."""
+    from core.database.database import SessionLocal
+
+    with SessionLocal() as db:
+        if not legal_holds.keeps_subject(db, workspace_id, subject_id):
+            return None
+        waits_as = legal_holds.ask_again_later(db, A_SUBJECT, workspace_id, [subject_id], reference=reference,
+                                               requested_by=requested_by)
+        db.commit()
+    return waits_as
+
+
+def _held_subject(db: Any, workspace_id: UUID | str, subject_id: str, requested_by: str, reference: str) -> Dict[str, Any]:
+    audit_gdpr(db, workspace_id, "gdpr:erasure", requested_by=requested_by, scope="subject", reference=reference, held=True)
+    return {"workspace_id": str(workspace_id), "subject_id": subject_id, "reference": reference,
+            "requested_by": requested_by, "sql": {"deleted": 0},
+            "derived": {"field_memory_deleted": 0, "durable_memory_deleted": 0}, "audit_log": {}, "held": True, "failed": [],
+            "gaps": []}
 
 
 def _safe(fn, label: str) -> Any:

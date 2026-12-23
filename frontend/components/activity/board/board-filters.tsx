@@ -73,7 +73,7 @@ export function BoardFiltersBar({
           value={filters.priority ?? 'all'}
           onValueChange={(v) => onFiltersChange({ ...filters, priority: v === 'all' ? null : v })}
         >
-          <SelectTrigger className="w-32 h-8 text-xs bg-secondary/30">
+          <SelectTrigger aria-label="Filter by priority" className="w-32 h-8 text-xs bg-secondary/30">
             <SelectValue placeholder="Priority" />
           </SelectTrigger>
           <SelectContent>
@@ -90,7 +90,7 @@ export function BoardFiltersBar({
           value={filters.type ?? 'all'}
           onValueChange={(v) => onFiltersChange({ ...filters, type: v === 'all' ? null : v })}
         >
-          <SelectTrigger className="w-28 h-8 text-xs bg-secondary/30">
+          <SelectTrigger aria-label="Filter by type" className="w-28 h-8 text-xs bg-secondary/30">
             <SelectValue placeholder="Type" />
           </SelectTrigger>
           <SelectContent>
@@ -111,9 +111,9 @@ export function BoardFiltersBar({
           value={selectedAgentId?.toString() ?? 'all'}
           onValueChange={(v) => onSelectAgent(v === 'all' ? null : Number(v))}
         >
-          <SelectTrigger className="w-40 h-8 text-xs bg-secondary/30">
+          <SelectTrigger aria-label="Filter by agent" className="w-40 h-8 text-xs bg-secondary/30">
             <div className="flex items-center gap-1.5">
-              <Bot className="w-3 h-3 text-muted-foreground shrink-0" />
+              <Bot className="w-3 h-3 text-muted-foreground shrink-0" aria-hidden="true" />
               <SelectValue placeholder="Agent" />
             </div>
           </SelectTrigger>
@@ -136,7 +136,7 @@ export function BoardFiltersBar({
 
         {/* Search */}
         <div className="relative">
-          <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+          <Search className="pointer-events-none z-10 absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <Input
             value={searchValue}
             onChange={(e) => handleSearch(e.target.value)}

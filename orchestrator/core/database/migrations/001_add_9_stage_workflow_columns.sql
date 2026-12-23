@@ -115,31 +115,6 @@ BEGIN
         RAISE NOTICE 'Added column: agents.model_usage_stats';
     END IF;
 
-    -- Priority and concurrency settings
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.columns 
-        WHERE table_name = 'agents' AND column_name = 'priority_level'
-    ) THEN
-        ALTER TABLE agents ADD COLUMN priority_level VARCHAR(50) DEFAULT 'medium';
-        RAISE NOTICE 'Added column: agents.priority_level';
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.columns 
-        WHERE table_name = 'agents' AND column_name = 'max_concurrent_tasks'
-    ) THEN
-        ALTER TABLE agents ADD COLUMN max_concurrent_tasks INTEGER DEFAULT 5;
-        RAISE NOTICE 'Added column: agents.max_concurrent_tasks';
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.columns 
-        WHERE table_name = 'agents' AND column_name = 'auto_start'
-    ) THEN
-        ALTER TABLE agents ADD COLUMN auto_start BOOLEAN DEFAULT FALSE;
-        RAISE NOTICE 'Added column: agents.auto_start';
-    END IF;
-
     -- Tags column (if not JSONB)
     IF EXISTS (
         SELECT 1 FROM information_schema.columns 

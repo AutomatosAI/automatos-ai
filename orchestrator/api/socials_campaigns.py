@@ -9,7 +9,12 @@ Campaigns and their series approval (``modules/socials/campaigns.py``):
 * ``GET /api/socials/campaigns/{campaign_id}``: the campaign with its posts;
   ``PATCH`` renames it or changes its ``approval_mode``.
 * ``POST`` / ``DELETE /api/socials/campaigns/{campaign_id}/posts/{post_id}``: put a
-  post in the campaign, or take it out (sets or clears its ``campaign_id``).
+  post in the campaign, or take it out (sets or clears its ``campaign_id``; either clears
+  its plan slot, ``slot_key``). A post in a plan that has ended is not moved: 409, its
+  plan is read-only as ``plan_store.update_plan`` keeps it.
+* ``PATCH`` and the two post routes answer 404 for a plan's id: a plan changes through
+  ``api/socials_plans.py``, where an ended plan cannot change. The reads and the series
+  approval take a plan's id too (the Queue reads a plan's week through them).
 * ``POST /api/socials/campaigns/{campaign_id}/approve`` (``socials:approve``): the
   series approval. The body lists every post the approver was shown, each with
   the ``content_hash`` of the version shown; each still waiting for approval with
@@ -43,7 +48,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.socials import SocialCampaign, SocialPost
-from modules.socials import campaigns, service, workspace_copies
+from modules.socials import campaigns, plans, service, workspace_copies
 
 router = APIRouter()
 
@@ -52,6 +57,7 @@ CAN_UPDATE = Depends(require_workspace_permission("documents:update"))
 CAN_REVIEW = Depends(require_workspace_permission("socials:approve"))
 
 CAMPAIGN_NOT_FOUND = "Campaign not found"
+IN_AN_ENDED_PLAN = "This post is in a plan that has ended, so it stays in that plan. Nothing was changed."
 
 
 class _Strict(BaseModel):
@@ -96,16 +102,22 @@ def _raise_for(exc: Exception) -> NoReturn:
     _posts_api()._raise_for(exc)
 
 
-def _load(db: Session, ctx: RequestContext, campaign_id: UUID) -> SocialCampaign:
-    campaign = campaigns.get_campaign(db, ctx.workspace_id, campaign_id)
+def _load(db: Session, ctx: RequestContext, campaign_id: UUID, kind: Optional[str] = None) -> SocialCampaign:
+    """The caller's campaign; with ``kind`` only a row of that kind (a plan's id is a 404 to the writes, which
+    would skip the plan's own rules: a plan changes through its own routes)."""
+    campaign = campaigns.get_campaign(db, ctx.workspace_id, campaign_id, kind=kind)
     if campaign is None:
         raise HTTPException(status_code=404, detail=CAMPAIGN_NOT_FOUND)
     return campaign
 
 
-def _with_posts(db: Session, campaign: SocialCampaign) -> Dict[str, Any]:
-    posts = campaigns.campaign_posts(db, campaign.workspace_id, campaign.id)
-    return {**campaign.to_dict(), "posts": [post.to_dict() for post in posts]}
+def _refuse_from_an_ended_plan(db: Session, ctx: RequestContext, post: SocialPost) -> None:
+    """409 when ``post`` is in a plan that has ended: an ended plan cannot change (``plan_store.update_plan``)."""
+    if post.campaign_id is None:
+        return
+    current = campaigns.get_campaign(db, ctx.workspace_id, post.campaign_id, kind=plans.PLAN)
+    if current is not None and current.status == plans.ENDED:
+        raise HTTPException(status_code=409, detail=IN_AN_ENDED_PLAN)
 
 
 def _saved_post(db: Session, post: SocialPost) -> Dict[str, Any]:
@@ -144,7 +156,7 @@ def create_social_campaign(
         _raise_for(exc)
     db.commit()
     db.refresh(campaign)
-    return _with_posts(db, campaign)
+    return campaigns.with_posts(db, campaign)
 
 
 @router.get("/campaigns/{campaign_id}")
@@ -154,7 +166,7 @@ def get_social_campaign(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """The campaign with its posts, oldest first, each with its status and content_hash."""
-    return _with_posts(db, _load(db, ctx, campaign_id))
+    return campaigns.with_posts(db, _load(db, ctx, campaign_id))
 
 
 @router.patch("/campaigns/{campaign_id}", dependencies=[CAN_UPDATE])
@@ -165,14 +177,14 @@ def update_social_campaign(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """Rename the campaign or change its approval mode."""
-    campaign = _load(db, ctx, campaign_id)
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     try:
         campaigns.update_campaign(campaign, body.model_dump(exclude_unset=True))
     except service.SocialsError as exc:
         _raise_for(exc)
     db.commit()
     db.refresh(campaign)
-    return _with_posts(db, campaign)
+    return campaigns.with_posts(db, campaign)
 
 
 @router.post("/campaigns/{campaign_id}/posts/{post_id}", dependencies=[CAN_UPDATE])
@@ -182,10 +194,11 @@ def add_social_campaign_post(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
-    """Put the post in the campaign (moving it from another). Its approval is untouched:
-    a series approval given before it joined does not cover it."""
-    campaign = _load(db, ctx, campaign_id)
+    """Put the post in the campaign (moving it from another, or from a plan that has not ended). Its
+    approval is untouched: a series approval given before it joined does not cover it."""
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     post = _posts_api()._load(db, ctx, post_id)
+    _refuse_from_an_ended_plan(db, ctx, post)
     try:
         campaigns.add_post(campaign, post)
     except service.SocialsError as exc:
@@ -201,7 +214,7 @@ def remove_social_campaign_post(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """Take the post out of the campaign; a post the campaign does not hold is a 404."""
-    campaign = _load(db, ctx, campaign_id)
+    campaign = _load(db, ctx, campaign_id, campaigns.CAMPAIGN)
     post = _posts_api()._load(db, ctx, post_id)
     try:
         campaigns.remove_post(campaign, post)

@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import text
 
@@ -33,20 +33,51 @@ from modules.rag.passages import all_owners, rebuilt
 
 logger = logging.getLogger(__name__)
 
+# Conservative upper bound on characters per token so no valid short document under
+# cl100k_base or the 4-character fallback is dropped before exact token counting.
+_MAX_CHARS_PER_TOKEN = 16
+
 _DOCUMENT_CHUNKS_SQL = text(
-    "SELECT dc.document_id, dc.content FROM document_chunks dc JOIN documents d ON d.id = dc.document_id "
-    "WHERE d.workspace_id = CAST(:ws AS uuid) AND dc.document_id = ANY(:ids) "
-    "AND COALESCE(dc.chunk_type, 'child') = 'child' ORDER BY dc.document_id, dc.chunk_index"
+    "WITH eligible AS ("
+    "  SELECT dc.document_id "
+    "  FROM document_chunks dc "
+    "  JOIN documents d ON d.id = dc.document_id "
+    "  WHERE d.workspace_id = CAST(:ws AS uuid) "
+    "    AND dc.document_id = ANY(:ids) "
+    "    AND COALESCE(dc.chunk_type, 'child') = 'child' "
+    "  GROUP BY dc.document_id "
+    "  HAVING CAST(:max_chars AS bigint) IS NULL "
+    "      OR SUM(LENGTH(COALESCE(dc.content, ''))) + GREATEST(COUNT(*) - 1, 0) * 2 <= CAST(:max_chars AS bigint)"
+    ") "
+    "SELECT dc.document_id, dc.content "
+    "FROM document_chunks dc "
+    "JOIN eligible e ON e.document_id = dc.document_id "
+    "WHERE COALESCE(dc.chunk_type, 'child') = 'child' "
+    "ORDER BY dc.document_id, dc.chunk_index"
 )
 
 
-def document_texts(workspace_id: str, document_ids: Sequence[int]) -> Dict[str, str]:
-    """``{document id: its chunks' text in order}`` for these documents of the workspace."""
+def document_texts(
+    workspace_id: str,
+    document_ids: Sequence[int],
+    max_chars: Optional[int] = None,
+) -> Dict[str, str]:
+    """``{document id: its chunks' text in order}`` for these documents of the workspace.
+
+    When ``max_chars`` is provided, documents whose joined child chunk length exceeds
+    ``max_chars`` are filtered out in PostgreSQL before chunk content is transferred.
+    """
+    ids = list(document_ids)
+    if not ids:
+        return {}
     from core.database.database import SessionLocal
 
     db = SessionLocal()
     try:
-        rows = db.execute(_DOCUMENT_CHUNKS_SQL, {"ws": str(workspace_id), "ids": list(document_ids)}).fetchall()
+        rows = db.execute(
+            _DOCUMENT_CHUNKS_SQL,
+            {"ws": str(workspace_id), "ids": ids, "max_chars": max_chars},
+        ).fetchall()
     finally:
         db.close()
     pieces: Dict[str, List[str]] = {}
@@ -55,17 +86,33 @@ def document_texts(workspace_id: str, document_ids: Sequence[int]) -> Dict[str, 
     return {doc_id: "\n\n".join(parts) for doc_id, parts in pieces.items()}
 
 
-def _short_owners_texts(service: Any, chunks: Sequence[Dict[str, Any]], workspace_id: str) -> Dict[str, str]:
-    """The whole text of each owner's document among the passages that is short enough."""
+def _short_owners_texts(
+    service: Any,
+    chunks: Sequence[Dict[str, Any]],
+    workspace_id: str,
+) -> Dict[str, Tuple[str, int]]:
+    """``{document id: (whole text, token count)}`` for each owner's document short enough."""
+    max_tokens = config.RAG_WHOLE_DOCUMENT_MAX_TOKENS
+    if max_tokens <= 0:
+        return {}
     owners = [int(doc_id) for doc_id in all_owners(service, chunks) if doc_id.isdigit()]
     if not owners:
         return {}
-    texts = document_texts(workspace_id, owners)
-    return {doc_id: body for doc_id, body in texts.items()
-            if body.strip() and count_tokens(body) <= config.RAG_WHOLE_DOCUMENT_MAX_TOKENS}
+    texts = document_texts(workspace_id, owners, max_chars=max_tokens * _MAX_CHARS_PER_TOKEN)
+    short: Dict[str, Tuple[str, int]] = {}
+    for doc_id, body in texts.items():
+        if not body.strip():
+            continue
+        tokens = count_tokens(body)
+        if tokens <= max_tokens:
+            short[doc_id] = (body, tokens)
+    return short
 
 
-def _read_whole(chunks: Sequence[Dict[str, Any]], whole: Dict[str, str]) -> List[Dict[str, Any]]:
+def _read_whole(
+    chunks: Sequence[Dict[str, Any]],
+    whole: Dict[str, Tuple[str, int]],
+) -> List[Dict[str, Any]]:
     """The passages with a short document's first passage made its whole text and its others dropped."""
     read: List[Dict[str, Any]] = []
     done = set()
@@ -75,8 +122,8 @@ def _read_whole(chunks: Sequence[Dict[str, Any]], whole: Dict[str, str]) -> List
             read.append(chunk)
         elif doc_id not in done:
             done.add(doc_id)
-            read.append({**chunk, "content": whole[doc_id], "tokens": count_tokens(whole[doc_id]),
-                         "whole_document": True})
+            body, tokens = whole[doc_id]
+            read.append({**chunk, "content": body, "tokens": tokens, "whole_document": True})
     return read
 
 

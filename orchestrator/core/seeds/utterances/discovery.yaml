@@ -35,6 +35,8 @@ actions:
     source: example
   - text: list datasources
     source: example
+  - text: what Prometheus or Loki datasources are connected?
+    source: example
   - text: what data
     source: phrase_map
   - text: data sources
@@ -50,6 +52,16 @@ actions:
   - text: queryable databases
     source: phrase_map
   - text: what repos are indexed
+    source: phrase_map
+  - text: telemetry datasources
+    source: phrase_map
+  - text: prometheus datasources
+    source: phrase_map
+  - text: loki datasources
+    source: phrase_map
+  - text: observability datasources
+    source: phrase_map
+  - text: monitoring datasources
     source: phrase_map
   - text: show me all my knowledge base collections
     source: authored
@@ -76,6 +88,10 @@ actions:
     source: example
   - text: show models with vision capability
     source: example
+  - text: which models can I use?
+    source: example
+  - text: what would an OpenAI key add?
+    source: example
   - text: what models
     source: phrase_map
   - text: available models
@@ -89,6 +105,14 @@ actions:
   - text: show models
     source: phrase_map
   - text: openrouter models
+    source: phrase_map
+  - text: models i can use
+    source: phrase_map
+  - text: what would a key add
+    source: phrase_map
+  - text: my models
+    source: phrase_map
+  - text: what models do i have
     source: phrase_map
   - text: which models support reasoning
     source: authored
@@ -108,6 +132,8 @@ actions:
     source: authored
   - text: cheapest reasoning-capable model
     source: authored
+  - text: is this workspace limited to chosen models?
+    source: example
   platform_list_tools:
   - text: what tools can I use?
     source: example

@@ -353,13 +353,13 @@ export default function AdminPluginUploadPage() {
       <div className="space-y-6">
         {/* Header */}
         <div className="flex items-center gap-4">
-          <Button
+          <Button aria-label="Go back"
             variant="ghost"
             size="icon"
             onClick={() => window.history.back()}
             className="shrink-0"
           >
-            <ArrowLeft className="h-5 w-5" />
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
           </Button>
           <PageHeader
             className="flex-1"

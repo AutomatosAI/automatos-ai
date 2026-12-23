@@ -37,6 +37,7 @@ from sqlalchemy import create_engine, text
 
 from services import board_events
 from services.board_events import frame_for_payload, notify_suggestion_event
+from tests.helpers_audit_rows import remove_audit_rows
 
 ORCH = Path(__file__).resolve().parents[1]
 MANIFEST = ORCH / "reports" / "route-manifest.json"
@@ -173,11 +174,14 @@ def cafe(engine, new_session, monkeypatch):
     monkeypatch.setattr(board_events, "notify_suggestion_event", spy)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: state.mode if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting",
+                        lambda: manager.read_system_setting("proactive", "mode"))
     monkeypatch.setattr(auto_message, "send_soon", announced)
     monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
     yield state
     s = new_session.sweep()
-    for table in ("messages", "chats", "audit_logs", "proactive_suggestions", "proactive_runs",
+    remove_audit_rows(s, "CAST(workspace_id AS text) = :w", w=ws)
+    for table in ("messages", "chats", "proactive_suggestions", "proactive_runs",
                   "proactive_person_settings", "mobile_devices"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = :w"), {"w": ws})  # noqa: S608
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = :w"), {"w": ws})

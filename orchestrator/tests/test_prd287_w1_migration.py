@@ -2,8 +2,10 @@
 
 * The revision chains onto ``prd285_w4_models_per_workspace_20261202``; PRD-288 Wave 1's
   ``prd288_w1_module_host_20261202`` chains onto it, PRD-287 Wave 2's ``prd287_w2_suggested_model_20261202``
-  onto that, and PRD-289 Wave 1's ``prd289_w1_rooms_20261202`` onto that, the one head both head pins
-  name (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
+  onto that, PRD-289 Wave 1's ``prd289_w1_rooms_20261202`` onto that, and
+  ``messages_chat_created_index_20261203`` onto that, and ``prd287_w4_key_tried_at_20261203`` onto that,
+  and ``prd288_w3_records_and_pages_20261203`` onto that, ``prd289_w4_room_mute_20261203`` onto that, ``prd289_w2_agent_asks_20261203`` onto that, ``prd290_w1_module_owner_20261203`` onto that, ``prd291_w3_agents_unmapped_columns_20261203`` onto that, ``prd294_w1_scoring_removed_20261205`` onto that, ``prd293_w1_dead_settings_20261205`` onto that, the one head both head pins name
+  (``test_prd209_alembic_single_head.py``'s ``EXPECTED_HEAD``, ``test_prd236_w1_routes.py``'s chain).
 * US-102: ``user_api_keys`` gains ``check_status``, ``checked_at`` and ``check_message`` with
   ``ADD COLUMN IF NOT EXISTS``, what the model declares, so a database ``create_all`` built is already there.
   Existing keys get the state their columns tell: an active key with ``last_used_at`` works (checked
@@ -39,7 +41,7 @@ ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd287_w1_key_state_and_facts_20261202", "prd285_w4_models_per_workspace_20261202"
 CHILD = "prd288_w1_module_host_20261202"  # PRD-288 Wave 1's revision, on this one
-HEAD = "prd289_w1_rooms_20261202"  # PRD-289 Wave 1's revision, on PRD-287 Wave 2's, on CHILD
+HEAD = "product_spend_cap_20261113"  # PRD-303 US-C1: a product's end users in rooms, on the GDPR erasure audit change (audit_logs.workspace_id nullable), on PRD-301 US-104: a workspace's Studio look and its locks on theme_workspace_settings, on PRD-273 Wave 2: workspace_import_sources idempotency map, on PRD-300 W2 US-220: converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages, on PRD-300 W2 US-201: adds dashboard_feed_values.tried_at, when a tool feed last ran, on agent slugs unique per workspace on every database, on PRD-300 Wave 1: the tables of dashboards and of their stored feed values, on PRD-294 Wave 3: a HARNESS change can name the stored prompt it targets, on PRD-294: the tables of prompt test cases and test runs, on one live version per stored prompt, and the table of prompt changes, on PRD-293 Wave 2, US-210: a model key and a channel credential record when and by whom they were set, on PRD-293 Wave 2, US-111: reranking has one switch and the Cohere key moves to the install's key store, on PRD-293 Wave 2, US-202: the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here, on PRD-293 Wave 2, US-205 and US-117: the six seeded top P and penalty rows are deleted by category and key (bound parameters), on Auto's thinking level is Off in every workspace that never chose one, on PRD-293's spend limit, on who set a setting, on PRD-293 Wave 1's dead settings, on PRD-294 Wave 1's scoring drop, on PRD-291 Wave 3's agent columns, on PRD-290 Wave 1's module owner, on PRD-289 Wave 2's agent asks, on PRD-289 Wave 4's room mute, on PRD-288 Wave 3's, on PRD-287 Wave 4's key-check column, on the messages chat index, on PRD-289 Wave 1's, on PRD-287 Wave 2's, on CHILD
 MIGRATION = VERSIONS / f"{REVISION}.py"
 SET_TIMEOUT = "SET LOCAL lock_timeout = '10s';"
 DEFAULT_TIMEOUT = "SET LOCAL lock_timeout TO DEFAULT;"
@@ -92,7 +94,9 @@ def test_the_revision_chains_onto_prd285_w4_and_prd288_w1_chains_onto_it():
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     # PRD-288 Wave 1 chained prd288_w1_module_host_20261202 onto this revision, and PRD-287 Wave 2
     # prd287_w2_suggested_model_20261202 onto that, and PRD-289 Wave 1 prd289_w1_rooms_20261202 onto
-    # that, so the one head is PRD-289 Wave 1's (tests/test_prd289_w1_migration.py pins it).
+    # that, and messages_chat_created_index_20261203 onto that, and prd287_w4_key_tried_at_20261203 onto that, and
+    # prd288_w3_records_and_pages_20261203 onto that, prd289_w4_room_mute_20261203 onto that, prd289_w2_agent_asks_20261203 onto that, prd290_w1_module_owner_20261203 onto that, prd291_w3_agents_unmapped_columns_20261203 onto that, prd294_w1_scoring_removed_20261205 onto that, prd293_w1_dead_settings_20261205 onto that, prd293_w1_setting_set_by_20261205 onto that, prd293_w1_spend_limit_20261205 onto that, so the one head is PRD-293 Wave 1's
+    # (tests/test_prd289_w2_migration.py pins it).
     assert [rev for rev, down in revisions.items() if REVISION in _parents(down)] == [CHILD]
     assert heads == {HEAD}
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")

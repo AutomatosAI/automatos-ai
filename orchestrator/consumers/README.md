@@ -391,27 +391,6 @@ data: {"type": "progress", "percent": 50}
 data: {"type": "stage_complete", "stage": 2, "result": {...}}
 ```
 
-### **Client-Side (JavaScript)**
-
-```javascript
-const eventSource = new EventSource('/api/workflows/executions/123/stream');
-
-eventSource.onmessage = (event) => {
-  const data = JSON.parse(event.data);
-  
-  if (data.type === 'stage_start') {
-    updateUI(`Starting: ${data.message}`);
-  } else if (data.type === 'progress') {
-    updateProgressBar(data.percent);
-  }
-};
-
-eventSource.onerror = () => {
-  // Browser will auto-reconnect!
-  console.log('Connection lost, reconnecting...');
-};
-```
-
 ---
 
 ## ⚡ Performance & Scaling

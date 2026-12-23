@@ -151,10 +151,10 @@ def build_pinned_context(
 def _readable_here(db: Any, rows: List[Any], workspace_id: Any) -> List[Any]:
     """The pinned rows the turn may read: all of them, except in a room's turn (PRD-289 §5.6), where only
     the documents no team limits and no person keeps (the room's retrieval scope)."""
-    from core.security.room_turn import in_a_room_turn
+    from core.security.surface import reads_only_the_shared
     from modules.rag.retrieval_filters import allowed_document_ids, build_retrieval_filters
 
-    if not (rows and in_a_room_turn()):
+    if not (rows and reads_only_the_shared()):
         return rows
     allowed = allowed_document_ids(db, [r.document_id for r in rows],
                                    build_retrieval_filters(workspace_id=str(workspace_id)))

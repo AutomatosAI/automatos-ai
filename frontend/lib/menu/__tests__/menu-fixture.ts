@@ -2,9 +2,11 @@
  * PRD-288 §9.4 — the menu core serves, as test data: core's whole menu (Studio's eleven entries
  * in three groups, Docs and Settings at the foot) as an admin on the hosted edition sees it, one
  * module's section, and helpers that cut or extend it the way core does for a member, the local
- * edition or a plan. Every menu test draws from here.
+ * edition or a plan. Every menu test draws from here. Agent Management and Knowledge Base carry
+ * their sub-entries (PRD-291 §4.10), and Command Centre its seven sections (PRD-292 §4.3), as core
+ * serves them.
  */
-import type { MenuDocument, MenuEntry, MenuSection } from '../types'
+import type { MenuChild, MenuDocument, MenuEntry, MenuSection } from '../types'
 
 interface EntrySpec {
   readonly id: string
@@ -16,11 +18,43 @@ interface EntrySpec {
   readonly icon_key: string | null
   readonly match: readonly string[]
   readonly external?: boolean
+  readonly children?: readonly MenuChild[]
 }
 
 function entry(spec: EntrySpec): MenuEntry {
   return { ...spec, external: spec.external ?? false }
 }
+
+function child(id: string, label: string, href: string): MenuChild {
+  return { id, label, href, match: [href] }
+}
+
+/** PRD-292 §4.3 — Command Centre's seven sections, as core serves them. */
+export const CMD_CHILDREN: readonly MenuChild[] = [
+  child('cmd/summary', 'Summary', '/command-center'),
+  child('cmd/board', 'Board', '/command-center/board'),
+  child('cmd/calendar', 'Calendar', '/command-center/calendar'),
+  child('cmd/activity', 'Activity', '/command-center/activity'),
+  child('cmd/watchlist', 'Watchlist', '/command-center/watchlist'),
+  child('cmd/questions', 'Questions', '/command-center/questions'),
+  child('cmd/governance', 'Governance', '/command-center/governance'),
+]
+
+/** PRD-291 §4.10 — Agent Management's sub-entries, as core serves them. */
+export const AGENTS_CHILDREN: readonly MenuChild[] = [
+  child('agents/roster', 'Roster', '/agents'),
+  child('agents/org-chart', 'Org Chart', '/agents/org-chart'),
+  child('agents/skills', 'Skills', '/agents/skills'),
+]
+
+/** PRD-291 §4.10 — Knowledge Base's sub-entries, as core serves them. */
+export const KB_CHILDREN: readonly MenuChild[] = [
+  child('kb/documents', 'Documents', '/documents'),
+  child('kb/database', 'Database', '/documents/database'),
+  child('kb/codegraph', 'CodeGraph', '/documents/codegraph'),
+  child('kb/knowledge-graph', 'Knowledge Graph', '/documents/knowledge-graph'),
+  child('kb/memory', 'Memory', '/documents/memory'),
+]
 
 export const OPERATIONS: MenuSection = {
   id: 'operations',
@@ -28,7 +62,7 @@ export const OPERATIONS: MenuSection = {
   module: null,
   entries: [
     entry({ id: 'chat', label: 'Chat', short_label: 'Chat', description: 'Your AI workspace', href: '/chat', icon: 'messages-square', icon_key: 'nav_chat', match: ['/chat'] }),
-    entry({ id: 'cmd', label: 'Command Centre', short_label: 'Command Centre', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'] }),
+    entry({ id: 'cmd', label: 'Command Center', short_label: 'Command Center', description: 'Your AI workforce at a glance', href: '/command-center', icon: 'layout-dashboard', icon_key: 'nav_activity', match: ['/command-center', '/activity'], children: CMD_CHILDREN }),
     entry({ id: 'assign', label: 'Assignments', short_label: 'Assignments', description: 'Plan, schedule & orchestrate', href: '/assignments', icon: 'clipboard-list', icon_key: 'nav_assignments', match: ['/assignments', '/missions/', '/playbooks'] }),
     entry({ id: 'deliv', label: 'Deliverables', short_label: 'Deliverables', description: 'Files, code & agent output', href: '/deliverables', icon: 'package', icon_key: 'nav_workspace', match: ['/deliverables'] }),
   ],
@@ -39,9 +73,9 @@ export const WORKFORCE: MenuSection = {
   label: 'WORKFORCE',
   module: null,
   entries: [
-    entry({ id: 'agents', label: 'Agent Management', short_label: 'Agents', description: 'Manage AI agents and skills', href: '/agents', icon: 'bot', icon_key: 'nav_agents', match: ['/agents'] }),
+    entry({ id: 'agents', label: 'Agent Management', short_label: 'Agents', description: 'Manage AI agents and skills', href: '/agents', icon: 'bot', icon_key: 'nav_agents', match: ['/agents'], children: AGENTS_CHILDREN }),
     entry({ id: 'tools', label: 'Tools & Integrations', short_label: 'Tools', description: 'Development and utility tools', href: '/tools', icon: 'plug-zap', icon_key: 'nav_tools', match: ['/tools'] }),
-    entry({ id: 'kb', label: 'Knowledge Base', short_label: 'Knowledge', description: 'Documents, databases & code', href: '/documents', icon: 'library', icon_key: 'nav_knowledge', match: ['/documents'] }),
+    entry({ id: 'kb', label: 'Knowledge Base', short_label: 'Knowledge', description: 'Documents, databases & code', href: '/documents', icon: 'library', icon_key: 'nav_knowledge', match: ['/documents'], children: KB_CHILDREN }),
     entry({ id: 'market', label: 'Marketplace', short_label: 'Marketplace', description: 'Discover agents, playbooks', href: '/marketplace', icon: 'store', icon_key: 'nav_marketplace', match: ['/marketplace'] }),
   ],
 }
@@ -59,7 +93,7 @@ export const WORKSPACE: MenuSection = {
 
 export const FOOTER: readonly MenuEntry[] = [
   entry({ id: 'docs', label: 'Docs', short_label: 'Docs', description: null, href: 'https://docs.automatos.app', icon: 'book-open', icon_key: null, match: [], external: true }),
-  entry({ id: 'settings', label: 'Settings', short_label: 'Settings', description: 'Profile, API keys, preferences', href: '/settings', icon: 'settings', icon_key: 'nav_settings', match: ['/settings'] }),
+  entry({ id: 'settings', label: 'Settings', short_label: 'Settings', description: 'Your profile, the workspace and the install', href: '/settings', icon: 'settings', icon_key: 'nav_settings', match: ['/settings'] }),
 ]
 
 /** Core's whole menu: what an admin on the hosted edition is served. */
@@ -104,6 +138,25 @@ export function menuWithout(menu: MenuDocument, ids: readonly string[]): MenuDoc
     sections: menu.sections.map((section) => ({ ...section, entries: section.entries.filter(keep) })),
     footer: menu.footer.filter(keep),
   }
+}
+
+/**
+ * PRD-300 §5.13 — the Dashboards entry, as core serves it only while the install has dashboards switched on
+ * (orchestrator/services/core_menu/entries.py): in OPERATIONS, straight after Command Center. CORE_MENU is the menu
+ * with the switch off, the default.
+ */
+export const DASHBOARDS_ENTRY: MenuEntry = entry({
+  id: 'dashboards', label: 'Dashboards', short_label: 'Dashboards', description: 'Live figures from your apps and agents',
+  href: '/dashboards', icon: 'gauge', icon_key: 'nav_dashboards', match: ['/dashboards'],
+})
+
+/** `menu` as core serves it with dashboards switched on: Dashboards straight after Command Center. */
+export function menuWithDashboards(menu: MenuDocument): MenuDocument {
+  const place = (section: MenuSection): MenuSection => ({
+    ...section,
+    entries: section.entries.flatMap((e) => (e.id === 'cmd' ? [e, DASHBOARDS_ENTRY] : [e])),
+  })
+  return { ...menu, sections: menu.sections.map(place) }
 }
 
 /** `menu` with a module's section after core's. */

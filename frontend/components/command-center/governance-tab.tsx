@@ -15,12 +15,15 @@
  * Policy, S7 adds Compliance — each a working pane, no dead UI.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { ApprovalsInbox } from './governance/approvals-inbox'
 import { AuditPane } from './governance/audit-pane'
+import { AUDIT_PANE, PANE_PARAM } from './governance/audit-history'
 import { PolicyPane } from './governance/policy-pane'
 import { CompliancePane } from './governance/compliance-pane'
+import { AdminOnly } from './governance/admin-only'
 
 type PaneKey = 'approvals' | 'audit' | 'policy' | 'compliance'
 
@@ -31,12 +34,13 @@ interface Pane {
 }
 
 // Panes register here; later stories append their entry (S3 audit, S4 policy,
-// S7 compliance). Approvals is the lead pane.
+// S7 compliance). Approvals is the lead pane. PRD-292 §4.10: every pane is
+// listed for everyone; the admin panes tell a non-admin who they are for.
 const PANES: Pane[] = [
   { key: 'approvals', label: 'Approvals', node: <ApprovalsInbox /> },
-  { key: 'audit', label: 'Audit', node: <AuditPane /> },
-  { key: 'policy', label: 'Policy', node: <PolicyPane /> },
-  { key: 'compliance', label: 'Compliance', node: <CompliancePane /> },
+  { key: 'audit', label: 'Audit', node: <AdminOnly what="The audit log"><AuditPane /></AdminOnly> },
+  { key: 'policy', label: 'Policy', node: <AdminOnly what="The policy"><PolicyPane /></AdminOnly> },
+  { key: 'compliance', label: 'Compliance', node: <AdminOnly what="Compliance"><CompliancePane /></AdminOnly> },
 ]
 
 interface GovernanceTabProps {
@@ -49,7 +53,13 @@ interface GovernanceTabProps {
 }
 
 export function GovernanceTab({ variant = 'studio' }: GovernanceTabProps = {}) {
-  const [pane, setPane] = useState<PaneKey>('approvals')
+  // A link to one thing's history opens on Audit (PRD-313 US-301); any other address on the lead pane.
+  const address = useSearchParams()
+  const asked = address?.get(PANE_PARAM)
+  const [pane, setPane] = useState<PaneKey>(asked === AUDIT_PANE ? AUDIT_PANE : 'approvals')
+  useEffect(() => {
+    if (asked === AUDIT_PANE) setPane(AUDIT_PANE)
+  }, [asked, address])
   const active = PANES.find((p) => p.key === pane) ?? PANES[0]
 
   if (variant === 'classic') {

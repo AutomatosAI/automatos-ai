@@ -6,7 +6,8 @@
  *
  * - agent: its prompt (or "No custom prompt"), its model and whether this install has it, its apps with
  *   "needs a connection", its skills and plugins with "not on this install";
- * - Playbook: each step's helper (or "needs a helper") and prompt, and the agents its install adds;
+ * - Playbook: each step's helper (or "needs a helper"), its review gate when it runs one (PRD-298) and prompt,
+ *   and the agents its install adds;
  * - package: its members, the connections its setup asks for, each agent member's prompt;
  * - plugin: Automatos Cloud's scan report, this install's static check, its contents and skills, and that an
  *   update applies to every workspace that enabled it (disclosure-plugin.tsx);
@@ -23,7 +24,7 @@ import { Line, Lines, Note, Section, TextBlock } from './disclosure-parts'
 import { PluginSections } from './disclosure-plugin'
 import {
   NEEDS_A_HELPER, NEEDS_CONNECTION, NO_AGENT_STEP, NO_CUSTOM_PROMPT, NO_MODEL, NONE, NOT_ON_THIS_INSTALL,
-  ON_THIS_INSTALL, OPTIONAL, UNNAMED, needsLine, personaPromptLine, plural, stepTitle,
+  ON_THIS_INSTALL, OPTIONAL, UNNAMED, needsLine, personaPromptLine, plural, reviewGateLine, stepTitle,
 } from './item-copy'
 
 function PromptText({ prompt }: { prompt: CloudPrompt }) {
@@ -97,6 +98,11 @@ function PlaybookSections({ disclosure }: { disclosure: PlaybookDisclosure }) {
           {disclosure.steps.map((step, index) => (
             <li key={index} className="space-y-1.5 rounded-xl border border-border/30 bg-secondary/30 p-3">
               <StepHead step={step} index={index} />
+              {step.reviewGate && (
+                <p className="text-sm text-muted-foreground">
+                  {reviewGateLine(step.reviewGate.sendBackTo, step.reviewGate.maxLoops)}
+                </p>
+              )}
               {step.prompt && <TextBlock text={step.prompt} />}
             </li>
           ))}

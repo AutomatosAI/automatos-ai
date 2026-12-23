@@ -376,8 +376,10 @@ def test_a_workspaces_own_server_is_paid_by_its_server(world):
 
 
 def _detail(world, model_id: str, provider: str):
-    return llm_marketplace.get_model_detail(model_id=model_id, provider=provider,
-                                            ctx=SimpleNamespace(workspace_id=world.workspace), db=world.db)
+    """A model as the catalogue answers it for this workspace (PRD-287 US-306 deleted the detail route)."""
+    row = llm_marketplace.route_for_workspace(world.db, model_id, provider, world.workspace)
+    return llm_marketplace._model_to_out(
+        row, available_providers=provider_access.callable_providers(world.db, world.workspace))
 
 
 def test_the_marketplaces_key_available_follows_the_callable_rule(world, monkeypatch):

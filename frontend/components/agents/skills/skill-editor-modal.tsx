@@ -444,7 +444,7 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
             {!isNew && skill && (
               <div className="flex items-center gap-2">
                 <Select value={assignAgentId} onValueChange={setAssignAgentId}>
-                  <SelectTrigger className="w-[200px] h-9">
+                  <SelectTrigger aria-label="Assign skill to agent" className="w-[200px] h-9">
                     <SelectValue placeholder="Assign to agent…" />
                   </SelectTrigger>
                   <SelectContent>

@@ -174,6 +174,22 @@ async def write_file_handler(request):
     return json_response(result)
 
 
+def _parse_grep_matches(stdout: str, max_results: int) -> list[dict]:
+    matches = []
+    for line in stdout.splitlines():
+        if len(matches) >= max_results:
+            break
+        parts = line.split(":", 2)
+        if len(parts) < 3 or any(is_sensitive_name(part) for part in parts[0].split("/")):
+            continue
+        matches.append({
+            "file": parts[0],
+            "line": int(parts[1]) if parts[1].isdigit() else 0,
+            "content": parts[2],
+        })
+    return matches
+
+
 async def grep_handler(request):
     """GET /workspaces/{workspace_id}/files/grep — search file contents."""
     from executor import WorkspaceToolExecutor
@@ -196,36 +212,26 @@ async def grep_handler(request):
     cmd_parts = ["grep", "-rn"]
     if include:
         cmd_parts.extend(["--include", include])
-    cmd_parts.append("--")
-    cmd_parts.append(pattern)
-    cmd_parts.append(".")
+    cmd_parts.extend(["--", pattern, "."])
 
     import shlex
     cmd = " ".join(shlex.quote(p) for p in cmd_parts)
 
     try:
-        ws_manager.resolve_safe_path(search_path)   # refuses a path outside the workspace
+        search_target = ws_manager.resolve_safe_path(search_path)   # refuses a path outside the workspace
     except SecurityError:
         return json_response({"error": "Invalid search path"}, status=403)
 
+    if ws_manager.is_sensitive_path(search_target):
+        return json_response({"error": "Access denied"}, status=403)
+
     result = await executor.execute_command(cmd, timeout=30, cwd=search_path)
+    if result.get("sandbox_unavailable"):
+        return json_response(result, status=503)
 
-    # Parse grep output into structured matches
-    matches = []
-    if result.get("stdout"):
-        for line in result["stdout"].splitlines():
-            if len(matches) >= max_results:
-                break
-            # grep -rn output: file:line:content
-            parts = line.split(":", 2)
-            if len(parts) >= 3:
-                matches.append({
-                    "file": parts[0],
-                    "line": int(parts[1]) if parts[1].isdigit() else 0,
-                    "content": parts[2],
-                })
-
-    total = len(result.get("stdout", "").splitlines()) if result.get("stdout") else 0
+    stdout = result.get("stdout") or ""
+    matches = _parse_grep_matches(stdout, max_results) if stdout else []
+    total = len(stdout.splitlines()) if stdout else 0
     return json_response({
         "matches": matches,
         "total": total,

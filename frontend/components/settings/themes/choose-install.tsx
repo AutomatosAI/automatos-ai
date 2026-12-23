@@ -2,7 +2,7 @@
 
 /**
  * PRD-261 A-07d — choosing an installed theme, wherever a member chooses one: "Use this theme" in
- * Settings › Appearance › Themes and in the Marketplace, the theme menu and ⌘K (the last two through
+ * Settings → Theme and in the Marketplace, the theme menu and ⌘K (the last two through
  * lib/theme-host/choice-sync.ts `useChooseStyle`).
  *
  * A private version this member has not opted in to (`optIn.required`) opens the opt-in dialog first

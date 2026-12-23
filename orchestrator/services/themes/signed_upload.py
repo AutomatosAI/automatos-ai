@@ -166,7 +166,8 @@ def check_upload_signature(
     _check_names_upload(envelope, checked)
     manifest = checked.manifest
     payload = signature_verify.payload_for(manifest["id"], manifest["version"], _file_hashes(checked))
-    verdict = feed_checked(db, signature_verify.verify(payload, envelope["signature"], keys))
+    verdict = feed_checked(
+        db, signature_verify.verify(payload, envelope["signature"], keys, kind=signature_verify.SIGNS_THEMES))
     if not verdict.verified:
         raise _bad(_refusal_for(verdict))
     if verdict.key_id != envelope["keyId"]:

@@ -9,7 +9,6 @@ import logging
 from core.database.database import get_db
 from core.utils.background_tasks import launch_guarded, on_the_event_loop
 from services.agent_availability import with_unavailable
-from core.models import PriorityLevel
 from core.models import Agent, Skill, Pattern, agent_skills
 # New cache tables (rewrite)
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
@@ -17,7 +16,7 @@ from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.models.marketplace_plugins import AgentAssignedPlugin, MarketplacePlugin
 # The workspace's connected apps and an agent's own (what a save may assign: PRD-286 §4.2)
 from core.composio.workspace_apps import active_app_names, agent_assigned_apps
-# Import Pydantic models from database.models (not models.py)
+from services.new_agent_start import new_agent_model_within_limit  # PRD-287 D23, US-401, US-404
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
     SkillCreate, SkillUpdate, SkillResponse,
@@ -28,14 +27,16 @@ from core.models import (
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit_capture import changes_to
 from api.agent_session_tools import AgentDetailResponse, agent_detail, reject_unknown_tool_groups, requested_groups, skill_gaps
+from services.dashboards.telemetry.agent_datasources import canonicalize_telemetry_datasources_configuration
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 
-def _reject_invalid_runtime(configuration) -> None:
+def _reject_invalid_runtime(configuration, *, previous=None) -> None:
     """PRD-234 S1a: validate the runtime fields of an agent configuration.
 
     ``runtime: cli`` (session mode) needs ``CLI_RUNTIME_ENABLED`` (local edition
@@ -49,6 +50,8 @@ def _reject_invalid_runtime(configuration) -> None:
     from core.security.memory_audience import AUDIENCE_KEY, audience_errors
     from modules.memory.memory_profiles import slug_errors
     from modules.tools.partner.offer import partner_pack_errors
+    from services.dashboards.telemetry.agent_datasources import telemetry_datasource_list_errors
+    from services.module_host.agent_modules import module_list_errors
     from core.cli_runtime import validate_runtime_configuration
 
     reject_unknown_tool_groups(configuration)  # #942: an unknown session tool group is a 422
@@ -57,6 +60,41 @@ def _reject_invalid_runtime(configuration) -> None:
     ) + profile_errors(configuration) + allow_list_errors(configuration) + slug_errors(configuration) \
         + audience_errors((configuration or {}).get(AUDIENCE_KEY), f"configuration.{AUDIENCE_KEY}")  # Waves 2, 4
     errors = errors + partner_pack_errors(configuration)  # PRD-275: partner_packs is a list of pack names
+    errors = errors + module_list_errors(configuration, previous=previous)  # PRD-297 US-101
+    errors = errors + telemetry_datasource_list_errors(configuration, previous=previous)  # PRD-311 D1
+    if errors:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+
+
+def _reject_unavailable_modules(db: Session, workspace_id: Any, configuration: Any, previous: Any = None) -> None:
+    """PRD-297 §5.1 (US-101): refuse choosing any module that is not currently on in the workspace."""
+    from services.module_host.agent_modules import workspace_module_errors
+
+    errors = workspace_module_errors(db, workspace_id, configuration, previous=previous)
+    if errors:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+
+
+def _reject_unavailable_telemetry_datasources(
+    db: Session,
+    ctx: RequestContext,
+    configuration: Any,
+    previous: Any = None,
+) -> None:
+    """PRD-311 D1: require workspace:manage to add new telemetry_datasources and verify each is enabled."""
+    from core.auth.workspace_permission import workspace_permission_granted
+    from services.dashboards.telemetry.agent_datasources import (
+        added_telemetry_datasources,
+        workspace_telemetry_datasource_errors,
+    )
+
+    added = added_telemetry_datasources(configuration, previous=previous)
+    if added and not workspace_permission_granted(db, ctx, "workspace:manage"):
+        raise HTTPException(
+            status_code=403,
+            detail="Permission denied: workspace:manage is required to grant telemetry datasources to an agent.",
+        )
+    errors = workspace_telemetry_datasource_errors(db, ctx.workspace_id, configuration, previous=previous)
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
 
@@ -354,9 +392,6 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
         ).model_dump() for skill in agent.skills] if agent.skills else [],
         tools=tools,
         plugins=plugins,
-        priority_level=getattr(agent, 'priority_level', 'medium') or 'medium',
-        max_concurrent_tasks=getattr(agent, 'max_concurrent_tasks', 5) or 5,
-        auto_start=getattr(agent, 'auto_start', False) or False,
         tags=_normalize_tags(agent.tags) if getattr(agent, 'tags', None) else [],
         created_at=agent.created_at,
         updated_at=agent.updated_at or agent.created_at,
@@ -525,8 +560,9 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
         _refuse_past_the_agent_limit(db, ctx.workspace_id, adding=len(agents))
 
         for agent_data in agents:
-        
             _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
+            _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
+            _reject_unavailable_telemetry_datasources(db, ctx, agent_data.configuration)  # PRD-311 D1
             tags = _normalize_tags(getattr(agent_data, 'tags', None))
             # Check if agent with this name already exists in workspace
             existing = db.query(Agent).filter(Agent.workspace_id == ctx.workspace_id, Agent.name == agent_data.name).first()
@@ -538,7 +574,8 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
                 name=agent_data.name,
                 description=agent_data.description,
                 agent_type=agent_data.agent_type,
-                configuration=agent_data.configuration or {},
+                configuration=canonicalize_telemetry_datasources_configuration(agent_data.configuration or {}),
+                model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
                 tags=tags,
                 workspace_id=ctx.workspace_id,
                 created_by="api"
@@ -581,8 +618,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
 
 @router.post("/", response_model=AgentResponse, dependencies=[Depends(require_workspace_permission("agents:create"))])
 def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
-    """Create a new agent with enhanced fields"""
-    print("🚀 API CALL: create_agent function called!")
+    """Create a new agent with enhanced fields; it starts on the workspace's default model (PRD-287 D23)."""
     try:
         logger.info(f"🔧 Creating agent: {agent_data.name} in workspace {ctx.workspace_id}, tool_ids: {agent_data.tool_ids}")
         
@@ -594,6 +630,8 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
         
         tags = _normalize_tags(agent_data.tags if hasattr(agent_data, 'tags') else None)
         _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
+        _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
+        _reject_unavailable_telemetry_datasources(db, ctx, agent_data.configuration)  # PRD-311 D1
         clean_team, manager_id = _resolve_agent_org_fields(db, ctx.workspace_id, agent_data)  # #831
 
         # Create agent with workspace
@@ -606,7 +644,8 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
             team=clean_team,
             reports_to_id=manager_id,
             agent_type=agent_data.agent_type,
-            configuration=agent_data.configuration or {},
+            configuration=canonicalize_telemetry_datasources_configuration(agent_data.configuration or {}),
+            model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
             marketplace_category=getattr(agent_data, 'marketplace_category', None),
             tags=tags,
             workspace_id=ctx.workspace_id,
@@ -615,7 +654,6 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
         
         db.add(agent)
         db.flush()  # Get the ID
-        
         # Add skills if provided (PRD-191 S5: visibility-gated)
         if agent_data.skill_ids:
             skills = _fetch_attachable_skills(db, agent_data.skill_ids, ctx)
@@ -670,7 +708,7 @@ def _list_agents_scope(ctx: RequestContext):
 
 
 def _list_agents_filtered(query, status: Optional[AgentStatus], agent_type: Optional[AgentType],
-                          priority_level: Optional[PriorityLevel], search: Optional[str]):
+                          search: Optional[str]):
     """The roster query with the list's filters applied, to workspace and system agents alike."""
     # Apply filters uniformly to all agents (workspace + system)
     if status:
@@ -678,9 +716,6 @@ def _list_agents_filtered(query, status: Optional[AgentStatus], agent_type: Opti
 
     if agent_type:
         query = query.filter(Agent.agent_type == agent_type.value)
-
-    if priority_level:
-        query = query.filter(Agent.priority_level == priority_level.value)
 
     if search:
         search_filter = or_(
@@ -698,7 +733,6 @@ def list_agents(
     limit: int = Query(100, ge=1, le=1000),
     status: Optional[AgentStatus] = None,
     agent_type: Optional[AgentType] = None,
-    priority_level: Optional[PriorityLevel] = None,
     search: Optional[str] = None,
     include_workspace_system: bool = Query(
         False,
@@ -731,7 +765,7 @@ def list_agents(
                 ~and_(Agent.is_system_agent.is_(True), Agent.workspace_id.isnot(None))
             )
 
-        query = _list_agents_filtered(query, status, agent_type, priority_level, search)
+        query = _list_agents_filtered(query, status, agent_type, search)
 
         # Deduplicate by id (system agents with workspace_id=NULL won't overlap,
         # but guard against edge cases) and apply pagination
@@ -749,69 +783,6 @@ def list_agents(
         logger.error(f"Error listing agents: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-def _get_org_chart_tool_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
-    """Batch-load tool counts per agent."""
-    from core.models.composio_cache import AgentAppAssignment
-
-    tool_counts_rows = (
-        db.query(
-            AgentAppAssignment.agent_id,
-            func.count(AgentAppAssignment.id).label("cnt"),
-        )
-        .filter(AgentAppAssignment.agent_id.in_(agent_ids))
-        .group_by(AgentAppAssignment.agent_id)
-        .all()
-    )
-    return {row.agent_id: row.cnt for row in tool_counts_rows}
-
-
-def _get_org_chart_nodes(agents: List[Agent], tool_counts: Dict[int, int]) -> tuple:
-    """The org chart's nodes (one per agent) and edges (reports_to), an agent with no
-    parent placed under the system agent (CTO)."""
-    # Build lookup for direct_reports count
-    direct_reports_count: Dict[int, int] = {}
-    for a in agents:
-        if a.reports_to_id and a.reports_to_id in {ag.id for ag in agents}:
-            direct_reports_count[a.reports_to_id] = direct_reports_count.get(a.reports_to_id, 0) + 1
-
-    # Detect system/CTO agent for orphan assignment
-    system_agent = next(
-        (a for a in agents if a.is_system_agent),
-        None,
-    )
-
-    nodes = []
-    edges = []
-
-    for a in agents:
-        skill_names = [s.name for s in a.skills] if a.skills else []
-        model_id = (a.model_config or {}).get("model_id")
-
-        parent_id = a.reports_to_id
-        # If the agent has no explicit parent and isn't the system agent,
-        # assign it under the system agent (CTO).
-        if parent_id is None and system_agent and a.id != system_agent.id:
-            parent_id = system_agent.id
-
-        nodes.append({
-            "id": a.id,
-            "name": a.name,
-            "job_title": a.job_title,
-            "team": a.team,
-            "status": a.status or "active",
-            "model": model_id,
-            "skills": skill_names,
-            "tools_count": tool_counts.get(a.id, 0),
-            "reports_to_id": parent_id,
-            "direct_reports_count": direct_reports_count.get(a.id, 0),
-            "is_system_agent": a.is_system_agent or False,
-        })
-
-        if parent_id is not None:
-            edges.append({"from": parent_id, "to": a.id})
-    return nodes, edges
-
-
 @router.get("/org-chart")
 def get_org_chart(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -821,44 +792,13 @@ def get_org_chart(
     Get agents organized as an org-chart hierarchy tree.
 
     Returns nodes (one per agent), edges (reports_to relationships),
-    and a distinct team list for grouping in the UI.
+    and a distinct team list for grouping in the UI. The chart is
+    ``services.agent_org_chart.org_chart``, the one platform_get_agent_org_chart reads.
     """
     try:
-        from core.team_access import list_teams
+        from services.agent_org_chart import org_chart
 
-        # Fetch active workspace agents — the workspace Auto (slug=auto-{ws_id})
-        # is included so the chart has a single root. Excludes the global
-        # Auto CTO defensively (slug=auto-cto is supposed to be workspace_id=NULL
-        # but stale data has leaked in the past — keep this filter even if
-        # the data is correct, so a future drift doesn't surface it again).
-        # NOTE: most workspace agents have slug=NULL, and `slug != 'auto-cto'`
-        # excludes NULLs in SQL three-valued logic. The OR clause keeps them in.
-        agents = (
-            db.query(Agent)
-            .filter(Agent.workspace_id == ctx.workspace_id)
-            .filter(Agent.status == "active")
-            .filter(or_(Agent.slug.is_(None), Agent.slug != "auto-cto"))
-            .all()
-        )
-
-        if not agents:
-            return {"success": True, "nodes": [], "edges": [], "teams": []}
-
-        agent_ids = [a.id for a in agents]
-        tool_counts = _get_org_chart_tool_counts(db, agent_ids)
-        nodes, edges = _get_org_chart_nodes(agents, tool_counts)
-
-        # PRD-158 S1: teams come from the Teams table (same source as /api/teams)
-        # so the org-chart and the team API never disagree.
-        teams = [t.name for t in list_teams(db, ctx.workspace_id)]
-
-        return {
-            "success": True,
-            "nodes": nodes,
-            "edges": edges,
-            "teams": teams,
-        }
-
+        return {"success": True, **org_chart(db, ctx.workspace_id)}
     except Exception as e:
         logger.error(f"Org chart query error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -877,9 +817,6 @@ def get_agent_status(agent_id: int, ctx: RequestContext = Depends(get_request_co
             "name": agent.name,
             "status": agent.status,
             "agent_type": agent.agent_type,
-            "priority_level": getattr(agent, 'priority_level', 'medium'),
-            "max_concurrent_tasks": getattr(agent, 'max_concurrent_tasks', 5),
-            "auto_start": getattr(agent, 'auto_start', False),
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
             "configuration": agent.configuration or {}
@@ -987,9 +924,10 @@ def _renamed_to_taken_name(db: Session, workspace_id, agent: Agent, new_name: st
     """True only when ``new_name`` is a real rename AND another agent in the workspace holds it.
 
     An unchanged name is never re-validated. Legacy data can hold two agents
-    with one name (two "Bob"s, 2026-08-29); the frontend sends the name on
-    every save, so re-checking it made every Configure -> Save of either agent
-    400 "already exists" for the name it had all along (2026-09-03).
+    with one name (two "Bob"s, 2026-08-29); the old Configure popup sent the
+    name on every save, so re-checking it made every save of either agent 400
+    "already exists" for the name it had all along (2026-09-03). The agent page
+    sends only what changed, but any client may still send the unchanged name.
     """
     if new_name == agent.name:
         return False
@@ -1021,7 +959,17 @@ def _update_agent_identity(db: Session, ctx: RequestContext, agent: Agent, agent
     _apply_agent_org_update(db, ctx.workspace_id, agent, agent_update)  # #831: team / reports_to_id
 
     if agent_update.status is not None:
-        agent.status = agent_update.status.value
+        _set_status(db, agent, agent_update.status.value)
+
+
+def _set_status(db: Session, agent: Agent, new_status: str) -> None:
+    """PRD-290 US-103: the one status setter; a status that belongs to the agent's module is a 409, in its words."""
+    from services.agent_status import StatusRefused, set_agent_status
+
+    try:
+        set_agent_status(db, agent, new_status)
+    except StatusRefused as refused:
+        raise HTTPException(status_code=409, detail=refused.message) from None
 
 
 def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent_update: AgentUpdate) -> None:
@@ -1049,9 +997,12 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         # Merge with existing configuration (shallow — PRD-234 validates the
         # MERGED result so a runtime/provider/model split across two updates
         # can never leave a cli agent half-configured).
-        merged = {**(agent.configuration or {}), **agent_update.configuration}
-        _reject_invalid_runtime(merged)  # PRD-234 S1a
-        agent.configuration = merged
+        previous = agent.configuration or {}
+        merged = {**previous, **agent_update.configuration}
+        _reject_invalid_runtime(merged, previous=previous)  # PRD-234 S1a & PRD-297 US-101
+        _reject_unavailable_modules(db, ctx.workspace_id, agent_update.configuration, previous=previous)  # PRD-297
+        _reject_unavailable_telemetry_datasources(db, ctx, agent_update.configuration, previous=previous)  # PRD-311 D1
+        agent.configuration = canonicalize_telemetry_datasources_configuration(merged)
 
     # Handle tool updates (NEW: agent_app_assignments)
     if agent_update.tool_ids is not None:
@@ -1162,14 +1113,16 @@ def _delete_agent_return_tickets(db: Session, agent_id: int, workspace_id: Any) 
         {"agent_id": agent_id, "workspace_id": workspace_id},
     ).fetchall()
     if orphaned:
-        db.execute(
-            text(
-                "UPDATE board_tasks "
-                "SET status = 'inbox', assigned_agent_id = NULL, lease_until = NULL "
-                "WHERE id = ANY(:ids)"
-            ),
-            {"ids": [r.id for r in orphaned]},
-        )
+        ids = [r.id for r in orphaned]
+        with changes_to(db, "board_tasks", id=ids):
+            db.execute(
+                text(
+                    "UPDATE board_tasks "
+                    "SET status = 'inbox', assigned_agent_id = NULL, lease_until = NULL "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"ids": ids},
+            )
     return orphaned
 
 

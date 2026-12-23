@@ -8,21 +8,29 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit_capture import changes_to
+
 from services.ticket_cards import WAIT_TERMINAL_STATUSES, _progress_line, _wait_budget, _wait_result, task_card  # noqa: F401
 from modules.tools.discovery.new_card_checks import checks_the_new_card
 from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_say_who_asked
 from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
+from services.mission_card_key_view import stop_fields_this_turn_reads
+from services.ticket_numbers import NOT_A_CARD_ID, card_id
+from services.module_host.module_keys import without_host_tags
+from modules.tools.discovery.ticket_id_reads import moved_ticket_or_refusal, ticket_id_or_refusal
 from modules.tools.discovery.ticket_changes import ASSIGN, EDIT, STATUS, guarded_and_recorded
 from modules.tools.discovery.ticket_cancel import stops_what_it_cancels
 from modules.tools.discovery.ticket_run_now import redo_keeps_the_correction
 from modules.tools.discovery.ticket_moves import keeps_the_board_rules
 from modules.tools.discovery.auto_approve_scope import auto_approves_only_what_it_runs
+from modules.tools.discovery.key_ticket_changes import a_keys_edit, who_changes  # PRD-299 wave 2
 from modules.tools.discovery.agent_refs import gives_the_card_on_update, resolve_active_agent, takes_the_agent_id
 from modules.tools.discovery.cannot_call_warning import says_what_it_cannot_call
+from modules.tools.discovery.room_ticket_rule import filed_within_the_turns_limit, read_again_as_a_room_writes
 from modules.tools.discovery.board_task_filing import (
-    assign_lane_supervision, auto_approve_on_create, new_chat_ticket, planning_data_of,
+    assign_lane_supervision, auto_approve_on_create, files_under_its_own_ticket, new_chat_ticket, planning_data_of,
     review_mode_or_refusal, tell_the_owner_if_it_waits,
 )
 
@@ -69,9 +77,9 @@ def _notify_dispatch_safe(db: Session, workspace_id: UUID, task_id: int) -> None
     logs and continues — it must NEVER raise into the tool call.
     """
     try:
-        from services.board_dispatcher import notify_task_available
+        from modules.tools.discovery.ticket_later_work import wake_the_dispatcher  # PRD-299 W2: the workspace's own
 
-        notify_task_available(db, workspace_id=workspace_id, task_id=task_id)
+        wake_the_dispatcher(db, workspace_id=workspace_id, task_id=task_id)
     except Exception:  # noqa: BLE001 — NOTIFY is an optimisation, not a guarantee
         logger.debug(
             "[BoardTasks] dispatch NOTIFY skipped for task %s", task_id, exc_info=True
@@ -192,16 +200,38 @@ def _chat_assignee(db: Session, workspace_id: UUID,
     return assigned_agent_id, None
 
 
+def _resolved_planning_data(
+    db: Session, workspace_id: UUID, params: Dict[str, Any], assigned_agent_id: Optional[int],
+) -> Tuple[Any, Optional[Dict[str, Any]]]:
+    from services.rooms.ticket_handoff import prepare_room_handoff_filing
+
+    planning_data, refusal = prepare_room_handoff_filing(
+        db, workspace_id, params, assigned_agent_id, planning_data_of(params),
+    )
+    return (None, {"success": False, "error": refusal}) if refusal else (planning_data, None)
+
+
+def _stage_dispatch_consent(db: Session, workspace_id: UUID, task: Any, params: Dict[str, Any]) -> None:
+    """Stage operator and room-handoff board consents when the newly created ticket is claimable."""
+    if not _is_dispatch_claimable(task):
+        return
+    from services.rooms.ticket_handoff import stage_room_handoff_consent
+
+    _consent_for_chat_filed(db, workspace_id, task, params)
+    stage_room_handoff_consent(db, workspace_id, task)
+
+
 @checks_the_new_card  # F241/F265 (7b): never a copy of a card; no status orders in its brief
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
 @auto_approves_only_what_it_runs  # auto_approve runs only publish_blog; others wait for the owner
 @takes_the_agent_id("assigned_agent_name")  # FX-012: agent_id beside the name; an id wins
 @says_what_it_cannot_call  # F430: a CLI agent's card names what its sessions cannot call
+@files_under_its_own_ticket  # a parent ticket is one of this workspace's, or the filing is refused (and not counted)
+@filed_within_the_turns_limit  # PRD-289 §5.3: a room's turn files at most ROOM_TICKETS_PER_TURN tickets
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create a board task (called by agents via platform_create_task). Its pieces are in
     ``board_task_filing``; an assigned card's consent commits with the card itself."""
-    title = params.get("title")
-    description = params.get("description")
+    title, description = params.get("title"), params.get("description")
     if not title or not description:
         return {"success": False, "error": "title and description are required"}
     review_mode, refused = review_mode_or_refusal(params)
@@ -210,7 +240,9 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     assigned_agent_id, refused = _chat_assignee(db, workspace_id, params)
     if refused:
         return refused
-    planning_data = planning_data_of(params)
+    planning_data, refused = _resolved_planning_data(db, workspace_id, params, assigned_agent_id)
+    if refused:
+        return refused
     initial_status = initial_board_status(params.get("status"), assigned_agent_id, planning_data)
     task = new_chat_ticket(
         workspace_id, params, title=title, description=description, assigned_agent_id=assigned_agent_id,
@@ -219,11 +251,7 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     )
     db.add(task)
     db.flush()  # the id the consent carries
-    # PRD-234 D16: an assigned card's consent is staged here, so the card and its grant
-    # commit together and the dispatcher never claims the card first. A card for Review
-    # or the Inbox is not claimable, needs none, and commits as before.
-    if _is_dispatch_claimable(task):
-        _consent_for_chat_filed(db, workspace_id, task, params)
+    _stage_dispatch_consent(db, workspace_id, task, params)
     db.commit()
     db.refresh(task)
 
@@ -251,7 +279,7 @@ async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
         "review_mode": task.review_mode,  # F180: what was kept, so the reply says what is true
     }
     if auto_approve_held:
-        result["auto_approve"] = "not applied: a call from the public widget is no approval"
+        result["auto_approve"] = auto_approve_held
     result.update(assign_lane_supervision(db, workspace_id, params, task, title, description, assigned_agent_id))
 
     # PRD-238 S6: the chat renders a live card for the ticket Auto just filed.
@@ -278,9 +306,17 @@ def task_visitor_view(task: Any) -> Dict[str, Any]:
 
 
 def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    return widget_turn()
+    return keyed_turn()
+
+
+def _visitor_view() -> bool:
+    """A key's turn reads a ticket as a visitor, unless its server key holds tasks:read (PRD-299 US-103)."""
+    from core.auth.scopes import TASKS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(TASKS_READ)
 
 
 def _agent_name_for(db: Session, agent_id: Optional[int]) -> Optional[str]:
@@ -312,10 +348,9 @@ async def wait_for_board_task(db: Session, workspace_id: UUID, params: Dict[str,
     task_id = params.get("task_id")
     if not task_id:
         return {"success": False, "error": "task_id is required"}
-    try:
-        task_id = int(task_id)
-    except (TypeError, ValueError):
-        return {"success": False, "error": f"task_id must be an integer, got {task_id!r}"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
+    task_id = card_id(task_id)
 
     limit, poll = _wait_budget(params)
     turn_id = params.get("_turn_id")
@@ -355,15 +390,17 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
     task_id = params.get("task_id")
     if not task_id:
         return {"success": False, "error": "task_id is required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == card_id(task_id),
         BoardTask.workspace_id == workspace_id,
     ).first()
 
     if not task:
         return {"success": False, "error": f"Task {task_id} not found"}
-    if _widget_turn():
+    if _visitor_view():
         return {"success": True, "task": task_visitor_view(task)}
 
     agent_name = None
@@ -385,7 +422,7 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
             "assigned_agent": agent_name or "unassigned",
             "tags": task.tags or [],
             "result": str(task.result)[:2000] if task.result else None,
-            "error_message": task.error_message,
+            **stop_fields_this_turn_reads(db, workspace_id, [task])[task.id],  # error_message; blocked_reason if it has one
             "created_at": str(task.created_at) if task.created_at else None,
             "started_at": str(task.started_at) if task.started_at else None,
             "completed_at": str(task.completed_at) if task.completed_at else None,
@@ -395,7 +432,8 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
     }
     if params.get("_driving_user_id"):   # N17-6 (F445): the owner's own chat sees the card's send-backs
         answer["task"] = {**answer["task"], **ticket_redo.send_back_seen(db, workspace_id, task, params["_driving_user_id"])}
-    return with_its_files(db, workspace_id, task, answer)   # F460 (night 18): the card's files, as the worker reads them
+    # F460 (night 18): the card's files, as the worker reads them; PRD-299: a key's only with deliverables:read
+    return with_its_files(db, workspace_id, task, answer)
 
 
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
@@ -410,9 +448,11 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     agent_name = params.get("agent_name")
     if not task_id or not agent_name:
         return {"success": False, "error": "task_id and the agent (agent_id or agent_name) are required"}
+    if card_id(task_id) is None:
+        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == card_id(task_id),
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -432,6 +472,9 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     task.assigned_agent_id = agent.id
     if task.status == "inbox":
         task.status = "assigned"
+    from api.board_task_patch import mark_left_inbox
+
+    mark_left_inbox(task)
 
     # PRD-227 US-001: push the assignment to Command Centres, mirroring the human
     # assign path (api/board_tasks.py update_task notify_board_event, event="task_updated").
@@ -483,10 +526,9 @@ async def _update_many_board_task_statuses(
     updated = []
     failed = []
     for raw_id in task_ids:
-        try:
-            tid = int(raw_id)
-        except (TypeError, ValueError):
-            failed.append({"task_id": raw_id, "error": "not an integer task id"})
+        tid = card_id(raw_id)
+        if tid is None:
+            failed.append({"task_id": raw_id, "error": NOT_A_CARD_ID.format(ref=raw_id)})
             continue
         result = await update_one(db, workspace_id, {**single, "task_id": tid})
         if result.get("success"):
@@ -504,8 +546,10 @@ async def _update_many_board_task_statuses(
     }
 
 
+@a_keys_edit  # PRD-299 wave 2: a server key's edit is never a person's decision, and its note is the key's
 @gives_the_card_on_update  # FX-012: agent_id/agent_name give the card as platform_assign_task does
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
+@read_again_as_a_room_writes  # PRD-289 §5.3: a room's edit reads the ticket again, locked, before any write
 @briefs_like_the_board  # F241 (7b), F279 (8): send_back is the board's Reject, a new brief its Re-brief
 @notes_say_who_asked  # F241 (7b): a note in a chat a person drives is theirs
 @guarded_and_recorded(EDIT)  # F241: never a closed ticket; each change noted on its ticket
@@ -520,12 +564,12 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     from core.models.core import BoardTask
     from api.board_tasks import VALID_PRIORITIES, VALID_REVIEW_MODES, MAX_TASK_NOTE_CHARS, board_review_mode
 
-    task_id = params.get("task_id")
-    if not task_id:
-        return {"success": False, "error": "task_id is required"}
+    task_id, refused = ticket_id_or_refusal(params)
+    if refused:
+        return refused
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == task_id,
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -547,7 +591,7 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
 
     priority = params.get("priority")
     if priority is not None:
-        if priority not in VALID_PRIORITIES:
+        if not isinstance(priority, str) or priority not in VALID_PRIORITIES:
             return {"success": False, "error": f"Invalid priority: {priority}. Must be one of {sorted(VALID_PRIORITIES)}"}
         task.priority = priority
         changed["priority"] = priority
@@ -564,7 +608,7 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     if tags is not None:
         if not isinstance(tags, list):
             return {"success": False, "error": "tags must be a list of strings"}
-        task.tags = [str(t) for t in tags if str(t).strip()]
+        task.tags = without_host_tags([str(t) for t in tags if str(t).strip()])   # never a module host's tag
         changed["tags"] = task.tags
 
     note = params.get("note")
@@ -609,10 +653,10 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     if task_ids is not None and task_ids != []:
         return await _update_many_board_task_statuses(db, workspace_id, params, task_ids)
 
-    task_id = params.get("task_id")
+    task_id, refused = moved_ticket_or_refusal(params)
+    if refused:
+        return refused
     new_status = params.get("status")
-    if not task_id or not new_status:
-        return {"success": False, "error": "task_id (or task_ids) and status are required"}
 
     # PRD-227 US-001: agent-side vocabulary reaches parity with the HTTP path by
     # reusing its VALID_STATUSES set — so 'blocked'/'failed' are accepted and any
@@ -628,7 +672,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         return {"success": False, "error": "blocked_reason is required when setting status to 'blocked'"}
 
     task = db.query(BoardTask).filter(
-        BoardTask.id == int(task_id),
+        BoardTask.id == task_id,
         BoardTask.workspace_id == workspace_id,
     ).first()
     if not task:
@@ -674,35 +718,36 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         # in Review is never lost.
         from api.board_tasks import keep_previous_run
 
-        keep_previous_run(task, why="moved to in progress", by="an agent")
+        keep_previous_run(task, why="moved to in progress", by=who_changes("an agent"))
         run_id = uuid4().hex
-        won = db.execute(
-            text(
-                "UPDATE board_tasks "
-                "SET status = 'in_progress', "
-                "    started_at = COALESCE(started_at, :now), "
-                "    completed_at = NULL, error_message = NULL, result = NULL, "
-                "    blocked_at = NULL, blocked_reason = NULL, "
-                "    updated_at = :now, "
-                # F209: the run this claim starts; finalize writes only for it
-                "    runtime_ref = COALESCE(runtime_ref, '{}'::jsonb) || jsonb_build_object('run_id', CAST(:run_id AS text)) "
-                "WHERE id = :id AND status <> 'in_progress' "
-                "RETURNING id"
-            ),
-            {"id": int(task_id), "now": now, "run_id": run_id},
-        ).fetchone()
+        with changes_to(db, "board_tasks", id=task_id):
+            won = db.execute(
+                text(
+                    "UPDATE board_tasks "
+                    "SET status = 'in_progress', "
+                    "    started_at = COALESCE(started_at, :now), "
+                    "    completed_at = NULL, error_message = NULL, result = NULL, "
+                    "    blocked_at = NULL, blocked_reason = NULL, "
+                    "    updated_at = :now, "
+                    # F209: the run this claim starts; finalize writes only for it
+                    "    runtime_ref = COALESCE(runtime_ref, '{}'::jsonb) || jsonb_build_object('run_id', CAST(:run_id AS text)) "
+                    "WHERE id = :id AND status <> 'in_progress' "
+                    "RETURNING id"
+                ),
+                {"id": task_id, "now": now, "run_id": run_id},
+            ).fetchone()
         db.commit()
 
         launched = False
         if won is not None:
             # We won the assigned->in_progress transition — the dispatcher did not
             # beat us to this claim. Push the board frame and launch exactly once.
-            _notify_board_safe(db, workspace_id, int(task_id), "in_progress", "status_changed")
+            _notify_board_safe(db, workspace_id, task_id, "in_progress", "status_changed")
             db.commit()  # F119: the frame rides this commit
-            from api.board_tasks import _launch_task_execution
+            from modules.tools.discovery.ticket_later_work import start_ticket_run  # PRD-299 W2: the workspace's own
 
-            _launch_task_execution(
-                task_id=int(task_id),
+            start_ticket_run(
+                task_id=task_id,
                 agent_id=agent_id,
                 workspace_id=str(workspace_id),
                 prompt=prompt,
@@ -714,7 +759,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
         # launch and no redundant board frame (its task_claimed NOTIFY already fired).
         return {
             "success": True,
-            "task_id": int(task_id),
+            "task_id": task_id,
             "status": "in_progress",
             "triggered_execution": launched,
         }
@@ -722,6 +767,10 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     # Every other transition is a plain ORM write with no launch and no dispatcher
     # race (in_progress without an agent was refused above).
     task.status = new_status
+    if old_status != "inbox" or new_status != "inbox":
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)
     # Mirror the HTTP path's blocked transitions (api/board_tasks.py:548-553, 898-902).
@@ -738,7 +787,7 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     # board API: a stop is recorded, any other status lifts it.
     from services.operator_stop import apply_explicit_status
 
-    apply_explicit_status(task, old_status, new_status, blocked_reason, by="platform_tool")
+    apply_explicit_status(task, old_status, new_status, blocked_reason, by=who_changes("platform_tool"))
 
     # PRD-227 US-001: push the status change to Command Centres, same payload
     # shape + event name as the human PATCH (api/board_tasks.py:912, "status_changed").

@@ -39,6 +39,7 @@ import { Check, ShieldCheck, X } from 'lucide-react'
 import { WidgetBase } from '../WidgetBase'
 import { registerWidget } from '../registry'
 import { Button } from '@/components/ui/button'
+import { MarkdownView } from '@/components/shared/markdown-view'
 import { OversightNote } from '../oversight-note'
 import { ApprovalViewParts, useApprovalCardBody } from '../approval-view-parts'
 import { TOOL_APPROVAL_TITLE } from '@/lib/chat/approvals'
@@ -140,7 +141,9 @@ function ToolApprovalCard({
         <div>
           <p className="text-sm font-medium break-all">{data.action}</p>
           {data.question_md ? (
-            <p className="text-xs mt-0.5 whitespace-pre-line break-words">{data.question_md}</p>
+            <MarkdownView density="compact" className="mt-0.5 text-xs">
+              {data.question_md}
+            </MarkdownView>
           ) : data.message && (
             <p className="text-xs text-muted-foreground mt-0.5">{data.message}</p>
           )}

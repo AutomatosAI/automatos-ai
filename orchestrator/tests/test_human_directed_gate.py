@@ -137,7 +137,7 @@ def test_gate_wiring_source_pin():
     # …and the consume/ask branch is entered only when NOT human-directed.
     guarded = re.search(r"not cleared\.human_directed.*?consume_tool_grant", gate_src, re.S)
     assert guarded is not None, "the gate's guard must come before the grant is consumed"
-    assert "_the_gate(call, cleared, card_subject) if _the_gate_asks(cleared) else cleared" in gate_src, (
+    assert "_the_gate(call, cleared, card_subject) if _the_gate_asks(cleared, caller_context) else cleared" in gate_src, (
         "the requires_confirmation branch must be guarded by `not cleared.human_directed`"
     )
 

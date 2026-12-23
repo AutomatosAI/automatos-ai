@@ -25,6 +25,13 @@ DELIVERY_MODES = (DELIVER_CHAT, DELIVER_BOARD_TASK)
 # only services/proactive/follow_ups.py inserts one, never create_task or platform_schedule_task.
 DELIVER_FOLLOW_UP = "follow_up"
 REVIEW_MODES = ("auto", "human", "llm")
+# PRD-299 wave 3: a row a server key scheduled records the key (``sdk:<key id>``) as its maker in
+# ``created_by_user_id``; the ticket it files is the key's, as a ticket the key files itself is.
+KEY_MAKER_PREFIX = "sdk:"
+# What a failed run stores in ``last_error`` (the detail is in the log); a later run clears it.
+RUN_FAILED = "The last run failed. The server log has the detail."
+# What the conversation it came from reads when the workspace's spending limit stopped it (PRD-307).
+NOT_DONE = "This scheduled task was not done. {reason}"
 
 
 def request_error(
@@ -43,6 +50,20 @@ def request_error(
     if deliver_as == DELIVER_BOARD_TASK and not str(payload.get("title") or "").strip():
         return "A board task needs a title"
     return None
+
+
+def made_by_a_key(created_by_user_id: Any) -> bool:
+    """Whether a scheduled row's maker is a server key (PRD-299): no person, so no operator's consent."""
+    return isinstance(created_by_user_id, str) and created_by_user_id.startswith(KEY_MAKER_PREFIX)
+
+
+def _filed_by(created_by_user_id: Any, created_by_agent_id: Any) -> tuple:
+    """(created_by_type, created_by_id) of the ticket a fired row files: the key's, a person's or its agent's."""
+    from core.auth.server_key_gate import API_KEY_FILER
+
+    if made_by_a_key(created_by_user_id):
+        return API_KEY_FILER, created_by_user_id
+    return ("user" if created_by_user_id else "agent"), str(created_by_user_id or created_by_agent_id or "")
 
 
 def one_shot_time(schedule: str) -> datetime:
@@ -96,13 +117,27 @@ def skipped_for_credits(db: Session, task: Any, task_id: int) -> bool:
     return False
 
 
+def skipped_while_paused(db: Session, task: Any, task_id: int) -> bool:
+    """A scheduled task whose agent its module paused does not fire (PRD-290 US-103): visible in the log, and the
+    row stays active, so it fires again once the module is on."""
+    from services.module_host.module_paused import agent_id_paused
+
+    paused = agent_id_paused(db, getattr(task, "target_agent_id", None))
+    if paused is None:
+        return False
+    logger.warning("[ScheduledTask] Skipping task %d: %s", task_id, paused)
+    return True
+
+
 def count_the_run(db: Session, task: Any, task_id: int) -> None:
-    """Record the run; a row that reached max_runs, or a one-shot, is completed."""
+    """Record the run, clearing an earlier run's ``last_error``; a row that reached max_runs, or a one-shot, is
+    completed."""
     db.execute(
         text("""
             UPDATE agent_scheduled_tasks
             SET run_count = run_count + 1,
                 last_run_at = NOW(),
+                last_error = NULL,
                 updated_at = NOW()
             WHERE id = :id
         """),
@@ -113,6 +148,18 @@ def count_the_run(db: Session, task: Any, task_id: int) -> None:
         _unschedule(task_id)
     if task.task_type == "one_shot":
         _complete(db, task_id)
+
+
+def not_done_at_the_limit(db: Session, task_id: Optional[int], result: Dict[str, Any]) -> str:
+    """The workspace's spending limit stopped the run (PRD-307): the row says so in ``last_error``. Returns what the
+    conversation it came from is told."""
+    reason = str(result.get("error") or "")
+    logger.warning("[ScheduledTask] Task %s was not done: %s", task_id, reason)
+    if task_id is not None:
+        db.execute(text("UPDATE agent_scheduled_tasks SET last_error = :error, updated_at = NOW() WHERE id = :id"),
+                   {"id": task_id, "error": reason})
+        db.commit()
+    return NOT_DONE.format(reason=reason)
 
 
 def _complete(db: Session, task_id: int) -> None:
@@ -150,7 +197,7 @@ def ticket_for(task: Any, task_id: int) -> Any:
     priority = payload.get("priority") if payload.get("priority") in PRIORITY_SLA_HOURS else "medium"
     review_mode = payload.get("review_mode") if payload.get("review_mode") in REVIEW_MODES else "auto"
     assigned_agent_id = getattr(task, "target_agent_id", None)
-    created_by_user_id = getattr(task, "created_by_user_id", None)
+    filer, filed_by = _filed_by(getattr(task, "created_by_user_id", None), getattr(task, "created_by_agent_id", None))
     now = datetime.now(timezone.utc)
     return BoardTask(
         workspace_id=task.workspace_id,
@@ -160,8 +207,8 @@ def ticket_for(task: Any, task_id: int) -> Any:
         review_mode=review_mode,
         assigned_agent_id=assigned_agent_id,
         status="assigned" if assigned_agent_id else "inbox",
-        created_by_type="user" if created_by_user_id else "agent",
-        created_by_id=str(created_by_user_id or getattr(task, "created_by_agent_id", None) or ""),
+        created_by_type=filer,
+        created_by_id=filed_by,
         source_type="scheduled_task",
         source_id=source_id_for("task", task_id, now),
         tags=[str(t) for t in (payload.get("tags") or []) if t],

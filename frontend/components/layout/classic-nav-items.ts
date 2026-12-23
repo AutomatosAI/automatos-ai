@@ -53,7 +53,11 @@ export function classicNavLook(entry: MenuEntry): ClassicNavLook {
     : { icon: menuIcon(entry.icon) }
 }
 
-/** The served sections' entries, in the served order (the classic menus draw no group headings). */
+/**
+ * The served sections' entries, in the served order (the classic menus draw no group headings).
+ * Each keeps its sub-entries in `children` (PRD-291 §4.10), which the menus draw under it
+ * (nav-sub-entries/); the list itself stays one level.
+ */
 export function classicNavEntries(menu: MenuDocument | null): readonly MenuEntry[] {
   return menu === null ? [] : menu.sections.flatMap((section) => section.entries)
 }

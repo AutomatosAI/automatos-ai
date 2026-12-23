@@ -74,8 +74,8 @@ export function MissionCard({ mission, index }: MissionCardProps) {
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-            <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
-              <MoreHorizontal className="w-4 h-4" />
+            <Button aria-label="Mission actions" variant="ghost" size="sm" className="h-7 w-7 p-0">
+              <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>

@@ -24,10 +24,12 @@ import {
 } from 'lucide-react'
 import { format, formatDistanceToNow } from 'date-fns'
 import { toast } from 'sonner'
+import { agentHref } from '@/lib/agents/agent-address'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
 import { useExecutePlaybook } from '@/hooks/use-playbook-api'
+import { useCanAct } from '@/components/command-center/use-can-act'
 import type { ActivityFeedItem, ActivityStepProgress } from '@/hooks/use-activity-api'
 
 // ─── Type Config ─────────────────────────────────────────
@@ -296,6 +298,8 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
   const logEntries = generateLogEntries(item)
 
   const executeRecipe = useExecutePlaybook()
+  // PRD-292 §4.10: a viewer reads the run; Re-run and Edit are not drawn.
+  const canAct = useCanAct()
 
   const handleBack = () => {
     if (onClose) {
@@ -324,7 +328,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
     if (item.type === 'recipe' && item.source_id) {
       router.push('/assignments?tab=playbooks')
     } else if (item.type === 'routine' && item.agent?.id) {
-      router.push(`/agents?agent=${item.agent.id}&tab=heartbeat`)
+      router.push(agentHref(item.agent.id, 'heartbeat'))
     }
   }
 
@@ -482,7 +486,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
 
         {/* Actions */}
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center sm:justify-end gap-2 pt-2 border-t border-border/30">
-          {item.type === 'recipe' && item.source_id && (
+          {canAct && item.type === 'recipe' && item.source_id && (
             <Button
               variant="outline"
               size="sm"
@@ -498,7 +502,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
               Re-run
             </Button>
           )}
-          {(item.type === 'recipe' || item.type === 'routine') && (
+          {canAct && (item.type === 'recipe' || item.type === 'routine') && (
             <Button
               variant="outline"
               size="sm"
@@ -513,7 +517,10 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => router.push(`/command-center?tab=board&agent_id=${item.agent?.id}`)}
+              onClick={() => {
+                // PRD-292 §4.7: a routine's reports are on its agent's Activity tab (the board never filtered by agent).
+                if (item.agent?.id) router.push(agentHref(item.agent.id, 'activity'))
+              }}
               className="text-xs min-h-[44px] sm:min-h-0 justify-center"
             >
               <FileText className="w-3.5 h-3.5 mr-1.5" />

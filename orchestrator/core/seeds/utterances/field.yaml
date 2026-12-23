@@ -143,3 +143,36 @@ actions:
     source: authored
   - text: is the field steady enough to conclude?
     source: authored
+  platform_room_summary:
+  - text: summarise this room
+    source: authored
+  - text: can you sum up the conversation in here
+    source: authored
+  - text: give us a recap of the room so far
+    source: authored
+  - text: what have we decided in this room? write it up
+    source: authored
+  - text: summarize the discussion and keep it
+    source: authored
+  - text: recap the thread for everyone
+    source: authored
+  - text: tl;dr of the room please
+    source: authored
+  - text: write a summary of what was agreed and what's still open
+    source: authored
+  - text: catch me up on this room
+    source: authored
+  - text: sum up the chat and save the summary
+    source: authored
+  - text: keep a summary of this conversation for later
+    source: authored
+  - text: pull together the key points from the room
+    source: authored
+  - text: what's the state of play in here, in a few lines
+    source: authored
+  - text: summarise who is doing what from this room
+    source: authored
+  - text: make a short recap of today's room discussion
+    source: authored
+  - text: note down a summary of the room so the agents can find it
+    source: authored

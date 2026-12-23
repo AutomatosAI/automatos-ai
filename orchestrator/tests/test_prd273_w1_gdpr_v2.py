@@ -32,7 +32,7 @@ from tests.helpers_prd273_workspace import seed_workspace_contents
 def export_sql_and_settings(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_export_field_memory", lambda workspace_id: [])
     monkeypatch.setattr(gdpr_service, "_export_durable_memory", lambda workspace_id: [])
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda *args, **kwargs: None)
     return gdpr_service.export_workspace
 
 

@@ -51,6 +51,7 @@ graph LR
         SweepTest --> PermissionGate["require_workspace_permission"]
         SweepTest --> AdminGate["require_workspace_admin"]
         SweepTest --> AnswererGate["require_workspace_answerer"]
+        SweepTest --> GrantAnswererGate["require_grant_answerer"]
         SweepTest --> PublicByDesign["PUBLIC_BY_DESIGN"]
         SweepTest --> OwnAuth["OWN_AUTH_ROUTES"]
     end
@@ -114,6 +115,7 @@ graph LR
         Probe --> Permission["require_workspace_permission"]
         Probe --> WorkspaceAdmin["require_workspace_admin"]
         Probe --> Answerer["require_workspace_answerer"]
+        Probe --> GrantAnswerer["require_grant_answerer"]
         Probe --> HandlerGate["admin_in_handler"]
         Classification --> Sweep
         Sweep --> CI

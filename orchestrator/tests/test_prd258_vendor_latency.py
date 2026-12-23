@@ -145,7 +145,7 @@ def webhook(monkeypatch):
     @contextmanager
     def fake_session():
         db = MagicMock()
-        db.query.return_value.filter.return_value.first.return_value = row
+        db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = row
         yield db
 
     monkeypatch.setattr(vr, "get_db_session", fake_session)

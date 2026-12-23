@@ -227,11 +227,11 @@ Sources: [frontend/components/analytics/analytics-workflows.tsx:27-63](), [front
 
 ### 4. LLM Cost & OpenRouter Integration
 
-`AnalyticsCosts` consumes unified cost analytics, daily cost-by-model data, model comparisons, and projections. It also obtains installed workspace models through `useWorkspaceModels()`, merging them with models that have usage data for the comparison selector. [frontend/components/analytics/analytics-costs.tsx:45-53](), [frontend/components/analytics/analytics-costs.tsx:163-195]()
+`AnalyticsCosts` consumes unified cost analytics, daily cost-by-model data, model comparisons, and projections. The models to compare are chosen in the model popup's several-at-once form, up to four (`ModelComparisonPicker`), and each is sent to `GET /api/analytics/llm/comparison` as `model@provider`, so a model is compared on the provider that serves it. The comparison shows each route's catalogue price and its usage in the period. [frontend/components/analytics/model-comparison-picker.tsx](), [frontend/components/analytics/analytics-costs.tsx:154-163]()
 
 `AnalyticsOpenRouterCredits` uses hooks for credits, key information, and a sync mutation. When credits are loaded as `null`, it renders no card; otherwise it displays available credit and usage data and offers a “Sync Activity” action through the mutation. [frontend/components/analytics/analytics-openrouter-credits.tsx:14-14](), [frontend/components/analytics/analytics-openrouter-credits.tsx:33-42](), [frontend/components/analytics/analytics-openrouter-credits.tsx:65-89]()
 
-Sources: [frontend/components/analytics/analytics-costs.tsx:45-53](), [frontend/components/analytics/analytics-costs.tsx:163-195](), [frontend/components/analytics/analytics-openrouter-credits.tsx:14-14](), [frontend/components/analytics/analytics-openrouter-credits.tsx:33-42](), [frontend/components/analytics/analytics-openrouter-credits.tsx:65-89]()
+Sources: [frontend/components/analytics/model-comparison-picker.tsx](), [frontend/components/analytics/analytics-costs.tsx:154-163](), [frontend/components/analytics/analytics-openrouter-credits.tsx:14-14](), [frontend/components/analytics/analytics-openrouter-credits.tsx:33-42](), [frontend/components/analytics/analytics-openrouter-credits.tsx:65-89]()
 
 ### 5. Document & RAG Analytics
 

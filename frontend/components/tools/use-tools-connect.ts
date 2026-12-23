@@ -6,13 +6,13 @@
  * blocks it anyway, this page goes to the sign-in itself, as it always has.
  *
  * Who may connect is the owner and admin roles (`workspace:manage` on the connect route): the same
- * test the Themes and Automatos Cloud panels use (`canManageThemes`).
+ * test the Themes and Automatos Cloud panels use (`isWorkspaceManager`).
  */
 import { useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { canManageThemes } from '@/components/settings/themes/theme-labels'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import type { Workspace } from '@/components/workspace-provider'
 import { useConnectApp } from '@/hooks/use-connect-app'
@@ -30,7 +30,7 @@ export type ConnectPermission = 'yes' | 'no' | 'unknown'
  * reads "Ask an owner or admin" first; no when it loaded without a workspace. */
 export function connectPermission(role: Workspace['role'] | undefined, loading: boolean): ConnectPermission {
   if (loading) return 'unknown'
-  return canManageThemes(role) ? 'yes' : 'no'
+  return isWorkspaceManager(role) ? 'yes' : 'no'
 }
 
 export function useCanConnectApps(): ConnectPermission {

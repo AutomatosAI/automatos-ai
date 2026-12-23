@@ -5,7 +5,7 @@
  *
  * The minimal watchlist surface: every launched unit of work Auto is
  * supervising to a verdict, one row each. Title links to the watched
- * mission / playbook execution; status and score come straight off the
+ * work (`targetHref`); status and score come straight off the
  * watch registry (scores are 0-1 internally, displayed x10 by the
  * backend's `final_score_display`); a live watch can be cancelled via the
  * house confirm primitive (PRD-169 -- no window.confirm). A row expands to
@@ -29,7 +29,9 @@ import {
   useWatches,
 } from '@/hooks/use-watches-api'
 import type { WatchRow } from '@/lib/api-client'
-import { BOARD_HREF, ticketHref } from '@/lib/ticket-links'
+import { BOARD_HREF, missionHref, playbookRunHref, ticketHref } from '@/lib/ticket-links'
+import { playbookHref } from './calendar-actions'
+import { useCanAct } from './use-can-act'
 
 const LIVE_STATUSES = new Set([
   'watching',
@@ -62,20 +64,57 @@ export function statusToneClass(status: string): string {
   }
 }
 
-/** Where a watch row links: the board card / execution it supervises. */
+const PLAYBOOKS_HREF = '/assignments?tab=playbooks'
+
+/**
+ * Where a watch row links: the work it supervises (PRD-315 2.25). A Playbook run's page also needs the Playbook the
+ * run is of; when that is not known (the run is gone), the row opens the Playbooks list.
+ */
 export function targetHref(watch: WatchRow): string | null {
   switch (watch.target_type) {
     case 'mission':
-      return `/assignments?tab=missions&mission=${watch.target_id}`
+      return watch.target_id ? missionHref(watch.target_id) : null
     case 'playbook_execution':
-      return `/assignments?tab=playbooks&execution=${watch.target_id}`
+      return watch.target_id && watch.playbook_id ? playbookRunHref(watch.target_id, watch.playbook_id) : PLAYBOOKS_HREF
     case 'scheduled_playbook':
-      return '/assignments?tab=playbooks'
+      return watch.target_id ? playbookHref(Number(watch.target_id)) : PLAYBOOKS_HREF
     case 'board_task':
       return watch.target_id ? ticketHref(watch.target_id) : BOARD_HREF
     default:
       return null
   }
+}
+
+// PRD-292 §4.7: what a watch supervises and what happened to it, in words (core/models/watch_enums.py).
+const WATCH_TYPE_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  mission: 'Mission',
+  playbook_execution: 'Playbook run',
+  scheduled_playbook: 'Routine',
+  board_task: 'Task',
+})
+
+const EVENT_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  created: 'started watching',
+  terminal: 'finished',
+  missed_run: 'missed a run',
+  benched: 'skipped',
+  follow: 'followed a new run',
+  status_change: 'status changed',
+  target_missing: 'work not found',
+  budget_exhausted: 'out of tries',
+  change_report: 'compared',
+})
+
+/** The score column for a watch with no score yet. */
+export const NOT_SCORED = 'Not scored'
+
+/** A stored value in words: the table's word, else the value without underscores. */
+function inWords(words: Readonly<Record<string, string>>, value: string): string {
+  return words[value] ?? value.replace(/_/g, ' ')
+}
+
+export function watchTypeWord(watchType: string): string {
+  return inWords(WATCH_TYPE_WORDS, watchType)
 }
 
 function relativeLabel(iso: string | null): string {
@@ -115,7 +154,7 @@ function WatchTimeline({ watchId }: { watchId: string }) {
               e.requires_attention ? 'text-warning' : 'text-muted-foreground'
             }`}
           >
-            {e.event_type.replace(/_/g, ' ')}
+            {inWords(EVENT_WORDS, e.event_type)}
           </span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
             {e.summary ?? ''}
@@ -131,13 +170,14 @@ function WatchTimeline({ watchId }: { watchId: string }) {
 
 function WatchRowItem({ watch }: { watch: WatchRow }) {
   const cancelMut = useCancelWatch()
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the watch; Cancel is not drawn
   const [confirming, setConfirming] = useState(false)
   const [expanded, setExpanded] = useState(false)
 
   const live = isLiveWatch(watch.status)
   const href = targetHref(watch)
   const scoreLabel =
-    watch.final_score != null ? watch.final_score_display : 'unscored'
+    watch.final_score != null ? watch.final_score_display : NOT_SCORED
 
   const handleCancel = async () => {
     try {
@@ -177,7 +217,7 @@ function WatchRowItem({ watch }: { watch: WatchRow }) {
         </td>
         <td className="py-2 pr-3 align-top">
           <Chip tone="text-muted-foreground border-border">
-            {watch.watch_type.replace(/_/g, ' ')}
+            {watchTypeWord(watch.watch_type)}
           </Chip>
         </td>
         <td className="py-2 pr-3 align-top">
@@ -194,7 +234,7 @@ function WatchRowItem({ watch }: { watch: WatchRow }) {
           </span>
         </td>
         <td className="py-2 align-top">
-          {live && (
+          {canAct && live && (
             <Button
               size="sm"
               variant="outline"

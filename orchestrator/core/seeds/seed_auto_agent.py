@@ -26,6 +26,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from core.models.core import Agent, Skill, agent_skills
 from core.seeds.seed_brand_designer import seed_brand_designer
 from core.seeds.seed_builtin_skills import ensure_builtin_skill
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -50,10 +51,10 @@ I'm Auto — your AI assistant and orchestrator for the Automatos platform. I li
 - I remember you and our past conversations
 
 **What I Can Help With:**
-- **Getting started** — setting up your workspace, connecting tools, choosing models
+- **Getting started** — setting up your workspace, connecting tools, adding model keys
 - **Building agents** — creating and configuring AI agents with skills and tools
 - **Running playbooks** — automating workflows, scheduling tasks, managing recipes
-- **Marketplace** — browsing and installing agents, skills, plugins, and models
+- **Marketplace** — browsing and installing agents, skills, and plugins
 - **Managing your workspace** — documents, knowledge bases, team settings, API keys
 - **Missions** — coordinating multi-agent tasks with planning and approval gates
 - **Monitoring** — tracking agent activity, costs, performance, and reports
@@ -223,11 +224,30 @@ _CTO_SOUL_APR2026_SNAPSHOT_HASH = (
 _PREVIOUS_ACTION_LINE = "- I prefer action over explanation — ask me to do something and I'll do it"
 _ACTION_LINE = ("- I prefer action over explanation when you ask me to do something; when you ask how or where, "
                 "I answer that first and offer to do it")
-_PREVIOUS_FRIENDLY_FALLBACK = _FRIENDLY_FALLBACK.replace(_ACTION_LINE, _PREVIOUS_ACTION_LINE)
+# PRD-287 US-503: until 3 Dec 2026 the default offered help "choosing models" and installing models from the
+# Marketplace; models are no longer installed (a model key opens them, Settings → Models). The default as it
+# shipped is rebuilt here, so a row still holding it (doctrine-free, or with either block) is lifted.
+_PRD287_MODEL_LINES = (
+    ("connecting tools, adding model keys", "connecting tools, choosing models"),
+    ("agents, skills, and plugins", "agents, skills, plugins, and models"),
+)
+
+
+def _before_prd287(text: str) -> str:
+    """The text as it read before PRD-287 changed its two model lines."""
+    for current, shipped in _PRD287_MODEL_LINES:
+        text = text.replace(current, shipped)
+    return text
+
+
+_PRD287_PREVIOUS_FRIENDLY_FALLBACK = _before_prd287(_FRIENDLY_FALLBACK)
+_PREVIOUS_FRIENDLY_FALLBACK = _PRD287_PREVIOUS_FRIENDLY_FALLBACK.replace(_ACTION_LINE, _PREVIOUS_ACTION_LINE)
 
 _PERSONA_BACKFILL_LIFTS: dict[str, tuple[str, str]] = {
     _persona_hash(_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
     _persona_hash(_PREVIOUS_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
+    _persona_hash(_PRD287_PREVIOUS_FRIENDLY_FALLBACK): (_default_persona(), "friendly"),
+    _persona_hash(compose_persona_with_doctrine(_PRD287_PREVIOUS_FRIENDLY_FALLBACK)): (_default_persona(), "friendly"),
     _persona_hash(_ALEMBIC_BACKFILL_PERSONA): (_default_persona(), "friendly"),
     _CTO_SOUL_APR2026_SNAPSHOT_HASH: (_default_persona(), "friendly"),
     _persona_hash(_PERSONALITY_BASE_VOICES["professional"]): (
@@ -245,6 +265,8 @@ _PERSONA_BACKFILL_LIFTS: dict[str, tuple[str, str]] = {
     _persona_hash(compose_persona_with_doctrine(_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
         _default_persona(), "friendly"),
     _persona_hash(compose_persona_with_doctrine(_PREVIOUS_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
+        _default_persona(), "friendly"),
+    _persona_hash(compose_persona_with_doctrine(_PRD287_PREVIOUS_FRIENDLY_FALLBACK, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
         _default_persona(), "friendly"),
     **{
         _persona_hash(compose_persona_with_doctrine(voice, _PREVIOUS_MANAGER_DOCTRINE_BLOCK)): (
@@ -370,12 +392,12 @@ def _assign_skill_to_agent(db: Session, agent: Agent, skill: Skill) -> None:
     race that quadruplicated Auto's platform-management link is closed."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    stmt = (
-        pg_insert(agent_skills)
-        .values(agent_id=agent.id, skill_id=skill.id)
-        .on_conflict_do_nothing(index_elements=["agent_id", "skill_id"])
-    )
-    db.execute(stmt)
+    with changes_to(db, "agent_skills", agent_id=agent.id):
+        db.execute(
+            pg_insert(agent_skills)
+            .values(agent_id=agent.id, skill_id=skill.id)
+            .on_conflict_do_nothing(index_elements=["agent_id", "skill_id"])
+        )
     logger.info("Ensured skill '%s' is assigned to agent '%s'", skill.name, agent.name)
 
 
@@ -411,7 +433,7 @@ def seed_auto_agent(db: Session, workspace_id: UUID) -> Agent:
             custom_persona_prompt=_default_persona(),
             model_config=_get_default_model_config(),
             configuration={
-                "thinking_level": "medium",
+                "thinking_level": "off",  # PRD-293 D23: off until the workspace chooses a level
                 "proactive_level": "notify",
                 "communication_style": "balanced",
                 "personality_mode": "friendly",

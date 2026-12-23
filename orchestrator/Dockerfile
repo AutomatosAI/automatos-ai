@@ -17,7 +17,7 @@
 # tag@digest pin sits on a FROM line, where Dependabot reads it (FR-9). Only the
 # binary is copied, into pybuild, which never ships.
 # -----------------------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # -----------------------------------------------------------------------------
 # Wheel-build stage — compilers live HERE and never reach the runtime image
@@ -133,7 +133,7 @@ RUN scipy=/install/stable/lib/python3.11/site-packages/scipy && \
 # other client raises UnknownServiceError: test_prd262_botocore_services.py fails when
 # code in orchestrator/ names one, and CI builds each kept client inside the image
 # (scripts/ci/image_botocore.py). botocore is in the second half of the lock.
-RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc" && \
+RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc secretsmanager" && \
     data=/install/rest/lib/python3.11/site-packages/botocore/data && \
     for service in $keep; do \
         test -d "$data/$service" || { echo "botocore/data has no $service" >&2; exit 1; }; \

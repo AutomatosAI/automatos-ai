@@ -168,7 +168,7 @@ def test_creation_with_a_key_runs_on_own_server_with_the_name_unchanged(monkeypa
 
 def _names_your_own_server(error: BaseException) -> bool:
     text = str(error)
-    return "your own model server" in text.lower() and "OWN_MODEL_BASE_URL" in text and "Settings → Model keys" in text
+    return "your own model server" in text.lower() and "OWN_MODEL_BASE_URL" in text and "Settings → Models" in text
 
 
 @pytest.mark.parametrize("keys", [{}, {"openrouter": OPENROUTER_KEY}], ids=["no-openrouter-key", "openrouter-key"])

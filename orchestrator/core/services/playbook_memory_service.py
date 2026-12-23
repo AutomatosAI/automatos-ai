@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from core.database.database import get_db
 from core.models.core import RecipeExecution, WorkflowTemplate
+from core.playbook_review_gate import latest_per_step, stored_answer
 from modules.memory.tool_outcome_capture import _classify_error
 from modules.memory.unified_memory_service import (
     get_unified_memory_service,
@@ -220,9 +221,8 @@ def _build_step_fact(step_index: int, step_result: Dict[str, Any], execution_id:
     retries = step_result.get("retries", 0)
     if retries > 0:
         parts.append(f"It required {retries} retries before completing")
-    output = step_result.get("output")
-    if output:
-        output_str = str(output)
+    output_str = stored_answer(step_result)
+    if output_str:
         if len(output_str) > 300:
             output_str = output_str[:300] + "..."
         parts.append(f"The step produced: {output_str}")
@@ -282,7 +282,7 @@ class PlaybookMemoryService:
 
         workspace_id = str(execution.workspace_id)
         playbook_id = playbook.template_id or str(playbook.id)
-        step_results = execution.step_results or []
+        step_results = latest_per_step(execution.step_results or [])  # PRD-298: a looped step counts once
         playbook_steps = playbook.steps or []
 
         step_agent_ids: List[Any] = []

@@ -223,3 +223,40 @@ actions:
     source: authored
   - text: create a summary of what i completed
     source: authored
+  platform_get_report_stats:
+  - text: "how many reports did the agents file this week?"
+    source: example
+  - text: "how many reports are still ungraded this month?"
+    source: example
+  - text: "report stats for the last 30 days"
+    source: authored
+  - text: "how many reports are ungraded?"
+    source: authored
+  - text: "what is the average grade of the reports?"
+    source: authored
+  - text: "count the reports filed today"
+    source: authored
+  - text: "how many reports in the last 90 days?"
+    source: authored
+  - text: "show report counts by type"
+    source: authored
+  - text: "report statistics for this month"
+    source: authored
+  - text: "how many reports are still waiting to be graded?"
+    source: authored
+  - text: "what did the agents file in the past day, in numbers?"
+    source: authored
+  - text: "give me the report totals by status"
+    source: authored
+  - text: "how are the agent reports graded on average?"
+    source: authored
+  - text: "numbers on reports filed over the last quarter"
+    source: authored
+  - text: "report stats for 7d"
+    source: authored
+  - text: "how many reports were filed since yesterday?"
+    source: authored
+  - text: "break down the filed reports by type and status"
+    source: authored
+  - text: "how many ungraded reports this week?"
+    source: authored

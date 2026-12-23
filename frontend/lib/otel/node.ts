@@ -4,8 +4,8 @@
  * spans (each request, server render and Node-runtime route handler) into it, and they
  * go over OTLP/HTTP to the same collector as the API's. Node's `fetch` (undici) is
  * instrumented so a request to the API carries `traceparent` and joins the API's
- * trace: Next's own fetch span doesn't send it. The Edge-runtime routes (the chat and
- * workflow-stream proxies) run where this SDK can't: #1094.
+ * trace: Next's own fetch span doesn't send it. The chat and workflow-stream proxies
+ * (`/api/chat`, `/api/workflows/stream`) run on the Node runtime and are traced (#1094).
  *
  * Upstream OpenTelemetry packages only (vendor-neutral, decided on #847). The OTLP
  * exporter reads OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS itself;
@@ -25,7 +25,16 @@ import {
   type SpanExporter,
 } from '@opentelemetry/sdk-trace-node'
 
-import { DEFAULT_SERVICE_NAME, EXCEPTION_KEPT, redactQuery, redactedAttributes, samplerRatio } from './settings'
+import {
+  DEFAULT_SERVICE_NAME,
+  EXCEPTION_KEPT,
+  isTracePropagationHeader,
+  propagatedHosts,
+  redactQuery,
+  redactedAttributes,
+  samplerRatio,
+  shouldPropagateTraceparent,
+} from './settings'
 
 /** The environment the settings are read from (process.env, or a test's own). */
 type Env = Record<string, string | undefined>
@@ -105,6 +114,81 @@ export function buildProvider(env: Env, exporter?: SpanExporter): NodeTracerProv
 
 const installed: { provider?: NodeTracerProvider; fetch?: UndiciInstrumentation } = {}
 
+type UndiciRequest = {
+  origin?: string
+  path?: string
+  headers?: string | string[]
+  addHeader?: (name: string, value: string) => unknown
+}
+
+function stripExistingTraceHeaders(request: UndiciRequest): void {
+  if (Array.isArray(request.headers)) {
+    for (let i = request.headers.length - 2; i >= 0; i -= 2) {
+      if (typeof request.headers[i] === 'string' && isTracePropagationHeader(request.headers[i])) {
+        request.headers.splice(i, 2)
+      }
+    }
+  } else if (typeof request.headers === 'string') {
+    request.headers = request.headers
+      .split('\r\n')
+      .filter((line) => {
+        const colon = line.indexOf(':')
+        return colon === -1 || !isTracePropagationHeader(line.slice(0, colon).trim())
+      })
+      .join('\r\n')
+  }
+}
+
+/** UndiciInstrumentation runs `requestHook` before `propagation.inject` and adds headers via
+ * `request.addHeader` (or `request.headers.push` / string append in older undici). Blocking
+ * trace headers here keeps `traceparent`/`tracestate` off non-allowlisted hosts while keeping
+ * the CLIENT span (#1113). */
+export function blockTraceHeaders(request: UndiciRequest): void {
+  stripExistingTraceHeaders(request)
+  if (typeof request.addHeader === 'function') {
+    const original = request.addHeader.bind(request)
+    request.addHeader = (name: string, value: string) => {
+      if (!isTracePropagationHeader(name)) original(name, value)
+      return request
+    }
+  } else if (Array.isArray(request.headers)) {
+    const originalPush = request.headers.push.bind(request.headers)
+    request.headers.push = (...items: string[]) => {
+      const kept: string[] = []
+      for (let i = 0; i < items.length; i += 2) {
+        if (typeof items[i] !== 'string' || !isTracePropagationHeader(items[i])) {
+          if (i + 1 < items.length) kept.push(items[i], items[i + 1])
+          else kept.push(items[i])
+        }
+      }
+      return kept.length > 0 ? originalPush(...kept) : request.headers!.length
+    }
+  } else if (typeof request.headers === 'string') {
+    request.addHeader = (name: string, value: string) => {
+      if (!isTracePropagationHeader(name)) {
+        request.headers = `${request.headers as string}${name}: ${value}\r\n`
+      }
+      return request
+    }
+  }
+}
+
+function createRequestHook(env: Env): (_span: unknown, request: unknown) => void {
+  const allowed = propagatedHosts(env)
+  return (_span, rawRequest) => {
+    const request = rawRequest as UndiciRequest
+    let target = ''
+    try {
+      target = new URL(request.path ?? '', request.origin ?? '').toString()
+    } catch {
+      target = ''
+    }
+    if (!target || !shouldPropagateTraceparent(target, allowed)) {
+      blockTraceHeaders(request)
+    }
+  }
+}
+
 /** Installs the provider globally (with W3C trace context), and traces Node's `fetch`,
  * once. Never stops the boot. `exporter` replaces the OTLP one (tests). */
 export function startTracing(env: Env = process.env, exporter?: SpanExporter): boolean {
@@ -112,7 +196,7 @@ export function startTracing(env: Env = process.env, exporter?: SpanExporter): b
   try {
     installed.provider = buildProvider(env, exporter)
     installed.provider.register()
-    installed.fetch = new UndiciInstrumentation()   // enabled on construction
+    installed.fetch = new UndiciInstrumentation({ requestHook: createRequestHook(env) })   // enabled on construction
     console.info(`[otel] tracing the web app to ${env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318'}`)
     return true
   } catch (error) {

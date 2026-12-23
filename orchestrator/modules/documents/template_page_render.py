@@ -64,9 +64,14 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1 or not argv[0].isdigit():
         sys.stderr.write(f"usage: python -m {TEMPLATE_PAGE_MODULE} <page>\n")
         return 2
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+    from modules.documents.thumbnails.render import write_optional_unavailable_stderr
+
     try:
         template, kit = _payload(sys.stdin.buffer.read())
         png = render_template_page(template, kit, int(argv[0]))
+    except OptionalCapabilityUnavailable as e:
+        return write_optional_unavailable_stderr(e)
     except (ThumbnailError, ValueError) as e:
         sys.stderr.write(f"{e}\n")
         return 1

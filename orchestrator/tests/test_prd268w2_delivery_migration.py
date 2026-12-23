@@ -7,17 +7,19 @@ registered). Proven here:
 * The revision chains onto the base head (``prd268_w1_proactive``) and only
   ``prd268_w3_follow_ups`` (PRD-268 W3) chains onto it; the single head is pinned by
   test_prd209_alembic_single_head.py.
-* The model's CHECK (built from ``PUSH_TYPES``) equals the revision's; the downgrade puts
-  back the three-type CHECK.
+* The model's CHECK (built from ``PUSH_TYPES``) starts with the revision's four types, and equals
+  the CHECK of the newer revision that widened it again (PRD-289 W4's, ``LATER_CHECK_MIGRATION``,
+  adds ``room_mention``); the downgrade puts back the three-type CHECK.
 * ``push_categories`` is declared the same way on both sides: JSONB, NOT NULL, default
   ``[]``, the model's last column (the revision appends it), and ``to_dict`` lists it.
 * The upgrade touches only those two tables, each step ``IF EXISTS`` / ``IF NOT EXISTS``;
   the downgrade deletes only ``suggestion`` tickets.
 * On Postgres (inside a rolled-back transaction): the widened CHECK accepts ``suggestion``
   and refuses another value; ``push_categories`` defaults to ``[]``; upgrading a
-  ``create_all``-built database, twice, changes nothing; the downgrade drops the
-  ``suggestion`` tickets, the fourth type and the column; and the upgrade from that
-  pre-revision state gives back exactly the schema ``create_all`` builds.
+  ``create_all``-built database, twice (each time with the later revisions to the head),
+  changes nothing; the downgrade drops the ``suggestion`` tickets, the fourth type and the
+  column; and the upgrade from that pre-revision state, with the later revisions, gives back
+  exactly the schema ``create_all`` builds.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ import ast
 import importlib.util
 import re
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +39,9 @@ VERSIONS = ORCH / "alembic" / "versions"
 MIGRATION = VERSIONS / "prd268_w2_delivery.py"
 REVISION = "prd268_w2_delivery"
 BASE_HEAD = "prd268_w1_proactive"
+# The newer revision that widens the push-type CHECK again (PRD-289 W4: room_mention); it runs after this
+# one on the way to the head.
+LATER_CHECK_MIGRATION = VERSIONS / "prd289_w4_room_mute_20261203.py"
 
 PUSH_TYPES = ("needs_answer", "review", "auto_message", "suggestion")
 TICKET_CHECK = "ck_mobile_push_tickets_push_type"
@@ -53,12 +59,14 @@ def _assigned(path: Path, name: str):
     return None
 
 
-def _statements(step: str) -> list[str]:
-    spec = importlib.util.spec_from_file_location(f"{REVISION}_{step}", MIGRATION)
+def _statements(step: str, path: Path = MIGRATION) -> list[str]:
+    spec = importlib.util.spec_from_file_location(f"{path.stem}_{step}", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     statements: list[str] = []
-    migration.op = SimpleNamespace(execute=statements.append)
+    # PRD-289 W4's revision validates its CHECK in an autocommit block: here, in the caller's transaction.
+    migration.op = SimpleNamespace(execute=statements.append,
+                                   get_context=lambda: SimpleNamespace(autocommit_block=nullcontext))
     getattr(migration, step)()
     return statements
 
@@ -101,10 +109,13 @@ def test_the_revision_chains_onto_the_base_head_and_prd268_w3_chains_onto_it():
 def test_the_models_check_is_built_from_push_types_and_equals_the_revisions():
     from core.models import mobile_push
 
-    assert mobile_push.PUSH_TYPES == PUSH_TYPES
+    assert mobile_push.PUSH_TYPES[:len(PUSH_TYPES)] == PUSH_TYPES  # PRD-289 W4 appended room_mention
     assert _model_check() == mobile_push.PUSH_TYPE_CHECK
     upgrade, _ = _statements("upgrade")
-    assert _check_in(upgrade) == _model_check()
+    (later,) = [statement for statement in _statements("upgrade", LATER_CHECK_MIGRATION)
+                if f"ADD CONSTRAINT {TICKET_CHECK}" in statement]
+    (widened,) = re.findall(rf"ADD CONSTRAINT {TICKET_CHECK} CHECK \((.*)\) NOT VALID;", later)
+    assert widened == _model_check()
     assert tuple(re.findall(r"'([a-z_]+)'", _check_in(upgrade))) == PUSH_TYPES
 
 
@@ -246,7 +257,7 @@ def test_upgrading_a_create_all_database_twice_changes_nothing(db_session, seed_
     before = _schema(db_session)
     assert "'suggestion'" in before[1]
     for _ in range(2):
-        for statement in _statements("upgrade"):
+        for statement in _statements("upgrade") + _statements("upgrade", LATER_CHECK_MIGRATION):
             db_session.execute(text(statement))
     assert _schema(db_session) == before
     categories = db_session.execute(text(
@@ -283,7 +294,7 @@ def test_the_upgrade_from_the_old_schema_gives_back_the_create_all_schema(db_ses
     for statement in _statements("downgrade"):
         db_session.execute(text(statement))
     assert _schema(db_session) != built
-    for statement in _statements("upgrade"):
+    for statement in _statements("upgrade") + _statements("upgrade", LATER_CHECK_MIGRATION):
         db_session.execute(text(statement))
     assert _schema(db_session) == built
     _ticket(db_session, device, ws, "suggestion")

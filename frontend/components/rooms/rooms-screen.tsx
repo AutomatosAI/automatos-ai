@@ -17,7 +17,8 @@ import { useProfile } from '@/hooks/use-profile'
 import { useRoomEvents } from '@/hooks/use-room-events'
 import { roomsQueryKeys } from '@/hooks/use-rooms'
 import { isLocal } from '@/lib/auth-edition'
-import { ROOM_PARAM, ROOMS_HREF } from '@/lib/rooms/constants'
+import { ROOM_PARAM } from '@/lib/rooms/constants'
+import { roomHref } from '@/lib/rooms/links'
 import { withUnread, withoutUnread } from '@/lib/rooms/live'
 import { mayCreateRooms, mayRunAgents } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
@@ -27,10 +28,6 @@ import { RoomSidebar } from './room-sidebar'
 import { RoomView } from './room-view'
 
 export const PICK_A_ROOM = 'Pick a room'
-
-function roomHref(roomId: string | null): string {
-  return roomId ? `${ROOMS_HREF}?${ROOM_PARAM}=${encodeURIComponent(roomId)}` : ROOMS_HREF
-}
 
 export function RoomsScreen() {
   useBoardEventStream(true)

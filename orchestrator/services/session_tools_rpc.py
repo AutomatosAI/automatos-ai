@@ -27,13 +27,19 @@ What a client needs answered, in the order Claude Code 2.1.267 sends it:
 * ``ping`` — liveness;
 * anything else — method not found, which a client tolerates for a capability we
   never advertised.
+
+PRD-299: the wire serves **a caller**, not only a ticket session. A ``Caller`` says which tools it
+is offered, how a name it was not offered is answered, how its arguments are scoped and what its
+``call`` receives. A ``SessionContext`` is wrapped as one (``SessionCaller``) exactly as before;
+``POST /api/v1/mcp`` passes a server key's caller (``services/mcp_server/``).
 """
 from __future__ import annotations
 
 import inspect
 import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 
 from services import session_tool_groups, session_tools
 from services.session_tools import SessionContext, SessionToolRefused
@@ -77,6 +83,74 @@ MAX_RESULT_CHARS = session_tools.MAX_TOOL_RESULT_CHARS
 # function: F330 counts the call on a worker thread, off the event loop.
 OnCall = Callable[[str], Union[Optional[str], Awaitable[Optional[str]]]]
 
+SESSION_INSTRUCTIONS = (
+    "Automatos, the manager that gave you this ticket. These tools reach the board, "
+    "your reports, the workspace's knowledge and the owner's database (read-only). "
+    "Scope is fixed to your own ticket."
+)
+
+
+@runtime_checkable
+class Caller(Protocol):
+    """Who is on the wire: what it is offered, and how its calls are scoped (PRD-299)."""
+
+    instructions: str
+    refusals: Tuple[type, ...]  # exceptions whose message is the refusal the caller reads
+
+    @property
+    def context(self) -> Any:
+        """What ``call`` receives as its third argument."""
+
+    def label(self) -> str:
+        """Who the caller is, for the backend log."""
+
+    def tool_definitions(self) -> List[Dict[str, Any]]:
+        """The tools/list answer's tools, in their fixed order."""
+
+    def offered_tool(self, name: str) -> Optional[Any]:
+        """The tool ``name`` names, if this caller is offered it; it carries ``.name``."""
+
+    def not_offered_text(self, name: str) -> str:
+        """The answer to a call of a tool this caller was not offered."""
+
+    def resolve_parameters(self, tool: Any, arguments: Any) -> Any:
+        """The call's arguments, scoped to this caller."""
+
+
+@dataclass(frozen=True)
+class SessionCaller:
+    """A ticket session (PRD-245) as a ``Caller``: its agent's tool groups, scoped to its ticket."""
+
+    ctx: SessionContext
+    instructions: str = SESSION_INSTRUCTIONS
+    refusals: Tuple[type, ...] = (SessionToolRefused,)
+
+    @property
+    def context(self) -> SessionContext:
+        return self.ctx
+
+    def label(self) -> str:
+        return f"ticket #{self.ctx.task_id}"
+
+    def tool_definitions(self) -> List[Dict[str, Any]]:
+        return session_tool_groups.offered_definitions(self.ctx)
+
+    def offered_tool(self, name: str) -> Optional[Any]:
+        return session_tool_groups.offered_tool(self.ctx, name)   # #942: only this agent's groups' tools
+
+    def not_offered_text(self, name: str) -> str:
+        return session_tool_groups.not_offered_text(self.ctx, name)
+
+    def resolve_parameters(self, tool: Any, arguments: Any) -> Any:
+        return session_tools.resolve_parameters(tool, arguments, self.ctx)
+
+
+def _as_caller(ctx: Union[SessionContext, Caller]) -> Caller:
+    """A caller is served as it is. Anything else is a ticket session's context, wrapped as it was
+    read before: the session route hands over what it resolved, which is nothing at all for a
+    message that calls no tool (tests/test_f131_a_failed_step_never_reports_complete.py)."""
+    return ctx if isinstance(ctx, Caller) else SessionCaller(ctx)
+
 
 def _error(rpc_id: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
     err: Dict[str, Any] = {"code": code, "message": message}
@@ -94,16 +168,22 @@ def _text_content(text: str, *, is_error: bool = False) -> Dict[str, Any]:
     return {"content": [{"type": "text", "text": body}], "isError": bool(is_error)}
 
 
+def written_text(result: Dict[str, Any]) -> str:
+    """The text ``render_result`` writes for a successful ``result``, before its bound is applied: what
+    a caller measures to know its answer is written whole (``services/mcp_server/answer_fit.py``)."""
+    from modules.tools.formatting.tickets_by_number import by_number_only
+
+    # 7 Oct: a session reads each ticket by its board number only
+    payload = by_number_only({k: v for k, v in result.items() if k not in ("success", "tool")})
+    body = payload.get("result", payload) if isinstance(payload, dict) else payload
+    return json.dumps(body, indent=2, default=str) if not isinstance(body, str) else body
+
+
 def render_result(result: Dict[str, Any]) -> Dict[str, Any]:
     """One executor result as MCP tool output. A refusal or failure is content
     with ``isError``, so the model reads WHY and can choose differently."""
-    from modules.tools.formatting.tickets_by_number import by_number_only
-
-    ok = bool(result.get("success"))
-    if ok:  # 7 Oct: a session reads each ticket by its board number only
-        payload = by_number_only({k: v for k, v in result.items() if k not in ("success", "tool")})
-        body = payload.get("result", payload) if isinstance(payload, dict) else payload
-        return _text_content(json.dumps(body, indent=2, default=str) if not isinstance(body, str) else body)
+    if result.get("success"):
+        return _text_content(written_text(result))
     message = _safe_error(result.get("error"))
     hint = result.get("hint") or result.get("detail")
     return _text_content(f"{message}\n{hint}" if hint else message, is_error=True)
@@ -123,14 +203,30 @@ GENERIC_TOOL_FAILURE = (
 )
 
 
+# A refusal we wrote is short; a longer text is taken for an exception's. The executor's own refusals are
+# the exception to that: one names every parameter its action takes, which is long for a large action.
+LONGEST_REFUSAL_CHARS = 600
+
+
+def _the_executors_own(message: str) -> bool:
+    """Whether ``message`` is one of the executor's own refusals of a call (a parameter the action does
+    not take, a required one left out, an unknown action), read from how it starts."""
+    from modules.tools.execution.refused_calls import executor_reason
+
+    return executor_reason(message) is not None
+
+
 def _safe_error(raw: Any) -> str:
     """The failure text a session may read. Anything that looks like an internal
-    fault becomes one fixed sentence; the detail is already in the backend log."""
+    fault becomes one fixed sentence; the detail is already in the backend log.
+    The executor's own refusal of a call is read whole, whatever its length: it
+    tells the caller how to send the call again."""
     message = str(raw or "").strip()
     if not message:
         return "the tool did not succeed and gave no reason"
     low = message.lower()
-    if len(message) > 600 or any(sign.lower() in low for sign in _INTERNAL_ERROR_SIGNS):
+    too_long = len(message) > LONGEST_REFUSAL_CHARS and not _the_executors_own(message)
+    if too_long or any(sign.lower() in low for sign in _INTERNAL_ERROR_SIGNS):
         logger.warning("[session-tools] internal failure withheld from a session: %s", message[:400])
         return GENERIC_TOOL_FAILURE
     return message
@@ -141,30 +237,27 @@ def protocol_version(requested: Any) -> str:
     return asked if asked in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
 
 
-def initialize_result(requested: Any, *, server_version: str) -> Dict[str, Any]:
+def initialize_result(requested: Any, *, server_version: str,
+                      instructions: str = SESSION_INSTRUCTIONS) -> Dict[str, Any]:
     return {
         "protocolVersion": protocol_version(requested),
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": {"name": SERVER_NAME, "title": SERVER_TITLE, "version": server_version},
-        "instructions": (
-            "Automatos, the manager that gave you this ticket. These tools reach the board, "
-            "your reports, the workspace's knowledge and the owner's database (read-only). "
-            "Scope is fixed to your own ticket."
-        ),
+        "instructions": instructions,
     }
 
 
-def tools_list_result(ctx: SessionContext) -> Dict[str, Any]:
-    """#942: this session's agent's tools, in the fixed order (core, then its groups)."""
-    return {"tools": session_tool_groups.offered_definitions(ctx)}
+def tools_list_result(ctx: Union[SessionContext, Caller]) -> Dict[str, Any]:
+    """#942: this caller's tools, in the fixed order (a session: core, then its agent's groups)."""
+    return {"tools": _as_caller(ctx).tool_definitions()}
 
 
 async def handle_message(
     message: Any,
-    ctx: SessionContext,
+    ctx: Union[SessionContext, Caller],
     *,
     server_version: str,
-    call: Callable[[session_tools.SessionTool, Any, SessionContext], Awaitable[Dict[str, Any]]],
+    call: Callable[[Any, Any, Any], Awaitable[Dict[str, Any]]],
     on_call: Optional[OnCall] = None,
 ) -> Optional[Dict[str, Any]]:
     """One JSON-RPC message → the reply, or ``None`` for a notification.
@@ -177,6 +270,7 @@ async def handle_message(
     """
     if not isinstance(message, dict):
         return _error(None, INVALID_REQUEST, "a JSON-RPC message must be an object")
+    caller = _as_caller(ctx)
     rpc_id = message.get("id")
     method = str(message.get("method") or "")
     params = message.get("params") if isinstance(message.get("params"), dict) else {}
@@ -188,13 +282,14 @@ async def handle_message(
         return None
 
     if method == "initialize":
-        return _result(rpc_id, initialize_result(params.get("protocolVersion"), server_version=server_version))
+        return _result(rpc_id, initialize_result(params.get("protocolVersion"), server_version=server_version,
+                                                 instructions=caller.instructions))
     if method == "ping":
         return _result(rpc_id, {})
     if method == "tools/list":
-        return _result(rpc_id, tools_list_result(ctx))
+        return _result(rpc_id, tools_list_result(caller))
     if method == "tools/call":
-        return await _handle_tools_call(rpc_id, params, ctx, call=call, on_call=on_call)
+        return await _handle_tools_call(rpc_id, params, caller, call=call, on_call=on_call)
     if method in ("prompts/list", "resources/list", "resources/templates/list"):
         # Capabilities we never advertised. A client that asks anyway (its
         # discovery step lists prompts and resources alongside tools) gets an
@@ -208,13 +303,13 @@ async def handle_message(
 async def _handle_tools_call(
     rpc_id: Any,
     params: Dict[str, Any],
-    ctx: SessionContext,
+    caller: Caller,
     *,
-    call: Callable[[session_tools.SessionTool, Any, SessionContext], Awaitable[Dict[str, Any]]],
+    call: Callable[[Any, Any, Any], Awaitable[Dict[str, Any]]],
     on_call: Optional[OnCall],
 ) -> Dict[str, Any]:
     name = str(params.get("name") or "")
-    tool = session_tool_groups.offered_tool(ctx, name)   # #942: only this agent's groups' tools
+    tool = caller.offered_tool(name)
     # The call is charged BEFORE the name is judged. Charging only known names
     # left the allowance trivially avoidable: an unknown name cost nothing, so a
     # session could call the endpoint without limit and never be refused.
@@ -225,14 +320,14 @@ async def _handle_tools_call(
         if refusal:
             return _result(rpc_id, _text_content(refusal, is_error=True))
     if tool is None:
-        return _result(rpc_id, _text_content(session_tool_groups.not_offered_text(ctx, name), is_error=True))
+        return _result(rpc_id, _text_content(caller.not_offered_text(name), is_error=True))
     try:
-        scoped = session_tools.resolve_parameters(tool, params.get("arguments"), ctx)
-        result = await call(tool, scoped, ctx)
-    except SessionToolRefused as refused:
+        scoped = caller.resolve_parameters(tool, params.get("arguments"))
+        result = await call(tool, scoped, caller.context)
+    except caller.refusals as refused:
         return _result(rpc_id, _text_content(str(refused), is_error=True))
     except Exception:  # noqa: BLE001 — a broken tool is output, never a dead session
-        logger.error("[session-tools] %s failed for ticket #%s", tool.name, ctx.task_id, exc_info=True)
+        logger.error("[session-tools] %s failed for %s", tool.name, caller.label(), exc_info=True)
         return _result(rpc_id, _text_content(
             f"{tool.name} could not run — the operator can see why in the backend log.", is_error=True))
     return _result(rpc_id, render_result(result))
@@ -240,10 +335,10 @@ async def _handle_tools_call(
 
 async def handle_payload(
     payload: Any,
-    ctx: SessionContext,
+    ctx: Union[SessionContext, Caller],
     *,
     server_version: str,
-    call: Callable[[session_tools.SessionTool, Any, SessionContext], Awaitable[Dict[str, Any]]],
+    call: Callable[[Any, Any, Any], Awaitable[Dict[str, Any]]],
     on_call: Optional[OnCall] = None,
 ) -> Optional[Any]:
     """A whole request body: one message, or a batch. ``None`` = nothing to

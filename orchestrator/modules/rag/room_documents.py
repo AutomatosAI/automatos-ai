@@ -16,7 +16,7 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.security.room_turn import in_a_room_turn
+from core.security.surface import reads_only_the_shared
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def keeps_a_rooms_documents(expand: Expand) -> Expand:
     @functools.wraps(expand)
     async def wrapped(self: Any, candidates: List[Dict[str, Any]], expand_window: int = 1,
                       workspace_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        if in_a_room_turn() and candidates:
+        if reads_only_the_shared() and candidates:
             candidates = await _narrowed(self, candidates, workspace_id)
         return await expand(self, candidates, expand_window, workspace_id=workspace_id)
     return wrapped

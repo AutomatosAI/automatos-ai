@@ -54,7 +54,14 @@ describe('liveRefusalSentence', () => {
     const detail = { code: 'credits_exhausted', message: 'Auto Live is paid from your credits.' }
     const sentence = liveRefusalSentence(Object.assign(new Error(JSON.stringify(detail)), { status: 402, body: { detail } }))
     expect(sentence).toBe(LIVE_REASON_SENTENCES.credits_exhausted)
-    expect(sentence).toContain('Top up on the Billing tab')
+    expect(sentence).toContain('Top up on Settings → Billing')
+  })
+
+  it('says a workspace at its monthly cap must wait, not top up (PRD-274)', () => {
+    const detail = { code: 'workspace_cap_reached', message: 'This workspace has reached its monthly limit.' }
+    const sentence = liveRefusalSentence(Object.assign(new Error(JSON.stringify(detail)), { status: 402, body: { detail } }))
+    expect(sentence).toBe(LIVE_REASON_SENTENCES.workspace_cap_reached)
+    expect(sentence).not.toContain('Top up')
   })
 
   it("uses a coded detail's message when this build doesn't know the code", () => {

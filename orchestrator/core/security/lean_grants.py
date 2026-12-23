@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import functools
 from typing import FrozenSet, Iterable, Iterator, Optional
 
 LEAN_REFUSAL = "This agent is not given that tool. Answer with what you have, or say what you would need."
@@ -18,9 +19,30 @@ LEAN_REFUSAL = "This agent is not given that tool. Answer with what you have, or
 _granted: ContextVar[Optional[FrozenSet[str]]] = ContextVar("lean_grants", default=None)
 
 
+@functools.lru_cache(maxsize=1)
+def _read_only_actions() -> FrozenSet[str]:
+    """Every session-tool action declared ``reads_only=True`` (``services.session_tools``)."""
+    from services.session_tools import SESSION_TOOLS
+
+    return frozenset(tool.action for tool in SESSION_TOOLS if tool.reads_only)
+
+
 def lean_turn() -> bool:
     """The current turn is a lean agent's."""
     return _granted.get() is not None
+
+
+def reads_only_grants(names: Optional[Iterable[str]]) -> bool:
+    """True when ``names`` is a lean grant set whose actions are all known read-only actions
+    (fail-closed: any write action or unknown tool name returns False)."""
+    if names is None:
+        return False
+    return frozenset(names) <= _read_only_actions()
+
+
+def lean_reads_only() -> bool:
+    """True on a lean turn whose granted actions are all known read-only actions."""
+    return reads_only_grants(_granted.get())
 
 
 def lean_may_call(name: str) -> bool:

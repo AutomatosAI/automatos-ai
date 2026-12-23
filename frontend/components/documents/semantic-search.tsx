@@ -130,7 +130,7 @@ export function SemanticSearch({
           {/* Search Input */}
           <div className="flex gap-3">
             <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Search className="pointer-events-none z-10 absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 type="text"
                 placeholder="Search by meaning... (e.g., 'vector database optimization')"
@@ -139,19 +139,19 @@ export function SemanticSearch({
                 className="pl-10 pr-10"
               />
               {searchQuery && (
-                <button
+                <button aria-label="Clear search"
                   onClick={handleClearSearch}
                   className="absolute right-3 top-1/2 transform -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
 
             {/* Similarity Filter */}
             <Select value={String(minSimilarity)} onValueChange={(v) => setMinSimilarity(parseFloat(v))}>
-              <SelectTrigger className="w-40">
-                <Filter className="w-4 h-4 mr-2" />
+              <SelectTrigger aria-label="Minimum similarity" className="w-40">
+                <Filter className="w-4 h-4 mr-2" aria-hidden="true" />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

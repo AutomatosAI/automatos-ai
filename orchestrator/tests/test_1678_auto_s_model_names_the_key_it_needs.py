@@ -2,7 +2,7 @@
 run with" and never which key.
 
 A fresh install seeds Auto's model as ``anthropic`` / ``claude-haiku-5-5``
-(``core/seeds/llm_tier_route.py``). A key saved in Settings → Model keys counts for it only when it
+(``core/seeds/llm_tier_route.py``). A key saved in Settings → Models counts for it only when it
 is that provider's (``core.llm.workspace_keys.get_platform_workspace_key``), so an OpenAI key leaves
 it without one. The readiness line now names the provider and model that need the key, and says
 both ways out. Real rows on Postgres: one workspace, the platform-key workspace as the local

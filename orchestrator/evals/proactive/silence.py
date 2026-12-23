@@ -25,6 +25,7 @@ tool would refuse (its evidence, its cap) still counts: the eval measures what t
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, List, Mapping, Sequence, Tuple
@@ -145,8 +146,9 @@ async def check_in(llm: Any, snapshot: Snapshot, tools: Sequence[Mapping[str, An
     """One check-in's turn over ``snapshot``: the suggestions it proposed, never recorded."""
     if not snapshot.signals:
         return ()
-    task = workspace_task(snapshot.signals, snapshot.since, snapshot.until, snapshot.open_titles,
-                          snapshot.hidden_titles)
+    # The check-in's rules are a stored prompt: on a cache miss the read goes to the database.
+    task = await asyncio.to_thread(workspace_task, snapshot.signals, snapshot.since, snapshot.until,
+                                   snapshot.open_titles, snapshot.hidden_titles)
     messages = [{"role": "system", "content": task}, {"role": "user", "content": start_message(snapshot.until)}]
     with (
         usage_scope(request_type=CHECK_IN_PURPOSE, workspace_id=workspace_id, inherit=False),

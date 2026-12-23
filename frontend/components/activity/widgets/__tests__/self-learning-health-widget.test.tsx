@@ -56,14 +56,15 @@ describe('SelfLearningHealthWidget', () => {
   it('renders an absent iteration as "—", never 0', () => {
     health.data = payload({ status: 'scheduled_not_run_yet', iteration_count: null, coverage: null })
     render(<SelfLearningHealthWidget />)
-    expect(screen.getByText('Iteration —')).toBeInTheDocument()
-    expect(screen.queryByText('Iteration 0')).not.toBeInTheDocument()
+    // PRD-292 §4.7: "Checks run", not the engine's "Iteration".
+    expect(screen.getByText('Checks run: —')).toBeInTheDocument()
+    expect(screen.queryByText('Checks run: 0')).not.toBeInTheDocument()
   })
 
   it('renders scheduled_not_run_yet as words, without underscores', () => {
     health.data = payload({ status: 'scheduled_not_run_yet', iteration_count: 0 })
     render(<SelfLearningHealthWidget />)
-    expect(screen.getByText('scheduled not run yet')).toBeInTheDocument()
+    expect(screen.getByText('Not run yet')).toBeInTheDocument()
     expect(screen.queryByText(/scheduled_not_run_yet/)).not.toBeInTheDocument()
   })
 
@@ -71,14 +72,17 @@ describe('SelfLearningHealthWidget', () => {
     health.data = payload({ coverage: 0.6667 })
     render(<SelfLearningHealthWidget />)
     expect(screen.getByText('67%')).toBeInTheDocument()
-    expect(screen.getByText('Coverage')).toBeInTheDocument()
+    expect(screen.getByText('Agents checked')).toBeInTheDocument()
   })
 
   it('shows the verdict counts, the 7-day signals and the mode the backend sends', () => {
     health.data = payload()
     render(<SelfLearningHealthWidget />)
     expect(screen.getByText('12')).toBeInTheDocument()
-    expect(screen.getByText('Signals (7 days)')).toBeInTheDocument()
+    expect(screen.getByText('Tool calls (7 days)')).toBeInTheDocument()
+    // PRD-292 §4.7: the verdicts in plain words, not WATCH and REGRESSION.
+    expect(screen.getByText('Worth a look')).toBeInTheDocument()
+    expect(screen.getByText('Getting worse')).toBeInTheDocument()
     expect(screen.getByText('Agents with not enough data: 2')).toBeInTheDocument()
     expect(screen.getByText('· Mode Report only')).toBeInTheDocument()
     // No applied figure the backend did not send: the card count reads "—" (US-058).
@@ -89,7 +93,7 @@ describe('SelfLearningHealthWidget', () => {
   it('shows the pending, applied, declined and expired card counts, "—" for an absent one (US-058)', () => {
     health.data = payload({ pending: 3, applied: 1, denied: 0, expired: null })
     render(<SelfLearningHealthWidget />)
-    expect(screen.getByText('Approvals cards')).toBeInTheDocument()
+    expect(screen.getByText('Suggested changes')).toBeInTheDocument()
     expect(cardCount('Pending')).toBe('3')
     expect(cardCount('Applied')).toBe('1')
     expect(cardCount('Declined')).toBe('0')
@@ -105,7 +109,7 @@ describe('SelfLearningHealthWidget', () => {
   it('a failed run reads in the destructive tone', () => {
     health.data = payload({ status: 'failed' })
     render(<SelfLearningHealthWidget />)
-    expect(screen.getByText('failed')).toHaveClass('text-destructive')
+    expect(screen.getByText('Failed')).toHaveClass('text-destructive')
   })
 
   it('a section the backend could not read shows "—" and says it is unavailable', () => {
@@ -114,8 +118,9 @@ describe('SelfLearningHealthWidget', () => {
       watch: null, regression: null, mode: null, signals_7d: null, unavailable: ['harness', 'signals', 'ledger'],
     })
     render(<SelfLearningHealthWidget />)
-    expect(screen.getByText('degraded')).toBeInTheDocument()
-    expect(screen.getByText('HARNESS section unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Partly unavailable')).toBeInTheDocument()
+    expect(screen.getByText('The weekly check could not be read')).toBeInTheDocument()
+    expect(screen.queryByText(/HARNESS/)).not.toBeInTheDocument()
     // Coverage, Watch, Regression and Signals, then the four card counts (US-058).
     expect(screen.getAllByText('—')).toHaveLength(8)
   })

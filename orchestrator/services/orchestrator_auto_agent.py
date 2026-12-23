@@ -15,42 +15,46 @@ chat read instead, and the two drifted (alembic ``auto_soul_one_source_20261107`
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
 from core.llm.defaults import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER
 from core.models import Agent
+from core.thinking_level import THINKING_LEVEL
 
 logger = logging.getLogger(__name__)
 
 # A workspace's Auto row (core/seeds/seed_auto_agent), and the mode a hand-written soul is.
 AUTO_SLUG = "auto-{workspace_id}"
 CUSTOM_MODE = "custom"
+# Auto's thinking level (PRD-293 US-204), on its row as on every agent's (``core.thinking_level``): off by default (D23).
 # The fields a save also writes to the Auto agent's configuration, and GET reads back.
-AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", "thinking_level")
-# The Auto agent's model_config keys a save writes from the payload's llm.
-LLM_KEYS = (
-    "provider", "model_id", "temperature", "max_tokens", "top_p", "frequency_penalty",
-    "presence_penalty", "stop", "timeout", "fallback_model_id",
-)
+AUTO_CONFIG_FIELDS = ("communication_style", "proactive_level", THINKING_LEVEL)
+# The Auto agent's model_config keys a save writes from the payload's llm. A key the payload carries beyond
+# them (top P and the penalties among them: PRD-293 D18) is dropped, and the block GET returns leaves it out.
+LLM_KEYS = ("provider", "model_id", "temperature", "max_tokens", "fallback_model_id")
 # The route keys: a save that names no model leaves both as stored.
 ROUTE_KEYS = ("provider", "model_id")
 
 
+# The LLM block's flag for an Auto row still on the install's default (read only; a save ignores it).
+FOLLOWS_INSTALL_DEFAULT = "follows_install_default"
+
+
 def auto_llm_view(mc: Dict[str, Any]) -> Dict[str, Any]:
-    """The Auto agent's model_config as the LLM block GET and PUT return."""
+    """The Auto agent's model_config as the LLM block GET and PUT return, with whether the row
+    follows the install's default model (``auto_model_sync.is_inheriting``), so Settings can say
+    so (PRD-287 US-303). A save writes only ``LLM_KEYS``, so the flag never reaches the row."""
+    from core.llm.auto_model_sync import is_inheriting
+
     return {
         "provider": mc.get("provider", DEFAULT_LLM_PROVIDER),
         "model_id": mc.get("model_id", DEFAULT_LLM_MODEL),
         "temperature": mc.get("temperature", 0.7),
         "max_tokens": mc.get("max_tokens", 4000),
-        "top_p": mc.get("top_p", 1.0),
-        "frequency_penalty": mc.get("frequency_penalty", 0.0),
-        "presence_penalty": mc.get("presence_penalty", 0.0),
-        "stop": mc.get("stop"),
-        "timeout": mc.get("timeout"),
         "fallback_model_id": mc.get("fallback_model_id"),
+        FOLLOWS_INSTALL_DEFAULT: is_inheriting(mc),
     }
 
 
@@ -100,6 +104,16 @@ def sync_auto_configuration(auto_agent: Agent, payload: Dict[str, Any]) -> None:
 
     auto_agent.configuration = {**(auto_agent.configuration or {}), **fields}
     flag_modified(auto_agent, "configuration")
+
+
+def auto_row(db: Session, workspace_id: Any) -> Optional[Agent]:
+    """The workspace's own Auto row, or None when it has not been seeded yet; never seeds one."""
+    return (
+        db.query(Agent)
+        .filter(Agent.slug == AUTO_SLUG.format(workspace_id=workspace_id), Agent.is_system_agent.is_(True),
+                Agent.workspace_id == workspace_id)
+        .first()
+    )
 
 
 def is_workspace_auto(agent: Any) -> bool:

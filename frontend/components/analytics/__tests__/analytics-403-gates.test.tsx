@@ -170,6 +170,11 @@ describe('CommandCentreDashboard KPI workspace-admin gate', () => {
     roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
     wsRef.current = { workspace: { id: 'ws-1', role: 'admin' } }
     requestMock.mockResolvedValue({ total_cost: 0, change_pct: 0, daily_trend: [], top_agents: [], period: '1d' })
+    // PRD-292 D10: Cost Tracker is behind Customize by default; a layout saved before that change still shows it.
+    window.localStorage.setItem(
+      'automatos:command-centre-v5',
+      JSON.stringify({ order: [], hidden: ['agent-performance', 'playbook-metrics', 'self-learning'] }),
+    )
     wrap(<CommandCentreDashboard period="1d" />)
 
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/kpi/cost-tracker?period=1d'))

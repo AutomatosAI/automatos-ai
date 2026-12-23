@@ -18,7 +18,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from core.security.room_turn import in_a_room_turn
+from core.security.surface import reads_only_the_shared
 from core.team_access import normalize_team, metadata_team_filter_clause
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ class MultimodalKnowledgeTools:
         if team_norm:
             clause += " " + metadata_team_filter_clause("ki.metadata", "team_access")
             params["team"] = team_norm
-        if in_a_room_turn():  # PRD-289 §5.6: what no team limits and no person keeps
+        if reads_only_the_shared():  # PRD-289 §5.6, PRD-299: what no team limits and no person keeps
             clause += " " + ROOM_ITEMS_CLAUSE
         return clause, params
 

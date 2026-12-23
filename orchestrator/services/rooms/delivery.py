@@ -31,7 +31,7 @@ from config import config
 from core.auth.principal import resolve_user_pk
 from core.auth.server_key_gate import is_server_key
 from core.auth.workspace_permission import workspace_permission_granted
-from core.security.surface import widget_turn
+from core.security.surface import keyed_turn
 from services.rooms.access import ACTIVE_IN_WORKSPACE
 from services.rooms.members import person_membership
 
@@ -60,7 +60,7 @@ def _persons_id(db: Any, ctx: Any) -> Optional[int]:
     """The caller's ``users.id``, or None for a caller that is no person: an SDK key (server or
     publishable), a widget turn, a caller with no principal, or one no ``users`` row names (the env
     API key)."""
-    if ctx is None or is_server_key(ctx) or widget_turn() or getattr(ctx, "user", None) is None:
+    if ctx is None or is_server_key(ctx) or keyed_turn() or getattr(ctx, "user", None) is None:
         return None
     return resolve_user_pk(db, ctx)
 

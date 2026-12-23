@@ -13,7 +13,7 @@ Now (``plan_edits.reads_the_plan_edits`` calls this with the steps the edits nam
 - an edit of a mission that has started reaches each step it names that hasn't started
   (pending or queued): the step works from the new brief when it starts, and its card
   shows it;
-- an edit of a step that has started or finished, or of a started step's agent, is
+- an edit of a step that has started or finished, or of a started step's agent (its pin too), is
   refused, naming the step's state and the call that redoes it with the owner's words
   (platform_reject_mission with step and reason). Nothing is changed then.
 """
@@ -30,6 +30,7 @@ Steps = List[Tuple[Any, Optional[str]]]
 PLAN_STATES = ("pending", "planning", "awaiting_approval")
 NOT_STARTED = ("pending", "queued")
 AGENT_FIELDS = ("agent_id", "agent_role")
+PIN = "pinned_agent_id"   # sent only as null here: the edit clears the step's pin
 BRIEF_FIELDS = ("title", "description")
 STEP_CARD = "orchestration_task"
 TITLE_CHARS = 500  # a card's title column
@@ -75,17 +76,29 @@ def edit_started_steps(db: Session, workspace_id: Any, run: Any, named: List[Dic
     briefs = [{key: value for key, value in edit.items() if key == "task_id" or key in BRIEF_FIELDS} for edit in named]
     run.plan, _changed = apply_plan_task_edits([task for task, _ in steps], run.plan, briefs)
     _onto_the_cards(db, workspace_id, briefs)
-    db.commit()
+    _done(db)
     labels = ", ".join(_label(*by_id[edit["task_id"]]) for edit in named)
     return {"success": True, "mission_id": str(run.id), "state": run.state,
             "message": EDITED.format(labels=labels[0].upper() + labels[1:], mission=mission)}
+
+
+def _done(db: Session) -> None:
+    """The edits are committed, except on a server key's turn: there the key's write commits them with
+    the Mission's plan put back to wait for a person (PRD-299 Wave 2, ``mission_key_writes``), so no step
+    starts on a brief a key changed before a person approves it."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        db.flush()
+        return
+    db.commit()
 
 
 def _why_not(step: Tuple[Any, Optional[str]], edit: Dict[str, Any], mission: str) -> Optional[str]:
     """Why this edit can't land on a started mission's step, or None."""
     task, number = step
     label = _label(task, number)
-    if any(edit.get(field) not in (None, "") for field in AGENT_FIELDS):
+    if any(edit.get(field) not in (None, "") for field in AGENT_FIELDS) or PIN in edit:   # a pin cleared too
         return AGENT_KEPT.format(label=label[0].upper() + label[1:])
     if task.state not in NOT_STARTED:
         said = HAS_STARTED.format(label=label[0].upper() + label[1:], state=task.state)

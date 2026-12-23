@@ -34,9 +34,13 @@ from urllib.parse import urlparse
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit_capture import changes_to
 from core.auth.scopes import DOCUMENTS_READ, DOCUMENTS_WRITE
 from core.auth.server_key_gate import (
     is_server_key, request_context_or_server_key, require_workspace_permission_or_server_key,
+)
+from api.document_counts import (
+    FAILED_STATUS, FINISHED_STATUSES, UNKNOWN_STATUS, scope_counts, team_counts, with_statuses,
 )
 from api.document_search import (
     SEARCH_MAX_LIMIT, aggregated_results, grouped_hits, in_team_scope, search_ask, track_search,
@@ -150,7 +154,7 @@ ALLOWED_MIME_TYPES = {
 # Shared by POST /upload and the platform_upload_document tool (PRD-143 S10).
 # Overridable so a compose volume can outlive the container: night 1 lost every
 # uploaded source file on restart, which is what broke /reprocess.
-UPLOAD_DIR = Path(os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads"))
+UPLOAD_DIR = Path(config.DOCUMENT_UPLOAD_DIR)
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50MB
 
 @router.post("/upload", response_model=DocumentUploadResponse)
@@ -417,7 +421,7 @@ def _list_documents_query(db, ctx, status, file_type, search, team, source_type,
 
     # Apply filters
     if status:
-        query = query.filter(Document.status == status)
+        query = with_statuses(query, status)
     if file_type:
         query = query.filter(Document.file_type == file_type)
     if content_hash:
@@ -497,7 +501,7 @@ def list_documents(
                 file_type=doc.file_type,
                 file_size=doc.file_size,
                 content_hash=doc.content_hash,
-                status=doc.status,
+                status=doc.status or UNKNOWN_STATUS,
                 chunk_count=doc.chunk_count,
                 tags=doc.tags or [],
                 description=doc.description,
@@ -574,47 +578,16 @@ def unpin_document_from_chat(
 def document_team_counts(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
+    team: Optional[str] = None,
 ):
-    """PRD-158 S3: per-team document counts, aggregated server-side over ALL docs
-    in the workspace (not the paginated ≤100 page). Teams are normalized
-    (lowercased) so mixed-case team_access collapses into one count.
+    """PRD-158 S3: per-team document counts over ALL the workspace's documents, not one page of
+    them (api/document_counts). ``scope`` counts what ``GET /api/documents/`` lists for the same
+    ``team``: how many, their chunks, and how many in each status (PRD-315 3.3).
 
     Registered before GET /{document_id} so the literal path isn't captured.
     """
-    rows = db.execute(
-        text(
-            "SELECT LOWER(TRIM(ta)) AS team, COUNT(DISTINCT d.id) AS cnt "
-            "FROM documents d, unnest(d.team_access) ta "
-            "WHERE d.workspace_id = CAST(:ws AS uuid) AND TRIM(ta) <> '' "
-            "GROUP BY LOWER(TRIM(ta)) ORDER BY team"
-        ),
-        {"ws": str(ctx.workspace_id)},
-    ).fetchall()
-    counts = {r.team: int(r.cnt) for r in rows}
-
-    untagged = db.execute(
-        text("SELECT COUNT(*) FROM documents WHERE workspace_id = CAST(:ws AS uuid) AND team_access = '{}'"),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    total = db.execute(
-        text("SELECT COUNT(*) FROM documents WHERE workspace_id = CAST(:ws AS uuid)"),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    # PRD-164 S3 (Q58): agent outputs surface as a team-like scope in the
-    # knowledge filter tree — same response, one extra count.
-    agent_outputs = db.execute(
-        text(
-            "SELECT COUNT(*) FROM documents "
-            "WHERE workspace_id = CAST(:ws AS uuid) AND source_type = 'agent_output'"
-        ),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    return {
-        "counts": counts,
-        "untagged": int(untagged or 0),
-        "total": int(total or 0),
-        "agent_outputs": int(agent_outputs or 0),
-    }
+    listed = reachable_by(_list_documents_query(db, ctx, None, None, None, team, None, None, None), ctx)
+    return {**team_counts(db, ctx.workspace_id), "scope": scope_counts(listed)}
 
 
 # ``:int`` so a static one-segment route registered further down this file
@@ -676,48 +649,22 @@ def get_delete_impact(
     - References count
     - Storage freed
     - Affected workflows/dependencies
+
+    The counts are services/document_delete_impact.py's, which platform_list_documents reads too.
     """
+    from services.document_delete_impact import delete_impact
+
     try:
-        # Get document
         document = db.query(Document).filter(Document.id == document_id, Document.workspace_id == ctx.workspace_id).first()
         if not document:
             raise HTTPException(status_code=404, detail="Document not found")
-        
-        # Count chunks and embeddings
-        from sqlalchemy import text
-        chunks_query = text("""
-            SELECT 
-                COUNT(*) as chunk_count,
-                COUNT(CASE WHEN embedding IS NOT NULL THEN 1 END) as embedding_count
-            FROM document_chunks
-            WHERE document_id = :document_id
-        """)
-        chunks_result = db.execute(chunks_query, {"document_id": document_id}).fetchone()
-        
-        # Calculate storage freed
-        storage_freed_mb = document.file_size / (1024 * 1024) if document.file_size else 0
-        
-        # Check for references (if document_usage table exists)
-        references = 0
-        try:
-            references_query = text("""
-                SELECT COUNT(DISTINCT id) as ref_count
-                FROM document_usage
-                WHERE document_id = :document_id
-            """)
-            refs_result = db.execute(references_query, {"document_id": document_id}).fetchone()
-            references = refs_result.ref_count if refs_result else 0
-        except Exception as e:
-            # Table might not exist yet - that's OK for MVP
-            logger.debug(f"Could not get usage references (table might not exist): {e}")
-            db.rollback()  # Clear failed transaction
-        
+        impact = delete_impact(db, document)
         return {
-            "vector_chunks": chunks_result.chunk_count if chunks_result else 0,
-            "embeddings": chunks_result.embedding_count if chunks_result else 0,
-            "references": references,
+            "vector_chunks": impact["vector_chunks"],
+            "embeddings": impact["embeddings"],
+            "references": impact["references"],
             "workflows_affected": [],  # TODO: Add workflow dependency tracking
-            "storage_freed": f"{storage_freed_mb:.2f} MB",
+            "storage_freed": f"{impact['storage_freed_mb']:.2f} MB",
             "dependencies": []  # TODO: Add dependency analysis
         }
         
@@ -830,13 +777,13 @@ async def reprocess_document(
                 detail="Document has no file path - cannot reprocess. Upload a new file instead."
             )
 
+        from modules.tools.discovery.document_key_writes import BEING_PROCESSED, claimed
         previous_status = document.status
-        document.status = "processing"
-        db.commit()
+        if not claimed(db, ctx.workspace_id, document.id):  # never two rebuilds of one document's chunks at once
+            raise HTTPException(status_code=409, detail=BEING_PROCESSED.format(id=document.id))
         try:
-            # #835: rebuild THIS document's chunks from its stored source (local or
-            # s3://), the way reprocess-all does — upload_document() would have
-            # made a second document, and never accepted file_type anyway.
+            # #835: rebuild THIS document's chunks from its stored source (local or s3://), the way
+            # reprocess-all does — upload_document() would have made a second document, and never accepted file_type.
             rebuilt = await _reprocess_from_source(
                 get_document_manager(str(ctx.workspace_id)), document.id, document.file_path, document.filename
             )
@@ -1186,14 +1133,14 @@ def _get_queue_status_stats(db, ctx):
 
     processed_today = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status == 'completed',
+        Document.status.in_(FINISHED_STATUSES),
         Document.processed_date >= today_start
     ).count()
 
     # Calculate average processing time (last 100 completed docs)
     recent_completed = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status == 'completed',
+        Document.status.in_(FINISHED_STATUSES),
         Document.processed_date.isnot(None),
         Document.upload_date.isnot(None)
     ).order_by(Document.processed_date.desc()).limit(100).all()
@@ -1210,12 +1157,12 @@ def _get_queue_status_stats(db, ctx):
     # Calculate success rate (last 100 attempts)
     recent_all = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status.in_(['completed', 'failed'])
+        Document.status.in_([*FINISHED_STATUSES, FAILED_STATUS])
     ).order_by(Document.upload_date.desc()).limit(100).all()
 
     success_rate = 0.0
     if recent_all:
-        success_count = sum([1 for doc in recent_all if doc.status == 'completed'])
+        success_count = sum([1 for doc in recent_all if doc.status in FINISHED_STATUSES])
         success_rate = round((success_count / len(recent_all)) * 100, 1)
     return processed_today, avg_time, success_rate
 
@@ -1717,40 +1664,6 @@ def get_usage_analytics(
 # =============================================================================
 # DOCUMENT RE-PROCESSING ENDPOINTS (Phase 4 - Better RAG)
 # =============================================================================
-async def _reprocess_workspace(workspace_id: str) -> None:
-    """Reprocess every document in the workspace from its stored source, one at
-    a time through ``_reprocess_from_source`` (the single reprocess's path)."""
-    import psycopg2
-
-    doc_manager = get_document_manager(workspace_id)
-    succeeded = failed = 0
-    try:
-        conn = psycopg2.connect(**db_config)
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id, file_path, filename FROM documents WHERE workspace_id = %s ORDER BY id",
-                    (workspace_id,)
-                )
-                docs = cursor.fetchall()
-        finally:
-            conn.close()
-        for doc_id, file_path, filename in docs:
-            try:
-                if await _reprocess_from_source(doc_manager, doc_id, file_path, filename):
-                    succeeded += 1
-                    logger.info(f"Reprocessed document {doc_id}/{len(docs)}: {filename}")
-                else:
-                    logger.warning(f"Document {doc_id} has no source file to reprocess ({file_path}), skipping")
-                    failed += 1
-            except Exception as e:
-                logger.error(f"Failed to reprocess document {doc_id}: {e}", exc_info=True)
-                failed += 1
-        logger.info(f"Batch reprocessing complete: {succeeded} succeeded, {failed} failed out of {len(docs)} total")
-    except Exception as e:
-        logger.error(f"Batch reprocessing error: {e}", exc_info=True)
-
-
 @router.post("/reprocess-all", dependencies=[Depends(require_workspace_permission("documents:update"))])
 def reprocess_all_documents(
     background_tasks: BackgroundTasks,
@@ -1770,10 +1683,13 @@ def reprocess_all_documents(
     try:
         workspace_id = str(ctx.workspace_id)
 
-        # Count documents to reprocess
-        doc_count = db.query(Document).filter(
+        # Every document of the workspace, rebuilt by services/document_reprocess_all.py (the action's loop too)
+        from services.document_reprocess_all import reprocess_documents
+
+        document_ids = [row.id for row in db.query(Document.id).filter(
             Document.workspace_id == ctx.workspace_id
-        ).count()
+        ).order_by(Document.id).all()]
+        doc_count = len(document_ids)
 
         if doc_count == 0:
             return {"status": "skipped", "message": "No documents found to reprocess"}
@@ -1781,7 +1697,7 @@ def reprocess_all_documents(
         # Run in background — iterate documents and reprocess each one
         import asyncio
 
-        background_tasks.add_task(lambda: asyncio.run(_reprocess_workspace(workspace_id)))
+        background_tasks.add_task(lambda: asyncio.run(reprocess_documents(workspace_id, document_ids)))
 
         return {
             "status": "started",
@@ -1875,14 +1791,15 @@ def update_document_team_access(
     from core.team_access import normalize_teams
     clean_teams = normalize_teams(body.team_access)
 
-    result = db.execute(
-        text(
-            "UPDATE documents SET team_access = :teams "
-            "WHERE id = :doc_id AND workspace_id = :ws "
-            "RETURNING id, filename, team_access"
-        ),
-        {"teams": clean_teams, "doc_id": document_id, "ws": str(ctx.workspace_id)},
-    ).fetchone()
+    with changes_to(db, "documents", id=document_id, workspace_id=ctx.workspace_id):
+        result = db.execute(
+            text(
+                "UPDATE documents SET team_access = :teams "
+                "WHERE id = :doc_id AND workspace_id = :ws "
+                "RETURNING id, filename, team_access"
+            ),
+            {"teams": clean_teams, "doc_id": document_id, "ws": str(ctx.workspace_id)},
+        ).fetchone()
     db.commit()
 
     if not result:
@@ -1912,14 +1829,15 @@ def bulk_update_team_access(
     from core.team_access import normalize_teams
     clean_teams = normalize_teams(body.team_access)
 
-    rows = db.execute(
-        text(
-            "UPDATE documents SET team_access = :teams "
-            "WHERE id = ANY(:ids) AND workspace_id = :ws "
-            "RETURNING id, filename, team_access"
-        ),
-        {"teams": clean_teams, "ids": body.document_ids, "ws": str(ctx.workspace_id)},
-    ).fetchall()
+    with changes_to(db, "documents", id=body.document_ids, workspace_id=ctx.workspace_id):
+        rows = db.execute(
+            text(
+                "UPDATE documents SET team_access = :teams "
+                "WHERE id = ANY(:ids) AND workspace_id = :ws "
+                "RETURNING id, filename, team_access"
+            ),
+            {"teams": clean_teams, "ids": body.document_ids, "ws": str(ctx.workspace_id)},
+        ).fetchall()
     db.commit()
 
     return {

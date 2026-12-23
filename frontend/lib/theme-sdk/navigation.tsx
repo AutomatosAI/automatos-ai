@@ -12,7 +12,7 @@ import { forwardRef, useMemo, type AnchorHTMLAttributes, type ReactNode } from '
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 
-import { resolveActiveEntryId } from '@/lib/menu/active'
+import { resolveActiveChildId, resolveActiveEntryId } from '@/lib/menu/active'
 import { getMenuState, useMenuState } from '@/lib/menu/store'
 
 import { EMPTY_CORE_NAV, buildCoreNav, type CoreNav } from './internal/core-nav'
@@ -33,7 +33,7 @@ export {
 } from '@/lib/ticket-links'
 /** The deliverables file explorer's route (A-10c: Play's shelf links to it as its last tab). */
 export { EXPLORER_HREF as DELIVERABLE_EXPLORER_HREF } from '@/lib/deliverables/tabs'
-export type { CoreNav, CoreNavItem } from './internal/core-nav'
+export type { CoreNav, CoreNavChild, CoreNavItem } from './internal/core-nav'
 
 export interface HostRouter {
   push(href: string): void
@@ -111,4 +111,14 @@ export function useCoreNav(): CoreNav {
 export function resolveActiveNavId(pathname: string): string | null {
   const { menu } = getMenuState()
   return menu === null ? null : resolveActiveEntryId(menu, pathname)
+}
+
+/**
+ * SDK 1.8.0 (PRD-291 §4.10): the id of the sub-entry `pathname` belongs to, within the item
+ * `resolveActiveNavId` names, or null (that item has no `children`, none matches, or no menu is
+ * known yet). The item is drawn as holding the active page; this sub-entry is the active page.
+ */
+export function resolveActiveNavChildId(pathname: string): string | null {
+  const { menu } = getMenuState()
+  return menu === null ? null : resolveActiveChildId(menu, pathname)
 }

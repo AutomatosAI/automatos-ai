@@ -4,7 +4,7 @@
  * dialog, and A-07d's Install theme and installed list reused on it. The hero itself, its looks,
  * its phone frame and the installed rows' View are storefront.test.tsx.
  *
- * `@clerk/nextjs` is A-07d's double (components/settings/themes/__tests__/install-update.test.tsx):
+ * `@clerk/nextjs` is A-07d's double (components/settings/sections/themes/__tests__/themes-section.test.tsx):
  * it does what Clerk's `createReverificationHandler` does without `onNeedsReverification`, so a
  * step-up 403 from the listing install is proved to reach Clerk from the component.
  */

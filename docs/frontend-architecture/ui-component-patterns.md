@@ -5,8 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/settings/CredentialTypesTab.tsx](frontend/components/settings/CredentialTypesTab.tsx)
-- [frontend/components/settings/CredentialsTab.tsx](frontend/components/settings/CredentialsTab.tsx)
+- [frontend/components/settings/sections/credential-store/credential-store-section.tsx](frontend/components/settings/sections/credential-store/credential-store-section.tsx)
 - [frontend/components/shared/empty-state.tsx](frontend/components/shared/empty-state.tsx)
 - [frontend/components/shared/index.ts](frontend/components/shared/index.ts)
 - [frontend/components/shared/page-header.tsx](frontend/components/shared/page-header.tsx)
@@ -28,6 +27,8 @@ The following files were used as context for generating this wiki page:
 This document describes the reusable UI component patterns used throughout the Automatos AI frontend. These patterns provide consistent layouts, interactions, and visual design across all pages while maintaining code reusability and maintainability.
 
 For state management patterns and React Query usage, see [19.2 State Management](). For API client patterns, see [19.3 API Client]().
+
+How long a page may be, when its cards fold, and where its tabs and numbers go are in [Page Rules](page-rules.md).
 
 ---
 
@@ -81,7 +82,7 @@ graph TB
     Dashboard -.-> JSON
 ```
 
-**Sources:** [frontend/components/shared/stats-bar.tsx:35-40](), [frontend/components/settings/CredentialsTab.tsx:106-147](), [frontend/lib/tooltips.json:1-52]()
+**Sources:** [frontend/components/shared/stats-bar.tsx:35-40](), [frontend/components/settings/sections/credential-store/credential-store-section.tsx](), [frontend/lib/tooltips.json:1-52]()
 
 ### Implementation Pattern: StatsBar
 The `StatsBar` component dynamically renders a row of metric cards. It uses `framer-motion` to provide a staggered entrance animation with a duration of `0.6s` [frontend/components/shared/stats-bar.tsx:43-47](). It integrates with `useSystemIcons` to allow the backend to override standard Lucide icons with branded "Premium" icons via the `globalIconKey` [frontend/components/shared/stats-bar.tsx:35-54]().

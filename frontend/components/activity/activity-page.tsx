@@ -1,324 +1,134 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
-import dynamic from 'next/dynamic'
-import {
-  Activity,
-  RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
-  Users,
-  ListTodo,
-  LayoutDashboard,
-  Columns,
-  Calendar,
-  Rss,
-  History,
-  Zap,
-  MessageSquare,
-  Boxes,
-  Eye,
-  HelpCircle,
-  ShieldCheck,
-} from 'lucide-react'
+import { Activity, RefreshCw, AlertTriangle, Users, ListTodo } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { PageHeader } from '@/components/shared/page-header'
-// PRD-268 US-W01a: Auto's Read (components/activity/autos-read), then the Suggested list.
-import { CommandCenterRead as AutosRead } from '@/components/proactive/command-center-read'
-import { StatsBar } from '@/components/shared/stats-bar'
-import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
-import { ActivityFeed } from './activity-feed'
-import { CommandCenterHistory } from './command-center-history'
-import { CalendarTab } from '@/components/command-center/calendar-tab'
-// PRD-244 (two styles): the same tab bodies the Studio shell mounts — built
-// from the shared primitives, so they render here in the Classic style.
-import { WatchlistTab } from '@/components/command-center/watchlist-tab'
-import { QuestionsTab } from '@/components/command-center/questions-tab'
-import { GovernanceTab } from '@/components/command-center/governance-tab'
-import { useQuestions } from '@/hooks/use-approval-grants'
-import { useActivityStats } from '@/hooks/use-activity-api'
-import {
-  useWorkspaceActivation,
-  useMissionSuccessRate,
-  useErrorsBySubsystem,
-  useWidgetEngagement,
-} from '@/hooks/use-analytics-api'
 import type { StatItem } from '@/components/shared/stats-bar'
+import { useCommandCenterSection } from '@/components/command-center/use-command-center-address'
+import { useCommandCenterPeriod } from '@/components/command-center/use-command-center-period'
+import { usePageRefresh } from '@/components/command-center/use-page-refresh'
+import { ViewerNotice } from '@/components/command-center/viewer-notice'
+import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import { useActivityStats, type ActivityStats } from '@/hooks/use-activity-api'
+import { PERIOD_OPTIONS } from '@/components/command-center/period-select'
+import { isCommandCenterPeriod, periodShownOn, type CommandCenterPeriod } from '@/lib/command-center/period'
 import { cn } from '@/lib/utils'
+import { ClassicNumbers } from './classic-numbers'
+import { ClassicSectionBody } from './classic-section-body'
+import { ClassicSectionRow } from './classic-section-row'
+import { useClassicVitals } from './use-classic-vitals'
 
-// Lazy-load SSR-unfriendly components (react-grid-layout, @hello-pangea/dnd)
-const CommandCentreDashboard = dynamic(
-  () => import('./widgets/command-centre-dashboard').then((m) => m.CommandCentreDashboard),
-  { ssr: false, loading: () => <DashboardSkeleton /> }
-)
+/** PRD-292 §4.7 (US-205): a number whose read failed is a dash in the muted tone, never a 0 in a healthy colour. */
+export const NOT_LOADED_VALUE = '—'
+const MUTED_ICON = 'text-muted-foreground'
 
-const BoardView = dynamic(
-  () => import('./board').then((m) => m.BoardView),
-  { ssr: false, loading: () => <BoardSkeleton /> }
-)
+export const CLASSIC_LEDE = 'What your workforce is running right now, what cleared, and what needs your eyes.'
 
-function DashboardSkeleton() {
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-4">
-        <div className="h-[280px] bg-secondary/20 rounded-xl animate-pulse" />
-        <div className="h-[280px] bg-secondary/20 rounded-xl animate-pulse" />
-      </div>
-      <div className="h-[280px] bg-secondary/20 rounded-xl animate-pulse" />
-      <div className="h-[220px] bg-secondary/20 rounded-xl animate-pulse" />
-    </div>
-  )
+interface StatsRead {
+  readonly data?: ActivityStats
+  readonly isError?: boolean
 }
 
-function BoardSkeleton() {
+/** The four workforce cards. A failed read shows each as a muted dash (PRD-292 §4.7, US-205). */
+export function workforceStats({ data, isError }: StatsRead): StatItem[] {
+  const failed = isError === true && !data
+  const value = (n: number | undefined): string | number => (failed ? NOT_LOADED_VALUE : n ?? 0)
+  const tone = (healthy: string) => (failed ? MUTED_ICON : healthy)
+  return [
+    { label: 'Working Now', value: value(data?.working_now), icon: Activity, iconColor: tone('text-[hsl(var(--info))]'), globalIconKey: 'global_activity' },
+    { label: 'Agents Active', value: value(data?.agents_active), icon: Users, iconColor: tone('text-[hsl(var(--agent))]') },
+    { label: 'Tasks in Queue', value: value(data?.tasks_in_queue), icon: ListTodo, iconColor: tone('text-[hsl(var(--info))]') },
+    { label: 'Needs Attention', value: value(data?.needs_attention), icon: AlertTriangle, iconColor: tone('text-destructive') },
+  ]
+}
+
+/** The period, drawn only on the sections it changes (PRD-292 §4.9). It is the address's (`?period=`). */
+function ClassicPeriodSelect({ value, onChange }: { value: CommandCenterPeriod; onChange: (next: CommandCenterPeriod) => void }) {
+  const choose = (next: string) => {
+    if (isCommandCenterPeriod(next)) onChange(next)
+  }
   return (
-    <div className="space-y-3">
-      <div className="h-8 bg-secondary/20 rounded-lg animate-pulse w-96" />
-      <div className="flex gap-2">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="flex-1 min-w-[240px] space-y-2">
-            <div className="h-6 w-24 bg-secondary/30 rounded animate-pulse" />
-            <div className="h-32 bg-secondary/20 rounded-lg animate-pulse" />
-            <div className="h-28 bg-secondary/20 rounded-lg animate-pulse" />
-          </div>
+    <Select value={value} onValueChange={choose}>
+      <SelectTrigger className="w-28 bg-secondary/50 min-h-[44px] sm:min-h-0" aria-label="Period">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {PERIOD_OPTIONS.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value}>
+            {opt.label}
+          </SelectItem>
         ))}
-      </div>
-    </div>
+      </SelectContent>
+    </Select>
   )
 }
 
-const PERIOD_OPTIONS = [
-  { value: '1d', label: '1 Day' },
-  { value: '7d', label: '7 Days' },
-  { value: '30d', label: '30 Days' },
-  { value: '90d', label: '90 Days' },
-]
-
-const TAB_DEFS = [
-  { value: 'summary', label: 'Summary', icon: LayoutDashboard },
-  { value: 'board', label: 'Board', icon: Columns },
-  { value: 'calendar', label: 'Calendar', icon: Calendar },
-  { value: 'feed', label: 'Feed', icon: Rss },
-  { value: 'history', label: 'History', icon: History },
-  // PRD-204 S11 / PRD-225 / PRD-196 — the Munder Difflin surfaces, in both styles.
-  { value: 'watchlist', label: 'Watchlist', icon: Eye },
-  { value: 'questions', label: 'Questions', icon: HelpCircle },
-  { value: 'governance', label: 'Governance', icon: ShieldCheck },
-]
-
-export function ActivityPage() {
-  const router = useRouter()
-  const [activeTab, setActiveTab] = useState('summary')
-  const [period, setPeriod] = useState('1d')
-
-  // Deep-link: /activity?tab=board&task_id=123
-  // (Live execution deep-link is /activity/execution?id=<execId>&recipeId=<recipeId>)
-  const searchParams = useSearchParams()
-  const openExecution = searchParams.get('openExecution')
-  const deepLinkRecipeId = searchParams.get('recipeId')
-  const tabParam = searchParams.get('tab')
-  const agentIdParam = searchParams.get('agent_id')
-  const taskIdParam = searchParams.get('task_id')
-
-  useEffect(() => {
-    if (tabParam && TAB_DEFS.some((t) => t.value === tabParam)) {
-      setActiveTab(tabParam)
-    } else if (openExecution) {
-      // Legacy deep-link from old /activity?openExecution=... URLs that
-      // got redirected here. Land on the feed; ActivityFeed will open the
-      // slide-over for the matching item as a fallback.
-      setActiveTab('feed')
-    }
-  }, [tabParam, openExecution])
-
-  // Navigate to Board tab from Summary widgets
-  const handleViewAllActivity = useCallback(() => {
-    setActiveTab('board')
-  }, [])
-
-  // Navigate to Calendar tab from Schedule widget
-  const handleViewCalendar = useCallback(() => {
-    setActiveTab('calendar')
-  }, [])
-
-  const { data: liveStats } = useActivityStats(period)
-
-  // PRD-225: the Questions tab badge is the live count of open asks — the same
-  // read and the same number as the Studio shell's badge.
-  const { data: questions } = useQuestions()
-  const openQuestions = questions?.grants?.length ?? 0
-  const tabs = TAB_DEFS.map((t) =>
-    t.value === 'questions' && openQuestions > 0 ? { ...t, count: openQuestions } : t,
+/** Refresh: refetches every read on the page, shows it is working, then says when (PRD-292 §4.7, US-203). */
+function ClassicRefresh() {
+  const { refresh, refreshing, updated } = usePageRefresh()
+  return (
+    <>
+      {updated && (
+        <span className="self-center text-xs text-muted-foreground" role="status">
+          {updated}
+        </span>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-[44px] sm:min-h-0"
+        onClick={() => void refresh()}
+        disabled={refreshing}
+        aria-busy={refreshing}
+        aria-label="Refresh"
+      >
+        <RefreshCw className={cn('w-4 h-4 sm:mr-2', refreshing && 'animate-spin')} />
+        <span className="hidden sm:inline">Refresh</span>
+      </Button>
+    </>
   )
+}
 
-  const stats: StatItem[] = [
-    { label: 'Working Now', value: liveStats?.working_now ?? 0, icon: Activity, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_activity' },
-    { label: 'Agents Active', value: liveStats?.agents_active ?? 0, icon: Users, iconColor: 'text-[hsl(var(--agent))]' },
-    { label: 'Tasks in Queue', value: liveStats?.tasks_in_queue ?? 0, icon: ListTodo, iconColor: 'text-[hsl(var(--info))]' },
-    { label: 'Needs Attention', value: liveStats?.needs_attention ?? 0, icon: AlertTriangle, iconColor: 'text-destructive' },
-  ]
-
-  // PRD-142 Wave 0 (US-007) — "Is it working?" workspace vitals over the real
-  // measurement endpoints (ws_router, matching is-it-working-strip.tsx). Per-primitive
-  // health (US-006) has no honest data source yet and renders as an explicit placeholder.
-  const { data: activation } = useWorkspaceActivation()
-  const { data: mission } = useMissionSuccessRate()
-  const { data: errors } = useErrorsBySubsystem('24h')
-  const { data: widget } = useWidgetEngagement('7d')
-
-  const completedMissions = activation?.completed_missions ?? 0
-
-  const missionTotal = mission?.total_executions ?? 0
-  const missionPct = missionTotal > 0 ? Math.round(mission?.value ?? 0) : 0
-
-  const errorTotal = errors?.total ?? 0
-  const worstSubsystem = errors?.by_subsystem?.length
-    ? [...errors.by_subsystem].sort((a, b) => b.count - a.count)[0]
-    : null
-
-  const widgetSessions = widget?.sessions ?? 0
-  const widgetEvents = widget?.by_event_type?.reduce((sum, ev) => sum + ev.count, 0) ?? 0
-
-  const vitals: StatItem[] = [
-    {
-      label: 'Activation',
-      value: completedMissions > 0 ? completedMissions : '—',
-      change: activation?.activated ? 'Reached first value' : 'Awaiting first value',
-      icon: Zap,
-      iconColor: 'text-primary',
-    },
-    {
-      label: 'Mission success rate',
-      value: missionTotal > 0 ? `${missionPct}%` : '—',
-      change: missionTotal > 0 ? `${mission?.successful_executions ?? 0}/${missionTotal} missions` : 'No missions yet',
-      icon: CheckCircle2,
-      iconColor: 'text-[hsl(var(--success))]',
-    },
-    {
-      label: 'Error rate by subsystem',
-      value: errorTotal,
-      change: errorTotal > 0 && worstSubsystem ? `${worstSubsystem.subsystem} (${worstSubsystem.count}) · 24h` : 'None · 24h',
-      icon: AlertTriangle,
-      iconColor: errorTotal > 0 ? 'text-destructive' : 'text-[hsl(var(--success))]',
-    },
-    {
-      label: 'Widget engagement',
-      value: widgetSessions,
-      change: widgetSessions > 0 ? `${widgetEvents} events · 7d` : 'No widget activity',
-      icon: MessageSquare,
-      iconColor: 'text-[hsl(var(--info))]',
-    },
-    {
-      label: 'Per-primitive health',
-      value: '—',
-      change: 'Not yet measured',
-      icon: Boxes,
-      iconColor: 'text-muted-foreground',
-    },
-  ]
+/**
+ * The Classic Command Center (`/command-center` and `/command-center/<section>`). PRD-292 §4.1 (US-103, D1): the
+ * same seven sections as Studio's shell, read from the address (lib/command-center/sections.ts), so moving between
+ * them is navigation. Classic's Feed and History tabs gave way to Activity (classic-section-body.tsx). §4.3 (US-105):
+ * the row of sections is drawn only where the chrome on screen does not draw the menu's sub-entries; where it is
+ * drawn, each section is a link to its address. Wave 2: the period is the address's and its select is drawn only on
+ * Summary and Activity (§4.9); Refresh refetches the page's reads (§4.7); a viewer is told the page is read-only
+ * (§4.10).
+ */
+export function ActivityPage() {
+  const section = useCommandCenterSection()
+  const rowShown = !useSubEntriesDrawn()
+  const { period, setPeriod } = useCommandCenterPeriod()
+  const liveStats = useActivityStats(period)
+  const vitals = useClassicVitals()
 
   return (
     <div className="space-y-4 sm:space-y-6">
       <div>
         <PageHeader
           title="Command"
-          titleAccent="Centre"
+          titleAccent="Center"
           eyebrow="Operations · daily glance"
-          lede="What your workforce is running right now, what cleared, and what needs your eyes. Everything streams live; replay any window to the second."
+          lede={CLASSIC_LEDE}
           actions={
             <>
-              <Select value={period} onValueChange={setPeriod}>
-                <SelectTrigger className="w-28 bg-secondary/50 min-h-[44px] sm:min-h-0">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PERIOD_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Button variant="outline" size="sm" className="min-h-[44px] sm:min-h-0">
-                <RefreshCw className="w-4 h-4 mr-2" />
-                <span className="hidden sm:inline">Refresh</span>
-              </Button>
+              {periodShownOn(section) && <ClassicPeriodSelect value={period} onChange={setPeriod} />}
+              <ClassicRefresh />
             </>
           }
         />
+        <ViewerNotice />
       </div>
 
-      <div>
-        <StatsBar stats={stats} className="grid gap-3 md:gap-4" />
-      </div>
+      <ClassicNumbers workforce={workforceStats(liveStats)} vitals={vitals} />
 
-      <div>
-        <StatsBar stats={vitals} glow={false} className="grid gap-3 md:gap-4 lg:grid-cols-5" />
-      </div>
-
-      <div>
-        <FilterTabs tabs={tabs} value={activeTab} onValueChange={setActiveTab}>
-          <TabsContent value="summary">
-            <div className="space-y-4">
-              <AutosRead period={period} />
-              <CommandCentreDashboard
-                period={period}
-                onViewAllActivity={handleViewAllActivity}
-                onViewCalendar={handleViewCalendar}
-              />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="board">
-            <div>
-              <BoardView period={period} />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="calendar">
-            <div>
-              <CalendarTab />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="feed">
-            <div>
-              <ActivityFeed
-                period={period}
-                openExecution={openExecution}
-                deepLinkRecipeId={deepLinkRecipeId}
-              />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="history">
-            <div>
-              <CommandCenterHistory period={period} />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="watchlist">
-            <div>
-              <WatchlistTab />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="questions">
-            <div>
-              <QuestionsTab />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="governance">
-            <div>
-              <GovernanceTab variant="classic" />
-            </div>
-          </TabsContent>
-
-        </FilterTabs>
+      <div className="space-y-6">
+        {rowShown && <ClassicSectionRow current={section} period={period} />}
+        <ClassicSectionBody section={section} period={period} />
       </div>
     </div>
   )

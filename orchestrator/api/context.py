@@ -118,9 +118,10 @@ def get_rag_performance_data(
     rag_service: RAGService = Depends(get_rag_service),
     db: Session = Depends(get_db)
 ):
-    """Get RAG performance data for charts"""
+    """Get RAG performance data for charts (workspace-scoped)"""
     try:
-        performance_data = rag_service.get_performance_data(db, time_range)
+        ws = None if getattr(ctx, "admin_all_workspaces", False) else ctx.workspace_id
+        performance_data = rag_service.get_performance_data(db, time_range, workspace_id=ws)
         return performance_data
         
     except Exception as e:
@@ -133,9 +134,10 @@ def get_context_sources(
     rag_service: RAGService = Depends(get_rag_service),
     db: Session = Depends(get_db)
 ):
-    """Get context sources distribution"""
+    """Get context sources distribution (workspace-scoped)"""
     try:
-        return rag_service.get_context_sources(db)
+        ws = None if getattr(ctx, "admin_all_workspaces", False) else ctx.workspace_id
+        return rag_service.get_context_sources(db, workspace_id=ws)
         
     except Exception as e:
         logger.error(f"Error getting context sources: {e}")
@@ -148,9 +150,9 @@ def get_recent_queries(
     rag_service: RAGService = Depends(get_rag_service),
     db: Session = Depends(get_db)
 ):
-    """Get recent context queries"""
+    """Get the recent context queries of the workspace the request names"""
     try:
-        return rag_service.get_recent_queries(db, limit)
+        return rag_service.get_recent_queries(db, limit, workspace_id=ctx.workspace_id)
         
     except Exception as e:
         logger.error(f"Error getting recent queries: {e}")

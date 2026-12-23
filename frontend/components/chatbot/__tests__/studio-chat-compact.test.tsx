@@ -8,11 +8,16 @@
  * the rail's own 1280 threshold (PRD-244 D5's, which the stylesheet mirrors).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { readdirSync, readFileSync } from 'fs'
 import path from 'path'
 
 const width = vi.hoisted(() => ({ compact: false, railInSheet: false }))
+const chatApi = vi.hoisted(() => ({
+  getChat: vi.fn(),
+  getChatMessages: vi.fn(),
+  getChatHistory: vi.fn(),
+}))
 
 vi.mock('@/hooks/use-mobile', () => ({
   useIsMobile: () => width.compact,
@@ -28,11 +33,7 @@ vi.mock('../auto-now-rail', () => ({
 vi.mock('@/hooks/use-missions-api', () => ({
   useMission: () => ({ data: null, isLoading: false }),
 }))
-vi.mock('@/lib/chat/api', () => ({
-  getChat: vi.fn(),
-  getChatMessages: vi.fn(),
-  getChatHistory: vi.fn().mockResolvedValue([]),
-}))
+vi.mock('@/lib/chat/api', () => chatApi)
 
 import { StudioChatShell } from '../studio-chat-shell'
 
@@ -51,6 +52,17 @@ const shell = () => (
 beforeEach(() => {
   width.compact = false
   width.railInSheet = false
+  vi.clearAllMocks()
+  chatApi.getChatHistory.mockResolvedValue([])
+  chatApi.getChatMessages.mockResolvedValue([])
+  chatApi.getChat.mockResolvedValue({
+    id: 'chat-tab',
+    userId: 'u1',
+    title: 'Tab thread',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    visibility: 'private',
+  })
   // PRD-244 D5's mount default reads window.innerWidth, which jsdom pins at
   // 1024 — state the width both ways so the two cases are honest.
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -153,5 +165,92 @@ describe('no second primitive', () => {
     expect(
       readFileSync(path.resolve(__dirname, '..', '..', 'layout', 'main-layout.tsx'), 'utf8'),
     ).toContain('className="sh-shell safe-bottom"')
+  })
+})
+
+describe('compact threads sheet close behavior, header clearance, and error recovery', () => {
+  it('adds right clearance on .sh-chat-threads-head in compact mode only', () => {
+    const desktop = render(shell())
+    expect(desktop.container.querySelector('.sh-chat-threads-head')!.className).not.toContain('!pr-11')
+    cleanup()
+
+    width.compact = true
+    render(shell())
+    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    const head = document.querySelector('[role="dialog"] .sh-chat-threads-head')
+    expect(head).not.toBeNull()
+    expect(head!.className).toContain('!pr-11')
+  })
+
+  it('closes the compact threads sheet after selecting a recent thread, an open tab, or New', async () => {
+    width.compact = true
+    const onSelectChat = vi.fn()
+    const onNewChat = vi.fn()
+    chatApi.getChatHistory.mockResolvedValue([
+      {
+        id: 'chat-2',
+        userId: 'u1',
+        title: 'Sprint retro',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        visibility: 'private',
+      },
+    ])
+
+    render(
+      <StudioChatShell
+        selectedChatId="chat-1"
+        selectedChat={null}
+        onSelectChat={onSelectChat}
+        onNewChat={onNewChat}
+        openChatIds={['chat-tab']}
+        titles={{ 'chat-1': 'Quarterly close', 'chat-tab': 'Tab thread' }}
+      >
+        <div data-testid="conversation" />
+      </StudioChatShell>,
+    )
+
+    // 1. Selecting a recent thread closes the sheet
+    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    const recentBtn = await screen.findByRole('button', { name: /Sprint retro/ })
+    fireEvent.click(recentBtn)
+    await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+
+    // 2. Selecting an open tab closes the sheet
+    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tab thread/ }))
+    await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+
+    // 3. Clicking New closes the sheet
+    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
+    expect(onNewChat).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  })
+
+  it('renders a retryable error state when getChatHistory fails and recovers on Retry', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    chatApi.getChatHistory.mockRejectedValueOnce(new Error('network down'))
+    render(shell())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("Couldn't load conversations")
+    expect(screen.queryByText('No conversations yet')).toBeNull()
+
+    chatApi.getChatHistory.mockResolvedValueOnce([
+      {
+        id: 'chat-9',
+        userId: 'u1',
+        title: 'Recovered thread',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        visibility: 'private',
+      },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: /Recovered thread/ })).toBeInTheDocument()
+    errSpy.mockRestore()
   })
 })

@@ -66,9 +66,9 @@ def test_workspace_current_latency(client):
 
 
 def test_model_list_latency(client):
-    """Model list must respond in < 500ms."""
-    r, elapsed, threshold = _timed_get(client, "/api/models/", threshold=FAST)
-    _assert_slo(r, elapsed, threshold, "GET /api/models/")
+    """Model list (the model popup's first page) must respond in < 500ms."""
+    r, elapsed, threshold = _timed_get(client, "/api/marketplace/llm/catalog", params={"limit": 60}, threshold=FAST)
+    _assert_slo(r, elapsed, threshold, "GET /api/marketplace/llm/catalog")
 
 
 def test_key_list_latency(client):
@@ -157,11 +157,3 @@ def test_heartbeat_orchestrator_run_latency(client):
     _assert_slo(r, elapsed, threshold, "POST /api/heartbeat/orchestrator/run")
 
 
-def test_model_recommend_latency(client):
-    """Model recommendation must respond in < 10s."""
-    r, elapsed, threshold = _timed_post(
-        client, "/api/models/recommend",
-        json={"max_cost": 1.0, "min_context": 4000},
-        threshold=SLOW,
-    )
-    _assert_slo(r, elapsed, threshold, "POST /api/models/recommend")

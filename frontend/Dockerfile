@@ -19,7 +19,7 @@
 # The production stage copies this stage's node binary, which is built against
 # musl for Alpine 3.24, so the alpine3.24 suffix here and alpine:3.24 below name
 # the same release: bump them together.
-FROM node:24-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
+FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS base
 
 WORKDIR /app
 

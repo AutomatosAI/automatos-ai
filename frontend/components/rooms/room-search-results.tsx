@@ -10,6 +10,7 @@ import { useRoomSearch } from '@/hooks/use-rooms'
 import { formatRelative } from '@/lib/format-relative'
 import { FORMER_MEMBER } from '@/lib/rooms/constants'
 import { roomErrorMessage } from '@/lib/rooms/errors'
+import { stripMarkdown } from '@/lib/strip-markdown'
 
 export const SEARCH_FAILED = 'The search could not be run.'
 
@@ -41,7 +42,7 @@ export function RoomSearchResults({ words, onOpen }: RoomSearchResultsProps) {
               <span className="truncate font-medium text-foreground">{hit.roomTitle}</span>
               {hit.createdAt && <span className="ml-auto shrink-0">{formatRelative(hit.createdAt)}</span>}
             </span>
-            <span className="line-clamp-2 text-sm">{`${hit.author?.name ?? FORMER_MEMBER}: ${hit.text}`}</span>
+            <span className="line-clamp-2 text-sm">{`${hit.author?.name ?? FORMER_MEMBER}: ${stripMarkdown(hit.text)}`}</span>
           </button>
         </li>
       ))}

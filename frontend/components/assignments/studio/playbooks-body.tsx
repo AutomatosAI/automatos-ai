@@ -8,6 +8,7 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { useUser } from '@/lib/auth-hooks'
 import {
   LayoutGrid,
@@ -21,32 +22,87 @@ import {
 } from 'lucide-react'
 
 import { useIsMobile } from '@/hooks/use-mobile'
-import { useWorkflowPlaybooks, useExecutePlaybook } from '@/hooks/use-playbook-api'
+import { useWorkflowPlaybooks } from '@/hooks/use-playbook-api'
+import { apiClient } from '@/lib/api-client'
+import {
+  playbookAddress,
+  usePlaybookDialogState,
+  type DialogPlaybook,
+} from '@/components/workflows/playbook-dialog-state'
+import { ErrorState } from '@/components/shared/error-state'
 import { toast } from 'sonner'
 
 import { StatusHead } from './status-head'
 import { PlaybookCard, type PlaybookLike } from './playbook-card'
+import { PlaybookActions, type PlaybookActionHandlers } from './playbook-actions'
+import { describeTrigger } from './playbook-trigger'
+import { LIST_DID_NOT_LOAD, ListEmpty } from './list-empty'
+import { runPageHref } from './run-playbook-dialog'
+
+// The details, editor and delete dialogs load only when one opens: an idle
+// library loads none of their code and asks for none of their data.
+const PlaybookDialogs = dynamic(
+  () => import('@/components/workflows/playbook-dialogs').then((m) => m.PlaybookDialogs),
+  { ssr: false },
+)
 
 type View = 'grid' | 'list'
 type Scope = 'all' | 'mine' | 'workspace' | 'imported'
 type Sort = 'most_run' | 'recent' | 'success'
 
-function trigger(p: PlaybookLike): { label: string; kind: 'cron' | 'webhook' | 'manual' } {
-  const t = (p.trigger_type || '').toLowerCase()
-  if (t === 'cron' || p.schedule_config?.cron) {
-    return { label: p.schedule_config?.cron || 'scheduled', kind: 'cron' }
+/**
+ * The id of the newest run in a runs answer: a page's first item, or a bare
+ * list's. A run that carries neither id is no run to open: null, never the
+ * text "undefined" in an address.
+ */
+function latestRunIdOf(answer: unknown): string | null {
+  const items = (answer as { items?: unknown } | null | undefined)?.items
+  const list: unknown[] = Array.isArray(items) ? items : Array.isArray(answer) ? answer : []
+  const latest = list[0] as { execution_id?: string; id?: string | number } | undefined
+  const id = latest?.execution_id || latest?.id
+  return id == null || id === '' ? null : String(id)
+}
+
+/**
+ * Opens a Playbook's runs on the run page. The latest run is asked for when
+ * its button is clicked, never once per card on page load: the library lists
+ * up to a hundred Playbooks.
+ */
+function useRunPages() {
+  const router = useRouter()
+
+  const openRun = (playbook: DialogPlaybook, executionId: string) => {
+    const address = playbookAddress(playbook)
+    if (address) router.push(runPageHref(executionId, address) as any)
   }
-  if (t === 'webhook') return { label: 'webhook', kind: 'webhook' }
-  return { label: 'manual', kind: 'manual' }
+
+  const openLatestRun = async (playbook: PlaybookLike) => {
+    const address = playbookAddress(playbook)
+    try {
+      const executionId = address
+        ? latestRunIdOf(await apiClient.getRecipeExecutions(address, { limit: 1 }))
+        : null
+      if (executionId && address) router.push(runPageHref(executionId, address) as any)
+      else toast('No runs yet', { description: `"${playbook.name || 'This playbook'}" has not run yet.` })
+    } catch (err) {
+      toast.error('Could not open the latest run', {
+        description: err instanceof Error ? err.message : 'Try again in a moment.',
+      })
+    }
+  }
+
+  return { openRun, openLatestRun }
 }
 
 interface PlaybooksBodyProps {
   limit?: number
   /** Hide the featured strip (e.g. when embedded under a hub that already shows them) */
   hideFeatured?: boolean
+  /** Opens the new Playbook form: the button on the card a workspace with no Playbooks sees. */
+  onCreate?: () => void
 }
 
-export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBodyProps) {
+export function PlaybooksBody({ limit = 100, hideFeatured = false, onCreate }: PlaybooksBodyProps) {
   const router = useRouter()
   const { user } = useUser()
 
@@ -60,7 +116,7 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
   const [sort, setSort] = useState<Sort>('most_run')
   const [search, setSearch] = useState('')
 
-  const { data, isLoading } = useWorkflowPlaybooks({ limit })
+  const { data, isLoading, isError, refetch } = useWorkflowPlaybooks({ limit })
   const all = (data as { items?: PlaybookLike[] } | undefined)?.items ?? []
 
   // Identify the current user against the playbook `created_by` field
@@ -136,27 +192,20 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
   const featured = useMemo(() => all.filter((p) => p.is_featured).slice(0, 5), [all])
   const totalRuns = all.reduce((acc, p) => acc + (p.use_count ?? 0), 0)
 
-  const handleRun = (p: PlaybookLike) => {
+  /** Every Playbook, a Featured one too, opens its Run dialog; nothing runs until the person says so there. */
+  const handleRun = (p: Pick<DialogPlaybook, 'template_id' | 'id'>) => {
     const id = p.template_id || (p.id != null ? String(p.id) : '')
     if (id) router.push(`/playbooks?id=${encodeURIComponent(id)}` as any)
   }
 
-  const executePlaybook = useExecutePlaybook()
-
-  const handleFeaturedRun = async (p: PlaybookLike) => {
-    const id = p.template_id || (p.id != null ? String(p.id) : '')
-    if (!id) return
-    try {
-      const result: any = await executePlaybook.mutateAsync({ playbookId: id })
-      toast('Playbook started', { description: `"${p.name}" is now running.` })
-      if (result?.recipe_execution_id) {
-        router.push(
-          `/activity/execution?id=${encodeURIComponent(result.recipe_execution_id)}&recipeId=${encodeURIComponent(id)}` as any,
-        )
-      }
-    } catch (err: any) {
-      toast.error('Could not start playbook', { description: err?.message || 'Execution failed' })
-    }
+  const dialog = usePlaybookDialogState()
+  const runPages = useRunPages()
+  const actions: PlaybookActionHandlers = {
+    onDetails: dialog.view,
+    onLatestRun: runPages.openLatestRun,
+    onEdit: dialog.edit,
+    onDelete: dialog.remove,
+    onRun: handleRun,
   }
 
   return (
@@ -277,8 +326,7 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
                 key={String(p.template_id || p.id)}
                 type="button"
                 className="mkt-card"
-                onClick={() => handleFeaturedRun(p)}
-                disabled={executePlaybook.isPending}
+                onClick={() => handleRun(p)}
               >
                 <div className="top">
                   <span className="ic">
@@ -318,6 +366,16 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
           >
             Loading playbooks…
           </div>
+        ) : isError && !data ? (
+          <ErrorState title="Playbooks did not load" description={LIST_DID_NOT_LOAD} onRetry={() => void refetch()} />
+        ) : all.length === 0 ? (
+          <ListEmpty
+            icon={BookMarked}
+            title="No playbooks yet"
+            description="A Playbook is a set of steps your agents run the same way every time. Make one, then run it by hand or on a schedule."
+            actionLabel="New playbook"
+            onAction={onCreate}
+          />
         ) : filtered.length === 0 ? (
           <div
             className="pg-panel"
@@ -340,13 +398,23 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
                 key={String(p.template_id || p.id)}
                 playbook={p}
                 onRun={handleRun}
+                actions={actions}
               />
             ))}
           </div>
         ) : (
-          <ListView items={filtered} onRun={handleRun} />
+          <ListView items={filtered} onRun={handleRun} actions={actions} />
         )}
       </section>
+
+      {dialog.state.kind !== 'closed' && (
+        <PlaybookDialogs
+          dialog={dialog}
+          onRun={handleRun}
+          onViewExecution={runPages.openRun}
+          onChanged={refetch}
+        />
+      )}
     </>
   )
 }
@@ -354,35 +422,45 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false }: PlaybooksBo
 function ListView({
   items,
   onRun,
+  actions,
 }: {
   items: PlaybookLike[]
   onRun: (p: PlaybookLike) => void
+  actions: PlaybookActionHandlers
 }) {
   return (
     <div className="pg-panel" style={{ padding: 0 }}>
       <table className="act-table">
         <thead>
           <tr>
-            <th style={{ width: 38 }}></th>
+            <th style={{ width: 38 }}><span className="sr-only">Icon</span></th>
             <th>Playbook</th>
             <th style={{ width: 160 }}>Trigger</th>
             <th style={{ width: 70, textAlign: 'right' }}>Steps</th>
             <th style={{ width: 80, textAlign: 'right' }}>Runs</th>
             <th style={{ width: 90, textAlign: 'right' }}>Success</th>
-            <th style={{ width: 90 }}></th>
+            <th style={{ width: 250 }}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           {items.map((p) => {
-            const trig = trigger(p)
+            const trig = describeTrigger(p)
             const TrigIcon =
-              trig.kind === 'cron' ? Clock : trig.kind === 'webhook' ? TriggerZap : Hand
+              trig.kind === 'cron' ? Clock : trig.kind === 'trigger' ? TriggerZap : Hand
             const runs = p.use_count ?? 0
             const success = p.success_rate ?? null
             return (
               <tr
                 key={String(p.template_id || p.id)}
-                onClick={() => onRun(p)}
+                onClick={(e) => {
+                  if (
+                    (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                    window.getSelection()?.toString()
+                  ) {
+                    return
+                  }
+                  onRun(p)
+                }}
               >
                 <td>
                   <span
@@ -401,7 +479,13 @@ function ListView({
                   </span>
                 </td>
                 <td>
-                  <div className="nm">{p.name || 'Untitled'}</div>
+                  <button
+                    type="button"
+                    onClick={() => onRun(p)}
+                    className="nm block text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    {p.name || 'Untitled'}
+                  </button>
                   {p.description && (
                     <div
                       style={{
@@ -447,17 +531,7 @@ function ListView({
                   {success == null ? '—' : `${Math.round(success)}%`}
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    className="l-btn l-btn--p"
-                    style={{ height: 26, fontSize: 11.5, padding: '0 12px' }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onRun(p)
-                    }}
-                  >
-                    Run
-                  </button>
+                  <PlaybookActions playbook={p} handlers={actions} />
                 </td>
               </tr>
             )

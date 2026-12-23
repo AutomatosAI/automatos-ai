@@ -38,9 +38,10 @@ export const publicQueries = {
     queryKey: [PUBLIC_KEY, 'entries', type] as const,
     queryFn: () => readPublicEntries(type),
     staleTime: PUBLIC_STALE_MS,
+    retry: false,
   }),
-  featured: () => ({ queryKey: [PUBLIC_KEY, 'featured'] as const, queryFn: readPublicFeatured, staleTime: PUBLIC_STALE_MS }),
-  counts: () => ({ queryKey: [PUBLIC_KEY, 'counts'] as const, queryFn: readPublicCounts, staleTime: PUBLIC_STALE_MS }),
+  featured: () => ({ queryKey: [PUBLIC_KEY, 'featured'] as const, queryFn: readPublicFeatured, staleTime: PUBLIC_STALE_MS, retry: false }),
+  counts: () => ({ queryKey: [PUBLIC_KEY, 'counts'] as const, queryFn: readPublicCounts, staleTime: PUBLIC_STALE_MS, retry: false }),
 }
 
 function isItemType(type: string | undefined): type is ItemType {
@@ -78,7 +79,11 @@ export function createPublicSource(client: QueryClient): MarketplaceSource {
     item,
     featured: async (limit) => featuredItemsOf((await featuredRead()).featured).slice(0, limit),
     popular: async () => featuredItemsOf((await featuredRead()).popular),
-    counts: async () => {
+    counts: async (filters) => {
+      if (filters) {
+        const listed = await items(filters)
+        return { totalItems: listed.length, totalInstalls: listed.reduce((sum, entry) => sum + entry.install_count, 0) }
+      }
       const counted = await client.fetchQuery(publicQueries.counts())
       return { totalItems: counted.items, totalInstalls: counted.installs }
     },

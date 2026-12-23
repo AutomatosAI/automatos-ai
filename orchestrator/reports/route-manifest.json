@@ -1,5 +1,5 @@
 {
-  "route_count": 1095,
+  "route_count": 1212,
   "routes": [
     {
       "method": "GET",
@@ -64,6 +64,22 @@
     {
       "method": "GET",
       "path": "/api/admin/analytics/dashboard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit/feed"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/credentials/rotate/reencrypt"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/credentials/rotate/report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/credentials/rotate/status"
     },
     {
       "method": "POST",
@@ -138,20 +154,52 @@
       "path": "/api/admin/prompts/{prompt_id}"
     },
     {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
       "method": "POST",
-      "path": "/api/admin/prompts/{prompt_id}/assess"
+      "path": "/api/admin/prompts/{prompt_id}/cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/prompts/{prompt_id}/cases/{case_id}"
     },
     {
       "method": "GET",
-      "path": "/api/admin/prompts/{prompt_id}/assessment-runs"
+      "path": "/api/admin/prompts/{prompt_id}/changes"
     },
     {
-      "method": "PATCH",
-      "path": "/api/admin/prompts/{prompt_id}/futureagi-toggle"
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/compare"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/reset"
     },
     {
       "method": "POST",
       "path": "/api/admin/prompts/{prompt_id}/rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/prompts/{prompt_id}/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/estimate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/prompts/{prompt_id}/runs/{run_id}"
     },
     {
       "method": "GET",
@@ -246,6 +294,18 @@
       "path": "/api/admin/workspaces/{workspace_id}/credits"
     },
     {
+      "method": "GET",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift"
+    },
+    {
       "method": "POST",
       "path": "/api/admin/workspaces/{workspace_id}/pause"
     },
@@ -279,15 +339,7 @@
     },
     {
       "method": "POST",
-      "path": "/api/agents/batch-create"
-    },
-    {
-      "method": "POST",
       "path": "/api/agents/bulk"
-    },
-    {
-      "method": "POST",
-      "path": "/api/agents/create-specialized"
     },
     {
       "method": "GET",
@@ -332,10 +384,6 @@
     {
       "method": "POST",
       "path": "/api/agents/{agent_id}/execute"
-    },
-    {
-      "method": "GET",
-      "path": "/api/agents/{agent_id}/logs"
     },
     {
       "method": "GET",
@@ -388,10 +436,6 @@
     {
       "method": "GET",
       "path": "/api/agents/{agent_id}/status"
-    },
-    {
-      "method": "POST",
-      "path": "/api/agents/{agent_id}/switch-model"
     },
     {
       "method": "POST",
@@ -638,7 +682,15 @@
       "path": "/api/api-keys"
     },
     {
+      "method": "GET",
+      "path": "/api/api-keys/scopes"
+    },
+    {
       "method": "DELETE",
+      "path": "/api/api-keys/{key_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/api-keys/{key_id}"
     },
     {
@@ -750,6 +802,14 @@
       "path": "/api/channels/platforms"
     },
     {
+      "method": "POST",
+      "path": "/api/channels/slack/oauth/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/slack/oauth/start"
+    },
+    {
       "method": "DELETE",
       "path": "/api/channels/{channel_id}"
     },
@@ -780,6 +840,10 @@
     {
       "method": "GET",
       "path": "/api/chat/history"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/chat/messages/{message_id}/interviews/{card_id}"
     },
     {
       "method": "GET",
@@ -971,6 +1035,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/connectors/oauth/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/oauth/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/webhook"
+    },
+    {
+      "method": "POST",
       "path": "/api/context/add"
     },
     {
@@ -1058,10 +1134,6 @@
       "path": "/api/credentials/health"
     },
     {
-      "method": "POST",
-      "path": "/api/credentials/resolve"
-    },
-    {
       "method": "GET",
       "path": "/api/credentials/stats"
     },
@@ -1096,6 +1168,114 @@
     {
       "method": "POST",
       "path": "/api/credentials/{credential_id}/test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/catalogue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/datasources/cluster-defaults"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources/{datasource_id}/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/draft"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/feeds/try"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/sources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/starters"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/{dashboard_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/compare"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/data"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/refresh"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/stream"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/dashboards/{dashboard_id}/version"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/refuse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/versions/{version_id}/restore"
     },
     {
       "method": "GET",
@@ -1434,6 +1614,18 @@
       "path": "/api/generated-images/{image_id}"
     },
     {
+      "method": "POST",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-receive-pack"
+    },
+    {
+      "method": "POST",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack"
+    },
+    {
+      "method": "GET",
+      "path": "/api/git-proxy/{grant_id}/{owner}/{repo_git}/info/refs"
+    },
+    {
       "method": "GET",
       "path": "/api/github/health"
     },
@@ -1707,11 +1899,19 @@
     },
     {
       "method": "GET",
+      "path": "/api/kpi/daily-spend"
+    },
+    {
+      "method": "GET",
       "path": "/api/kpi/decisions-needed"
     },
     {
       "method": "GET",
       "path": "/api/kpi/playbook-metrics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kpi/roi-summary"
     },
     {
       "method": "GET",
@@ -1787,6 +1987,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/marketplace/items/count"
+    },
+    {
+      "method": "GET",
       "path": "/api/marketplace/items/pending"
     },
     {
@@ -1830,38 +2034,6 @@
       "path": "/api/marketplace/llm/catalog"
     },
     {
-      "method": "GET",
-      "path": "/api/marketplace/llm/categories"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/compare"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/installed"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/installed-ids"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/models"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/models/{model_id:path}"
-    },
-    {
-      "method": "POST",
-      "path": "/api/marketplace/llm/models/{model_id:path}/install"
-    },
-    {
-      "method": "POST",
-      "path": "/api/marketplace/llm/models/{model_id:path}/uninstall"
-    },
-    {
       "method": "POST",
       "path": "/api/marketplace/llm/own-server/models"
     },
@@ -1876,10 +2048,6 @@
     {
       "method": "PATCH",
       "path": "/api/marketplace/llm/own-server/models/{model_row_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/marketplace/llm/providers"
     },
     {
       "method": "GET",
@@ -1944,6 +2112,22 @@
     {
       "method": "GET",
       "path": "/api/marketplace/updates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp-connectors"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mcp-connectors/{name}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp-connectors/{name}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp-connectors/{name}/refresh"
     },
     {
       "method": "GET",
@@ -2095,15 +2279,43 @@
     },
     {
       "method": "GET",
-      "path": "/api/models/"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/by-task/{task_type}"
+      "path": "/api/models/agents/cannot-run"
     },
     {
       "method": "POST",
-      "path": "/api/models/estimate-cost"
+      "path": "/api/models/agents/move"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/azure/deployments"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/models/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/models/azure/deployments/{model_row_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/limit/models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/limit/models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/limit/models/remove"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/models/limit/switch"
     },
     {
       "method": "GET",
@@ -2112,18 +2324,6 @@
     {
       "method": "GET",
       "path": "/api/models/policy"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/providers/"
-    },
-    {
-      "method": "POST",
-      "path": "/api/models/recommend"
-    },
-    {
-      "method": "GET",
-      "path": "/api/models/stats/"
     },
     {
       "method": "DELETE",
@@ -2139,10 +2339,6 @@
     },
     {
       "method": "GET",
-      "path": "/api/models/{model_id}"
-    },
-    {
-      "method": "GET",
       "path": "/api/modules"
     },
     {
@@ -2151,7 +2347,19 @@
     },
     {
       "method": "POST",
+      "path": "/api/modules/{module_id}/defaults/{kind}/{key}/replace"
+    },
+    {
+      "method": "POST",
       "path": "/api/modules/{module_id}/install-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/key/revoke-previous"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/key/rotate"
     },
     {
       "method": "POST",
@@ -2171,6 +2379,74 @@
     },
     {
       "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}/compare"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/pages/{page_id}/opens"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/pages/{page_id}/version"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/modules/{module_id}/pages/{page_id}/version"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/pages/{page_id}/versions/{version_id}/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/pages/{page_id}/versions/{version_id}/refuse"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records-export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records/{type}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}/count"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/{module_id}/records/{type}/{record_id}/actions/{action}"
+    },
+    {
+      "method": "GET",
       "path": "/api/notification-preferences"
     },
     {
@@ -2184,6 +2460,10 @@
     {
       "method": "PUT",
       "path": "/api/notification-preferences/"
+    },
+    {
+      "method": "GET",
+      "path": "/api/notification-preferences/events"
     },
     {
       "method": "GET",
@@ -2211,27 +2491,15 @@
     },
     {
       "method": "GET",
-      "path": "/api/openrouter/models"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/providers"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/stats"
-    },
-    {
-      "method": "POST",
-      "path": "/api/openrouter/sync"
-    },
-    {
-      "method": "GET",
-      "path": "/api/openrouter/sync/history"
-    },
-    {
-      "method": "GET",
       "path": "/api/partner-packs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner-packs/catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/partner-packs/connections"
     },
     {
       "method": "DELETE",
@@ -2240,6 +2508,14 @@
     {
       "method": "PUT",
       "path": "/api/partner-packs/{name}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/partner-packs/{name}/credential"
+    },
+    {
+      "method": "POST",
+      "path": "/api/partner-packs/{name}/dry-run"
     },
     {
       "method": "GET",
@@ -2330,6 +2606,42 @@
       "path": "/api/proactive/suggestions/{suggestion_id}/start"
     },
     {
+      "method": "POST",
+      "path": "/api/product-rooms"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/product-rooms/{room_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/product-rooms/{room_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/agent-posts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "GET",
+      "path": "/api/product-rooms/{room_id}/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/messages"
+    },
+    {
       "method": "GET",
       "path": "/api/products/{product_id}/workspaces"
     },
@@ -2340,6 +2652,14 @@
     {
       "method": "DELETE",
       "path": "/api/products/{product_id}/workspaces/{workspace_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/products/{product_id}/workspaces/{workspace_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret"
     },
     {
       "method": "POST",
@@ -2439,6 +2759,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/rooms/asks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/kinds"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/rooms/kinds/{module_id}/{kind_name}/crew"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/replies"
+    },
+    {
+      "method": "GET",
       "path": "/api/rooms/search"
     },
     {
@@ -2478,6 +2822,18 @@
       "path": "/api/rooms/{room_id}/messages"
     },
     {
+      "method": "DELETE",
+      "path": "/api/rooms/{room_id}/mute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/mute"
+    },
+    {
+      "method": "POST",
+      "path": "/api/rooms/{room_id}/read"
+    },
+    {
       "method": "GET",
       "path": "/api/routing/cache/stats"
     },
@@ -2512,6 +2868,22 @@
     {
       "method": "POST",
       "path": "/api/routing/triggers/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sandboxes/status"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sandboxes/{session_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/attention"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/edition"
     },
     {
       "method": "POST",
@@ -2863,10 +3235,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/system-settings/"
-    },
-    {
-      "method": "POST",
       "path": "/api/system-settings/bulk-update"
     },
     {
@@ -2875,27 +3243,11 @@
     },
     {
       "method": "GET",
-      "path": "/api/system-settings/categories"
+      "path": "/api/system-settings/reset-preview"
     },
     {
       "method": "POST",
       "path": "/api/system-settings/reset-to-defaults"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system-settings/stats"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/system-settings/{setting_id}"
-    },
-    {
-      "method": "GET",
-      "path": "/api/system-settings/{setting_id}"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/system-settings/{setting_id}"
     },
     {
       "method": "GET",
@@ -3095,6 +3447,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/themes/studio-look"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/mine"
+    },
+    {
+      "method": "GET",
+      "path": "/api/themes/studio-look/resolved"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/workspace"
+    },
+    {
+      "method": "GET",
       "path": "/api/tools"
     },
     {
@@ -3176,6 +3544,22 @@
     {
       "method": "GET",
       "path": "/api/v1/approval-grants/{grant_id}/view"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/cli/authorize"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/cli/config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/cli/exchange"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/cli/whoami"
     },
     {
       "method": "GET",
@@ -3375,6 +3759,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/governance/audit-log/who"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/anchor"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/audit/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/feed"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/state"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/audit/verify"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/governance/budget"
     },
     {
@@ -3383,11 +3791,27 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds/{hold_id}/lift"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/governance/policy"
     },
     {
       "method": "PUT",
       "path": "/api/v1/governance/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/governance/retention"
     },
     {
       "method": "GET",
@@ -3404,6 +3828,10 @@
     {
       "method": "POST",
       "path": "/api/v1/jobs/{job_id}/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mcp"
     },
     {
       "method": "GET",
@@ -3663,6 +4091,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tasks/{task_id}/room"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tasks/{task_id}/run-now"
     },
     {
@@ -3740,6 +4172,10 @@
     {
       "method": "POST",
       "path": "/api/webhooks/recipe/{webhook_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/slack/events"
     },
     {
       "method": "GET",
@@ -4055,19 +4491,7 @@
     },
     {
       "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workflows/executions/{execution_id}/stream/aisdk"
-    },
-    {
-      "method": "GET",
       "path": "/api/workflows/stats/dashboard"
-    },
-    {
-      "method": "POST",
-      "path": "/api/workflows/stream"
     },
     {
       "method": "GET",
@@ -4114,6 +4538,10 @@
       "path": "/api/workflows/{workflow_id}/status"
     },
     {
+      "method": "GET",
+      "path": "/api/workspace-move/capabilities"
+    },
+    {
       "method": "POST",
       "path": "/api/workspace-move/export"
     },
@@ -4126,8 +4554,36 @@
       "path": "/api/workspace-move/export/{job_id}/file"
     },
     {
+      "method": "POST",
+      "path": "/api/workspace-move/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-move/import/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-move/import/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces"
+    },
+    {
       "method": "GET",
       "path": "/api/workspaces/current"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/alerts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/budget"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/current/budget"
     },
     {
       "method": "GET",
@@ -4170,12 +4626,24 @@
       "path": "/api/workspaces/current/orchestrator"
     },
     {
+      "method": "POST",
+      "path": "/api/workspaces/current/orchestrator/reset"
+    },
+    {
       "method": "PUT",
       "path": "/api/workspaces/current/socials"
     },
     {
       "method": "PUT",
       "path": "/api/workspaces/current/voice-live"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/current/webhook-address/replace"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/webhook-address/replace-preview"
     },
     {
       "method": "POST",

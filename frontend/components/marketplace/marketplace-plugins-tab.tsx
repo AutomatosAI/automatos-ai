@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Sparkles,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { StatusBadge } from '@/components/shared'
+import { ErrorState, StatusBadge } from '@/components/shared'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
   DropdownMenu,
@@ -45,12 +45,16 @@ import { useSystemRole } from '@/contexts/role-context'
 import { MarketplacePluginDetailModal } from './marketplace-plugin-detail-modal'
 import { GitHubImportModal } from './github-import-modal'
 import { CloudItemBadges } from './cloud/cloud-item-badges'
+import { ListEnd } from '@/components/shared/list-end'
 import type { PluginCategory, PluginSummary } from './plugin-types'
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { useMarketplacePlugins } from './use-marketplace-plugins'
 
 // ===================================================================
 // Types
 // ===================================================================
+
+const ALL_CATEGORIES = 'all'
 
 interface MarketplacePluginsTabProps {
   searchQuery: string
@@ -72,13 +76,10 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   const { isAdmin } = useSystemRole()
 
   // State
-  const [plugins, setPlugins] = useState<PluginSummary[]>([])
-  const [featuredPlugins, setFeaturedPlugins] = useState<PluginSummary[]>([])
   const [categories, setCategories] = useState<PluginCategory[]>([])
   const [enabledPluginIds, setEnabledPluginIds] = useState<Set<string>>(new Set())
-  const [selectedCategory, setSelectedCategory] = useState('all')
+  const [selectedCategory, setSelectedCategory] = useState(ALL_CATEGORIES)
   const [sortBy, setSortBy] = useState('popular')
-  const [isLoading, setIsLoading] = useState(true)
   const [enablingId, setEnablingId] = useState<string | null>(null)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
   const [approvingId, setApprovingId] = useState<string | null>(null)
@@ -125,72 +126,14 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
     fetchEnabledPlugins()
   }, [getWorkspaceId])
 
-  // Fetch plugins (+ pending for admins)
-  const fetchAllPlugins = useCallback(async () => {
-    setIsLoading(true)
-    try {
-      const params: Record<string, any> = {
-        sort: sortBy,
-        limit: 100,
-      }
-      if (selectedCategory !== 'all') {
-        params.category = selectedCategory
-      }
-
-      const data: any = await apiClient.get('/api/marketplace/plugins', params)
-      let items: PluginSummary[] = data?.items || []
-
-      // Admin: also fetch pending plugins and merge
-      if (isAdmin) {
-        try {
-          const pendingData: any = await apiClient.get('/api/admin/plugins/pending', { limit: 100 })
-          const pendingItems: any[] = pendingData?.items || []
-          const existingIds = new Set(items.map((p) => p.id))
-          for (const p of pendingItems) {
-            if (!existingIds.has(p.id)) {
-              items.push({
-                id: p.id,
-                slug: p.slug,
-                name: p.name,
-                version: p.version,
-                description: p.description,
-                category_id: null,
-                category_name: null,
-                tags: [],
-                skills_count: 0,
-                commands_count: 0,
-                agents_count: 0,
-                hooks_count: 0,
-                token_estimate: 0,
-                enable_count: 0,
-                is_featured: false,
-                security_status: p.security_status,
-                approval_status: 'pending',
-                original_author: null,
-                license: null,
-                created_at: p.created_at,
-              })
-            }
-          }
-        } catch {
-          // Non-fatal: admin pending fetch failed
-        }
-      }
-
-      // Separate featured plugins
-      const featured = items.filter((p) => p.is_featured)
-      setFeaturedPlugins(featured)
-      setPlugins(items)
-    } catch (err) {
-      console.error('Failed to fetch plugins:', err)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [selectedCategory, sortBy, isAdmin])
-
-  useEffect(() => {
-    fetchAllPlugins()
-  }, [fetchAllPlugins])
+  // The approved plugins of this category (+ pending for admins), a page at a time
+  const catalogue = useMarketplacePlugins({
+    category: selectedCategory === ALL_CATEGORIES ? null : selectedCategory,
+    sort: sortBy,
+    search: searchQuery,
+    isAdmin,
+  })
+  const { featured: featuredPlugins, shown: filteredPlugins, refresh: fetchAllPlugins } = catalogue
 
   // Admin action handlers
   const handleApprove = async (pluginId: string) => {
@@ -235,20 +178,6 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
     }
   }
 
-  // Client-side search filter
-  const filteredPlugins = useMemo(() => {
-    if (!searchQuery.trim()) return plugins
-
-    const query = searchQuery.toLowerCase()
-    return plugins.filter(
-      (p) =>
-        p.name.toLowerCase().includes(query) ||
-        p.description?.toLowerCase().includes(query) ||
-        p.slug.toLowerCase().includes(query) ||
-        (p.tags || []).some((t) => t.toLowerCase().includes(query))
-    )
-  }, [plugins, searchQuery])
-
   // Enable plugin for workspace
   const handleEnable = async (pluginId: string, pluginName: string) => {
     const wsId = getWorkspaceId()
@@ -267,16 +196,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       setEnabledPluginIds((prev) => new Set([...prev, pluginId]))
 
       // Update enable_count in local data
-      setPlugins((prev) =>
-        prev.map((p) =>
-          p.id === pluginId ? { ...p, enable_count: p.enable_count + 1 } : p
-        )
-      )
-      setFeaturedPlugins((prev) =>
-        prev.map((p) =>
-          p.id === pluginId ? { ...p, enable_count: p.enable_count + 1 } : p
-        )
-      )
+      catalogue.moveEnableCount(pluginId, 1)
 
       toast('Capability Enabled', { description: `${pluginName} has been enabled for your workspace.` })
     } catch (err: any) {
@@ -308,16 +228,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       })
 
       // Decrement enable_count in local data
-      setPlugins((prev) =>
-        prev.map((p) =>
-          p.id === pluginId ? { ...p, enable_count: Math.max(0, p.enable_count - 1) } : p
-        )
-      )
-      setFeaturedPlugins((prev) =>
-        prev.map((p) =>
-          p.id === pluginId ? { ...p, enable_count: Math.max(0, p.enable_count - 1) } : p
-        )
-      )
+      catalogue.moveEnableCount(pluginId, -1)
 
       toast('Capability Disabled', { description: `${pluginName} has been disabled for your workspace.` })
     } catch (err: any) {
@@ -326,12 +237,10 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   }
 
   // Get selected plugin name for disable handler
-  const selectedPlugin = selectedPluginId
-    ? plugins.find((p) => p.id === selectedPluginId) || featuredPlugins.find((p) => p.id === selectedPluginId)
-    : null
+  const selectedPlugin = catalogue.all.find((p) => p.id === selectedPluginId) ?? null
 
   // Loading skeleton
-  if (isLoading) {
+  if (catalogue.isLoading) {
     return (
       <div className="space-y-6">
         {viewMode === 'list' ? (
@@ -392,13 +301,13 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
             {enabledPluginIds.size} Enabled
           </StatusBadge>
           <StatusBadge size="sm" status="info">
-            {plugins.length} Available
+            {catalogue.available.toLocaleString()} Available
           </StatusBadge>
         </div>
       </div>
 
       {/* Featured Plugins Section */}
-      {featuredPlugins.length > 0 && selectedCategory === 'all' && !searchQuery && (
+      {featuredPlugins.length > 0 && selectedCategory === ALL_CATEGORIES && !searchQuery && (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <Star className="w-4 h-4 text-primary" />
@@ -424,11 +333,11 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       <div className="flex items-center justify-between gap-4">
         <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-secondary scrollbar-track-transparent flex-1">
           <Button
-            variant={selectedCategory === 'all' ? 'default' : 'outline'}
+            variant={selectedCategory === ALL_CATEGORIES ? 'default' : 'outline'}
             size="sm"
-            onClick={() => setSelectedCategory('all')}
+            onClick={() => setSelectedCategory(ALL_CATEGORIES)}
             className={`whitespace-nowrap flex-shrink-0 ${
-              selectedCategory === 'all'
+              selectedCategory === ALL_CATEGORIES
                 ? 'bg-secondary border-primary/50 text-foreground font-semibold'
                 : 'border-secondary text-muted-foreground hover:bg-secondary'
             }`}
@@ -455,8 +364,8 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
 
         <div className="flex items-center gap-2 flex-shrink-0">
           <Select value={sortBy} onValueChange={setSortBy}>
-            <SelectTrigger className="w-[140px] bg-secondary/50 border-secondary">
-              <ArrowUpDown className="w-3 h-3 mr-1" />
+            <SelectTrigger aria-label="Sort plugins" className="w-[140px] bg-secondary/50 border-secondary">
+              <ArrowUpDown className="w-3 h-3 mr-1" aria-hidden="true" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -470,7 +379,9 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       </div>
 
       {/* Plugins Grid */}
-      {filteredPlugins.length === 0 ? (
+      {catalogue.error ? (
+        <ErrorState title="Unable to load capabilities" error={catalogue.error} onRetry={fetchAllPlugins} />
+      ) : filteredPlugins.length === 0 ? (
         <div className="text-center py-12">
           <div className="w-16 h-16 rounded-lg bg-secondary/30 flex items-center justify-center mx-auto mb-4">
             {globalPluginIcon ? (
@@ -488,7 +399,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
           <Button
             variant="outline"
             onClick={() => {
-              setSelectedCategory('all')
+              setSelectedCategory(ALL_CATEGORIES)
             }}
           >
             Clear Filters
@@ -572,6 +483,8 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
         </div>
       )}
 
+      <ListEnd {...catalogue.end} />
+
       {/* Plugin Detail Modal */}
       <MarketplacePluginDetailModal
         open={!!selectedPluginId}
@@ -654,8 +567,8 @@ function FeaturedPluginCard({
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-                <MoreVertical className="h-4 w-4" />
+              <Button aria-label="Plugin actions" variant="ghost" size="sm" className="h-8 w-8 p-0 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                <MoreVertical className="h-4 w-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

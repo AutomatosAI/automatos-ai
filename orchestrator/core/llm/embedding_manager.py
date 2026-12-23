@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Tuple
 
 from core.loop_scoped_clients import adopt
+from core.observability.genai import traced_embedding_call
 from . import own_server_embeddings
 from .embed_once import embed_once
 from .embedding_options import LOCAL_EMBEDDER_MISSING, local_embedder_installed
@@ -23,7 +24,9 @@ from .clients.base import (
     EmbeddingProvider,
     DeterministicEmbeddingProvider,
     UnusableEmbeddingProvider,
+    run_blocking,
 )
+from .clients.azure_embedding import AzureEmbeddingProvider
 from .clients.bedrock_embedding import BedrockEmbeddingProvider, DEFAULT_BEDROCK_EMBEDDING_MODEL
 from .clients.openai_embedding import OpenAIEmbeddingProvider
 from .clients.huggingface_embedding import HuggingFaceLocalEmbeddingProvider
@@ -39,6 +42,7 @@ _init_logged = False
 # The seeded size; a stored "2048" means "not chosen here": VECTOR_STORE_DIMENSIONS decides.
 DEFAULT_DIMENSION = "2048"
 DISABLED = EmbeddingProvider.DISABLED.value
+AZURE = EmbeddingProvider.AZURE.value
 BEDROCK = EmbeddingProvider.BEDROCK.value
 OWN_SERVER = EmbeddingProvider.OWN_SERVER.value
 HUGGINGFACE_LOCAL = EmbeddingProvider.HUGGINGFACE_LOCAL.value
@@ -50,7 +54,7 @@ NO_KEY_PROVIDERS = frozenset({HUGGINGFACE_LOCAL, BEDROCK, OWN_SERVER})
 SIZE_FROM_ENVIRONMENT = frozenset({BEDROCK, OWN_SERVER})
 # Where the size the provider cuts to came from, as the start-up check names it (PRD-278 US-502).
 DIMENSION_FROM_CONFIG = "VECTOR_STORE_DIMENSIONS"
-DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → System Settings → Embeddings)"
+DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → Models)"
 DIMENSION_FROM_OWN_SERVER = "OWN_MODEL_EMBEDDING_DIMENSION"
 
 
@@ -97,15 +101,18 @@ def get_credential_field(provider_type: str, field: str = "api_key") -> Optional
 def _chosen_in_environment() -> Optional[Tuple[str, Optional[str]]]:
     """The provider and model ``EMBEDDING_PROVIDER`` chooses ahead of the stored settings, or None.
 
-    ``bedrock`` (PRD-278 US-501), with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset), and
+    ``bedrock`` (PRD-278 US-501), with ``EMBEDDING_MODEL`` (Titan Text Embeddings V2 when unset),
+    ``azure`` (#1174), with ``EMBEDDING_MODEL`` as the Foundry deployment name, and
     ``own_server`` (PRD-285 §5.10), with ``EMBEDDING_MODEL`` only: a seeded install's
-    ``embeddings.provider`` row says ``openrouter`` and would otherwise hide either, and its seeded
-    model is not one your own server serves."""
+    ``embeddings.provider`` row says ``openrouter`` and would otherwise hide them, and its seeded
+    model is not one your own server or Foundry deployment serves."""
     from config import config as _config
 
     named = (_config.EMBEDDING_PROVIDER or "").strip().lower()
     if named == BEDROCK:
         return BEDROCK, _config.EMBEDDING_MODEL or DEFAULT_BEDROCK_EMBEDDING_MODEL
+    if named == AZURE:
+        return AZURE, _config.EMBEDDING_MODEL
     if named == OWN_SERVER:
         return OWN_SERVER, _config.EMBEDDING_MODEL
     return None
@@ -199,6 +206,7 @@ def _api_key_for(provider_type: str) -> Optional[str]:
         return api_key
     env_map = {
         "openai": "OPENAI_API_KEY",
+        "azure": "AZURE_OPENAI_API_KEY",
         "google": "GOOGLE_API_KEY",
         "cohere": "COHERE_API_KEY",
         "huggingface_api": "HUGGINGFACE_API_KEY",
@@ -212,6 +220,7 @@ def _provider_classes() -> dict:
     """The provider each built client serves, read when a provider is created."""
     return {
         EmbeddingProvider.OPENAI: OpenAIEmbeddingProvider,
+        EmbeddingProvider.AZURE: AzureEmbeddingProvider,
         EmbeddingProvider.OPENROUTER: OpenRouterEmbeddingProvider,
         EmbeddingProvider.HUGGINGFACE_LOCAL: HuggingFaceLocalEmbeddingProvider,
         EmbeddingProvider.BEDROCK: BedrockEmbeddingProvider,
@@ -230,12 +239,38 @@ def _refused_before_build(choice: EmbeddingChoice) -> Optional[str]:
     return None
 
 
+def _azure_workload_identity_on() -> bool:
+    from core.azure_identity import azure_workload_identity_enabled
+
+    return azure_workload_identity_enabled()
+
+
+def _azure_embedding_config(choice: EmbeddingChoice, api_key: Optional[str]) -> EmbeddingConfig:
+    """Azure Foundry v1 embedding config reusing AZURE_OPENAI_ENDPOINT and Workload Identity."""
+    from config import config as _config
+
+    endpoint = (_config.AZURE_OPENAI_ENDPOINT or "").strip() or None
+    use_wi = bool(not api_key and _azure_workload_identity_on())
+    return EmbeddingConfig(
+        provider=EmbeddingProvider.AZURE,
+        model=choice.model,
+        dimension=choice.dimension,
+        api_key=api_key,
+        base_url=endpoint,
+        cache_dir=choice.cache_dir,
+        workload_identity=use_wi,
+    )
+
+
 def _embedding_config(choice: EmbeddingChoice, api_key: Optional[str]) -> EmbeddingConfig:
     """The client settings for ``choice``. Your own model server's come from its install settings only
-    (``own_server_embeddings``): its address and the key that address is given. Every other provider's
+    (``own_server_embeddings``): its address and the key that address is given. Azure carries the
+    install endpoint and Entra Workload Identity flag when no static key is set. Every other provider's
     are built as before."""
     if choice.provider == OWN_SERVER:
         return own_server_embeddings.embedding_config(choice.model, cache_dir=choice.cache_dir)
+    if choice.provider == AZURE:
+        return _azure_embedding_config(choice, api_key)
     return EmbeddingConfig(provider=EmbeddingProvider(choice.provider), model=choice.model,
                            dimension=choice.dimension, api_key=api_key, cache_dir=choice.cache_dir)
 
@@ -266,6 +301,8 @@ class EmbeddingManager:
         close = getattr(getattr(self.provider, "client", None), "close", None)
         if close is not None and inspect.iscoroutinefunction(close):
             await close()
+        elif close is not None:
+            await run_blocking(close)
     
     def _load_provider(self):
         """Load the embedding provider the settings choose (``read_embedding_choice``).
@@ -300,7 +337,7 @@ class EmbeddingManager:
             api_key = None
             if choice.provider not in NO_KEY_PROVIDERS:
                 api_key = _api_key_for(choice.provider)
-                if not api_key:
+                if not api_key and not (choice.provider == AZURE and _azure_workload_identity_on()):
                     return UnusableEmbeddingProvider(choice.provider, "no API key was found for it", choice.dimension)
             provider = self._create_provider(_embedding_config(choice, api_key))
         except DisallowedModelError:
@@ -332,6 +369,10 @@ class EmbeddingManager:
             self._load_provider()
             self._provider_loaded = True
     
+    @traced_embedding_call
+    async def _call_provider_embedding(self, text: str) -> List[float]:
+        return await self.provider.generate_embedding(text)
+
     async def generate_embedding(self, text: str) -> List[float]:
         """
         Generate embedding for text using configured provider.
@@ -349,7 +390,7 @@ class EmbeddingManager:
         
         # Inside a chat turn's scope (TURN_EMBED_ONCE) a repeat of the same text is answered
         # from the turn's memo; with no scope open this is the provider's call, as before.
-        return await embed_once(self._model_key(), text, self.provider.generate_embedding)
+        return await embed_once(self._model_key(), text, self._call_provider_embedding)
 
     def space_key(self) -> str:
         """What the vectors this manager makes are, for a cache to key them by: the provider, its
@@ -367,6 +408,10 @@ class EmbeddingManager:
         dimension = getattr(provider_config, "dimension", None)
         return f"{type(self.provider).__name__}:{model}:{dimension}"
 
+    @traced_embedding_call
+    def _call_provider_embedding_sync(self, text: str) -> List[float]:
+        return self.provider.generate_embedding_sync(text)
+
     def generate_embedding_sync(self, text: str) -> List[float]:
         """
         Generate embedding for text (synchronous).
@@ -382,7 +427,7 @@ class EmbeddingManager:
         if self.provider is None:
             raise ValueError("Embedding provider not initialized")
         
-        return self.provider.generate_embedding_sync(text)
+        return self._call_provider_embedding_sync(text)
     
     async def generate_embeddings_batch(
         self,
@@ -419,7 +464,7 @@ class EmbeddingManager:
 
         async def embed_one(idx: int, text: str):
             async with semaphore:
-                results[idx] = await self.provider.generate_embedding(text)
+                results[idx] = await self._call_provider_embedding(text)
 
         tasks = [embed_one(i, t) for i, t in enumerate(texts)]
         await asyncio.gather(*tasks)

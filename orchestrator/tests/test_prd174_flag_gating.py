@@ -10,8 +10,11 @@ Proves what still rides the flag — and what deliberately no longer does:
 - ``modules.policy.flag.policy_plane_enabled`` reads the config flag and fails
   safe (OFF) if config can't be read — it still governs the GOVERNANCE legs
   (budget, act-vs-ask, F040 limiter), which are PRD-192's.
-- F040 — the SlowAPIMiddleware registration in ``main.py`` is guarded by the
-  flag (grep-level assertion; importing main pulls the whole app).
+- F040 — ``main.py`` installs the limiter and its middleware
+  (``core/auth/app_rate_limit.py``), which fails closed while the flag is on;
+  whether a limit applies is decided per request (PRD-293 US-202): while the
+  flag is on, or once a value is set on Limits (grep-level assertion; importing
+  main pulls the whole app).
 
 The flag is toggled by monkeypatching ``config.config.POLICY_PLANE_ENABLED`` —
 the single source of truth (no ``os.getenv`` outside config).
@@ -112,18 +115,22 @@ def test_policy_plane_enabled_reads_config(flag):
 
 
 # ---------------------------------------------------------------------------
-# F040 — SlowAPIMiddleware registration is flag-guarded in main.py
+# F040 — main.py installs the limiter and its middleware; it fails closed under the flag
 # ---------------------------------------------------------------------------
 
-def test_f040_middleware_registration_is_flag_guarded():
+def test_f040_the_limiter_is_installed_and_fails_closed_under_the_flag():
     main_src = (_ORCH / "main.py").read_text()
-    # The middleware is registered, and only under the flag guard. It is slowapi's
-    # middleware with a lookup that sees included routers (PRD-262 US-008): the stock
-    # one finds no endpoint for their routes under FastAPI 0.137+ and exempts them.
-    assert "if _policy_plane_on:\n    app.add_middleware(RouteTreeSlowAPIMiddleware)\n" in main_src
+    limiter_src = (_ORCH / "core" / "auth" / "app_rate_limit.py").read_text()
+    # main.py installs it; the middleware is always registered and runs slowapi only while
+    # a limit applies (PRD-293 US-202). It is slowapi's middleware with a lookup that sees
+    # included routers (PRD-262 US-008): the stock one finds no endpoint for their routes
+    # under FastAPI 0.137+ and exempts them.
+    assert "limiter = install_app_rate_limit(app)\n" in main_src
     assert "app.add_middleware(SlowAPIMiddleware)" not in main_src
+    assert "app.add_middleware(AppRateLimitMiddleware)" in limiter_src
+    assert "class AppRateLimitMiddleware(RouteTreeSlowAPIMiddleware):" in limiter_src
     # Fail-closed swallow_errors follows the flag (closed when the plane is on).
-    assert "swallow_errors=not _policy_plane_on" in main_src
+    assert "swallow_errors=not plane_on()" in limiter_src
 
 
 def test_config_flag_defaults_off():

@@ -235,15 +235,20 @@ def test_off_every_client_shape_is_as_on_main(monkeypatch):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", True)  # PRD-287 R7: the chain counts
     assert _signed_by(_bedrock_config(api_key=OWN_KEY_ID, secret_key=OWN_SECRET)) == OWN_KEY_ID
-    assert _signed_by(_bedrock_config(api_key=OWN_KEY_ID)) == ROLE_KEY_ID
     assert _signed_by(_bedrock_config()) == ROLE_KEY_ID
+    # #1173: a bare access key ID without its secret is refused instead of falling through to the server chain.
+    _refused_without_a_client(monkeypatch, _bedrock_config(api_key=OWN_KEY_ID), "without its secret")
 
 
-@pytest.mark.parametrize("fields", [{}, {"api_key": OWN_KEY_ID}], ids=["no-key", "a-key-id-alone"])
-def test_off_with_environment_credentials_off_a_chat_client_never_reaches_the_chain(monkeypatch, fields):
+@pytest.mark.parametrize(
+    "fields, match",
+    [({}, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS"), ({"api_key": OWN_KEY_ID}, "without its secret")],
+    ids=["no-key", "a-key-id-alone"],
+)
+def test_off_with_environment_credentials_off_a_chat_client_never_reaches_the_chain(monkeypatch, fields, match):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", False)
-    _refused_without_a_client(monkeypatch, _bedrock_config(**fields), "BEDROCK_USES_ENVIRONMENT_CREDENTIALS")
+    _refused_without_a_client(monkeypatch, _bedrock_config(**fields), match)
 
 
 def test_off_the_creation_path_builds_bedrock_configs_as_on_main(monkeypatch):
@@ -253,5 +258,6 @@ def test_off_the_creation_path_builds_bedrock_configs_as_on_main(monkeypatch):
 
     manager, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent", "ws-1"))
 
-    assert (manager.config.api_key, manager.config.secret_key) == (OWN_KEY_ID, SERVER_SECRET)
+    # #1173: a workspace's own key never receives the server's AWS_SECRET_ACCESS_KEY, even with WI off.
+    assert (manager.config.api_key, manager.config.secret_key) == (OWN_KEY_ID, None)
     assert (manager.config.base_url, manager.config.workload_identity) == ("eu-west-1", False)

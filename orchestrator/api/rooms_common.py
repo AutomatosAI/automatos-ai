@@ -2,6 +2,8 @@
 
 * ``rooms_enabled``: the routers' first dependency. Every route answers 404 while ``ROOMS_ENABLED`` is off,
   before anything else is read (``api/products.py``'s pattern for ``PRODUCTS_ENABLED``).
+* ``product_rooms_enabled``: the same for ``/api/product-rooms`` (PRD-303), on while ``ROOMS_ENABLED`` and
+  ``PRODUCTS_ENABLED`` are both on.
 * The permission each route is gated by, for ``require_workspace_permission``.
 * ``the_person``: the caller's ``users.id``; 403 for a caller that is no person (a server key, a widget key
   or a widget turn). The routes that open a room by id refuse those through ``services.rooms.access``.
@@ -32,6 +34,13 @@ def rooms_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
 
 
+def product_rooms_enabled() -> None:
+    """404 unless rooms and products are both switched on: the first dependency of the product rooms' routers
+    (PRD-303 §5.3)."""
+    if not (config.ROOMS_ENABLED and config.PRODUCTS_ENABLED):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+
+
 def the_person(db: Any, ctx: Any) -> int:
     """The caller's ``users.id``; 403 for a caller that is no person."""
     user_id = caller_person_id(db, ctx)
@@ -50,10 +59,10 @@ def refusal(refused: Exception) -> HTTPException:
     return HTTPException(status_code=code, detail=message)
 
 
-def my_role(db: Any, room: Any, user_id: Optional[int]) -> Optional[str]:
-    """The person's room role now, or None when they are not a member."""
-    member = person_membership(db, room.id, user_id) if user_id is not None else None
-    return member.role if member is not None else None
+def my_membership(db: Any, room: Any, user_id: Optional[int]) -> Any:
+    """The person's active membership of the room now (its role, whether it is muted), or None when they
+    are not a member."""
+    return person_membership(db, room.id, user_id) if user_id is not None else None
 
 
 __all__ = [
@@ -61,7 +70,8 @@ __all__ = [
     "PEOPLE_ONLY",
     "POST_IN_ROOMS",
     "READ_ROOMS",
-    "my_role",
+    "my_membership",
+    "product_rooms_enabled",
     "refusal",
     "rooms_enabled",
     "the_person",

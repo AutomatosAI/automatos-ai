@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from core.security.git_sanitizer import validate_git_url, validate_branch
+from core.workspaces.audit_capture import changes_to, record_new
+from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from dataclasses import dataclass
 import time
 
@@ -143,6 +145,7 @@ class CodeGraphService:
             Indexing results with statistics
         """
         start_time = time.time()
+        check_repository(github_url, branch)  # before anything is stored
 
         # PRD-165 S4 (Q36): default to the resolved GitHub token — a GitHub App
         # installation token when the App is configured, else the PAT.
@@ -151,7 +154,6 @@ class CodeGraphService:
             auth_token = await resolve_github_token()
 
         logger.info(f"Starting GitHub indexing: {project_name} from {github_url}")
-        
         # Check if project already exists in this workspace
         existing = self.db.execute(
             text("SELECT id, status, updated_at FROM codegraph_projects WHERE name = :name AND workspace_id = :workspace_id"),
@@ -205,6 +207,7 @@ class CodeGraphService:
                 }
             )
             project_id = result.fetchone()[0]
+            record_new(self.db, "codegraph_projects", id=project_id)
 
         # Commit project creation/update before DDL operations
         self.db.commit()
@@ -1406,7 +1409,6 @@ class CodeGraphService:
     
     def list_projects(self, workspace_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """List all indexed projects for a workspace"""
-        
         # Build query specific to workspace
         sql = """
             SELECT
@@ -1437,7 +1439,7 @@ class CodeGraphService:
                 "id": row.id,
                 "name": row.name,
                 "source_type": row.source_type,
-                "source_url": row.source_url,
+                "source_url": public_source_url(row.source_url),
                 "branch": row.branch,
                 "language": row.language,
                 "total_files": row.total_files,
@@ -1463,14 +1465,15 @@ class CodeGraphService:
         setter. The UPDATE is guarded by BOTH the project id and the workspace
         id, so an agent can never flip another tenant's project.
         """
-        result = self.db.execute(
-            text(
-                "UPDATE codegraph_projects "
-                "SET auto_reindex = :val, updated_at = NOW() "
-                "WHERE id = :id AND workspace_id = :ws"
-            ),
-            {"val": bool(enabled), "id": project_id, "ws": workspace_id},
-        )
+        with changes_to(self.db, "codegraph_projects", id=project_id):
+            result = self.db.execute(
+                text(
+                    "UPDATE codegraph_projects "
+                    "SET auto_reindex = :val, updated_at = NOW() "
+                    "WHERE id = :id AND workspace_id = :ws"
+                ),
+                {"val": bool(enabled), "id": project_id, "ws": workspace_id},
+            )
         self.db.commit()
         if getattr(result, "rowcount", 0) == 0:
             return {
@@ -1500,10 +1503,11 @@ class CodeGraphService:
             raise ValueError(f"Project {project_id} not found")
         
         # Delete project (cascades to symbols, relationships, files, logs)
-        self.db.execute(
-            text("DELETE FROM codegraph_projects WHERE id = :id"),
-            {"id": project_id}
-        )
+        with changes_to(self.db, "codegraph_projects", id=project_id):
+            self.db.execute(
+                text("DELETE FROM codegraph_projects WHERE id = :id"),
+                {"id": project_id}
+            )
         self.db.commit()
         
         return {
@@ -1748,7 +1752,7 @@ class CodeGraphService:
             "symbol_type_counts": symbol_type_counts,
             "relationship_type_counts": rel_type_counts,
             "top_referenced_symbols": top_symbols,
-            "files": {fp: syms for fp, syms in sorted(files_map.items())},
+            **architecture_files(files_map),
         }
 
     async def find_dependencies(

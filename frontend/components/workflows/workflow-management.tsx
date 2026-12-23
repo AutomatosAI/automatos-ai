@@ -55,6 +55,7 @@ import { apiClient } from '@/lib/api-client'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
 import { ActiveWorkflowsPanel } from './active-workflows-panel'
+import { latestStepResults } from './review-gate/step-runs'
 import { toast } from 'sonner'
 import { HistoryTab } from './history-tab'
 // MonitoringTab removed — analytics consolidated into /analytics
@@ -641,7 +642,7 @@ export function WorkflowManagement() {
                 setRecipeExecInfo({
                   recipeExecutionId: run.execution_id,
                   recipeId: run.recipe_template_id,
-                  recipeSteps: (run.step_results || []).map((s: any) => ({
+                  recipeSteps: latestStepResults(run.step_results || []).map((s: any) => ({
                     step_id: s.step_id,
                     order: s.order,
                     prompt_template: s.prompt_template || '',

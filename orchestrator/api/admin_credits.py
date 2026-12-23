@@ -32,6 +32,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.workspaces import Workspace
+from core.workspaces.audit_route import records
 
 logger = logging.getLogger(__name__)
 
@@ -113,13 +114,14 @@ def adjust_workspace_credits(
         resource_type="workspace",
         resource_id=str(workspace_id),
         resource_name=workspace.name,
-        details={"credits": body.credits, "bucket": body.bucket, "reason": body.reason, "actor_email": actor},
+        details={"credits": body.credits, "bucket": body.bucket, "reason": body.reason},
     )
     logger.info("[credits] admin %s adjusted workspace %s by %+d %s", actor, workspace_id, body.credits, body.bucket)
     return {"workspace_id": str(workspace_id), "applied": True, "balance": read_balance(db, workspace_id).as_dict()}
 
 
 @router.post("/{workspace_id}/business-invite")
+@records("billing:business_offered", "plan", workspace="workspace_id")
 def create_business_invite(
     workspace_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -138,7 +140,7 @@ def create_business_invite(
     send_notice(db, workspace_id, Notice(
         NOTICE_BUSINESS_OFFERED, "Business is available to you",
         f"Automatos has offered this workspace the Business plan until {until:%d %b %Y}. "
-        "Subscribe on the Billing tab in Settings.", status="info"))
+        "Subscribe on Settings → Billing.", status="info"))
     logger.info("[billing] admin %s offered Business to workspace %s until %s",
                 getattr(ctx.user, "email", "?"), workspace_id, until.isoformat())
     return {"workspace_id": str(workspace_id), "business_offer_until": until.isoformat()}

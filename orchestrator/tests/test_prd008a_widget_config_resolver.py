@@ -194,5 +194,40 @@ def test_legacy_build_widget_config_carries_the_ai_notice_for_none_workspace():
     assert build_widget_config(None) == {"ai_disclosure": _NOTICE_UNNAMED}
 
 
+# ---------------------------------------------------------------------------
+# The callback block: the browser gets its form, never where the owner is reached
+# ---------------------------------------------------------------------------
+
+_DESTINATIONS = [
+    {"platform": "webhook", "webhook_url": "https://hooks.example.com/example-token"},
+    {"platform": "slack", "channel_id": "C-EXAMPLE"},
+    {"platform": "telegram", "chat_id": "-100-example"},
+]
+_CALLBACK = {"enabled": True, "fields": ["name", "phone"], "destinations": _DESTINATIONS}
+
+
+def test_the_public_callback_block_carries_no_destinations():
+    from api.widgets.config import resolve_widget_config
+
+    db = _db_returning(site_result=_make_site(settings={"callback": dict(_CALLBACK)}), workspace_result=None)
+
+    result = resolve_widget_config(db, uuid4())
+    assert result["callback"] == {"enabled": True, "fields": ["name", "phone"]}
+    for kept_on_the_server in ("hooks.example.com", "C-EXAMPLE", "-100-example", "destinations"):
+        assert kept_on_the_server not in str(result)
+
+
+def test_the_stored_callback_settings_keep_their_destinations():
+    """The server sends a callback from the stored settings, so they are not changed."""
+    from api.widgets.config import resolve_widget_config, resolve_widget_settings_dict
+
+    site = _make_site(settings={"callback": dict(_CALLBACK)})
+    db = _db_returning(site_result=site, workspace_result=None)
+
+    resolve_widget_config(db, uuid4())
+    assert resolve_widget_settings_dict(db, uuid4())["callback"]["destinations"] == _DESTINATIONS
+    assert site.settings["callback"]["destinations"] == _DESTINATIONS
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

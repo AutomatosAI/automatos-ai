@@ -15,6 +15,7 @@ Real Postgres (the workspace's plan), in a transaction rolled back at the end.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from sqlalchemy import text
@@ -72,7 +73,8 @@ def _tiers(monkeypatch, **modules_by_plan) -> None:
 @pytest.mark.parametrize("edition", ["local", "enterprise"])
 def test_the_default_allows_a_module_made_only_of_data_parts(db, ws, monkeypatch, edition):
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
-    assert may_use(db, ws, parse_manifest(DATA_ONLY)) == Answer(allowed=True, read_only=False, reason=None)
+    assert may_use(db, ws, parse_manifest(DATA_ONLY)) == Answer(
+        allowed=True, read_only=False, reason=None, basis=entitlement.BASIS_DATA_ONLY)
 
 
 @pytest.mark.parametrize("raw", [WITH_SERVICE, WITH_BUILT_IN])
@@ -91,7 +93,8 @@ def test_a_plan_that_lists_modules_allows_those_and_no_other(db, ws, monkeypatch
     _tiers(monkeypatch, pro=[listed.id])
     _on_plan(db, ws, "pro")
 
-    assert may_use(db, ws, listed) == Answer(allowed=True)  # the plan decides, a service part and all
+    # the plan decides, a service part and all
+    assert may_use(db, ws, listed) == Answer(allowed=True, basis=entitlement.BASIS_PLAN)
     refused = may_use(db, ws, parse_manifest(DATA_ONLY))
     assert (refused.allowed, refused.reason) == (False, entitlement.PLAN_REFUSED)
 
@@ -158,7 +161,8 @@ def test_a_registered_provider_answers_first(db, ws, registry, monkeypatch, answ
     asked = []
     registry.register_provider("contract", lambda session, workspace_id, manifest: asked.append(manifest.id) or answer)
 
-    assert may_use(db, ws, parse_manifest(WITH_SERVICE)) == answer
+    expected = replace(answer, basis=entitlement.BASIS_PROVIDER if answer.allowed else None)
+    assert may_use(db, ws, parse_manifest(WITH_SERVICE)) == expected
     assert asked == [WITH_SERVICE["module"]["id"]]
 
 

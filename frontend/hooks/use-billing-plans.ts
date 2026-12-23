@@ -3,7 +3,7 @@
  *
  * `GET /api/v1/billing/plans` (orchestrator/api/billing.py), any member: the plan catalogue
  * with display names and prices, the workspace's Stripe subscription, the top-up offer, and
- * three switches the Billing tab obeys: `billing_open` (the public copy), `checkout_available`
+ * three switches the Billing section obeys: `billing_open` (the public copy), `checkout_available`
  * (Stripe is configured and the caller may buy now) and `can_manage` (owner or admin).
  * PRD-265 W2 adds what the in-app payment forms need: the Stripe publishable key, the terms a
  * buyer must accept (`consent_text`, empty when none) and, while a platform admin has offered
@@ -48,7 +48,7 @@ export interface BillingPlan {
   price_usd: number | null
   monthly_credits: number | null
   platform_ai: boolean
-  /** Bought in the Billing tab by its owner; Business only while it is offered, Enterprise never. */
+  /** Bought in the Billing section by its owner; Business only while it is offered, Enterprise never. */
   self_serve: boolean
   coming_soon: boolean
   seats?: number | null

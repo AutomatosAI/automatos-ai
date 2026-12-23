@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from core.models.core import Agent, agent_skills
 from core.models.marketplace_cloud import MarketplaceCloudItem
 from core.models.marketplace_plugins import AgentAssignedPlugin
+from core.workspaces.audit_capture import changes_to
 from services.marketplace_bundles.canonical import local_version
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.resolve import (
@@ -134,7 +135,7 @@ def upsert_agent(
         return (UNCHANGED, row) if at_revision(mapping, revision) else (REFUSED, None)
     fields = agent_fields(bundle, version, publisher, parts)
     outcome, row = _written_row(db, row, fields)
-    _replace_links(db, row.id, parts)
+    replace_links(db, row.id, parts)
     _map(db, mapping, bundle, revision, row.id, parts.unresolved)
     db.flush()
     db.expire(row, ["skills", "assigned_plugins"])
@@ -267,20 +268,22 @@ def _written_row(db: Session, row: Optional[Agent], fields: Dict[str, Any]) -> T
     return UPDATED, row
 
 
-def _replace_links(db: Session, agent_id: int, parts: AgentParts) -> None:
-    """The row's tool assignments, skills and plugins, replaced by ``parts``' (the row's own rows only)."""
-    db.execute(_DELETE_APPS, {"agent_id": agent_id})
-    if parts.apps:
-        db.execute(_INSERT_APP, [{"agent_id": agent_id, "tool_id": app} for app in parts.apps])
-    db.execute(delete(agent_skills).where(agent_skills.c.agent_id == agent_id))
-    if parts.skill_ids:
-        db.execute(insert(agent_skills), _skill_rows(agent_id, parts.skill_ids))
-    db.execute(delete(AgentAssignedPlugin).where(AgentAssignedPlugin.agent_id == agent_id))
-    if parts.plugin_ids:
-        db.execute(insert(AgentAssignedPlugin), [
-            {"agent_id": agent_id, "plugin_id": plugin_id, "priority": index}
-            for index, plugin_id in enumerate(parts.plugin_ids)
-        ])
+def replace_links(db: Session, agent_id: int, parts: AgentParts) -> None:
+    """The row's tool assignments, skills and plugins, replaced by ``parts``' (the row's own rows only). A module's
+    own source row is written this way too (``module_items``, PRD-290 §5.2)."""
+    with changes_to(db, "agent_skills", agent_id=agent_id), changes_to(db, "agent_assigned_plugins", agent_id=agent_id):
+        db.execute(_DELETE_APPS, {"agent_id": agent_id})
+        if parts.apps:
+            db.execute(_INSERT_APP, [{"agent_id": agent_id, "tool_id": app} for app in parts.apps])
+        db.execute(delete(agent_skills).where(agent_skills.c.agent_id == agent_id))
+        if parts.skill_ids:
+            db.execute(insert(agent_skills), _skill_rows(agent_id, parts.skill_ids))
+        db.execute(delete(AgentAssignedPlugin).where(AgentAssignedPlugin.agent_id == agent_id))
+        if parts.plugin_ids:
+            db.execute(insert(AgentAssignedPlugin), [
+                {"agent_id": agent_id, "plugin_id": plugin_id, "priority": index}
+                for index, plugin_id in enumerate(parts.plugin_ids)
+            ])
 
 
 def _skill_rows(agent_id: int, skill_ids: Sequence[int]) -> List[Dict[str, int]]:
@@ -309,5 +312,6 @@ def _map(
 
 
 __all__ = [
-    "AgentParts", "agent_fields", "model_config", "name_held", "named_by_an_item", "resolved_parts", "upsert_agent",
+    "AgentParts", "agent_fields", "model_config", "name_held", "named_by_an_item", "replace_links", "resolved_parts",
+    "upsert_agent",
 ]

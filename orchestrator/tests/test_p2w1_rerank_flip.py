@@ -66,7 +66,7 @@ def test_explicit_caller_value_wins(hermetic_settings):
 
 def test_admin_setting_off_is_respected(hermetic_settings, monkeypatch):
     def _setting(group, key, default=None):
-        if (group, key) == ("rag", "rerank_enabled"):
+        if (group, key) == ("embeddings", "rerank_enabled"):
             return "false"
         return default
 
@@ -148,4 +148,4 @@ def test_rerank_model_default_lives_in_config(hermetic_settings):
     assert app_config.RAG_RERANK_MODEL == "rerank-v3.5"
     # The rerank_manager module-level hardcode is deleted, not shadowed.
     assert not hasattr(rerank_manager_mod, "DEFAULT_RERANK_MODEL")
-    assert rerank_manager_mod.RerankManager()._model == "rerank-v3.5"
+    assert rerank_manager_mod.RerankManager().model == "rerank-v3.5"

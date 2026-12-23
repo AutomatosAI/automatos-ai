@@ -3,8 +3,7 @@
 nltk, passlib, python-jose (with its ecdsa and rsa closure), pgvector (the Python
 package; the Postgres extension stays) and scikit-learn left requirements.txt. The
 Dockerfile's separate `--no-deps futureagi==0.6.0` install, a PRD-58 leftover, went
-too: the API calls agent-opt-worker over HTTP and never imports futureagi (its module
-is `fi`). Railway's [leiden] build kept scikit-learn through graspologic until US-027,
+too: the API never imports futureagi (its module is `fi`). Railway's [leiden] build kept scikit-learn through graspologic until US-027,
 which serves Leiden from graspologic-native and removed that build. US-018 removed
 gotenberg-client with the Gotenberg sidecar and its only client, ConversionService,
 which nothing called. US-023 replaced camelot-py with pdfplumber's

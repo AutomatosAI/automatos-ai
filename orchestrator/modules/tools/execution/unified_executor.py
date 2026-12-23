@@ -38,10 +38,21 @@ from modules.tools.execution import exec_workspace
 from modules.tools.execution.telemetry import fire_telemetry, fire_tool_gap
 from modules.tools.execution.params_text import decodes_nested_params, params_refusal_text
 from modules.tools.execution.direct_contract import missing_on_a_direct_call  # PRD-256 US-006
+from modules.tools.execution.refusal_masking import is_callers, masked, masked_name  # PRD-287 US-502
+from modules.tools.execution.acting_agent import records_as_its_agent  # PRD-313 US-103
+from modules.tools.execution.action_rows import current_call_id, note_start, records_what_it_did
 from modules.tools.execution.refused_calls import says_why_it_refused  # P256-FIX-N17-10 (F449)
 from modules.tools.discovery.owner_only import asks_before_a_send  # PRD-256 US-004
 from modules.tools.discovery.check_in_lane import platform_actions_only_in_a_check_in  # PRD-268 US-C02b
+from modules.tools.discovery.later_run_tools import reads_only_in_a_later_run  # PRD-289 §5.11
 from modules.tools.partner.runner import runs_partner_tools  # PRD-275
+from modules.tools.telemetry.runner import runs_telemetry_tools  # PRD-311 Wave 3
+from modules.tools.mcp_out.runner import runs_mcp_tools  # PRD-295 S2.1
+from modules.tools.sandbox_tools import (  # PRD-296 S2.1
+    SANDBOX_TOOL_NAMES,
+    _run_gated_sandbox_tool,
+    runs_sandbox_tools,
+)
 from modules.memory.tool_outcome_capture import capture_tool_outcome
 from core.observability.tracer import fire_tool_trace
 from core.database.session_health import rollback_if_aborted
@@ -187,8 +198,7 @@ def undeclared_params(action_def: Any, params: Dict[str, Any]) -> List[str]:
     The keys it takes are the schema's, the undeclared ones its handler reads
     (``accepts``), and any known other name of a declared one (``_PARAM_ALIASES``,
     which ``_fill_required_from_aliases`` and ``map_optional_aliases`` fill from).
-    Server keys (a leading ``_``) and empty values are not counted, since
-    dropping them loses nothing.
+    Server keys (``is_callers``) and empty values are not counted: dropping them loses nothing.
     """
     if not isinstance(params, dict):
         return []
@@ -197,7 +207,7 @@ def undeclared_params(action_def: Any, params: Dict[str, Any]) -> List[str]:
     for name in schema.get("properties") or {}:
         taken.update(_PARAM_ALIASES.get(name, ()))
     return [key for key, value in params.items()
-            if key not in taken and not str(key).startswith("_") and value not in (None, "", [], {})]
+            if key not in taken and is_callers(key, value) and value not in (None, "", [], {})]
 
 
 def _where_it_goes(
@@ -238,17 +248,17 @@ def unknown_params_error(action_name: str, action_def: Any, unknown: List[str], 
     props = schema.get("properties") or {}
     required = set(schema.get("required") or [])
     misplaced = getattr(action_def, "misplaced", None) or {}
-    lines = [f"'{action_name}' does not take {unknown}, so nothing was done. Fix the call and send it again:"]
+    lines = [f"'{action_name}' does not take {[masked_name(key) for key in unknown]}, so nothing was done. Fix the call and send it again:"]
     kept = {k: v for k, v in sent.items() if k not in unknown}
     fixed = kept
     for key in unknown:
-        where, moved = _where_it_goes(key, sent[key], props, misplaced)
-        lines.append(f"  {key}: {where}")
+        where, moved = _where_it_goes(masked_name(key), masked(sent[key]), props, misplaced)
+        lines.append(f"  {masked_name(key)}: {where}")
         fixed = {**fixed, **(moved or {})}
     if via == VIA_DISPATCHER:
-        example = json.dumps({"action": action_name, "params": fixed}, default=str, ensure_ascii=False)
+        example = json.dumps({"action": action_name, "params": masked(fixed)}, default=str, ensure_ascii=False)
     else:
-        example = f"{action_name}({json.dumps(fixed, default=str, ensure_ascii=False)})"
+        example = f"{action_name}({json.dumps(masked(fixed), default=str, ensure_ascii=False)})"
     if fixed != kept and len(example) <= EXAMPLE_CALL_CHARS:
         lines.append(f"Call it like this: {example}")
     takes = ", ".join(f"{name} ({(props[name] or {}).get('type', 'any')}{', required' if name in required else ''})"
@@ -291,7 +301,7 @@ def undeclared_params_refusal(action_name: str, action_def: Any, params: Dict[st
         return params_refusal_text(action_name, params)
     unknown = undeclared_params(action_def, params)
     for key in unknown:
-        logger.info(f"[F182] {via} refused param '{key}' for {action_name} (trace {trace})")
+        logger.info(f"[F182] {via} refused param '{masked_name(key)}' for {action_name} (trace {trace})")
     said = [missing_on_a_direct_call(action_name, action_def, params) if via == VIA_DIRECT_CALL else None,
             unknown_params_error(action_name, action_def, unknown, params, via) if unknown else None]
     return "\n".join(line for line in said if line) or None
@@ -454,7 +464,7 @@ class UnifiedToolExecutor:
 
         Stage semantics (the ``AUTOMATOS_POLICY_PLANE`` mode dial, ops-flipped):
 
-        - ``off``         — byte-for-byte legacy: no evaluation, no bus fire.
+        - ``off``         — byte-for-byte legacy: no evaluation, no bus fire. The call is recorded.
         - ``shadow``      — evaluate + audit EVERY verdict; never block.
         - ``destructive`` — enforce deny/ask only for the fail-closed risk
           classes (destructive / external_side_effect / publish); shadow-log
@@ -481,16 +491,17 @@ class UnifiedToolExecutor:
                 "[tool-trace %s] policy mode read failed for '%s' — plane "
                 "treated off", trace, tool_name, exc_info=True,
             )
-            return None
-        if mode == "off":
-            return None  # byte-for-byte the legacy per-router gates
-
+            mode = "off"
         effective_name, effective_params, is_composio = self._resolve_effective_call(
             tool_name, parameters
         )
         # Computed ONCE (best-effort): reused for the mode branch, the bus fire,
         # and the fault branch. None ⇒ unclassifiable ⇒ treated destructive.
         risk = self._classify_risk(effective_name, is_composio)
+        if mode == "off":  # nothing is judged or blocked, but what an agent does is recorded (PRD-313 US-105)
+            note_start(self.db, effective_name, workspace_id=workspace_id, risk=risk, is_composio=is_composio,
+                       trace=trace, mode=mode, caller_context=caller_context)
+            return None  # byte-for-byte the legacy per-router gates
 
         try:
             from modules.policy import PolicyGate, ToolCall, Decision
@@ -567,15 +578,15 @@ class UnifiedToolExecutor:
                 caller_context=caller_context, trace=trace,
             )
 
-    def _widget_gate(self, tool_name: str, parameters: Any, trace: str) -> Optional[Dict[str, Any]]:
-        """The refusal for a widget turn calling what its key's scopes do not
-        grant (core.security.widget_scopes), or for a lean agent's turn calling
-        what its tool groups do not (``_lean_gate``); None when the call may run."""
-        lean_refusal = self._lean_gate(tool_name, parameters, trace)
-        if lean_refusal is not None:
-            return lean_refusal
+    def _widget_gate(self, tool_name: str, parameters: Any, trace: str, *, server_key_cleared: bool = False) -> Optional[Dict[str, Any]]:
+        """The refusal for a key's turn calling what its scopes do not grant (a widget's, core.security.widget_scopes; a server key's,
+        PRD-299, core.security.server_key_scopes, unless the MCP-Out runner cleared a granted read: server_key_cleared) or a lean turn what its groups do not; else None."""
+        from core.security.server_key_scopes import server_key_refusal
         from core.security.surface import widget_scopes, widget_turn
-
+        refusal = self._lean_gate(tool_name, parameters, trace) or (None if server_key_cleared else server_key_refusal(
+            tool_name, lambda: self._resolve_effective_call(tool_name, parameters)[0], trace))
+        if refusal is not None:
+            return refusal
         if not widget_turn():
             return None
         from core.security.widget_scopes import WIDGET_REFUSAL, widget_may_call
@@ -860,7 +871,11 @@ class UnifiedToolExecutor:
             ctx.data["mode"] = mode
             ctx.data["est_tokens"] = est_tokens
             ctx.data["trace_id"] = trace
+            ctx.data["call_id"] = current_call_id()
             get_policy_bus().fire(Event.PRE_TOOL_USE, ctx)
+            note_start(self.db, effective_name, workspace_id=workspace_id, risk=risk, trace=trace, mode=mode,
+                       is_composio=self._tool_is_composio(effective_name), caller_context=caller_context,
+                       written=bool(ctx.data.get("recorded")))
         except Exception:
             logger.warning(
                 "[tool-trace %s] policy bus fire failed for '%s' — verdict "
@@ -881,10 +896,16 @@ class UnifiedToolExecutor:
     # Main dispatch
     # ------------------------------------------------------------------
 
-    @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only, first
+    @records_as_its_agent  # PRD-313: what the tool changes is recorded as this agent's doing
+    @records_what_it_did  # PRD-313 US-105: a call that writes, or reaches a connected app, says how it ended
+    @reads_only_in_a_later_run  # PRD-289 §5.11: a room's later run runs only tools known to only read, first
+    @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only
     @decodes_nested_params  # F321 (night 9b): params sent as JSON text run as the object they hold
     @asks_before_a_send  # PRD-256 US-004: a Composio send from a person's chat waits for their click
     @says_why_it_refused  # P256-FIX-N17-10 (F449): its refusals carry the owner's reason
+    @runs_telemetry_tools  # PRD-311 Wave 3: native read-only telemetry tools behind surface/RBAC/D7 gates
+    @runs_mcp_tools  # PRD-295 S2.1: dual-granted MCP-Out tools run behind strict annotation policy
+    @runs_sandbox_tools  # PRD-296 S2.1: policy-gated ephemeral coding sandbox tools
     @runs_partner_tools  # PRD-275: a tool of a partner pack the calling agent lists runs on this seam
     async def execute_tool(
         self,
@@ -979,6 +1000,8 @@ class UnifiedToolExecutor:
                     for k, v in parameters.items():
                         if k not in ("action", "params") and k not in action_params:
                             action_params[k] = v
+                from modules.tools.execution.schema_reads import normalize_dashboard_feed_params
+                action_params = normalize_dashboard_feed_params(action_name, action_params)
                 if not action_name:
                     result = {"success": False, "error": "Missing required field: action", "tool": tool_name}
                     return result
@@ -1057,14 +1080,29 @@ class UnifiedToolExecutor:
                         agent_id=agent_id, caller_context=caller_context,
                     )
                     return result
+                if action_name in SANDBOX_TOOL_NAMES:
+                    result = await _run_gated_sandbox_tool(
+                        self,
+                        action_name,
+                        {
+                            "parameters": action_params,
+                            "agent_id": agent_id,
+                            "workspace_id": workspace_id,
+                            "trace_id": trace,
+                            "caller_context": caller_context,
+                        },
+                    )
+                    return result
                 result = await self._execute_platform_action(
                     action_name, action_params, workspace_id=workspace_id, trace_id=trace,
                     caller_context=caller_context, agent_id=agent_id,
                 )
                 return result
 
-            # PRD-64: Route platform_* actions to PlatformActionExecutor (direct calls)
-            if tool_name.startswith("platform_"):
+            # PRD-64 & PRD-297 US-201: Route platform_* and built-in module tools to PlatformActionExecutor (direct calls)
+            from services.module_host.built_in.tools import is_built_in_tool
+
+            if tool_name.startswith("platform_") or is_built_in_tool(tool_name):
                 logger.info(f"[tool-trace {trace}] Routing to PlatformActionExecutor: {tool_name}")
                 # F182: a direct call is held to platform_execute's rule. Night 6's
                 # update_task_status sent "reason", which it does not take, and the

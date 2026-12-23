@@ -3,7 +3,7 @@
  *
  * `GET /api/tools/connected` lists such an app under `needs_connecting` with `reason: "expired"`, first, whether or
  * not an agent has it. Needs connecting draws it "Sign-in expired" (naming the agents that use it) with Reconnect,
- * the same connect as Connect; the stat counts it; its popup says the sign-in expired. An entry with no reason (an
+ * the same connect as Connect; its popup says the sign-in expired. An entry with no reason (an
  * older server) or `"agents"` draws as before. The page is rendered for real over an apiClient double, as
  * tools-page.test.tsx renders it.
  */
@@ -147,11 +147,13 @@ describe('Needs connecting, with an app whose sign-in expired', () => {
     expect(within(gmail).getByRole('button', { name: 'Connect Gmail' })).toBeInTheDocument()
   })
 
-  it('counts both kinds in the Needs connecting stat', async () => {
+  it('draws both kinds in the Needs connecting section and no number cards', async () => {
     renderPage()
 
-    const stats = screen.getByLabelText('Integration statistics')
-    await waitFor(() => expect(within(stats).getByText('NEEDS CONNECTING').parentElement).toHaveTextContent('2'))
+    const needed = await screen.findByTestId('needs-connecting')
+    await waitFor(() => expect(within(needed).getAllByText(/Gmail|Slack/).length).toBeGreaterThanOrEqual(2))
+    expect(screen.queryByLabelText('Integration statistics')).not.toBeInTheDocument()
+    expect(screen.queryByText('NEEDS CONNECTING')).not.toBeInTheDocument()
   })
 
   it('an editor reads who can connect on an expired app, with no Reconnect', async () => {

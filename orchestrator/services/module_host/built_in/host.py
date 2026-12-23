@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from fastapi import APIRouter
 from sqlalchemy import MetaData
@@ -98,6 +98,35 @@ class ModuleHost:
         from services.module_host.built_in.tables import checked_chain
 
         self._registry.add_tables(self._module_id, checked_chain(self._module_id, metadata, migrations))
+
+    def add_tool(
+        self,
+        name: str,
+        *,
+        description: str,
+        parameters: Any,
+        handler: Callable[..., Any],
+        permission: Optional[str] = None,
+        requires_confirmation: Optional[bool] = None,
+    ) -> str:
+        """Register a tool for this built-in module (PRD-297 §5.4, US-201).
+
+        Named ``m_<namespace>__<slug>__<name>`` (at most 64 characters), registered in the one
+        ``ActionRegistry`` (up to ``config.MODULE_MAX_TOOLS`` per module), and offered only while the
+        module is on to agents that work with it. Returns the full tool name."""
+        from services.module_host.built_in.tools import build_tool, register_in_action_registry
+
+        tool = build_tool(
+            self._module_id,
+            name,
+            description=description,
+            parameters=parameters,
+            handler=handler,
+            permission=permission,
+            requires_confirmation=requires_confirmation,
+        )
+        self._registry.add_tool(self._module_id, tool, lambda: register_in_action_registry(tool))
+        return tool.full_name
 
     def _checked_name(self, name: Any, what: str) -> str:
         """``<id>:<name>`` when ``name`` follows a permission key's grammar; refused otherwise."""

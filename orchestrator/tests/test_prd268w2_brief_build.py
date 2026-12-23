@@ -261,7 +261,8 @@ def checks(monkeypatch):
                i.WEB_SEARCH: i.Finding(i.NEEDS_SETUP, i.SEARCH_NONE, fix=i.ADD_KEY),
                i.PUSH: i.Finding(i.NOT_CHECKED, i.NOT_ANSWERED),
                # needed by check-ins only, so never a brief row
-               i.EMBEDDINGS: i.Finding(i.NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY)}
+               i.EMBEDDINGS: i.Finding(i.NEEDS_SETUP, i.EMBEDDINGS_NONE, fix=i.ADD_KEY),
+               i.QUESTIONS_CHANNEL: i.Finding(i.READY, i.QUESTIONS_IN_APP)}
 
     def hold(ws, ready=False):
         findings = {item.id: i.Finding(i.READY, i.CORE_READY) if ready else default[item.id] for item in ITEMS}
@@ -305,10 +306,18 @@ def read(monkeypatch, new_session):
     return made
 
 
-def _brief(new_session, ws, pk, *, may_answer=True, language=None, zone=None, digest=DIGEST):
+def _brief(new_session, ws, pk, *, answers=None, language=None, zone=None, digest=DIGEST):
     from services.brief.build import build_brief
+    from services.needs_you import EVERY_ASK
 
-    return build_brief(new_session(), ws, pk, TODAY, language, may_answer=may_answer, zone=zone, digest=digest)
+    return build_brief(new_session(), ws, pk, TODAY, language, answers=EVERY_ASK if answers is None else answers,
+                       zone=zone, digest=digest)
+
+
+def _no_ask():
+    from services.needs_you import NO_ASK
+
+    return NO_ASK
 
 
 def _ids(brief, section):
@@ -534,7 +543,7 @@ def test_couldnt_check_is_the_briefs_readiness_items_that_are_not_ready(floor, n
     assert row["id"] == "readiness:model_route" and row["display_state"] == "needs_you"
     # The local edition adds how long the probe took after the sentence; SaaS shows the sentence alone.
     assert row["title"] == say("en", "model_route") and row["why"].startswith(say("en", MODEL_UNSET))
-    assert row["opens"] == {"type": "settings", "id": "/settings?tab=orchestrator"}
+    assert row["opens"] == {"type": "settings", "id": "/settings/auto"}
     assert row["action"] == {"verb": "connect", "label": say("en", CHOOSE_MODEL)}
 
 
@@ -556,10 +565,10 @@ def test_a_viewers_brief_has_no_question_and_no_approval_grant(floor, new_sessio
     from services.needs_you import needs_you_counts
 
     checks(floor.ws)
-    brief = _brief(new_session, floor.ws, floor.pk, may_answer=False)
+    brief = _brief(new_session, floor.ws, floor.pk, answers=_no_ask())
     rows = brief["sections"]["needs_you"]
 
-    assert needs_you_counts(new_session(), UUID(floor.ws), may_answer=False)["total"] == brief["counts"]["needs_you"]
+    assert needs_you_counts(new_session(), UUID(floor.ws), answers=_no_ask())["total"] == brief["counts"]["needs_you"]
     assert not [row for row in rows if row["id"].startswith("question:") or row["opens"]["type"] == "question"]
     assert f"approval:{floor.approval}" not in _ids(brief, "needs_you")
     # A Mission waiting for its plan's approval is counted for a viewer, as the badge counts it (R5),
@@ -571,7 +580,7 @@ def test_an_owners_brief_over_the_same_rows_still_lists_the_plan_and_the_grant(f
                                                                                 checks):
     checks(floor.ws)
     owner = _brief(new_session, floor.ws, floor.pk)
-    viewer = _brief(new_session, floor.ws, floor.pk, may_answer=False)
+    viewer = _brief(new_session, floor.ws, floor.pk, answers=_no_ask())
     asked = {f"approval:{floor.plan}", f"approval:{floor.approval}", f"question:{floor.question}"}
 
     assert asked <= set(_ids(owner, "needs_you")) and "Launch the autumn blend" in owner["spoken"]
@@ -583,11 +592,26 @@ def test_an_owners_brief_over_the_same_rows_still_lists_the_plan_and_the_grant(f
     assert "needs_you" not in owner["labels"]["more"] and "needs_you" not in viewer["labels"]["more"]
 
 
+def test_a_members_brief_lists_the_question_and_no_approval(floor, new_session, schedule, checks):
+    """PRD-292: a member answers questions, never approvals: the question is theirs, the grant and the plan are not."""
+    from services.needs_you import Answers, needs_you_counts
+
+    checks(floor.ws)
+    member = Answers(questions=True, approvals=False)
+    owner, brief = _brief(new_session, floor.ws, floor.pk), _brief(new_session, floor.ws, floor.pk, answers=member)
+    approvals = {f"approval:{floor.plan}", f"approval:{floor.approval}"}
+
+    assert f"question:{floor.question}" in _ids(brief, "needs_you")
+    assert set(_ids(brief, "needs_you")) == set(_ids(owner, "needs_you")) - approvals
+    # The badge's number leaves out the grant only (needs_you()); the plan is counted, never listed.
+    assert needs_you_counts(new_session(), UUID(floor.ws), answers=member)["total"] == brief["counts"]["needs_you"] == 5
+
+
 def test_a_viewers_fold_counts_only_the_rows_they_may_see(bare, new_session, schedule, checks):
     ws, pk = bare(review=6, plans=1)
     checks(ws, ready=True)
     schedule.items = []
-    brief = _brief(new_session, ws, pk, may_answer=False)
+    brief = _brief(new_session, ws, pk, answers=_no_ask())
 
     # Six rows show whole, and "Show N more" never counts the plan left out.
     assert [row_id.split(":", 1)[0] for row_id in _ids(brief, "needs_you")] == ["review"] * 6

@@ -43,15 +43,19 @@ F293 (night 8): what waited for the owner was missed, and what didn't was counte
   a step waiting for the owner's check opens the step, where it is approved or
   sent back; the mission's decisions open the mission.
 
-Questions and approval grants are answered by owners, admins and editors only
-(the grants API, PRD-266 D16), so for a viewer they are neither counted nor listed:
-each viewer's number is the number of rows they can open. ``needs_you`` serves the
-count and the rows; ATTENTION and every badge read the same count.
+Approval grants are decided by owners, admins and editors only (the grants API,
+PRD-266 D16), so for a member or a viewer they are neither counted nor listed.
+PRD-292: questions are answered by members too, so a member's number counts and
+lists the open questions they answer: not a question card answered as an approval
+(``approval_grants.answered_as_a_question``), which stays with the people who decide
+approvals. A viewer reads them on the Questions tab but cannot answer
+them, so a viewer's number leaves them out, as before (``Answers``). ``needs_you``
+serves the count and the rows; ATTENTION and every badge read the same count.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -60,6 +64,19 @@ from sqlalchemy.orm import Session
 # kind with more says how many more; the count is always exact.
 ROWS_PER_KIND = 200
 KINDS = ("review", "question", "approval", "stuck", "failed")
+
+
+class Answers(NamedTuple):
+    """Which asks the reader may answer, so Needs you counts and lists them: open questions (an
+    owner, admin, editor or member: PRD-292) and approval grants (an owner, admin or editor:
+    PRD-266 D16). The default is both, as for the workspace's owner."""
+
+    questions: bool = True
+    approvals: bool = True
+
+
+EVERY_ASK = Answers()
+NO_ASK = Answers(questions=False, approvals=False)
 # A mission's own card on the board (orchestration_board_bridge).
 MISSION_CARD = "orchestration"
 # A step card still waiting for its mission to run it.
@@ -72,8 +89,10 @@ STUCK_MISSION_ENDED = "mission_ended"    # a step whose mission ended without it
 STUCK_STEP_FAILED = "step_failed"        # a step that failed its mission's check while the mission ran on
 STUCK_OVER_BUDGET = "over_budget"        # a mission paused at its budget: raise it, or resume
 STUCK_OUT_OF_CREDIT = "out_of_credit"    # a mission paused when the AI credit ran out: top up, then resume
+STUCK_LIMIT_ASKS = "limit_asks"          # a mission the spending limit stopped at a step a person restarts (PRD-307)
 # The stuck rows whose decision is their mission's: they open the mission.
-MISSION_DECIDES = frozenset({STUCK_MISSION_ENDED, STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT})
+MISSION_DECIDES = frozenset({STUCK_MISSION_ENDED, STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT,
+                             STUCK_LIMIT_ASKS})
 # What a row opens (F293): the ticket in the board's viewer, or its mission.
 OPENS_TICKET = "ticket"
 OPENS_MISSION = "mission"
@@ -105,11 +124,19 @@ _COUNTS = text("""
 # it is not waiting for anyone (F246: #999 and #1000, lapsed six days). Neither
 # counts once the ticket it is about is cancelled or closed (#1138 for #0093,
 # #0144, #0166): the ticket a grant belongs to is the one grant_owners names.
+# ``:plain_only`` keeps only the questions a member answers, as
+# ``approval_grants.answered_as_a_question`` reads a row: on a ticket or a step,
+# with none of the approving markers in ``details`` (PRD-292). ``:ids``, when
+# given, keeps only those grants (PRD-315 2.1: ``waiting_approvals``).
 _ASKS = text("""
     SELECT g.id, COUNT(*) OVER () AS of_all
       FROM approval_grants g
      WHERE g.workspace_id = CAST(:ws AS uuid) AND g.status = 'pending'
+       AND (CAST(:ids AS integer[]) IS NULL OR g.id = ANY(CAST(:ids AS integer[])))
        AND (COALESCE(g.kind, 'approval') = 'question') = CAST(:questions AS boolean)
+       AND (NOT CAST(:plain_only AS boolean)
+            OR (g.subject_type = ANY(CAST(:question_subjects AS text[]))
+                AND NOT (COALESCE(g.details, CAST('{}' AS jsonb)) ?| CAST(:approving_markers AS text[]))))
        AND (COALESCE(g.kind, 'approval') = 'question' OR g.expires_at IS NULL OR g.expires_at > :now)
        AND NOT EXISTS (
          SELECT 1 FROM board_tasks gone
@@ -175,6 +202,7 @@ _STUCK_ROWS = text("""
            CASE WHEN bt.source_type = 'orchestration_task' AND r.state = ANY(:ended) THEN :why_mission_ended
                 WHEN bt.source_type = 'orchestration_task' THEN :why_step_failed
                 WHEN bt.source_type = 'orchestration' AND r.stop_reason = :credit_pause THEN :why_out_of_credit
+                WHEN bt.source_type = 'orchestration' AND r.stop_reason = :limit_pause THEN :why_limit_asks
                 WHEN bt.source_type = 'orchestration' THEN :why_over_budget
                 WHEN bt.blocked_reason = :no_host_line OR starts_with(bt.blocked_reason, :no_cli_host_prefix)
                   THEN :why_no_host
@@ -201,19 +229,19 @@ _STUCK_ROWS = text("""
 """)
 
 
-def needs_you_counts(db: Session, workspace_id: Any, *, may_answer: bool = True) -> Dict[str, int]:
-    """Each kind's count and their ``total``: the one Needs-you number.
-    ``may_answer`` False (a viewer: not an owner, admin or editor, PRD-266 D16) leaves
-    questions and approval grants out, since they can neither open nor answer them."""
-    return _counted(db, workspace_id, may_answer=may_answer, limit=1)[0]
+def needs_you_counts(db: Session, workspace_id: Any, *, answers: Answers = EVERY_ASK) -> Dict[str, int]:
+    """Each kind's count and their ``total``: the one Needs-you number. ``answers`` says which asks
+    the reader may answer: questions they may not answer (a viewer, PRD-292) and approval grants
+    they may not decide (a member or a viewer, PRD-266 D16) are left out."""
+    return _counted(db, workspace_id, answers=answers, limit=1)[0]
 
 
-def needs_you(db: Session, workspace_id: Any, *, may_answer: bool = True,
+def needs_you(db: Session, workspace_id: Any, *, answers: Answers = EVERY_ASK,
               person_id: Optional[int] = None) -> Dict[str, Any]:
-    """The number and the rows behind it, newest first in each kind. ``person_id`` is the caller
-    (``users.id``), when a person: a card raised in a room is listed in its own words to its asker alone
-    (PRD-289 §5.6, ``_grant_rows``)."""
-    counts, listed = _counted(db, workspace_id, may_answer=may_answer, limit=ROWS_PER_KIND)
+    """The number and the rows behind it, newest first in each kind. ``answers`` as for
+    ``needs_you_counts``. ``person_id`` is the caller (``users.id``), when a person: a card raised in a
+    room is listed in its own words to its asker alone (PRD-289 §5.6, ``_grant_rows``)."""
+    counts, listed = _counted(db, workspace_id, answers=answers, limit=ROWS_PER_KIND)
     params = {"ws": str(workspace_id), "limit": ROWS_PER_KIND, "ended": _ended_states()}
     rows: Dict[str, List[Dict[str, Any]]] = {
         "review": _with_missions(db, workspace_id, _numbered_rows(db, workspace_id,
@@ -228,13 +256,14 @@ def needs_you(db: Session, workspace_id: Any, *, may_answer: bool = True,
 
 
 def _counted(
-    db: Session, workspace_id: Any, *, may_answer: bool, limit: int,
+    db: Session, workspace_id: Any, *, answers: Answers, limit: int,
 ) -> Tuple[Dict[str, int], Dict[str, List[Any]]]:
     """Every kind's exact count with ``total``, and the newest ``limit`` of the
     questions, approval grants and stuck tickets (one read gives both)."""
     row = db.execute(_COUNTS, {"ws": str(workspace_id), "ended": _ended_states()}).first()
-    questions = _asks(db, workspace_id, questions=True, limit=limit) if may_answer else (0, [])
-    approvals = _asks(db, workspace_id, questions=False, limit=limit) if may_answer else (0, [])
+    questions = (_asks(db, workspace_id, questions=True, limit=limit, plain_only=not answers.approvals)
+                 if answers.questions else (0, []))
+    approvals = _asks(db, workspace_id, questions=False, limit=limit) if answers.approvals else (0, [])
     stuck = stuck_tickets(db, workspace_id, limit=limit)
     counts = {
         "review": _count(row, "review"),
@@ -251,12 +280,25 @@ def _count(row: Any, name: str) -> int:
     return int(getattr(row, name, 0) or 0) if row is not None else 0
 
 
-def _asks(db: Session, workspace_id: Any, *, questions: bool, limit: int) -> Tuple[int, List[int]]:
+def _asks(db: Session, workspace_id: Any, *, questions: bool, limit: int,
+          plain_only: bool = False, ids: Optional[List[int]] = None) -> Tuple[int, List[int]]:
     """How many open questions (``questions``) or approvals that can still be
-    given there are, and the ids of the newest ``limit``."""
+    given there are, and the ids of the newest ``limit``. ``plain_only``: only the
+    questions answered by the question rule (``answered_as_a_question``). ``ids``:
+    only among those grants."""
+    from core.models.approval_grants import APPROVING_MARKERS, QUESTION_SUBJECTS
+
     found = db.execute(_ASKS, {"ws": str(workspace_id), "questions": questions,
-                               "now": datetime.now(timezone.utc), "limit": limit}).all()
+                               "now": datetime.now(timezone.utc), "limit": limit, "plain_only": plain_only,
+                               "ids": ids, "question_subjects": list(QUESTION_SUBJECTS),
+                               "approving_markers": list(APPROVING_MARKERS)}).all()
     return (int(found[0].of_all) if found else 0), [r.id for r in found]
+
+
+def waiting_approvals(db: Session, workspace_id: Any, grant_ids: List[int]) -> Set[int]:
+    """Which of ``grant_ids`` are approvals still waiting for a person: what the number counts, so the
+    approvals list says the same of each (PRD-315 2.1, ``services.approvals_waiting``)."""
+    return set(_asks(db, workspace_id, questions=False, limit=len(grant_ids), ids=list(grant_ids))[1])
 
 
 def stuck_tickets(db: Session, workspace_id: Any, *, limit: int) -> Tuple[int, List[Any]]:
@@ -270,21 +312,24 @@ def stuck_tickets(db: Session, workspace_id: Any, *, limit: int) -> Tuple[int, L
         "why_no_host": STUCK_NO_HOST, "why_no_agent": STUCK_NO_AGENT,
         "why_not_picked_up": STUCK_NOT_PICKED_UP, "why_mission_ended": STUCK_MISSION_ENDED,
         "why_step_failed": STUCK_STEP_FAILED, "why_over_budget": STUCK_OVER_BUDGET,
-        "why_out_of_credit": STUCK_OUT_OF_CREDIT, **_mission_states(),
+        "why_out_of_credit": STUCK_OUT_OF_CREDIT, "why_limit_asks": STUCK_LIMIT_ASKS, **_mission_states(),
     }).all()
     return (int(found[0].of_all) if found else 0), found
 
 
 def _mission_states() -> Dict[str, Any]:
     """The mission and step states the stuck rows are read by: a failed step, a
-    paused mission, and the two pauses only the owner can lift (its budget, the AI
-    credit). A mission paused for the owner's check of a step is counted by that
-    step; one the owner paused, by nobody."""
+    paused mission, and the pauses only the owner can lift (its budget, the AI
+    credit, a step the spending limit stopped that may repeat work).
+    A mission paused for the owner's check of a step is counted by that step; one the
+    owner paused, by nobody."""
     from core.models.orchestration_enums import RunState, StopReason, TaskState
 
     return {"failed_step": TaskState.FAILED.value, "paused": RunState.PAUSED.value,
-            "owner_pauses": [StopReason.BUDGET_EXHAUSTED.value, StopReason.OUT_OF_CREDIT.value],
-            "credit_pause": StopReason.OUT_OF_CREDIT.value}
+            "owner_pauses": [StopReason.BUDGET_EXHAUSTED.value, StopReason.OUT_OF_CREDIT.value,
+                             StopReason.SPENDING_LIMIT_ASKS.value],
+            "credit_pause": StopReason.OUT_OF_CREDIT.value,
+            "limit_pause": StopReason.SPENDING_LIMIT_ASKS.value}
 
 
 def _ended_states() -> List[str]:

@@ -75,7 +75,6 @@ CAN_CREATE = Depends(require_workspace_permission("documents:create"))
 CAN_UPDATE = Depends(require_workspace_permission("documents:update"))
 CAN_DELETE = Depends(require_workspace_permission("documents:delete"))
 PLAN_NOT_FOUND = "Plan not found"
-SLOT_KEY_MAX_CHARS = 160
 
 
 class _Strict(BaseModel):
@@ -162,8 +161,9 @@ def _fields(body: PlanFields) -> Dict[str, Any]:
     return fields
 
 
-def _checked(db: Session, workspace_id: UUID, body: PlanFields) -> Dict[str, Any]:
-    """The body's fields, each row's AI toolkit checked against the workspace's tools (US-C302)."""
+def checked_fields(db: Session, workspace_id: UUID, body: PlanFields) -> Dict[str, Any]:
+    """The body's fields, each row's AI toolkit checked against the workspace's tools (US-C302). The plan
+    routes and the plan actions (``handlers_social_plans``, PRD-299 Wave 4) both check a body here."""
     fields = _fields(body)
     plan_row_visuals.check_toolkits(db, workspace_id, fields.get("cadence") or ())
     return fields
@@ -179,7 +179,7 @@ def _posts_api() -> Any:
 def _raise_for(exc: Exception) -> NoReturn:
     if isinstance(exc, plans.PlanNotFound):
         raise HTTPException(status_code=404, detail=PLAN_NOT_FOUND)
-    if isinstance(exc, socials_plan_research.ResearchUnavailable):
+    if isinstance(exc, (socials_plan_research.ResearchUnavailable, plan_store.SlotPostMade)):
         raise HTTPException(status_code=409, detail=str(exc))
     _posts_api()._raise_for(exc)
 
@@ -223,8 +223,9 @@ def _saved(db: Session, plan: SocialCampaign) -> Dict[str, Any]:
     return plan_view(db, plan)
 
 
-def _saved_with_research(db: Session, plan: SocialCampaign) -> Dict[str, Any]:
-    """A plan's save, then research set up in a workspace that never had it (US-C101)."""
+def saved_with_research(db: Session, plan: SocialCampaign) -> Dict[str, Any]:
+    """A plan's save, then research set up in a workspace that never had it (US-C101). On a worker thread:
+    the set-up runs on the event loop from there."""
     view = _saved(db, plan)
     socials_research_setup.after_plan_save(db, plan.workspace_id, datetime.now(timezone.utc))
     return view
@@ -233,9 +234,7 @@ def _saved_with_research(db: Session, plan: SocialCampaign) -> Dict[str, Any]:
 @router.get("/plans")
 def list_social_plans(db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
     """The workspace's plans, newest first, each with ``bank`` ({topics, unused})."""
-    rows = plan_store.list_plans(db, ctx.workspace_id)
-    counts = plan_store.bank_counts(db, [plan.id for plan in rows])
-    plans_out = [{**plan.to_dict(), "bank": counts.get(plan.id, {"topics": 0, "unused": 0})} for plan in rows]
+    plans_out = plan_store.plans_with_counts(db, ctx.workspace_id)
     return {"plans": plans_out, "total": len(plans_out)}
 
 
@@ -245,12 +244,12 @@ def create_social_plan(
 ) -> Dict[str, Any]:
     """A new active plan (name, starts_on, ends_on, timezone and cadence required)."""
     try:
-        fields = _checked(db, ctx.workspace_id, body)
+        fields = checked_fields(db, ctx.workspace_id, body)
         plan = plan_store.create_plan(db, workspace_id=ctx.workspace_id, created_by=_posts_api()._actor(ctx), fields=fields)
     except service.SocialsError as exc:
         db.rollback()
         _raise_for(exc)
-    return _saved_with_research(db, plan)
+    return saved_with_research(db, plan)
 
 
 @router.get("/plans/{plan_id}")
@@ -265,11 +264,11 @@ def update_social_plan(
     """Change any of the plan's fields, each checked; an ended plan is read-only (422)."""
     plan = load_plan(db, ctx, plan_id)
     try:
-        plan_store.update_plan(db, plan, _checked(db, ctx.workspace_id, body))
+        plan_store.update_plan(db, plan, checked_fields(db, ctx.workspace_id, body))
     except service.SocialsError as exc:
         db.rollback()
         _raise_for(exc)
-    return _saved_with_research(db, plan)
+    return saved_with_research(db, plan)
 
 
 def _set_status(db: Session, ctx: RequestContext, plan_id: UUID, status: str) -> Dict[str, Any]:
@@ -337,12 +336,8 @@ def move_social_plan_slot(
     """Move a planned slot to ``to``, put it back (``to`` null), or skip it (B208). A slot
     whose post is made already moves with the post, never here (409)."""
     plan = load_plan(db, ctx, plan_id)
-    if len(slot_key) > SLOT_KEY_MAX_CHARS:
-        raise HTTPException(status_code=422, detail="slot_key is too long")
-    if plan_store.made_posts(db, plan, [slot_key]):
-        raise HTTPException(status_code=409, detail="This slot's post is made: move the post instead")
     try:
-        moved = plan_store.move_slot(plan, slot_key, to=body.to, skip=body.skip)
+        moved = plan_store.move_planned_slot(db, plan, slot_key, to=body.to, skip=body.skip)
     except service.SocialsError as exc:
         _raise_for(exc)
     db.commit()
@@ -354,12 +349,9 @@ def research_social_plan(plan_id: UUID, db: Session = Depends(get_db), ctx: Requ
     """Research again (US-B204): the plan's research run starts now; its execution id. A missing
     research playbook is put back first (US-C102)."""
     plan = load_plan(db, ctx, plan_id)
-    if plan.status == plans.ENDED:
-        raise HTTPException(status_code=422, detail="An ended plan is not researched")
-    now = datetime.now(timezone.utc)
     try:
-        socials_research_setup.restore(db, plan.workspace_id, now)
-        execution_id = socials_plan_research.launch(db, plan, triggered_by=f"user:{_posts_api()._actor(ctx)}", now=now)
+        execution_id = socials_plan_research.research_now(
+            db, plan, triggered_by=f"user:{_posts_api()._actor(ctx)}", now=datetime.now(timezone.utc))
     except service.SocialsError as exc:
         db.rollback()
         _raise_for(exc)

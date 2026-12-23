@@ -29,6 +29,7 @@ vi.mock('@/lib/edition-name', () => ({
 
 import PhoneSignInPage from '@/app/sign-in/phone/page'
 import { PhoneSignInConfirm } from '@/components/enterprise/phone-sign-in-confirm'
+import { LOADING, TRY_AGAIN } from '@/lib/enterprise/messages'
 import {
   PHONE_CANCELLED,
   PHONE_CANCEL_PATH,
@@ -39,6 +40,7 @@ import {
   PHONE_REFUSALS,
   PHONE_REMOVED_BEFORE,
   PHONE_WAITING_PATH,
+  PHONE_WAITING_TIMEOUT_MS,
 } from '@/lib/enterprise/phone-sign-in'
 
 const LINK = 'automatos://go/signed-in?code=c0de'
@@ -74,7 +76,7 @@ async function shown(waiting: object = WAITING) {
 describe('PRD-277 US-603 — the phone sign-in page', () => {
   it('says who signs in to which app on which phone, and to continue only if they started it', async () => {
     await shown()
-    expect(api.get).toHaveBeenCalledWith(PHONE_WAITING_PATH)
+    expect(api.get).toHaveBeenCalledWith(PHONE_WAITING_PATH, { signal: expect.any(AbortSignal) })
     const said = 'You are signing in to the Automatos Go app on this iPhone as sam@example.test.'
     expect(screen.getByText(said)).toBeTruthy()
     expect(screen.getByText(PHONE_ONLY_IF_YOU_STARTED)).toBeTruthy()
@@ -156,6 +158,36 @@ describe('PRD-277 US-603 — the phone sign-in page', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(PHONE_FAILED)
     expect(screen.queryByText(/hello/)).toBeNull()
+  })
+
+  it('shows a loading spinner beside Checking your sign-in… while pending and recovers via Try again after failure', async () => {
+    api.get.mockRejectedValueOnce(new Error('network error')).mockResolvedValueOnce(WAITING)
+    render(<PhoneSignInConfirm />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(PHONE_FAILED)
+    const retryButton = screen.getByRole('button', { name: TRY_AGAIN })
+    fireEvent.click(retryButton)
+
+    expect(await screen.findByRole('button', { name: 'Continue' })).toBeEnabled()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a spinner while pending and transitions to an alert with Try again when fetchPhoneWaiting times out', async () => {
+    vi.useFakeTimers()
+    try {
+      api.get.mockImplementationOnce(() => new Promise(() => {}))
+      render(<PhoneSignInConfirm />)
+
+      expect(screen.getByRole('status')).toHaveTextContent(LOADING)
+      expect(screen.getByTestId('phone-sign-in-spinner')).toBeInTheDocument()
+
+      await vi.advanceTimersByTimeAsync(PHONE_WAITING_TIMEOUT_MS)
+
+      expect(screen.getByRole('alert')).toHaveTextContent(PHONE_FAILED)
+      expect(screen.getByRole('button', { name: TRY_AGAIN })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

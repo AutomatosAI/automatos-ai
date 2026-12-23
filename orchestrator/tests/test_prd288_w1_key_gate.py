@@ -308,4 +308,4 @@ def test_the_widget_plane_takes_any_other_key_as_before(db, ws):
                        "headers": [], "path_params": {}})
     ctx, _ = widget_auth._api_key_context(request, db, made["key"], ("ak_srv_…", "-"), None)
     assert ctx.workspace_id == ws
-    module_key_gate.refuse_module_key_on_widget_plane(SimpleNamespace(module_id=None))
+    module_key_gate.refuse_on_widget_plane(SimpleNamespace(module_id=None))

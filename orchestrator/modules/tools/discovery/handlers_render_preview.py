@@ -227,9 +227,11 @@ async def render_preview(db: Session, workspace_id: UUID, params: Dict[str, Any]
     draw, ext_or_problem = job_for(db, workspace_id, request)
     if draw is None:
         return _failed(ext_or_problem)
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     try:
         data = await asyncio.to_thread(draw)
-    except ThumbnailError as e:
+    except (ThumbnailError, OptionalCapabilityUnavailable) as e:
         logger.warning("[render_preview] %s %s page %s not drawn: %s", request.kind, request.ref, request.page, e)
         return _failed(DRAW_FAILED.format(reason=e))
     path = await write_to_session(workspace_id, ticket, preview_name(request, ext_or_problem), data)

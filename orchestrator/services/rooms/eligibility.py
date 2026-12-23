@@ -19,12 +19,10 @@ from typing import Any
 
 from config import config
 from core import editions
-from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
 from core.models.core import Agent
 from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLES, MENTION_AGENT
-from services.rooms.roster import active_people
+from services.rooms.roster import AGENT_ACTIVE, active_people, agent_can_answer, agent_is_session
 
-AGENT_ACTIVE = "active"
 ONE_PERSON_EDITION = "This install has one person, so a room holds them and agents: no one else can be added."
 NOT_IN_WORKSPACE = "That person is not a member of this workspace."
 NOT_AN_AGENT_HERE = "That agent is not an active agent of this workspace."
@@ -53,10 +51,15 @@ def check_agent(db: Any, workspace_id: Any, agent_id: int) -> None:
     """``JoinRefused`` unless the agent is an active, chat-answering agent of this workspace."""
     agent = db.query(Agent.status, Agent.configuration).filter(
         Agent.id == int(agent_id), Agent.workspace_id == _workspace_uuid(workspace_id)).first()
-    if agent is None or agent.status != AGENT_ACTIVE:
+    if agent is None or agent_can_answer(agent.status, agent.configuration):
+        if agent is None:
+            raise JoinRefused(NOT_AN_AGENT_HERE)
+        return
+    if agent.status != AGENT_ACTIVE:
         raise JoinRefused(NOT_AN_AGENT_HERE)
-    if runtime_kind_of(agent.configuration or {}) == RUNTIME_CLI:
+    if agent_is_session(agent.configuration):
         raise JoinRefused(SESSION_AGENT)
+    raise JoinRefused(NOT_AN_AGENT_HERE)
 
 
 def check_role(kind: str, role: str) -> None:

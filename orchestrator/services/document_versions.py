@@ -27,21 +27,22 @@ NOT_REPLACED_SOURCE_TYPES = ("agent_output",)
 
 
 def replaceable_document(db: Session, workspace_id: Any, filename: str, team_access: Sequence[str]):
-    """The earlier upload a new upload of ``filename`` replaces, or None."""
+    """The earlier upload a new upload of ``filename`` replaces, or None. On a
+    website visitor's turn never a document a person keeps to themselves
+    (``is_shared`` false)."""
     from core.models import Document
     from core.models.cloud_sync import CloudDocument
+    from core.security.surface import widget_turn
 
-    candidates = (
-        db.query(Document)
-        .filter(
-            Document.workspace_id == workspace_id,
-            Document.filename == filename,
-            or_(Document.source_type.is_(None), Document.source_type.notin_(NOT_REPLACED_SOURCE_TYPES)),
-            ~db.query(CloudDocument.id).filter(CloudDocument.document_id == Document.id).exists(),
-        )
-        .order_by(Document.id.desc())
-        .all()
+    query = db.query(Document).filter(
+        Document.workspace_id == workspace_id,
+        Document.filename == filename,
+        or_(Document.source_type.is_(None), Document.source_type.notin_(NOT_REPLACED_SOURCE_TYPES)),
+        ~db.query(CloudDocument.id).filter(CloudDocument.document_id == Document.id).exists(),
     )
+    if widget_turn():
+        query = query.filter(Document.is_shared.isnot(False))
+    candidates = query.order_by(Document.id.desc()).all()
     scope = sorted(team_access or [])
     return next((d for d in candidates if sorted(d.team_access or []) == scope), None)
 

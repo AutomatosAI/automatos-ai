@@ -14,6 +14,7 @@ import { Download, ExternalLink, Loader2, Maximize2, Trash2 } from 'lucide-react
 import { Button } from '@/components/ui/button'
 import type { Deliverable } from '@/hooks/use-deliverables-api'
 import { canAddToKnowledge } from '@/hooks/use-deliverable-knowledge'
+import { DeliverableCollabActions } from './deliverable-collab-actions'
 import { DeliverableKnowledgeButton } from './deliverable-knowledge-button'
 
 export interface DeliverablePreviewActionsProps {
@@ -61,6 +62,7 @@ export function DeliverablePreviewActions({
         </Button>
       )}
       {canAddToKnowledge(deliverable) && <DeliverableKnowledgeButton deliverable={deliverable} />}
+      <DeliverableCollabActions deliverable={deliverable} />
       <Button
         variant="outline"
         size="sm"

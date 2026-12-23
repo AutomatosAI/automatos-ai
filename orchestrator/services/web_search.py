@@ -41,7 +41,7 @@ COMPOSIO_SEARCH_APP = "COMPOSIO_SEARCH"
 COMPOSIO_SEARCH_ACTION = "COMPOSIO_SEARCH_WEB"
 
 NO_BACKEND_OPTIONS = [
-    "Add an OpenRouter key (Settings → Model keys, or OPENROUTER_API_KEY) — search on any model.",
+    "Add an OpenRouter key (Settings → Models, or OPENROUTER_API_KEY) — search on any model.",
     "Set COMPOSIO_KEY in .env (free tier) — Composio Search needs no extra setup.",
     "Run the search container: docker compose --profile search up -d, then SEARXNG_URL=http://searxng:8080.",
 ]
@@ -60,46 +60,34 @@ _OPENROUTER_SEARCH_INSTRUCTION = (
 
 
 def openrouter_key_available(db: Any, workspace_id: Any) -> bool:
-    """Any OpenRouter key the manager could resolve: env, the operator
-    workspace's stored key, or this workspace's own Settings → Model keys row.
+    """Any OpenRouter key ``key_resolver.resolve_provider_key`` can resolve for
+    this workspace: its own Settings → Models row (when switched on, active,
+    readable, and not refused), the operator workspace's stored key, the
+    install's stored key, or the env key.
 
-    Returns False under an active install model lock that disallows OpenRouter
-    so ``resolve_backend()`` falls through cleanly to Composio/SearXNG. The
-    workspace's own row counts only where a workspace's key is read at all
-    (``key_resolver.own_keys_readable``: no install lock, ``WORKSPACE_KEYS_ALLOWED`` on).
+    Returns False under an active install model lock that disallows OpenRouter,
+    or when the workspace's own active OpenRouter key (with its override on) was
+    refused by its provider, so ``resolve_backend()`` falls through cleanly to
+    Composio/SearXNG. The workspace's own row counts only where a workspace's
+    key is read at all (``key_resolver.own_keys_readable``: no install lock,
+    ``WORKSPACE_KEYS_ALLOWED`` on).
     """
-    from core.llm.key_resolver import own_keys_readable
     from core.llm.model_policy_install import check_install_provider
 
     if not check_install_provider(BACKEND_OPENROUTER)[0]:
         return False
-    if (config.OPENROUTER_API_KEY or "").strip():
-        return True
-    try:
-        from core.llm.workspace_keys import get_platform_workspace_key
+    from core.llm.key_resolver import resolve_provider_key
+    from services.credits.routing import OwnKeyRefusedError
 
-        if get_platform_workspace_key(BACKEND_OPENROUTER):
-            return True
+    ws_id = workspace_id if db is not None else None
+    try:
+        resolved = resolve_provider_key(db, BACKEND_OPENROUTER, workspace_id=ws_id, agent_name="web_search")
+    except OwnKeyRefusedError:
+        return False
     except Exception:  # noqa: BLE001 — a lookup fault reads as "not configured"
-        logger.debug("openrouter platform-key lookup failed", exc_info=True)
-    if db is None or workspace_id is None or not own_keys_readable():
+        logger.debug("openrouter key availability lookup failed", exc_info=True)
         return False
-    try:
-        from core.models.core import UserApiKey
-
-        row = (
-            db.query(UserApiKey.id)
-            .filter(
-                UserApiKey.workspace_id == workspace_id,
-                UserApiKey.provider == BACKEND_OPENROUTER,
-                UserApiKey.is_active.is_(True),
-            )
-            .first()
-        )
-        return row is not None
-    except Exception:  # noqa: BLE001
-        logger.debug("openrouter workspace-key lookup failed", exc_info=True)
-        return False
+    return bool(resolved is not None and (resolved.api_key or "").strip())
 
 
 def composio_key_available() -> bool:
@@ -158,7 +146,7 @@ async def search(
     workspace_id: Any = None,
 ) -> List[Dict[str, Any]]:
     if backend == BACKEND_OPENROUTER:
-        results = await _search_openrouter(query, max_results, workspace_id)
+        results = await _search_openrouter(query, max_results, workspace_id, db=db)
     elif backend == BACKEND_COMPOSIO:
         results = await _search_composio(query, max_results, db, workspace_id)
     elif backend == BACKEND_SEARXNG:
@@ -203,16 +191,58 @@ def _openrouter_server_tool(max_results: int) -> Dict[str, Any]:
     return tool
 
 
-async def _search_openrouter(query: str, max_results: int, workspace_id: Any) -> List[Dict[str, Any]]:
-    from core.llm.manager import create_llm_manager
+def _openrouter_manager_for_db(db: Any, workspace_id: Any) -> Any:
+    """Build an ``LLMManager`` using the exact OpenRouter key ``key_resolver`` selects.
 
-    manager = create_llm_manager(
-        service_name="web_search",
-        provider=BACKEND_OPENROUTER,
+    Raises ``RuntimeError`` (or ``OwnKeyRefusedError``) when no usable key resolves,
+    so ``LLMManager`` never receives an empty key that could fall back to the
+    install's credential store.
+    """
+    from core.llm.clients.base import LLMConfig, LLMProvider
+    from core.llm.key_resolver import resolve_provider_key
+    from core.llm.manager import LLMManager
+    from core.llm.model_policy_install import check_install_provider
+
+    allowed, reason = check_install_provider(BACKEND_OPENROUTER)
+    if not allowed:
+        raise RuntimeError(reason or "OpenRouter is disallowed by install model policy")
+    resolved = resolve_provider_key(
+        db, BACKEND_OPENROUTER, workspace_id=workspace_id, agent_name="web_search"
+    )
+    api_key = (resolved.api_key or "").strip() if resolved is not None else ""
+    if not api_key:
+        raise RuntimeError("No OpenRouter API key available for this workspace")
+    llm_config = LLMConfig(
+        provider=LLMProvider.OPENROUTER,
         model=config.WEB_SEARCH_OPENROUTER_MODEL,
+        api_key=api_key,
+        # OpenRouter takes no custom endpoint; never pass a DB row's base_url through.
+        base_url=None,
+    )
+    return LLMManager(
+        config=llm_config,
+        service_name="web_search",
         workspace_id=str(workspace_id) if workspace_id else None,
+        is_byok=resolved.is_byok,
         request_type="web_search",
     )
+
+
+async def _search_openrouter(
+    query: str, max_results: int, workspace_id: Any, db: Any = None
+) -> List[Dict[str, Any]]:
+    if db is not None:
+        manager = _openrouter_manager_for_db(db, workspace_id)
+    else:
+        from core.llm.manager import create_llm_manager
+
+        manager = create_llm_manager(
+            service_name="web_search",
+            provider=BACKEND_OPENROUTER,
+            model=config.WEB_SEARCH_OPENROUTER_MODEL,
+            workspace_id=str(workspace_id) if workspace_id else None,
+            request_type="web_search",
+        )
     messages = [{"role": "user", "content": _OPENROUTER_SEARCH_INSTRUCTION + query}]
     response = await manager.generate_response(messages, tools=[_openrouter_server_tool(max_results)])
     results = [

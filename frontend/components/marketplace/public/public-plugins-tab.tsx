@@ -42,7 +42,7 @@ export function PublicPluginsTab({ searchQuery }: { searchQuery: string }) {
   const query = searchQuery.trim().toLowerCase()
   const shown = useMemo(() => plugins.filter((plugin) => matches(plugin, category, query)), [plugins, category, query])
 
-  if (read.isLoading || read.isError) return <PublicReadState read={read} />
+  if (read.isLoading || read.isError) return <PublicReadState read={read} subject="plugins" />
   return (
     <div className="space-y-6" data-testid="public-plugins-tab">
       <div className="flex items-center justify-between">

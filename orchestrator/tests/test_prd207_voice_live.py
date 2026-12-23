@@ -732,6 +732,8 @@ def test_voice_turn_has_the_full_brain(monkeypatch):
         yield MagicMock()
 
     monkeypatch.setattr(vr, "get_db_session", fake_session)
+    # The turn's record that the agent answered (PRD-291 US-310) runs on a session of its own: no database.
+    monkeypatch.setattr(vr, "SessionLocal", MagicMock)
 
     from modules.voice.providers.retell import RetellLLMRequest
 
@@ -1094,7 +1096,7 @@ def _arm_env(monkeypatch, *, creds, workspace=None):
 
     written = {}
     monkeypatch.setattr(
-        vr.live_settings, "set_voice_setting", lambda db, k, v: written.__setitem__(k, v)
+        vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: written.__setitem__(k, v)
     )
     monkeypatch.setattr(vr.live_settings, "retell_credentials", lambda: creds)
 
@@ -1582,6 +1584,63 @@ def test_call_lifecycle_updates_minted_row_idempotently(voice_workspace, new_ses
     assert row[2] == "user_hangup"
 
 
+def _wait_until_a_session_waits_on_a_lock(new_session, thread, seconds=20):
+    """Until another session of this database waits for a row (True), or ``thread`` is done (False)."""
+    import time
+
+    from sqlalchemy import text
+
+    watch, deadline = new_session(), time.monotonic() + seconds
+    try:
+        while time.monotonic() < deadline and thread.is_alive():
+            waiting = watch.execute(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                         "AND wait_event_type = 'Lock' AND query ILIKE '%voice_calls%'")).scalar()
+            watch.rollback()  # the view is read once a transaction
+            if waiting:
+                return True
+            time.sleep(0.02)
+        return False
+    finally:
+        watch.close()
+
+
+@pytest.mark.parametrize("minted", [True, False], ids=["a call we minted", "a call we never minted"])
+def test_a_call_that_ends_while_its_start_is_stored_stays_ended(voice_workspace, new_session, monkeypatch, minted):
+    """Events are stored on worker threads, so the two can overlap; the later one waits for the row."""
+    import threading
+
+    from sqlalchemy import text
+
+    from modules.voice import call_events
+
+    s, call_id = new_session(), f"call_overlap_{uuid.uuid4().hex[:8]}"
+    if minted:
+        _mint_row(s, call_id=call_id, ws_id=voice_workspace.ws_id, user_id=voice_workspace.owner)
+    start_ms, end_ms = 1_700_000_000_000, 1_700_000_090_000
+    waited, stored = [], []
+    ending = threading.Thread(daemon=True, target=lambda: stored.append(call_events.apply_call_event(
+        new_session(), "call_ended", {"call_id": call_id, "start_timestamp": start_ms, "end_timestamp": end_ms})))
+    real = call_events._apply_started
+
+    def started_as_the_call_ends(row, call):
+        s.flush()
+        ending.start()
+        waited.append(_wait_until_a_session_waits_on_a_lock(new_session, ending))
+        real(row, call)
+
+    monkeypatch.setattr(call_events, "_apply_started", started_as_the_call_ends)
+    first = call_events.apply_call_event(s, "call_started", {"call_id": call_id, "start_timestamp": start_ms})
+    ending.join(timeout=20)
+
+    s.expire_all()
+    rows = s.execute(text("SELECT status FROM voice_calls WHERE call_id = :c"), {"c": call_id}).scalars().all()
+    s.execute(text("DELETE FROM voice_calls WHERE call_id = :c"), {"c": call_id})
+    s.commit()
+    assert waited == [True]  # it waited for the row, and did not read it as it was before
+    assert (first, stored) == ("updated" if minted else "orphan_created", ["updated"])
+    assert rows == ["ended"]
+
+
 def test_call_ended_without_start_marks_failed(voice_workspace, new_session):
     from sqlalchemy import text
 
@@ -1841,17 +1900,20 @@ def test_live_status_payload_never_leaks_credentials(monkeypatch):
     monkeypatch.setattr(vr.live_settings, "voice_live_enabled", lambda: True)
     monkeypatch.setattr(
         vr.live_settings, "retell_credentials",
-        lambda: RetellCredentials("k_secret", "s_secret", "agent_1"),
+        lambda: RetellCredentials("KEYVALUE", "SIGNVALUE", "agent_1"),
     )
     monkeypatch.setattr(vr.voice_meter, "monthly_meter", lambda db, w: MeterReading(12, 1, 10))
 
     ws = SimpleNamespace(settings={"voice_live": {"enabled": True, "monthly_cap_minutes": 100}})
-    out = vr.voice_live_status(ctx=_mint_ctx(), db=_mint_db(workspace=ws))
-
-    assert out["platform_enabled"] is True and out["armed"] is True
+    operator = SimpleNamespace(workspace_id=uuid.uuid4(), user=SimpleNamespace(id=7, system_role="super_admin"),
+                               auth_type="clerk")  # the install card is the operator's (PRD-293 US-211)
+    out = vr.voice_live_status(ctx=operator, db=_mint_db(workspace=ws))
+    assert out["platform_enabled"] is True and out["install"]["armed"] is True
     assert out["used_minutes"] == 12 and out["cap_minutes"] == 100
     blob = str(out)
-    assert "k_secret" not in blob and "s_secret" not in blob  # presence only, never values
+    # Presence only, never values. The two values are words no field name holds: the install card names
+    # its rows by setting key (``retell_webhook_secret``), which the old value "k_secret" was part of.
+    assert "KEYVALUE" not in blob and "SIGNVALUE" not in blob
 
 
 def test_spoken_sentence_grows_one_message(voice_workspace, new_session):

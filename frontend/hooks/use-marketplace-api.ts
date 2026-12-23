@@ -5,7 +5,7 @@
  * Provides React Query integration for marketplace operations
  */
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { refreshCloudUpdates } from '@/hooks/use-cloud-items'
@@ -14,6 +14,7 @@ import { useMarketplaceAccess } from '@/components/marketplace/access/marketplac
 // Query keys for React Query
 export const marketplaceQueryKeys = {
   items: (filters?: any) => ['marketplace', 'items', filters] as const,
+  count: (filters: { type: string; search?: string }) => ['marketplace', 'items', 'count', filters] as const,
   featured: ['marketplace', 'featured'] as const,
   updates: ['marketplace', 'updates'] as const,
 }
@@ -24,7 +25,7 @@ export interface MarketplaceItem {
   type: string
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   icon?: string
   category?: string
   tags: string[]
@@ -92,23 +93,51 @@ export function useSubmitToMarketplace() {
   })
 }
 
-/**
- * Hook to get marketplace items with optional filters
- */
-export function useMarketplaceItems(filters?: {
-  type?: string
-  category?: string
+interface MarketplaceItemPagesQuery {
+  /** The tab's own part of the query key, for what invalidates it. */
+  queryKey?: readonly unknown[]
+  type: string
   search?: string
-  featured?: boolean
-  limit?: number
-  offset?: number
-}) {
+  pageSize: number
+  // Left out, the app's own defaults apply
+  staleTime?: number
+  retry?: boolean
+}
+
+/**
+ * One type's marketplace items, a page at a time (PRD-315 3.8), and how many there are in all. The list pages by
+ * offset without a total, so a full page means there may be more; the total is its own read, and a list whose total
+ * could not be read says how many it shows and no more.
+ */
+export function useMarketplaceItemPages({ queryKey, type, search, pageSize, ...options }: MarketplaceItemPagesQuery) {
   const { source } = useMarketplaceAccess() // signed out on SaaS: the public reads (PRD-270 §5.7)
-  return useQuery({
-    queryKey: [...marketplaceQueryKeys.items(filters), source.kind],
-    queryFn: () => source.items(filters),
-    staleTime: 1000 * 60 * 5, // 5 minutes
+  const filters = { type, search, limit: pageSize }
+  const query = useInfiniteQuery({
+    queryKey: [...(queryKey ?? marketplaceQueryKeys.items(filters)), source.kind],
+    queryFn: ({ pageParam = 0 }) => source.items({ ...filters, offset: Number(pageParam) }),
+    getNextPageParam: (last, pages) => (last.length === pageSize ? pages.length * pageSize : undefined),
+    ...options,
   })
+  const count = useQuery({
+    queryKey: [...marketplaceQueryKeys.count({ type, search }), source.kind],
+    queryFn: () => source.counts({ type, search }),
+    enabled: Boolean(query.hasNextPage),
+    ...options,
+  })
+  return {
+    items: query.data?.pages.flat() ?? [],
+    total: count.data?.totalItems,
+    isLoading: query.isLoading,
+    isError: query.isError && query.data === undefined,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
+    hasMore: Boolean(query.hasNextPage),
+    loadingMore: query.isFetchingNextPage,
+    showMore: async () => {
+      const next = await query.fetchNextPage()
+      if (next.isError) toast.error('Could not load more from the Marketplace')
+    },
+  }
 }
 
 /**

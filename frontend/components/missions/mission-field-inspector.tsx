@@ -58,8 +58,8 @@ export function MissionFieldInspector({
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <h4 className="text-xs font-semibold">{selected.key}</h4>
-            <button onClick={onClearSelection} className="text-muted-foreground hover:text-foreground">
-              <X className="h-3.5 w-3.5" />
+            <button aria-label="Clear selection" onClick={onClearSelection} className="text-muted-foreground hover:text-foreground">
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
           <p className="text-[11px] text-muted-foreground leading-relaxed">{selected.value}</p>

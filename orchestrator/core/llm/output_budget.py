@@ -186,6 +186,21 @@ def current_call_budget() -> Optional[int]:
     return _call_budget.get()
 
 
+def level_off_budget(budget: int, config: Any) -> int:
+    """PRD-293 US-204: what a call whose budget is ``budget`` asks for with the thinking level off.
+
+    ``budget`` itself unless it is the config's ``max_tokens`` enlarged for its level
+    (``max_tokens_level_off`` is set). Then it is what ``for_call`` would give with the level off:
+    the saved budget, or a long deliverable's own when that is larger."""
+    saved = getattr(config, "max_tokens_level_off", None)
+    if not saved or budget != config.max_tokens:
+        return budget
+    if _purpose.get() == LONG_DELIVERABLE:
+        long_budget = budget_for(LONG_DELIVERABLE, config.output_ceiling, model=config.model)
+        return max(saved, long_budget or saved)
+    return saved
+
+
 def note_cut(response: Any, *, purpose: str, budget: int, model: str) -> None:
     """A response cut at its budget is logged, and flagged with the budget
     (``response.cut``). Its text is left alone: a caller may continue it (an

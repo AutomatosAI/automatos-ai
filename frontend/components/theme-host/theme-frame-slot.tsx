@@ -2,6 +2,8 @@
 
 import type { ReactNode } from 'react'
 
+import { frameSlotDraws } from '@/lib/theme-host/chrome-on-screen'
+
 import { PageBoundary } from './page-boundary'
 import { ThemeErrorBoundary } from './theme-error-boundary'
 import { useThemeHost } from './theme-host-context'
@@ -25,12 +27,16 @@ interface ThemeFrameSlotProps {
  * page inside a boundary that falls back to `fallback` and tells the host if the frame throws; the
  * page itself sits inside its own boundary (PageBoundary), so a page that throws shows the core's
  * error UI inside the frame and never takes the theme down.
+ *
+ * PRD-291 §4.10: the choice is lib/theme-host/chrome-on-screen.ts's `frameSlotDraws`, the rule useSubEntriesDrawn
+ * reads too.
  */
 export function ThemeFrameSlot({ fallback, children, fullBleed, autoWidget }: ThemeFrameSlotProps) {
   const host = useThemeHost()
+  const draws = frameSlotDraws(host)
+  if (draws === 'nothing') return null
   const Frame = host?.frame ?? null
-  if (host?.status === 'loading') return null
-  if (host === null || Frame === null) return <>{fallback}</>
+  if (draws === 'core' || host === null || Frame === null) return <>{fallback}</>
   return (
     <ThemeErrorBoundary fallback={fallback} onError={host.reportRenderFailure}>
       <Frame fullBleed={fullBleed} autoWidget={autoWidget}>

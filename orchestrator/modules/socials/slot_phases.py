@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from config import config
 from core.social_render_state import render_block
@@ -41,6 +41,9 @@ DAILY_CAP_WHY = "the day already has its {cap} posts (the plan's most a day)"
 NO_TOPIC_WHY = "no unused topic in the bank suits a {format}"
 LATE_WHY = "due since {since}; nothing made for {ticks} ticks"
 _MADE_REASONS = ("waiting", "failed")  # render_block states whose ``why`` a made slot shows
+# How a turn reads a post's history before its why is taken from it (PRD-299: a server key's turn reads
+# less of it); None reads the history as stored.
+HistoryReader = Optional[Callable[[Any], Any]]
 
 
 @dataclass(frozen=True)
@@ -75,8 +78,9 @@ def due_at(plan: Any, slot: plans.Slot, now: datetime) -> datetime:
     return window.moment
 
 
-def _made_why(post: Any) -> Optional[str]:
-    block = render_block(getattr(post, "status", None), getattr(post, "review_log", None))
+def _made_why(post: Any, read_history: HistoryReader = None) -> Optional[str]:
+    history = getattr(post, "review_log", None)
+    block = render_block(getattr(post, "status", None), read_history(history) if read_history else history)
     return block["why"] if block is not None and block["state"] in _MADE_REASONS else None
 
 
@@ -111,11 +115,13 @@ def late_why(plan: Any, slot: plans.Slot, due: datetime, now: datetime, facts: S
     return LATE_WHY.format(since=f"{due.astimezone(plans.zone_of(plan)):%H:%M}", ticks=LATE_TICKS)
 
 
-def slot_phase(plan: Any, slot: plans.Slot, now: datetime, post: Any, facts: SlotFacts) -> Tuple[str, Optional[str], Dict[str, Any]]:
-    """(phase, why, batch) for one slot of the plan (the module note)."""
+def slot_phase(plan: Any, slot: plans.Slot, now: datetime, post: Any, facts: SlotFacts,
+               read_history: HistoryReader = None) -> Tuple[str, Optional[str], Dict[str, Any]]:
+    """(phase, why, batch) for one slot of the plan (the module note); a made slot's why is read from its
+    post's history as ``read_history`` gives it (as stored when None)."""
     batch = batch_of(plan, slot)
     if post is not None:
-        return MADE, _made_why(post), batch
+        return MADE, _made_why(post, read_history), batch
     skipped = _skipped_why(plan, slot)
     if skipped:
         return SKIPPED, skipped, batch

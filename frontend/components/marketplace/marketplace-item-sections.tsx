@@ -85,7 +85,7 @@ export function ItemModalHeader({ item, installing, onInstall }: {
           <div className="flex-1 min-w-0">
             <DialogTitle className="text-2xl font-bold">{item.name}</DialogTitle>
             <div className="flex items-center gap-3 mt-2 text-sm text-muted-foreground">
-              <span className="truncate">by {item.creator_name}</span>
+              <span className="truncate">by {item.creator_name || 'Unknown'}</span>
               <span>•</span>
               <Badge variant="outline" className="text-xs border-primary/30 text-primary">
                 {item.category}

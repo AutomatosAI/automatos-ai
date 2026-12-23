@@ -7,11 +7,10 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { apiClient } from "@/lib/api-client"
+import { AddProjectDialog } from './add-project-dialog'
 import { CodeGraphVisualization } from './CodeGraphVisualization'
+import { NoProjectsCard, type ProjectsRead } from './no-projects-card'
 import { 
   Database, FileCode, Search, GitBranch, Trash2, RotateCw,
   Activity, TrendingUp, Github, Loader2, CheckCircle2, XCircle,
@@ -50,18 +49,13 @@ export function CodeGraphPanel() {
   const [activeTab, setActiveTab] = useState('projects')
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(false)
+  // Before the first answer there is nothing to say about how many projects there are.
+  const [projectsRead, setProjectsRead] = useState<ProjectsRead>('reading')
   const [error, setError] = useState<string | null>(null)
   
   // Add project modal
   const [showAddModal, setShowAddModal] = useState(false)
-  const [newProject, setNewProject] = useState({
-    project_name: '',
-    github_url: '',
-    branch: 'main',
-    auth_token: '',
-    exclude_patterns: 'node_modules,__pycache__,.git,dist,build,.next'
-  })
-  
+
   // Search state
   const [selectedProject, setSelectedProject] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -100,60 +94,20 @@ export function CodeGraphPanel() {
   const loadProjects = async () => {
     try {
       setLoading(true)
+      setProjectsRead('reading')
       setError(null)
       const data = await apiClient.codegraphListProjects()
       setProjects(data || [])
+      setProjectsRead('read')
       
       // Auto-select first project
       if (data && data.length > 0 && !selectedProject) {
         setSelectedProject(data[0].name)
       }
     } catch (e: any) {
+      setProjectsRead('failed')
       setError(e?.message || 'Failed to load projects')
       console.error('Error loading projects:', e)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleIndexGithub = async () => {
-    if (!newProject.project_name || !newProject.github_url) {
-      setError('Project name and GitHub URL are required')
-      return
-    }
-
-    try {
-      setLoading(true)
-      setError(null)
-      
-      const excludeArray = newProject.exclude_patterns
-        .split(',')
-        .map(p => p.trim())
-        .filter(p => p.length > 0)
-      
-      await apiClient.codegraphIndexGithub({
-        project_name: newProject.project_name,
-        github_url: newProject.github_url,
-        branch: newProject.branch || 'main',
-        auth_token: newProject.auth_token || undefined,
-        exclude_patterns: excludeArray
-      })
-      
-      setShowAddModal(false)
-      setNewProject({
-        project_name: '',
-        github_url: '',
-        branch: 'main',
-        auth_token: '',
-        exclude_patterns: 'node_modules,__pycache__,.git,dist,build,.next'
-      })
-      
-      // Reload projects after indexing
-      await loadProjects()
-      
-    } catch (e: any) {
-      setError(e?.message || 'Failed to index repository')
-      console.error('Error indexing:', e)
     } finally {
       setLoading(false)
     }
@@ -255,13 +209,27 @@ export function CodeGraphPanel() {
     activeProjects: projects.filter(p => p.status === 'active').length
   }
 
+  const header = (
+    <div>
+      <h2 className="text-2xl font-bold">Code Graph</h2>
+      <p className="text-muted-foreground">Repository indexing and code relationship analysis</p>
+    </div>
+  )
+  const addProject = <AddProjectDialog open={showAddModal} onOpenChange={setShowAddModal} onIndexed={loadProjects} />
+
+  if (projects.length === 0) {
+    return (
+      <div className="codegraph-panel space-y-6">
+        {header}
+        <NoProjectsCard read={projectsRead} error={error} onIndex={() => setShowAddModal(true)} onRetry={() => void loadProjects()} />
+        {addProject}
+      </div>
+    )
+  }
+
   return (
     <div className="codegraph-panel space-y-6">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold">Code Graph</h2>
-        <p className="text-muted-foreground">Repository indexing and code relationship analysis</p>
-      </div>
+      {header}
 
       {/* Header Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -447,38 +415,24 @@ export function CodeGraphPanel() {
                       variant="outline"
                       onClick={() => handleReindex(project.id)}
                       disabled={loading}
-                      title="Re-index this project"
+                      title="Re-index this project" aria-label="Re-index this project"
                     >
-                      <RotateCw className="w-3 h-3" />
+                      <RotateCw className="w-3 h-3" aria-hidden="true" />
                     </Button>
                     <Button 
                       size="sm" 
                       variant="outline"
                       onClick={() => handleDeleteProject(project.id)}
                       disabled={loading}
-                      title="Delete this project"
+                      title="Delete this project" aria-label="Delete this project"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
                     </Button>
                   </div>
                 </CardContent>
               </Card>
             ))}
           </div>
-
-          {projects.length === 0 && !loading && (
-            <div className="text-center py-12">
-              <FileCode className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-semibold mb-2">No projects yet</h3>
-              <p className="text-sm text-muted-foreground mb-4">
-                Index your first GitHub repository to get started
-              </p>
-              <Button onClick={() => setShowAddModal(true)}>
-                <Github className="w-4 h-4 mr-2" />
-                Index GitHub Repo
-              </Button>
-            </div>
-          )}
         </TabsContent>
 
         {/* Search Tab */}
@@ -490,7 +444,7 @@ export function CodeGraphPanel() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <Select value={selectedProject} onValueChange={setSelectedProject}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Select project">
                     <SelectValue placeholder="Select project" />
                   </SelectTrigger>
                   <SelectContent>
@@ -503,7 +457,7 @@ export function CodeGraphPanel() {
                 </Select>
 
                 <Select value={searchMode} onValueChange={(v) => setSearchMode(v as 'symbol' | 'semantic')}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Search mode">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -659,87 +613,7 @@ export function CodeGraphPanel() {
         </TabsContent>
       </Tabs>
 
-      {/* Add Project Modal */}
-      <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="glass-card max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Index GitHub Repository</DialogTitle>
-          </DialogHeader>
-          
-          <div className="space-y-4 py-4">
-            <div>
-              <Label>Project Name</Label>
-              <Input
-                placeholder="my-awesome-project"
-                value={newProject.project_name}
-                onChange={(e) => setNewProject({...newProject, project_name: e.target.value})}
-              />
-            </div>
-
-            <div>
-              <Label>GitHub Repository URL</Label>
-              <Input
-                placeholder="https://github.com/username/repo.git"
-                value={newProject.github_url}
-                onChange={(e) => setNewProject({...newProject, github_url: e.target.value})}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Branch</Label>
-                <Input
-                  placeholder="main"
-                  value={newProject.branch}
-                  onChange={(e) => setNewProject({...newProject, branch: e.target.value})}
-                />
-              </div>
-
-              <div>
-                <Label>Auth Token (Optional)</Label>
-                <Input
-                  type="password"
-                  placeholder="ghp_..."
-                  value={newProject.auth_token}
-                  onChange={(e) => setNewProject({...newProject, auth_token: e.target.value})}
-                />
-              </div>
-            </div>
-
-            <div>
-              <Label>Exclude Patterns (comma-separated)</Label>
-              <Textarea
-                placeholder="node_modules,__pycache__,.git"
-                value={newProject.exclude_patterns}
-                onChange={(e) => setNewProject({...newProject, exclude_patterns: e.target.value})}
-                rows={2}
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                Patterns to exclude from indexing (e.g., node_modules, dist, build)
-              </p>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowAddModal(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleIndexGithub} disabled={loading}>
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Indexing...
-                </>
-              ) : (
-                <>
-                  <Github className="w-4 h-4 mr-2" />
-                  Index Repository
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {addProject}
     </div>
   )
 }

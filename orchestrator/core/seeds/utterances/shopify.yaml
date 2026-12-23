@@ -100,3 +100,5 @@ actions:
     source: authored
   - text: when did shopify products last update in the graph?
     source: authored
+  - text: when did the orders sync last run?
+    source: example

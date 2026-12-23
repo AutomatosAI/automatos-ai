@@ -1,18 +1,22 @@
 """PRD-233 S6 — the profile behind the session: who Auto is talking to.
 
-GET /api/profile (both editions)
-    Identity from the request context plus the resolved ``users`` row when one
-    exists. Resolution order is the tree's own (api/chat.py ``get_user_id``):
-    ``users.clerk_user_id == ctx.user.id`` then ``users.email == ctx.user.email``
-    — NEVER ``ctx.user.id`` as ``users.id`` (it is a Clerk string in saas and
+GET /api/profile (every edition)
+    Identity from the request context plus the caller's own ``users`` row when
+    one exists, found by the one resolver, ``core.auth.principal.resolve_user_pk``
+    (the lane's own ``users.id``, else the Clerk user ID, else the email) —
+    NEVER ``ctx.user.id`` as ``users.id`` (it is a Clerk string in saas and
     the operator's email in local).
 
-PUT /api/profile (LOCAL edition only)
-    Edits the operator's row — ``name`` / ``username`` / ``avatar_url``. Email is
-    READ-ONLY: it is the lookup key the anonymous lane resolves the row by
-    (``LOCAL_OPERATOR_EMAIL`` in ``.env``), so changing it here would orphan
-    the session from its own row. In saas the profile is managed by the
-    identity provider (Clerk) → 403. Every write invalidates hybrid.py's
+PUT /api/profile (where ``editions.current().profile_editable``: the local edition)
+    PRD-293 US-215: any member of the workspace (``members:read``) edits their
+    OWN row, the one GET reads — ``name`` / ``username`` / ``avatar_url``, the
+    only fields the body accepts. The row is the caller's, never one the body
+    names: the body carries no person and no workspace field (anything else is
+    a 422). Email is READ-ONLY: it is the lookup key the anonymous lane
+    resolves the operator's row by (``LOCAL_OPERATOR_EMAIL`` in ``.env``), so
+    changing it here would orphan the session from its own row. Where the
+    sign-in provider owns the profile (hosted: Clerk; enterprise: the
+    organisation's identity provider) → 403. Every write invalidates hybrid.py's
     operator-row cache so the next request already carries the new name.
 """
 from __future__ import annotations
@@ -27,11 +31,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from config import config
 from core import editions
-from core.auth.clerk_person import clerk_person_query
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid, invalidate_local_operator_cache
+from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.core import User
@@ -40,10 +43,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
-# Editing the operator's identity is a workspace-owner act in the single-operator
-# edition (the anonymous local session IS the owner — PRD-175 lane contract).
-# Module constant so tests override the exact dependency object.
-_PROFILE_WRITE_GATE = require_workspace_permission("workspace:manage")
+# PRD-293 US-215: a person's own profile is theirs to edit, whatever their workspace role, so the
+# write needs only membership of the workspace (every role holds ``members:read``). The write is
+# narrowed to the caller's own row in the handler. Module constant so tests override the exact
+# dependency object.
+PROFILE_WRITE_PERMISSION = "members:read"
+_PROFILE_WRITE_GATE = require_workspace_permission(PROFILE_WRITE_PERMISSION)
 
 EMAIL_NOTE_LOCAL = (
     "Email is the operator lookup key — it is set by LOCAL_OPERATOR_EMAIL in .env "
@@ -51,7 +56,7 @@ EMAIL_NOTE_LOCAL = (
 )
 EMAIL_NOTE_SAAS = "Managed by your identity provider."
 MANAGED_BY_IDENTITY_PROVIDER = "Profile is managed by your identity provider"
-OPERATOR_ROW_MISSING = "Local operator row not found — the entrypoint seed did not run"
+PROFILE_ROW_MISSING = "Your profile was not found on this install"
 USERNAME_TAKEN = "username is already taken"
 
 _HTML_MARKERS = re.compile(r"[<>]")
@@ -102,18 +107,12 @@ class ProfileUpdate(BaseModel):
         return value
 
 
-def _resolve_user_row(db: Session, ctx: RequestContext) -> Optional[User]:
-    """The caller's ``users`` row, or None — same order as api/chat.py get_user_id."""
-    user = ctx.user
-    if user is None:
+def _own_row(db: Session, ctx: RequestContext) -> Optional[User]:
+    """The caller's own ``users`` row, or None: by ``resolve_user_pk``, the one principal resolver."""
+    user_pk = resolve_user_pk(db, ctx)
+    if user_pk is None:
         return None
-    clerk_uid = user.clerk_user_id or (user.id if isinstance(user.id, str) else None)
-    row = None
-    if clerk_uid:
-        row = clerk_person_query(db, User, clerk_uid).first()
-    if row is None and user.email:
-        row = db.query(User).filter(User.email == user.email).first()
-    return row
+    return db.query(User).filter(User.id == user_pk).first()
 
 
 def _to_out(ctx: RequestContext, row: Optional[User]) -> ProfileOut:
@@ -145,8 +144,8 @@ def get_profile(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> ProfileOut:
-    """Who the platform thinks is talking (both editions)."""
-    return _to_out(ctx, _resolve_user_row(db, ctx))
+    """Who the platform thinks is talking (every edition)."""
+    return _to_out(ctx, _own_row(db, ctx))
 
 
 @router.put("", response_model=ProfileOut, dependencies=[Depends(_PROFILE_WRITE_GATE)])
@@ -155,23 +154,23 @@ def update_profile(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> ProfileOut:
-    """Edit the local operator's profile row (local edition only)."""
+    """Edit the caller's own profile row, where profiles are edited in Automatos (the local edition)."""
     if not editions.current().profile_editable:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MANAGED_BY_IDENTITY_PROVIDER)
 
-    operator = User.email == config.LOCAL_OPERATOR_EMAIL
-    if db.query(User.id).filter(operator).first() is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=OPERATOR_ROW_MISSING)
+    row = _own_row(db, ctx)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=PROFILE_ROW_MISSING)
 
     values = _update_values(body)
     if values:
         try:
-            db.query(User).filter(operator).update(values, synchronize_session=False)
+            db.query(User).filter(User.id == row.id).update(values, synchronize_session=False)
             db.commit()
         except IntegrityError:
             db.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=USERNAME_TAKEN)
         invalidate_local_operator_cache()
-        logger.info("Local operator profile updated: %s", sorted(values))
+        logger.info("Profile updated by its own person: %s", sorted(values))
 
-    return _to_out(ctx, db.query(User).filter(operator).first())
+    return _to_out(ctx, _own_row(db, ctx))

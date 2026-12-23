@@ -22,7 +22,7 @@ import shutil
 from pathlib import Path
 import zipfile
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.session_lane import SESSION_AUTH_TYPE
+from core.auth.roles import caller_is_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.git_sanitizer import validate_branch
@@ -34,10 +34,13 @@ from core.models import (
     Skill, Agent, SkillSource, SkillFile, SkillVersion, SkillAuditLog,
     agent_skills
 )
-from sqlalchemy import text, or_
+from sqlalchemy import delete, or_
 from pydantic import BaseModel, Field
 from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
+from services import skill_records
+from services.skill_records import skill_files, skill_record, skill_visible_in
+from api.skill_source_view import ADMIN_LANES, source_for_caller
 # PRD-22: Keep recommendations local to skills API to avoid coupling to agent factory
 
 # Minimal PRD-22 request/response types (inlined to avoid external dependency)
@@ -60,7 +63,7 @@ class SkillSourceResponse(BaseModel):
     git_url: Optional[str]
     git_branch: Optional[str]
     git_commit_sha: Optional[str]
-    local_cache_path: str
+    local_cache_path: Optional[str]  # null unless the caller is a platform admin (api/skill_source_view.py)
     auto_update: bool
     skills_discovered: int
     status: str
@@ -80,32 +83,9 @@ class SkillFileInfo(BaseModel):
     estimated_tokens: Optional[int]
     load_level: int
 
-# F204 (night 6): a skill made with platform_create_workspace_skill keeps its
-# SKILL.md in prompt_template and has no file rows, so the Skills page showed every
-# such skill as "no files, 0 tokens" (#358 held 475 characters). Its content is its
-# SKILL.md, listed with its size and tokens.
-PROMPT_SKILL_FILE = "SKILL.md"
-PROMPT_SKILL_LOAD_LEVEL = 2  # the core-content level of GET /skills/{id}/content
-CONTENT_SUMMARY_CHARS = 200
-
-
 def _skill_files(skill: Any) -> List[SkillFileInfo]:
-    files = [
-        SkillFileInfo(file_path=f.file_path, file_type=f.file_type, content_summary=f.content_summary,
-                      file_size_bytes=f.file_size_bytes, estimated_tokens=f.estimated_tokens,
-                      load_level=f.load_level)
-        for f in (getattr(skill, "files", None) or [])
-    ]
-    body = getattr(skill, "prompt_template", None) or ""
-    if files or not body.strip():
-        return files
-    from modules.agents.services.skill_loader import estimate_tokens
-
-    first_line = body.strip().splitlines()[0]
-    return [SkillFileInfo(file_path=PROMPT_SKILL_FILE, file_type="markdown",
-                          content_summary=(skill.description or first_line)[:CONTENT_SUMMARY_CHARS],
-                          file_size_bytes=len(body.encode("utf-8")), estimated_tokens=estimate_tokens(body),
-                          load_level=PROMPT_SKILL_LOAD_LEVEL)]
+    """The skill's files as the Skills page lists them (``services.skill_records.skill_files``)."""
+    return [SkillFileInfo(**row) for row in skill_files(skill)]
 
 
 class SkillContentResponse(BaseModel):
@@ -159,11 +139,12 @@ router = APIRouter(prefix="/api/v1/skills", tags=["skills-prd22"])
 
 
 def _assert_admin(ctx: RequestContext) -> None:
-    """Raise 403 if the current user is not an admin."""
-    if ctx.auth_type in ("clerk", SESSION_AUTH_TYPE):
-        role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
-        if role not in ("admin", "super_admin"):
-            raise HTTPException(status_code=403, detail="Admin access required")
+    """Raise 403 unless the caller is an admin: a lane in ``ADMIN_LANES`` or an admin role, on any other lane."""
+    if ctx.auth_type in ADMIN_LANES:
+        return
+    role = getattr(ctx.user, "system_role", None) or getattr(ctx.user, "role", None)
+    if role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
 
 
 # ---------------------------------------------------------------------------
@@ -193,11 +174,7 @@ def _skill_visible_to(skill: "Skill", ctx: RequestContext) -> bool:
     Global skills (``workspace_id IS NULL``) are visible to all workspaces;
     workspace-owned skills only to their owning workspace (or a super-admin).
     """
-    if _is_super_admin(ctx):
-        return True
-    if skill.workspace_id is None:
-        return True
-    return skill.workspace_id == ctx.workspace_id
+    return _is_super_admin(ctx) or skill_visible_in(skill, ctx.workspace_id)
 
 
 def _assert_agent_in_workspace(agent: "Agent", ctx: RequestContext) -> None:
@@ -211,63 +188,6 @@ def _assert_agent_in_workspace(agent: "Agent", ctx: RequestContext) -> None:
     if agent.workspace_id != ctx.workspace_id:
         raise HTTPException(status_code=404, detail="Agent not found")
 
-
-# ----------------------------------------------------------------------------
-# PRD-22: Local skill recommendation helper
-# ----------------------------------------------------------------------------
-def recommend_skills_for_task(
-    task_description: str,
-    task_type: Optional[str] = None,
-    limit: int = 5,
-    db: Session = None
-) -> List[Dict[str, Any]]:
-    """
-    Recommend relevant skills for a task using a simple lexical scoring approach.
-    Keeps PRD-22 self-contained without depending on agent_factory.
-    """
-    if not db:
-        return []
-
-    text = (task_description or "").lower()
-
-    # Fetch active skills, optionally filter by category/task_type
-    query = db.query(Skill).filter(Skill.is_active == True)
-    if task_type:
-        query = query.filter(Skill.category == task_type)
-    skills = query.all()
-
-    results: List[Dict[str, Any]] = []
-    for s in skills:
-        name = (s.name or "").lower()
-        desc = (s.description or "").lower()
-        tags = [t.lower() for t in (s.tags or []) if isinstance(t, str)]
-
-        score = 0.0
-        # Simple keyword presence boosts
-        if name and any(tok in text for tok in name.split()):
-            score += 0.5
-        if desc and any(tok in text for tok in desc.split()):
-            score += 0.35
-        if tags and any(tag in text for tag in tags):
-            score += 0.25
-
-        # Small bonus if task_type matches category
-        if task_type and s.category and s.category.lower() == task_type.lower():
-            score += 0.2
-
-        if score > 0:
-            results.append({
-                "skill_id": s.id,
-                "skill_name": s.name,
-                "confidence": min(0.99, round(score, 2)),
-                "reasoning": "Matched by name/description/tags{}".format(
-                    " and category" if task_type else ""
-                )
-            })
-
-    # Sort and trim
-    results.sort(key=lambda r: r["confidence"], reverse=True)
-    return results[: max(1, limit)]
 
 # ============================================================================
 # Skill Source Management Endpoints
@@ -351,7 +271,6 @@ def list_skill_sources(
 ):
     """
     List all skill sources.
-    
     Example:
         GET /api/v1/skills/sources
         GET /api/v1/skills/sources?source_type=git&status=active
@@ -367,7 +286,7 @@ def list_skill_sources(
         
         sources = query.order_by(SkillSource.created_at.desc()).all()
         
-        return sources
+        return [source_for_caller(source, ctx, _assert_admin) for source in sources]
         
     except Exception as e:
         logger.error(f"Error listing skill sources: {e}", exc_info=True)
@@ -392,7 +311,7 @@ def get_skill_source(
         if not source:
             raise HTTPException(status_code=404, detail="Skill source not found")
         
-        return source
+        return source_for_caller(source, ctx, _assert_admin)
         
     except HTTPException:
         raise
@@ -414,7 +333,7 @@ def update_git_repository(
         POST /api/v1/skills/sources/1/update
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -458,7 +377,7 @@ def rollback_git_repository(
         POST /api/v1/skills/sources/1/rollback?commit_sha=abc123
     """
     try:
-        # Get source
+        _assert_admin(ctx)  # a git source serves the whole install: a platform admin's, as its import is
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -495,11 +414,11 @@ def deactivate_skill_source(
 ):
     """
     Deactivate a skill source (soft delete).
-    
     Example:
         DELETE /api/v1/skills/sources/1?deactivate_skills=true
     """
     try:
+        _assert_admin(ctx)  # a source of any kind has no workspace: it serves the whole install, so it is a platform admin's
         source = db.query(SkillSource).filter(SkillSource.id == source_id).first()
         
         if not source:
@@ -536,7 +455,6 @@ def _list_skills_query(db, ctx, category, source, search, tags):
     # Workspace-owned skills (forks, custom) are listed via /workspaces/{id}/skills,
     # which already shadows marketplace originals when a fork exists. Admins see all.
     # PRD-174 F043: shared admin check — super_admin ⊇ admin when the plane is on.
-    from core.auth.roles import caller_is_admin
     is_admin = caller_is_admin(ctx.user)
     query = db.query(Skill).filter(Skill.is_active == True)
     if not is_admin:
@@ -594,24 +512,7 @@ def list_skills(
         # Build enhanced responses with file info
         result = []
         for skill in skills:
-            skill_dict = EnhancedSkillResponse(
-                id=skill.id,
-                name=skill.name,
-                description=skill.description,
-                skill_type=skill.skill_type,
-                category=getattr(skill, 'category', None) or skill.skill_type,  # Fallback to skill_type if category missing
-                skill_version=skill.skill_version,
-                skill_source=skill.skill_source,
-                git_repo_url=skill.git_repo_url,
-                git_commit_sha=skill.git_commit_sha,
-                filesystem_path=skill.filesystem_path,
-                tags=skill.tags or [],
-                is_active=skill.is_active,
-                created_at=skill.created_at,
-                updated_at=skill.updated_at,
-                last_sync_at=skill.last_sync_at,
-                files=_skill_files(skill)
-            )
+            skill_dict = EnhancedSkillResponse(**skill_record(skill))
             result.append(skill_dict)
         
         return result
@@ -636,30 +537,13 @@ def get_skill_details(
     try:
         skill = db.query(Skill).filter(Skill.id == skill_id).first()
 
-        # PRD-172 F002: workspace-owned skills are invisible to other workspaces.
-        # 404 (not 403) so the endpoint doesn't confirm another tenant's skill exists.
-        if not skill or not _skill_visible_to(skill, ctx):
+        # PRD-172 F002: workspace-owned skills are invisible to other workspaces (404, not 403, so the endpoint
+        # doesn't confirm another tenant's skill exists). A deactivated skill reads as not found, as the list leaves it out.
+        if not skill or not _skill_visible_to(skill, ctx) or not (skill.is_active or caller_is_admin(ctx.user)):
             raise HTTPException(status_code=404, detail="Skill not found")
 
-        return EnhancedSkillResponse(
-            id=skill.id,
-            name=skill.name,
-            description=skill.description,
-            skill_type=skill.skill_type,
-            category=getattr(skill, 'category', None) or skill.skill_type,  # Fallback to skill_type if category missing
-            skill_version=skill.skill_version,
-            skill_source=skill.skill_source,
-            git_repo_url=skill.git_repo_url,
-            git_commit_sha=skill.git_commit_sha,
-            filesystem_path=skill.filesystem_path,
-            tags=skill.tags or [],
-            is_active=skill.is_active,
-            created_at=skill.created_at,
-            updated_at=skill.updated_at,
-            last_sync_at=skill.last_sync_at,
-            files=_skill_files(skill)
-        )
-        
+        return EnhancedSkillResponse(**skill_record(skill))
+
     except HTTPException:
         raise
     except Exception as e:
@@ -674,14 +558,14 @@ def _get_skill_content_load(skill_loader, skill, level, resource_path, db):
 
     if level == 1:
         # Level 1: Metadata
-        metadata = skill_loader.load_skill_metadata(skill.name, db=db)
+        metadata = skill_loader.load_metadata_for_skill(skill)
         if metadata:
             content = str(metadata)
             estimated_tokens = 50  # Rough estimate for metadata
 
     elif level == 2:
         # Level 2: Core content
-        core_content = skill_loader.load_skill_core(skill.name, db=db)
+        core_content = skill_loader.load_core_for_skill(skill, db)
         if core_content:
             content = core_content
             from modules.agents.services.skill_loader import estimate_tokens
@@ -692,8 +576,8 @@ def _get_skill_content_load(skill_loader, skill, level, resource_path, db):
         if not resource_path:
             raise HTTPException(status_code=400, detail="resource_path required for level 3")
 
-        resource_content = skill_loader.load_skill_resource(skill.name, resource_path, db=db)
-        if resource_content:
+        resource_content = skill_loader.load_resource_for_skill(skill, resource_path, db=db)
+        if resource_content is not None:
             content = resource_content
             from modules.agents.services.skill_loader import estimate_tokens
             estimated_tokens = estimate_tokens(content)
@@ -721,8 +605,8 @@ def get_skill_content(
     try:
         skill = db.query(Skill).filter(Skill.id == skill_id).first()
 
-        # PRD-172 F002: don't serve another workspace's private SKILL.md content.
-        if not skill or not _skill_visible_to(skill, ctx):
+        # PRD-172 F002: don't serve another workspace's private SKILL.md content or deactivated skills.
+        if not skill or not _skill_visible_to(skill, ctx) or not (skill.is_active or caller_is_admin(ctx.user)):
             raise HTTPException(status_code=404, detail="Skill not found")
 
         skill_loader = get_skill_loader(db)
@@ -774,18 +658,7 @@ def cleanup_old_skill_mappings(
         
         old_skill_ids = [s.id for s in old_skills]
         
-        # Delete agent_skills mappings for these old skills (use IN clause for compatibility)
-        if old_skill_ids:
-            placeholders = ','.join([f':id{i}' for i in range(len(old_skill_ids))])
-            params = {f'id{i}': skill_id for i, skill_id in enumerate(old_skill_ids)}
-            # SAFETY: placeholders contains only generated `:idN` bind-parameter names, not user input
-            delete_sql = "DELETE FROM agent_skills WHERE skill_id IN (" + placeholders + ")"
-            deleted_count = db.execute(
-                text(delete_sql),
-                params
-            ).rowcount
-        else:
-            deleted_count = 0
+        deleted_count = db.execute(delete(agent_skills).where(agent_skills.c.skill_id.in_(old_skill_ids))).rowcount
         
         db.commit()
         
@@ -1084,12 +957,8 @@ def recommend_skills(
         }
     """
     try:
-        recommendations = recommend_skills_for_task(
-            task_description=request.task_description,
-            task_type=request.task_type,
-            limit=request.limit,
-            db=db
-        )
+        recommendations = skill_records.recommend_skills(
+            db, ctx.workspace_id, request.task_description, task_type=request.task_type, limit=request.limit)
         
         return [
             SkillRecommendation(

@@ -1,8 +1,8 @@
 """PRD-287 Wave 2: retiring a route never touches a row that belongs to a workspace, for every refresh.
 
 A list says what the provider serves to the install; a workspace's own row (a model it named for itself) is
-not the list's to retire. OpenRouter and NVIDIA retire through ``ProviderCatalogSync._deprecate_unlisted``,
-Anthropic through its own ``_deprecate_unlisted``; each is driven here directly. The keyed lists and Bedrock
+not the list's to retire. Every list retires through ``ProviderCatalogSync._deprecate_unlisted`` (Anthropic
+sparing an alias of a listed id); each is driven here directly. The keyed lists and Bedrock
 are driven through their whole refresh in their own files (``test_prd287_w2_lists_read_with_a_key``,
 ``test_prd287_w2_bedrock_own_list``).
 
@@ -57,7 +57,9 @@ def test_the_anthropic_sync_retires_the_installs_unlisted_route_and_never_a_work
     for owner in (None, workspace):
         _route(db_session, "anthropic", "claude-287-gone", owner)
 
-    retired = anthropic_catalog_sync._deprecate_unlisted(db_session, ["claude-287-kept"])
+    # PRD-287 US-406: Anthropic retires through the catalogue's one door, sparing an alias of a listed id.
+    retired = ProviderCatalogSync(db_session)._deprecate_unlisted(
+        "anthropic", ["claude-287-kept"], spare=anthropic_catalog_sync.is_alias_of_listed)
 
     assert retired >= 1
     assert _status(db_session, "anthropic", "claude-287-gone") == "deprecated"

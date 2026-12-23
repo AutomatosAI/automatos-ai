@@ -41,7 +41,8 @@ from an id that does not exist.
   not the caller's own adds ``owner_label`` (its person's name, else their email: W2
   US-019b), so Studio shows an owner or admin whose phone it is. The caller's own rows
   carry none, and a member only ever sees their own. Where device tokens age out (PRD-277
-  US-601), an active device past its maximum age is listed with status ``expired``.
+  US-601), an active device past its maximum age is listed with status ``expired``, and
+  non-revoked token-holding devices carry ``expires_at`` (omitted elsewhere and on revoked rows).
 * ``update_device``: the device's person only, an active device only, and only
   ``push_enabled``, ``digest_time`` and ``timezone``. Push on needs a registered Expo token
   (``push_token_missing``); push off keeps the token.
@@ -84,6 +85,7 @@ from core.auth.bearer_registry import DEVICE_TOKEN_PREFIX
 from core.auth.pairing import mint_token, secrets_match
 from core.models.core import User
 from core.models.mobile_devices import TOKEN_KINDS, MobileDevice, MobileDeviceKind, MobileDeviceStatus
+from services.mobile import device_audit
 from services.mobile.events import ENROLLED, PUSH_TOKEN_MOVED, REVOKED, ROTATED, with_event
 from services.mobile.pairing import DEVICE_TOKEN_BYTES
 
@@ -146,12 +148,13 @@ class Registration:
 
 @dataclass(frozen=True)
 class RotatedToken:
-    """A rotated device token, in clear exactly once, and how long the old one lives on."""
+    """A rotated device token, in clear exactly once, how long the old one lives on and when it expires."""
 
     device_id: UUID
     token: str
     rotate_after: datetime
     previous_valid_until: datetime
+    expires_at: Optional[datetime] = None
 
 
 def _now() -> datetime:
@@ -323,6 +326,9 @@ def _register_clerk(db: Session, caller: DeviceCaller, install_id: str,
               **(_enrolment(device, now) if enrolling else {})}
     _assign(device, fields)
     db.flush()
+    if enrolling:
+        device_audit.stage(db, action=device_audit.DEVICE_REGISTERED, workspace_id=caller.workspace_id,
+                           actor=caller.user_pk, resource_id=device.id)
     return Registration(device_id=device.id, push_key=fields.get("push_key"))
 
 
@@ -353,11 +359,16 @@ def _view(device: MobileDevice, labels: Mapping[int, str], now: datetime) -> Dic
     """The device as the API shows it, with ``owner_label`` when it is someone else's.
 
     Where device tokens age out (PRD-277 US-601), an active device past its maximum age shows as
-    ``expired`` (``token_age.view_status``); elsewhere the status is the row's.
+    ``expired`` (``token_age.view_status``), and non-revoked token-holding devices carry
+    ``expires_at``; elsewhere the status is the row's and ``expires_at`` is omitted.
     """
     from services.mobile import token_age  # token_age imports this module
 
     shown = {**device.to_dict(), "status": token_age.view_status(device, now)}
+    if device.kind in TOKEN_KINDS and device.status != MobileDeviceStatus.REVOKED.value:
+        exp = token_age.expires_at_iso(device, now)
+        if exp is not None:
+            shown["expires_at"] = exp
     label = labels.get(device.user_id)
     return {**shown, "owner_label": label} if label else shown
 
@@ -535,9 +546,12 @@ def rotate_token(db: Session, caller: DeviceCaller, device_id: UUID,
         "events": with_event(device.events, ROTATED, now),
     })
     db.flush()
+    from services.mobile import token_age  # token_age imports this module
+
     return RotatedToken(
         device_id=device.id,
         token=token,
         rotate_after=now + timedelta(days=config.MOBILE_TOKEN_ROTATE_DAYS),
         previous_valid_until=overlap_until,
+        expires_at=token_age.expires_at(device, now),
     )

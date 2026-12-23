@@ -47,6 +47,8 @@ vi.mock('@/hooks/use-mobile', () => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  // PRD-292 §4.8: the tab reads `?status=` from the address.
+  useSearchParams: () => new URLSearchParams(),
 }))
 
 vi.mock('@/hooks/use-activity-api', () => ({

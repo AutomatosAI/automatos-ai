@@ -6,7 +6,8 @@ self-check that MUTATES a fixture and proves the lock would fail — a guard tha
 cannot fail is not a guard.
 
   Lock 1  D2 full closure through the INSTALLER (not just the resolver): the
-          agent-A example (3 tools + 2 skills + 1 LLM ⇒ 7 registrations).
+          agent-A example (3 tools + 2 skills + the model it was given ⇒ 7 registrations;
+          the model's is an answer, never an install: PRD-287 US-404).
   Lock 2  D3 workspace-owned/editable on every artifact type the installer emits.
   Lock 3  D6 one-package-during-onboarding, enforced at the TOOL layer.
   Lock 4  idempotent re-install (re-install adds nothing).
@@ -38,7 +39,7 @@ from tests.test_prd230_package_tools import FakeDB, FakeWS, _install_spy, _pkg, 
 
 
 def test_lock1_agent_a_closure_of_seven_through_the_installer(monkeypatch):
-    # Gerard's canonical example (D2): agent A = 3 tools(plugins) + 2 skills + 1 LLM
+    # The canonical example (D2): agent A = 3 tools(plugins) + 2 skills + the model it was given
     # ⇒ the agent + those 6 = exactly 7 workspace registrations, through the INSTALLER.
     _patch_agent_install(monkeypatch)
     m = _run(pi.install_marketplace_agent(db=None, workspace_id="ws", agent_ref="100"))
@@ -144,8 +145,7 @@ def test_lock3_bites_first_package_and_post_onboarding_are_allowed(monkeypatch):
 
 def test_lock4_reinstall_adds_nothing(monkeypatch):
     existing = SimpleNamespace(id=500, name="Agent A")
-    already = [
-        {"type": "model", "name": "gpt-4o", "status": "already_installed"},
+    already = [  # a reused copy keeps its model: the cascade reports none (PRD-287 US-404)
         {"type": "skill", "name": "s1", "status": "already_installed"},
         {"type": "plugin", "name": "p1", "status": "already_installed"},
     ]
@@ -161,10 +161,11 @@ def test_lock4_reinstall_adds_nothing(monkeypatch):
 
 def test_lock4_bites_first_install_does_add(monkeypatch):
     # Self-check: on a genuine FIRST install everything is new, so `added` is the
-    # full closure — proving the `added == []` lock above is a real re-install signal.
+    # closure but the model's answer (it installs nothing) — proving the `added == []`
+    # lock above is a real re-install signal.
     _patch_agent_install(monkeypatch)  # existing=None, all "installed"/"cloned"
     m = _run(pi.install_marketplace_agent(db=None, workspace_id="ws", agent_ref="100"))
-    assert len(m.added) == 7
+    assert len(m.added) == 6
 
 
 # --------------------------------------------------------------------------- #

@@ -2,10 +2,10 @@
 
 /**
  * PRD-274 Wave 4 — the memory profiles this workspace can pick (`GET /api/v1/memory/profiles`),
- * for the memory profile choice of an agent's configuration modal.
+ * for the memory profile choice of an agent's Model tab.
  *
- * Through the shared lazy `apiClient` import, as the Runtime group's other reads are
- * (`lazy-api-client.ts`), not react-query: the Runtime group's tests render it without a
+ * Through the shared lazy `apiClient` import, as the Model tab's session reads are
+ * (`lazy-api-client.ts`), not react-query: the profile fields' tests render them without a
  * QueryClientProvider. Never throws: a failed read is a state, and `reload` asks again.
  */
 

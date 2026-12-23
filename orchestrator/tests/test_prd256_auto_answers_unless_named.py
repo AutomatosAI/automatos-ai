@@ -30,6 +30,7 @@ from consumers.chatbot.auto import (
     build_assessment_prompt,
 )
 from consumers.chatbot.handoffs import auto_always_answers, needs_no_apps
+from core.services.prompt_contracts import get_contract
 
 ORCH = Path(__file__).resolve().parents[1]
 AUTO = 11
@@ -229,7 +230,7 @@ def test_the_chat_dispatch_never_routes_to_another_agent():
 
 
 def test_the_classifier_is_no_longer_offered_delegate():
-    prompt = build_assessment_prompt("Send an email to John", 0, "")
+    prompt = build_assessment_prompt(get_contract("complexity-analyzer").default, "Send an email to John", 0, "")
 
     assert "**delegate**" not in prompt and "Most molecule/cell/organ work" not in prompt
     assert "/ delegate" not in prompt

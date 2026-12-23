@@ -63,8 +63,8 @@ def level_for(spendable: int, plan: Optional[str]) -> int:
 def _copy(level: int, spendable: int) -> tuple[str, str]:
     from config import config
 
-    way_out = ("Top up or upgrade on the Billing tab, or add your own AI key in Settings."
-               if config.BILLING_OPEN else "Add your own AI key in Settings to keep going.")
+    way_out = ("Top up or upgrade on Settings → Billing, or add your own AI key in Settings → Models."
+               if config.BILLING_OPEN else "Add your own AI key in Settings → Models to keep going.")
     if level == LEVEL_OUT:
         return ("Your AI credits have run out",
                 f"Work on Automatos's AI keys is paused; calls on your own keys keep working. {way_out}")
@@ -80,6 +80,7 @@ def _notify(db: Any, workspace_id: str, level: int, spendable: int) -> None:
         asyncio.run(NotificationDispatcher(db, workspace_id).dispatch(
             event_type=event, title=title, message=message, status="warning",
         ))
+        db.commit()  # the dispatcher leaves the in-app notice to its caller's commit
     except Exception:  # noqa: BLE001 — an alert that can't be sent never stops the meter
         logger.exception("[credits] %s alert for workspace %s not sent", event, workspace_id)
 

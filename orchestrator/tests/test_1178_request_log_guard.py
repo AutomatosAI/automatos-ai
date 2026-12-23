@@ -114,28 +114,65 @@ def test_a_scripts_own_handler_is_guarded_once():
         logging.getLogger("httpx").setLevel(logging.NOTSET)
 
 
-_CONFIGURERS = {"basicConfig", "fileConfig", "dictConfig"}
+_CONFIGURERS = frozenset({"basicConfig", "fileConfig", "dictConfig"})
+_GUARD = frozenset({"guard_request_logs"})
+_BLOCK_STATEMENTS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.If, ast.With, ast.Try)
 
 
-def _calls(node: ast.AST, name: str) -> bool:
-    return any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", None)) == name
+def _calls_any(node: ast.AST, names: frozenset[str]) -> bool:
+    return any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", None)) in names
                for n in ast.walk(node))
 
 
-def _unguarded_configs(path: Path) -> list:
+def _unguarded_in_body(body: list) -> list[int]:
+    return [
+        statement.lineno
+        for index, statement in enumerate(body)
+        if not isinstance(statement, _BLOCK_STATEMENTS)
+        and _calls_any(statement, _CONFIGURERS)
+        and not any(_calls_any(later, _GUARD) for later in body[index:])
+    ]
+
+
+def _unguarded_lines(source: str) -> list[int]:
+    if not any(name in source for name in _CONFIGURERS):
+        return []
+    return [
+        lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(getattr(node, "body", None), list)
+        for lineno in _unguarded_in_body(node.body)
+    ]
+
+
+def _unguarded_configs(path: Path) -> list[str]:
     """Each logging-config call in ``path`` with no ``guard_request_logs()`` after it in
     the same block of statements, as ``file:line``."""
-    found = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        body = getattr(node, "body", None)
-        if not isinstance(body, list):
-            continue
-        for index, statement in enumerate(body):
-            if any(_calls(statement, name) for name in _CONFIGURERS) and not isinstance(
-                    statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.If, ast.With, ast.Try)):
-                if not any(_calls(later, "guard_request_logs") for later in body[index:]):
-                    found.append(f"{path.relative_to(_ORCH)}:{statement.lineno}")
-    return found
+    lines = _unguarded_lines(path.read_text(encoding="utf-8"))
+    if not lines:
+        return []
+    rel = path.relative_to(_ORCH)
+    return [f"{rel}:{lineno}" for lineno in lines]
+
+
+def test_unguarded_config_checker_catches_missing_guard_and_allows_guarded():
+    unguarded = (
+        "import logging\n"
+        "def main():\n"
+        "    logging.basicConfig(level=logging.INFO)\n"
+        "if __name__ == '__main__':\n"
+        "    logging.config.dictConfig({})\n"
+    )
+    guarded = (
+        "import logging\n"
+        "from core.monitoring.request_log_guard import guard_request_logs\n"
+        "def main():\n"
+        "    logging.basicConfig(level=logging.INFO)\n"
+        "    guard_request_logs()\n"
+    )
+    assert _unguarded_lines(unguarded) == [3, 5]
+    assert _unguarded_lines(guarded) == []
+    assert _unguarded_lines("x = 1\n") == []
 
 
 def test_every_script_that_configures_logging_puts_the_guard_on_its_handlers():

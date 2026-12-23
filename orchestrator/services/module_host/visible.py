@@ -7,8 +7,8 @@ edition's anonymous operator and a super admin are the owner; a server key, and 
 role in the workspace, hold no key.
 
 ``visible_modules(db, ctx)`` is the list the menu draws (§9.4): the modules this caller may see, by
-name, each with its pages (§10.4): every page of every part that is not left out, in the manifest's order
-(``shown_pages``). A part left out while an optional module is absent is a part the module runs without, so its
+name, each with its pages (§10.4, §11.5): every page of every part that is not left out, built-in or described
+alike, in the manifest's order (``shown_pages``). A part left out while an optional module is absent is a part the module runs without, so its
 pages have no menu entry; its row still lists them.
 
 ``viewer_of`` is what a module's row needs to know about its caller: the role, and whether they manage the
@@ -104,8 +104,8 @@ def visible_module(state: ModuleState) -> VisibleModule:
 
 
 def shown_pages(state: ModuleState) -> Tuple[Page, ...]:
-    """The module's pages, in the manifest's order, less those of a part left out (it waits for an absent optional
-    module, §9.1)."""
+    """The module's pages, built-in and described, in the manifest's order, less those of a part left out (it waits
+    for an absent optional module, §9.1)."""
     left_out = tuple(part for part, _absent in state.left_out)
     return tuple(page for part in state.manifest.parts if part not in left_out for page in part.pages)
 

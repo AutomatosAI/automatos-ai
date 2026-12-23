@@ -154,13 +154,17 @@ def test_valid_permissions_speak_canonical_vocabulary():
     for expected in ("missions:read", "missions:execute", "playbooks:read", "playbooks:execute"):
         assert expected in VALID_PERMISSIONS
 
-    # The API key form's scope list lives in api-keys/api-key-types.ts since the ApiKeyManager split.
+    # The API key form's scope list lives in api-keys/api-key-types.ts; Settings → API keys draws it from
+    # sections/api-keys/.
     key_types = Path("frontend") / "components" / "settings" / "api-keys" / "api-key-types.ts"
     assert "missions:read" in (_REPO / key_types).read_text(encoding="utf-8"), f"{key_types} no longer lists the scopes"
     api_key_ui = sorted((_REPO / key_types.parent).glob("*.ts*"))
+    api_key_section = _REPO / "frontend" / "components" / "settings" / "sections" / "api-keys"
+    section_ui = sorted(api_key_section.glob("*.ts*"))
+    assert section_ui, f"{api_key_section.relative_to(_REPO)} holds no API key screen"
     for path in (
         *api_key_ui,
-        _REPO / "frontend" / "components" / "settings" / "ApiKeyManager.tsx",
+        *section_ui,
         _REPO / "frontend" / "app" / "marketplace" / "publish" / "page.tsx",
     ):
         text = path.read_text(encoding="utf-8")

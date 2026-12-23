@@ -60,7 +60,7 @@ def built_in_part(pages: Optional[Sequence[Mapping[str, Any]]] = None) -> Dict[s
     return {"socket": "screens", "form": "built-in", "pages": listed}
 
 
-RECORDS = {"records.json": '{"types": []}'}
+RECORDS = {"records.json": '{"format": "automatos-records/v1", "types": []}'}
 SCREENS = {"screens.json": '{"pages": []}'}
 
 

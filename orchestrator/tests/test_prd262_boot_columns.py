@@ -10,8 +10,10 @@ ACCESS EXCLUSIVE lock on its table. Pins:
   test_prd236_w1_routes) follow it.
 * **main.py runs no ALTER.** The block is gone from the lifespan, and ``text``, which
   the block used to import, still resolves for the SQL left in that function.
-* **The models declare both columns**, so ``create_all`` and ``init_fresh_db`` build
-  them, as the hand-written tables below do.
+* **The Skill model declares ``content_hash``**, so ``create_all`` and ``init_fresh_db``
+  build it. The prompt flag is dropped by ``prd294_w1_scoring_removed_20261205`` and no
+  model declares it; the hand-written tables below are where a database stood when this
+  revision ran.
 * **On real Postgres**, in a throwaway schema: the upgrade adds both columns to tables
   that lack them (the flag ``false`` on an existing row), leaves tables that already
   have them, and their values, exactly as they were, and runs twice. The downgrade
@@ -49,7 +51,7 @@ LACKING = (
     "CREATE TABLE skills (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)",
     "INSERT INTO skills (name) VALUES ('platform-management')",
 )
-# Where create_all (or init_fresh_db) leaves one: both columns, the flag with no default.
+# Where create_all (or init_fresh_db) left one when this revision ran: both columns, the flag with no default.
 HAVING = (
     "CREATE TABLE system_prompts (id SERIAL PRIMARY KEY, slug VARCHAR(100) NOT NULL, "
     "futureagi_eval_enabled BOOLEAN NOT NULL)",
@@ -117,12 +119,9 @@ def test_the_lifespan_still_resolves_text_for_the_sql_left_in_it():
     assert "text" not in used or "text" in local | module
 
 
-def test_the_models_declare_both_columns():
+def test_the_skill_model_declares_the_content_hash():
     from core.models.core import Skill
-    from core.models.system_prompts import SystemPrompt
 
-    flag = SystemPrompt.__table__.c.futureagi_eval_enabled
-    assert flag.type.python_type is bool and flag.nullable is False
     content_hash = Skill.__table__.c.content_hash
     assert content_hash.type.length == 64 and content_hash.nullable is True
 

@@ -7,8 +7,6 @@ REST API for code indexing and intelligent search.
 
 import logging
 import asyncio
-import hashlib
-import hmac
 import json
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Header
@@ -16,12 +14,16 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from pydantic import BaseModel, Field
 
+from api.github_webhooks import require_github_signature
 from core.database.database import get_db
 from modules.codegraph import CodeGraphService
+from modules.codegraph.project_checks import repository_refusal
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.rate_limiter import check_rate_limit
+from core.workspaces.audit_capture import changes_to, record_new
+from core.workspaces.audit_route import records
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -142,6 +144,10 @@ async def index_github_repository(
     - Generates semantic embeddings
     - Stores in database for search
     """
+    refusal = repository_refusal(request.github_url, request.branch)
+    if refusal:  # checked before the project row is stored
+        raise HTTPException(status_code=400, detail=refusal)
+
     # PRD-70 FIX-07: Rate limit git clone operations per workspace
     ws_id = str(getattr(ctx, "workspace_id", "global"))
     await check_rate_limit(ws_id, "git_clone")
@@ -167,10 +173,11 @@ async def index_github_repository(
 
         if existing:
             project_id = existing.id
-            service.db.execute(
-                text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, updated_at = NOW() WHERE id = :id"),
-                {"id": project_id, "url": request.github_url, "branch": request.branch}
-            )
+            with changes_to(service.db, "codegraph_projects", id=project_id):
+                service.db.execute(
+                    text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, updated_at = NOW() WHERE id = :id"),
+                    {"id": project_id, "url": request.github_url, "branch": request.branch}
+                )
         else:
             row = service.db.execute(
                 text("""
@@ -181,6 +188,7 @@ async def index_github_repository(
                 {"name": request.project_name, "url": request.github_url, "branch": request.branch, "ws": str(ctx.workspace_id)}
             ).fetchone()
             project_id = row[0] if row else 0
+            record_new(service.db, "codegraph_projects", id=project_id)
         service.db.commit()
 
         # Capture request params for background task
@@ -409,6 +417,7 @@ async def delete_project(
 
 
 @router.post("/projects/{project_id}/reindex", dependencies=[Depends(require_workspace_permission("knowledge:update"))])
+@records("code_project:reindex_started", "code_project", id="project_id")
 async def reindex_project(
     project_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -676,16 +685,13 @@ async def github_push_webhook(
 ):
     """GitHub push webhook → reindex matching projects that have auto_reindex on.
 
-    Signature-verified with GITHUB_WEBHOOK_SECRET. Returns immediately; each
-    reindex runs in the background (PRD-165 S4 / Q33).
+    Signature-verified with GITHUB_WEBHOOK_SECRET as ``POST /api/github/webhook`` is
+    (``require_github_signature``): with no secret configured every delivery is refused.
+    Returns immediately; each reindex runs in the background (PRD-165 S4 / Q33).
     """
     body = await request.body()
 
-    secret = config.GITHUB_WEBHOOK_SECRET
-    if secret:
-        expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, x_hub_signature_256 or ""):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
+    require_github_signature(body, x_hub_signature_256)
 
     if x_github_event and x_github_event != "push":
         return {"success": True, "ignored_event": x_github_event}

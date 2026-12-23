@@ -47,7 +47,6 @@ graph TB
             FE["automotas-ai-frontend<br/>(Next.js Standalone)"]
             BE["automatos-ai-api<br/>(FastAPI / Uvicorn)"]
             WW["agent-workspace-worker<br/>(Redis Queue Consumer)"]
-            AOW["agent-opt-worker<br/>(FutureAGI)"]
         end
         
         subgraph "Data & Memory Group"
@@ -84,7 +83,6 @@ graph TB
     BE --> QDR
     BE --> MEM0
     WW --> RD
-    AOW --> BE
     VS --> BE
     VP --> VS
 

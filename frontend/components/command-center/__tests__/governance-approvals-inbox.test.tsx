@@ -6,7 +6,7 @@
  * Revoke, not Grant/Deny; a fully-decided (denied) grant is read-only.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type { ApprovalGrant } from '@/lib/api-client'
 
 const { grantMutate, denyMutate, revokeMutate } = vi.hoisted(() => ({
@@ -26,13 +26,14 @@ vi.mock('@/hooks/use-approval-grants', () => ({
 // state-filtered mission list.
 const mission = vi.hoisted(() => ({
   missions: [] as any[],
+  total: undefined as number | undefined,
   approveMutate: vi.fn().mockResolvedValue({}),
   rejectMutate: vi.fn().mockResolvedValue({}),
   planMutate: vi.fn().mockResolvedValue({}),
 }))
 
 vi.mock('@/hooks/use-missions-api', () => ({
-  useMissions: () => ({ data: { missions: mission.missions }, isLoading: false, isError: false }),
+  useMissions: () => ({ data: { missions: mission.missions, total: mission.total }, isLoading: false, isError: false }),
   useApproveMission: () => ({ isLoading: false, mutateAsync: mission.approveMutate }),
   useRejectMission: () => ({ isLoading: false, mutateAsync: mission.rejectMutate }),
   useUpdateMissionPlan: () => ({ isLoading: false, mutateAsync: mission.planMutate }),
@@ -42,7 +43,13 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
 
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: any) => <a href={String(href)} {...rest}>{children}</a>,
+}))
+
 import { ApprovalsInbox } from '../governance/approvals-inbox'
+import { EXPIRED_PAGE } from '../governance/expired-approvals'
+import { GRANTS_PER_READ, type ListedGrant } from '@/lib/governance/approval-groups'
 import { useApprovalGrants } from '@/hooks/use-approval-grants'
 import { toast } from 'sonner'
 
@@ -261,6 +268,96 @@ describe('ApprovalsInbox — a refused click says why (P256-FIX-N17-3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to grant grant 2607'))
+    // PRD-292 §4.7: the card's own line names what it would have allowed, never the grant's row number.
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not allow: Gmail send'))
+  })
+})
+
+// PRD-315 2.1: approvals nobody answered in time were listed as pending, with Grant buttons, while the Command
+// Center left them out of its number. They have their own closed group, and Pending holds what can still be answered.
+describe('ApprovalsInbox: expired approvals (PRD-315 2.1)', () => {
+  const lapsed = (id: number, overrides?: Partial<ListedGrant>): ListedGrant => ({
+    ...grant({ id, tool_name: 'composio_calendar_create', expires_at: '2026-07-12T10:00:00Z' }),
+    stopped_waiting: 'expired',
+    ...overrides,
+  })
+  const expiredGroup = () => screen.getByTestId('expired-approvals')
+  const rows = () => screen.queryAllByTestId('expired-approval')
+
+  beforeEach(() => {
+    localStorage.clear()
+    setMissions([])
+    mission.total = undefined
+  })
+
+  it('counts and offers Grant and Deny only for what a person can still act on', () => {
+    setGrants([grant({ id: 1 }), lapsed(2), lapsed(3)])
+    render(<ApprovalsInbox />)
+    expect(screen.getByText('(1)')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^Grant$/ })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /^Deny$/ })).toHaveLength(1)
+  })
+
+  it('puts the expired ones in their own group, closed at first, with no way to answer them', () => {
+    setGrants([lapsed(2), lapsed(3)])
+    render(<ApprovalsInbox />)
+    const header = within(expiredGroup()).getByRole('button', { name: 'Expired, 2' })
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText(/No approvals pending/)).toBeInTheDocument()
+
+    fireEvent.click(header)
+    expect(rows()).toHaveLength(2)
+    expect(rows()[0]).toHaveTextContent(/Calendar create/)
+    expect(rows()[0]).toHaveTextContent(/Expired 12 Jul/)
+    expect(within(expiredGroup()).queryByRole('button', { name: /Grant|Deny/ })).not.toBeInTheDocument()
+  })
+
+  it('shows a first page of them, and more when asked', () => {
+    setGrants(Array.from({ length: EXPIRED_PAGE + 3 }, (_, i) => lapsed(100 + i)))
+    render(<ApprovalsInbox />)
+    fireEvent.click(screen.getByRole('button', { name: `Expired, ${EXPIRED_PAGE + 3}` }))
+    expect(rows()).toHaveLength(EXPIRED_PAGE)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(rows()).toHaveLength(EXPIRED_PAGE + 3)
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument()
+  })
+
+  it('links one to its ticket, and says when the ticket itself ended', () => {
+    const owner = { agent: null, ticket: { id: 42, number: '#0042', title: 'Order the cups' } }
+    setGrants([lapsed(2, { stopped_waiting: 'ticket_ended', owner })])
+    render(<ApprovalsInbox />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expired, 1' }))
+    expect(screen.getByRole('link', { name: 'Ticket #0042 · Order the cups' })).toHaveAttribute('href', '/command-center/board?task_id=42')
+    expect(rows()[0]).toHaveTextContent('Its ticket was cancelled or closed')
+  })
+
+  it('says there may be more when the list it was sent is full', () => {
+    setGrants([grant({ id: 1 }), ...Array.from({ length: GRANTS_PER_READ - 1 }, (_, i) => lapsed(100 + i))])
+    render(<ApprovalsInbox />)
+    expect(screen.getByRole('button', { name: `Expired, ${GRANTS_PER_READ - 1}+` })).toBeInTheDocument()
+    expect(screen.getByText('(1)')).toBeInTheDocument()  // those still in time come first, so none was left out
+  })
+
+  it('lists every pending approval as before when the server does not say which expired', () => {
+    setGrants([grant({ id: 1, expires_at: '2020-01-01T00:00:00Z' })])
+    render(<ApprovalsInbox />)
+    expect(screen.getByRole('button', { name: /^Grant$/ })).toBeInTheDocument()
+    expect(screen.queryByTestId('expired-approvals')).not.toBeInTheDocument()
+  })
+
+  it('counts every mission waiting for its plan, also past the ones it drew', () => {
+    setGrants([])
+    setMissions([parkedMission()])
+    mission.total = 120
+    render(<ApprovalsInbox />)
+    expect(screen.getByText('(120)')).toBeInTheDocument()
+  })
+
+  it('leaves a question to the Questions page, where it is answered and counted', () => {
+    setGrants([grant({ id: 1 }), grant({ id: 4, kind: 'question', question_md: 'Which supplier?' })])
+    render(<ApprovalsInbox />)
+    expect(screen.getByText('(1)')).toBeInTheDocument()
+    expect(screen.queryByText('Which supplier?')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Answer them in Questions' })).toHaveAttribute('href', '/command-center/questions')
   })
 })

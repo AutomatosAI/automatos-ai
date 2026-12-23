@@ -45,6 +45,7 @@ from services.brief.model import (
 )
 from services.brief.needs import Needs
 from services.brief.rows import FOLD_AT, WHY_CHARS, action, cut, title_of
+from services.needs_you import EVERY_ASK
 
 ORCH = Path(__file__).resolve().parents[1]
 PROACTIVE = ORCH.parent / "frontend" / "components" / "proactive"
@@ -92,7 +93,7 @@ def faked(monkeypatch):
 
 
 def _brief(language):
-    return build.build_brief(object(), WORKSPACE, 7, date(2026, 10, 30), language, may_answer=True, digest=DIGEST)
+    return build.build_brief(object(), WORKSPACE, 7, date(2026, 10, 30), language, answers=EVERY_ASK, digest=DIGEST)
 
 
 # A TypeScript string literal ('…', "…" or `…`), or the text between two JSX tags.

@@ -666,7 +666,7 @@ def test_the_start_up_notice_names_each_provider_whose_key_sits_only_in_another_
     warnings = _warnings(caplog)
     assert len(warnings) == 1
     assert registry.get_spec(OTHER_PROVIDER).label in warnings[0] and " 2 " in warnings[0]
-    assert "System Settings" in warnings[0]
+    assert "Settings → Models" in warnings[0]  # PRD-293 §4.2: the install's provider keys are on Models
     for never in (ELSEWHERE_KEY, INSTALL_KEY, str(install.other_ws), str(install.install_ws),
                   install.other_ws.hex, install.install_ws.hex):
         assert never not in warnings[0]

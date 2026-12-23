@@ -65,8 +65,8 @@ def _register_acknowledge_report(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_acknowledge_report",
         description=(
-            "Mark a report as acknowledged (read + actioned) by the calling agent "
-            "or a named user. Stamps acknowledged_by/acknowledged_at so the "
+            "Mark a report as acknowledged (read + actioned) by the person the "
+            "call is made for. Stamps acknowledged_by/acknowledged_at so the "
             "'Decisions Needed' queue can drop the row. Use after Auto has "
             "summarised the report for Gerard or routed its action_items into "
             "board tasks."
@@ -78,10 +78,6 @@ def _register_acknowledge_report(registry: ActionRegistry) -> None:
                 "report_id": {
                     "type": "string",
                     "description": "UUID of the report to acknowledge.",
-                },
-                "user_id": {
-                    "type": "integer",
-                    "description": "Optional user id to attribute. Defaults to the workspace owner when omitted.",
                 },
             },
             "required": ["report_id"],
@@ -129,11 +125,11 @@ def _register_get_latest_report(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_latest_report",
         description=(
-            "Read the most recent report from a specific agent. Use to check another "
-            "agent's latest output before taking action (e.g. reading research before "
-            "writing a newsletter). For historical reports, this returns only the latest one. "
+            "Read the most recent report from a specific agent, or one report by report_id. Use to "
+            "check another agent's latest output before taking action (e.g. reading research before "
+            "writing a newsletter). Without report_id, this returns only the latest one. "
             "The text files the report's ticket saved come with it, under files. "
-            "Provide agent_name or agent_id."
+            "Provide report_id, agent_name or agent_id."
         ),
         category="reports",
         parameters={
@@ -151,6 +147,12 @@ def _register_get_latest_report(registry: ActionRegistry) -> None:
                     "type": "string",
                     "enum": ["standup", "research", "incident", "summary", "delivery", "audit"],
                     "description": "Filter by report type (optional).",
+                },
+                "report_id": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": ("One report by its id, as platform_browse_reports lists it "
+                                    "(alternative to agent_name or agent_id)."),
                 },
             },
             "required": [],

@@ -79,10 +79,10 @@ const LOCAL_POLICY = [
 ].join('; ')
 
 /**
- * The enterprise build (PRD-277 D-12, #1605): no Clerk, Cloudflare, Automatos or payment host, no
- * media origin, and Cloud sync off (enterprise-own-hosts-csp.test.ts pins it with Cloud sync on).
+ * The enterprise build (PRD-277 D-12, #1605): no Clerk, Cloudflare, Automatos, Composio or payment
+ * host, no media origin, and Cloud sync / Composio off (enterprise-own-hosts-csp.test.ts pins them on).
  */
-const ENTERPRISE_IMG = "img-src 'self' data: blob: https://*.googleusercontent.com https://logos.composio.dev"
+const ENTERPRISE_IMG = "img-src 'self' data: blob: https://*.googleusercontent.com"
 const ENTERPRISE_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net",

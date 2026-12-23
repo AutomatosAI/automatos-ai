@@ -13,7 +13,8 @@ rerun route and the board's redo refuse with those words before anything
 changes. Every run, however it started (Auto's tool, the timer, a trigger),
 meets them in ``api.recipe_executor.execute_recipe_direct`` through
 ``refused_before_it_runs``, before its first step. A fixed generate_document
-step needs no agent (PRD-251 US-117).
+step needs no agent (PRD-251 US-117). A Playbook a module brought cannot start while its module is not on in
+its workspace, nor one with a step on an agent its module paused (PRD-290 US-103): the same words, the same nets.
 """
 from __future__ import annotations
 
@@ -40,7 +41,11 @@ def _order(step: dict) -> Optional[int]:
 
 
 def run_refusal(playbook: Any) -> Optional[str]:
-    """Why ``playbook`` can't run, in the owner's words; None when it can."""
+    """Why ``playbook`` can't run, in the owner's words; None when it can. A Playbook a module brought whose module
+    is off, or a step on an agent its module paused, can't run either (PRD-290 US-103, ``module_paused``)."""
+    paused = _module_refusal(playbook)
+    if paused is not None:
+        return paused
     missing = steps_without_an_agent(getattr(playbook, "steps", None))
     if not missing:
         return None
@@ -51,6 +56,18 @@ def run_refusal(playbook: Any) -> Optional[str]:
         which, what_to_do = f"steps {named} and {missing[-1]} have", "Give each of them an agent"
     return (f'Playbook {playbook.id} "{playbook.name}" can\'t run: {which} no agent. '
             f"{what_to_do}, then run it again.")
+
+
+def _module_refusal(playbook: Any) -> Optional[str]:
+    """``module_paused.playbook_pause_refusal`` for a playbook row a session holds (every caller's is: the run
+    route's, the rerun's, Auto's tool's and the run's own); None for anything else."""
+    from sqlalchemy import inspect as sa_inspect
+
+    from services.module_host.module_paused import playbook_pause_refusal
+
+    state = sa_inspect(playbook, raiseerr=False)
+    session = getattr(state, "session", None) if state is not None else None
+    return playbook_pause_refusal(session, playbook) if session is not None else None
 
 
 async def refused_before_it_runs(execution_id: str, recipe_id: Any, workspace_id: Any,

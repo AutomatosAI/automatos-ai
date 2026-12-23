@@ -214,7 +214,13 @@ def staffing_names_the_work(staffing: Any) -> bool:
 def chosen_staffing(db: Session, workspace_id: Any, params: Dict[str, Any],
                     said: Sequence[str]) -> Optional[List[Dict[str, str]]]:
     """The staffing to pin: the call's own when it names each agent's work, else
-    the call's steps that do, else the owner's words; None when nothing names work."""
+    the call's steps that do, else the owner's words; None when nothing names work.
+    PRD-299 Wave 2: None on a server key's turn: which agent does what is the
+    owner's to name, and the planner reads staffing as the owner's choice."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        return None
     if staffing_names_the_work(params.get("staffing")):
         return params["staffing"]
     from_steps = staffing_from_steps(params.get("steps"), roster_names(db, workspace_id))

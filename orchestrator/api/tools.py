@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core import editions
 from core.auth import person as people
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
@@ -31,6 +32,7 @@ from core.composio.workspace_apps import agents_by_app, cached_triggers, needs_c
 from api.composio_connection_state import settle_connection
 from core.database.database import get_db
 from core.models.composio_cache import ComposioActionCache, ComposioAppCache, ComposioStatsCache, ComposioSyncJob
+from core.workspaces.audit_route import records
 from services.metadata_sync_service import MetadataSyncService, failed_job_reason
 from config import config
 
@@ -114,6 +116,10 @@ class IntegrationsStatusOut(BaseModel):
     sync_status: Optional[str] = None
     # Why that sync failed, when the reason is one for people (Composio rejected the key).
     sync_error: Optional[str] = None
+    # True when the install's edition policy turns Composio off by design (e.g. Enterprise default).
+    edition_disabled: bool = False
+    # True when in-boundary Custom Connectors (PRD-275 / PRD-295 partner packs) are enabled.
+    partner_tools_enabled: bool = False
 
 
 def _marketplace_connected_set(db: Session, workspace_id: Any) -> set:
@@ -288,6 +294,8 @@ def integrations_status(
         last_sync=last_sync,
         sync_status=latest_job.status if latest_job else None,
         sync_error=failed_job_reason(latest_job),
+        edition_disabled=not editions.current().calls_composio,
+        partner_tools_enabled=bool(config.PARTNER_TOOLS_ENABLED),
     )
 
 
@@ -555,6 +563,7 @@ def debug_connections(
 
 
 @router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
+@records("app_catalogue:synced", "app_catalogue", details=["sync_type"])
 def sync(
     sync_type: str = Query("full", description="full or incremental"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -579,6 +588,7 @@ def sync(
 
 
 @router.post("/sync/backfill-params", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@records("app_catalogue:synced", "app_catalogue", workspace="request.state.workspace_id")
 def backfill_params(
     request: Request,
     apps: str = Query(None, description="Comma-separated app names (e.g. JIRA,GITHUB,SLACK). Omit for auto."),

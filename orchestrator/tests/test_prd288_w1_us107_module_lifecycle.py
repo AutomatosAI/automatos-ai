@@ -42,6 +42,7 @@ from core.workspaces.audit import AuditLog
 from services.module_host import entitlement, install_request, states, switching
 from services.module_host.entitlement import Answer, ProviderRegistry
 from tests import helpers_prd288_w1_modules as h
+from tests.helpers_audit_rows import remove_audit_rows
 
 MODULES = "/api/modules"
 TASKS = "/api/v1/tasks"
@@ -82,7 +83,8 @@ def world(new_session, monkeypatch):
 
 def _sweep(s, world) -> None:
     spaces = [str(world.ws), str(world.other)]
-    for table in ("audit_logs", "workspace_modules", "board_tasks", "sdk_api_keys", "workspace_members"):
+    remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:w)", w=spaces)
+    for table in ("workspace_modules", "board_tasks", "sdk_api_keys", "workspace_members"):
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id = ANY(CAST(:ws AS uuid[]))"),  # noqa: S608
                   {"ws": spaces})
     s.execute(text("DELETE FROM module_packages WHERE module_id = ANY(:ids)"), {"ids": world.modules})

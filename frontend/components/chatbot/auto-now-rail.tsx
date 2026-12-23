@@ -15,19 +15,22 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAnswerQuestion } from '@/hooks/use-approval-grants'
+import { useCanAnswer } from '@/components/command-center/use-can-act'
 import { useAutoNow, AUTO_NOW_ROWS } from '@/hooks/use-auto-now'
 import { formatRelative } from '@/lib/format-relative'
 import { needsYouBreakdown } from '@/lib/needs-you-breakdown'
 import type { ApprovalGrant, FleetAgentRow } from '@/lib/api-client'
 import { questionHref, ticketHref } from '@/lib/ticket-links'
+import { sectionHref } from '@/lib/command-center/sections'
 import { cn } from '@/lib/utils'
 
+/** Each section's eyebrow opens its Command Center section, at its own address (PRD-292 §4.1). */
 export const AUTO_NOW_LINKS = {
-  summary: '/command-center?tab=summary',
-  board: '/command-center?tab=board',
-  questions: '/command-center?tab=questions',
-  watchlist: '/command-center?tab=watchlist',
-  governance: '/command-center?tab=governance',
+  summary: sectionHref('summary'),
+  board: sectionHref('board'),
+  questions: sectionHref('questions'),
+  watchlist: sectionHref('watchlist'),
+  governance: sectionHref('governance'),
 } as const
 
 /** An agent at work opens the ticket it is on; a mission step, the board. */
@@ -84,6 +87,7 @@ function Row({ href, primary, secondary }: { href: string; primary: string; seco
 
 function QuestionRow({ q }: { q: ApprovalGrant }) {
   const answer = useAnswerQuestion()
+  const canAnswer = useCanAnswer(q)  // PRD-292: no answer controls for a viewer, nor for a member on an approval-like card
   const [text, setText] = useState('')
   const [done, setDone] = useState(false)
   const options = Array.isArray(q.options) ? q.options : []
@@ -109,7 +113,7 @@ function QuestionRow({ q }: { q: ApprovalGrant }) {
         <span className="block text-[11px] text-muted-foreground">{asker} asks</span>
         <span className="block text-foreground">{questionPreview(q.question_md)}</span>
       </Link>
-      {options.length > 0 ? (
+      {!canAnswer ? null : options.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {options.map((opt) => (
             <Button key={opt} type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={answer.isLoading} onClick={() => void submit({ option: opt })}>

@@ -63,6 +63,7 @@ from services.proactive import follow_ups  # noqa: E402
 from services.proactive.decision_text import STRINGS  # noqa: E402
 from services.proactive.follow_up_strings import say  # noqa: E402
 from services.scheduled_task_service import ONE_SHOT_MISFIRE_GRACE_SECONDS  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 SCHEDULE, LIST, CANCEL = "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up"
 ROUTE_LIST, ROUTE_CANCEL = "/api/proactive/follow-ups", "/api/proactive/follow-ups/{}/cancel"
@@ -131,7 +132,8 @@ def _setup(s):
 
 def _sweep(new_session, ws, clerk):
     s = new_session.sweep()
-    for table in ("audit_logs", "agent_scheduled_tasks", "proactive_person_settings", "chats", "agents"):
+    remove_audit_rows(s, "CAST(workspace_id AS text) = :w", w=ws)
+    for table in ("agent_scheduled_tasks", "proactive_person_settings", "chats", "agents"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = :w"), {"w": ws})
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = :w"), {"w": ws})
     s.execute(text("DELETE FROM users WHERE clerk_user_id = :c"), {"c": clerk})
@@ -159,6 +161,7 @@ def team(engine, new_session, monkeypatch):
     monkeypatch.setattr(routing, "background_allowed", background_allowed)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: "live" if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: "live")
     monkeypatch.setattr(ScheduledTaskService, "_register_with_scheduler",
                         lambda self, *args: team.registered.append(args))
     monkeypatch.setattr(ScheduledTaskService, "_reschedule", lambda self, *args: team.unscheduled.append(args))

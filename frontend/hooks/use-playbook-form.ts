@@ -4,7 +4,71 @@ import { useCallback, useState } from 'react'
 import { useCreatePlaybook, useUpdatePlaybook } from './use-playbook-api'
 import { apiClient } from '@/lib/api-client'
 import { toast } from 'sonner'
-import type { PlaybookFormValues } from '@/components/workflows/create-playbook-modal'
+import type { PlaybookFormStep, PlaybookFormValues } from '@/components/workflows/create-playbook-modal'
+import { firstGateProblem, toApiGate } from '@/components/workflows/review-gate/gate-rules'
+import type { ReviewGate } from '@/components/workflows/review-gate/types'
+
+/** A step as GET /api/workflow-recipes/{id} returns it: the keys the Playbook editor reads. */
+export interface ApiPlaybookStep {
+  step_id?: string
+  order?: number
+  agent_id?: number | string | null
+  prompt_template?: string
+  pass_to?: string
+  error_handling?: string
+  pre_exec?: string
+  /** Set only on a step that is not an agent step, such as `generate_document`. */
+  type?: string
+  review_gate?: ReviewGate | null
+}
+
+/**
+ * One form step in the API's shape. A step with no review gate sends no `review_gate` key (PRD-298),
+ * and only a loaded step that had a `type` sends one back: a step made in the form has none.
+ */
+function apiStepOf(step: PlaybookFormStep, index: number) {
+  return {
+    step_id: step.step_id || `step-${index + 1}`,
+    order: step.order ?? index + 1,
+    agent_id: typeof step.agent_id === 'string' ? parseInt(step.agent_id, 10) : step.agent_id,
+    prompt_template: step.prompt_template,
+    ...(step.pass_to ? { pass_to: step.pass_to } : {}),
+    ...(step.pre_exec ? { pre_exec: step.pre_exec } : {}),
+    error_handling: step.error_handling || 'stop',
+    ...(step.review_gate ? { review_gate: toApiGate(step.review_gate) } : {}),
+    ...(step.type ? { type: step.type } : {}),
+  }
+}
+
+/** The same step as template_definition lists it. */
+function definitionStepOf(s: ReturnType<typeof apiStepOf>) {
+  return {
+    step_id: s.step_id,
+    order: s.order,
+    agent_id: s.agent_id,
+    prompt_template: s.prompt_template,
+    error_handling: s.error_handling,
+    ...(s.pass_to ? { pass_to: s.pass_to } : {}),
+    ...(s.pre_exec ? { pre_exec: s.pre_exec } : {}),
+    ...(s.review_gate ? { review_gate: s.review_gate } : {}),
+    ...(s.type ? { type: s.type } : {}),
+  }
+}
+
+/** A stored Playbook's steps as the editor holds them; a step's review gate loads with it (PRD-298). */
+export function formStepsFromApi(steps: readonly ApiPlaybookStep[] | null | undefined): PlaybookFormStep[] {
+  return (steps || []).map((step, idx) => ({
+    step_id: step.step_id || `step-${idx + 1}`,
+    order: step.order ?? idx + 1,
+    agent_id: step.agent_id != null ? String(step.agent_id) : '',
+    prompt_template: step.prompt_template || '',
+    pass_to: step.pass_to,
+    error_handling: step.error_handling || 'stop',
+    pre_exec: step.pre_exec || '',
+    ...(step.review_gate ? { review_gate: toApiGate(step.review_gate) } : {}),
+    ...(step.type ? { type: step.type } : {}),
+  }))
+}
 
 /**
  * Transforms frontend PlaybookFormValues into the API request body
@@ -41,29 +105,10 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
   }
 
   // Build steps array with required fields
-  const steps = data.steps.map((step, index) => ({
-    step_id: step.step_id || `step-${index + 1}`,
-    order: step.order ?? index + 1,
-    agent_id: typeof step.agent_id === 'string' ? parseInt(step.agent_id, 10) : step.agent_id,
-    prompt_template: step.prompt_template,
-    ...(step.pass_to ? { pass_to: step.pass_to } : {}),
-    ...(step.pre_exec ? { pre_exec: step.pre_exec } : {}),
-    error_handling: step.error_handling || 'stop',
-  }))
+  const steps = data.steps.map(apiStepOf)
 
   // Build template_definition from steps (backend expects this)
-  const templateDefinition = {
-    steps: steps.map((s) => ({
-      step_id: s.step_id,
-      order: s.order,
-      agent_id: s.agent_id,
-      prompt_template: s.prompt_template,
-      error_handling: s.error_handling,
-      ...(s.pass_to ? { pass_to: s.pass_to } : {}),
-      ...(s.pre_exec ? { pre_exec: s.pre_exec } : {}),
-    })),
-    version: '1.0',
-  }
+  const templateDefinition = { steps: steps.map(definitionStepOf), version: '1.0' }
 
   // Build execution_config matching backend expectations (timeouts in seconds)
   const executionConfig = {
@@ -155,6 +200,10 @@ function validateFormData(data: PlaybookFormValues): string | null {
       return `Step ${i + 1} must have a prompt template`
     }
   }
+
+  // PRD-298 §4.2: never send a review gate the backend would refuse.
+  const gateProblem = firstGateProblem(data.steps)
+  if (gateProblem) return gateProblem
 
   // JSON schema validation
   if (data.inputs && data.inputs.trim() !== '{}') {

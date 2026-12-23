@@ -12,7 +12,7 @@ only through ``core.auth.hybrid._resolve_sdk_key_context``: the board's ``requir
 * refused (403) when the key holds a scope its module's manifest no longer lists: a package replaced
   since the key was minted narrowed the scopes, and a key never holds more than its manifest lists. A
   key that holds fewer than the manifest now lists keeps working with what it has: a minted key is never
-  widened. Switching the module off and on again mints a key with the manifest's scopes;
+  widened. Rotating the module's key (or switching it off and on again) mints a key with the manifest's scopes;
 * while the module is read-only, GET, HEAD and OPTIONS pass and every other method is refused (403,
   with the reason);
 * a write that passes leaves one ``audit_logs`` row in the key's workspace before the route runs:
@@ -22,7 +22,7 @@ only through ``core.auth.hybrid._resolve_sdk_key_context``: the board's ``requir
 
 The widget plane (``api/widgets``) validates keys itself and has no read-only notion, and its session
 token outlives a key's revocation, so a module's key is refused there outright
-(``refuse_module_key_on_widget_plane``).
+(``refuse_on_widget_plane``).
 
 Imports of the module host are made inside the functions: this module is imported by
 ``core.auth.hybrid``, which loads before the services do.
@@ -35,6 +35,7 @@ from typing import Any, Optional
 from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from core.auth.scopes import AUDIT_READ
 from core.route_tree import route_template
 
 logger = logging.getLogger(__name__)
@@ -50,8 +51,9 @@ NOT_PRESENT = "This key belongs to the module {module}, which is not fully insta
 NOT_ON = "This key belongs to the module {module}, which is switched off in this workspace."
 READ_ONLY = "The module {module} is read-only in this workspace: its key may read, and not write. {reason}"
 NOT_RECORDED = "This module's request could not be recorded, so it was not carried out. Try again shortly."
+AUDIT_KEY_ONLY_READS = f"A key with {AUDIT_READ} reads the audit log and nothing else."
 SCOPES_CHANGED = ("This key belongs to the module {module}, whose scopes have changed since the key was made. "
-                  "Switch the module off and on again in this workspace to get a key with its current scopes.")
+                  "Rotate the module's key in this workspace to get a key with its current scopes.")
 WIDGET_PLANE = "This key belongs to the module {module}; a module's key can't call the widget routes."
 
 
@@ -71,8 +73,11 @@ def module_key_gate(db: Session, request: Request, record: Any) -> Optional[str]
     return module_id
 
 
-def refuse_module_key_on_widget_plane(record: Any) -> None:
-    """403 for a module's key on the widget plane; nothing for any other key."""
+def refuse_on_widget_plane(record: Any) -> None:
+    """403 on the widget plane, whose routes do not all ask for a scope, for a module's key and for one that reads the
+    audit log (PRD-313 US-401: it reads nothing else); nothing for any other key."""
+    if AUDIT_READ in (getattr(record, "permissions", None) or ()):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=AUDIT_KEY_ONLY_READS)
     module_id = getattr(record, "module_id", None)
     if module_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=WIDGET_PLANE.format(module=module_id))
@@ -121,5 +126,5 @@ def _record_write(db: Session, request: Request, record: Any, method: str) -> No
 
 __all__ = [
     "KEY_WRITE", "MODULE_ACTOR", "READ_METHODS", "SCOPES_CHANGED", "module_key_gate",
-    "refuse_module_key_on_widget_plane",
+    "refuse_on_widget_plane",
 ]

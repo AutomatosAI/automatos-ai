@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
 import { PremiumIcon } from '@/components/shared'
+import { agentHref } from '@/lib/agents/agent-address'
 import { apiClient } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import type { ActivityFeedItem } from '@/hooks/use-activity-api'
@@ -116,7 +117,7 @@ function getConfigureUrl(item: ActivityFeedItem): string | null {
     case 'chat':
       return null
     case 'routine':
-      return item.agent?.id ? `/agents?agent=${item.agent.id}` : null
+      return item.agent?.id ? agentHref(item.agent.id) : null
     case 'recipe':
       return item.source_id ? `/assignments?tab=playbooks&recipe=${item.source_id}` : null
     case 'mission':
@@ -239,7 +240,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
       await apiClient.post('/api/v1/tasks', {
         title: `Follow up: ${item.name}`,
         description:
-          `Created from a Command Centre activity item (${item.type}). ` +
+          `Created from a Command Center activity item (${item.type}). ` +
           (reason ? `Context: ${reason}` : ''),
         priority: 'high',
         source_type: 'activity',
@@ -287,6 +288,10 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
     }
   }
 
+  const isCardClickable =
+    (item.type === 'recipe' && Boolean(item.source_url)) ||
+    (Boolean(onViewItem) && item.type === 'routine')
+
   return (
     <motion.div
       initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
@@ -296,9 +301,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
       className={cn(isNew && !prefersReducedMotion && 'log-entry-new')}
     >
       <div
-        onClick={handleCardClick}
-        className={`glass-card card-glow border-l-[3px] ${typeConfig.borderColor} hover:border-primary/20 transition-all duration-300 p-3 sm:p-4 space-y-2 ${onViewItem && (item.type === 'recipe' || item.type === 'routine') ? 'cursor-pointer' : ''
-          }`}
+        className={`relative glass-card card-glow border-l-[3px] ${typeConfig.borderColor} hover:border-primary/20 transition-all duration-300 p-3 sm:p-4 space-y-2`}
       >
         {/* Row 1: Type + Name + Time */}
         <div className="flex items-center justify-between gap-2">
@@ -310,9 +313,19 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
               {typeConfig.label}
             </span>
             <span className="text-muted-foreground/50 shrink-0">·</span>
-            <span className="text-sm font-medium truncate">
-              {item.name}
-            </span>
+            {isCardClickable ? (
+              <button
+                type="button"
+                onClick={handleCardClick}
+                className="text-sm font-medium truncate text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 after:absolute after:inset-0"
+              >
+                {item.name}
+              </button>
+            ) : (
+              <span className="text-sm font-medium truncate">
+                {item.name}
+              </span>
+            )}
           </div>
           {relativeTime && (
             <span className="text-xs text-muted-foreground shrink-0">
@@ -384,7 +397,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
         )}
 
         {/* Actions */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-end gap-2 pt-1">
+        <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-end gap-2 pt-1">
           <Button
             variant="ghost"
             size="sm"

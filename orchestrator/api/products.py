@@ -4,7 +4,8 @@
 by the product's own id for that customer (``external_id``): the workspace carries ``settings.product_id``, starts
 with the product's roster, and gets a key of the product's type and scopes (``services/product_workspaces``). It
 answers 201 with a new workspace and 200 with one found. ``api_key`` is the workspace's new key, once; it is null
-when the product reuses keys and the workspace already has an active one.
+when the product reuses keys and the workspace already has an active one. ``agents`` names the roster's agents as
+they are in that workspace (``[{"id": <public id>, "name": ...}]``), on both answers.
 
 Its workspaces, by id (``services/product_lifecycle``, decision 25):
 
@@ -14,6 +15,14 @@ Its workspaces, by id (``services/product_lifecycle``, decision 25):
   and is purged after ``PRODUCT_CLOSE_GRACE_DAYS`` (7) unless it is restored. Closing it again changes nothing.
 - ``POST /api/products/{product_id}/workspaces/{workspace_id}/restore``: opens it again within the grace (409
   when it isn't closed, 410 when its grace has passed).
+- ``PATCH /api/products/{product_id}/workspaces/{workspace_id}``: its own monthly credit cap (``credit_cap``;
+  ``null``: back to the product's default), answered with the cap in force and what it spent this month.
+- ``GET /api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret``: ``{"secret": "whsec_…"}``,
+  the secret the workspace's run callbacks are signed with (``services/product_signing_secret``), made on first
+  use. It is the workspace's one secret, shared by design (PRD-274 decision 36): a member with ``workspace:manage``
+  reads the same one at ``GET /api/v1/callbacks/signing-secret`` and can rotate it. 404, with the body of
+  an unknown workspace, when the workspace is closed. Each read is in the owner workspace's audit log, written
+  before the secret is answered: 503, without it, when that row can't be written. Never cached (``no-store``).
 
 The caller is the product's server, with ``Authorization: Bearer <the product's key>`` (``core/models/products``),
 not a signed-in person, so these routes take no workspace context. A wrong key, or a product that doesn't exist,
@@ -26,7 +35,7 @@ import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -41,9 +50,12 @@ router = APIRouter(prefix="/api/products", tags=["Products"])
 EXTERNAL_ID_PATTERN = r"^[A-Za-z0-9._:@/-]{1,255}$"
 METADATA_MAX_BYTES = 8192
 DOMAINS_MAX = 50
+CAP_MAX = 100_000_000  # credits a month (a million dollars at Automatos prices): a typo's guard, not a plan
 BAD_KEY = "Invalid product key"
 CLOSED = "That workspace is closed. Restore it, or wait for its purge to make a new one."
 NOT_THEIRS = "This product has no workspace with that id."
+NOT_RECORDED = "The signing secret can't be read right now. Try again shortly."
+NO_STORE = "no-store"
 NOT_CLOSED = "That workspace isn't closed."
 PAST_GRACE = "That workspace's grace has passed; its purge is due, and it can't be restored."
 
@@ -112,6 +124,36 @@ def list_workspaces(include_closed: bool = Query(False), limit: int = Query(100,
     return {"workspaces": rows, "limit": limit, "offset": offset}
 
 
+@router.get("/{product_id}/workspaces/{workspace_id}/callback-signing-secret")
+def read_callback_signing_secret(workspace_id: UUID, request: Request, response: Response,
+                                 product: Product = Depends(the_product),
+                                 db: Session = Depends(get_db)) -> Dict[str, str]:
+    """The secret the workspace's run callbacks are signed with (made on first use), for the product's server to
+    check them by, never cached (``Cache-Control: no-store``). 404, as for an unknown workspace, when the workspace
+    is another's or closed; 503, without the secret, when the read can't be written to the audit log.
+
+    Shared by design (PRD-274 decision 36): a workspace has one signing secret, and the product that made it reads
+    it here with its own key. A member of the workspace with ``workspace:manage`` reads the same secret at
+    ``GET /api/v1/callbacks/signing-secret`` and can rotate it; a rotation leaves the product's stored copy stale
+    until the product reads it again. A product-made workspace starts with no member, but nothing stops one being
+    added (an install super-admin's invitation or waiting-list grant, or a sign-in hook). Whoever holds the secret
+    can sign a callback as the workspace, the product included, so a callback receiver the product must not be
+    able to sign for should not rely on a product-made workspace's secret."""
+    from core.security.client_ip import client_ip
+    from services.product_lifecycle import NotTheirs
+    from services.product_signing_secret import Caller, ReadNotRecorded, signing_secret_of
+
+    caller = Caller(ip_address=client_ip(request), user_agent=request.headers.get("user-agent"))
+    try:
+        secret = signing_secret_of(db, product, workspace_id, caller)
+    except NotTheirs as exc:
+        raise HTTPException(status_code=404, detail=NOT_THEIRS) from exc
+    except ReadNotRecorded as exc:
+        raise HTTPException(status_code=503, detail=NOT_RECORDED) from exc
+    response.headers["Cache-Control"] = NO_STORE
+    return {"secret": secret}
+
+
 @router.delete("/{product_id}/workspaces/{workspace_id}", status_code=202)
 def close_workspace(workspace_id: UUID, product: Product = Depends(the_product),
                     db: Session = Depends(get_db)) -> Dict[str, Any]:
@@ -138,3 +180,22 @@ def restore_workspace(workspace_id: UUID, product: Product = Depends(the_product
         raise HTTPException(status_code=409, detail=NOT_CLOSED) from exc
     except PastGrace as exc:
         raise HTTPException(status_code=410, detail=PAST_GRACE) from exc
+
+
+class CapRequest(BaseModel):
+    credit_cap: Optional[int] = Field(..., ge=1, le=CAP_MAX,
+                                      description="Credits this workspace may spend a calendar month (UTC); "
+                                                  "null: the product's default")
+
+
+@router.patch("/{product_id}/workspaces/{workspace_id}")
+def set_workspace_cap(workspace_id: UUID, body: CapRequest, product: Product = Depends(the_product),
+                      db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Sets one workspace's monthly credit cap; a capped workspace's platform-key work stops at it, as it does at
+    an owner's empty balance, with the code ``workspace_cap_reached``."""
+    from services.product_lifecycle import NotTheirs, set_cap
+
+    try:
+        return set_cap(db, product, workspace_id, body.credit_cap)
+    except NotTheirs as exc:
+        raise HTTPException(status_code=404, detail=NOT_THEIRS) from exc

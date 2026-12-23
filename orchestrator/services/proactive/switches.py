@@ -1,7 +1,8 @@
 """PRD-268 §6.9, FR-13, K7 — the switches a check-in reads at its start, each failing closed.
 
 * **The platform mode**: ``off``, ``shadow`` or ``live``, the system setting ``proactive.mode``
-  (a super admin's), read strictly (``core.llm.manager.read_system_setting``). No row takes
+  (a super admin's), read strictly through the settings resolver, in the order its register entry
+  declares with its environment twin ``PROACTIVE_MODE_DEFAULT``. No value takes
   ``config.PROACTIVE_MODE_DEFAULT`` ('off'). A value that is none of the three, or a read
   that cannot complete, is off, as Socials reads its master switch
   (``modules.socials.settings.socials_master_enabled``).
@@ -65,13 +66,21 @@ def read_mode(value: Any) -> str:
     return mode if mode in MODES else MODE_OFF
 
 
-def platform_mode() -> str:
-    """The platform mode. No row is ``config.PROACTIVE_MODE_DEFAULT``; a read that cannot
-    complete is off, and logged."""
-    from core.llm.manager import read_system_setting
+def _mode_setting() -> Any:
+    """``proactive.mode`` in the settings resolver's order (PRD-293 D24): a value set here, else
+    ``PROACTIVE_MODE_DEFAULT`` where the environment sets it (alone while the install's lock is on),
+    else the stored value, else ``config.PROACTIVE_MODE_DEFAULT``. Read strictly: a failed read raises."""
+    from core.settings_register.resolver import setting_value
 
+    default = config.PROACTIVE_MODE_DEFAULT
+    return setting_value(SETTINGS_CATEGORY, KEY_MODE, default, default, strict=True)
+
+
+def platform_mode() -> str:
+    """The platform mode (``_mode_setting``). No value is ``config.PROACTIVE_MODE_DEFAULT``; a read that
+    cannot complete is off, and logged."""
     try:
-        stored = read_system_setting(SETTINGS_CATEGORY, KEY_MODE)
+        stored = _mode_setting()
     except Exception:  # noqa: BLE001 — a read that did not complete fails closed
         logger.exception("[proactive] the %s.%s setting could not be read: check-ins are off",
                          SETTINGS_CATEGORY, KEY_MODE)

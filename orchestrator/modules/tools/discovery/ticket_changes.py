@@ -55,11 +55,9 @@ def guarded_and_recorded(kind: str) -> Callable[[Handler], Handler]:
 
 def _targets(params: Mapping[str, Any]) -> List[int]:
     ids = params.get("task_ids") if params.get("task_ids") not in (None, []) else [params.get("task_id")]
-    return [int(i) for i in ids or [] if _is_id(i)]
+    from services.ticket_numbers import card_id   # read as the handler reads it: one it can't read, it refuses
 
-
-def _is_id(value: Any) -> bool:
-    return (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, str) and value.isdigit())
+    return [i for i in (card_id(ref) for ref in ids or []) if i is not None]
 
 
 def _closing(kind: str, params: Mapping[str, Any]) -> bool:
@@ -144,9 +142,14 @@ def _append(db: Session, workspace_id: Any, notes: Mapping[int, str]) -> None:
 
 def _actor(db: Session) -> Tuple[str, str]:
     """Who made the change, as the ticket's notes say it, and ", in chat" when a chat
-    turn made it (the usage scope names the lane and the agent)."""
+    turn made it (the usage scope names the lane and the agent). PRD-299 wave 2: on a server key's turn,
+    the key (``sdk:<key id>``): no agent and no person made it."""
     from core.llm.usage_context import LANE_CHAT, current_usage_scope
+    from core.security.surface import server_key_principal
 
+    key = server_key_principal()
+    if key:
+        return key, ""
     scope = current_usage_scope() or {}
     name = _agent_name(db, scope.get("agent_id")) if scope.get("agent_id") else None
     in_chat = scope.get("request_type") == LANE_CHAT

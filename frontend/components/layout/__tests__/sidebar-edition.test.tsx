@@ -10,7 +10,8 @@
  * module's entry takes the served icon and the default colour), an admin's own icon through the
  * served icon_key, the Chat History button, collapsing on click, and its own Docs and Settings
  * links at the foot (Settings for everyone). What changes: it says "Command Centre", and an entry
- * is active on its sub-pages through the one resolver.
+ * is active on its sub-pages through the one resolver; Settings is lit on every section address
+ * (PRD-293 §4.4).
  */
 import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -18,6 +19,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { BarChart3, Box, Database, MessageCircle, Radar } from 'lucide-react'
 
 import type { MenuDocument } from '@/lib/menu/types'
+import { withSubEntryHrefs } from '../nav-sub-entries/__tests__/drawn-hrefs'
 import { CORE_HREFS, CORE_MENU, menuWithModule, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 
 // Dynamic imports transform the whole rail (framer-motion, lucide) on first use;
@@ -47,6 +49,7 @@ async function renderSidebar(served: Served, edition: 'local' | 'saas' = 'saas',
   return render(<Sidebar collapsed={false} onToggle={onToggle} />)
 }
 
+/** Every link on the rail, sub-entries included (PRD-291 §4.10: drawn under their entry, `hidden` while closed). */
 function railHrefs(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('nav a')).map((a) => a.getAttribute('href') ?? '')
 }
@@ -71,16 +74,16 @@ afterEach(() => {
 describe('the classic rail draws the served menu', () => {
   it("draws core's entries in the served order, and says Command Centre", async () => {
     const { container } = await renderSidebar(CORE_MENU)
-    expect(railHrefs(container)).toEqual(CORE_HREFS)
-    expect(screen.getByText('Command Centre')).toBeInTheDocument()
-    expect(screen.queryByText('Command Center')).toBeNull()
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
+    expect(screen.getByText('Command Center')).toBeInTheDocument()
+    expect(screen.queryByText('Command Centre')).toBeNull()
     expect(screen.getByText('Team Management')).toBeInTheDocument()
     expect(screen.getByText('Workspace Admin')).toBeInTheDocument()
   })
 
   it("draws the local edition's menu as served (no Team, no Workspace Admin), keeping Analytics", async () => {
     const { container } = await renderSidebar(menuWithout(CORE_MENU, ['team', 'admin']), 'local')
-    expect(railHrefs(container)).toEqual(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces'))
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS.filter((h) => h !== '/team' && h !== '/admin/workspaces')))
     expect(screen.getByText('Analytics')).toBeInTheDocument()
     expect(screen.queryByText('Team Management')).toBeNull()
     expect(screen.queryByText('Workspace Admin')).toBeNull()
@@ -88,7 +91,7 @@ describe('the classic rail draws the served menu', () => {
 
   it('applies no edition, role or plan filter of its own', async () => {
     const { container } = await renderSidebar(CORE_MENU, 'local')
-    expect(railHrefs(container)).toEqual(CORE_HREFS)
+    expect(railHrefs(container)).toEqual(withSubEntryHrefs(CORE_HREFS))
   })
 
   it('keeps each core entry\'s classic icon and colour, whatever icon the menu names', async () => {
@@ -105,7 +108,7 @@ describe('the classic rail draws the served menu', () => {
 
   it("draws a module's entry after core's, with the default icon and colour", async () => {
     const { container } = await renderSidebar(menuWithModule(CORE_MENU))
-    expect(railHrefs(container)).toEqual([...CORE_HREFS, '/m/automatos/example'])
+    expect(railHrefs(container)).toEqual([...withSubEntryHrefs(CORE_HREFS), '/m/automatos/example'])
     expect(screen.getByText('Example')).toBeInTheDocument()
     expect(railIcon(container, '/m/automatos/example')?.innerHTML).toBe(shapesOf(Box))
     expect(railIcon(container, '/m/automatos/example')).toHaveClass('text-muted-foreground')
@@ -149,7 +152,22 @@ describe('the classic rail draws the served menu', () => {
     const { container } = await renderSidebar(menuWithout(CORE_MENU, ['settings', 'docs']))
     expect(container.querySelector('a[href="https://docs.automatos.app"]')).toHaveAttribute('target', '_blank')
     expect(container.querySelector('a[href="/settings"]')).not.toBeNull()
-    expect(screen.getByText('Profile, API keys, preferences')).toBeInTheDocument()
+    expect(screen.getByText('Your profile, the workspace and the install')).toBeInTheDocument()
+  })
+
+  it.each(['/settings', '/settings/profile', '/settings/api-keys', '/settings/cloud-sync'])(
+    'marks its Settings link active on %s (PRD-293 §4.4)',
+    async (pathname) => {
+      nav.pathname = pathname
+      const { container } = await renderSidebar(CORE_MENU)
+      expect(container.querySelector('a[href="/settings"]')).toHaveClass('bg-primary/10')
+    },
+  )
+
+  it('leaves its Settings link unlit off Settings', async () => {
+    nav.pathname = '/settings-elsewhere'
+    const { container } = await renderSidebar(CORE_MENU)
+    expect(container.querySelector('a[href="/settings"]')).not.toHaveClass('bg-primary/10')
   })
 
   it('says so and offers to try again when no menu could be loaded and none is kept', async () => {

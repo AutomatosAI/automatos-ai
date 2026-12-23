@@ -90,7 +90,7 @@ export function SheetArtifact({ content, metadata }: SheetArtifactProps) {
       <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-card/50 p-4 md:flex-row md:items-center md:justify-between dark:border-gray-800/60 dark:bg-background/30">
         <div className="flex items-center gap-2">
           <div className="relative w-full md:w-80">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => {
