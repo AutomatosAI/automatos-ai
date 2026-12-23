@@ -444,19 +444,14 @@ async def _compose_for_maker(
     dashboard_id: Any,
     work: Any,
 ) -> Dict[str, Any]:
-    """Run ``draft_states`` once for a server key / unattended agent, wire neutral multi-series, and return."""
+    """Run ``draft_states`` once for a server key / unattended agent and return the document as composed. Since 23 Dec
+    2026 its series charts are not rebuilt from the trials' series, as a person's are (``_expand_human_multi_series``):
+    one chart line per series the source answered would tell a key or an agent how many there were."""
     from services.dashboards.draft import draft_states
     from services.dashboards.figureless import FEEDS_KEY, feeds_said
 
     checked_draft, states = await draft_states(caller, built.document, dashboard_id, db_work=work, ctx=None)
-    series_by_key = {
-        tile.asked.key: raw
-        for tile in telemetry_series_tiles(built)
-        if (raw := multi_series_from_trial(states.get(tile.asked.key) or {})) is not None
-    }
-    if series_by_key:
-        built = await work(rebuild_composed_multi_series, caller, built, series_by_key)
-    final_doc = built.document if series_by_key else checked_draft.document
+    final_doc = checked_draft.document
     said = feeds_said(states, final_doc)
     feeds = {
         key: {name: entry[name] for name in makers_tools.CHECKED_FEED_KEYS if entry.get(name) is not None}

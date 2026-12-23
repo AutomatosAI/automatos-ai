@@ -226,7 +226,8 @@ def test_compose_dashboard_tool_multiseries_d7_agent_grants_and_maker_mode(db, w
     )
     assert res_viewer["success"] is False
 
-    # 5. Maker mode (server key): runs REAL draft_states ONCE (zero double-trialing, P1-2) and returns neutral Series 1..N
+    # 5. Maker mode (server key): runs REAL draft_states ONCE (zero double-trialing, P1-2) and returns the chart as
+    # composed (since 23 Dec 2026): one line named for the tile, never one per series the trial answered
     from services.dashboards import draft as draft_svc
     from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 
@@ -261,7 +262,7 @@ def test_compose_dashboard_tool_multiseries_d7_agent_grants_and_maker_mode(db, w
     assert res_maker["success"] is True and "document" in res_maker
     assert maker_runs == ["http_requests"]
     maker_chart = next(c for c in res_maker["document"]["createSurface"]["components"] if c["id"] == "http_requests")
-    assert [s["label"] for s in maker_chart["series"]] == ["Series 1", "Series 2"]
+    assert [s["label"] for s in maker_chart["series"]] == ["HTTP Requests"]
 
     # 6. JSON-string tiles & JSON-string tile items decoded cleanly (P1-3)
     import json
