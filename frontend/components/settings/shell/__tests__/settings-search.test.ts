@@ -49,10 +49,10 @@ describe('the setting entries (US-413)', () => {
       .toBe('/settings/models#setting-embeddings.rag_recency_prior')
   })
 
-  it('does not offer a setting no page draws, which would land on nothing (PRD-315 1.11)', () => {
-    const found = settingsOf(operator).map((entry) => entry.label)
-    expect(found).not.toContain('Series approval')
-    expect(found).not.toContain('Media spend a month (USD)')
+  it('offers series approval and the monthly media cap, at their rows on Socials (PRD-315)', () => {
+    const hrefOf = (label: string) => settingsOf(viewer).find((entry) => entry.label === label)?.href
+    expect(hrefOf('Series approval')).toBe('/settings/socials#setting-workspace.socials.series_approval')
+    expect(hrefOf('Media spend a month (USD)')).toBe('/settings/socials#setting-workspace.socials.media_monthly_cap_usd')
   })
 
   it('never names a setting of a section the person does not have', () => {
