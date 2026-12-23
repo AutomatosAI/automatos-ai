@@ -17,7 +17,7 @@ calendar month (UTC), so one customer can't spend the owner's whole balance and 
   and once when it reaches it, on its ``credits_low`` / ``credits_exhausted`` destinations, naming the workspace
   by its external id. A changed cap, the workspace's own or its product's default, starts them again and is
   checked at once (``cap_changed``, ``default_changed``): a cap set below the month's spend stops the work, so no
-  later debit would tell the owner.
+  later debit would tell the owner. One that reached nobody is owed, and each meter run tries it again (``owed``).
 
 Calls on a workspace's own keys are never metered, so never capped.
 """
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, List, Mapping, Optional
+from typing import Any, List, Mapping, Optional, Set
 
 from sqlalchemy import text
 
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 SETTING = "product_credit_cap"  # a workspace's own cap, in its settings
 NEAR_SHARE = 0.8
-LEVEL_NONE, LEVEL_NEAR, LEVEL_REACHED = 0, 1, 2
+LEVEL_OWED, LEVEL_NONE, LEVEL_NEAR, LEVEL_REACHED = -1, 0, 1, 2
 _MONTH = "CAST(date_trunc('month', now() AT TIME ZONE 'utc') AS date)"
 _PRODUCT_CAP = text("SELECT workspace_monthly_credit_cap FROM products WHERE id = CAST(:product AS uuid)")
 _SPENT = text(f"SELECT credits, notified_level FROM product_workspace_spend "  # noqa: S608 — a constant, no input
@@ -44,6 +44,11 @@ _COUNT = text(f"INSERT INTO product_workspace_spend (workspace_id, month, credit
 # Conditional, so of two meter runs that both see a new level only the one that moves the row sends the notice.
 _NOTIFIED = text(f"UPDATE product_workspace_spend SET notified_level = :level "  # noqa: S608 — a constant
                  f"WHERE workspace_id = CAST(:ws AS uuid) AND month = {_MONTH} AND notified_level < :level")
+# A notice that reached nobody, unless the level has moved since.
+_OWE = text(f"UPDATE product_workspace_spend SET notified_level = {LEVEL_OWED} "  # noqa: S608 — a constant
+            f"WHERE workspace_id = CAST(:ws AS uuid) AND month = {_MONTH} AND notified_level = :level")
+_OWED = text(f"SELECT workspace_id FROM product_workspace_spend "  # noqa: S608 — a constant
+             f"WHERE month = {_MONTH} AND notified_level = {LEVEL_OWED}")
 # A changed cap starts the month's notices again, so the owner hears when the workspace reaches the new one.
 _RENOTIFY = text(f"UPDATE product_workspace_spend SET notified_level = 0 "  # noqa: S608 — a constant
                  f"WHERE workspace_id = CAST(:ws AS uuid) AND month = {_MONTH}")
@@ -129,9 +134,14 @@ def _level(spent: int, cap: int) -> int:
     return LEVEL_NEAR if spent >= cap * NEAR_SHARE else LEVEL_NONE
 
 
+def owed(db: Any) -> Set[str]:
+    """The workspaces whose last cap notice reached nobody, for the meter to check again."""
+    return {str(row[0]) for row in db.execute(_OWED)}
+
+
 def check_cap_notices(db: Any, workspace_id: Any) -> Optional[int]:
     """Tells the owner, once a month each, when the workspace reaches 80% of its cap and its cap. Returns the
-    level told, or None. Commits."""
+    level told, or None. A notice that reached nobody is left owed. Commits."""
     from core.models.workspaces import Workspace
 
     workspace = db.query(Workspace).get(workspace_id)
@@ -142,17 +152,21 @@ def check_cap_notices(db: Any, workspace_id: Any) -> Optional[int]:
     if row is None:
         return None
     level = _level(int(row[0]), cap)
-    if level <= int(row[1]):
+    if level == LEVEL_NONE or level <= int(row[1]):
         return None
     if db.execute(_NOTIFIED, {"ws": str(workspace_id), "level": level}).rowcount == 0:
         db.rollback()  # another run recorded this level first, and tells the owner
         return None
-    db.commit()
-    _notify_owner(db, workspace, level, int(row[0]), cap)
+    db.commit()  # before the notice goes out: a slow send must not hold the row that each debit updates
+    if _notify_owner(db, workspace, level, int(row[0]), cap):
+        db.execute(_OWE, {"ws": str(workspace_id), "level": level})
+        db.commit()
+        return None
     return level
 
 
-def _notify_owner(db: Any, workspace: Any, level: int, spent: int, cap: int) -> None:
+def _notify_owner(db: Any, workspace: Any, level: int, spent: int, cap: int) -> bool:
+    """Sends the notice; whether it failed to reach the owner (one they have turned off didn't fail)."""
     from core.services.notification_dispatcher import NotificationDispatcher
     from services.credits.alerts import EVENT_LOW, EVENT_OUT
     from services.credits.payer import payer_of
@@ -166,8 +180,11 @@ def _notify_owner(db: Any, workspace: Any, level: int, spent: int, cap: int) -> 
         event, title = EVENT_LOW, f"A product workspace is near its monthly cap: {who}"
         message = f"{who} has spent {spent} of its {cap}-credit cap this month."
     try:
-        asyncio.run(NotificationDispatcher(db, payer_of(db, workspace)).dispatch(
+        sent = asyncio.run(NotificationDispatcher(db, payer_of(db, workspace)).dispatch(
             event_type=event, title=title, message=message, status="warning"))
         db.commit()  # the dispatcher leaves the in-app notice to its caller's commit
+        return bool(sent.get("undelivered"))
     except Exception:  # noqa: BLE001 — a notice that can't be sent never stops the meter
-        logger.exception("[credits] cap notice for workspace %s not sent", workspace.id)
+        logger.exception("[credits] cap notice for %s not sent", who)
+        db.rollback()
+        return True

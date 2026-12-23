@@ -149,7 +149,7 @@ def meter_pending(db: Any) -> int:
     balance alerts. Returns how many calls were debited."""
     from services.credits.alerts import check_alerts
 
-    from services.credits.caps import check_cap_notices
+    from services.credits.caps import check_cap_notices, owed
 
     debited, touched, spent_in, after_id = 0, set(), set(), 0
     for _ in range(MAX_BATCHES):
@@ -163,7 +163,7 @@ def meter_pending(db: Any) -> int:
     for workspace_id in sorted(touched):
         check_alerts(db, workspace_id)
     products_workspaces = {ws for ws, payer in paying_workspaces(db, spent_in).items() if payer != ws}
-    for workspace_id in sorted(products_workspaces):  # a product's workspace: its cap notices (caps.py)
+    for workspace_id in sorted({str(ws) for ws in products_workspaces} | owed(db)):  # their cap notices (caps.py)
         check_cap_notices(db, workspace_id)
     return debited
 

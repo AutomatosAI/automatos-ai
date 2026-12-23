@@ -206,3 +206,34 @@ def test_the_manager_records_each_call_under_its_charge_class():
     start = src.index("def _record_usage(")
     body = src[start:start + 2500]
     assert "usage_scope(charge_class=call_class(self._credit_purpose()))" in body
+
+
+@pytest.mark.parametrize("counts, credits", [
+    ({"input_tokens": 150_000, "output_tokens": 100, "cache_read_tokens": 150_000}, None),
+    ({"input_tokens": 150_000, "output_tokens": 100, "cache_write_tokens": 60_000, "cache_read_tokens": 20_000}, None),
+    ({"input_tokens": 150_000, "output_tokens": 100}, None),
+    ({"input_tokens": 150_000, "output_tokens": 100, "cache_read_tokens": 150_000, "reported_cost": 0.07}, 7),
+    ({}, 0),
+], ids=["all cached", "part written, part read", "none cached", "the provider's own figure", "no usage"])
+@pytest.mark.parametrize("model", ["claude-sonnet-4-6", "claude-haiku-5-5"])
+def test_an_ask_counts_a_cached_prompt_as_the_meter_charges_it(balance, model, counts, credits):
+    from core.llm.clients.base import LLMConfig, LLMProvider
+    from core.llm.manager import LLMManager, estimate_cost_usd
+    from core.llm.usage_counts import UsageCounts
+    from core.llm.usage_tracker import price_call
+    from services.credits.routing import credits_for
+
+    used = UsageCounts(**counts)
+    manager = LLMManager.__new__(LLMManager)
+    manager.config = LLMConfig(provider=LLMProvider.ANTHROPIC, model=model, api_key="unused")
+    manager._tracking_ctx = {"workspace_id": "ws-1"}
+    if credits is None:  # the usage row's own price, which the meter reads
+        listed = {"model_id": model, "input_per_1k": estimate_cost_usd(model, 1000, 0),
+                  "output_per_1k": estimate_cost_usd(model, 0, 1000)}
+        credits = credits_for(sum(price_call(
+            listed, provider="anthropic",
+            input_tokens=used.input_tokens, output_tokens=used.output_tokens,
+            cache_read_tokens=used.cache_read_tokens, cache_write_tokens=used.cache_write_tokens)))
+    with asks.ask_scope("chat", workspace_id="ws-1") as ask:
+        manager._note_ask_cost(used)
+        assert ask.spent_credits == credits

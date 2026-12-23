@@ -18,7 +18,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import Text, cast, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from config import config
 from core.models.products import Product
@@ -129,16 +130,16 @@ def set_cap(db: Any, product: Product, workspace_id: Any, cap: Optional[int]) ->
     owner at once when the month's spend is already near or past the new cap. Commits."""
 
     workspace = theirs(db, product, workspace_id)
-    settings = dict(workspace.settings or {})
-    if cap is None:
-        settings.pop(SETTING, None)
-    else:
-        settings[SETTING] = int(cap)
     before = (workspace.settings or {}).get(SETTING)
-    if settings.get(SETTING) != before:
+    if cap != before:
         cap_changed(db, workspace.id)
-        workspace.settings = settings
+        # Only this key, in SQL: a setting saved since the row was read must stay.
+        kept = func.coalesce(Workspace.settings, cast({}, JSONB))
+        db.query(Workspace).filter(Workspace.id == workspace.id).update(
+            {Workspace.settings: kept.op("-")(cast(SETTING, Text)) if cap is None else kept.op("||")(cast({SETTING: int(cap)}, JSONB))},
+            synchronize_session=False)
         db.commit()
+        db.refresh(workspace)
         _audit(db, product, workspace, "cap_set", before=before, after=cap)
         check_cap_notices(db, workspace.id)
     return {**view(workspace, product), "spent_this_month": spent_this_month(db, workspace.id)}
