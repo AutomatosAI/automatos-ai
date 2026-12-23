@@ -4,7 +4,10 @@
  *   changed them, its test cases and runs, and nothing to reset to; a test run opens in place, with no address;
  * - it starts with the words typed on the page behind, and saves them as a draft;
  * - the page behind is told once, on close, which words went live, and not told when none did;
- * - closing with a text not saved asks: Stay keeps it, Discard drops it, Save saves the draft and closes;
+ * - opened again, it reads everything again, since the page behind changes the same words; a draft older than the
+ *   words in use says so;
+ * - closing with a text not saved asks: Stay keeps it, Discard drops it, Save saves the draft and closes; it says what
+ *   becomes of the words typed behind; leaving the browser tab asks too; the keyboard goes back to the button;
  * - a case gives exactly the values the prompt reads; a test says who pays; the install's gate is said before it refuses;
  * - words nobody has changed yet have no version and say so; a reader changes nothing; a failed read says why.
  */
@@ -15,21 +18,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/agents/12/persona',
+}))
 vi.mock('next/dynamic', async () => ({ default: (await import('./prompts-double')).dynamicAsLazy }))
 
-import { NEEDS_A_PASSING_TEST, NOTHING_CHANGED_YET, NOT_PASSED, NO_VERSION_YET_LINE, WORDS_IN_USE } from '@/components/settings/sections/prompts/copy'
+import {
+  NEEDS_A_PASSING_TEST, NOTHING_CHANGED_YET, NOT_PASSED, NO_VERSION_YET_LINE, WORDS_IN_USE, liveSince,
+} from '@/components/settings/sections/prompts/copy'
 import {
   CASE, DRAFT_TEXT, RUN_DONE, versionsWith,
 } from '@/components/settings/sections/prompts/__tests__/prompts-fixtures'
-import { HELD_LINE, READ_FAILED, VERSIONS_AND_TESTS } from '../copy'
+import { HELD_LINE, READ_FAILED, REPLACED_BEHIND, TYPED_BEHIND, VERSIONS_AND_TESTS } from '../copy'
 import { VersionsAndTests, type VersionsAndTestsProps } from '../versions-and-tests'
+// Loaded here, so the first test does not wait for the dialog's modules inside its own time limit.
+import '../workspace-prompt-dialog'
 import { DRAFT_ID, IN_USE, PERSONA_AT, promptAnswer, sent, servePrompt } from './prompts-double'
 
 const CLOSE_ASKS = 'workspace-prompt-close-dialog'
 
 function show(props: Partial<VersionsAndTestsProps> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } }) // as the app's
   const onChanged = vi.fn()
   render(
     <QueryClientProvider client={client}>
@@ -128,6 +137,34 @@ describe('the dialog', () => {
   })
 })
 
+describe('words the page behind changed since', () => {
+  const EDITED = { ...versionsWith(null)[1], id: 'v14', version_number: 14, content: 'Edited on the page.' }
+
+  function editedOnThePage(versions: readonly unknown[]) {
+    servePrompt(api.request, PERSONA_AT, {
+      [`GET ${PERSONA_AT}`]: promptAnswer({ active_version_number: 14, content: EDITED.content }),
+      [`GET ${PERSONA_AT}/versions`]: versions,
+    })
+  }
+
+  it('are read when the dialog is opened again, however recent the last read', async () => {
+    const { dialog } = await openIt()
+    press(dialog, 'Close')
+    await closed()
+    editedOnThePage([EDITED])
+    fireEvent.click(screen.getByText(VERSIONS_AND_TESTS))
+    const again = within(await screen.findByTestId('workspace-prompt-dialog'))
+    expect(await again.findByLabelText('Text')).toHaveValue(EDITED.content)
+  })
+
+  it('are said beside a draft saved before them', async () => {
+    editedOnThePage([EDITED, versionsWith(null)[0]])
+    const { dialog } = await openIt()
+    expect(dialog.getByLabelText('Text')).toHaveValue(DRAFT_TEXT)
+    expect(dialog.getByTestId('prompt-text-card')).toHaveTextContent(liveSince(14))
+  })
+})
+
 describe('what the page behind gives and is told', () => {
   it('starts with the words typed there and saves them as a draft', async () => {
     const { dialog, onChanged } = await openIt({ unsavedWords: 'Be brief.' })
@@ -178,6 +215,47 @@ describe('closing with a text not saved', () => {
     expect(sent(api.request, 'POST', `${PERSONA_AT}/versions`)).toBeUndefined()
   })
 
+  it('says the words typed behind stay there, or that the version that went live takes their place', async () => {
+    const { dialog } = await openIt({ unsavedWords: 'Be brief.' })
+    press(dialog, 'Close')
+    const asks = within(await screen.findByTestId(CLOSE_ASKS))
+    expect(asks.getByText(new RegExp(TYPED_BEHIND))).toBeInTheDocument()
+    press(asks, 'Stay')
+    await waitFor(() => expect(screen.queryByTestId(CLOSE_ASKS)).toBeNull())
+
+    press(within(dialog.getByTestId('version-11')), 'Roll back to this')
+    const reason = within(await screen.findByTestId('reason-dialog'))
+    type(reason, 'Reason', 'It was better')
+    press(reason, 'Roll back')
+    await waitFor(() => expect(screen.queryByTestId('reason-dialog')).toBeNull())
+    press(dialog, 'Close')
+    expect(within(await screen.findByTestId(CLOSE_ASKS)).getByText(new RegExp(REPLACED_BEHIND))).toBeInTheDocument()
+  })
+
+  it('leaving the browser tab asks too', async () => {
+    const { dialog } = await openIt()
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(leave()).toBe(false)
+    type(dialog, 'Text', 'Half a thought')
+    await waitFor(() => expect(leave()).toBe(true))
+  })
+
+  it('gives the keyboard back to the button', async () => {
+    show()
+    const button = screen.getByText(VERSIONS_AND_TESTS)
+    button.focus()
+    fireEvent.click(button)
+    const dialog = within(await screen.findByTestId('workspace-prompt-dialog'))
+    await dialog.findByTestId('prompt-text-card')
+    press(dialog, 'Close')
+    await closed()
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
   it('Save saves the draft and closes', async () => {
     const { asks } = await typeAndClose()
     press(asks, 'Save')
@@ -217,9 +295,9 @@ describe('test cases and tests', () => {
     const row = within(await dialog.findByTestId(`test-case-${CASE.id}`))
     press(row, 'Edit')
     press(within(dialog.getByTestId('test-case-form')), 'Save case')
-    await waitFor(() => expect(sent(api.request, 'PUT', `${PERSONA_AT}/cases/${CASE.id}`)).toMatchObject({
-      input: { input: 'Week 50', previous_steps: '', topic: '' },
-    }))
+    await waitFor(() => expect(sent(api.request, 'PUT', `${PERSONA_AT}/cases/${CASE.id}`)).toBeDefined())
+    const { input } = sent(api.request, 'PUT', `${PERSONA_AT}/cases/${CASE.id}`) as { input: unknown }
+    expect(input).toEqual({ input: 'Week 50', previous_steps: '', topic: '' })
   })
 
   it('says the workspace pays, and opens the run it starts in place', async () => {

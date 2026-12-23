@@ -13,6 +13,7 @@ import pytest
 from core.services.playbook_placeholders import placeholder_names, step_prompt
 from core.services.prompt_test_runner import CaseRefused
 from modules.context.modes import ContextMode
+from services.step_lessons import playbook_step_prompt
 from services.workspace_prompts import render
 from services.workspace_prompts.cases import names_read
 from services.workspace_prompts.render import CASE_LEAVES_OUT, StepCall
@@ -24,7 +25,9 @@ from tests.helpers_prd294_renderers import TOOL, WORKSPACE, content, offline, st
 ADA = NS(id=7, name="Ada", workspace_id=WORKSPACE, slug="ada", is_system_agent=False, use_custom_persona=True,
          custom_persona_prompt="You are Ada, the old one.", persona=None, persona_id=None, description="",
          agent_type="custom", configuration={})
+PLAYBOOK_ID = 12
 LESSON = "The owner's note: no emojis."
+HINT = "Use GMAIL_SEND_EMAIL."
 APP_ACTION = {"type": "function", "function": {"name": "GMAIL_SEND_EMAIL", "parameters": {}}}
 GENERIC = {"type": "function", "function": {"name": render.GENERIC_APP_TOOL, "parameters": {}}}
 
@@ -52,7 +55,9 @@ def test_a_step_is_named_by_its_id_where_that_can_stand_in_an_address():
 def test_only_steps_with_a_prompt_have_words_and_changing_one_leaves_the_stored_steps_alone():
     stored = [{"step_id": "s1", "prompt_template": "Read"}, {"step_id": "doc", "type": "document"},
               {"step_id": "s1", "prompt_template": "Twice"}]
-    assert [(words.key, words.index, words.prompt) for words in steps_with_words(stored)] == [("s1", 0, "Read")]
+    first, second = steps_with_words(stored)
+    assert (first.key, first.index, first.prompt) == ("s1", 0, "Read")
+    assert (second.index, second.prompt, len(second.key)) == (2, "Twice", DIGEST_CHARS), "one id, two steps: both seen"
     assert steps_with_words(None) == []
     changed = with_step_words(stored, 0, "Read them all")
     assert (changed[0]["prompt_template"], stored[0]["prompt_template"], changed[1:]) == ("Read them all", "Read", stored[1:])
@@ -88,7 +93,7 @@ def test_a_step_that_names_nothing_is_told_what_the_run_was_given_ahead_of_its_t
 
 def _call(place=1, **fields):
     steps = ({"step_id": "s1", "order": 1, "output_key": "answer_1"}, {"step_id": "s2", "order": 2, **fields})
-    return StepCall(agent_id=ADA.id, playbook_name="Weekly", steps=steps, place=place,
+    return StepCall(agent_id=ADA.id, playbook_id=PLAYBOOK_ID, playbook_name="Weekly", steps=steps, place=place,
                     output_keys=("answer_1",) if place else ())
 
 
@@ -118,7 +123,7 @@ def test_a_review_steps_test_asks_for_the_verdict_its_run_asks_for():
 @pytest.fixture
 def a_step(offline, monkeypatch):  # noqa: F811
     """The outside of a step's build: its agent, its lessons, its context and its connected apps."""
-    state = NS(built=[], told=[], apps=NS(tools=[APP_ACTION], app_names=["gmail"]), offline=offline)
+    state = NS(built=[], told=[], apps=NS(tools=[APP_ACTION], app_names=["gmail"]), hints=None, offline=offline)
 
     class _Context:
         def __init__(self, db):
@@ -129,7 +134,7 @@ def a_step(offline, monkeypatch):  # noqa: F811
             return NS(system_prompt=f"You are {asked['agent'].name}.", tools=[TOOL, GENERIC])
 
     async def lookup(_search, step):
-        return state.apps
+        return state.hints if step.endswith("action hints") else state.apps
 
     def lessons(bound):
         state.told.append(bound)
@@ -164,6 +169,7 @@ def test_a_steps_call_is_its_runs_words_lessons_place_and_tools(a_step):
     assert _names(call) == ["platform_execute", "GMAIL_SEND_EMAIL", "scratchpad_write", "scratchpad_read"]
     [bound] = a_step.told
     assert (bound["step_order"], bound["total_steps"], bound["recipe_execution_id"]) == (2, 2, None)
+    assert bound["playbook_id"] == PLAYBOOK_ID
     assert all(session.ended == ["rollback", "close"] for session in a_step.offline.sessions)
 
 
@@ -173,6 +179,29 @@ def test_a_first_step_with_no_connected_app_keeps_its_own_tools_and_reads_no_scr
     assert [message["role"] for message in call.messages] == ["system", "user"]
     assert call.messages[1]["content"].startswith("Read the orders of Monday.")
     assert _names(call) == ["platform_execute", render.GENERIC_APP_TOOL, "scratchpad_write"]
+
+
+def test_with_no_action_found_a_step_is_told_the_hints_its_run_falls_back_to(a_step):
+    a_step.apps, a_step.hints = None, NS(hint_lines=["Your apps: gmail.", HINT])
+    call = asyncio.run(render.render_step(_call(), str(WORKSPACE), "Write the note from {answer_1}", CASE))
+    assert [message["role"] for message in call.messages] == ["system", "system", "user"]
+    assert call.messages[1]["content"] == f"Your apps: gmail.\n{HINT}"
+    assert render.GENERIC_APP_TOOL in _names(call)
+
+
+def test_a_steps_test_is_told_the_playbooks_standing_notes_with_no_run_to_read_them_from(monkeypatch):
+    asked = []
+
+    def notes(db, workspace_id, playbook_id, *, but_not=None):
+        asked.append(playbook_id)
+        return ["Sign as Larder."]
+
+    monkeypatch.setattr("services.ticket_redo.playbook_lessons", notes)
+    monkeypatch.setattr("services.ticket_redo.lessons_block", lambda *args, **kwargs: None)
+    told = playbook_step_prompt({"db": None, "workspace_id": WORKSPACE, "agent": ADA, "clean_prompt": "Write it.",
+                                 "recipe_execution_id": None, "playbook_id": PLAYBOOK_ID, "step_order": 1,
+                                 "total_steps": 2})
+    assert asked == [PLAYBOOK_ID] and told.startswith("Write it.") and "- Sign as Larder." in told
 
 
 # ── the call of a persona ───────────────────────────────────────────────────

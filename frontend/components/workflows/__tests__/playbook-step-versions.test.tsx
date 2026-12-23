@@ -75,6 +75,14 @@ describe('Versions and tests in the Playbook editor', () => {
     expect(screen.queryByTestId(/^versions-/)).toBeNull()
   })
 
+  it('is not there for two steps with one id, which it could not tell apart', () => {
+    const steps = [GATHER, { ...GATHER, order: 2, prompt_template: 'Check the numbers' }]
+    render(<CreatePlaybookModal open onClose={vi.fn()} initialData={{ ...STORED, steps }} recipeId="weekly-digest-1" playbookRowId={7} />)
+    fireEvent.click(screen.getByText('Next'))
+    expect(screen.getByDisplayValue('Check the numbers')).toBeInTheDocument()
+    expect(screen.queryByTestId(/^versions-/)).toBeNull()
+  })
+
   it('starts with the prompt typed and not saved yet', () => {
     openSteps()
     fireEvent.change(screen.getByDisplayValue('Gather the numbers'), { target: { value: 'Gather last week’s numbers' } })

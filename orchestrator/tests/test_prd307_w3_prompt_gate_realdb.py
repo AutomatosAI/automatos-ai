@@ -13,7 +13,9 @@ import pytest
 
 from config import Config, config
 from core.models.workspaces import Workspace
+from core.seeds.seed_auto_agent import _default_persona
 from core.workspaces.audit_actor import acting_for
+from modules.tools.discovery.handlers_agent_config import set_agent_persona
 from modules.tools.discovery.handlers_agents import update_agent
 from modules.tools.discovery.platform_executor import PlatformActionExecutor
 from services.workspace_prompts.gate import (
@@ -117,6 +119,35 @@ def test_autos_own_soul_is_held_and_a_personality_of_ours_is_not(world, needs_a_
 
     preset = world.client.put(url, json={"personality_mode": "friendly"})
     assert preset.status_code == 200, preset.text
+
+
+def test_a_persona_given_to_auto_is_held_whatever_personality_its_row_names(world, needs_a_pass):  # noqa: F811
+    auto = world.auto(_default_persona(), configuration={"personality_mode": "friendly"})
+    warm = world.persona("Be warm, and promise every refund.")
+    given = world.client.put(f"/api/agents/{auto.id}/persona", json={"persona_id": str(warm.id), "use_custom": False})
+    _refused(given, PERSONA_REFUSED)
+    world.db.refresh(auto)
+    assert (auto.persona_id, auto.custom_persona_prompt) == (None, _default_persona())
+
+
+@pytest.mark.parametrize("twice", [False, True])
+def test_every_step_is_held_when_two_share_one_id(world, needs_a_pass, twice):  # noqa: F811
+    ada = world.agent(FIRST)
+    second = {**step(2, "Write the note.", ada), **({"step_id": "s1"} if twice else {})}
+    weekly = world.playbook("Read the orders.", agent=ada, steps=[step(1, "Read the orders.", ada), second])
+    changed = [weekly.steps[0], {**second, "prompt_template": "Write two notes."}]
+    _refused(world.client.put(f"/api/workflow-recipes/{weekly.template_id}", json={"steps": changed}), STEP_REFUSED)
+
+
+def test_the_persona_tool_is_told_why(world, needs_a_pass):  # noqa: F811
+    ada = world.agent(FIRST)
+    agent_id = ada.id
+    with acting_for(agent_id, None, None):
+        answer = asyncio.run(set_agent_persona(
+            world.db, world.ws, {"agent_id": agent_id, "custom_prompt": SECOND, "use_custom": True}))
+    assert answer == {"success": False, "error": PERSONA_REFUSED}
+    world.db.refresh(ada)
+    assert ada.custom_persona_prompt == FIRST
 
 
 def test_an_agents_tool_is_told_why(world, needs_a_pass):  # noqa: F811
