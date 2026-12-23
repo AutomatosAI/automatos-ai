@@ -70,8 +70,44 @@ def test_psycopg2_and_asyncpg_agree_on_d7_verify_ca_and_allow_unauthorized():
     assert postgres_psycopg2_ssl_args({"ssl_mode": "allow"}) == {"sslmode": "allow"}
     assert postgres_tls("allow", False, "db.example.com") == "allow"
     assert postgres_psycopg2_ssl_args({"ssl_mode": "prefer"}) == {"sslmode": "prefer"}
-    assert postgres_tls("prefer", False, "db.example.com") is None
+    assert postgres_tls("prefer", False, "db.example.com") == "prefer"
     assert postgres_psycopg2_ssl_args({"ssl_mode": "require"}) == {"sslmode": "require"}
+
+
+def test_prefer_is_explicit_under_pgsslmode_env_override(monkeypatch):
+    # Even if PGSSLMODE=require is set in the environment, empty saved SSL fields resolve to explicit "prefer"
+    # on BOTH asyncpg (Test) and psycopg2 (live queries) so neither driver silently diverges.
+    monkeypatch.setenv("PGSSLMODE", "require")
+    mode, allow_unauth = normalize_postgres_ssl({})
+    assert (mode, allow_unauth) == ("prefer", False)
+    assert postgres_tls(mode, allow_unauth, "db.example.com") == "prefer"
+    assert postgres_psycopg2_ssl_args({}) == {"sslmode": "prefer"}
+
+
+def test_unsupported_explicit_ssl_mode_is_rejected_on_save_and_read_but_not_in_error_handlers():
+    from core.credentials.service import CredentialStore, CredentialValidationError
+    from core.credentials.types import ALL_CREDENTIAL_TYPES
+
+    with pytest.raises(ValueError, match="Unsupported PostgreSQL SSL mode"):
+        normalize_postgres_ssl({"ssl_mode": "verifyfull"})
+    with pytest.raises(ValueError, match="Unsupported PostgreSQL SSL mode"):
+        postgres_tls("verifyfull", False, "db.example.com")
+    with pytest.raises(ValueError, match="Unsupported PostgreSQL SSL mode"):
+        postgres_psycopg2_ssl_args({"ssl_mode": "verifyfull"})
+
+    pg_schema = next(t["schema_definition"] for t in ALL_CREDENTIAL_TYPES if t["name"] == "postgres_credentials")
+    store = CredentialStore.__new__(CredentialStore)
+    with pytest.raises(CredentialValidationError, match="Unsupported PostgreSQL SSL mode"):
+        store._validate_credential_data(
+            {"host": "db.example.com", "port": 5432, "database": "app", "user": "u", "password": "p", "ssl_mode": "verifyfull"},
+            pg_schema,
+        )
+
+    # Exception-handler helpers must remain non-raising so they never mask the original connection error.
+    orig = RuntimeError("server does not support SSL, but SSL was required")
+    wrapped = wrap_postgres_ssl_error(orig, {"ssl_mode": "verifyfull"}, "postgresql")
+    assert isinstance(wrapped, DatabaseSSLError)
+    assert explain_postgres_ssl_error(orig, "verifyfull") is not None
 
 
 def test_build_guarded_db_connection_passes_ssl_args_for_postgres(monkeypatch):

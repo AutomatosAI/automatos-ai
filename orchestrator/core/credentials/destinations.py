@@ -87,12 +87,18 @@ def _as_bool(value: Any) -> bool:
     return False
 
 
-def _normalize_ssl_mode_value(raw: Any) -> str:
+def _normalize_ssl_mode_value(raw: Any, *, strict: bool = True) -> str:
     if raw is None:
         return "prefer"
     if isinstance(raw, bool):
         return "require" if raw else "disable"
-    text = str(raw).strip().lower().replace("_", "-")
+    if not isinstance(raw, str):
+        if strict:
+            raise ValueError(
+                f"Unsupported PostgreSQL SSL mode: {raw!r}. Expected one of: {', '.join(POSTGRES_SSL_MODES)}."
+            )
+        return "prefer"
+    text = raw.strip().lower().replace("_", "-")
     if not text:
         return "prefer"
     if text in POSTGRES_SSL_MODES:
@@ -101,16 +107,20 @@ def _normalize_ssl_mode_value(raw: Any) -> str:
         return "disable"
     if text in _PG_SSL_TRUE_STRINGS:
         return "require"
+    if strict:
+        raise ValueError(
+            f"Unsupported PostgreSQL SSL mode: {raw!r}. Expected one of: {', '.join(POSTGRES_SSL_MODES)}."
+        )
     return "prefer"
 
 
-def normalize_postgres_ssl(credentials: Mapping[str, Any]) -> Tuple[str, bool]:
+def normalize_postgres_ssl(credentials: Mapping[str, Any], *, strict: bool = True) -> Tuple[str, bool]:
     """Turn saved Postgres credential fields (``ssl_mode``, legacy ``ssl``, ``allowUnauthorizedCerts``)
     into ``(ssl_mode, allow_unauthorized)`` for both ``asyncpg`` and ``psycopg2`` (PRD-318 US-103)."""
     raw_mode = credentials.get("ssl_mode")
     if raw_mode is None or (isinstance(raw_mode, str) and not raw_mode.strip()):
         raw_mode = credentials.get("ssl")
-    mode = _normalize_ssl_mode_value(raw_mode)
+    mode = _normalize_ssl_mode_value(raw_mode, strict=strict)
     allow_unauthorized = _as_bool(credentials.get("allowUnauthorizedCerts"))
     return mode, allow_unauthorized
 
@@ -124,18 +134,17 @@ def _system_ca_bundle() -> str:
     return "system"
 
 
-def postgres_tls(ssl_mode: str, allow_unauthorized: bool, server_name: str) -> Union[ssl.SSLContext, bool, str, None]:
+def postgres_tls(ssl_mode: str, allow_unauthorized: bool, server_name: str) -> Union[ssl.SSLContext, bool, str]:
     """asyncpg's ``ssl`` argument for ``ssl_mode``: False to disable, ``"allow"`` for allow,
-    None for ``prefer`` (asyncpg default), else a context named for ``server_name`` that checks
-    the certificate unless ``require`` or ``allow_unauthorized``. ``verify-ca`` checks the name
-    too (D7): the CAs trusted here are the public ones, which sign for anybody."""
-    mode = _normalize_ssl_mode_value(ssl_mode)
+    ``"prefer"`` explicitly for ``prefer`` (so ``PGSSLMODE`` in the process environment cannot
+    silently diverge from psycopg2), else a context named for ``server_name`` that checks the
+    certificate unless ``require`` or ``allow_unauthorized``. ``verify-ca`` checks the name too
+    (D7): the CAs trusted here are the public ones, which sign for anybody."""
+    mode = _normalize_ssl_mode_value(ssl_mode, strict=True)
     if mode == POSTGRES_TLS_OFF:
         return False
-    if mode == "allow":
-        return "allow"
-    if mode not in POSTGRES_TLS_MODES:
-        return None
+    if mode in ("allow", "prefer"):
+        return mode
     context = _NamedTLSContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs(ssl.Purpose.SERVER_AUTH)
     context.server_name = server_name
@@ -180,7 +189,7 @@ def explain_postgres_ssl_error(
     allow_unauthorized: bool = False,
 ) -> Optional[str]:
     """Return a plain-language sentence when ``err`` is a PostgreSQL SSL refusal, else None."""
-    mode = _normalize_ssl_mode_value(ssl_mode)
+    mode = _normalize_ssl_mode_value(ssl_mode, strict=False)
     chain = _exception_chain(err)
     combined = " ".join(str(exc) for exc in chain).lower()
     if "does not support ssl" in combined or "ssl was required" in combined or "rejected ssl upgrade" in combined:

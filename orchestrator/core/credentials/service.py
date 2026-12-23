@@ -926,6 +926,13 @@ class CredentialStore:
                 
                 if field_type == 'boolean' and not isinstance(value, bool):
                     raise CredentialValidationError(f"Field '{field_name}' must be a boolean")
+
+                if field_name == 'ssl_mode' and value is not None and value != '':
+                    from .destinations import normalize_postgres_ssl
+                    try:
+                        normalize_postgres_ssl({'ssl_mode': value}, strict=True)
+                    except ValueError as err:
+                        raise CredentialValidationError(str(err)) from err
     
     def _create_audit_log(
         self,

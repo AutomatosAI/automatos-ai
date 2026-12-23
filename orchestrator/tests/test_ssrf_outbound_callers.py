@@ -219,7 +219,7 @@ def test_the_postgres_test_connects_to_the_checked_address_with_tls_named_for_th
 
 def test_postgres_tls_keeps_each_mode():
     assert destinations.postgres_tls("disable", False, "h") is False
-    assert destinations.postgres_tls("prefer", False, "h") is None
+    assert destinations.postgres_tls("prefer", False, "h") == "prefer"
     loose = destinations.postgres_tls("require", False, "h")
     assert loose.verify_mode == ssl.CERT_NONE and not loose.check_hostname
     for mode in ("verify-ca", "verify-full"):  # against the public CAs, a certificate without its name proves nothing

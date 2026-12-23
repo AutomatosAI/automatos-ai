@@ -83,7 +83,7 @@ def wrap_postgres_ssl_error(
     """Translate a PostgreSQL driver SSL refusal into :class:`DatabaseSSLError`, else None."""
     if not (dialect or "").strip().lower().startswith("postgres"):
         return None
-    ssl_mode, allow_unauthorized = normalize_postgres_ssl(credentials)
+    ssl_mode, allow_unauthorized = normalize_postgres_ssl(credentials, strict=False)
     reason = explain_postgres_ssl_error(err, ssl_mode, allow_unauthorized)
     return DatabaseSSLError(reason) if reason else None
 
