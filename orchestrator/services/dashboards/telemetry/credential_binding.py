@@ -16,7 +16,7 @@ from core.credentials.providers import resolve_external_async, resolve_external_
 from core.credentials.resolver import get_credential_resolver
 from core.models.credentials import Credential, CredentialType
 from core.models.dashboards import TelemetryDatasource
-from services.dashboards.telemetry.credential_origin import check_bound_server, origin_of, recorded_servers
+from services.dashboards.telemetry.credential_origin import bind_server, origin_of, recorded_servers
 from services.dashboards.telemetry.http_client import TelemetryHttpError, url_origin, validate_credential_format
 from services.module_host.module_pages import UNFIT, PageProblem
 
@@ -56,9 +56,9 @@ class BoundCredentialSnapshot:
     updated_at: Optional[datetime]
     # For a credential not made for telemetry: the datasource's host, the only one its own ``allowed_host`` may name.
     pin_to_host: Optional[str] = None
-    # The servers the credential's binds wrote (``credential_origin``), and this datasource's: once any is written,
-    # the credential is sent to those alone.
-    servers: FrozenSet[str] = frozenset()
+    # The servers written for the credential (``credential_origin``; read by ``load_bound_credential_snapshot``, None
+    # when not read), and this datasource's: the credential is sent to those alone, and to none when none is written.
+    servers: Optional[FrozenSet[str]] = None
     sent_to: Optional[str] = None
 
 
@@ -111,10 +111,12 @@ def validate_credential_binding(
     credential_id: Optional[int],
     *,
     base_url: str,
-    datasource_id: Any = None,
+    bound_by: Any = None,
 ) -> Optional[Credential]:
-    """Validate ``credential_id`` belongs to ``workspace_id``, is active, unexpired, matches ``auth_mode``, and is
-    sent to ``base_url``'s server (``check_bound_server``; ``datasource_id`` is the datasource being bound)."""
+    """Validate ``credential_id`` belongs to ``workspace_id``, is active, unexpired and matches ``auth_mode``, and bind
+    it to ``base_url``'s server (``credential_origin.bind_server``: checked, then written for ``bound_by``, the
+    person binding it, in the caller's transaction). The credential's row is held ``FOR UPDATE`` meanwhile, so two
+    binds of one credential never interleave; it is taken after the datasource's own row (``docs/dashboards``)."""
     if credential_id is None:
         return None
     if auth_mode in ("none", "cluster_proxy"):
@@ -128,6 +130,7 @@ def validate_credential_binding(
             Credential.workspace_id == workspace_id,
             Credential.is_active.is_(True),
         )
+        .with_for_update()
         .first()
     )
     if cred is None:
@@ -136,7 +139,7 @@ def validate_credential_binding(
         raise PageProblem(UNFIT, "Referenced credential has expired.")
     cred_type = db.query(CredentialType).filter(CredentialType.id == cred.credential_type_id).first()
     _check_auth_mode_compatibility(auth_mode, cred_type)
-    check_bound_server(db, workspace_id, credential_id, base_url, leaving_out=datasource_id)
+    bind_server(db, workspace_id, credential_id, base_url, bound_by)
     return cred
 
 
@@ -204,9 +207,9 @@ def _format_resolved_auth(auth_mode: str, fields: Dict[str, Any]) -> str:
 
 
 def _pinned_here(snap: BoundCredentialSnapshot, fields: Mapping[str, Any]) -> None:
-    """Refuse a credential whose binds wrote other servers than this datasource's, and, for a credential not made
-    for telemetry, one whose own ``allowed_host`` does not name the datasource's host."""
-    if snap.servers and snap.sent_to not in snap.servers:
+    """Refuse a credential whose written servers are not this datasource's (none written refuses too), and, for a
+    credential not made for telemetry, one whose own ``allowed_host`` does not name the datasource's host."""
+    if snap.servers is not None and snap.sent_to not in snap.servers:
         raise PageProblem(UNFIT, NOT_SENT_HERE)
     if snap.pin_to_host is None:
         return
@@ -226,15 +229,16 @@ def credential_for_new_address(row: TelemetryDatasource, base_url: str, auth_mod
                                patch: Mapping[str, Any]) -> None:
     """Refuse a change of the datasource's address to another server (``url_origin``) that keeps its stored or
     bound credential: the change enters a new secret, binds another credential (whose servers
-    ``validate_credential_binding`` then checks), or clears it with ``credential`` set to null. Sending the bound
-    ``credential_id`` again keeps the credential, so it is not one given for the new server."""
+    ``validate_credential_binding`` then checks), or clears it with ``credential`` set to null and no
+    ``credential_id``. Sending the bound ``credential_id`` again keeps the credential, so it is not one given for the
+    new server."""
     if auth_mode in NO_CREDENTIAL_MODES or _same_origin(row.base_url, base_url):
         return
     holds_one = row.credential_id is not None or row.credential_encrypted is not None
     raw = patch.get("credential")
     new_id = patch.get("credential_id")
     sends_one = (new_id is not None and new_id != row.credential_id) or (raw is not None and str(raw).strip() != "")
-    clears_it = "credential" in patch and raw is None
+    clears_it = "credential" in patch and raw is None and new_id is None
     if holds_one and not (sends_one or clears_it):
         raise PageProblem(UNFIT, NEW_ADDRESS_NEEDS_CREDENTIAL)
 

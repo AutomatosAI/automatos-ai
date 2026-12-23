@@ -166,6 +166,9 @@ _NOT_MOVED = (
     not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
               "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
               secret_columns=("credential_encrypted", "credential_id")),
+    not_moved("telemetry_credential_servers", "The servers each credential bound to a telemetry datasource is sent "
+              "to (PRD-308/PRD-309). They stay with the datasources and the credentials, which stay on this install.",
+              secret_columns=_CREDENTIAL_LINK),
     not_moved("infrastructure_alerts", _TELEMETRY),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.

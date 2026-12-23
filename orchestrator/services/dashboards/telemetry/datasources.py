@@ -46,7 +46,6 @@ from services.dashboards.telemetry.credential_binding import (
     resolve_snapshot_sync,
     validate_credential_binding,
 )
-from services.dashboards.telemetry.credential_origin import record_bound_servers
 from services.dashboards.telemetry.http_client import (
     AUTH_MODES,
     TelemetryHttpError,
@@ -300,15 +299,17 @@ def _validate_fields(
     return clean_name, clean_engine, clean_url, clean_auth, clean_label, list(clean_values), clean_min
 
 
-def _get_row(db: Session, workspace_id: Any, datasource_id: Any) -> TelemetryDatasource:
+def _get_row(db: Session, workspace_id: Any, datasource_id: Any, *, locked: bool = False) -> TelemetryDatasource:
+    """The workspace's datasource; with ``locked``, held ``FOR UPDATE`` and read afresh (a change: its row first, then
+    the bound credential's, then its feeds' rows)."""
     parsed = _parse_uuid(datasource_id)
     if parsed is None:
         raise PageProblem(NOT_FOUND, NOT_FOUND_MSG)
-    row = (
-        db.query(TelemetryDatasource)
-        .filter(TelemetryDatasource.workspace_id == workspace_id, TelemetryDatasource.id == parsed)
-        .first()
-    )
+    query = db.query(TelemetryDatasource).filter(
+        TelemetryDatasource.workspace_id == workspace_id, TelemetryDatasource.id == parsed)
+    if locked:
+        query = query.with_for_update().populate_existing()
+    row = query.first()
     if row is None:
         raise PageProblem(NOT_FOUND, NOT_FOUND_MSG)
     return row
@@ -331,6 +332,7 @@ def _resolve_create_auth(
     spec: NewDatasource,
     auth_mode: str,
     base_url: str,
+    bound_by: Any,
 ) -> Tuple[Optional[int], Optional[str], Optional[Tuple[str, str]]]:
     if auth_mode in ("none", "cluster_proxy"):
         if spec.credential_id is not None:
@@ -339,7 +341,8 @@ def _resolve_create_auth(
     if spec.credential_id is not None:
         if spec.credential is not None and str(spec.credential).strip():
             raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
-        cred = validate_credential_binding(db, workspace_id, auth_mode, spec.credential_id, base_url=base_url)
+        cred = validate_credential_binding(db, workspace_id, auth_mode, spec.credential_id, base_url=base_url,
+                                           bound_by=bound_by)
         summary = (str(cred.name), str(getattr(cred, "source_kind", None) or "internal_encrypted")) if cred else None
         return spec.credential_id, None, summary
     try:
@@ -388,7 +391,8 @@ def create_datasource(
     name, engine, base_url, auth_mode, label, values, min_iv = _validated_create_fields(
         caller.workspace_id, spec, cluster_defaults
     )
-    cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode, base_url)
+    cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode, base_url,
+                                                       caller.user_id)
     allow_read = bool(spec.allow_agent_read) if spec.allow_agent_read is not None else default_allow_agent_read()
     row = TelemetryDatasource(
         workspace_id=caller.workspace_id, name=name, engine=engine, base_url=base_url, auth_mode=auth_mode,
@@ -401,7 +405,6 @@ def create_datasource(
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
-    record_bound_servers(db, caller.workspace_id, row.credential_id, caller.user_id)
     audit_workspace(db, caller, DATASOURCE_CREATED, _datasource_audit_details(row))
     return datasource_view(row, credential_summary=summary)
 
@@ -513,11 +516,12 @@ def _bind_credential_id_patch(
     auth_mode: str,
     patch: Mapping[str, Any],
     base_url: str,
+    bound_by: Any,
 ) -> bool:
     if patch.get("credential") is not None and str(patch["credential"]).strip():
         raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
     validate_credential_binding(db, workspace_id, auth_mode, patch["credential_id"], base_url=base_url,
-                                datasource_id=row.id)
+                                bound_by=bound_by)
     changed = row.credential_id != patch["credential_id"] or row.credential_encrypted is not None
     row.credential_id, row.credential_encrypted = patch["credential_id"], None
     return changed
@@ -530,11 +534,12 @@ def _apply_credential_patch(
     auth_mode: str,
     patch: Mapping[str, Any],
     base_url: str,
+    bound_by: Any = None,
 ) -> bool:
     if auth_mode in ("none", "cluster_proxy"):
         return _clear_credentials(row, auth_mode, patch)
     if patch.get("credential_id") is not None:
-        return _bind_credential_id_patch(db, workspace_id, row, auth_mode, patch, base_url)
+        return _bind_credential_id_patch(db, workspace_id, row, auth_mode, patch, base_url, bound_by)
     if "credential" not in patch:
         cleared = "credential_id" in patch and row.credential_id is not None
         if "credential_id" in patch:
@@ -542,7 +547,7 @@ def _apply_credential_patch(
         if auth_mode != row.auth_mode:
             if row.credential_id is not None:
                 validate_credential_binding(db, workspace_id, auth_mode, row.credential_id, base_url=base_url,
-                                            datasource_id=row.id)
+                                            bound_by=bound_by)
             else:
                 _validate_legacy_secret_for_mode(auth_mode, row.credential_encrypted)
         return cleared
@@ -611,14 +616,14 @@ def update_datasource(
 ) -> Dict[str, Any]:
     """Update a datasource; omitted credential keeps existing secret, explicit ``None`` clears it."""
     check_manager(caller)
-    row = _get_row(db, caller.workspace_id, datasource_id)
+    row = _get_row(db, caller.workspace_id, datasource_id, locked=True)
     name, base_url, auth_mode, label, values, min_iv = _validate_update_fields(
         row, patch, caller.workspace_id, cluster_defaults
     )
     credential_for_new_address(row, base_url, auth_mode, patch)
     was_enabled = bool(row.is_enabled)
     was_allow_agent_read = bool(row.allow_agent_read)
-    cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch, base_url)
+    cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch, base_url, caller.user_id)
     scope_changed = (
         base_url != row.base_url
         or auth_mode != row.auth_mode
@@ -638,7 +643,6 @@ def update_datasource(
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
     _apply_update_cache_purge(db, caller.workspace_id, row, was_enabled, scope_changed)
-    record_bound_servers(db, caller.workspace_id, row.credential_id, caller.user_id)
     audit_workspace(
         db,
         caller,

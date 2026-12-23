@@ -72,10 +72,9 @@ def _make_sqlite_db():
             "UNIQUE (workspace_id, name))"
         ))
         conn.execute(text(
-            "CREATE TABLE credential_audit_logs ("
-            "id INTEGER PRIMARY KEY, credential_id INTEGER, workspace_id TEXT, action TEXT NOT NULL, user_id TEXT, "
-            "actor_hash TEXT, ip_address TEXT, success BOOLEAN, error_message TEXT, metadata JSON, "
-            "created_at DATETIME)"
+            "CREATE TABLE telemetry_credential_servers ("
+            "workspace_id TEXT NOT NULL, credential_id INTEGER NOT NULL, origin TEXT NOT NULL, created_by INTEGER, "
+            "created_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (workspace_id, credential_id, origin))"
         ))
     Session = sessionmaker(bind=engine)
     db = Session()
