@@ -47,7 +47,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from services.key_work_marks import mark_ticket_worded, mark_ticket_worded_by, words_the_ticket
+from services.key_work_marks import mark_ticket_worded, words_the_ticket
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -233,22 +233,6 @@ def a_keys_move(move: Handler) -> Handler:
     return wrapped
 
 
-def _worded_by_the_person(db: Session, workspace_id: Any, params: Dict[str, Any], out: Any) -> Any:
-    """``out``, once the ticket an edit in a person's chat gave new words names that person among those who worded
-    it (PRD-300 §5.9, ``services.key_work_marks``); committed. Nothing for an edit that failed or gave no words."""
-    from core.models.core import BoardTask
-
-    person = (params or {}).get("_user_id")
-    if not person or not words_the_ticket(params) or not isinstance(out, dict) or out.get("success") is not True:
-        return out
-    task = (db.query(BoardTask)
-            .filter(BoardTask.id == out.get("task_id"), BoardTask.workspace_id == workspace_id).first())
-    if task is not None:
-        mark_ticket_worded_by(task, person)
-        db.commit()
-    return out
-
-
 def a_keys_edit(update: Handler) -> Handler:
     """Wrap platform_update_task (outside every wrapper of its own): on a server key's turn an edit that stands
     for a person's decision is refused, and so is a field the edit or its move would refuse
@@ -259,7 +243,7 @@ def a_keys_edit(update: Handler) -> Handler:
         from core.security.surface import server_key_turn
 
         if not server_key_turn():
-            return _worded_by_the_person(db, workspace_id, params, await update(db, workspace_id, params))
+            return await update(db, workspace_id, params)
         from modules.tools.discovery.key_ticket_fields import edit_fields_refusal
         from modules.tools.discovery.key_ticket_refs import cards_named
 

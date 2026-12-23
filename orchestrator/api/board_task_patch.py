@@ -18,16 +18,14 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
-from services.lesson_record import LESSON_WRITERS
-from services.key_work_marks import (WORDED_BY_KEYS, WORDED_BY_PEOPLE, mark_ticket_worded_by, prompt_planning_changed,
-                                     words_the_ticket)
+from services.key_work_marks import WORDED_BY_KEYS
 from services.module_host.module_keys import without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
 FIELDS_AS_SENT = ("description", "priority", "review_mode", "result", "error_message", "tags", "planning_data")
 EVER_LEFT_INBOX_KEY = "_ever_left_inbox"
-_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY, WORDED_BY_KEYS, WORDED_BY_PEOPLE, LESSON_WRITERS)
+_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY, WORDED_BY_KEYS)
 
 
 def mark_left_inbox(task: BoardTask) -> None:
@@ -216,7 +214,6 @@ def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> N
     gives (``module:<id>``, ``module-install``) that the body sent is dropped."""
     from api import board_tasks as bt
 
-    planning_before = task.planning_data
     if "review_feedback" in body:
         # The reviewer's verdict. The dispatcher folds it into the prompt of the
         # next attempt (see _ticket_prompt) and clears it once consumed.
@@ -232,20 +229,6 @@ def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> N
             setattr(task, field, value)
     if body.get("note"):
         add_operator_note(task, body["note"], by=_operator_note_by(ctx))
-    if words_the_ticket(body) or prompt_planning_changed(planning_before, task.planning_data):  # PRD-300 §5.9
-        mark_ticket_worded_by(task, _the_person(task, ctx))  # the person who worded it (services.key_work_marks)
-
-
-def _the_person(task: BoardTask, ctx: Any) -> Any:
-    """The ``users.id`` of the person who sent the PATCH, read on the ticket's own session; nothing when it names
-    none (then the ticket names an unknown person, who is no manager)."""
-    from sqlalchemy import inspect
-
-    from core.auth.principal import resolve_user_pk
-
-    state = inspect(task, raiseerr=False)
-    db = state.session if state is not None else None
-    return resolve_user_pk(db, ctx) if db is not None and ctx is not None else None
 
 
 def note_a_close_by_hand(db: Session, ctx: Any, task: BoardTask, new_status: Optional[str]) -> None:

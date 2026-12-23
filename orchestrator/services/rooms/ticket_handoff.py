@@ -197,11 +197,7 @@ BRIEF_TOO_LONG = (
 
 
 def strip_room_handoff(planning_data: Any) -> Any:
-    """Return ``planning_data`` without the server-only ``room_handoff`` key, nor (PRD-300, since 23 Dec 2026) the
-    record of who wrote a run's lessons, which only the server writes (``services.lesson_record``)."""
-    from services.lesson_record import without_the_record
-
-    planning_data = without_the_record(planning_data)
+    """Return ``planning_data`` without the server-only ``room_handoff`` key."""
     if not isinstance(planning_data, Mapping) or ROOM_HANDOFF_KEY not in planning_data:
         return planning_data
     return {k: v for k, v in planning_data.items() if k != ROOM_HANDOFF_KEY}

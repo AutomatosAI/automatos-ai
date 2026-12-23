@@ -17,12 +17,14 @@ on what they make, see the outline of a feed's answer and never a value, and dec
 an agent uses that standing only on work someone who could use it asked for: on anyone else's, its reads, trials,
 drafts, listings and refreshes are refused (``refused_to_the_agent``), and what saves asks a person, as below.
 
-**What goes live on the call** (``LIVE_ON_THE_CALL``). A save asks for a person's yes in a chat, as it always did. From
-a key it is stored at once; from an agent too, when the work it is on was asked for by someone who could save it
-themselves (``dashboard_run_asker``: an owner, an admin, or a key holding ``dashboards:write``). An agent on anyone
-else's work asks first, so filing a ticket never gives a person or a key what their own role or scope does not; the
-small change (``CHANGE``) saves too, so it asks as well (``a_change_must_ask``). Where the edition asks for approval
-the version still waits for a manager, as every version there does. Deleting waits for a person whoever asks.
+**What goes live on the call** (``LIVE_ON_THE_CALL``). In a chat, a save is an owner's or admin's own instruction to
+Auto, which runs it with no card (``platform_executor._human_directed_admin``); anyone else's is refused. From a key
+it is stored at once. Since 23 Dec 2026 an agent's save, change of title or audience, restore and small change
+(``CHANGE``) on any work (a ticket, a Playbook, a Mission, a schedule, a session's task) always waits for a person's
+yes on a card, whoever filed or started the work and whatever the autonomy setting (``an_agents_save_asks``), so
+filing or wording work never gives anyone a save their own role or scope does not. Where the edition asks for
+approval the version still waits for a manager, as every version there does. Deleting waits for a person whoever
+asks.
 
 ``maker_for_the_call`` is the executor's strip-then-inject: ``MAKER_PARAM`` is taken from every call's parameters and
 put back by the server for the dashboard tools alone. Since 23 Dec 2026 so is ``MAKER_WORK``, what an agent's save is
@@ -134,17 +136,17 @@ def maker_for_the_call(action: str, params: Any, caller_context: Any) -> Any:
 
 def live_on_the_call(db: Session, workspace_id: UUID, action: Optional[str], caller_context: Any) -> bool:
     """Whether this call is stored with no card: a save, a small change, a change of title or audience, or an older
-    version brought back, by a key, or by an agent on work asked for by someone who could save it themselves."""
+    version brought back, by a server key. An agent's never is (``an_agents_save_asks``)."""
     maker = maker_behind(caller_context) if action in LIVE_ON_THE_CALL or action == CHANGE else None
-    if maker is None:
-        return False
-    return maker[KIND] == KEY or asked_by_a_manager(db, workspace_id, caller_context)
+    return maker is not None and maker[KIND] == KEY
 
 
-def a_change_must_ask(action: Optional[str], caller_context: Any) -> bool:
-    """Whether a small change that is not live (``live_on_the_call``) asks for a person's yes: an agent's, which saves.
-    A person's hands a draft to their own screen and asks nobody."""
-    maker = maker_behind(caller_context) if action == CHANGE else None
+def an_agents_save_asks(action: Optional[str], caller_context: Any) -> bool:
+    """Whether the call is an agent's save, change of title or audience, restore or small change: it waits for a
+    person's yes on a card whatever the work and the autonomy setting. A person's small change hands a draft to their
+    own screen and asks nobody."""
+    saves = action in LIVE_ON_THE_CALL or action == CHANGE
+    maker = maker_behind(caller_context) if saves else None
     return maker is not None and maker[KIND] == AGENT
 
 
@@ -211,7 +213,7 @@ def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any], w
 
 __all__ = [
     "ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "NOT_ASKED_BY_A_MANAGER",
-    "RESTORE", "RUN_KEY", "SAVE", "SCHEDULED_RUN", "UPDATE", "a_change_must_ask", "caller_of_maker",
+    "RESTORE", "RUN_KEY", "SAVE", "SCHEDULED_RUN", "UPDATE", "an_agents_save_asks", "caller_of_maker",
     "for_its_schedule", "is_dashboard_card", "live_on_the_call", "maker_behind", "maker_for_the_call",
     "refused_before_a_card", "refused_to_the_agent", "unattended_run",
 ]

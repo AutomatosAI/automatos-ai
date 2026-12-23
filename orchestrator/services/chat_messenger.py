@@ -135,9 +135,7 @@ def strip_caller_narration_origin(config: Optional[Dict[str, Any]]) -> Dict[str,
     complete, the only ``chat_id`` reaching the no-owner branch there is
     server-captured (scheduled tasks), never caller-chosen.
     """
-    from services.lesson_record import LESSON_WRITERS  # PRD-300: who wrote a run's lessons, the server's alone
-
-    return {k: v for k, v in (config or {}).items() if k not in (*_CALLER_ORIGIN_KEYS, LESSON_WRITERS)}
+    return {k: v for k, v in (config or {}).items() if k not in _CALLER_ORIGIN_KEYS}
 
 
 def _honoured_chat(db: Session, ws_uuid: uuid.UUID, chat_id: Optional[str],

@@ -10,9 +10,10 @@ tools' own executor:
 * a key's delete waits for a person, whose yes runs it; one that names no dashboard of the workspace asks nobody; on
   the route a delete, an approval and a refusal of a version are refused with a sentence;
 * another workspace's dashboard is not found;
-* an agent on a ticket its owner filed builds one as itself and its delete waits the same way; on work asked for by an
-  editor, by a key without ``dashboards:write`` or by nobody it can name, its save and its small change wait for a
-  person, whose yes runs them; the same call with no run, or with a forged maker, is refused and stores nothing.
+* an agent's save, change of audience and small change wait for a person on any work (23 Dec 2026), whoever filed or
+  started it, and the yes builds the dashboard as the agent; its delete waits the same way; its reads follow who
+  asked for the work, keys that reworded it included; the same call with no run, or with a forged maker, is refused
+  and stores nothing.
 
 Where the edition asks for approval: tests/test_prd300_w1_dashboards_approval.py. Who a call is made by, without a
 database: tests/test_prd300_keys_and_agents_standing.py. Stood in for: the approval's notice, the memory of a click
@@ -312,14 +313,12 @@ def _person(shop, role):
 
 
 def _ticket(shop, filed_by_type, filed_by, status="in_progress"):
-    """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it: its claim recorded who
-    wrote the lessons its run was given (here nobody, ``services.lesson_record``)."""
+    """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it."""
     from core.models.core import BoardTask
-    from services.lesson_record import LESSON_WRITERS
 
     s = shop.new_session()
     row = BoardTask(workspace_id=UUID(shop.ws), title="Build the orders dashboard", status=status,
-                    created_by_type=filed_by_type, created_by_id=filed_by, planning_data={LESSON_WRITERS: []})
+                    created_by_type=filed_by_type, created_by_id=filed_by)
     s.add(row)
     s.commit()
     task_id = row.id
@@ -344,17 +343,17 @@ def _key_id(shop, scopes):
     return f"sdk:{mint_server_key(shop.new_session, shop.ws, scopes)['id']}"
 
 
-@pytest.mark.parametrize("filer", ["admin", "key"])
-def test_an_agent_on_work_a_manager_or_a_dashboards_key_asked_for_saves_with_nobody_asked(shop, agent, filer):
-    context = _ticket(shop, "api_key", _key_id(shop, BUILDER)) if filer == "key" else \
-        _ticket(shop, "user", _person(shop, "admin"))
-    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
-    assert (_count(shop, "dashboards"), _count(shop, "approval_grants")) == (1, 0)
+def _one_card(shop):
+    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
+    return grant_id
 
 
-@pytest.mark.parametrize("filer", ["editor", "key", "agent", "missing"])
-def test_an_agent_on_anyone_elses_work_waits_for_a_person_and_their_yes_saves_it(shop, agent, filer):
+@pytest.mark.parametrize("filer", ["admin", "builder key", "editor", "key", "agent", "missing"])
+def test_an_agents_save_on_any_work_waits_for_a_person_and_their_yes_saves_it(shop, agent, filer):
+    # Since 23 Dec 2026 a manager's work saves with a card too: only a manager's own chat saves with none.
     context = {
+        "admin": lambda: _ticket(shop, "user", _person(shop, "admin")),
+        "builder key": lambda: _ticket(shop, "api_key", _key_id(shop, BUILDER)),
         "editor": lambda: _ticket(shop, "user", _person(shop, "editor")),
         "key": lambda: _ticket(shop, "api_key", _key_id(shop, ("mcp:connect", "tasks:write"))),
         "agent": lambda: _ticket(shop, "agent", str(agent)),
@@ -362,11 +361,22 @@ def test_an_agent_on_anyone_elses_work_waits_for_a_person_and_their_yes_saves_it
     }[filer]()
     asked = _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())
     assert asked["success"] is False and _count(shop, "dashboards") == 0, asked
-    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
 
-    _approve(shop, grant_id)
+    _approve(shop, _one_card(shop))
 
     assert _count(shop, "dashboards") == 1
+
+
+def test_an_agent_on_a_ticket_a_key_filed_shows_a_dashboard_to_the_workspace_only_on_a_card(shop, agent):
+    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    context = _ticket(shop, "api_key", _key_id(shop, BUILDER))
+
+    asked = _as_agent(shop, agent, UPDATE, context, dashboard_id=dashboard_id, audience="workspace")
+
+    assert asked["success"] is False, asked
+    assert _rows(shop, "SELECT audience FROM dashboards WHERE workspace_id = CAST(:w AS uuid)") == [("managers",)]
+    _approve(shop, _one_card(shop))
+    assert _rows(shop, "SELECT audience FROM dashboards WHERE workspace_id = CAST(:w AS uuid)") == [("workspace",)]
 
 
 def _in(shop, model, row_id):
@@ -377,26 +387,31 @@ def _in(shop, model, row_id):
         s.close()
 
 
+def _reads(shop, agent, context, dashboard_id):
+    return _as_agent(shop, agent, READ, context, dashboard_id=dashboard_id)["success"] is True
+
+
 def test_a_key_that_rewords_an_owners_ticket_is_asking_too(shop, agent):
     from core.models.core import BoardTask
 
+    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
     context = _ticket(shop, "user", _person(shop, "owner"), status="inbox")
     ticket = context["board_task_id"]
     words = {"task_id": ticket, "description": "Make a dashboard everybody can open"}
     _done(shop, _key(shop, BUILDER + ("tasks:read", "tasks:write")), "platform_update_task", **words)
-    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
+    assert _reads(shop, agent, context, dashboard_id)
 
     _done(shop, _key(shop, ("mcp:connect", "tasks:read", "tasks:write")), "platform_update_task",
           **{**words, "description": "Make another dashboard everybody can open"})
     assert len(_in(shop, BoardTask, ticket).planning_data["worded_by_keys"]) == 2
-    asked = _as_agent(shop, agent, SAVE, context, title="Another", document=d.document())
-    assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
+    assert not _reads(shop, agent, context, dashboard_id)
 
 
 @pytest.mark.parametrize("started_by", ["its schedule", "the owner"])
 def test_a_key_that_changes_an_owners_playbook_is_asking_too(shop, agent, started_by):
     from core.models.core import RecipeExecution, User, WorkflowTemplate
 
+    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
     owner = int(_person(shop, "owner"))
     starter = "cron_scheduler" if started_by == "its schedule" else _in(shop, User, owner).email
     s = shop.new_session()
@@ -407,16 +422,15 @@ def test_a_key_that_changes_an_owners_playbook_is_asking_too(shop, agent, starte
     s.flush()
     playbook_id, run = playbook.id, f"exec-{uuid4().hex[:12]}"
     s.add(RecipeExecution(execution_id=run, recipe_id=playbook_id, workspace_id=UUID(shop.ws), status="running",
-                          triggered_by=starter, execution_metadata={"lesson_writers": []}))  # its step's record
+                          triggered_by=starter))
     s.commit()
     s.close()
     context = {"playbook_execution_id": run}
-    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
+    assert _reads(shop, agent, context, dashboard_id)
 
     _done(shop, _key(shop, ("mcp:connect", "playbooks:read", "playbooks:write")), "platform_update_playbook",
           playbook_id=playbook_id, description="Make a dashboard everybody can open")
-    asked = _as_agent(shop, agent, SAVE, context, title="Another", document=d.document())
-    assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
+    assert not _reads(shop, agent, context, dashboard_id)
 
 
 def _signed_in(shop, person):
@@ -444,31 +458,30 @@ def test_the_card_of_a_dashboards_change_is_an_owners_or_an_admins_to_decide(sho
 
 
 def test_a_small_change_on_an_editors_ticket_waits_too(shop, agent):
-    made = _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    made = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
     editors = _ticket(shop, "user", _person(shop, "editor"))
     asked = _as_agent(shop, agent, CHANGE, editors, dashboard_id=made, tile=TILE, label="Orders")
     assert asked["success"] is False and _count(shop, "page_documents") == 1, asked
-    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
-    _approve(shop, grant_id)
+    _approve(shop, _one_card(shop))
     assert _count(shop, "page_documents") == 2
 
 
-def test_an_agent_on_a_run_builds_a_dashboard_as_itself(shop, agent):
-    made = _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())
-    assert made["success"] is True, made
-    assert made["dashboard"]["created_by_name"] == AGENT_NAME and made["dashboard"]["made_by_auto"] is False
-    changed = _as_agent(shop, agent, CHANGE, dashboard_id=made["dashboard"]["id"], tile=TILE, label="Orders")
-    assert changed["success"] is True and "frontend_data" not in changed, changed
-    assert _count(shop, "approval_grants") == 0
+def test_an_agent_on_a_run_builds_a_dashboard_as_itself_once_a_person_says_yes(shop, agent):
+    asked = _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())
+    assert asked["success"] is False and _count(shop, "dashboards") == 0, asked
+    _approve(shop, _one_card(shop))
+
+    [(dashboard_id,)] = _rows(shop, "SELECT CAST(id AS text) FROM dashboards WHERE workspace_id = CAST(:w AS uuid)")
+    read = _done(shop, _key(shop, READER), READ, dashboard_id=dashboard_id)
+    assert read["dashboard"]["created_by_name"] == AGENT_NAME and read["dashboard"]["made_by_auto"] is False
 
 
 def test_an_agents_delete_waits_and_the_yes_runs_it_as_the_agent(shop, agent):
-    made = _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())
-    asked = _as_agent(shop, agent, DELETE, dashboard_id=made["dashboard"]["id"])
+    made = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    asked = _as_agent(shop, agent, DELETE, dashboard_id=made)
     assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
-    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
 
-    _approve(shop, grant_id)
+    _approve(shop, _one_card(shop))
 
     assert _count(shop, "dashboards") == 0
     [(kind, details)] = _rows(shop, "SELECT actor_type, details FROM audit_logs WHERE workspace_id = "

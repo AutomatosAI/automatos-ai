@@ -42,7 +42,6 @@ from modules.policy.ai_act import oversight_for_risk
 from services import approvals_waiting, click_memory
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
-from services.key_work_marks import with_owners_answer
 from services.mcp_server.approvals import runs_for_its_key
 from services.rooms.approval_followup import queue_room_approval_followup
 from services.rooms.approvals import (answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker,
@@ -489,8 +488,11 @@ def _record_answer_on_subject(
             task = db.query(BoardTask).get(int(grant.subject_id))
         except (TypeError, ValueError):
             task = None
-        if task is not None:  # PRD-300: the person who answered worded it too (services.key_work_marks)
-            task.planning_data = with_owners_answer(task.planning_data, entry)
+        if task is not None:
+            pdata = dict(task.planning_data or {})
+            qa = list(pdata.get("human_qa") or [])
+            qa.append(entry)
+            task.planning_data = {**pdata, "human_qa": qa}
         return
     # tool_call / playbook_run: the resume payload carries the Q&A.
     details = dict(grant.details or {})

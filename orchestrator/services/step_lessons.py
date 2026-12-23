@@ -102,12 +102,10 @@ def _runs_in_a_session(db: Any, agent_id: Any) -> bool:
 
 
 def _mission_step_lessons(task: Any) -> Optional[str]:
-    """The lessons for a mission step's agent, from its other cards. Who wrote them is added to the run's record
-    (``services.lesson_record``), which the step's prompt commits with the rest of its preparation."""
+    """The lessons for a mission step's agent, from its other cards."""
     from core.models.core import BoardTask
     from core.models.orchestration import OrchestrationRun
-    from services.lesson_record import with_writers
-    from services.ticket_redo import MISSION_STEP_ASK, lessons_block_given
+    from services.ticket_redo import MISSION_STEP_ASK, lessons_block
 
     db, agent_id = _session_of(task), getattr(task, "assigned_agent_id", None)
     if db is None or not agent_id:
@@ -115,11 +113,8 @@ def _mission_step_lessons(task: Any) -> Optional[str]:
     run = db.get(OrchestrationRun, task.run_id) if getattr(task, "run_id", None) else None
     own = db.query(BoardTask.id).filter(BoardTask.orchestration_task_id == task.id).first()
     words = f"{getattr(task, 'title', '') or ''} {getattr(task, 'description', '') or ''}"
-    block, writers = lessons_block_given(db, getattr(run, "workspace_id", None), agent_id,
-                                         but_not=own.id if own else None, ask=MISSION_STEP_ASK, for_text=words)
-    if run is not None:
-        run.config = with_writers(run.config, writers, added=True)
-    return block
+    return lessons_block(db, getattr(run, "workspace_id", None), agent_id, but_not=own.id if own else None,
+                         ask=MISSION_STEP_ASK, for_text=words)
 
 
 def a_steps_prompt_carries_its_lessons(build: Callable[..., str]) -> Callable[..., str]:
@@ -167,34 +162,14 @@ def _standing_notes(db: Any, workspace_id: Any, agent_id: Any, run: Any, *,
     step's words). The run's own card is in neither: a redo carries its notes already. A
     session agent's ticket brings its own lessons (the CLI host's ``_ticket_prompt``),
     so its step gets the playbook's notes only."""
-    from services.ticket_redo import lessons_block_given, playbook_block, playbook_lessons_given
+    from services.ticket_redo import lessons_block, playbook_block, playbook_lessons
 
     card = _card_of(db, run)
-    notes = playbook_lessons_given(db, workspace_id, getattr(run, "recipe_id", playbook_id), but_not=card)
+    notes = playbook_lessons(db, workspace_id, getattr(run, "recipe_id", playbook_id), but_not=card)
     if in_a_session:
-        _record_on_the_run(db, run, notes.writers)
-        return [playbook_block(list(notes.notes))]
-    block, writers = lessons_block_given(db, workspace_id, agent_id, but_not=card, besides=notes.notes,
-                                         for_text=for_text)
-    _record_on_the_run(db, run, notes.writers | writers)
-    return [block, playbook_block(list(notes.notes))]
-
-
-def _record_on_the_run(db: Any, run: Any, writers: Any) -> None:
-    """Add who wrote a step's lessons to its Playbook run's record (``services.lesson_record``), committed before the
-    step runs, so the step's own calls read it. A record that cannot be written is left unwritten: the run then
-    has none, and an agent's save on it waits for a person."""
-    from services.lesson_record import with_writers
-
-    if run is None:
-        return
-    try:
-        run.execution_metadata = with_writers(run.execution_metadata, writers, added=True)
-        db.commit()
-    except Exception:  # noqa: BLE001 -- logged; the step runs, and the run's saves wait for a person
-        logger.exception("[lessons] could not record who wrote the lessons of run %s",
-                         getattr(run, "execution_id", None))
-        db.rollback()
+        return [playbook_block(notes)]
+    return [lessons_block(db, workspace_id, agent_id, but_not=card, besides=notes, for_text=for_text),
+            playbook_block(notes)]
 
 
 def playbook_step_prompt(step: Dict[str, Any]) -> str:
@@ -251,48 +226,31 @@ def a_cards_run_carries_its_lessons(read: Callable[..., Awaitable[str]]) -> Call
     (modules/tools/discovery/handlers_board_tasks.py), without the lessons the board's
     claim folds in (services/ticket_redo.redo_block): #0346 ran again that way."""
     @functools.wraps(read)
-    async def wrapped(db: Any, workspace_id: Any, agent_id: int, brief: str, task: Any = None) -> str:
+    async def wrapped(db: Any, workspace_id: Any, agent_id: int, brief: str) -> str:
         prompt = await read(db, workspace_id, agent_id, brief)
-        return _with_lessons(db, workspace_id, agent_id, prompt, brief, task)
+        return _with_lessons(db, workspace_id, agent_id, prompt, brief)
     return wrapped
 
 
-def _with_lessons(db: Any, workspace_id: Any, agent_id: Any, prompt: str, brief: str, task: Any = None) -> str:
+def _with_lessons(db: Any, workspace_id: Any, agent_id: Any, prompt: str, brief: str) -> str:
     """``prompt`` with the agent's lessons before "Where your answer goes", unless it
     carries them already or there is no database session to read them from. A card's
     own names are read from its ``brief``, not the prompt: the guide passages a draft's
-    prompt gains name the owner's people and places, so any draft would share them (F318).
-    Who wrote them is added to the ticket's record (``services.lesson_record``), committed."""
+    prompt gains name the owner's people and places, so any draft would share them (F318)."""
     from uuid import UUID
 
     from sqlalchemy.orm import Session
 
-    from services.ticket_redo import STANDING_HEADING, lessons_block_given
+    from services.ticket_redo import STANDING_HEADING, lessons_block
 
     if STANDING_HEADING in prompt or not isinstance(db, Session) or not workspace_id or not agent_id:
         return prompt
-    lessons, writers = lessons_block_given(db, UUID(str(workspace_id)), agent_id, for_text=brief)   # F315
-    _record_on_the_ticket(db, task, writers)
+    lessons = lessons_block(db, UUID(str(workspace_id)), agent_id, for_text=brief)   # F315: the card's own words
     if not lessons:
         return prompt
     if ON_THE_CARD in prompt:
         return prompt.replace(ON_THE_CARD, f"{lessons}\n\n{ON_THE_CARD}", 1)
     return _with(prompt, lessons)
-
-
-def _record_on_the_ticket(db: Any, task: Any, writers: Any) -> None:
-    """Add who wrote the lessons a ticket's run was given to its record, committed; a record that cannot be
-    written is left unwritten (the run's saves then wait for a person)."""
-    from services.lesson_record import with_writers
-
-    if task is None:
-        return
-    try:
-        task.planning_data = with_writers(task.planning_data, writers, added=True)
-        db.commit()
-    except Exception:  # noqa: BLE001 -- logged; the run goes on, and its saves wait for a person
-        logger.exception("[lessons] could not record who wrote the lessons of ticket %s", getattr(task, "id", None))
-        db.rollback()
 
 
 __all__ = ["ON_THE_CARD", "a_cards_answer_goes_on_the_card", "a_cards_run_carries_its_lessons", "a_playbook_step_carries_its_lessons",

@@ -1,23 +1,16 @@
 """PRD-300 §5.9: whether the work an agent is on was asked for by someone who may save a dashboard.
 
 An agent has no role of its own. On a ticket, a Mission, a Playbook's run or a schedule it does what somebody asked
-for, so its save of a dashboard is stored on the call only when that somebody could have made it: a workspace owner
-or admin, read fresh, or a server key that is active and holds ``dashboards:write``. Anyone else's, and work that
-does not record who asked, waits for a person's yes (``dashboard_standing.live_on_the_call``), as a delete does.
+for, so it reads, tries, drafts, lists and refreshes dashboards only when that somebody could have done so: a
+workspace owner or admin, read fresh, or a server key that is active and holds ``dashboards:write``
+(``dashboard_standing.refused_to_the_agent``). Anyone else's, and work that does not record who asked, is refused.
+Since 23 Dec 2026 its saves wait for a person's yes on any work (``dashboard_standing.an_agents_save_asks``), so this
+check no longer decides a save.
 
 Who asked is read from the row the server's mark names, in the caller's workspace, never from the call:
 
-Since 23 Dec 2026 the words a run takes from elsewhere count as well: whoever wrote a lesson the agent's run was
-given from its other cards or the Playbook's, as the record written when its prompt was built names them
-(``services.lesson_record``: a ticket's, a Playbook run's, a Mission run's), and whoever worded one of a Mission's
-step cards (a send-back, a re-brief). Each person must be an owner or admin, and each key one that saves. Work with
-no record (a run from before, or one whose prompt wrote none) is nobody's to ask for, and a Playbook's ticket is
-its run's too: the run's editors and starter, and its record.
-
 A server key that worded the work since counts as asking too (``services.key_work_marks``, and a Mission's record of
-whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it. Since
-23 Dec 2026 so does a person who worded a ticket or changed a Playbook's words or steps: each one must be an owner or
-admin now, so an edit never puts someone else's words under a manager's asking.
+whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it.
 
 * **a ticket** (an API run's or a Claude Code session's): the person or the key that filed it. One an agent or the
   platform filed is its Mission's or its Playbook run's when it belongs to one; else the person whose approval of
@@ -33,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, FrozenSet, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy import text
@@ -41,10 +34,7 @@ from sqlalchemy import text
 from core.auth import person as people
 from core.auth.scopes import DASHBOARDS_WRITE
 from core.auth.server_key_gate import API_KEY_FILER, KEY_RUN_METADATA
-from services.lesson_record import recorded_writers
-from services.key_work_marks import (
-    KEY_PREFIX, keys_behind_playbook, keys_behind_ticket, people_behind_playbook, people_behind_ticket,
-)
+from services.key_work_marks import keys_behind_playbook, keys_behind_ticket
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +48,6 @@ _SCHEDULE_MAKER = text("SELECT created_by_user_id FROM agent_scheduled_tasks "
                        "WHERE id = :id AND workspace_id = CAST(:ws AS uuid)")
 
 _MayAsk = Callable[[Any, UUID, Any], bool]
-_Record = Callable[[Any, UUID, Any], Optional[FrozenSet[str]]]
 
 
 def _person_named(db: Any, name: str) -> Optional[people.Person]:
@@ -100,11 +89,6 @@ def _all_save(db: Any, workspace_id: UUID, principals: Iterable[str]) -> bool:
     return all(a_key_that_saves(db, workspace_id, principal) for principal in principals)
 
 
-def _all_managers(db: Any, workspace_id: UUID, people: Iterable[str]) -> bool:
-    """Whether every person named is an owner or admin of the workspace now; True when none is named."""
-    return all(a_manager(db, workspace_id, person) for person in people)
-
-
 def _let_run_by_a_manager(db: Any, workspace_id: UUID, ticket_id: int) -> bool:
     """Whether the latest approval that let the ticket run was an owner's or admin's, or their standing schedule's
     on a one-person install (``services.board_consent``)."""
@@ -126,11 +110,6 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
     row = db.query(BoardTask).filter(BoardTask.id == int(ticket_id), BoardTask.workspace_id == workspace_id).first()
     if row is None or not _all_save(db, workspace_id, keys_behind_ticket(row)):
         return False
-    if not _all_managers(db, workspace_id, people_behind_ticket(row)):
-        return False
-    its_run = playbook_run_of(row)
-    if not _its_run_asked(db, workspace_id, its_run):
-        return False  # a Playbook's ticket: its run's editors and starter too
     if row.created_by_type == API_KEY_FILER:
         return a_key_that_saves(db, workspace_id, row.created_by_id)
     if row.created_by_type == FILED_BY_A_PERSON:
@@ -138,28 +117,8 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
     if row.orchestration_run_id is not None:
         return _mission(db, workspace_id, row.orchestration_run_id)
     if row.created_by_type == FILED_BY_A_PLAYBOOK:
-        return its_run is not None or _playbook_run(db, workspace_id, row.source_id)
+        return _playbook_run(db, workspace_id, row.source_id)
     return _let_run_by_a_manager(db, workspace_id, row.id)
-
-
-def playbook_run_of(ticket: Any) -> Optional[str]:
-    """The execution id of the Playbook run a ticket belongs to: its run's own card names it bare, a step's ticket
-    as ``recipe:<execution id>:<step>``. ``""`` for a Playbook's ticket that names none; None for any other."""
-    from services.run_cancel import PLAYBOOK_CARD, PLAYBOOK_STEP_PREFIX
-
-    if getattr(ticket, "source_type", None) != PLAYBOOK_CARD:
-        return None
-    source = str(getattr(ticket, "source_id", None) or "").strip()
-    if source.startswith(PLAYBOOK_STEP_PREFIX):
-        rest = source[len(PLAYBOOK_STEP_PREFIX):]
-        source = rest.rsplit(":", 1)[0] if ":" in rest else ""
-    return source
-
-
-def _its_run_asked(db: Any, workspace_id: UUID, its_run: Optional[str]) -> bool:
-    """Whether a ticket's Playbook run (``playbook_run_of``) was asked for by a manager: True for a ticket that is
-    no Playbook's, False for one whose run is not named."""
-    return its_run is None or (bool(its_run) and _playbook_run(db, workspace_id, its_run))
 
 
 def _mission(db: Any, workspace_id: UUID, run_id: Any) -> bool:
@@ -170,73 +129,11 @@ def _mission(db: Any, workspace_id: UUID, run_id: Any) -> bool:
            .filter(OrchestrationRun.id == UUID(str(run_id)), OrchestrationRun.workspace_id == workspace_id).first())
     if row is None or not _all_save(db, workspace_id, keys_behind_plan(row[1])):
         return False
-    if not _steps_worded_by_those_who_save(db, workspace_id, run_id):
-        return False
     principal = memory_written_by(row[1])
     if principal is not None:
         return a_key_that_saves(db, workspace_id, principal)
     # A bare number there is an agent's id, never a person's (``mission_person.person_for_mission``).
     return not str(row[0] or "").isdigit() and a_manager(db, workspace_id, row[0])
-
-
-def _steps_worded_by_those_who_save(db: Any, workspace_id: UUID, run_id: Any) -> bool:
-    """Whether everyone who worded one of the Mission's step cards (a send-back, a re-brief, an edit) is a manager,
-    and every key a key that saves."""
-    from core.models.core import BoardTask
-
-    cards = (db.query(BoardTask.planning_data, BoardTask.created_by_type, BoardTask.created_by_id)
-             .filter(BoardTask.workspace_id == workspace_id, BoardTask.orchestration_run_id == UUID(str(run_id)))
-             .all())
-    return all(_all_save(db, workspace_id, keys_behind_ticket(card))
-               and _all_managers(db, workspace_id, people_behind_ticket(card)) for card in cards)
-
-
-def _writers_save(db: Any, workspace_id: UUID, writers: Optional[FrozenSet[str]]) -> bool:
-    """Whether a run's record names its lessons' writers (``services.lesson_record``), and each person is a manager
-    and each key one that saves. False with no record."""
-    if writers is None:
-        return False
-    keys = {name for name in writers if name.startswith(KEY_PREFIX)}
-    return _all_save(db, workspace_id, keys) and _all_managers(db, workspace_id, writers - keys)
-
-
-def _run_record(db: Any, workspace_id: UUID, execution_id: Any) -> Optional[FrozenSet[str]]:
-    """The record of a Playbook run's lessons' writers, from its ``execution_metadata``; None without one."""
-    from core.models.core import RecipeExecution
-
-    row = (db.query(RecipeExecution.execution_metadata)
-           .filter(RecipeExecution.execution_id == str(execution_id), RecipeExecution.workspace_id == workspace_id)
-           .first()) if execution_id else None
-    return recorded_writers(row[0]) if row else None
-
-
-def _ticket_record(db: Any, workspace_id: UUID, ticket_id: Any) -> Optional[FrozenSet[str]]:
-    """The record of a ticket's run's lessons' writers, with its Playbook run's for a Playbook's ticket (which must
-    have one); None when either is missing."""
-    from core.models.core import BoardTask
-
-    row = (db.query(BoardTask.planning_data, BoardTask.source_type, BoardTask.source_id)
-           .filter(BoardTask.id == int(ticket_id), BoardTask.workspace_id == workspace_id).first())
-    writers = recorded_writers(row.planning_data) if row is not None else None
-    its_run = playbook_run_of(row) if row is not None else None
-    if writers is None or its_run is None:
-        return writers
-    from_the_run = _run_record(db, workspace_id, its_run)
-    return None if from_the_run is None else writers | from_the_run
-
-
-def _mission_record(db: Any, workspace_id: UUID, run_id: Any) -> Optional[FrozenSet[str]]:
-    """The record of a Mission's steps' lessons' writers, from its run's ``config``; None without one."""
-    from core.models.orchestration import OrchestrationRun
-
-    row = (db.query(OrchestrationRun.config)
-           .filter(OrchestrationRun.id == UUID(str(run_id)), OrchestrationRun.workspace_id == workspace_id).first())
-    return recorded_writers(row[0]) if row else None
-
-
-def _no_lessons(db: Any, workspace_id: UUID, row_id: Any) -> FrozenSet[str]:
-    """A schedule's run is given no lessons: nobody's words to read."""
-    return frozenset()
 
 
 def _playbook_run(db: Any, workspace_id: UUID, execution_id: Any) -> bool:
@@ -248,8 +145,6 @@ def _playbook_run(db: Any, workspace_id: UUID, execution_id: Any) -> bool:
     playbook = None if run is None else (db.query(WorkflowTemplate).filter(
         WorkflowTemplate.id == run.recipe_id, WorkflowTemplate.workspace_id == workspace_id).first())
     if playbook is None or not _all_save(db, workspace_id, keys_behind_playbook(playbook)):
-        return False
-    if not _all_managers(db, workspace_id, people_behind_playbook(playbook)):
         return False
     if run_a_key_started(run):
         return a_key_that_saves(db, workspace_id, (run.execution_metadata or {}).get(KEY_RUN_METADATA))
@@ -267,11 +162,10 @@ def _schedule(db: Any, workspace_id: UUID, task_id: Any) -> bool:
     return (a_key_that_saves if made_by_a_key(maker) else a_manager)(db, workspace_id, maker)
 
 
-# The server's marks of a run, in the order they are read: who asked for the work each one names, and the record of
-# who wrote the lessons its run was given.
-_ASKERS: tuple[tuple[str, _MayAsk, _Record], ...] = (
-    ("board_task_id", _ticket, _ticket_record), ("session_task_id", _ticket, _ticket_record),
-    ("playbook_execution_id", _playbook_run, _run_record), (SCHEDULED_TASK, _schedule, _no_lessons),
+# The server's marks of a run, in the order they are read, and who asked for the work each one names.
+_ASKERS: tuple[tuple[str, _MayAsk], ...] = (
+    ("board_task_id", _ticket), ("session_task_id", _ticket), ("playbook_execution_id", _playbook_run),
+    (SCHEDULED_TASK, _schedule),
 )
 
 
@@ -280,14 +174,13 @@ def asked_by_a_manager(db: Any, workspace_id: Any, context: Mapping[str, Any]) -
     False when the mark names no row or the row cannot be read: the call then asks a person."""
     field = context.get("field_context")
     run_id = field.get("run_id") if isinstance(field, Mapping) else None
-    named = next(((ask, record, context[key]) for key, ask, record in _ASKERS if context.get(key)), None)
-    ask, record, row_id = named or (_mission, _mission_record, run_id)
+    named = next(((ask, context[key]) for key, ask in _ASKERS if context.get(key)), None)
+    ask, row_id = named or (_mission, run_id)
     if not row_id:
         return False
     try:
         with db.begin_nested():  # a failed read never poisons the caller's transaction
-            workspace = UUID(str(workspace_id))
-            return bool(ask(db, workspace, row_id)) and _writers_save(db, workspace, record(db, workspace, row_id))
+            return bool(ask(db, UUID(str(workspace_id)), row_id))
     except Exception:
         logger.exception("[dashboards] could not read who asked for the work an agent is on")
         return False

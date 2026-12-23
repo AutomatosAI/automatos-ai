@@ -44,8 +44,6 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_propose_change",                        # PRD-316: who asked for a change, so they cannot approve it
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
     "platform_create_room",                           # PRD-312 US-312-02: driving human opens & owns the room
-    "platform_update_playbook", "platform_add_playbook_step",     # PRD-300 §5.9: the person who changed a
-    "platform_update_playbook_step", "platform_delete_playbook_step",  # Playbook's words or steps is kept on it
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]
