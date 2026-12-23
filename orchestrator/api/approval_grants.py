@@ -731,15 +731,19 @@ async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
     The outcome lands on ``details.executed_result`` (the S3 card swaps to its executed state).
     Fail LOUD but contained: an honest failure on the grant, never a fake success (dossier C.3),
     never an exception out of the endpoint. PRD-256 FX-011: an agent's send on Auto's ticket first.
+    PRD-300 (23 Dec 2026): an agent's dashboard save on a ticket runs its stored call on the click, its yes
+    single-use, and only then is the ticket sent back to work; its agent never has to make the same call again.
     """
     from modules.tools.discovery.agent_sends import sends_on_the_click
     from modules.tools.discovery.click_resume import resumed_context
+    from modules.tools.discovery.dashboard_standing import runs_on_the_click
 
     if await sends_on_the_click(db, grant):
         return
     details = dict(grant.details) if isinstance(grant.details, dict) else {}
     board_task_id = details.get("board_task_id")
-    if board_task_id is not None and _requeue_blocked_task(db, grant.workspace_id, board_task_id):
+    on_the_click = runs_on_the_click(details.get("action") or grant.tool_name)
+    if board_task_id is not None and not on_the_click and _requeue_blocked_task(db, grant.workspace_id, board_task_id):
         grant.details = {
             **details,
             "executed_result": {
@@ -779,6 +783,8 @@ async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
         )
         summary = failed_summary(exc)
     grant.details = {**details, "executed_result": summary}
+    if board_task_id is not None and on_the_click:
+        _requeue_blocked_task(db, grant.workspace_id, board_task_id)  # its agent goes on, the save made
 
 
 def _fail_subject(db: Session, grant: ApprovalGrant) -> None:

@@ -150,6 +150,13 @@ def an_agents_save_asks(action: Optional[str], caller_context: Any) -> bool:
     return maker is not None and maker[KIND] == AGENT
 
 
+def runs_on_the_click(action: Any) -> bool:
+    """Whether a person's yes on this action's card runs the stored call at once, its ticket sent back to work only
+    after (``api.approval_grants._resume_tool_call``): a dashboard save, change of title or audience, restore or
+    small change, whose yes is single-use, so its agent need not make the same call again."""
+    return action in LIVE_ON_THE_CALL or action == CHANGE
+
+
 def refused_to_the_agent(db: Session, workspace_id: UUID, action: str, caller_context: Any) -> Optional[Dict[str, Any]]:
     """The refusal of an agent's read, trial, draft, listing or refresh on work nobody who may save a dashboard asked
     for (``dashboard_run_asker``): the agent has a manager's standing with the dashboards services, so the work's
@@ -215,5 +222,5 @@ __all__ = [
     "ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "NOT_ASKED_BY_A_MANAGER",
     "RESTORE", "RUN_KEY", "SAVE", "SCHEDULED_RUN", "UPDATE", "an_agents_save_asks", "caller_of_maker",
     "for_its_schedule", "is_dashboard_card", "live_on_the_call", "maker_behind", "maker_for_the_call",
-    "refused_before_a_card", "refused_to_the_agent", "unattended_run",
+    "refused_before_a_card", "refused_to_the_agent", "runs_on_the_click", "unattended_run",
 ]
