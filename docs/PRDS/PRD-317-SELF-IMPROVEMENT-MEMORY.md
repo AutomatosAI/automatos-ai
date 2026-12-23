@@ -1,6 +1,6 @@
 # PRD-317: HARNESS remembers what it tried on a prompt, and how it went
 
-**Status:** Draft, for review
+**Status:** Approved for Wave 1, Q1, Note PR, and US-201 (Dave, 23 Dec 2026 `/grill-me`; Wave 2/3 strictly gated by US-201 count per Q4)
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Grounded on:** `main @ dcbac846c`, read on 23 December 2026. Paths are under `orchestrator/` unless they start with `docs/` or `frontend/`.
 **Builds on:** PRD-294 (stored prompts, their tests, and HARNESS's prompt proposals), PRD-263 (HARNESS v2), PRD-307 Wave 3 (the weekly check, and the switch that asks for a passing test)
@@ -82,7 +82,7 @@ So a record can stop a drafter repeating a known bad edit. It does not show bett
 
 | # | Question | Decision | Why |
 |---|---|---|---|
-| **D1** | Where the record lives | **Worked out on each read** from versions, changes, test runs and the ledger. Only what cannot be worked out later is stored: `aim` (the problem and the predicted cases), a nullable JSONB column on `system_prompt_versions` | A table of its own would copy four others, start empty, and have to survive deletes and rollbacks. This covers past edits from day one, and a deleted draft leaves the record by itself |
+| **D1** | Where the record lives | **Worked out on each read** from versions, changes, test runs and the ledger. Only what cannot be worked out later is stored: `aim` (the problem and the predicted cases), a nullable JSONB column on `system_prompt_versions` | A table of its own would copy four others, start empty, and have to survive deletes and rollbacks. This covers past edits' outcomes and dispositions from day one, and a deleted draft leaves the record by itself. Legacy pre-feature HARNESS rows (`aim` is NULL and `change_note` holds only the source run ID) are included with `aim: null` and their outcomes/disposition, without claiming they describe what changed |
 | **D2** | How outcomes are computed | By code, from finished runs of the edit against the version it was compared with (§5.2) | The same answer each time, at no cost, checkable by hand |
 | **D3** | What counts | **One function** gives the reason an answer does not count, or none. It is built from the weekly check's `_answered`, which goes. Stored totals stay raw, and so does the switch that asks for a passing test | Two rules would contradict each other in front of the same person |
 | **D4** | What the model returns | A short JSON note, then the draft. A bad note never loses the draft | Asked for first, so the prediction comes before the draft |
@@ -152,7 +152,7 @@ Two blocks, built by code from plain values, so the comparison and HARNESS use t
 - **the system's own reasons:** rows with no person (`made_by` is NULL), rows with the action `harness`, and rollbacks that begin with the fixed start of `ROLLBACK_REASON` (`services/harness_prompt_change.py:50`), which are stored with the same action as a person's;
 - **Make live reasons no longer in force.** Walk back from the live version: the change that first made it live, then the one that first made live the version it replaced, and so on, stopping at a reset. This is **the path**. A Make live reason off it belongs to text that was undone.
 
-**2. Past edits,** as JSON inside the existing untrusted-data fence (`modules/tools/untrusted_output.py:47`), HARNESS's edits with the same `problem` together. Each gives its version number, who wrote it (a person or HARNESS), its note, its predictions, its outcome with the number of runs and of cut-offs on its side alone, the model, and what became of it. Versions the system wrote or a Reset saved are not edits, nor is anything older than the seed's own reset. A list of cases names at most 5, then "and N more".
+**2. Past edits,** as JSON inside the existing untrusted-data fence (`modules/tools/untrusted_output.py:47`), HARNESS's edits with the same `problem` together. Each gives its version number, who wrote it (a person or HARNESS), its note, its predictions, its outcome with the number of runs and of cut-offs on its side alone, the model, and what became of it. Legacy HARNESS drafts written before the note PR (`aim` is NULL, generic run-ID `change_note`) still carry their outcomes and disposition with `problem: null` / `predicted: []`, ungrouped, so the drafter sees they failed or were rejected without pretending a change description exists. Versions the system wrote or a Reset saved are not edits, nor is anything older than the seed's own reset. A list of cases names at most 5, then "and N more".
 
 | What became of it | Read from |
 |---|---|
@@ -188,7 +188,7 @@ The note's pull request (§5.3) puts one line before these:
 
 Stored text is put on one line, so none of it can imitate the card's own lines.
 
-**When the install asks for a passing test** and this one does not pass, the card adds: "On this install a draft goes live only when its latest test passed every case. This one did not, so approving will be refused. To go on, test version 6 again in Settings, Prompts first." It asks the gate's own function (`refusal_to_go_live`). The gate does not change.
+**When the install asks for a passing test** and the draft's latest finished test at the time the card is raised does not pass, the card adds: "On this install a draft goes live only when its latest test passed every case. When this card was raised, the latest test did not pass, so approving will be refused unless a newer test passes every case. To go on, test version 6 again in Settings, Prompts first." It asks the gate's own function (`refusal_to_go_live`) on the latest finished run when rendering/raising the card, and the gate still re-checks the latest finished run at approval time. The gate does not change.
 
 ### 5.6 Private data, deletion and hostile text
 
@@ -297,13 +297,13 @@ A plain paired interval would pass the second line only 6% of the time, because 
 
 These rules are fixed now. Wave 1 and the note stay either way. After Wave 3 we only count HARNESS's drafts, and how many were rejected, rolled back or broke a case: too few to prove anything.
 
-## 9. Open questions
+## 9. Open questions (decided 23 Dec 2026)
 
-Each has a default that stands unless the reviewer changes it. Q1 needs a yes.
+Decided by Dave on 23 December 2026 in `/grill-me`:
 
-| # | Question | Default |
+| # | Question | Decision |
 |---|---|---|
-| Q1 | May cut-off agent answers on direct Anthropic keys be continued, at up to two extra calls each, as on other providers? | Yes, in its own pull request, after a maintainer agrees |
-| Q2 | Should a draft that breaks more cases than it fixes still raise a card? | Yes, as today. The card now names what broke |
-| Q3 | Who pays for the comparison, and on which model? | The maintainer who runs it, on the install's default Auto model, after seeing the call count |
-| Q4 | Should the record be built even if US-201's rule is not met? | No. The local test (§2) does not replace the count. An owner who wants it anyway writes the reason here |
+| Q1 | May cut-off agent answers on direct Anthropic keys be continued, at up to two extra calls each, as on other providers? | **Decided: Yes** (Dave, 23 Dec 2026) — normalize `max_tokens` to `length` in its own small PR |
+| Q2 | Should a draft that breaks more cases than it fixes still raise a card? | **Decided: Yes** (Dave, 23 Dec 2026) — as today; the card now names what broke |
+| Q3 | Who pays for the comparison, and on which model? | **Decided: Default stands** (Dave, 23 Dec 2026) — the maintainer who runs it, on the install's default Auto model, after seeing the call count |
+| Q4 | Should the record be built even if US-201's rule is not met? | **Decided: No — strict gate** (Dave, 23 Dec 2026) — stop Wave 2/3 after `US-201` until hosted meets the ≥3 repeat-drafts rule |
