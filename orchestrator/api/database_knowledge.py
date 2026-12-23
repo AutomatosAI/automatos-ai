@@ -1095,9 +1095,9 @@ def refresh_schema(
     except (BlockedDatabaseHostError, DatabaseSSLError) as e:
         logger.error("Schema introspection refused for source %s: %s", source_id, e)
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- endpoint boundary: mask arbitrary DB driver errors behind 400
         logger.error("Schema introspection failed for source %s: %s", source_id, e)
-        raise HTTPException(status_code=400, detail="Schema introspection failed")
+        raise HTTPException(status_code=400, detail="Schema introspection failed") from e
 
     # Update source
     source.schema_metadata = metadata
