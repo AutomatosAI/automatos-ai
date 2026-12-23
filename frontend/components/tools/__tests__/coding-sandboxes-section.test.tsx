@@ -2,7 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
 
-import { CodingSandboxesSection, type SandboxStatusView } from '../coding-sandboxes-section'
+import { CodingSandboxesSection } from '../coding-sandboxes-section'
+import type { SandboxStatusView } from '../sandbox-types'
+import { useCodingSandboxes } from '../use-coding-sandboxes'
+import { OPEN } from './open-block'
 
 const mockGet = vi.fn()
 const mockDelete = vi.fn()
@@ -19,6 +22,11 @@ afterEach(() => {
   mockGet.mockReset()
   mockDelete.mockReset()
 })
+
+/** The block, open, with its state from the hook the page uses. */
+function SandboxesBlock() {
+  return <CodingSandboxesSection state={useCodingSandboxes()} opening={OPEN} />
+}
 
 const sampleStatus: SandboxStatusView = {
   allows_coding_sandboxes: true,
@@ -72,7 +80,7 @@ const sampleStatus: SandboxStatusView = {
 describe('CodingSandboxesSection', () => {
   it('hides quietly when the endpoint returns an unexpected shape (e.g. array mock)', async () => {
     mockGet.mockResolvedValueOnce([])
-    const { container } = render(<CodingSandboxesSection />)
+    const { container } = render(<SandboxesBlock />)
     await waitFor(() => expect(mockGet).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
   })
@@ -81,9 +89,9 @@ describe('CodingSandboxesSection', () => {
     mockGet.mockResolvedValueOnce(sampleStatus).mockResolvedValueOnce({ ...sampleStatus, sessions: [] })
     mockDelete.mockResolvedValueOnce({ destroyed: true })
 
-    render(<CodingSandboxesSection />)
+    render(<SandboxesBlock />)
 
-    expect(await screen.findByText('Coding Sandboxes & Git Branch-Guard Proxy')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Coding sandboxes' })).toBeInTheDocument()
     expect(screen.getByText('docker_local')).toBeInTheDocument()
     expect(screen.getByText('TASK-101')).toBeInTheDocument()
     expect(screen.getByText(/Recent Sandbox & Branch-Guard Audit \(2\)/)).toBeInTheDocument()
@@ -111,7 +119,7 @@ describe('CodingSandboxesSection', () => {
       sessions: [],
       recent_audits: [],
     })
-    render(<CodingSandboxesSection />)
+    render(<SandboxesBlock />)
     expect(await screen.findByText('Sandbox tools always ask for approval')).toBeInTheDocument()
     expect(screen.getByText('Enforced by the runner')).toBeInTheDocument()
   })

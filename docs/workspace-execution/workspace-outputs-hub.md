@@ -11,7 +11,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/deliverables/page.tsx](frontend/app/deliverables/page.tsx)
 - [frontend/components/settings/sections/profile/profile-section.tsx](frontend/components/settings/sections/profile/profile-section.tsx)
 - [frontend/components/analytics/performance-analytics.tsx](frontend/components/analytics/performance-analytics.tsx)
-- [frontend/components/context/context-engineering.tsx](frontend/components/context/context-engineering.tsx)
 - [frontend/components/dashboard/dashboard-complex.tsx](frontend/components/dashboard/dashboard-complex.tsx)
 - [frontend/components/dashboard/quick-actions.tsx](frontend/components/dashboard/quick-actions.tsx)
 - [frontend/components/deliverables/blog-editor.tsx](frontend/components/deliverables/blog-editor.tsx)

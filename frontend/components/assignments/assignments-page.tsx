@@ -4,17 +4,13 @@ import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
-  ClipboardList,
   BookOpen,
   Rocket,
   Sparkles,
-  Lightbulb,
-  Zap,
   Download,
   Play,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PageHeader, FilterTabs, TabsContent } from '@/components/shared'
 import { CreateMissionModal } from '@/components/missions/create-mission-modal'
@@ -22,7 +18,7 @@ import { CreatePlaybookModal } from '@/components/workflows/create-playbook-moda
 import { CreateTaskDialog } from '@/components/activity/board/create-task-dialog'
 import { AssignmentsPlaybooksGrid } from '@/components/assignments/assignments-playbooks-grid'
 import { AssignmentsMissionsGrid } from '@/components/assignments/assignments-missions-grid'
-import { MissionConstellationCard } from '@/components/assignments/mission-card-constellation'
+import { PLAN_HREF, StartSomething, type StartType } from '@/components/assignments/start-something'
 import { useWorkflowPlaybooks } from '@/hooks/use-playbook-api'
 import { useMissions } from '@/hooks/use-missions-api'
 import { useRecommendedAssignments } from '@/hooks/use-assignments-api'
@@ -39,114 +35,21 @@ function resolveTab(param: string | null): AssignmentTab {
   return 'playbooks'
 }
 
-// ── Featured Hero Cards (US-010) ─────────────────────────────────
+// ── Start something (PRD-315 4.8) ─────────────────────────────────
 
-function FeaturedHeroCards() {
+/** The row, and the form each of its buttons opens. Plan is a conversation with Auto. */
+function StartWork() {
   const router = useRouter()
-  const [missionOpen, setMissionOpen] = useState(false)
-  const [playbookOpen, setPlaybookOpen] = useState(false)
-  const [taskOpen, setTaskOpen] = useState(false)
+  const [creating, setCreating] = useState<Exclude<StartType, 'plan'> | null>(null)
+  const close = () => setCreating(null)
 
   return (
-    <div>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Mission — Constellation hero card (large, top-left) */}
-        <MissionConstellationCard onStart={() => setMissionOpen(true)} />
-
-        {/* Right column: Playbook + Plan + Task stacked */}
-        <div className="flex flex-col gap-3">
-          {/* Playbook card (medium) */}
-          <Card
-            role="button"
-            tabIndex={0}
-            onClick={() => setPlaybookOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setPlaybookOpen(true)
-              }
-            }}
-            className="cursor-pointer overflow-hidden border-border/50 bg-card/60 backdrop-blur-sm hover:border-primary/30 hover:bg-card/80 transition-all group focus:outline-none focus:ring-2 focus:ring-primary/40"
-          >
-            <CardContent className="p-4 flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/20 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors">
-                <BookOpen className="h-5 w-5 text-primary" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-0.5">
-                  <h3 className="font-semibold text-sm">Playbook</h3>
-                  <span className="text-xs text-muted-foreground/70 group-hover:text-primary transition-colors">+</span>
-                </div>
-                <p className="text-xs text-muted-foreground leading-snug">
-                  Reusable routines. Schedulable, triggerable.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Plan card (medium) */}
-          <Card
-            role="button"
-            tabIndex={0}
-            onClick={() => router.push('/chat?mode=plan&from=assignments')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                router.push('/chat?mode=plan&from=assignments')
-              }
-            }}
-            className="cursor-pointer overflow-hidden border-border/50 bg-card/60 backdrop-blur-sm hover:border-[hsl(var(--warning))]/30 hover:bg-card/80 transition-all group focus:outline-none focus:ring-2 focus:ring-[hsl(var(--warning))]/40"
-          >
-            <CardContent className="p-4 flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[hsl(var(--warning))]/15 border border-[hsl(var(--warning))]/20 flex items-center justify-center shrink-0 group-hover:bg-[hsl(var(--warning))]/25 transition-colors">
-                <Lightbulb className="h-5 w-5 text-[hsl(var(--warning))]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-0.5">
-                  <h3 className="font-semibold text-sm">Plan</h3>
-                  <span className="text-xs text-muted-foreground/70 group-hover:text-[hsl(var(--warning))] transition-colors">+</span>
-                </div>
-                <p className="text-xs text-muted-foreground leading-snug">
-                  Iterate with Auto. Refine before launching.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Task card (small) */}
-          <Card
-            role="button"
-            tabIndex={0}
-            onClick={() => setTaskOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setTaskOpen(true)
-              }
-            }}
-            className="cursor-pointer overflow-hidden border-border/50 bg-card/60 backdrop-blur-sm hover:border-cyan-500/30 hover:bg-card/80 transition-all group focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
-          >
-            <CardContent className="p-3 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-cyan-500/15 border border-cyan-500/20 flex items-center justify-center shrink-0 group-hover:bg-cyan-500/25 transition-colors">
-                <Zap className="h-4 w-4 text-cyan-400" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Task</h3>
-                  <span className="text-xs text-muted-foreground/70 group-hover:text-cyan-400 transition-colors">+</span>
-                </div>
-                <p className="text-xs text-muted-foreground leading-snug">Quick single action.</p>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      {/* Create modals */}
-      <CreateMissionModal open={missionOpen} onOpenChange={setMissionOpen} />
-      <CreatePlaybookModal open={playbookOpen} onClose={() => setPlaybookOpen(false)} />
-      <CreateTaskDialog open={taskOpen} onOpenChange={setTaskOpen} />
-    </div>
+    <>
+      <StartSomething onPick={(type) => (type === 'plan' ? router.push(PLAN_HREF) : setCreating(type))} />
+      <CreateMissionModal open={creating === 'mission'} onOpenChange={(open) => !open && close()} />
+      <CreatePlaybookModal open={creating === 'playbook'} onClose={close} />
+      <CreateTaskDialog open={creating === 'task'} onOpenChange={(open) => !open && close()} />
+    </>
   )
 }
 
@@ -384,8 +287,8 @@ export function AssignmentsPage() {
         subtitle="Plan, schedule, and orchestrate work for your crew"
       />
 
-      {/* ── Featured Hero Area (US-010) ──────────────────────── */}
-      <FeaturedHeroCards />
+      {/* ── Start something, above the tabs ──────────────────── */}
+      <StartWork />
 
       {/* ── Contextual Hint (US-011) ─────────────────────────── */}
       <ContextualHeroHint />

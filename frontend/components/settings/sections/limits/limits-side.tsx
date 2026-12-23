@@ -4,8 +4,8 @@
  * PRD-293 US-410 — the Limits side column: what the three source chips mean, and Reset this section at the foot.
  * Nothing here takes part in Save.
  */
-import { StateChip } from '@/components/settings/parts/chips'
-import type { ChipTone } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
+import type { ChipTone } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import { LIMITS_CARD_TITLE, LIMIT_SPECS, SOURCES_TITLE, SOURCE_LINES } from './copy'

@@ -3,7 +3,12 @@
 /** The in-page row of the five sections, drawn only where the chrome on screen does not draw sub-entries (O2). */
 export const SECTION_ROW_LABEL = 'Knowledge Base sections'
 
-/** Shown when Import Graph fails; the detail goes to the console. */
+/** The head's one main button on each section but Documents (PRD-315 4.13). */
+export const ADD_DATABASE = 'Add database'
+export const INDEX_REPO = 'Index repo'
+export const IMPORT_GRAPH = 'Import graph'
+
+/** Shown when Import graph fails and the server gave no reason. */
 export const GRAPH_IMPORT_FAILED = 'Could not import the graph. Check the file and try again.'
 
 /** Shown when a download fails. */

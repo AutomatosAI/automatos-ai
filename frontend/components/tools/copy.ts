@@ -20,7 +20,6 @@ export const ALL_CATEGORIES = 'All Apps'
 export const NO_APPS_CONNECTED = 'No apps connected yet. Connect one from All apps below.'
 export const NO_CONNECTED_MATCH = 'No connected app matches the search.'
 export const NO_CATALOGUE_MATCH = 'No apps found.'
-export const LOAD_MORE = 'Load more'
 export const SEARCH_APPS = 'Search apps…'
 
 export const SIGN_IN_UNFINISHED = 'The sign-in did not finish'
@@ -56,7 +55,24 @@ export function neededBy(names: readonly string[]): string {
 
 /** Under Needs connecting, an app whose sign-in expired: "Sign-in expired. Used by Research Assistant, Writer." */
 export function expiredNote(names: readonly string[]): string {
-  return names.length > 0 ? `${SIGN_IN_EXPIRED}. Used by ${names.join(', ')}.` : SIGN_IN_EXPIRED
+  return names.length > 0 ? `${SIGN_IN_EXPIRED}. ${usedBy(names)}.` : SIGN_IN_EXPIRED
+}
+
+/** "Used by Research Assistant, Writer". */
+export function usedBy(names: readonly string[]): string {
+  return `Used by ${names.join(', ')}`
+}
+
+/** The row of apps whose sign-in expired: "2 apps need you to sign in again". `mayConnect` is false for someone who
+ * may not connect apps, and so cannot sign in to them again. */
+export function signInAgainTitle(count: number, mayConnect: boolean): string {
+  const apps = count === 1 ? '1 app needs' : `${count} apps need`
+  return mayConnect ? `${apps} you to sign in again` : `${apps} signing in again`
+}
+
+/** The row of apps that agents have and the workspace has not connected. */
+export function neededTitle(count: number): string {
+  return count === 1 ? '1 app your agents need is not connected' : `${count} apps your agents need are not connected`
 }
 
 /** The details popup of an app whose sign-in expired. */

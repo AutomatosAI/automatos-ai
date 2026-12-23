@@ -20,7 +20,6 @@ from services.new_agent_start import new_agent_model_within_limit  # PRD-287 D23
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
     SkillCreate, SkillUpdate, SkillResponse,
-    PatternCreate, PatternResponse,
     AgentStatus, AgentType
 )
 # Import hybrid auth (supports both Clerk JWT and API key)

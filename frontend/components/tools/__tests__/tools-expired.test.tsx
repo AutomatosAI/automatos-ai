@@ -2,10 +2,10 @@
  * PRD-286 Wave 5 (US-504) — a connection that died at the provider, on Tools & Integrations.
  *
  * `GET /api/tools/connected` lists such an app under `needs_connecting` with `reason: "expired"`, first, whether or
- * not an agent has it. Needs connecting draws it "Sign-in expired" (naming the agents that use it) with Reconnect,
- * the same connect as Connect; its popup says the sign-in expired. An entry with no reason (an
- * older server) or `"agents"` draws as before. The page is rendered for real over an apiClient double, as
- * tools-page.test.tsx renders it.
+ * not an agent has it. PRD-315 4.3: those apps share one row, "2 apps need you to sign in again", which names each
+ * ("Sign-in expired", or the agents that use it) with Reconnect, the same connect as Connect; its popup says the
+ * sign-in expired. An entry with no reason (an older server) or `"agents"` is in the row of the apps agents need. The
+ * page is rendered for real over an apiClient double, as tools-page.test.tsx renders it.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -34,7 +34,7 @@ vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }))
 vi.mock('sonner', () => ({ toast }))
 
 import { ToolsDashboard } from '../tools-dashboard'
-import { ASK_TO_CONNECT, DISCONNECTED, expiredDetail } from '../copy'
+import { ASK_TO_CONNECT, DISCONNECTED, expiredDetail, expiredNote } from '../copy'
 
 const GMAIL_DESCRIBED = {
   display_name: 'Gmail', description: 'Email by Google.', logo_url: null, categories: ['Communication'],
@@ -67,7 +67,7 @@ function renderPage() {
 }
 
 async function neededCards() {
-  return within(await screen.findByTestId('needs-connecting')).findAllByTestId('catalogue-app-card')
+  return within(await screen.findByTestId('needs-connecting')).findAllByTestId('needs-connecting-app')
 }
 
 function connectedReads(): number {
@@ -76,11 +76,12 @@ function connectedReads(): number {
 
 async function neededCard(app: string) {
   const card = (await neededCards()).find((element) => element.getAttribute('data-app') === app)
-  if (!card) throw new Error(`no Needs connecting card for ${app}`)
+  if (!card) throw new Error(`no Needs connecting entry for ${app}`)
   return card
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   ws.role = 'owner'
   ws.loading = false
   nav.params = new URLSearchParams()
@@ -120,11 +121,15 @@ describe('Needs connecting, with an app whose sign-in expired', () => {
     expect(within(cards[0]).getByRole('button', { name: 'Reconnect Gmail' })).toHaveTextContent('Reconnect')
   })
 
-  it('names the agents that use it', async () => {
+  it('names the agents that use it, and says both in full on hover', async () => {
     workspaceApps = { ...workspaceApps, needs_connecting: [{ ...GMAIL_EXPIRED, agents: [{ id: 1, name: 'Research Assistant' }, { id: 3, name: 'Writer' }] }] }
     renderPage()
 
-    expect(await neededCard('GMAIL')).toHaveTextContent('Sign-in expired. Used by Research Assistant, Writer.')
+    const gmail = await neededCard('GMAIL')
+    expect(within(gmail).getByText('Used by Research Assistant, Writer')).toBeInTheDocument()
+    expect(expiredNote(['Research Assistant', 'Writer'])).toBe('Sign-in expired. Used by Research Assistant, Writer.')
+    expect(within(gmail).getByTitle('Sign-in expired. Used by Research Assistant, Writer.')).toBeInTheDocument()
+    expect(screen.getByTestId('sign-in-again')).toContainElement(gmail)
   })
 
   it('draws an app agents need as before: "Needed by …" and Connect', async () => {
@@ -156,13 +161,16 @@ describe('Needs connecting, with an app whose sign-in expired', () => {
     expect(screen.queryByText('NEEDS CONNECTING')).not.toBeInTheDocument()
   })
 
-  it('an editor reads who can connect on an expired app, with no Reconnect', async () => {
+  it('an editor reads who can connect once in each row, with no Reconnect or Connect', async () => {
     ws.role = 'editor'
     renderPage()
 
     const gmail = await neededCard('GMAIL')
     expect(within(gmail).queryByRole('button', { name: /Reconnect/ })).not.toBeInTheDocument()
-    expect(within(gmail).getByTestId('ask-to-connect')).toHaveTextContent(ASK_TO_CONNECT)
+    expect(within(await neededCard('SLACK')).queryByRole('button', { name: /^Connect/ })).not.toBeInTheDocument()
+    for (const row of ['sign-in-again', 'agents-need']) {
+      expect(within(screen.getByTestId(row)).getByTestId('ask-to-connect'), row).toHaveTextContent(ASK_TO_CONNECT)
+    }
   })
 })
 

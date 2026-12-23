@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { useFollowHashOnce, useScrollToHash } from '../use-scroll-to-hash'
 
 const scrollIntoView = vi.fn()

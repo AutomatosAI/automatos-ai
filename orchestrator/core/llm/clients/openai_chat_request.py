@@ -17,8 +17,8 @@ OpenRouter goes out without them as it does on the Anthropic route.
 from typing import Any, Dict, List, Mapping, Optional
 
 from core.llm.reasoning_openrouter import with_details, without_details
-from core.llm.reasoning_request import (asks_reasoning_model, merged, replays_reasoning, request_fragment,
-                                        without_reasoning)
+from core.llm.reasoning_request import (asks_reasoning_model, asks_thinking, merged, replays_reasoning,
+                                        request_fragment, without_reasoning)
 
 from .base import request_max_tokens, takes_one_sampling_param
 
@@ -68,7 +68,7 @@ def chat_kwargs(
     kwargs: Dict[str, Any] = {
         "model": config.model,
         "messages": sent,
-        token_key: request_max_tokens(config, with_level=bool(fragment)),
+        token_key: request_max_tokens(config, with_level=asks_thinking(fragment)),
     }
     if sampling and not reasoning_model:
         kwargs.update(_sampling_kwargs(config))

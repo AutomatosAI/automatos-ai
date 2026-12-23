@@ -8,7 +8,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/workflows/execution-kitchen.tsx](frontend/components/workflows/execution-kitchen.tsx)
 - [orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py](orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py)
 - [orchestrator/api/composio.py](orchestrator/api/composio.py)
-- [orchestrator/api/patterns.py](orchestrator/api/patterns.py)
 - [orchestrator/api/recipe_executor.py](orchestrator/api/recipe_executor.py)
 - [orchestrator/api/routing.py](orchestrator/api/routing.py)
 - [orchestrator/api/skills.py](orchestrator/api/skills.py)

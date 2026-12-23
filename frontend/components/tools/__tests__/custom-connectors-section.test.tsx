@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 import { CustomConnectorsSection, buildGitHubAppManifest } from '../custom-connectors-section'
+import { useCustomConnectors } from '../use-custom-connectors'
+import { OPEN } from './open-block'
 
 const getMock = vi.fn()
 const putMock = vi.fn()
@@ -16,6 +18,19 @@ vi.mock('@/lib/api-client', () => ({
     delete: (...args: unknown[]) => deleteMock(...args),
   },
 }))
+
+/** The block, open, with its state from the hook the page uses. */
+function ConnectorsBlock({ enabled }: { enabled?: boolean | null }) {
+  const state = useCustomConnectors(enabled)
+  return (
+    <CustomConnectorsSection
+      state={state}
+      opening={OPEN}
+      onAddConnector={() => state.setShowEditor(true)}
+      onAddConnection={() => state.setShowNewConnection(true)}
+    />
+  )
+}
 
 describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
   beforeEach(() => {
@@ -78,10 +93,10 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
       fenced_preview: '[BEGIN UNTRUSTED EXTERNAL DATA source=partner:githubpdlc]',
     })
 
-    render(<CustomConnectorsSection />)
+    render(<ConnectorsBlock />)
 
     await waitFor(() => {
-      expect(screen.getByText('Custom Connectors & Direct Auth')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Custom connectors' })).toBeTruthy()
     })
     expect(screen.getByText('Repo App')).toBeTruthy()
     expect(screen.getByText('Connected')).toBeTruthy()
@@ -100,7 +115,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
   })
 
   it('makes zero /api/partner-packs calls when enabled={false} (#1816)', async () => {
-    const { container } = render(<CustomConnectorsSection enabled={false} />)
+    const { container } = render(<ConnectorsBlock enabled={false} />)
     await waitFor(() => {
       expect(container.innerHTML).toBe('')
     })
@@ -108,11 +123,11 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
   })
 
   it('waits without calling /api/partner-packs while enabled={null} and stays idle when settled to false (#1816)', async () => {
-    const { container, rerender } = render(<CustomConnectorsSection enabled={null} />)
+    const { container, rerender } = render(<ConnectorsBlock enabled={null} />)
     expect(getMock).not.toHaveBeenCalled()
     expect(container.innerHTML).toBe('')
 
-    rerender(<CustomConnectorsSection enabled={false} />)
+    rerender(<ConnectorsBlock enabled={false} />)
     await waitFor(() => {
       expect(container.innerHTML).toBe('')
     })
@@ -126,9 +141,9 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
       return Promise.resolve({ starters: [] })
     })
 
-    render(<CustomConnectorsSection enabled={true} />)
+    render(<ConnectorsBlock enabled={true} />)
     await waitFor(() => {
-      expect(screen.getByText('Custom Connectors & Direct Auth')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Custom connectors' })).toBeTruthy()
     })
     expect(getMock).toHaveBeenCalledWith('/api/partner-packs')
     expect(getMock).toHaveBeenCalledWith('/api/partner-packs/connections')
@@ -137,7 +152,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
 
   it('stops after /api/partner-packs 404 without fanning out to /connections or /catalog (#1816)', async () => {
     getMock.mockRejectedValueOnce(new Error('HTTP 404'))
-    const { container } = render(<CustomConnectorsSection />)
+    const { container } = render(<ConnectorsBlock />)
     await waitFor(() => {
       expect(getMock).toHaveBeenCalledTimes(1)
     })

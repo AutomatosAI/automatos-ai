@@ -50,6 +50,22 @@ describe('IsItWorkingStrip — policy-plane tile (PRD-196 S3)', () => {
     expect(screen.getByText('enforcing')).toBeInTheDocument()
   })
 
+  it('never reads ON while the plane only watches (PRD-192)', () => {
+    statusMock.mockReturnValue({ data: { policy_plane: { mode: 'shadow', enforcing: false } } })
+    render(<IsItWorkingStrip />)
+    const value = screen.getByText('WATCHING')
+    expect(value.className).toContain('warn')
+    expect(screen.getByText('records, blocks nothing')).toBeInTheDocument()
+    expect(screen.queryByText('ON')).not.toBeInTheDocument()
+  })
+
+  it('says which actions the first enforcing stage covers', () => {
+    statusMock.mockReturnValue({ data: { policy_plane: { mode: 'destructive', enforcing: true } } })
+    render(<IsItWorkingStrip />)
+    expect(screen.getByText('ON')).toBeInTheDocument()
+    expect(screen.getByText('enforcing for high-risk actions')).toBeInTheDocument()
+  })
+
   it('shows a muted dash for a non-admin (no status)', () => {
     statusMock.mockReturnValue({ data: undefined })
     render(<IsItWorkingStrip />)

@@ -1,6 +1,6 @@
 """PRD-316 Wave 1: prd316_w1_signed_changes_20261222, the feature's one migration.
 
-* It chains onto ``prd313_w4_feed_readers_20261222`` and is the one head.
+* It chains onto ``product_spend_cap_20261113`` and is the one head.
 * It creates three tables and their indexes, each only when missing. It alters no table and writes no row, and its
   downgrade drops exactly those three.
 * No column can hold a private key: an approval key's row has the public half and the browser's own id for it.
@@ -26,7 +26,7 @@ from core.models.change_proposals import ApproverKey, ChangeExecutor, ChangeProp
 from tests.test_prd277_w4_migration import _parents, _revisions
 
 ORCH = Path(__file__).resolve().parents[1]
-REVISION, PARENT = "prd316_w1_signed_changes_20261222", "prd313_w4_feed_readers_20261222"
+REVISION, PARENT = "prd316_w1_signed_changes_20261222", "product_spend_cap_20261113"
 MIGRATION = ORCH / "alembic" / "versions" / f"{REVISION}.py"
 MODELS = (ChangeProposal, ApproverKey, ChangeExecutor)
 TABLES = tuple(model.__tablename__ for model in MODELS)

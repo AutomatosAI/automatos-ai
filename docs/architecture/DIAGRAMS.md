@@ -275,6 +275,7 @@ stateDiagram-v2
     [*] --> PENDING
     PENDING --> QUEUED: dependencies met
     QUEUED --> ASSIGNED: dispatcher picks agent
+    QUEUED --> FAILED: no agent fits, or a strict blueprint refuses it
     ASSIGNED --> RUNNING: agent starts
     RUNNING --> COMPLETED: output recorded
     RUNNING --> QUEUED: error (re-queue)

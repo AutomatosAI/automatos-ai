@@ -5,17 +5,19 @@
  *
  * Replaces the running/error-only chips: completed calls stay visible with
  * their one-line result and duration, a skipped call closes its line, and
- * a cap that ended the turn is said out loud. Click a line for its input.
+ * a cap that ended the turn is said out loud. PRD-315 5.7: a line says what the
+ * tool did in plain words (lib/chat/tool-words.ts); click it for the tool's own
+ * name and its input.
  * P256-FIX-RVW-22: an ask for the owner's click waits (the receipts block's hourglass and the
  * card's words); it is never drawn as failed.
  */
 import { CheckCircle2, ChevronRight, Hourglass, Loader2, MinusCircle, XCircle } from 'lucide-react'
 import type { LimitReached, ToolCall } from '@/types'
 import { formatDuration } from '@/lib/chat/tool-calls'
+import { toolOwnName, toolWords } from '@/lib/chat/tool-words'
 
 export interface ActivityTrailProps {
   toolCalls: ToolCall[]
-  formatLabel: (tc: ToolCall) => string
   /** PRD-238 S4: progress lines from a long-running tool call, newest last. */
   progress?: string[]
 }
@@ -33,23 +35,22 @@ function stateIcon(tc: ToolCall) {
   return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success/80" aria-label="Done" />
 }
 
-export function ActivityTrail({ toolCalls, formatLabel, progress = [] }: ActivityTrailProps) {
+export function ActivityTrail({ toolCalls, progress = [] }: ActivityTrailProps) {
   if (toolCalls.length === 0 && progress.length === 0) return null
   return (
     <ol className="space-y-0.5 text-xs" aria-label="Activity">
       {toolCalls.map((tc) => {
-        const label = formatLabel(tc)
-        const text = failed(tc) ? `${label} failed` : label
+        const words = toolWords(tc)
         const hasInput = tc.input && typeof tc.input === 'object' && Object.keys(tc.input).length > 0
         return (
           <li key={tc.toolCallId}>
             <details className="group/trail">
               <summary
                 className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-secondary/40 hover:text-foreground [&::-webkit-details-marker]:hidden"
-                title={tc.error || tc.summary || label}
+                title={tc.error || tc.summary || words}
               >
                 {stateIcon(tc)}
-                <span className={tc.state === 'running' ? 'text-foreground' : ''}>{text}</span>
+                <span className={tc.state === 'running' ? 'text-foreground' : ''}>{words}</span>
                 {tc.summary && !failed(tc) && (
                   <span className="min-w-0 truncate text-muted-foreground/80">· {tc.summary}</span>
                 )}
@@ -59,10 +60,11 @@ export function ActivityTrail({ toolCalls, formatLabel, progress = [] }: Activit
                 {tc.durationMs !== undefined && tc.state !== 'running' && (
                   <span className="ml-auto shrink-0 tabular-nums text-muted-foreground/60">{formatDuration(tc.durationMs)}</span>
                 )}
-                {hasInput && (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform group-open/trail:rotate-90" />
-                )}
+                <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground/50 transition-transform group-open/trail:rotate-90" />
               </summary>
+              <p className="mt-1 break-all px-1.5 text-[11px] text-muted-foreground" data-testid="trail-tool-name">
+                Tool: <code>{toolOwnName(tc)}</code>
+              </p>
               {hasInput && (
                 <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-secondary/30 px-2 py-1.5 text-[11px] text-muted-foreground">
                   {JSON.stringify(tc.input, null, 2)}

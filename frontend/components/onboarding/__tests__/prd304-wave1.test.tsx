@@ -149,6 +149,18 @@ describe('PRD-304 Wave 1 — WorkspaceSwitcher, Upgrade-first banner, LowCredits
     byok.unmount()
   })
 
+  it('LowCreditsBanner gives its place to what comes after it once it is dismissed (PRD-315 5.6)', async () => {
+    useWorkspaceMock.mockReturnValue({ workspace: { id: 'ws-low', onboarding: { stage: 'completed' } } })
+    isManagerMock.mockReturnValue(true)
+    requestMock.mockResolvedValue(LOW_SUMMARY)
+    withQuery(<LowCreditsBanner otherwise={<p>The next card</p>} />)
+    const dismiss = await screen.findByTestId('low-credits-dismiss')
+    expect(screen.queryByText('The next card')).toBeNull()
+    fireEvent.click(dismiss)
+    expect(screen.queryByTestId('low-credits-banner')).toBeNull()
+    expect(screen.getByText('The next card')).toBeInTheDocument()
+  })
+
   it('deliverable_card@1 parses from saved Message.parts and live turn_parts tool-data', () => {
     const part = { type: DELIVERABLE_CARD_PART, deliverable_id: 'deliv_42', title: 'Launch Deck', kind: 'document' }
     expect(turnPartsOf([part, part, { type: DELIVERABLE_CARD_PART, deliverable_id: '../bad' }]).deliverableCards).toEqual([

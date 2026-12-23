@@ -5,7 +5,7 @@
  * Custom, and its rough size), its communication style, what it does when its heartbeat finds something, and the
  * channel it sends approvals to. Every edit waits for Save; a new soul is saved with the personality it belongs to.
  */
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import {
   COMMUNICATION_STYLES, PERSONALITY_PRESETS, PROACTIVE_LEVELS,
 } from '@/components/settings/orchestrator-settings-config'

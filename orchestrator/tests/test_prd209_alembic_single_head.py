@@ -305,7 +305,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd313_w3_audit_resource_20261222 — legal_holds, waiting_erasures and audit_windows
 # 2026-12-22 (PRD-313 US-401): prd313_w4_feed_readers_20261222 chains onto
 # prd313_w3_legal_holds_20261222 — audit_feed_readers, how far each reader of the audit log got
-# 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto prd313_w4_feed_readers_20261222 —
+# 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto
+# prd313_w4_feed_readers_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
+# product_workspace_spend (a new table): what a product's workspace spent this month.
+# 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto product_spend_cap_20261113 —
 # change_proposals, approver_keys and change_executors: a change a person signs before the Executor applies it.
 EXPECTED_HEAD = "prd316_w1_signed_changes_20261222"
 

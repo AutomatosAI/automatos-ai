@@ -334,3 +334,13 @@ def test_paging_one_agents_feed_neither_repeats_nor_skips(world):
     assert [item_id for page in pages for item_id in _ids(page)] == whole
     assert [(page["limit"], page["offset"]) for page in pages] == [(2, 0), (2, 2), (2, 4), (2, 6)]
     assert pages[-1]["total"] == len(whole)
+
+
+def test_a_page_of_one_kind_says_when_there_are_more(world):
+    """PRD-315 4.1: with one kind asked for, a full page's total used to be the page itself, so it read as the whole."""
+    routines = _ids(_route(world, agent_id=world.a.id, type="routine"))
+    assert len(routines) == 3
+
+    first, last = (_route(world, agent_id=world.a.id, type="routine", limit=limit, offset=offset) for limit, offset in ((2, 0), (1, 2)))
+    assert _ids(first) == routines[:2] and first["total"] > 2
+    assert _ids(last) == routines[2:] and last["total"] == 3

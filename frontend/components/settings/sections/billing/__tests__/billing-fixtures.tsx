@@ -7,7 +7,7 @@
 import React from 'react'
 import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { openCardsKey } from '@/components/settings/parts/use-card-state'
+import { openCardsKey } from '@/components/shared/fold/use-card-state'
 import type { BillingLedger } from '@/hooks/use-billing-ledger'
 import type { CardOnFile, Invoice } from '@/hooks/use-billing-payment'
 import type { BillingPlan, BillingPlans, BillingSubscription } from '@/hooks/use-billing-plans'

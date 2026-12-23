@@ -5,7 +5,7 @@
  * RADIUS_MAX), the border width (0 to 3 px) and the shadow.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Choice } from '@/components/settings/sections/auto/controls'
 import { Input } from '@/components/ui/input'
 import { Slider } from '@/components/ui/slider'

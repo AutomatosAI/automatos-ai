@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from 'react'
 
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'

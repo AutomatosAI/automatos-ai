@@ -5,8 +5,10 @@
  *
  * The line above the title gives the catalogue's size ("N apps"). System admins also see when the
  * catalogue last synced and the Sync button (`POST /api/tools/sync`, useSyncToolsCache), which moved
- * here from the Marketplace's Applications tab. PRD-291: the head draws no number cards.
+ * here from the Marketplace's Applications tab. PRD-291: the head draws no number cards. PRD-315 4.4: the
+ * page's one Add button is in the head, last (add-menu.tsx).
  */
+import type { ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
@@ -56,7 +58,12 @@ function useCatalogueSize(): string | null {
   return editionDisabled ? null : appCount(stats?.total_tools)
 }
 
-export function StudioToolsHead() {
+interface ToolsHeadProps {
+  /** The Add button and its menu. */
+  readonly add?: ReactNode
+}
+
+export function StudioToolsHead({ add }: ToolsHeadProps) {
   const size = useCatalogueSize()
   return (
     <div className="cc-headrow">
@@ -67,12 +74,13 @@ export function StudioToolsHead() {
       </div>
       <div className="cc-actions">
         <ToolsSyncControls />
+        {add}
       </div>
     </div>
   )
 }
 
-export function ClassicToolsHead() {
+export function ClassicToolsHead({ add }: ToolsHeadProps) {
   const size = useCatalogueSize()
   return (
     <PageHeader
@@ -89,6 +97,7 @@ export function ClassicToolsHead() {
             </Badge>
           )}
           <ToolsSyncControls />
+          {add}
         </div>
       }
     />

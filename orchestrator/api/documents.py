@@ -40,7 +40,7 @@ from core.auth.server_key_gate import (
     is_server_key, request_context_or_server_key, require_workspace_permission_or_server_key,
 )
 from api.document_counts import (
-    FAILED_STATUS, FINISHED_STATUSES, UNKNOWN_STATUS, scope_counts, team_counts, with_statuses,
+    FAILED_STATUS, FINISHED_STATUSES, UNKNOWN_STATUS, scope_counts, team_counts, with_origin, with_statuses,
 )
 from api.document_search import (
     SEARCH_MAX_LIMIT, aggregated_results, grouped_hits, in_team_scope, search_ask, track_search,
@@ -415,7 +415,8 @@ def get_document_analytics(
         logger.error(f"Error getting document analytics: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-def _list_documents_query(db, ctx, status, file_type, search, team, source_type, exclude_source_type, content_hash):
+def _list_documents_query(db, ctx, status, file_type, search, team, source_type, exclude_source_type, content_hash,
+                          synced=None):
     """Workspace-scoped, filtered Document query for list_documents."""
     query = db.query(Document).filter(Document.workspace_id == ctx.workspace_id)
 
@@ -433,6 +434,8 @@ def _list_documents_query(db, ctx, status, file_type, search, team, source_type,
         query = query.filter(
             or_(Document.source_type.is_(None), Document.source_type != exclude_source_type)
         )
+    if synced is not None:
+        query = with_origin(query, synced)
     if search:
         query = query.filter(
             or_(
@@ -481,6 +484,8 @@ def list_documents(
     # Plain `= None` (like status/file_type/search) so direct-call callers/tests
     # that omit it get None, not a truthy Query() sentinel.
     content_hash: Optional[str] = None,
+    # PRD-315 4.11: true lists the documents a cloud drive's sync brought, false all the others.
+    synced: Optional[bool] = None,
     db: Session = Depends(get_db)
 ):
     """List documents with filtering and pagination.
@@ -490,7 +495,7 @@ def list_documents(
     """
     try:
         query = reachable_by(_list_documents_query(db, ctx, status, file_type, search, team, source_type,
-                                                   exclude_source_type, content_hash), ctx)
+                                                   exclude_source_type, content_hash, synced), ctx)
         documents = query.order_by(Document.upload_date.desc()).offset(skip).limit(limit).all()
         
         return [
@@ -579,14 +584,15 @@ def document_team_counts(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
     team: Optional[str] = None,
+    synced: Optional[bool] = None,
 ):
     """PRD-158 S3: per-team document counts over ALL the workspace's documents, not one page of
     them (api/document_counts). ``scope`` counts what ``GET /api/documents/`` lists for the same
-    ``team``: how many, their chunks, and how many in each status (PRD-315 3.3).
+    ``team`` and ``synced``: how many, their chunks, and how many in each status (PRD-315 3.3).
 
     Registered before GET /{document_id} so the literal path isn't captured.
     """
-    listed = reachable_by(_list_documents_query(db, ctx, None, None, None, team, None, None, None), ctx)
+    listed = reachable_by(_list_documents_query(db, ctx, None, None, None, team, None, None, None, synced), ctx)
     return {**team_counts(db, ctx.workspace_id), "scope": scope_counts(listed)}
 
 

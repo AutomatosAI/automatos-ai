@@ -7,8 +7,8 @@
  * first keys, then Show more (PRD-315 1.16).
  */
 import type { SdkApiKey } from "@/components/settings/api-keys/api-key-types";
-import { SettingsCard } from "@/components/settings/parts/settings-card";
-import { ShowMore, useFirstRows } from "@/components/settings/parts/show-more";
+import { SettingsCard } from "@/components/shared/fold/settings-card";
+import { ShowMore, useFirstRows } from "@/components/shared/fold/show-more";
 import { EMPTY_LINE, EMPTY_TITLE, EMPTY_WHERE, KEYS_LINE, KEYS_TITLE } from "./copy";
 import { KeyRow } from "./key-row";
 

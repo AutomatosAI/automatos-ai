@@ -7,7 +7,7 @@
  * Under Auto's model, the model for dashboards (PRD-300, ./dashboards-model-row.tsx).
  */
 import { ModelField } from '@/components/models/model-field'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
 import { useModelPolicy } from '@/hooks/use-model-policy'
 import { AutoCard } from './auto-card'

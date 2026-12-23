@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft,
@@ -16,6 +16,7 @@ import {
   Search,
   AlertCircle
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -27,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { ErrorState } from '@/components/shared'
 import { useCloudFolders, useCloudFiles } from '@/hooks/use-cloud-storage'
 
 interface CloudFile {
@@ -51,20 +53,20 @@ interface CloudFolder {
 
 interface ProviderBrowserProps {
   providerName: string
-  providerType: string
+  /** One line on how the drive stands: how much is synced, from where and when. */
+  state: string
   connectionId: number
   rootFolder?: string
-  onBack: () => void
-  onSync: (path?: string) => void
-  onSelectRootFolder: (path: string) => void
+  onSync: (path?: string) => Promise<void>
+  onSelectRootFolder: (path: string) => Promise<void>
 }
 
+/** A connected drive's folders and files: choose the folder to sync, sync it, and see what is synced and what failed. */
 export function ProviderBrowser({
   providerName,
-  providerType,
+  state,
   connectionId,
   rootFolder,
-  onBack,
   onSync,
   onSelectRootFolder
 }: ProviderBrowserProps) {
@@ -80,22 +82,11 @@ export function ProviderBrowser({
   const { data: files = [], isLoading: filesLoading, error: filesError, refetch: refetchFiles } = useCloudFiles(connectionId, currentPath, false)
 
   const loading = foldersLoading || filesLoading
-
-  // Log when rootFolder prop changes
-  useEffect(() => {
-    console.log('[ProviderBrowser] rootFolder prop changed:', rootFolder)
-  }, [rootFolder])
-
-  console.log('[ProviderBrowser] Data:', {
-    connectionId,
-    currentPath,
-    rootFolder,
-    folders: folders.length,
-    files: files.length,
-    loading,
-    foldersError,
-    filesError
-  })
+  const readError = foldersError ?? filesError
+  const readAgain = () => {
+    void refetchFolders()
+    void refetchFiles()
+  }
 
   const handleFolderClick = (folder: CloudFolder) => {
     setCurrentPath(folder.path)
@@ -104,12 +95,11 @@ export function ProviderBrowser({
   }
 
   const handleSelectAsRoot = async () => {
-    console.log('[ProviderBrowser] Selecting root folder:', currentPath)
     try {
       await onSelectRootFolder(currentPath)
-      console.log('[ProviderBrowser] Root folder selected successfully')
     } catch (error) {
       console.error('[ProviderBrowser] Error selecting root folder:', error)
+      toast.error('Could not choose this folder. Try again.')
     }
   }
 
@@ -119,7 +109,8 @@ export function ProviderBrowser({
       await onSync(currentPath)
       // React-query will auto-refresh the files
     } catch (error) {
-      console.error('Sync error:', error)
+      console.error('[ProviderBrowser] Sync error:', error)
+      toast.error(`Could not sync ${providerName}. Try again.`)
     } finally {
       setSyncing(false)
     }
@@ -160,24 +151,12 @@ export function ProviderBrowser({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button aria-label="Go back"
-            variant="ghost"
-            size="icon"
-            onClick={onBack}
-            className="hover:bg-secondary"
-          >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-          </Button>
-          <div>
-            <h2 className="text-2xl font-bold">{providerName}</h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              Browse and sync documents from your cloud storage
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold">{providerName}</h2>
+          <p className="mt-1 break-words text-sm text-muted-foreground">{state}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentPath !== '/' && (
             <Button
               variant="outline"
@@ -191,10 +170,7 @@ export function ProviderBrowser({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              refetchFolders()
-              refetchFiles()
-            }}
+            onClick={readAgain}
             disabled={loading}
           >
             <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
@@ -222,7 +198,7 @@ export function ProviderBrowser({
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Card className="glass-card">
           <CardContent className="p-4">
             <div className="text-2xl font-bold">{syncStats.total}</div>
@@ -263,10 +239,10 @@ export function ProviderBrowser({
                   Navigate to the folder you want to sync, then click "Set as Root Folder" to select it.
                   This prevents syncing your entire {providerName} which may take a long time.
                 </p>
-                <div className="flex items-center gap-2 mb-3">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
                   <Folder className="w-4 h-4 text-muted-foreground" />
                   <span className="text-xs text-muted-foreground">Path:</span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {pathHistory.map((item, index) => (
                       <React.Fragment key={index}>
                         {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
@@ -302,17 +278,17 @@ export function ProviderBrowser({
       ) : (
         <Card className="glass-card border-success/30 bg-success/5">
           <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-start gap-3 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
                 <div className="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center shrink-0">
                   <CheckCircle className="w-5 h-5 text-success" />
                 </div>
                 <div className="flex-1">
                   <h4 className="font-semibold text-success mb-1">Root Folder Selected</h4>
-                  <div className="flex items-center gap-2 mb-2">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
                     <Folder className="w-4 h-4 text-muted-foreground" />
                     <span className="text-xs text-muted-foreground">Path:</span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {pathHistory.map((item, index) => (
                         <React.Fragment key={index}>
                           {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
@@ -337,7 +313,7 @@ export function ProviderBrowser({
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2 ml-4">
+              <div className="flex flex-wrap items-center gap-2">
                 {currentPath !== '/' && (
                   <Button variant="outline" size="sm" onClick={navigateUp}>
                     <ArrowLeft className="w-4 h-4 mr-2" />
@@ -361,8 +337,8 @@ export function ProviderBrowser({
       )}
 
       {/* Search and Filter */}
-      <div className="flex gap-4">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-4">
+        <div className="relative flex-1 basis-56">
           <Search className="pointer-events-none z-10 absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             placeholder="Search files..."
@@ -429,6 +405,8 @@ export function ProviderBrowser({
               <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-primary" />
               <p className="text-muted-foreground">Loading files...</p>
             </div>
+          ) : files.length === 0 && readError ? (
+            <ErrorState title={`Could not read ${providerName}`} error={readError} onRetry={readAgain} />
           ) : filteredFiles.length === 0 ? (
             <div className="text-center py-12">
               <File className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
@@ -446,17 +424,15 @@ export function ProviderBrowser({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -20 }}
                     transition={{ duration: 0.3, delay: index * 0.05 }}
-                    className="flex items-center justify-between p-4 rounded-lg bg-secondary/30 hover:bg-secondary/50 transition-colors"
+                    className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-4 rounded-lg bg-secondary/30 hover:bg-secondary/50 transition-colors"
                   >
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
                       <File className="w-5 h-5 text-warning shrink-0" />
                       <div className="flex-1 min-w-0">
                         <p className="font-medium truncate">{file.name}</p>
                         <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                           <span>{file.mime_type}</span>
-                          {file.size && (
-                            <span>{(file.size / 1024).toFixed(1)} KB</span>
-                          )}
+                          {file.size ? <span>{(file.size / 1024).toFixed(1)} KB</span> : null}
                           {file.modified_at && (
                             <span>{new Date(file.modified_at).toLocaleDateString()}</span>
                           )}

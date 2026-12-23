@@ -979,7 +979,7 @@ class Config:
     # PRD-276 §6.4: the most missed slots a schedule whose kind catches up "all" queues at once; older
     # ones are skipped, logged and recorded.
     JOBS_CATCH_UP_MAX: int = int(os.getenv("JOBS_CATCH_UP_MAX", "24"))
-    # The per-IP limit every route gets while the policy plane is on (main.py, slowapi), and the one
+    # The per-IP limit every route gets while the policy plane enforces (main.py, slowapi), and the one
     # the routes a server key reaches apply to their other callers (core/auth/server_key_ip_limit.py).
     APP_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("APP_RATE_LIMIT_PER_MINUTE", "60"))
     WIDGET_CHAT_IP_LIMIT_PER_WINDOW: int = int(os.getenv("WIDGET_CHAT_IP_LIMIT_PER_WINDOW", "30"))
@@ -1382,9 +1382,9 @@ class Config:
         "false": "off", "0": "off", "no": "off", "": "off",
     }.get(_POLICY_PLANE_RAW, _POLICY_PLANE_RAW)
     POLICY_PLANE_MODE = POLICY_PLANE_MODE if POLICY_PLANE_MODE in ("off", "shadow", "destructive", "on") else "off"
-    # Derived boolean (mode ≠ off) so the existing registration sites — the
-    # audit-handler attach (main.py), limiter arming (main.py F040), roles.py
-    # F043, widgets/auth.py F042 — arm on ANY live stage, unchanged.
+    # Derived boolean (mode ≠ off): the audit handler attaches (main.py) on ANY live
+    # stage, so shadow records every verdict. What changes a request or an answer reads
+    # modules.policy.flag.enforcement_active instead: shadow only watches.
     POLICY_PLANE_ENABLED: bool = POLICY_PLANE_MODE != "off"
 
     # PRD-192 S3 (locked #2a): autonomy-enabled workspaces get a DEFAULT budget

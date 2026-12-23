@@ -21,7 +21,7 @@ A page with three or more cards folds. So does a card with more than six rows.
 - A card stays open when it raises an alarm, or when it holds the answer most people came for. Default model on Models is one.
 - A closed card with an edit not yet saved says "Unsaved", and keeps the edit.
 
-The parts are in `frontend/components/settings/parts/`:
+The parts are in `frontend/components/shared/fold/`, for every page:
 
 | Part | What it does |
 |---|---|
@@ -33,9 +33,9 @@ The parts are in `frontend/components/settings/parts/`:
 ### A folding card with its memory and an anchor
 
 ```tsx
-import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { useCardState } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 
 // Outside the component: the list must be the same one on every render.
 const CARD_IDS = ['delivery', 'format'] as const
@@ -79,6 +79,9 @@ export function ReportsCards({ reports }: { readonly reports: ReportSettings }) 
 
 What people came for starts in the top half of the first screen. Numbers, promotions and developer tools come after it.
 
+- A page's main list comes first: its first item can be seen at 1440 x 900 before anyone scrolls, and starts within two screens on a phone.
+- A row that repeats is one row with a count (`frontend/components/activity/run-groups.ts`).
+- Four ways to add something are one Add button with a menu (`frontend/components/tools/add-menu.tsx`).
 - In Settings the section frame (`section-frame.tsx`) has two columns. What a person changes goes in the main one. Facts, last results and tests go in the side one (`SideCard`).
 - On Command Center the numbers fold to one line (`frontend/components/command-center/numbers-fold.tsx`).
 - An explanation is one line under the title. A longer one goes in the docs, with a link.
@@ -110,13 +113,14 @@ A figure is counted in one place, and every page reads it from there.
 ## How it is checked
 
 - `e2e/browser/specs/page-lengths.spec.ts` opens each page with a busy workspace's data in a real browser. It fails when a page is longer than its limit, or when it scrolls sideways on a phone. Every run also keeps a picture of each page, light and dark, desktop and phone, in the `page-pictures` artifact. How to read them, and how to add a page: `e2e/browser/README.md`.
-- The other four rules are checked by a person, on those pictures.
+- `e2e/browser/specs/main-list-first.spec.ts` opens the pages with a main list. It fails when the first item can't be seen without scrolling, or starts more than two screens down on a phone.
+- The other three rules are checked by a person, on those pictures.
 
 ## Files
 
-- `frontend/components/settings/parts/settings-card.tsx`
-- `frontend/components/settings/parts/use-card-state.ts`
-- `frontend/components/settings/parts/open-folds.ts`
+- `frontend/components/shared/fold/settings-card.tsx`
+- `frontend/components/shared/fold/use-card-state.ts`
+- `frontend/components/shared/fold/open-folds.ts`
 - `frontend/components/settings/parts/setting-row.tsx`
 - `frontend/components/settings/parts/section-frame.tsx`
 - `frontend/components/settings/shell/use-scroll-to-hash.ts`
@@ -124,3 +128,4 @@ A figure is counted in one place, and every page reads it from there.
 - `frontend/lib/settings/sections.ts`
 - `frontend/hooks/use-needs-you.ts`
 - `e2e/browser/specs/page-lengths.spec.ts`
+- `e2e/browser/specs/main-list-first.spec.ts`

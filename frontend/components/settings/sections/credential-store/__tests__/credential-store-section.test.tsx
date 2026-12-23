@@ -38,7 +38,7 @@ vi.mock('next/link', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
-import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
+import { LIST_PAGE_SIZE } from '@/components/shared/fold/show-more'
 import type { Credential, CredentialType } from '@/lib/api/credentials'
 import { saveSecret } from '../credential-commands'
 import { CredentialStoreHeadAction } from '../credential-store-head-action'

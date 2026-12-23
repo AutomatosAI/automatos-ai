@@ -13,7 +13,7 @@ import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { listTestRuns, startTestRun, type PromptVersion } from '@/lib/api/system-prompts'
 
 import { CANCEL, START, START_FAILED, START_TITLE, startLine } from './copy'

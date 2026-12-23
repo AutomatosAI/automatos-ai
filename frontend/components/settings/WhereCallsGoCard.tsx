@@ -6,7 +6,7 @@
  * configuration sets says so, as no card changes it. The cards are the install's, so to a person who has none the line
  * says who sets it instead of linking to a card that is not there.
  */
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { ADVANCED_TITLE } from '@/components/settings/shell/advanced/advanced-copy'

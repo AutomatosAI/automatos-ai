@@ -10,9 +10,9 @@
  * their defaults; a reader is told why. Any failed read offers Retry.
  */
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import { refusedLine } from '@/components/proactive/use-suggestion-card'
 import { useChangeProactiveSettings, useProactiveSettings } from '@/hooks/use-proactive-settings'

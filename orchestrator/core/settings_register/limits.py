@@ -25,11 +25,11 @@ _REQUESTS_PER_MINUTE = SettingEntry(
     category=API_RATE_LIMITING, key="requests_per_minute", section=SECTION, label="Requests a minute",
     changed_by=OPERATOR, readers=(_REQUEST_LIMITS,), default="60", env="APP_RATE_LIMIT_PER_MINUTE",
     help="Requests a minute one address may make on each route; it applies once set here, or while the "
-         "policy plane is on.",
+         "policy plane enforces.",
     seed=seed_fields(
         "number",
         "Requests a minute from one address, on each route. It applies once it is set here, or "
-        "while the policy plane is on; with neither, no request is limited. A change applies "
+        "while the policy plane enforces; with neither, no request is limited. A change applies "
         "without a restart.",
         rules=_REQUEST_LIMIT_RULES,
     ),

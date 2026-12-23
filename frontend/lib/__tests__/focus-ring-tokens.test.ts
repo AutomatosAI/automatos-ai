@@ -46,7 +46,6 @@ const SHELL_FOCUS_SELECTORS = [
   ':is(.studio, .sh-chat) .sh-chat-thread-close:focus-visible',
   ':is(.studio, .cc-page, .cc-cal-root) .cc-btn:focus-visible',
   ':is(.studio, .cc-page) .cc-tab:focus-visible',
-  ':is(.studio, .cc-page) .entry-card:focus-visible',
 ] as const
 
 type Rgb = readonly [number, number, number]

@@ -3,6 +3,8 @@
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react'
 
 import { HEALTH_BADGE, type ConnectorConnectionView } from './connector-types'
+import { ADD_CONNECTION, NO_CONNECTIONS } from './developer-copy'
+import { NoneYet } from './developer-parts'
 
 const TESTABLE_DRIVERS = new Set(['generic_api', 'github_api'])
 
@@ -10,18 +12,18 @@ interface Props {
   connections: ConnectorConnectionView[]
   testingId?: number | null
   onTest?: (conn: ConnectorConnectionView) => void
+  /** Opens the form that adds one; null while it is open. */
+  onAdd: (() => void) | null
 }
 
-export function ConnectorConnectionsList({ connections, testingId, onTest }: Props) {
+export function ConnectorConnectionsList({ connections, testingId, onTest, onAdd }: Props) {
   return (
     <div className="space-y-2">
       <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        In-Core Connections ({connections.length})
+        Connections ({connections.length})
       </h3>
       {connections.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No GitHub App, OAuth2 PKCE, or direct-auth credentials configured yet. Click &ldquo;New Connection&rdquo; above to add one.
-        </p>
+        <NoneYet text={NO_CONNECTIONS} action={ADD_CONNECTION} onAdd={onAdd} />
       ) : (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {connections.map((conn) => {

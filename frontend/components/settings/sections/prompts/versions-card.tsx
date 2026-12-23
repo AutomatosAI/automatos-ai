@@ -5,8 +5,8 @@
  * The record's own read failing leaves the versions drawn without reasons; it says so with Retry. Closed, the card
  * says how many versions there are and which is live (PRD-315 1.15).
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
 import { RECORD_FAILED, VERSIONS_LINE, VERSIONS_TITLE, versionsSummary } from './copy'

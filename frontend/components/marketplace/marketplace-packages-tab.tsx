@@ -13,6 +13,7 @@ import { PackageDetailModal } from './package-detail-modal'
 import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { PublicItemDetail } from './public/public-item-detail'
+import { NO_ITEM_MATCHES, NO_ITEMS } from './public/copy'
 import { VisitorCatalogError } from './public/visitor-catalog-error'
 
 interface MarketplacePackagesTabProps {
@@ -188,7 +189,7 @@ export function MarketplacePackagesTab({ searchQuery, packages }: MarketplacePac
     return (
       <div className="text-center py-12 text-muted-foreground" data-testid="packages-empty">
         <Package className="w-12 h-12 mx-auto mb-4 opacity-50" />
-        <p>No packages found. Curated starter teams will appear here.</p>
+        <p>{q ? NO_ITEM_MATCHES : NO_ITEMS}</p>
       </div>
     )
   }

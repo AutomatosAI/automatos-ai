@@ -750,9 +750,11 @@ _RESET_RECORD_SURVIVOR_TABLES: frozenset[str] = frozenset({"content_provenance"}
 
 # The credit ledger and its balances (PRD-265): billing history, and the record that
 # keeps the trial once per person. A reset tops the trial back up through the ledger
-# (``services.credits.trial.reset_trial``); it never erases what was charged. Only full
-# erasure deletes them.
-_RESET_BILLING_SURVIVOR_TABLES: frozenset[str] = frozenset({"credit_ledger", "credit_balances"})
+# (``services.credits.trial.reset_trial``); it never erases what was charged. What a
+# product's workspace spent this month stays too (PRD-274): a reset that forgot it would allow
+# the cap twice. Only full erasure deletes them.
+_RESET_BILLING_SURVIVOR_TABLES: frozenset[str] = frozenset(
+    {"credit_ledger", "credit_balances", "product_workspace_spend"})
 
 # The workspace's spending limits, its spend against them and what its owners were told (PRD-307): a
 # limit is a person's own setting, and a reset that forgot the spend would allow the period's money twice.

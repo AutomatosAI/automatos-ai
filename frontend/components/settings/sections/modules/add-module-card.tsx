@@ -8,9 +8,9 @@
 import { useState } from 'react'
 import { Upload } from 'lucide-react'
 
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { InstallCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/shared/fold/settings-card'
 import { AddModuleDialog } from '@/components/settings/modules/add-module-dialog'
 import { Button } from '@/components/ui/button'
 import { ADD_MODULE } from '@/lib/modules/labels'

@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useRef } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useChatScope } from '@/hooks/use-chat-session'
 import { CHAT_HISTORY_QUERY_PREFIX } from '@/hooks/use-refresh-history-on-turn-end'
+import { useRefreshOnActiveChat } from '@/hooks/use-refresh-on-active-chat'
 import { getChatHistory } from '@/lib/chat/api'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import type { Chat } from '@/types'
@@ -22,21 +23,10 @@ export const RECENT_CHATS_QUERY_KEY = [...CHAT_HISTORY_QUERY_PREFIX, 'recent'] a
 
 const NO_CHATS: readonly Chat[] = []
 
-/** Asks Recent again when the active chat changes (not when it first shows: that load is under way). */
-function useRefreshOnActiveChat(activeChatId: string | null): void {
-  const queryClient = useQueryClient()
-  const shown = useRef(activeChatId)
-  useEffect(() => {
-    if (shown.current === activeChatId) return
-    shown.current = activeChatId
-    void queryClient.invalidateQueries({ queryKey: RECENT_CHATS_QUERY_KEY })
-  }, [activeChatId, queryClient])
-}
-
 export function useRecentChats(limit: number = RECENT_CHATS_LIMIT): readonly Chat[] {
   const scope = useChatScope()
   const activeChatId = useChatSessionStore((s) => s.session.activeChatId)
-  useRefreshOnActiveChat(activeChatId)
+  useRefreshOnActiveChat(activeChatId, RECENT_CHATS_QUERY_KEY)
   const { data } = useQuery({
     queryKey: [...RECENT_CHATS_QUERY_KEY, scope, limit],
     queryFn: () => getChatHistory(limit),

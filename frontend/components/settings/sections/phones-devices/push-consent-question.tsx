@@ -10,7 +10,7 @@
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 
 import { ANSWER_FAILED, NOT_NOW, PUSH_CONSENT_EXPLAINED, PUSH_CONSENT_QUESTION, YES } from './copy'
 

@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { FOCUS_RING } from './chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { OFF, ON } from './parts-copy'
 import { RefusedLine, SavedWord } from './save-status'
 import { SettingRow } from './setting-row'

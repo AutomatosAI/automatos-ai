@@ -5,8 +5,8 @@
  * action row, beside Send (composer-actions.tsx), on every plan and edition. Play shows Studio's chat below its
  * minimum width, so this is the phone's voice too. Hold to talk: the browser hears the member, the words go to Auto
  * as a spoken turn on the conversation on screen (a new chat takes the id the turn returns; the host does that), and
- * the reply is spoken. A click no pointer made (a key, a screen reader) toggles instead (voice-press.ts). Live stays
- * the mode bar's chip (chat-mode-bar.tsx): Live is the call, this is the quick ask.
+ * the reply is spoken. A click no pointer made (a key, a screen reader) toggles instead (voice-press.ts). Live is in
+ * the box's "+" menu (composer-menu.tsx): Live is the call, this is the quick ask.
  *
  * - No hotkey: in Studio, Space scrolls the page and is typed into the box.
  * - Never inside the AI label's fence (multimodal-input.tsx): the button's own caption, which no theme can hide, and

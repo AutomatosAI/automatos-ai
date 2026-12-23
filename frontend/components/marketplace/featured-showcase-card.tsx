@@ -5,10 +5,8 @@
  *
  * Hero card for the Marketplace Featured slot. Theatrical "look at this"
  * pedestal visual: spotlight cone, rim light, drifting dust motes,
- * a glassy hero tile in the center. Item copy + Install CTA overlay.
- *
- * Mirrors the spirit of MissionConstellationCard on /assignments — same
- * dark canvas, orange brand accents, animated SVG, no JS timers.
+ * a glassy hero tile in the center. Item copy + Install CTA overlay. Dark
+ * canvas, orange brand accents, animated SVG, no JS timers.
  */
 
 import { useId } from 'react'

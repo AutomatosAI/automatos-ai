@@ -9,7 +9,7 @@
  * the agent's `configuration.thinking_level`. A viewer reads the level as text.
  */
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import {
   ThinkingLevelChoice, shownThinkingLabel, thinkingLockedNote,

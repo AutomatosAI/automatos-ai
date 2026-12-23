@@ -155,9 +155,9 @@ describe('PRD-246 · every surface that renders on a phone has a compact form', 
     )
   })
 
-  it('Assignments hub: 1-up entries and cards, stacked meta, a wrapping head (US-004)', () => {
+  it('Assignments hub: 1-up cards, stacked meta, a wrapping head (US-004)', () => {
     const p = phone()
-    expect(p).toContain(':is(.studio, .cc-page) :is(.entry-grid, .mis-cards, .pb-grid)')
+    expect(p).toContain(':is(.studio, .cc-page) :is(.mis-cards, .pb-grid)')
     expect(p, 'the small marketplace tiles read 2-up').toContain('.mkt-strip { grid-template-columns: repeat(2, 1fr); }')
     expect(p, "a card's meta stacks beneath the title").toContain('.mis-card .row-meta')
     expect(p).toContain('.pb-card .stats { flex-wrap: wrap')

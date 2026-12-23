@@ -19,8 +19,15 @@ export const ENTERPRISE_VISITOR_LEDE =
 /** Signed in, the header line under "Community Marketplace". */
 export const MEMBER_LEDE =
   `${MARKETPLACE_HOLDS} shared by the community. Install with one click; everything is sandboxed and reversible.`
+/** The featured items: a heading, and the first word on the button that opens them (PRD-315 4.6). */
+export const FEATURED_TITLE = 'Featured'
+/** The strip after Featured, signed in. */
+export const RECOMMENDED_TITLE = 'Recommended for You'
 /** Signed out, the strip after Featured: the most installed items besides the featured ones. */
 export const POPULAR_TITLE = 'Popular'
+/** The button that opens both, for a member and for a visitor. */
+export const FEATURED_AND_RECOMMENDED = 'Featured and recommended'
+export const FEATURED_AND_POPULAR = 'Featured and popular'
 
 export const CATALOG_ERROR_RETRY = 'Try again'
 export const CATALOG_ERROR_ENTERPRISE_HINT = "Check your connection or sign in to browse your organization's catalog."

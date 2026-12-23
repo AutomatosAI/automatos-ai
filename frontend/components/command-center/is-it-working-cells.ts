@@ -12,6 +12,8 @@
  * - §4.9: ERRORS and WIDGET are counts over a window and follow the page's period. SLOs and RETRIEVAL are health checks
  *   over a fixed day ("24h"). ACTIVATION and MISSIONS are totals since the start ("all time"). DELIVERABLES,
  *   PRIMITIVES, COMMERCE and POLICY PLANE are states read now ("now").
+ * - PRD-315 4.9: a card whose read answered that nothing has happened or been measured yet is `noData`, and the strip
+ *   leaves it out. ERRORS never is: none is an answer.
  */
 import type {
   CommerceIntegrityMetric,
@@ -26,6 +28,7 @@ import type {
 import type { ErrorsMetric, FailureKind, MissionNumbers } from '@/hooks/use-analytics-api'
 import { NUMBER_CARD_HREFS, errorsHref } from '@/lib/command-center/number-links'
 import type { CommandCenterPeriod } from '@/lib/command-center/period'
+import { policyStage, type PolicyStage } from '@/lib/command-center/policy-plane'
 
 import { ALL_TIME, DASH, FOLLOWS_PERIOD, LAST_DAY, NOW, unlessFailed, type CardRead, type NumberCell } from './number-card'
 import type { SparklineTone } from './sparkline'
@@ -83,6 +86,7 @@ function activationCell(read: HealthReads['activation']): NumberCell {
     tone: data?.activated ? 'ok' : 'muted',
     delta: data?.activated ? 'reached first value' : 'awaiting first value',
     window: ALL_TIME,
+    noData: data !== undefined && !data.activated && !(data.completed_missions > 0),
   })
 }
 
@@ -107,6 +111,7 @@ function missionsCell(read: HealthReads['mission']): NumberCell {
     delta: missionsDelta(total, finished, read.data?.successful_executions ?? 0),
     window: ALL_TIME,
     href: NUMBER_CARD_HREFS.missions,
+    noData: read.data !== undefined && total === 0,
   })
 }
 
@@ -156,6 +161,7 @@ function slosCell(read: HealthReads['slos']): NumberCell {
     tone: breached ? 'err' : quiet,
     delta: sloDelta(slos, measured),
     window: LAST_DAY,
+    noData: read.data !== undefined && measured === 0,
   })
 }
 
@@ -179,6 +185,7 @@ function deliverablesCell(read: HealthReads['fresh']): NumberCell {
     delta: total > 0 ? `${total} total · last output` : 'none produced yet',
     window: NOW,
     href: NUMBER_CARD_HREFS.deliverables,
+    noData: read.data !== undefined && total === 0,
   })
 }
 
@@ -214,6 +221,7 @@ function widgetCell(read: HealthReads['widget']): NumberCell {
     tone: sessions > 0 ? 'info' : 'muted',
     delta: sessions > 0 ? `${events} events` : DASH,
     window: FOLLOWS_PERIOD,
+    noData: read.data !== undefined && sessions === 0,
   })
 }
 
@@ -226,6 +234,7 @@ function primitivesCell(read: HealthReads['primitives']): NumberCell {
     tone: rollupTone(counts),
     delta: counts.known === 0 ? 'awaiting checks' : joined([worst, unmeasured(counts)]),
     window: NOW,
+    noData: read.data !== undefined && counts.known === 0,
   })
 }
 
@@ -247,7 +256,16 @@ function retrievalCell(read: HealthReads['substrate']): NumberCell {
     tone: rollupTone(counts),
     delta: counts.known === 0 ? 'awaiting searches' : joined([retrievalHeadline(seams, counts), unmeasured(counts)]),
     window: LAST_DAY,
+    noData: read.data !== undefined && counts.known === 0,
   })
+}
+
+/** What the tile says at each stage of the policy plane. A stage that blocks nothing never reads as ON. */
+const POLICY_STAGE: Readonly<Record<PolicyStage, Pick<NumberCell, 'value' | 'tone' | 'delta'>>> = {
+  off: { value: 'OFF', tone: 'warn', delta: 'not enforcing yet' },
+  shadow: { value: 'WATCHING', tone: 'warn', delta: 'records, blocks nothing' },
+  destructive: { value: 'ON', tone: 'ok', delta: 'enforcing for high-risk actions' },
+  on: { value: 'ON', tone: 'ok', delta: 'enforcing' },
 }
 
 /**
@@ -255,13 +273,10 @@ function retrievalCell(read: HealthReads['substrate']): NumberCell {
  * reassured. No answer (not a workspace admin, or loading) is a muted dash.
  */
 function policyPlaneCell(read: HealthReads['governance']): NumberCell {
-  const enforcing = read.data?.policy_plane?.enforcing ?? null
-  const state: SparklineTone = enforcing ? 'ok' : 'warn'
+  const stage = policyStage(read.data)
   return {
     label: 'POLICY PLANE',
-    value: enforcing == null ? DASH : enforcing ? 'ON' : 'OFF',
-    tone: enforcing == null ? 'muted' : state,
-    delta: enforcing == null ? 'admin only' : enforcing ? 'enforcing' : 'not enforcing yet',
+    ...(stage ? POLICY_STAGE[stage] : { value: DASH, tone: 'muted', delta: 'admin only' }),
     window: NOW,
     href: NUMBER_CARD_HREFS.policyPlane,
   }

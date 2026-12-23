@@ -10,7 +10,7 @@ import { useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { ConfirmWithTick, type ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'

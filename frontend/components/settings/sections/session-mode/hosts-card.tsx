@@ -6,11 +6,11 @@
  * not; for GitHub Copilot, whose seat it spends). A paired computer that is not running gets the command that
  * starts it. Closed, the card says how many are paired and how many of them are online (PRD-315 1.15).
  */
-import { StateChip } from '@/components/settings/parts/chips'
-import type { ChipTone } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
+import type { ChipTone } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { HOSTS_LINE, HOSTS_TITLE, NOT_RUNNING_HINT, NO_HOSTS } from './copy'
 import { hostCliLines } from './host-clis'
 import type { HostCliInfo } from './host-clis'

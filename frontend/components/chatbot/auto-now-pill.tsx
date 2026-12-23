@@ -3,7 +3,8 @@
 /**
  * PRD-244 D5 — the small-width face of "Auto now": what needs a human, on the
  * control that opens the rail. PRD-252 R5: that is the one Needs-you number,
- * the one the Board tab, ATTENTION and the Needs you widget show.
+ * the one the Board tab and the Needs you widget show. PRD-315 5.4: it stands
+ * here only while the rail is closed; the open rail says it itself.
  */
 import { PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useAutoNow } from '@/hooks/use-auto-now'
@@ -20,19 +21,21 @@ interface AutoNowPillProps {
 export function AutoNowPill({ open, onToggle, className, style }: AutoNowPillProps) {
   const { needsYou, needsYouTotal } = useAutoNow()
   const Icon = open ? PanelRightClose : PanelRightOpen
+  const waiting = !open && needsYouTotal > 0
+  const closedTitle = waiting ? `Auto now · needs you: ${needsYouBreakdown(needsYou?.counts)}` : 'Auto now · nothing needs you'
   return (
     <button
       type="button"
       onClick={onToggle}
       aria-pressed={open}
       aria-label={open ? 'Hide Auto now rail' : 'Show Auto now rail'}
-      title={needsYouTotal > 0 ? `Auto now · needs you: ${needsYouBreakdown(needsYou?.counts)}` : 'Auto now · nothing needs you'}
+      title={open ? 'Auto now' : closedTitle}
       className={cn('inline-flex items-center gap-1.5', className)}
       style={style}
     >
       <Icon style={{ width: 14, height: 14, strokeWidth: 1.6 }} />
       <span>Auto now</span>
-      {needsYouTotal > 0 && <span className="auto-now-count">{needsYouTotal}</span>}
+      {waiting && <span className="auto-now-count">{needsYouTotal}</span>}
     </button>
   )
 }

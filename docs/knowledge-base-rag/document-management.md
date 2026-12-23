@@ -7,7 +7,7 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/components/documents/delete-confirmation-modal.tsx](frontend/components/documents/delete-confirmation-modal.tsx)
 - [frontend/components/documents/document-details-modal.tsx](frontend/components/documents/document-details-modal.tsx)
-- [frontend/components/documents/local-storage-browser.tsx](frontend/components/documents/local-storage-browser.tsx)
+- [frontend/components/documents/library/document-list.tsx](frontend/components/documents/library/document-list.tsx)
 - [frontend/components/documents/provider-browser.tsx](frontend/components/documents/provider-browser.tsx)
 - [frontend/components/documents/team-multi-select.tsx](frontend/components/documents/team-multi-select.tsx)
 - [frontend/components/documents/upload-provider-modal.tsx](frontend/components/documents/upload-provider-modal.tsx)
@@ -48,13 +48,15 @@ Sources: [orchestrator/api/documents.py:78-172]()
 
 The **Knowledge Base** has five sections, each a sub-entry under Knowledge Base in the menu and each its own address: **Documents** (`/documents`), **Database** (`/documents/database`), **CodeGraph** (`/documents/codegraph`), **Knowledge Graph** (`/documents/knowledge-graph`) and **Memory** (`/documents/memory`). The sections are drawn by `frontend/app/documents/page.tsx` (Documents) and one catch-all route, `frontend/app/documents/[...section]/page.tsx`; an address under `/documents` that names no section shows Documents.
 
-The page's head has **Import Graph** and **Upload Documents**. It has no number cards. The Documents section keeps its own tab row: Library, Processing, Multimodal, Search, RAG Test and Upload. The Processing tab's label carries one count, the documents that are not finished (still being processed, or failed). The Database section keeps its own tab row too: SQL Explorer, Semantic Layer, Query Templates, Training, Schema Browser and Audit History. The section components are in `frontend/components/documents/sections/`.
+The page's head has one button, which adds what the section on screen holds: **Upload documents** (Documents), **Add database** (Database), **Index repo** (CodeGraph) or **Import graph** (Knowledge Graph). Memory has none. The head has no number cards.
+
+The Documents section has its own row of three tabs: Library, Search and Processing. **Library** opens on the newest documents, whatever storage they came from. A filter above the list shows all documents, only those in Automatos storage, or one connected drive's own folders, where its root folder is chosen and synced. A drive is connected and disconnected on `/tools`. **Search** has two folded parts under it: "Tables, images and formulas", and "Advanced", which shows what an agent is given for a question. The Processing tab's label carries one count, the documents that are not finished (still being processed, or failed). The Database section keeps its own tab row too: SQL Explorer, Semantic Layer, Query Templates, Training, Schema Browser and Audit History. The section components are in `frontend/components/documents/sections/`.
 
 ## 1. Document Management UI and query hooks
 
 The frontend document API hooks use React Query for document lists, individual document details, statistics, processing status, and search. `useDocuments(team)` includes the optional team value in its query key and calls `apiClient.getDocuments(team)`. `useDocument(documentId)` is enabled only when an ID is present and calls `apiClient.getDocument`. [frontend/hooks/use-document-api.ts:12-27]()[frontend/hooks/use-document-api.ts:39-62]()
 
-The `LocalStorageBrowser` component accepts a document list and callbacks for upload, details, download, and delete; it also maintains search/status filters and bulk team-assignment state. [frontend/components/documents/local-storage-browser.tsx:34-57]()[frontend/components/documents/local-storage-browser.tsx:70-114]()
+The `DocumentList` component takes the loaded documents and the callbacks for upload, details, download and delete. It shows the first twenty, then twenty more at a time, and keeps the search and the ticked documents. `BulkTeamBar` sets the teams of the ticked documents. [frontend/components/documents/library/document-list.tsx:19-32]()[frontend/components/documents/library/document-list.tsx:71-126]()[frontend/components/documents/library/bulk-team-bar.tsx:16-49]()
 
 The `UploadProviderModal` component handles the initial document upload flow, allowing users to select a storage destination (manual upload or connected cloud providers) and assign team access. It manages the UI state for drag-and-drop, file selection, upload progress, and completion. [frontend/components/documents/upload-provider-modal.tsx:45-58]()[frontend/components/documents/upload-provider-modal.tsx:61-93]()
 
@@ -73,17 +75,17 @@ graph LR
         ProviderSelection["Select upload provider"]
     end
     subgraph "Code Entity Space"
-        LocalStorageBrowser["LocalStorageBrowser"]
+        DocumentListComponent["DocumentList"]
         UseDocuments["useDocuments"]
         UseDocument["useDocument"]
         BulkUpdate["useBulkUpdateTeamAccess"]
         UploadProviderModal["UploadProviderModal"]
         DocumentDetailsModal["DocumentDetailsModal"]
     end
-    DocumentUI --> LocalStorageBrowser
+    DocumentUI --> DocumentListComponent
     DocumentUI --> UploadProviderModal
     DocumentUI --> DocumentDetailsModal
-    DocumentList --> LocalStorageBrowser
+    DocumentList --> DocumentListComponent
     DocumentList --> UseDocuments
     DocumentDetails --> DocumentDetailsModal
     DocumentDetails --> UseDocument
@@ -92,7 +94,7 @@ graph LR
     ProviderSelection --> UploadProviderModal
 ```
 
-Sources: [frontend/components/documents/local-storage-browser.tsx:34-114]()[frontend/hooks/use-document-api.ts:39-62]()[frontend/components/documents/upload-provider-modal.tsx:45-58]()[frontend/components/documents/upload-provider-modal.tsx:61-93]()[frontend/components/documents/document-details-modal.tsx:36-85]()[frontend/components/documents/document-details-modal.tsx:110-116]()
+Sources: [frontend/components/documents/library/document-list.tsx:71-126]()[frontend/hooks/use-document-api.ts:39-62]()[frontend/components/documents/upload-provider-modal.tsx:45-58]()[frontend/components/documents/upload-provider-modal.tsx:61-93]()[frontend/components/documents/document-details-modal.tsx:36-85]()[frontend/components/documents/document-details-modal.tsx:110-116]()
 
 ### Query behavior
 
@@ -235,7 +237,7 @@ The platform action `platform_list_documents` is registered as a read-level docu
 
 The `list_documents` handler begins from documents whose `workspace_id` matches the requested workspace. It bounds `limit` to 1–200, clamps `offset` to zero or greater, optionally filters by filename, original filename, or description, then counts and returns results ordered by upload date and ID descending. If a widget team lock is active, the query is additionally restricted to documents with empty `team_access` or access for the locked team. [orchestrator/modules/tools/discovery/handlers_documents.py:122-151]()
 
-The `LocalStorageBrowser` component accepts document fields including `team_access`, status, chunk count, and the partial-ingestion indicators `kept_pct` and `partial`. It supports local filename and status filtering. Its comments state that team filtering is performed server-side, rather than against only the currently loaded client-side set. Bulk assignment submits selected document IDs and a team list through `useBulkUpdateTeamAccess`. [frontend/components/documents/local-storage-browser.tsx:34-48]()[frontend/components/documents/local-storage-browser.tsx:78-114]()
+The `DocumentList` rows show a document's `team_access`, status, chunk count, and the partial-ingestion indicators `kept_pct` and `partial`. Its search covers the filenames of the documents loaded so far, and says so while the server holds more. Team filtering is done by the server. `BulkTeamBar` submits the selected document IDs and a team list through `useBulkUpdateTeamAccess`. [frontend/components/documents/library/document-list.tsx:71-126]()[frontend/components/documents/library/bulk-team-bar.tsx:16-49]()
 
 The `DocumentDetailsModal` displays a document's `team_access` and allows for its modification using the `TeamMultiSelect` component and the `useUpdateDocumentTeamAccess` hook. [frontend/components/documents/document-details-modal.tsx:52]()[frontend/components/documents/document-details-modal.tsx:122-124]()
 
@@ -261,7 +263,7 @@ flowchart TD
     TeamMultiSelectComponent --> UpdateDocumentTeamAccess["useUpdateDocumentTeamAccess"]
 ```
 
-Sources: [orchestrator/modules/tools/discovery/actions_documents.py:16-52]()[orchestrator/modules/tools/discovery/handlers_documents.py:122-151]()[frontend/components/documents/local-storage-browser.tsx:34-48]()[frontend/components/documents/local-storage-browser.tsx:78-114]()[frontend/components/documents/document-details-modal.tsx:52]()[frontend/components/documents/document-details-modal.tsx:122-124]()[frontend/components/documents/team-multi-select.tsx:1-9]()[frontend/components/documents/team-multi-select.tsx:29-35]()
+Sources: [orchestrator/modules/tools/discovery/actions_documents.py:16-52]()[orchestrator/modules/tools/discovery/handlers_documents.py:122-151]()[frontend/components/documents/library/document-list.tsx:71-126]()[frontend/components/documents/library/bulk-team-bar.tsx:16-49]()[frontend/components/documents/document-details-modal.tsx:52]()[frontend/components/documents/document-details-modal.tsx:122-124]()[frontend/components/documents/team-multi-select.tsx:1-9]()[frontend/components/documents/team-multi-select.tsx:29-35]()
 
 ---
 

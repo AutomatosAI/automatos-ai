@@ -12,10 +12,10 @@
  * lines elsewhere that name that model link to it (`#model-default`).
  */
 import { ModelField } from '@/components/models/model-field'
-import { ChangedMark } from '@/components/settings/parts/chips'
+import { ChangedMark } from '@/components/shared/fold/chips'
 import { RefusedLine, SavedWord } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import type { ModelPolicy } from '@/lib/api/model-policy'

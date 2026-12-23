@@ -12,10 +12,10 @@
 import Link from 'next/link'
 import { useMemo } from 'react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { SECTION_READY } from '@/components/settings/parts/section-read'
 import { SectionFrame } from '@/components/settings/parts/section-frame'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SIDE_TEXT } from '@/components/settings/sections/themes/section-link'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import { useUiStyleOptional } from '@/contexts/ui-style-context'

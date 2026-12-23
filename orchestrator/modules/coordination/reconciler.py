@@ -1021,7 +1021,7 @@ class MissionReconciler:
                             f"{task.failure_reason_code}"
                         ),
                         stop_reason=_stop,
-                        stop_detail=f"Task '{task.title}' failed: {task.failure_reason_code}",
+                        stop_detail=f"Task '{task.title}' failed: {task.failure_detail or task.failure_reason_code}",
                     )
                     emit_event(
                         db=db,

@@ -7,7 +7,7 @@
  */
 import { useState } from 'react'
 
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { MAX_SAVED_LOOKS, isFull, withSavedLook } from '@/lib/studio-look/saved-looks'
 import { SAVE_AS, SAVE_AS_CONFIRM, SAVE_AS_LINE, SAVE_AS_TITLE, savedFull } from './copy'

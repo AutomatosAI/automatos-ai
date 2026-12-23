@@ -5,7 +5,7 @@
  * a read inside an opened prompt that failed (with Retry: never drawn as an empty list), and a quiet line.
  */
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { RETRY } from '@/components/shared/page/page-copy'
 
 export function NotFoundLine({ text, testId }: { readonly text: string; readonly testId: string }) {

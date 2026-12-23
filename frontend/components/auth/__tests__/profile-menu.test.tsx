@@ -12,10 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => {
   const signOut = vi.fn()
-  const resetNonQueryWorkspaceStores = vi.fn()
   return {
     signOut,
-    resetNonQueryWorkspaceStores,
     router: { push: vi.fn() },
     // One stable object each: a fresh one per render would loop effects.
     clerk: { signOut: (...args: unknown[]) => signOut(...args) },
@@ -28,9 +26,6 @@ const auth = vi.hoisted(() => {
 
 vi.mock('next/navigation', () => ({ useRouter: () => auth.router }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => auth.userState, useClerk: () => auth.clerk }))
-vi.mock('@/components/workspace-provider', () => ({
-  resetNonQueryWorkspaceStores: () => auth.resetNonQueryWorkspaceStores(),
-}))
 vi.mock('@radix-ui/react-dropdown-menu', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
@@ -49,9 +44,11 @@ vi.mock('@radix-ui/react-dropdown-menu', () => {
 
 import { ProfileMenu } from '../profile-menu'
 import { DRAFT_STORAGE_KEY, keepChatDraft, setDraftOwner } from '@/lib/enterprise/kept-chat-draft'
+import { STEP_UP_RETURN_STORAGE_KEY, markStepUpPending } from '@/lib/enterprise/step-up-marker'
 import { keepMenu, keptMenuKey } from '@/lib/menu/keep'
 import { getMenuState, resetMenu, showMenu } from '@/lib/menu/store'
 import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
+import { useMissionStore } from '@/stores/mission-store'
 
 afterEach(() => {
   cleanup()
@@ -60,7 +57,6 @@ afterEach(() => {
   window.sessionStorage.clear()
   setDraftOwner(null)
   auth.signOut.mockReset()
-  auth.resetNonQueryWorkspaceStores.mockReset()
   auth.router.push.mockReset()
   vi.restoreAllMocks()
 })
@@ -104,10 +100,6 @@ describe('Logout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
-    expect(auth.resetNonQueryWorkspaceStores).toHaveBeenCalledTimes(1)
-    expect(auth.resetNonQueryWorkspaceStores.mock.invocationCallOrder[0]).toBeLessThan(
-      auth.signOut.mock.invocationCallOrder[0],
-    )
     expect(window.localStorage.getItem(keptMenuKey('ws-1'))).toBeNull()
     expect(window.localStorage.getItem(keptMenuKey('ws-2'))).toBeNull()
     expect(getMenuState()).toEqual({ status: 'loading', menu: null })
@@ -139,17 +131,19 @@ describe('Logout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
-    expect(auth.resetNonQueryWorkspaceStores).toHaveBeenCalledTimes(1)
     expect(clearSpy).toHaveBeenCalledTimes(1)
     expect(client.getQueryData(['workspace', 'ws-1'])).toBeUndefined()
     expect(client.getQueryData(['agents'])).toBeUndefined()
     await waitFor(() => expect(auth.router.push).toHaveBeenCalledWith('/'))
   })
 
-  it('removes kept chat draft from sessionStorage on sign-out', async () => {
+  it('removes kept chat draft, step-up marker, and non-query Zustand workspace stores on sign-out', async () => {
     auth.signOut.mockResolvedValue(undefined)
     keepChatDraft('draft to forget', window.sessionStorage, Date.now(), 'user_1')
     setDraftOwner('user_1')
+    markStepUpPending({ ownerId: 1, beforeAuthTime: '2026-12-01T00:00:00Z' }, window.sessionStorage, Date.now())
+    useMissionStore.getState().setActivePlanningMissionId('mission-42')
+    useMissionStore.getState().setSelectedTaskId('task-7')
 
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -161,5 +155,8 @@ describe('Logout', () => {
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
     expect(window.sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+    expect(useMissionStore.getState().activePlanningMissionId).toBeNull()
+    expect(useMissionStore.getState().selectedTaskId).toBeNull()
   })
 })

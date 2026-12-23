@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertTriangle, Boxes, CheckCircle2, MessageSquare, Zap } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, MessageSquare, Zap } from 'lucide-react'
 
 import type { StatItem } from '@/components/shared/stats-bar'
 import {
@@ -68,35 +68,36 @@ export function failedVital(item: StatItem): StatItem {
   return { ...item, value: '—', change: 'Not available', iconColor: 'text-muted-foreground' }
 }
 
-/** `item`, or its failed form when its read failed with nothing to show. */
-function unlessFailed(read: { isError: boolean; data?: unknown }, item: StatItem): StatItem {
-  return read.isError && read.data === undefined ? failedVital(item) : item
+interface VitalRead {
+  readonly isError: boolean
+  readonly data?: unknown
 }
 
-const PRIMITIVES_ITEM: StatItem = {
-  label: 'Per-primitive health',
-  value: '—',
-  change: 'Not yet measured',
-  icon: Boxes,
-  iconColor: 'text-muted-foreground',
+/**
+ * The card of a read: its failed form when the read failed with nothing to show, and none at all when the read
+ * answered that there is nothing to measure yet (PRD-315 4.9). A card still being read is drawn as before.
+ */
+function vital(read: VitalRead, item: StatItem, noData: boolean): StatItem[] {
+  if (read.data === undefined) return [read.isError ? failedVital(item) : item]
+  return noData ? [] : [item]
 }
 
 /**
  * PRD-142 Wave 0 (US-007) — "Is it working?" workspace vitals over the real measurement endpoints (ws_router,
  * matching is-it-working-strip.tsx), the Classic Command Center's second row of number cards. Per-primitive health
- * (US-006) has no honest data source yet and renders as an explicit placeholder. Moved out of activity-page.tsx
- * (PRD-292), so the page stays within the component size limit; a failed read shows a muted dash (§4.7).
+ * is not among them: this style reads no figure for it, and a card with no data is left out (PRD-315 4.9). Errors
+ * always has one: none is an answer. A failed read shows a muted dash (PRD-292 §4.7).
  */
 export function useClassicVitals(): StatItem[] {
   const activation = useWorkspaceActivation()
   const mission = useMissionSuccessRate()
   const errors = useErrorsBySubsystem('24h')
   const widget = useWidgetEngagement('7d')
+  const started = activation.data?.activated === true || (activation.data?.completed_missions ?? 0) > 0
   return [
-    unlessFailed(activation, activationItem(activation.data)),
-    unlessFailed(mission, missionItem(mission.data)),
-    unlessFailed(errors, errorsItem(errors.data)),
-    unlessFailed(widget, widgetItem(widget.data)),
-    PRIMITIVES_ITEM,
+    ...vital(activation, activationItem(activation.data), !started),
+    ...vital(mission, missionItem(mission.data), !mission.data?.total_executions),
+    ...vital(errors, errorsItem(errors.data), false),
+    ...vital(widget, widgetItem(widget.data), !widget.data?.sessions),
   ]
 }

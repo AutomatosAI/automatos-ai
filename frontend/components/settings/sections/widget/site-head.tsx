@@ -7,7 +7,7 @@
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { SECTION_HEADING } from '@/components/shared/page/page-parts'
 import { cn } from '@/lib/utils'
 import type { Site } from '@/lib/sites/types'

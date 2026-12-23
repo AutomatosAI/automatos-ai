@@ -13,7 +13,7 @@ import { CodeGraphVisualization } from './CodeGraphVisualization'
 import { NoProjectsCard, type ProjectsRead } from './no-projects-card'
 import { 
   Database, FileCode, Search, GitBranch, Trash2, RotateCw,
-  Activity, TrendingUp, Github, Loader2, CheckCircle2, XCircle,
+  Activity, TrendingUp, Loader2, CheckCircle2, XCircle,
   Code2, FunctionSquare, FileSearch, Network
 } from 'lucide-react'
 
@@ -45,7 +45,13 @@ interface SearchResult {
   similarity?: number
 }
 
-export function CodeGraphPanel() {
+interface CodeGraphPanelProps {
+  /** Whether the dialog that indexes a repository is open. The page's head opens it too (PRD-315 4.13). */
+  readonly indexOpen: boolean
+  readonly onIndexOpenChange: (open: boolean) => void
+}
+
+export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelProps) {
   const [activeTab, setActiveTab] = useState('projects')
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(false)
@@ -53,9 +59,6 @@ export function CodeGraphPanel() {
   const [projectsRead, setProjectsRead] = useState<ProjectsRead>('reading')
   const [error, setError] = useState<string | null>(null)
   
-  // Add project modal
-  const [showAddModal, setShowAddModal] = useState(false)
-
   // Search state
   const [selectedProject, setSelectedProject] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -215,13 +218,13 @@ export function CodeGraphPanel() {
       <p className="text-muted-foreground">Repository indexing and code relationship analysis</p>
     </div>
   )
-  const addProject = <AddProjectDialog open={showAddModal} onOpenChange={setShowAddModal} onIndexed={loadProjects} />
+  const addProject = <AddProjectDialog open={indexOpen} onOpenChange={onIndexOpenChange} onIndexed={loadProjects} />
 
   if (projects.length === 0) {
     return (
       <div className="codegraph-panel space-y-6">
         {header}
-        <NoProjectsCard read={projectsRead} error={error} onIndex={() => setShowAddModal(true)} onRetry={() => void loadProjects()} />
+        <NoProjectsCard read={projectsRead} error={error} onIndex={() => onIndexOpenChange(true)} onRetry={() => void loadProjects()} />
         {addProject}
       </div>
     )
@@ -339,13 +342,7 @@ export function CodeGraphPanel() {
 
         {/* Projects Tab */}
         <TabsContent value="projects" className="space-y-4">
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-semibold">Your Projects</h3>
-            <Button onClick={() => setShowAddModal(true)}>
-              <Github className="w-4 h-4 mr-2" />
-              Index GitHub Repo
-            </Button>
-          </div>
+          <h3 className="text-lg font-semibold">Your Projects</h3>
 
           {loading && (
             <div className="flex items-center justify-center py-12">

@@ -5,7 +5,7 @@
  * (in this workspace, ready to switch on, not available here yet), each module a row. An install with no
  * module shows one card that says so. A failed read never reaches here: the section frame shows the failed card.
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { NO_MODULES, NO_MODULES_HINT } from '@/lib/modules/labels'
 import type { ModuleRow } from '@/lib/modules/types'
 

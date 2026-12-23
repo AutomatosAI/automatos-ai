@@ -7,7 +7,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 
-import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { RefusedLine, SavedWord } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'

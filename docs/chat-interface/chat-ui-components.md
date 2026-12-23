@@ -47,7 +47,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and scope
 
-This page documents the frontend chat surfaces visible in the supplied code: the `/chat` page’s conversation-session setup, the Studio chat shell, the multimodal composer, and the floating Auto widget’s conversation synchronization. It also covers the shared host-voice interface used by chat surfaces. The supplied files do not include the implementation of the main `Chat` component, message renderer, chat-mode bar, agent selector, artifact viewer, or image gallery; this page therefore does not infer their internal behavior. [frontend/app/chat/page.tsx:55-103](), [frontend/components/chatbot/studio-chat-shell.tsx:3-24](), [frontend/components/chatbot/multimodal-input.tsx:3-16](), [frontend/components/chatbot/chat-widget.tsx:75-103](), [frontend/components/voice/voice-provider.tsx:39-52]()
+This page documents the frontend chat surfaces visible in the supplied code: the `/chat` page’s conversation-session setup, the Studio chat shell, the multimodal composer, and the floating Auto widget’s conversation synchronization. It also covers the shared host-voice interface used by chat surfaces. The supplied files do not include the implementation of the main `Chat` component, message renderer, artifact viewer, or image gallery; this page therefore does not infer their internal behavior. [frontend/app/chat/page.tsx:55-103](), [frontend/components/chatbot/studio-chat-shell.tsx:3-24](), [frontend/components/chatbot/multimodal-input.tsx:3-16](), [frontend/components/chatbot/chat-widget.tsx:75-103](), [frontend/components/voice/voice-provider.tsx:39-52]()
 
 Sources: [frontend/app/chat/page.tsx:55-103](), [frontend/components/chatbot/studio-chat-shell.tsx:3-24](), [frontend/components/chatbot/multimodal-input.tsx:3-16](), [frontend/components/chatbot/chat-widget.tsx:75-103](), [frontend/components/voice/voice-provider.tsx:39-52]()
 
@@ -107,9 +107,13 @@ When the active chat ID changes, the page fetches both the chat record and its m
 
 ### Studio thread selection
 
-`StudioChatShell` fetches up to 20 recent chats when `selectedChatId` changes. It tracks loading state, handles fetch failure by showing an empty list, and ignores late state updates after cleanup. [frontend/components/chatbot/studio-chat-shell.tsx:78-89](), [frontend/components/chatbot/studio-chat-shell.tsx:139-155]()
+The threads panel reads the person's chats through `useThreadList`, 20 at a time, most recent activity first; Show more reads the next page after the last chat (`starting_after`). The list is read again when the panel opens, when the chat on screen changes, and after a rename or a delete. A read that fails says so and offers Retry; if chats were already on screen they stay. [frontend/hooks/use-thread-list.ts](), [frontend/components/chatbot/threads/threads-panel.tsx]()
 
-Selecting a recent thread fetches its messages and invokes `onSelectChat`. Selecting an open tab not present among the recent rows fetches the chat and messages together before invoking the same callback. Both selection paths prevent concurrent selection work with `openingThreadId` and report failures through a toast. [frontend/components/chatbot/studio-chat-shell.tsx:157-169](), [frontend/components/chatbot/studio-chat-shell.tsx:171-189]()
+The search box asks the backend (`GET /api/chat/history?q=`), so it finds any of the person's chats by title or by what was said in it, however old. The words are matched as they are typed, in any case. The same panel list, search and menus are in the classic sidebar. [frontend/components/chatbot/threads/use-thread-search.ts](), [frontend/components/chatbot/sidebar.tsx](), [orchestrator/consumers/chatbot/chat_history.py]()
+
+Each chat has an options menu with Rename and Delete; the open chat's own menu, in the bar, also copies its ID. A rename is kept: the title the page works out from the first message is sent as `automatic`, and the backend takes an automatic title only while the chat still has the one it started with. [frontend/components/chatbot/threads/use-thread-actions.ts](), [frontend/components/chatbot/threads/thread-menu.tsx](), [orchestrator/consumers/chatbot/chat_titles.py]()
+
+Opening a chat fetches its messages, and the chat itself when the list does not hold it, then invokes `onSelectChat`. One chat opens at a time (`openingId`), and a failure shows a toast. [frontend/components/chatbot/threads/use-open-thread.ts]()
 
 ### Session loading flow
 
@@ -184,7 +188,7 @@ Sources: [frontend/components/chatbot/multimodal-input.tsx:14-15](), [frontend/c
 
 ## 4. Studio Chat Shell and Mission Rail
 
-`StudioChatShell` accepts conversation selection and new-chat callbacks, along with the selected chat, tab IDs, unread IDs, title map, and optional tab-closing callback. It maintains recent-thread data and UI state for thread and rail collapse, compact-screen sheets, and an in-progress thread opening. [frontend/components/chatbot/studio-chat-shell.tsx:51-88]()
+`StudioChatShell` accepts conversation selection and new-chat callbacks, along with the selected chat, tab IDs, unread IDs, title map, and optional tab-closing callback. It holds the collapse and compact-sheet state of its two side columns; the chats, the search and the menus belong to `ThreadsPanel` and its hooks. [frontend/components/chatbot/studio-chat-shell.tsx](), [frontend/components/chatbot/threads/threads-panel.tsx]()
 
 The shell obtains the active planning mission ID from `useMissionStore` and requests its data with `useMission`. Its comments specify that mission statistics come from `computeMissionStats` and that the pipeline is based on the mission task list sorted by sequence; the shown excerpt does not include the rendering code for those details. [frontend/components/chatbot/studio-chat-shell.tsx:9-15](), [frontend/components/chatbot/studio-chat-shell.tsx:104-105]()
 
@@ -194,9 +198,9 @@ Thread and rail collapse preferences are stored in `localStorage` under `studioC
 
 | Concern | Implementation detail |
 |---|---|
-| Recent threads | Fetches `getChatHistory(20)` when the selected chat changes. [frontend/components/chatbot/studio-chat-shell.tsx:139-155]() |
-| Recent-thread selection | Fetches messages with `getChatMessages` and calls `onSelectChat`. [frontend/components/chatbot/studio-chat-shell.tsx:157-169]() |
-| Open-tab selection | Uses the recent row when available; otherwise fetches `getChat` and `getChatMessages`. [frontend/components/chatbot/studio-chat-shell.tsx:171-189]() |
+| Recent threads | `useThreadList`: 20 at a time, Show more, search on the backend, Retry after a failed read. [frontend/hooks/use-thread-list.ts]() |
+| Opening a chat | `useOpenThread`: fetches the messages, and the chat when the list does not hold it, then calls `onSelectChat`. [frontend/components/chatbot/threads/use-open-thread.ts]() |
+| Rename and delete | `useThreadActions` with one rename dialog and one delete question for every chat. [frontend/components/chatbot/threads/use-thread-actions.ts]() |
 | Collapse persistence | Stores the thread and rail collapse choices in local storage. [frontend/components/chatbot/studio-chat-shell.tsx:107-137]() |
 | Compact layout | Uses sheets for thread and rail panels; the desktop preference does not automatically open a compact sheet. [frontend/components/chatbot/studio-chat-shell.tsx:20-24](), [frontend/components/chatbot/studio-chat-shell.tsx:81-89]() |
 
@@ -234,13 +238,13 @@ Sources: [frontend/components/chatbot/chat-widget.tsx:89-103](), [frontend/compo
 
 ---
 
-## 6. Chat Mode Bar and Agent Selection: Supplied-Code Boundary
+## 6. Modes and Agent Selection
 
-The supplied source files do not include the implementation of the chat mode bar or agent selector, nor the full `Chat` component that would show their placement and behavior. The composer’s props do establish an agent-selection interface—`selectedAgentId` and `onAgentChange`—and its `ComposerActions` call receives those props plus an `activeAgent` value and `onAgentData` callback. [frontend/components/chatbot/multimodal-input.tsx:27-39](), [frontend/components/chatbot/multimodal-input.tsx:89-97](), [frontend/components/chatbot/multimodal-input.tsx:149-161]()
+The message box shows four controls before anything is opened: the "+" menu, the agent picker, the voice button and Send (Stop while a reply streams). [frontend/components/chatbot/composer-actions.tsx]()
 
-The provided excerpts do not establish the available chat modes, mode-transition logic, agent-list loading behavior, or selection persistence. Those details should be documented from the relevant component and hook implementations rather than inferred from the composer’s prop contract. [frontend/components/chatbot/multimodal-input.tsx:27-39](), [frontend/components/chatbot/multimodal-input.tsx:149-161]()
-
-Sources: [frontend/components/chatbot/multimodal-input.tsx:27-39](), [frontend/components/chatbot/multimodal-input.tsx:89-97](), [frontend/components/chatbot/multimodal-input.tsx:149-161]()
+- **The "+" menu** attaches files and holds the modes, each with a line that says what choosing it does: Live starts or ends a voice call, Code opens the workspace files and a terminal, Plan keeps Auto to planning until it is turned off, and Mission opens the Missions page. [frontend/components/chatbot/composer-menu.tsx](), [frontend/components/chatbot/composer-modes.ts]()
+- **A mode that is on** shows as a chip above the box; pressing the chip turns it off. During a live call the call strip stands there instead. [frontend/components/chatbot/composer-mode-chips.tsx](), [frontend/components/voice/LiveVoiceMode.tsx]()
+- **The agent picker** lists Auto, then the pinned agents, which are pinned and unpinned in the menu, then the picked agent's tools, and then the other agents. The pins are kept in the browser, for each workspace. [frontend/components/chatbot/agent-selector.tsx](), [frontend/hooks/use-pinned-agents.ts]()
 
 ---
 

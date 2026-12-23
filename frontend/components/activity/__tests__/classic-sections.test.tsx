@@ -30,6 +30,8 @@ vi.mock('@/components/shared/page-header', () => ({
 }))
 vi.mock('@/components/shared/stats-bar', () => ({ StatsBar: () => <div /> }))
 vi.mock('../use-classic-vitals', () => ({ useClassicVitals: () => [] }))
+// The numbers start folded to a line with reads of its own (prd315-numbers-line.test.tsx).
+vi.mock('@/components/command-center/numbers-line', () => ({ NumbersLine: () => <div data-testid="numbers-line" /> }))
 vi.mock('@/hooks/use-activity-api', () => ({ useActivityStats: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 4 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 2 } }) }))

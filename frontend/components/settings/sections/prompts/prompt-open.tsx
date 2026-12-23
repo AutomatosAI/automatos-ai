@@ -13,8 +13,8 @@
  */
 import { useState } from 'react'
 
-import { OpenCloseAll } from '@/components/settings/parts/settings-card'
-import { useCardState } from '@/components/settings/parts/use-card-state'
+import { OpenCloseAll } from '@/components/shared/fold/settings-card'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 import { SkeletonCard } from '@/components/shared/page/load-states'
 import type { PromptVersion, StoredPrompt } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'

@@ -9,6 +9,10 @@ broken by ``id`` (both descending), so chats touched in the same instant page wi
 gap and no repeat. A cursor that is not the caller's chat in this workspace raises
 ``ChatCursorNotFound``, which the route answers with 404.
 
+PRD-315 (5.1): with words (``q``), the list holds only the chats whose title or messages hold them, in
+the same order, rows and pages. The message search below answers messages and never looks at a title, so
+it can't find a chat somebody named.
+
 ``history_row`` is the row each chat becomes in the route's answer (it moved here from
 ``api/chat.py``, which is over AGENTS.md's 800-line limit).
 
@@ -32,6 +36,19 @@ from core.utils.timestamps import utc_iso
 SEARCH_MAX_RESULTS = 100
 SEARCH_MAX_DAYS = 365
 SEARCH_CONTENT_MAX_CHARS = 500
+HISTORY_WORDS_MAX_CHARS = 200
+_LIKE_ESCAPE = "\\"
+# ``chats`` is the list's own table: the words are looked for in the messages of each chat it holds.
+_SAID_IN_CHAT = text("""
+    EXISTS (
+        SELECT 1
+        FROM messages m,
+             jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts ELSE CAST('[]' AS jsonb) END) AS p
+        WHERE m.chat_id = chats.id
+          AND p->>'text' ILIKE :said
+    )
+""")
 _SEARCH = text("""
     SELECT m.id, m.chat_id, m.role, m.parts, m.created_at,
            c.title AS chat_title
@@ -83,21 +100,33 @@ def _after(cursor: Chat):
     )
 
 
+def _holding(words: str):
+    """The filter for the chats whose title or messages hold ``words`` (any case). The words are taken
+    as they are: ``%``, ``_`` and a backslash match only themselves."""
+    literal = words.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2).replace("%", r"\%").replace("_", r"\_")
+    pattern = f"%{literal}%"
+    return or_(Chat.title.ilike(pattern, escape=_LIKE_ESCAPE), _SAID_IN_CHAT.bindparams(said=pattern))
+
+
 def history_page(
     db: Session,
     user_id: int,
     limit: int,
     starting_after: Optional[str],
     workspace_id: Optional[uuid.UUID],
+    words: Optional[str] = None,
 ) -> List[Chat]:
     """Up to ``limit`` of the user's chats, most recent activity first.
 
     With ``starting_after`` (a chat id), the chats after that one in the same order;
     raises ``ChatCursorNotFound`` when it is not this user's chat in this workspace.
+    With ``words``, only the chats whose title or messages hold them; blank words filter nothing.
     """
     chats = _users_chats(db, user_id, workspace_id)
     if starting_after:
         chats = chats.filter(_after(_cursor_chat(chats, starting_after)))
+    if words and words.strip():
+        chats = chats.filter(_holding(words.strip()))
     return chats.order_by(desc(Chat.updated_at), desc(Chat.id)).limit(limit).all()
 
 

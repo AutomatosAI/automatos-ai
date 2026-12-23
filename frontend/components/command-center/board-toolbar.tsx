@@ -2,12 +2,13 @@
 
 /**
  * The Studio board's toolbar: column or by-agent mode, density, the priority and
- * agent filters, and search. Split out of BoardTab (PRD-252), which had grown
- * past the component limit; the controls and their styles are unchanged.
+ * agent filters, search, and New ticket (PRD-315 4.10). Split out of BoardTab
+ * (PRD-252), which had grown past the component limit.
  */
 
-import { Columns, LayoutList, Rows, AlignJustify, Search } from 'lucide-react'
+import { Columns, LayoutList, Rows, AlignJustify, Plus, Search } from 'lucide-react'
 import { FROM_SUGGESTIONS_LABEL } from '@/components/activity/board/from-suggestions'
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 
 export type BoardMode = 'column' | 'lane'
 export type BoardDensity = 'comfortable' | 'compact'
@@ -27,7 +28,11 @@ interface BoardToolbarProps {
   /** PRD-268 US-W01a: only the tickets a suggestion's Start filed. */
   fromSuggestions: boolean
   onFromSuggestions: (on: boolean) => void
+  /** Opens the dialog that makes a ticket. Absent for someone who may not make one: no button is drawn. */
+  onNewTicket?: () => void
 }
+
+export const NEW_TICKET = 'New ticket'
 
 const SELECT_STYLE = { height: 28, fontSize: 11.5, paddingRight: 24 } as const
 
@@ -66,37 +71,50 @@ export function BoardToolbar(props: BoardToolbarProps) {
         </button>
       </div>
 
-      <div style={{ marginLeft: 'auto' }}>
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '0 10px',
-            border: '1px solid hsl(var(--border))',
-            borderRadius: 6,
-            background: 'hsl(var(--card))',
-            minWidth: 220,
-          }}
-        >
-          <Search style={{ width: 12, height: 12, color: 'hsl(var(--muted-foreground))' }} />
-          <input
-            type="search"
-            value={props.search}
-            onChange={(e) => props.onSearch(e.target.value)}
-            placeholder="Search tasks…"
-            style={{
-              background: 'transparent',
-              border: 0,
-              outline: 'none',
-              fontSize: 12,
-              height: 28,
-              flex: 1,
-              color: 'hsl(var(--foreground))',
-            }}
-          />
-        </div>
+      <div className="ml-auto flex flex-wrap items-center gap-2.5">
+        <ToolbarSearch search={props.search} onSearch={props.onSearch} />
+        {props.onNewTicket && (
+          <button type="button" className={`cc-btn primary ${TOUCH_TARGET}`} onClick={props.onNewTicket}>
+            <Plus style={{ width: 12, height: 12 }} aria-hidden="true" /> {NEW_TICKET}
+          </button>
+        )}
       </div>
+    </div>
+  )
+}
+
+function ToolbarSearch({ search, onSearch }: Pick<BoardToolbarProps, 'search' | 'onSearch'>) {
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        flex: 1,
+        alignItems: 'center',
+        gap: 6,
+        padding: '0 10px',
+        border: '1px solid hsl(var(--border))',
+        borderRadius: 6,
+        background: 'hsl(var(--card))',
+        minWidth: 180,
+      }}
+    >
+      <Search style={{ width: 12, height: 12, color: 'hsl(var(--muted-foreground))' }} />
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => onSearch(e.target.value)}
+        placeholder="Search tasks…"
+        style={{
+          background: 'transparent',
+          border: 0,
+          outline: 'none',
+          fontSize: 12,
+          height: 28,
+          minWidth: 0,
+          flex: 1,
+          color: 'hsl(var(--foreground))',
+        }}
+      />
     </div>
   )
 }

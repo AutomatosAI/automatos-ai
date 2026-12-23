@@ -149,6 +149,12 @@ async def mint_web_call(
 # PRD-207 S3 — call lifecycle events + the S7 status read
 # ---------------------------------------------------------------------------
 
+def _settle_on_a_thread(event: str, call: dict) -> str:
+    """Off the event loop: its database writes block, and the owner's credit notices start a loop of their own."""
+    with get_db_session() as db:
+        return call_events.apply_call_event(db, event, call)
+
+
 @router.post("/api/voice/retell/events")
 async def retell_events_webhook(request: Request) -> dict:
     """Retell call-lifecycle webhook (S3): the meter's write path.
@@ -171,8 +177,7 @@ async def retell_events_webhook(request: Request) -> dict:
 
     event = str(payload.get("event") or "")
     call = await call_events.with_vendor_latency(event, payload.get("call") or {})
-    with get_db_session() as db:
-        disposition = call_events.apply_call_event(db, event, call)
+    disposition = await asyncio.to_thread(_settle_on_a_thread, event, call)
 
     logger.info(
         "voice_live_call_event event=%s call=%s disposition=%s",
@@ -223,6 +228,7 @@ def voice_live_status(
     reason = availability.live_unavailable_reason(availability.LiveGates(
         plan_allows=mint.plan_allows_voice_live(getattr(workspace, "plan", None)),
         credits_allow=live_billing.has_credits(db, ctx.workspace_id),
+        month_cap_allows=live_billing.under_month_cap(db, ctx.workspace_id),
         platform_enabled=platform_enabled,
         armed=armed,
         workspace_enabled=ws_voice.enabled,

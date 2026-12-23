@@ -8,10 +8,10 @@
 import { useEffect, useState } from 'react'
 
 import { PremiumIcon } from '@/components/shared/premium-icon'
-import { FOCUS_RING, StateChip, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, StateChip, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { RefusedLine, SavedWord } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { TileGrid } from '@/components/shared/page/columns'
 import { cn } from '@/lib/utils'

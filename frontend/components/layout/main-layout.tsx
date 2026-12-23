@@ -9,6 +9,7 @@ import { MobileSidebar } from './mobile-sidebar'
 import { Header } from './header'
 import { StudioSidebar, type StudioSidebarProps } from './studio-sidebar'
 import { StudioHeader } from './studio-header'
+import { MAIN_CONTENT_ID, SkipLink } from './skip-link'
 import { AutoWidget } from '../chatbot/chat-widget'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { ThemeFrameSlot } from '@/components/theme-host/theme-frame-slot'
@@ -17,6 +18,7 @@ import { useLlmDefaultsLoader } from '@/hooks/use-llm-defaults-loader'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
 import { useIsStudio, useThemeLayout } from '@/hooks/use-studio-theme'
 import { shellMount } from '@/lib/theme-host/chrome-on-screen'
+import './ask-auto-room.css'
 
 interface MainLayoutProps {
   children: React.ReactNode
@@ -34,6 +36,13 @@ interface DesktopShellProps {
   fullBleed: boolean
   /** The floating Auto widget, built once by MainLayout for every shell. */
   autoWidget: React.ReactNode
+  /** The widget's button is on this page: the page ends with room for it (ask-auto-room.css, PRD-315 4.16). */
+  askAutoShown: boolean
+}
+
+/** The mark ask-auto-room.css reads on a shell's root; none on a page without the button. */
+function askAutoRoom(shown: boolean): '' | undefined {
+  return shown ? '' : undefined
 }
 
 const STUDIO_SIDEBAR_COLLAPSED_KEY = 'studioSidebarCollapsed'
@@ -79,23 +88,32 @@ function StudioRail(props: Omit<StudioSidebarProps, 'workspaceName'>) {
 // when .studio is active and we're on desktop. Mobile keeps the existing
 // sheet pattern for now; MainLayout falls through to the classic layout.
 // ────────────────────────────────────────────────────────────────────
-function StudioDesktopShell({ children, fullBleed, autoWidget }: DesktopShellProps) {
+function StudioDesktopShell({ children, fullBleed, autoWidget, askAutoShown }: DesktopShellProps) {
   const [collapsed, toggleCollapsed] = useStudioSidebarCollapsed()
   // `safe-bottom` (the one safe-area helper, globals.css) keeps the shell's
   // bottom edge — the scrolling main and the rail alike — clear of a
   // notched phone's home bar. The shell is 100dvh with border-box sizing,
   // so the inset comes out of its height.
   return (
-    <div className="sh-shell safe-bottom">
+    <div className="sh-shell safe-bottom" data-ask-auto-room={askAutoRoom(askAutoShown)}>
+      <SkipLink />
       <StudioRail collapsed={collapsed} onToggle={toggleCollapsed} />
       <div className="sh-main">
         <StudioHeader />
         {fullBleed ? (
-          <main className="sh-fullbleed flex-1 min-h-0 flex flex-col">
+          <main
+            id={MAIN_CONTENT_ID}
+            tabIndex={-1}
+            className="sh-fullbleed flex-1 min-h-0 flex flex-col focus:outline-none"
+          >
             {children}
           </main>
         ) : (
-          <main className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16">
+          <main
+            id={MAIN_CONTENT_ID}
+            tabIndex={-1}
+            className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16 focus:outline-none"
+          >
             <motion.div
               initial={false}
               animate={{ opacity: 1, y: 0 }}
@@ -159,7 +177,7 @@ interface ClassicShellProps extends DesktopShellProps {
  * The classic chrome: the collapsible sidebar on a desktop, and below 1024 px the sheet menu
  * every style uses (Studio's labelled rail in it, or the classic MobileSidebar).
  */
-function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudio }: ClassicShellProps) {
+function ClassicShell({ children, fullBleed, autoWidget, askAutoShown, isMobileLayout, isStudio }: ClassicShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
@@ -180,7 +198,11 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
   const bleed = fullBleed && isMobileLayout
 
   return (
-    <div className={bleed ? 'h-[100dvh] flex flex-col overflow-hidden gradient-bg' : 'min-h-screen gradient-bg overflow-x-hidden'}>
+    <div
+      className={bleed ? 'h-[100dvh] flex flex-col overflow-hidden gradient-bg' : 'min-h-screen gradient-bg overflow-x-hidden'}
+      data-ask-auto-room={askAutoRoom(askAutoShown)}
+    >
+      <SkipLink />
       {/* Desktop Sidebar — hidden below lg */}
       {!isMobileLayout && (
         <>
@@ -228,8 +250,14 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
         <Header onMenuClick={handleMenuClick} />
 
         <main
+          id={MAIN_CONTENT_ID}
+          tabIndex={-1}
           data-bleed={bleed ? 'phone' : undefined}
-          className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16'}
+          className={
+            bleed
+              ? 'flex-1 min-h-0 flex flex-col focus:outline-none'
+              : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16 scroll-mt-16 focus:outline-none'
+          }
         >
           <motion.div
             initial={false}
@@ -258,9 +286,8 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   useLlmDefaultsLoader()
 
   // Auto Widget — floating assistant on every page except /chat and /rooms, in every shell
-  const autoWidget = (
-    <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={!hidesAutoWidget(pathname)} />
-  )
+  const askAutoShown = !hidesAutoWidget(pathname)
+  const autoWidget = <AutoWidget position="bottom-right" currentPage={currentPageOf(pathname)} visible={askAutoShown} />
 
   // PRD-260 D7, PRD-261 A-04b: under a theme, from its entry's minWidth up, the theme's frame
   // (frame@1) draws through ThemeFrameSlot, handed to it by the theme host; below it, the fallback
@@ -274,9 +301,11 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   if (mount === 'nothing') return null
 
   const chrome = studioDesktop ? (
-    <StudioDesktopShell fullBleed={fullBleed} autoWidget={autoWidget}>{children}</StudioDesktopShell>
+    <StudioDesktopShell fullBleed={fullBleed} autoWidget={autoWidget} askAutoShown={askAutoShown}>{children}</StudioDesktopShell>
   ) : (
-    <ClassicShell fullBleed={fullBleed} autoWidget={autoWidget} isMobileLayout={isMobileLayout} isStudio={isStudio}>
+    <ClassicShell
+      fullBleed={fullBleed} autoWidget={autoWidget} askAutoShown={askAutoShown} isMobileLayout={isMobileLayout} isStudio={isStudio}
+    >
       {children}
     </ClassicShell>
   )

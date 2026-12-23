@@ -12,8 +12,8 @@
  */
 import type { PlatformKeyStatus } from '@/components/settings/api-keys-types'
 import { SecretField } from '@/components/settings/parts/secret-field'
-import { InstallCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { InstallCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import type { ProviderRegistry, ProviderSpec } from '@/hooks/use-provider-registry'
 import type { ModelPolicy } from '@/lib/api/model-policy'

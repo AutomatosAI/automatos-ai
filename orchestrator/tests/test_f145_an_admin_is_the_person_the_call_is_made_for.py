@@ -76,7 +76,7 @@ def _plane(monkeypatch, *, on, inherit=None, broken=False):
     import modules.policy as policy
     import modules.policy.policy_document as documents
 
-    monkeypatch.setattr(policy, "policy_plane_enabled", lambda: on)
+    monkeypatch.setattr(policy, "enforcement_active", lambda: on)
 
     def _load(db, ws):
         if broken:

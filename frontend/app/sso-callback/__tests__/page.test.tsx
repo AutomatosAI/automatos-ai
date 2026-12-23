@@ -89,15 +89,15 @@ describe('getSafeRedirectUrl', () => {
 })
 
 describe('/sso-callback page', () => {
-  it('renders a themed loading shell with status text and recovery links to /sign-in and /sign-up', async () => {
+  it('renders a themed loading shell defaulting to /sign-in primary and /sign-up secondary links', async () => {
     const SSOCallbackPage = await loadSSOCallbackPage('saas')
     const { container } = render(<SSOCallbackPage />)
 
     expect(container.firstChild).toHaveClass('min-h-screen', 'bg-background')
     expect(screen.getByRole('heading', { name: 'Completing sign-in...' })).toBeInTheDocument()
     expect(screen.getByText('Please wait while we finish authenticating your account.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/sign-in')
-    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: 'Try signing in again' })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: 'Create an account instead' })).toHaveAttribute('href', '/sign-up')
     expect(screen.getByTestId('clerk-sso-callback')).toBeInTheDocument()
 
     const props = callbackPropsMock.mock.calls[0][0]
@@ -109,6 +109,28 @@ describe('/sso-callback page', () => {
     expect(props).not.toHaveProperty('afterSignUpUrl')
     expect(props).not.toHaveProperty('redirectUrl')
   })
+
+  it('renders sign-up loading recovery links when origin=sign-up', async () => {
+    searchParamsRef.current = new URLSearchParams('origin=sign-up')
+    const SSOCallbackPage = await loadSSOCallbackPage('saas')
+    render(<SSOCallbackPage />)
+
+    expect(screen.getByRole('heading', { name: 'Completing sign-up...' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Try signing up again' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/sign-in')
+  })
+
+  it.each(['https://evil.example', '//evil.example', 'admin', 'SIGN-UP', ''])(
+    'rejects invalid origin %j and falls back to /sign-in recovery links',
+    async (invalidOrigin) => {
+      searchParamsRef.current = new URLSearchParams({ origin: invalidOrigin, error: 'access_denied' })
+      const SSOCallbackPage = await loadSSOCallbackPage('saas')
+      render(<SSOCallbackPage />)
+
+      expect(screen.getByRole('link', { name: 'Try signing in again' })).toHaveAttribute('href', '/sign-in')
+      expect(screen.getByRole('link', { name: 'Create an account instead' })).toHaveAttribute('href', '/sign-up')
+    },
+  )
 
   it('preserves a validated relative redirect_url via fallback redirect props', async () => {
     searchParamsRef.current = new URLSearchParams('redirect_url=%2Fmarketplace%3Ftab%3Dagents%26item%3Dalpha')
@@ -130,30 +152,41 @@ describe('/sso-callback page', () => {
     expect(props.signUpFallbackRedirectUrl).toBe('/')
   })
 
-  it('renders an error fallback with primary /sign-in and secondary /sign-up links when OAuth returns an error param', async () => {
-    searchParamsRef.current = new URLSearchParams('error=access_denied')
+  it('renders /sign-in primary and /sign-up secondary links on OAuth error with origin=sign-in or default', async () => {
+    searchParamsRef.current = new URLSearchParams('error=access_denied&origin=sign-in')
     const SSOCallbackPage = await loadSSOCallbackPage('saas')
     render(<SSOCallbackPage />)
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Authentication failed' })).toBeInTheDocument()
     expect(screen.getByText('access_denied')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/sign-in')
-    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: 'Try signing in again' })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: 'Create an account instead' })).toHaveAttribute('href', '/sign-up')
     expect(screen.queryByTestId('clerk-sso-callback')).toBeNull()
   })
 
-  it('catches callback render failures and shows /sign-in and /sign-up recovery links', async () => {
+  it('renders /sign-up primary and /sign-in secondary links on OAuth error with origin=sign-up', async () => {
+    searchParamsRef.current = new URLSearchParams('error=access_denied&origin=sign-up')
+    const SSOCallbackPage = await loadSSOCallbackPage('saas')
+    render(<SSOCallbackPage />)
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Try signing up again' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/sign-in')
+  })
+
+  it('catches callback render failures and preserves origin-aware error fallback', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     shouldThrowRef.current = true
+    searchParamsRef.current = new URLSearchParams('origin=sign-up')
     const SSOCallbackPage = await loadSSOCallbackPage('saas')
     render(<SSOCallbackPage />)
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Authentication failed' })).toBeInTheDocument()
     expect(screen.getByText('Clerk callback failure')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Try signing up again' })).toHaveAttribute('href', '/sign-up')
     expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/sign-in')
-    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/sign-up')
   })
 
   it.each(['local', 'enterprise'] as const)(

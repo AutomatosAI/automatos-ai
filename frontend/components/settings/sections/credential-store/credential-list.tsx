@@ -10,9 +10,9 @@ import { useState } from 'react'
 import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import { ShowMore, useFirstRows } from '@/components/settings/parts/show-more'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import { ShowMore, useFirstRows } from '@/components/shared/fold/show-more'
 import type { CredentialType } from '@/lib/api/credentials'
 
 import { ADD_A_CREDENTIAL, LIST_LINE, LIST_TITLE, NEW_VALUE, NOTHING_STORED, NOTHING_STORED_HINT, NO_MATCH } from './copy'

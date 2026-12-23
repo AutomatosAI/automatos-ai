@@ -10,8 +10,8 @@ import { PermissionModePicker, permissionModeLabel } from '@/components/settings
 import type { PermissionMode } from '@/components/settings/PermissionModePicker'
 import { RefusedLine, SavedWord } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import {
   FOLDER_LABEL, FOLDER_LINE, FOLDER_PROJECTS, FOLDER_PROJECTS_HELP, FOLDER_PROJECTS_UNSET, FOLDER_SESSIONS,
   FOLDER_SESSIONS_HELP, FOLDER_TITLE, MODE_LABEL, MODE_LINE, MODE_TITLE,

@@ -8,7 +8,7 @@
 import { useState } from 'react'
 
 import { SideCard } from '@/components/settings/parts/section-frame'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { PLATFORM_LABEL } from '@/lib/channels/types'
 import { sendCallbackTest } from '@/lib/sites/api'

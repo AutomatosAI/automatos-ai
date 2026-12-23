@@ -36,6 +36,7 @@ from modules.tools.discovery.said_instructions import as_the_owner_said
 from modules.tools.discovery.send_words import LEAVES_THE_WORKSPACE, READ_WORDS, makes_or_times_a_message, slug_words
 from modules.tools.execution.card_raised import ACT
 from modules.tools.execution.params_text import params_object
+from modules.tools.execution.policy_asks import AskedCall, refused_before_a_card, runs_on
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +366,10 @@ def asks_before_a_send(execute_tool: Execute) -> Execute:
             return await execute_tool(*call.args, **call.kwargs)
         if not is_composio_send(slug):
             return await _ResolvedSend(self, call.arguments, inner, slug).runs(lambda: execute_tool(*call.args, **call.kwargs))
+        unasked = refused_before_a_card(AskedCall(getattr(self, "db", None), workspace_id, call.arguments["agent_id"], tool,
+                                                  params, slug, inner, ctx, composio))
+        if unasked is not None:  # PRD-192: the name is not the action that would run, or the card could not show it all
+            return unasked
         call, inner = _told(self, signature, call, slug, inner)  # PRD-264 EUAI-07: the AI line, before the card
         untold = _carries_no_line(call.arguments, slug)
         if untold is not None:
@@ -377,6 +382,7 @@ def asks_before_a_send(execute_tool: Execute) -> Execute:
         grant = _the_click(db, workspace_id, tool, params)
         if grant is None:
             return _send_card(db, call.arguments, slug, ticket, inner)
+        runs_on(grant)  # PRD-192: the policy plane does not ask for this call again
         return after_the_click(db, grant, await execute_tool(*call.args, **call.kwargs))
     return wrapped
 

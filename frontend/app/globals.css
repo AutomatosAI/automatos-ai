@@ -2636,57 +2636,6 @@
   }
   :is(.studio, .cc-page) .status-head .right { margin-left: auto; }
 
-  /* Entry-type picker (Mission · Playbook · Plan · Task) */
-  :is(.studio, .cc-page) .entry-grid {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
-  }
-  :is(.studio, .cc-page) .entry-card {
-    background: var(--paper);
-    border: 1px solid hsl(var(--border));
-    border-radius: 12px; padding: 18px;
-    display: flex; flex-direction: column; gap: 10px;
-    text-align: left; position: relative; overflow: hidden;
-    cursor: pointer; color: var(--fg);
-    transition: border-color 140ms ease, box-shadow 140ms ease;
-  }
-  :is(.studio, .cc-page) .entry-card:hover {
-    border-color: var(--border-2);
-    box-shadow: 0 4px 14px rgba(60, 40, 10, 0.06);
-  }
-  :is(.studio, .cc-page) .entry-card:focus-visible {
-    outline: var(--focus-ring-width) solid var(--focus-ring-color);
-    outline-offset: var(--focus-ring-offset);
-    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
-  }
-  :is(.studio, .cc-page) .entry-card .em {
-    width: 36px; height: 36px; border-radius: 8px;
-    display: inline-flex; align-items: center; justify-content: center;
-    flex-shrink: 0;
-  }
-  :is(.studio, .cc-page) .entry-card .em.mission  { background: hsl(var(--accent) / 0.10); color: hsl(var(--accent)); }
-  :is(.studio, .cc-page) .entry-card .em.playbook { background: hsl(var(--success) / 0.12); color: hsl(var(--olive)); }
-  :is(.studio, .cc-page) .entry-card .em.plan     { background: hsl(var(--info) / 0.10); color: var(--navy); }
-  :is(.studio, .cc-page) .entry-card .em.task     { background: hsl(30 12% 9% / 0.06);   color: var(--fg); }
-  :is(.studio, .cc-page) .entry-card .nm {
-    font-family: var(--serif); font-size: 18px; font-weight: 500;
-    letter-spacing: -0.015em;
-  }
-  :is(.studio, .cc-page) .entry-card .desc {
-    font-size: 12.5px; color: var(--fg-2); line-height: 1.45; flex: 1;
-  }
-  :is(.studio, .cc-page) .entry-card .when {
-    font-family: var(--look-font-code, var(--font-geist-mono, monospace));
-    font-size: 10px; color: var(--fg-3); letter-spacing: 0.04em;
-    border-top: 1px dashed hsl(var(--border)); padding-top: 8px;
-    display: flex; align-items: center; gap: 6px;
-  }
-  :is(.studio, .cc-page) .entry-card .new-pill {
-    position: absolute; top: 12px; right: 12px;
-    font-family: var(--look-font-code, var(--font-geist-mono, monospace));
-    font-size: 9.5px; color: var(--fg-3); letter-spacing: 0.06em;
-    display: inline-flex; align-items: center; gap: 4px;
-  }
-
   /* Mission cards — the grid is a class so the compact region can answer it
      (PRD-246 US-004; an inline style cannot be overridden by a media query) */
   :is(.studio, .cc-page) .mis-cards {
@@ -3196,7 +3145,7 @@
 
      Two standing rules for anything added here:
        · SCOPE IT. Studio rules hang off `:is(.studio, <own root>)` exactly as
-         the desktop rules above do. A bare `.cc-stats` or `.entry-grid` rule
+         the desktop rules above do. A bare `.cc-stats` or `.mis-cards` rule
          reaches Classic, which this PRD does not touch (M6).
        · NEVER CONTRADICT THE CHROME GUARD. No compact rule may give a named
          chrome row `flex-shrink: 1`, or let it absorb the page's overflow.
@@ -3333,9 +3282,9 @@
     :is(.studio, .cc-page) .cc-kb-body { flex: 0 0 auto; overflow: visible; }
 
     /* ── Assignments hub · US-004 ─────────────────────────────────────── */
-    /* Start-something, the mission cards and the playbook cards go 1-up; the
+    /* The mission cards and the playbook cards go 1-up; the
        small marketplace tiles read 2-up, which is what they are sized for. */
-    :is(.studio, .cc-page) :is(.entry-grid, .mis-cards, .pb-grid) {
+    :is(.studio, .cc-page) :is(.mis-cards, .pb-grid) {
       grid-template-columns: 1fr;
     }
     :is(.studio, .cc-page) .mkt-strip { grid-template-columns: repeat(2, 1fr); }

@@ -1819,17 +1819,17 @@ class ToolRouter:
     def _maybe_add_error_envelope(
         envelope: Dict[str, Any], raw_result: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Backfill the errors-as-data ``policy_error`` block when the plane is on.
+        """Backfill the errors-as-data ``policy_error`` block while the plane enforces.
 
         Additive: the returned dict keeps every existing key; it only adds
         ``policy_error`` (a ``{code, message_for_model, remediation, retryable}``
-        payload derived from the failing result). Flag OFF ⇒ returned unchanged,
+        payload derived from the failing result). Off or watching ⇒ returned unchanged,
         so today's callers see byte-for-byte the same shape. Never raises.
         """
         try:
-            from modules.policy import policy_plane_enabled
+            from modules.policy import enforcement_active
 
-            if not policy_plane_enabled():
+            if not enforcement_active():
                 return envelope
             from modules.policy.errors import ensure_error_envelope
 

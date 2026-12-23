@@ -48,6 +48,19 @@ describe('PolicyPane — PRD-196 S4', () => {
     expect(screen.getByText(/take effect only/i)).toBeInTheDocument()
   })
 
+  it('warns that settings are inert while the plane only watches (PRD-192)', () => {
+    statusMock.mockReturnValue({ data: { policy_plane: { mode: 'shadow', enforcing: false } } })
+    render(<PolicyPane />)
+    expect(screen.getByText(/take effect only/i)).toBeInTheDocument()
+    expect(screen.getByText('only WATCHING')).toBeInTheDocument()
+  })
+
+  it('shows no banner before the stage is known', () => {
+    statusMock.mockReturnValue({ data: undefined })
+    render(<PolicyPane />)
+    expect(screen.queryByText(/take effect only/i)).not.toBeInTheDocument()
+  })
+
   it('round-trips a posture change through PUT /policy', () => {
     render(<PolicyPane />)
     fireEvent.click(screen.getByRole('radio', { name: /Strict/ }))

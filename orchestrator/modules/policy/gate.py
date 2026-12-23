@@ -119,6 +119,9 @@ class ToolCall:
     # `composio_actions` dict / registry metadata — names the gate's prefix
     # check cannot recognise). ``None`` ⇒ the gate falls back to the prefix.
     is_composio: Optional[bool] = None
+    # What the executor knows the action does when the registry defines no such action: ``"read"``
+    # for a connected app's action that only reads (``composio_reads.read_level``).
+    permission_level: Optional[str] = None
 
 
 class PolicyGate:
@@ -278,7 +281,7 @@ class PolicyGate:
         if self._dial_applies(call.workspace_id):
             return Verdict.allow("full-autonomy: act without asking")
 
-        permission_level = getattr(action_def, "permission_level", None)
+        permission_level = getattr(action_def, "permission_level", None) or call.permission_level
         category = str(getattr(action_def, "category", "") or "")
         connector_confirmation = (
             bool(getattr(action_def, "requires_confirmation", False))

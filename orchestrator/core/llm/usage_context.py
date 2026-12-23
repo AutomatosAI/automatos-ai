@@ -35,6 +35,7 @@ from typing import Any, Dict, Iterator, Mapping, Optional
 LANE_CHAT = "chat"
 LANE_BOARD_TASK = "board_task"
 LANE_MISSION = "mission"
+LANE_PLANNER = "planner"  # planning or re-planning a Mission (``execution_id`` is the Mission's)
 LANE_SESSION = "session"
 LANE_EMBEDDING = "embedding"
 LANE_RERANK = "rerank"

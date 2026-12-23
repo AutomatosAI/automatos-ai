@@ -5,7 +5,7 @@
  * card is one part of the section's draft: a typed change marks it "Unsaved", Save sends only the rows that
  * changed and a refusal (a request limit under 30, say) shows the server's sentence and keeps the change.
  */
-import { InstallCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/shared/fold/settings-card'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
 import {

@@ -80,6 +80,7 @@ def _notify(db: Any, workspace_id: str, level: int, spendable: int) -> None:
         asyncio.run(NotificationDispatcher(db, workspace_id).dispatch(
             event_type=event, title=title, message=message, status="warning",
         ))
+        db.commit()  # the dispatcher leaves the in-app notice to its caller's commit
     except Exception:  # noqa: BLE001 — an alert that can't be sent never stops the meter
         logger.exception("[credits] %s alert for workspace %s not sent", event, workspace_id)
 

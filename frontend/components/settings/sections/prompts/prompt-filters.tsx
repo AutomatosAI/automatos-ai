@@ -5,7 +5,7 @@
  * filters: search matches the name, the slug and the description.
  */
 import { Input } from '@/components/ui/input'
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import type { PromptCategory } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 

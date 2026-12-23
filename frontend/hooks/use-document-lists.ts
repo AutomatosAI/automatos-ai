@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import type { BackendDocument } from '@/components/documents/sections/types'
 import { apiClient } from '@/lib/api-client'
 import { withoutRepeats } from '@/lib/without-repeats'
+import { documentQueryKeys } from './use-document-api'
 
 const STALE_MS = 30_000
 const RETRIES = 2
@@ -27,10 +28,12 @@ interface DocumentPagesQuery {
   readonly team: string | null
   /** Only documents in one of these statuses; left out for every document. */
   readonly statuses?: readonly string[]
+  /** False: only what is kept in Automatos storage; true: only what a cloud drive's sync brought; left out: both. */
+  readonly synced?: boolean
   readonly pageSize: number
   /** How many the list holds in all, once the server has counted. */
   readonly total?: number
-  /** The first page, where the page on screen has loaded it already. */
+  /** The first page, where the page on screen has loaded it already (`useDocuments`). An old one shows and is read again. */
   readonly firstPage?: readonly BackendDocument[]
 }
 
@@ -53,7 +56,7 @@ const documentListKeys = {
 } as const
 
 /** The address of one page of the list, or of its counts. */
-function withQuery(path: string, values: Readonly<Record<string, string | number | null | undefined>>): string {
+function withQuery(path: string, values: Readonly<Record<string, string | number | boolean | null | undefined>>): string {
   const query = new URLSearchParams()
   for (const [name, value] of Object.entries(values)) {
     if (value !== null && value !== undefined && value !== '') query.set(name, String(value))
@@ -62,12 +65,12 @@ function withQuery(path: string, values: Readonly<Record<string, string | number
   return text ? `${path}?${text}` : path
 }
 
-/** How many documents there are, counted by the server for the team filter on screen. */
-export function useDocumentTotals(team: string | null) {
+/** How many documents there are, counted by the server for the team filter on screen, and for `synced` as the list takes it. */
+export function useDocumentTotals(team: string | null, synced?: boolean) {
   return useQuery({
-    queryKey: [...documentListKeys.totals, team],
+    queryKey: [...documentListKeys.totals, team, synced ?? null],
     queryFn: async () => {
-      const counts = await apiClient.request<{ scope: DocumentTotals }>(withQuery('/api/documents/team-counts', { team }))
+      const counts = await apiClient.request<{ scope: DocumentTotals }>(withQuery('/api/documents/team-counts', { team, synced }))
       return counts.scope
     },
     retry: RETRIES,
@@ -76,14 +79,16 @@ export function useDocumentTotals(team: string | null) {
 }
 
 /** The documents, newest first, a page at a time. `showMore` brings the next page and tells the person if it fails. */
-export function useDocumentPages({ team, statuses, pageSize, total, firstPage }: DocumentPagesQuery): DocumentPages {
+export function useDocumentPages({ team, statuses, synced, pageSize, total, firstPage }: DocumentPagesQuery): DocumentPages {
+  const queryClient = useQueryClient()
   const status = statuses?.join(',')
   const query = useInfiniteQuery({
-    queryKey: [...documentListKeys.pages, team, status ?? null, pageSize],
+    queryKey: [...documentListKeys.pages, team, status ?? null, synced ?? null, pageSize],
     queryFn: ({ pageParam = 0 }) =>
-      apiClient.request<BackendDocument[]>(withQuery('/api/documents/', { team, status, skip: Number(pageParam), limit: pageSize })),
+      apiClient.request<BackendDocument[]>(withQuery('/api/documents/', { team, status, synced, skip: Number(pageParam), limit: pageSize })),
     getNextPageParam: (last, pages) => (last.length === pageSize ? pages.length * pageSize : undefined),
     initialData: firstPage === undefined ? undefined : { pages: [[...firstPage]], pageParams: [undefined] },
+    initialDataUpdatedAt: () => queryClient.getQueryState([...documentQueryKeys.documents, team])?.dataUpdatedAt,
     keepPreviousData: true,
     retry: RETRIES,
     staleTime: STALE_MS,

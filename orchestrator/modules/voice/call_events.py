@@ -110,18 +110,23 @@ async def with_vendor_latency(event: str, call: Any) -> Dict[str, Any]:
 
 
 def _call_row(db: Session, call_id: str, event: str):
-    """The call's row; a call we never minted is stored as a LOUD orphan (phone-lane compat)."""
+    """The call's row, locked until the event is stored: two events of one call can arrive together, and a late
+    ``call_started`` must read what ``call_ended`` wrote. A call we never minted is stored as a LOUD orphan
+    (phone-lane compat); when its two first events arrive together, one stores it and the other waits for the row."""
+    from sqlalchemy.dialects.postgresql import insert
+
     from core.models.voice_calls import VoiceCall
 
-    row = db.query(VoiceCall).filter(VoiceCall.call_id == call_id).first()
+    locked = db.query(VoiceCall).filter(VoiceCall.call_id == call_id).with_for_update()
+    row = locked.first()
     if row is not None:
         return row, "updated"
     logger.warning(
         "voice_live_orphan_event event=%s call=%s — no mint row; storing loud", event, call_id
     )
-    row = VoiceCall(call_id=call_id, provider="retell", status="minted")
-    db.add(row)
-    return row, "orphan_created"
+    made = db.execute(insert(VoiceCall).values(call_id=call_id, provider="retell", status="minted")
+                      .on_conflict_do_nothing(index_elements=["call_id"])).rowcount
+    return locked.first(), "orphan_created" if made else "updated"
 
 
 def _apply_started(row, call: dict) -> None:

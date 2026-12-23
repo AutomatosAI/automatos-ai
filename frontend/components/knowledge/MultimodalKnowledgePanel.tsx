@@ -18,7 +18,6 @@ import {
   Trash2,
   MoreVertical,
   ChevronRight,
-  Sparkles,
   Loader2
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -32,7 +31,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,6 +80,25 @@ interface KnowledgeItem {
   relevance_score?: number
   quality_score?: number
   created_at: string
+}
+
+/** The kinds the panel always offers; the server's own list, which can be empty or unread, adds to them. */
+const EXTRACTED_TYPES: ReadonlyArray<readonly [value: string, label: string]> = [
+  ['table', 'Tables'],
+  ['image', 'Images'],
+  ['formula', 'Formulas'],
+  ['diagram', 'Diagrams'],
+]
+
+/** Every kind once, by the name the server gives it where it has one (PRD-315 4.12: one filter, no row of tabs). */
+export function typeChoices(served: ReadonlyArray<Pick<KnowledgeType, 'type_name' | 'display_name'>>): Array<{ value: string; label: string }> {
+  const names = new Map<string, string>([
+    ...EXTRACTED_TYPES,
+    ...served
+      .filter(({ type_name }) => Boolean(type_name))
+      .map(({ type_name, display_name }): [string, string] => [type_name, display_name || type_name.charAt(0).toUpperCase() + type_name.slice(1)]),
+  ])
+  return Array.from(names, ([value, label]) => ({ value, label }))
 }
 
 interface KnowledgeStats {
@@ -244,16 +261,6 @@ export function MultimodalKnowledgePanel() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold mb-2">
-          Multimodal <span className="gradient-text">Knowledge Base</span>
-        </h2>
-        <p className="text-muted-foreground">
-          Browse and search tables, images, formulas, and structured knowledge extracted from your documents
-        </p>
-      </div>
-
       {/* Stats Overview */}
       {stats && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -360,40 +367,14 @@ export function MultimodalKnowledgePanel() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Types</SelectItem>
-            {knowledgeTypes.map(type => (
-              <SelectItem key={type.type_name} value={type.type_name}>
-                {type.display_name || (type.type_name ? type.type_name.charAt(0).toUpperCase() + type.type_name.slice(1) : 'Unknown')}
-              </SelectItem>
+            {typeChoices(knowledgeTypes).map(({ value, label }) => (
+              <SelectItem key={value} value={value}>{label}</SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      {/* Knowledge Type Tabs */}
-      <Tabs value={activeType} onValueChange={setActiveType} className="space-y-6">
-        <TabsList className="w-full lg:w-auto justify-start gap-1 bg-secondary/50">
-          <TabsTrigger value="all" className="flex items-center space-x-2">
-            <Sparkles className="w-4 h-4" />
-            <span className="hidden sm:inline">All</span>
-          </TabsTrigger>
-          <TabsTrigger value="table" className="flex items-center space-x-2">
-            <Table2 className="w-4 h-4" />
-            <span className="hidden sm:inline">Tables</span>
-          </TabsTrigger>
-          <TabsTrigger value="image" className="flex items-center space-x-2">
-            <ImageIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">Images</span>
-          </TabsTrigger>
-          <TabsTrigger value="formula" className="flex items-center space-x-2">
-            <Calculator className="w-4 h-4" />
-            <span className="hidden sm:inline">Formulas</span>
-          </TabsTrigger>
-          <TabsTrigger value="diagram" className="flex items-center space-x-2">
-            <Network className="w-4 h-4" />
-            <span className="hidden sm:inline">Diagrams</span>
-          </TabsTrigger>
-        </TabsList>
-
+      <section aria-label="Extracted from your documents">
         {/* Content Grid */}
         <div className="min-h-[400px]">
           {loading ? (
@@ -556,7 +537,7 @@ export function MultimodalKnowledgePanel() {
             </div>
           )}
         </div>
-      </Tabs>
+      </section>
 
       {/* Details Modal */}
       {selectedItem && (

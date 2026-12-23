@@ -9,7 +9,7 @@ import { useId, type ReactNode } from 'react'
 
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
 import { NOTE_LABEL, STATE_WORDS, TEXT_LABEL, editingFrom } from './copy'

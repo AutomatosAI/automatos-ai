@@ -6,7 +6,7 @@
  */
 import { ExternalLink } from 'lucide-react'
 
-import { FOCUS_RING, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { FOCUS_RING, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { cn } from '@/lib/utils'
 import type { Site } from '@/lib/sites/types'

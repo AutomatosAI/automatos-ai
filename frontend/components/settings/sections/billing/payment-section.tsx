@@ -6,8 +6,8 @@
  * PDFs (./invoices-table.tsx). All of it inside the page; there is no Stripe page to go to. Closed, it says the card
  * and how many invoices there are, from the same two reads (PRD-315 1.14).
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { useInvoices, usePaymentMethod } from '@/hooks/use-billing-payment'
 import { NO_CARD_SUMMARY, PAYMENT_LINE, PAYMENT_TITLE, SUMMARY_SEPARATOR, invoicesSummary } from './copy'
 import { INVOICES_FAILED, InvoicesTable } from './invoices-table'

@@ -17,6 +17,9 @@ FINISHED_STATUSES = ("completed", "processed")
 FAILED_STATUS = "failed"
 # A row whose status was never written. It is counted, and listed, under this name.
 UNKNOWN_STATUS = "unknown"
+# A document a cloud drive's sync brought is written as created by this, then the drive's name
+# (modules/rag/services/cloud_sync_service).
+SYNCED_BY_PREFIX = "cloud_sync_"
 
 _PER_TEAM = text(
     "SELECT LOWER(TRIM(ta)) AS team, COUNT(DISTINCT d.id) AS cnt "
@@ -68,3 +71,10 @@ def with_statuses(query: Any, status: str) -> Any:
     wanted = [name.strip() for name in status.split(",") if name.strip()]
     listed = Document.status.in_(wanted)
     return query.filter(or_(listed, Document.status.is_(None)) if UNKNOWN_STATUS in wanted else listed)
+
+
+def with_origin(query: Any, synced: bool) -> Any:
+    """``query`` narrowed to the documents a cloud drive's sync brought, or to all the others: those
+    people uploaded and agents wrote, and those whose maker was never written (PRD-315 4.11)."""
+    from_a_drive = Document.created_by.startswith(SYNCED_BY_PREFIX, autoescape=True)
+    return query.filter(from_a_drive if synced else or_(Document.created_by.is_(None), ~from_a_drive))

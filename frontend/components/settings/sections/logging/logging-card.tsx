@@ -8,7 +8,7 @@
 import { LOCKED_BY_ENVIRONMENT } from '@/components/settings/parts/parts-copy'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SourceChip } from '@/components/settings/parts/source-chip'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'

@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import type { ChannelLastTest } from '@/components/settings/channels/channel-types'
 import { cn } from '@/lib/utils'

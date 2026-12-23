@@ -55,6 +55,7 @@ describe('ResetPasswordPage', () => {
 
         render(<ResetPasswordPage />)
 
+        expect(screen.getByText(/step 1 of 2/i)).toBeInTheDocument()
         expect(screen.getByLabelText(/email address/i)).toBeInTheDocument()
         expect(screen.queryByLabelText(/verification code/i)).toBeNull()
         expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
@@ -71,27 +72,52 @@ describe('ResetPasswordPage', () => {
             })
         })
         expect(await screen.findByLabelText(/verification code/i)).toBeInTheDocument()
+        expect(screen.getByText(/step 2 of 2/i)).toBeInTheDocument()
+        expect(screen.getByText(/code sent to/i)).toBeInTheDocument()
+        expect(screen.getByText('alex@acme.io')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument()
         expect(screen.getByLabelText(/new password/i)).toBeInTheDocument()
     })
 
-    it('opens directly on step 2 when Clerk already has a pending needs_first_factor reset attempt', () => {
+    it('opens directly on step 2 when Clerk already has a pending needs_first_factor reset attempt and lets Edit return cleanly to step 1', () => {
+        const signInState = {
+            status: 'needs_first_factor',
+            identifier: 'alex@acme.io',
+            create: vi.fn(),
+            attemptFirstFactor: vi.fn(),
+        }
         useSignInMock.mockReturnValue({
             isLoaded: true,
-            signIn: {
-                status: 'needs_first_factor',
-                identifier: 'alex@acme.io',
-                create: vi.fn(),
-                attemptFirstFactor: vi.fn(),
-            },
+            signIn: signInState,
             setActive: vi.fn(),
         })
 
-        render(<ResetPasswordPage />)
+        const { rerender } = render(<ResetPasswordPage />)
 
+        expect(screen.getByText(/step 2 of 2/i)).toBeInTheDocument()
+        expect(screen.getByText(/code sent to/i)).toBeInTheDocument()
+        expect(screen.getByText('alex@acme.io')).toBeInTheDocument()
         expect(screen.getByLabelText(/verification code/i)).toBeInTheDocument()
         expect(screen.getByLabelText(/new password/i)).toBeInTheDocument()
         expect(screen.queryByLabelText(/email address/i)).toBeNull()
         expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
+        expect(screen.getByRole('button', { name: /resend code/i })).toBeInTheDocument()
+
+        // Click Edit to return to step 1 with email preserved
+        fireEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+        expect(screen.getByText(/step 1 of 2/i)).toBeInTheDocument()
+        expect(screen.getByLabelText(/email address/i)).toHaveValue('alex@acme.io')
+        expect(screen.queryByLabelText(/verification code/i)).toBeNull()
+
+        // Re-render with a fresh signIn object still in needs_first_factor; step 1 must persist
+        useSignInMock.mockReturnValue({
+            isLoaded: true,
+            signIn: { ...signInState },
+            setActive: vi.fn(),
+        })
+        rerender(<ResetPasswordPage />)
+        expect(screen.getByLabelText(/email address/i)).toBeInTheDocument()
+        expect(screen.queryByLabelText(/verification code/i)).toBeNull()
     })
 
     it('toggles password visibility, supports resend with cooldown, and completes password reset', async () => {
@@ -181,7 +207,7 @@ describe('ResetPasswordPage', () => {
         expect(screen.getByRole('button', { name: /reset password/i })).toBeDisabled()
     })
 
-    it('shows the submitted email on step 2 and returns to an editable step 1 on Change email without snapping back', async () => {
+    it('shows the submitted email on step 2 and returns to an editable step 1 on Edit without snapping back', async () => {
         const createMock = vi.fn().mockResolvedValue({ status: 'needs_first_factor' })
         const signInValue = {
             status: 'needs_first_factor',
@@ -200,7 +226,7 @@ describe('ResetPasswordPage', () => {
         const { rerender } = render(<ResetPasswordPage />)
 
         expect(screen.getByText('typo@acme.io')).toBeInTheDocument()
-        expect(screen.getByText(/sent to/i)).toBeInTheDocument()
+        expect(screen.getByText(/code sent to/i)).toBeInTheDocument()
 
         // Populate code and trigger resend cooldown + error on step 2
         fireEvent.change(screen.getByLabelText(/verification code/i), { target: { value: '000000' } })
@@ -209,7 +235,7 @@ describe('ResetPasswordPage', () => {
             expect(screen.getByRole('button', { name: /resend code \(\d+s\)/i })).toBeDisabled()
         })
 
-        fireEvent.click(screen.getByRole('button', { name: /change email/i }))
+        fireEvent.click(screen.getByRole('button', { name: /^edit$/i }))
 
         // Back on step 1 with editable email preserved and notice/cooldown cleared
         const emailInput = screen.getByLabelText(/email address/i) as HTMLInputElement

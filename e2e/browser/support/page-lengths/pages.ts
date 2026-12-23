@@ -1,10 +1,10 @@
 import { expect, type Page } from '@playwright/test'
-import { answerRead } from './answers'
 import { answerAuto } from './auto'
 import { answerGovernance, LIVE_APPROVALS } from './governance'
 import { answerModels, PROVIDER_WITH_A_KEY } from './models'
-import { AGENTS_ANSWER } from './sample'
+import type { SamplePage } from './open-page'
 import { answerLooks, answerThemes, INSTALLED_THEMES_LINE, SAVED_LOOK_COUNT } from './themes'
+import { answerTools, YOUR_APPS_SHOWN } from './tools'
 
 // PRD-315 section 6: the pages the length spec opens, how long each may be, the sample data each is given,
 // and what must be drawn before it is measured, so that a page that is empty or failed to load never passes.
@@ -14,17 +14,9 @@ import { answerLooks, answerThemes, INSTALLED_THEMES_LINE, SAVED_LOOK_COUNT } fr
 // GET /api/settings/edition that says billing is on would list the section, which would then never get its
 // plans or its ledger.
 
-export interface LongPage {
-  /** The name of its pictures. */
-  readonly name: string
-  /** What a report calls it. */
-  readonly title: string
-  readonly path: string
+export interface LongPage extends SamplePage {
   /** At most this many screens at 1440 x 900, as the page opens. */
   readonly limit: number
-  readonly giveData: (page: Page) => Promise<void>
-  /** Waits for the page's own cards, with the sample data in them. */
-  readonly expectDrawn: (page: Page) => Promise<void>
 }
 
 /** The anchor of a provider's card on Models (`providerBlockAnchor`, lib/settings/models-links.ts). */
@@ -94,12 +86,18 @@ const THEMES_PAGE: LongPage = {
   },
 }
 
-/** Wave 1 of the PRD. Each later wave adds its pages here. */
-export const LONG_PAGES: readonly LongPage[] = [
-  MODELS_PAGE, GOVERNANCE_PAGE, LOOK_PAGE, WORKSPACE_LOOK_PAGE, ICONS_PAGE, THEMES_PAGE, AUTO_PAGE,
-]
-
-/** The sample data every page gets: the agents, which the menu and the pickers read. */
-export async function answerShell(page: Page): Promise<void> {
-  await answerRead(page, '/api/agents', AGENTS_ANSWER)
+/** 30 apps connected, and something in each developer block. */
+const TOOLS_PAGE: LongPage = {
+  name: 'tools', title: 'Tools', path: '/tools', limit: 3.0,
+  giveData: answerTools,
+  expectDrawn: async (page) => {
+    await expect(page.getByTestId('your-apps').getByTestId('connected-app-card')).toHaveCount(YOUR_APPS_SHOWN)
+    await expect(page.getByTestId('all-apps').getByTestId('catalogue-app-card').first()).toBeAttached()
+    await expect(page.getByTestId('developer-blocks')).toBeAttached()
+  },
 }
+
+/** Waves 1 and 2 of the PRD. Each later wave adds its pages here. */
+export const LONG_PAGES: readonly LongPage[] = [
+  MODELS_PAGE, GOVERNANCE_PAGE, LOOK_PAGE, WORKSPACE_LOOK_PAGE, ICONS_PAGE, THEMES_PAGE, AUTO_PAGE, TOOLS_PAGE,
+]

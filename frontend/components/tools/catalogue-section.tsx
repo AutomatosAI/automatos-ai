@@ -2,24 +2,31 @@
 
 /**
  * PRD-286 Wave 2 — All apps: the catalogue without the workspace's connected apps
- * (`exclude_connected=true`), 60 at a time in the server's order (most actions first). The next 60
- * load when the line under the grid scrolls into view. The category pills are the top 15 by count.
+ * (`exclude_connected=true`), 60 at a time in the server's order (most actions first). The category
+ * pills are the top 15 by count.
+ *
+ * PRD-315 4.3: it shows its first rows, then Show more, so the developer blocks under it can be reached.
  */
-import { useEffect, useRef } from 'react'
+import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
+import { ShowMore } from '@/components/shared/fold/show-more'
 import type { ViewMode } from '@/hooks/use-view-mode'
+import { cn } from '@/lib/utils'
 import { AppGrid, SectionHeading } from './app-grid'
 import type { AppView } from './app-view'
-import type { ConnectProps } from './app-sections'
 import { CatalogueCard } from './catalogue-card'
-import { ALL_APPS_TITLE, ALL_CATEGORIES, LOAD_MORE, NO_CATALOGUE_MATCH } from './copy'
+import { ALL_APPS_TITLE, ALL_CATEGORIES, NO_CATALOGUE_MATCH } from './copy'
+import type { ConnectProps } from './needs-connecting-section'
 import type { CategoryOption } from './use-tools-page'
 
-/** Start loading the next page this far before the line is on screen. */
-const SENTINEL_MARGIN = '400px'
+/** The section's anchor: where "Connect an app" goes. */
+export const ALL_APPS_ID = 'all-apps'
+/** The apps drawn before Show more: two rows of cards on a wide screen, or four of the shorter list rows. */
+export const CATALOGUE_FIRST: Readonly<Record<ViewMode, number>> = { grid: 8, list: 12 }
 
 interface CategoryPillsProps {
   readonly categories: readonly CategoryOption[]
@@ -61,29 +68,23 @@ export function CategoryPills({ categories, selected, onSelect }: CategoryPillsP
   )
 }
 
-/** The line under the grid: when it comes into view, the next page loads. */
-export function CatalogueSentinel({ hasMore, loading, onMore }: { hasMore: boolean; loading: boolean; onMore: () => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const observable = typeof IntersectionObserver !== 'undefined'
-  useEffect(() => {
-    const node = ref.current
-    if (!node || !hasMore || !observable) return
-    const observer = new IntersectionObserver(
-      (entries) => entries.some((entry) => entry.isIntersecting) && onMore(),
-      { rootMargin: SENTINEL_MARGIN },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [hasMore, observable, onMore])
+interface CatalogueRows {
+  readonly shown: readonly AppView[]
+  readonly total: number
+  readonly showMore: () => void
+}
 
-  return (
-    <div ref={ref} data-testid="catalogue-sentinel" className="flex justify-center py-4">
-      {loading && <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />}
-      {!loading && hasMore && !observable && (
-        <Button variant="outline" size="sm" onClick={onMore}>{LOAD_MORE}</Button>
-      )}
-    </div>
-  )
+/**
+ * The first rows; then, at the first Show more, every app loaded so far; then the next page at each one after.
+ * The server's total counts apps drawn under Needs connecting too, so it is used only while there are pages left.
+ */
+function useCatalogueRows({ apps, total, hasMore, onMore, viewMode }: CatalogueSectionProps): CatalogueRows {
+  const [everyLoaded, setEveryLoaded] = useState(false)
+  return {
+    shown: everyLoaded ? apps : apps.slice(0, CATALOGUE_FIRST[viewMode]),
+    total: hasMore ? Math.max(total ?? 0, apps.length + 1) : apps.length,
+    showMore: () => (everyLoaded ? onMore() : setEveryLoaded(true)),
+  }
 }
 
 interface CatalogueSectionProps extends ConnectProps {
@@ -101,21 +102,37 @@ interface CatalogueSectionProps extends ConnectProps {
 }
 
 export function CatalogueSection(props: CatalogueSectionProps) {
-  const { apps, total, loading, fetching, hasMore, onMore, categories, category, onCategory, viewMode, onOpen, ...connect } = props
+  const { apps, total, loading, fetching, hasMore, categories, category, onCategory, viewMode, onOpen, permission, connecting, onConnect } = props
+  const rows = useCatalogueRows(props)
+  const nextPageLoading = fetching && hasMore && rows.shown.length === apps.length
   return (
-    <section className="space-y-4" data-testid="all-apps">
+    <section
+      id={ALL_APPS_ID}
+      tabIndex={-1} // "Connect an app" puts the keyboard here
+      aria-label={ALL_APPS_TITLE}
+      className={cn('scroll-mt-20 space-y-4 rounded-md', FOCUS_RING)}
+      data-testid="all-apps"
+    >
       <SectionHeading title={ALL_APPS_TITLE} count={total} />
       <CategoryPills categories={categories} selected={category} onSelect={onCategory} />
       {!loading && apps.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-8">{NO_CATALOGUE_MATCH}</p>
       ) : (
         <AppGrid viewMode={viewMode} testId="catalogue-grid">
-          {apps.map((app, index) => (
-            <CatalogueCard key={app.name} app={app} viewMode={viewMode} index={index} onOpen={onOpen} {...connect} />
+          {rows.shown.map((app, index) => (
+            <CatalogueCard
+              key={app.name} app={app} viewMode={viewMode} index={index} onOpen={onOpen}
+              permission={permission} connecting={connecting} onConnect={onConnect}
+            />
           ))}
         </AppGrid>
       )}
-      <CatalogueSentinel hasMore={hasMore} loading={loading || (fetching && hasMore)} onMore={onMore} />
+      {(loading || nextPageLoading) && (
+        <div className="flex justify-center py-4" data-testid="catalogue-loading">
+          <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {apps.length > 0 && <ShowMore list={rows} testId="all-apps-more" />}
     </section>
   )
 }

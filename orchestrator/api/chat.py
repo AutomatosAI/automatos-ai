@@ -12,7 +12,7 @@ import uuid as _uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func, or_
@@ -21,14 +21,17 @@ from pydantic import BaseModel
 from config import config
 from core.database.database import SessionLocal, get_db
 from consumers.chatbot import ChatService, StreamingChatService
-from consumers.chatbot.chat_history import ChatCursorNotFound, history_row, search_messages, title_taken
+from consumers.chatbot.chat_history import (
+    HISTORY_WORDS_MAX_CHARS, ChatCursorNotFound, history_row, search_messages, title_taken,
+)
+from consumers.chatbot.chat_titles import UNTITLED_CHAT as _UNTITLED_CHAT, first_words, has_its_starting_title
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
 from api.chat_dispatch import (
     TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before,
 )
 from api.chat_dashboards_model import dashboards_page_turn  # PRD-300: a turn from the Dashboards page skips the apps search
-from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
+from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart, UpdateTitleRequest
 from api.chat_turn_history import spoken_window, turn_history
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
@@ -58,11 +61,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["💬 Chat"])
 
 
-# Request/Response Models (ChatRequest and its parts: api.chat_models)
-class UpdateTitleRequest(BaseModel):
-    title: str
-
-
+# Request/Response Models (ChatRequest and its parts, UpdateTitleRequest: api.chat_models)
 class VoteRequest(BaseModel):
     chatId: str
     messageId: str
@@ -226,10 +225,6 @@ def _last_message_previews(db: Session, chat_ids: List[str]) -> dict:
     return previews
 
 
-_UNTITLED_CHAT = "New Chat"
-_TITLE_MAX_CHARS = 50
-
-
 def _message_parts(msg: ChatMessageRequest) -> List[MessagePart]:
     """A message's parts; a ``content``-only message is one text part."""
     if msg.parts:
@@ -255,7 +250,7 @@ def _message_text(parts: List[MessagePart]) -> str:
 def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
     """A new chat's title: its first words, numbered when this user already has one."""
     first = parts[0] if parts else None
-    base = first.text[:_TITLE_MAX_CHARS] if first and first.text else _UNTITLED_CHAT
+    base = first_words(first.text) if first and first.text else _UNTITLED_CHAT
     title, counter = base, 1
     while title_taken(db, user_id, title):  # PRD-289: a room's title is not the creator's
         counter += 1
@@ -478,17 +473,19 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
 def get_chat_history(
     limit: int = 20,
     starting_after: Optional[str] = None,
+    q: Annotated[Optional[str], Query(max_length=HISTORY_WORDS_MAX_CHARS)] = None,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
     """Get chat history for the current user within their workspace.
 
-    ``starting_after`` (PRD-266 US-007b): a chat id; the page after it, 404 when not the caller's."""
+    ``starting_after`` (PRD-266 US-007b): a chat id; the page after it, 404 when not the caller's.
+    ``q`` (PRD-315 5.1): only the chats whose title or messages hold these words."""
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
     try:
         chats = chat_service.get_chat_history(
-            user_id=user_id, limit=limit, starting_after=starting_after, workspace_id=ctx.workspace_id)
+            user_id=user_id, limit=limit, starting_after=starting_after, workspace_id=ctx.workspace_id, q=q)
     except ChatCursorNotFound:
         raise HTTPException(status_code=404, detail="Chat not found") from None
     previews = _last_message_previews(db, [str(chat.id) for chat in chats])
@@ -768,14 +765,15 @@ def update_chat(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """Update chat title (workspace-scoped)"""
+    """Update chat title (workspace-scoped); ``title`` in the answer is the one the chat has now."""
     chat_service = ChatService(db)
     user_id = get_user_id(db, ctx)
 
-    personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
-
+    chat = personal_chat(chat_service.get_chat(chat_id, workspace_id=ctx.workspace_id), user_id)
+    if request.automatic and not has_its_starting_title(db, chat):  # PRD-315 5.1: it has a name of its own
+        return {"success": True, "title": chat.title}
     success = chat_service.update_chat_title(chat_id, request.title)
-    return {"success": success}
+    return {"success": success, "title": chat.title}
 
 
 @router.post("/{chat_id}/switch-agent", dependencies=[Depends(require_workspace_permission("agents:execute"))])

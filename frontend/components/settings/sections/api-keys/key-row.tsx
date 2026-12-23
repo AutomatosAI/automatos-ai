@@ -11,8 +11,8 @@ import { useId, useState } from "react";
 import { ChevronDown, ChevronRight, Pencil } from "lucide-react";
 
 import type { Permission, SdkApiKey } from "@/components/settings/api-keys/api-key-types";
-import { FOCUS_RING, StateChip, TOUCH_TARGET } from "@/components/settings/parts/chips";
-import { COVERS_HEADER } from "@/components/settings/parts/settings-card";
+import { FOCUS_RING, StateChip, TOUCH_TARGET } from "@/components/shared/fold/chips";
+import { COVERS_HEADER } from "@/components/shared/fold/settings-card";
 import { cn } from "@/lib/utils";
 import { formatDate, formatRelative, getKeyStatus } from "./api-key-format";
 import {

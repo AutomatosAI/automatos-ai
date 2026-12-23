@@ -5,8 +5,8 @@
  *
  * The call is the host's (components/voice/voice-provider.tsx: one session per tab, run outside React by the Live
  * engine, lib/voice/live/live-engine.ts), so the strip only shows it: it is on screen while the tab's session is a
- * live call (connecting, on the call, ended by Retell, or failed) and gone once the session stops. Studio's Live chip
- * starts the call (chat-mode-bar.tsx); the wave is the chat's background (host-presence-orb.tsx); the words are the
+ * live call (connecting, on the call, ended by Retell, or failed) and gone once the session stops. Live in the message
+ * box's menu starts the call (chatbot/composer-menu.tsx); the wave is the chat's background (host-presence-orb.tsx); the words are the
  * thread's own (lib/chat/live-voice-turns.ts). What remains here is a slim strip above the message box (state,
  * timer, mic, mute, device, end) and a failure in plain words with Try again.
  *

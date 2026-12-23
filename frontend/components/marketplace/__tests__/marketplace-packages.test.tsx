@@ -31,6 +31,7 @@ vi.mock('sonner', () => {
 
 import { MarketplacePackagesTab } from '../marketplace-packages-tab'
 import { PackageDetailModal } from '../package-detail-modal'
+import { NO_ITEM_MATCHES, NO_ITEMS } from '../public/copy'
 import { MODEL_MEMBER_NOTE } from '../package-types'
 import type { MarketplacePackage } from '../package-types'
 
@@ -76,6 +77,9 @@ const OTHER_PACK = pkg({
   members: [{ type: 'agent', ref: 'helpdesk', name: 'Helpdesk' }],
 })
 
+/** One list for every render: the tab reads its packages again when it is given another. */
+const NO_PACKAGES: MarketplacePackage[] = []
+
 beforeEach(() => {
   post.mockReset()
   get.mockReset()
@@ -110,6 +114,13 @@ describe('MarketplacePackagesTab (US-007)', () => {
     render(<MarketplacePackagesTab />)
     await waitFor(() => expect(get).toHaveBeenCalledWith('/api/marketplace/packages'))
     await waitFor(() => expect(screen.getAllByText('Shopify Management').length).toBeGreaterThan(0))
+  })
+
+  it('a search that finds nothing says so, and not that there are none (PRD-315 4.6)', () => {
+    const { rerender } = render(<MarketplacePackagesTab packages={[OTHER_PACK]} searchQuery="payroll" />)
+    expect(screen.getByTestId('packages-empty')).toHaveTextContent(NO_ITEM_MATCHES)
+    rerender(<MarketplacePackagesTab packages={NO_PACKAGES} searchQuery="" />)
+    expect(screen.getByTestId('packages-empty')).toHaveTextContent(NO_ITEMS)
   })
 })
 

@@ -12,7 +12,7 @@
  * browser to sign in again (hooks/use-push-consent.ts); that is not shown as a refusal.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { InstallCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { isConsentForbidden, useAnswerPushConsent, usePushConsent } from '@/hooks/use-push-consent'
 

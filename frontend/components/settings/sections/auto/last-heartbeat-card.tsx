@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { Button } from '@/components/ui/button'
 import { SideCard } from '@/components/settings/parts/section-frame'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { orchestratorHeartbeatKeys, useOrchestratorHeartbeatHistory } from '@/hooks/use-heartbeats-api'

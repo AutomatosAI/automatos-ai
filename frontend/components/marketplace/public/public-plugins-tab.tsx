@@ -2,7 +2,7 @@
 
 /**
  * One Marketplace page for everyone (PRD-270 §5.7) — Capabilities › Plugins for a signed-out
- * visitor: the member tab's own PluginCard, header and category pills, over the public read of
+ * visitor: the member tab's own PluginCard, counts and category pills, over the public read of
  * plugins, in its order (most enabled first).
  *
  * Read-only: nothing is "On", there is no Enabled count, admin menu or Import from GitHub, the card's
@@ -45,11 +45,8 @@ export function PublicPluginsTab({ searchQuery }: { searchQuery: string }) {
   if (read.isLoading || read.isError) return <PublicReadState read={read} subject="plugins" />
   return (
     <div className="space-y-6" data-testid="public-plugins-tab">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-semibold">Capabilities Marketplace</h3>
-          <p className="text-sm text-muted-foreground">Teach your agents new skills with community-curated capabilities</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">Teach your agents new skills with community-curated capabilities</p>
         <StatusBadge size="sm" status="info">
           {plugins.length} Available
         </StatusBadge>

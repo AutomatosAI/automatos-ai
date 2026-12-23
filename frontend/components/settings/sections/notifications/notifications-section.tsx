@@ -17,7 +17,7 @@ import { useMemo } from 'react'
 
 import { SectionFrame, SideCard } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
 import { settingsSectionHref } from '@/lib/settings/sections'

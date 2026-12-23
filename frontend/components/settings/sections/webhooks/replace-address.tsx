@@ -8,7 +8,7 @@
  * time the confirm opens, and the confirm's button waits until it answers; a preview that did not load closes the
  * confirm and says why, with Retry, which reads it again. After a replace the answer takes its place until Done.
  */
-import { OUTLINE_BUTTON } from "@/components/settings/parts/chips";
+import { OUTLINE_BUTTON } from "@/components/shared/fold/chips";
 import type { ConfirmWords } from "@/components/settings/parts/confirm-with-tick";
 import { DangerAction } from "@/components/settings/parts/danger-action";
 import { SideCard } from "@/components/settings/parts/section-frame";

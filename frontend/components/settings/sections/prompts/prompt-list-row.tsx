@@ -7,7 +7,7 @@
  */
 import Link from 'next/link'
 
-import { FOCUS_RING, StateChip } from '@/components/settings/parts/chips'
+import { FOCUS_RING, StateChip } from '@/components/shared/fold/chips'
 import type { StoredPrompt } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 

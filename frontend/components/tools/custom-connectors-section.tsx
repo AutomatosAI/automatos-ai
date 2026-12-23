@@ -1,142 +1,155 @@
 'use client'
 
 /**
- * Custom Connectors & Plane 1 Connections section for `/tools` (PRD-295 Wave 1 · S1.3).
+ * PRD-295 Wave 1 · S1.3 — Custom connectors on `/tools` (`#custom-connectors`): the connector packs this workspace
+ * added and the connections (saved sign-ins) they use. Hidden while `PARTNER_TOOLS_ENABLED` is off (404) and for
+ * someone who may not manage the workspace.
  *
- * Quietly hides when `PARTNER_TOOLS_ENABLED` is off (404) or caller lacks manage rights.
+ * PRD-315 4.3 to 4.5: a folding card. Closed, it says how many it holds. The page's Add menu opens both forms; each
+ * list has its own button for its form only while it is empty.
  */
-import { ExternalLink, KeyRound, Plug, Plus } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { ConnectorConnectionsList } from './connector-connections-list'
 import { ConnectorCredentialForm } from './connector-credential-form'
 import { ConnectorInstalledPacks } from './connector-installed-packs'
 import { ConnectorPackEditor } from './connector-pack-editor'
 import { buildGitHubAppManifest } from './connector-types'
-import { useCustomConnectors } from './use-custom-connectors'
+import { DEVELOPER_BLOCKS } from './developer-block-ids'
+import {
+  CONNECTORS_LINE, CONNECTORS_TITLE, CREATE_GITHUB_APP, CREATE_GITHUB_APP_LINE, connectorsSummary,
+} from './developer-copy'
+import { BlockBody, FormFrame, StatusLine } from './developer-parts'
+import type { CustomConnectorsState } from './use-custom-connectors'
+import { ADD_FORMS } from './use-show-form'
 
 export { buildGitHubAppManifest } from './connector-types'
 export type { ConnectorConnectionView, InstalledPackView, StarterPackView } from './connector-types'
 
-export function CustomConnectorsSection({ enabled }: { enabled?: boolean | null } = {}) {
-  const state = useCustomConnectors(enabled)
-  if (state.available !== true) return null
+interface CustomConnectorsSectionProps {
+  readonly state: CustomConnectorsState
+  readonly opening: CardOpening
+  readonly onAddConnector: () => void
+  readonly onAddConnection: () => void
+}
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'
+type StateOnly = Pick<CustomConnectorsSectionProps, 'state'>
 
+function ConnectionForm({ state }: StateOnly) {
   return (
-    <section aria-label="Custom Connectors" className="space-y-4 rounded-xl border border-border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-base font-semibold">
-            <Plug className="h-4 w-4 text-primary" />
-            Custom Connectors &amp; Direct Auth
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Declarative HTTP packs (v1/v2) and in-core GitHub App / OAuth2 connections running inside your boundary.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <form action="https://github.com/settings/apps/new" method="post" target="_blank" rel="noreferrer">
-            <input type="hidden" name="manifest" value={buildGitHubAppManifest(origin)} />
-            <button
-              type="submit"
-              title="Opens GitHub App creation with recommended permissions; save App ID, Installation ID, and PEM in Credentials."
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open GitHub App Manifest Form
-            </button>
-          </form>
-          <button
-            type="button"
-            onClick={() => state.setShowNewConnection((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            {state.showNewConnection ? 'Close Form' : 'New Connection'}
-          </button>
-          <button
-            type="button"
-            onClick={() => state.setShowEditor((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {state.showEditor ? 'Close Editor' : 'Install Pack'}
-          </button>
-        </div>
-      </div>
+    <FormFrame id={ADD_FORMS.connection}>
+      <ConnectorCredentialForm
+        onCancel={() => state.setShowNewConnection(false)}
+        onCreated={async (createdName) => {
+          state.setShowNewConnection(false)
+          state.setStatusMsg(`Saved connection "${createdName}".`)
+          await state.refresh()
+        }}
+      />
+    </FormFrame>
+  )
+}
 
-      {state.statusMsg && (
-        <div role="status" className="rounded-md bg-muted px-3 py-2 text-xs text-foreground">
-          {state.statusMsg}
-        </div>
-      )}
+/** Leaves for GitHub with the app's permissions filled in; what GitHub gives back is saved as a connection. */
+function GitHubAppLink() {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'
+  return (
+    <form
+      action="https://github.com/settings/apps/new" method="post" target="_blank" rel="noreferrer"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
+    >
+      <input type="hidden" name="manifest" value={buildGitHubAppManifest(origin)} />
+      <button
+        type="submit"
+        className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+      >
+        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+        {CREATE_GITHUB_APP}
+      </button>
+      <span className="text-xs text-muted-foreground">{CREATE_GITHUB_APP_LINE}</span>
+    </form>
+  )
+}
 
-      {state.showNewConnection && (
-        <ConnectorCredentialForm
-          onCancel={() => state.setShowNewConnection(false)}
-          onCreated={async (createdName) => {
-            state.setShowNewConnection(false)
-            state.setStatusMsg(`Saved connection "${createdName}".`)
-            await state.refresh()
+function StarterPacks({ state }: StateOnly) {
+  if (state.starters.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted-foreground">Starters:</span>
+      {state.starters.map((starter) => (
+        <button
+          key={starter.id}
+          type="button"
+          onClick={() => {
+            state.setPackJson(JSON.stringify(starter.pack, null, 2))
+            state.setShowEditor(true)
+            state.setStatusMsg(`Loaded starter pack "${starter.title}" (${starter.schema}).`)
           }}
-        />
-      )}
+          className="rounded-full border border-border px-2.5 py-0.5 hover:bg-muted"
+        >
+          Load {starter.title}
+        </button>
+      ))}
+    </div>
+  )
+}
 
-      <ConnectorConnectionsList
-        connections={state.connections}
-        testingId={state.testingCredId}
-        onTest={(conn) => void state.handleTestConnection(conn)}
-      />
-
-      {state.starters.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Starters:</span>
-          {state.starters.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                state.setPackJson(JSON.stringify(s.pack, null, 2))
-                state.setShowEditor(true)
-                state.setStatusMsg(`Loaded starter pack "${s.title}" (${s.schema}).`)
-              }}
-              className="rounded-full border border-border px-2.5 py-0.5 hover:bg-muted"
-            >
-              Load {s.title}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {state.showEditor && (
-        <ConnectorPackEditor
-          connections={state.connections.filter((c) => c.pack_compatible !== false)}
-          packJson={state.packJson}
-          selectedCredId={state.selectedCredId}
-          agentIdsInput={state.agentIdsInput}
-          busy={state.busy}
-          onPackJsonChange={state.setPackJson}
-          onSelectedCredChange={state.setSelectedCredId}
-          onAgentIdsChange={state.setAgentIdsInput}
-          onInstall={() => void state.handleInstall()}
-        />
-      )}
-
-      <ConnectorInstalledPacks
-        packs={state.packs}
+function ConnectorForm({ state }: StateOnly) {
+  return (
+    <FormFrame id={ADD_FORMS.connector}>
+      <ConnectorPackEditor
+        connections={state.connections.filter((c) => c.pack_compatible !== false)}
+        packJson={state.packJson}
+        selectedCredId={state.selectedCredId}
+        agentIdsInput={state.agentIdsInput}
         busy={state.busy}
-        dryRunArgs={state.dryRunArgs}
-        onDryRunArgsChange={state.setDryRunArgs}
-        onDryRun={(p) => void state.handleDryRun(p)}
-        onRemove={(name) => void state.handleRemove(name)}
+        onPackJsonChange={state.setPackJson}
+        onSelectedCredChange={state.setSelectedCredId}
+        onAgentIdsChange={state.setAgentIdsInput}
+        onInstall={() => void state.handleInstall()}
+        onCancel={() => state.setShowEditor(false)}
       />
+    </FormFrame>
+  )
+}
 
-      {state.dryRunOutput && (
-        <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] whitespace-pre-wrap">
-          {state.dryRunOutput}
-        </pre>
-      )}
-    </section>
+export function CustomConnectorsSection({ state, opening, onAddConnector, onAddConnection }: CustomConnectorsSectionProps) {
+  if (state.available !== true) return null
+  const formOpen = state.showEditor || state.showNewConnection
+  return (
+    <SettingsCard
+      id={DEVELOPER_BLOCKS.connectors} testId="custom-connectors-section" title={CONNECTORS_TITLE} description={CONNECTORS_LINE}
+      summary={connectorsSummary(state.packs, state.connections)} unsaved={formOpen && !opening.open} {...opening}
+    >
+      <BlockBody>
+        <StatusLine message={state.statusMsg} />
+        {state.showNewConnection && <ConnectionForm state={state} />}
+        <ConnectorConnectionsList
+          connections={state.connections}
+          testingId={state.testingCredId}
+          onTest={(conn) => void state.handleTestConnection(conn)}
+          onAdd={state.showNewConnection ? null : onAddConnection}
+        />
+        <GitHubAppLink />
+        <StarterPacks state={state} />
+        {state.showEditor && <ConnectorForm state={state} />}
+        <ConnectorInstalledPacks
+          packs={state.packs}
+          busy={state.busy}
+          dryRunArgs={state.dryRunArgs}
+          onDryRunArgsChange={state.setDryRunArgs}
+          onDryRun={(p) => void state.handleDryRun(p)}
+          onRemove={(name) => void state.handleRemove(name)}
+          onAdd={state.showEditor ? null : onAddConnector}
+        />
+        {state.dryRunOutput && (
+          <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] whitespace-pre-wrap">
+            {state.dryRunOutput}
+          </pre>
+        )}
+      </BlockBody>
+    </SettingsCard>
   )
 }

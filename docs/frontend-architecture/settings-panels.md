@@ -76,7 +76,7 @@ The client for `/api/system-settings` is `frontend/lib/api/system-settings.ts`. 
 - Models' operator cards, Voice's and Socials' operator cards and Blocked actions read the rows through `shell/use-system-settings.ts`, which only reads (`GET /api/system-settings/by-category`) and offers the rows by category. Each writes for itself.
 - Prompts and Icons read for themselves.
 
-What each Limits row means while nobody has set it here follows the server: the daily spend limit is no limit; the per-address limit applies only while the policy plane is on (the row says so, in the server's sentence where the row carries one); a server key's ceiling always applies, so the row shows the value in force.
+What each Limits row means while nobody has set it here follows the server: the daily spend limit is no limit; the per-address limit applies only while the policy plane enforces, not while it only watches (the row says so, in the server's sentence where the row carries one); a server key's ceiling always applies, so the row shows the value in force.
 
 ## Notes
 

@@ -10,9 +10,9 @@
  * stays; when a row has not been seeded the card says how to add it. The operator's right is the install's, not
  * a workspace role, so the card is never drawn read-only.
  */
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { SecretField } from '@/components/settings/parts/secret-field'
-import { InstallCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { LoadFailed } from '@/components/shared/page/page-parts'

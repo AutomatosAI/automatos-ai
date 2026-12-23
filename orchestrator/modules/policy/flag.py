@@ -4,7 +4,7 @@
 outside-config rule) drives the whole plane through a staged mode dial:
 
     off         — byte-for-byte today's per-router gates (no evaluation, no audit)
-    shadow      — evaluate + audit every verdict; NEVER block
+    shadow      — evaluate + audit every verdict; NEVER block, limit or widen
     destructive — enforce deny/ask only for the fail-closed risk classes
                   (destructive / external_side_effect / publish); shadow-log the rest
     on          — enforce every blocking verdict (PRD-174's original ON)
@@ -49,8 +49,9 @@ def policy_plane_mode() -> str:
 def policy_plane_enabled() -> bool:
     """True when the unified policy plane is on ANY live stage (mode ≠ off).
 
-    The registration sites (audit handler, limiter arming, F042/F043) key off
-    this so they arm the moment the plane leaves ``off``. Fail-safe: if config
+    The audit handler's registration keys off this, so every verdict is recorded
+    the moment the plane leaves ``off``. What changes a request or an answer reads
+    :func:`enforcement_active` instead: ``shadow`` only watches. Fail-safe: if config
     can't be read the plane is OFF (falls back to today's per-router gates) —
     the flag never fails *into* the new path.
     """
@@ -68,7 +69,8 @@ def policy_plane_enabled() -> bool:
 def enforcement_active() -> bool:
     """True in the enforce stages (``destructive`` | ``on``).
 
-    The budget/posture readers use this to stop silently pre-deciding ALLOW on
+    The request limits, the inherited-admin policy and the error envelope apply only
+    then. The budget/posture readers use this to stop silently pre-deciding ALLOW on
     a read fault (PRD-192 S1): under an enforce stage they re-raise so the
     gate's single except owns the fail posture; in off/shadow the historical
     swallow stands (shadow never blocks). Fail-safe: ``False``.

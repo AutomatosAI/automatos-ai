@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,

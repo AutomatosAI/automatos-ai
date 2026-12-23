@@ -5,7 +5,7 @@
  * side by side with what differs marked, and pass or fail for each check. A changed case opens by itself. A
  * re-test of the live text shows that version's one answer, never two identical columns.
  */
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import type { PromptTestCaseResult } from '@/lib/api/system-prompts'
 
 import { AnswerView } from './answer-view'

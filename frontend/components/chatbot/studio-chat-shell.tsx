@@ -7,7 +7,8 @@
  * threads (collapsible) | thread (1fr) | mission rail (280px, collapsible).
  *
  * Real-data wiring:
- * - Threads list: `getChatHistory()` (existing API)
+ * - Threads list: `threads/threads-panel.tsx` over `useThreadList` (search,
+ *   Show more, and each chat's Rename and Delete: PRD-315 5.1)
  * - Active mission: `useMissionStore.activePlanningMissionId` → `useMission(id)`
  *   for live state. Stats come from `computeMissionStats`. Pipeline is the
  *   mission's task list sorted by sequence.
@@ -24,21 +25,18 @@
  * (`threadsPanel` / `railPanel`) — one list, one rail, no second drawer.
  */
 
-import { useEffect, useState } from 'react'
-import {
-  Plus,
-  ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
-  X,
-} from 'lucide-react'
-import { toast } from 'sonner'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
-import { getChat, getChatHistory, getChatMessages } from '@/lib/chat/api'
 import { useMission } from '@/hooks/use-missions-api'
 import { AutoNowRail } from './auto-now-rail'
 import { AutoNowPill } from './auto-now-pill'
+import { ThreadDialogs } from './threads/thread-dialogs'
+import { ThreadMenu } from './threads/thread-menu'
+import { ThreadsPanel } from './threads/threads-panel'
+import { useOpenThread } from './threads/use-open-thread'
+import { useThreadActions } from './threads/use-thread-actions'
 import { AUTO_NOW_RAIL_MIN_WIDTH } from '@/hooks/use-auto-now'
 import { useMissionStore } from '@/stores/mission-store'
 import {
@@ -75,11 +73,6 @@ export function StudioChatShell({
   titles = {},
   onCloseTab,
 }: StudioChatShellProps) {
-  const [threads, setThreads] = useState<ChatType[]>([])
-  const [loadingThreads, setLoadingThreads] = useState(true)
-  const [threadsError, setThreadsError] = useState(false)
-  const [threadsReloadKey, setThreadsReloadKey] = useState(0)
-  const [openingThreadId, setOpeningThreadId] = useState<string | null>(null)
   // Desktop: the two columns collapse and remember it. Compact: they are
   // sheets, which always start closed — a collapse preference stored on a
   // desktop must not open a sheet over the conversation on a phone.
@@ -138,79 +131,29 @@ export function StudioChatShell({
     })
   }
 
-  useEffect(() => {
-    let cancelled = false
-    setLoadingThreads(true)
-    setThreadsError(false)
-    getChatHistory(20)
-      .then((rows) => {
-        if (!cancelled) setThreads(rows)
-      })
-      .catch((err) => {
-        console.error('Failed to load chat history:', err)
-        if (!cancelled) {
-          setThreads([])
-          setThreadsError(true)
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingThreads(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [selectedChatId, threadsReloadKey])
-
-  const handleThreadClick = async (t: ChatType) => {
-    if (t.id === selectedChatId) {
-      setThreadsSheetOpen(false)
-      return
-    }
-    if (openingThreadId) return
-    setOpeningThreadId(t.id)
-    try {
-      const messages = await getChatMessages(t.id)
-      onSelectChat(t, messages)
-      setThreadsSheetOpen(false)
-    } catch (err) {
-      console.error('Failed to load chat messages:', err)
-      toast.error('Failed to load chat')
-    } finally {
-      setOpeningThreadId(null)
-    }
-  }
-
-  // PRD-237: an open tab may not be in the recent rows — fetch it on click.
-  const handleOpenTabClick = async (chatId: string) => {
-    if (chatId === selectedChatId) {
-      setThreadsSheetOpen(false)
-      return
-    }
-    if (openingThreadId) return
-    const known = threads.find((t) => t.id === chatId)
-    if (known) {
-      await handleThreadClick(known)
-      return
-    }
-    setOpeningThreadId(chatId)
-    try {
-      const [chat, messages] = await Promise.all([getChat(chatId), getChatMessages(chatId)])
-      onSelectChat(chat, messages)
-      setThreadsSheetOpen(false)
-    } catch (err) {
-      console.error('Failed to load chat:', err)
-      toast.error('Failed to load chat')
-    } finally {
-      setOpeningThreadId(null)
-    }
-  }
+  const threadList = useRef<HTMLDivElement>(null)
+  const opener = useOpenThread({
+    currentChatId: selectedChatId,
+    onSelectChat,
+    onOpened: () => setThreadsSheetOpen(false),
+  })
 
   const handleNewChatClick = () => {
     onNewChat()
     setThreadsSheetOpen(false)
   }
 
-  const activeTitle = selectedChat?.title ?? titles[selectedChatId] ?? 'New conversation'
+  // PRD-315 5.1: a deleted chat leaves the tabs too. When it was the one on screen, a new chat takes its place
+  // first, so closing its tab moves nobody into another chat.
+  const handleDeleted = (chatId: string) => {
+    if (chatId === selectedChatId) handleNewChatClick()
+    onCloseTab?.(chatId)
+  }
+  const actions = useThreadActions({ onDeleted: handleDeleted, fallback: threadList })
+
+  // The page's own copy of the chat was read before a rename, and may still be the last chat's while the next loads.
+  const loadedTitle = selectedChat?.id === selectedChatId ? selectedChat.title : undefined
+  const activeTitle = actions.renamed[selectedChatId] ?? loadedTitle ?? titles[selectedChatId] ?? 'New conversation'
 
   // One control per panel: it collapses a column on a desktop and opens a
   // sheet on a compact viewport.
@@ -224,117 +167,18 @@ export function StudioChatShell({
   // The threads list and the rail, each defined ONCE. A desktop puts them in
   // the grid's side columns; a compact viewport puts the same JSX in a Sheet.
   const threadsPanel = (
-    <>
-      <div className={isCompact ? 'sh-chat-threads-head !pr-11' : 'sh-chat-threads-head'}>
-        <span className="sh-chat-eyebrow-mono">Threads</span>
-        <button type="button" className="sh-chat-act" onClick={handleNewChatClick}>
-          <Plus style={{ width: 11, height: 11 }} />
-          <span>New</span>
-        </button>
-      </div>
-      {openChatIds.length > 0 && (
-        <div className="sh-chat-thread-list open" aria-label="Open conversations">
-          <div className="sh-chat-thread-empty" style={{ paddingBottom: 2 }}>Open</div>
-          {openChatIds.map((chatId) => {
-            const isActive = chatId === selectedChatId
-            const isOpening = chatId === openingThreadId
-            const title = titles[chatId] ?? threads.find((t) => t.id === chatId)?.title ?? 'Conversation'
-            const unread = unreadChatIds.includes(chatId)
-            return (
-              <div
-                key={chatId}
-                role="button"
-                tabIndex={0}
-                className={'sh-chat-thread' + (isActive ? ' active' : '') + (isOpening ? ' opening' : '')}
-                onClick={() => handleOpenTabClick(chatId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    handleOpenTabClick(chatId)
-                  }
-                }}
-                title={title}
-              >
-                <span
-                  className={`sh-chat-thread-dot${isActive || unread ? ' warn' : ' ok'}`}
-                  aria-hidden
-                />
-                <span className="sh-chat-thread-title">{title}</span>
-                {unread && <span className="sh-chat-pill brand">new</span>}
-                {onCloseTab && (
-                  <button
-                    type="button"
-                    className="sh-chat-thread-close"
-                    aria-label={`Close ${title}`}
-                    title="Close tab"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onCloseTab(chatId)
-                    }}
-                  >
-                    <X style={{ width: 11, height: 11 }} />
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-      {openChatIds.length > 0 && (
-        <div className="sh-chat-thread-empty" style={{ paddingTop: 8, paddingBottom: 2 }}>Recent</div>
-      )}
-      <div className="sh-chat-thread-list">
-        {loadingThreads ? (
-          <div className="sh-chat-thread-empty">Loading…</div>
-        ) : threadsError ? (
-          <div className="sh-chat-thread-empty flex flex-col items-start gap-2" role="alert">
-            <span>Couldn&apos;t load conversations</span>
-            <button
-              type="button"
-              className="sh-chat-act"
-              onClick={() => setThreadsReloadKey((k) => k + 1)}
-            >
-              Retry
-            </button>
-          </div>
-        ) : threads.length === 0 ? (
-          <div className="sh-chat-thread-empty">No conversations yet</div>
-        ) : (
-          threads.map((t) => {
-            const isActive = t.id === selectedChatId
-            const isOpening = t.id === openingThreadId
-            const rel = relativeTime(t.createdAt)
-            return (
-              <button
-                key={t.id}
-                type="button"
-                className={
-                  'sh-chat-thread' +
-                  (isActive ? ' active' : '') +
-                  (isOpening ? ' opening' : '')
-                }
-                onClick={() => handleThreadClick(t)}
-                disabled={isOpening}
-                title={t.title}
-              >
-                <span
-                  className={`sh-chat-thread-dot${isActive ? ' warn' : ' ok'}`}
-                  aria-hidden
-                />
-                <span className="sh-chat-thread-title">{t.title}</span>
-                {/* PRD-205 S7: mark the thread where Auto speaks unprompted */}
-                {t.kind === 'auto' && (
-                  <span className="sh-chat-pill brand">Auto</span>
-                )}
-                <span className="sh-chat-thread-ts">
-                  {isOpening ? '…' : rel}
-                </span>
-              </button>
-            )
-          })
-        )}
-      </div>
-    </>
+    <ThreadsPanel
+      compact={isCompact}
+      selectedChatId={selectedChatId}
+      openChatIds={openChatIds}
+      unreadChatIds={unreadChatIds}
+      titles={titles}
+      opener={opener}
+      actions={actions}
+      onNew={handleNewChatClick}
+      onCloseTab={onCloseTab}
+      listRef={threadList}
+    />
   )
 
   const railPanel = (
@@ -378,12 +222,11 @@ export function StudioChatShell({
         <span className="sh-chat-active" title={activeTitle}>
           {activeTitle}
         </span>
+        {/* PRD-315 5.5: the open chat's own menu. Its ID is in there to copy, not in the bar to read. */}
         {selectedChatId && (
-          <span className="sh-chat-pill brand">
-            {selectedChatId.slice(0, 8)}
-          </span>
+          <ThreadMenu thread={{ id: selectedChatId, title: activeTitle }} ask={actions.ask} withId />
         )}
-        {/* PRD-244 D5: the rail's control carries the two counts that need a human. */}
+        {/* PRD-244 D5: the rail's control; while the rail is closed it carries the count of what needs a person. */}
         <AutoNowPill open={railShown} onToggle={toggleRailPanel} className="sh-chat-autonow" style={{ marginLeft: 'auto' }} />
       </div>
 
@@ -428,6 +271,7 @@ export function StudioChatShell({
           </SheetContent>
         </Sheet>
       )}
+      <ThreadDialogs actions={actions} />
     </div>
   )
 }
@@ -447,7 +291,7 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
         <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
         <p className="sh-chat-rail-empty-body">
           No Mission in this chat yet. Ask for one: once you start it, its
-          progress shows here. The Mission button under the message box opens your Missions.
+          progress shows here. To see your Missions, press + in the message box and choose Mission.
         </p>
       </div>
     )
@@ -572,20 +416,6 @@ function DagRow({ task }: { task: TaskResponse }) {
       </div>
     </div>
   )
-}
-
-function relativeTime(input: string | Date | undefined): string {
-  if (!input) return ''
-  const then = typeof input === 'string' ? new Date(input) : input
-  const diffMs = Date.now() - then.getTime()
-  const m = Math.floor(diffMs / 60000)
-  if (m < 1) return 'now'
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h`
-  const d = Math.floor(h / 24)
-  if (d < 7) return `${d}d`
-  return then.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
 }
 
 function formatTokens(n: number): string {

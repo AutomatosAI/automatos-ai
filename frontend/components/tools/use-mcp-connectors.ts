@@ -175,10 +175,10 @@ export function useMcpConnectors() {
 
   const resetForm = () => { setShowForm(false); setEditing(null); fields.resetFields() }
 
-  /** The section's Add/Close button: Close drops the form; Add opens it empty. */
-  const toggleAddForm = () => {
-    if (showForm) { resetForm(); return }
-    fields.resetFields(); setEditing(null); setShowForm(true)
+  /** The page's Add: the form opens empty. One already open to add a server keeps what was typed. */
+  const openAddForm = () => {
+    if (showForm && editing === null) return
+    fields.resetFields(); setEditing(null); setShowForm(true); setStatusMsg(null)
   }
 
   /** A card's Edit: the form opens holding that server's saved values. */
@@ -207,7 +207,9 @@ export function useMcpConnectors() {
   })
 
   return {
-    ...fields, available, servers, credentials, agents, showForm, toggleAddForm, resetForm, editing, startEdit,
+    ...fields, available, servers, credentials, agents, showForm, openAddForm, resetForm, editing, startEdit,
     statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }
+
+export type McpConnectorsState = ReturnType<typeof useMcpConnectors>

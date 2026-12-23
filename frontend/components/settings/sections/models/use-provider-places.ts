@@ -10,8 +10,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { FOLD_BODY_ATTRIBUTE } from '@/components/settings/parts/open-folds'
-import type { CardOpening, CardState } from '@/components/settings/parts/use-card-state'
+import { FOLD_BODY_ATTRIBUTE } from '@/components/shared/fold/open-folds'
+import type { CardOpening, CardState } from '@/components/shared/fold/use-card-state'
 import { canonicalProvider } from '@/lib/api/model-policy'
 import { providerBlockAnchor } from '@/lib/settings/models-links'
 import { ADD_PROVIDER_CARD, providerCardId } from './models-cards'

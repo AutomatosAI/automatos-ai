@@ -10,8 +10,8 @@
 import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
 
 import { AddToSlack } from './add-to-slack'

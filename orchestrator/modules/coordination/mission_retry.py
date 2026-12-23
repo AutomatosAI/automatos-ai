@@ -79,11 +79,22 @@ def retries_a_failed_mission(resume: Callable[..., Any]) -> Callable[..., Any]:
         was = RunState(run.state)
         if was == RunState.FAILED:
             retry_failed(db, run, actor_id)
+        _waits_for_scores_afresh(db, run)
         resumed = resume(self, db, run_id, actor_id)
         if was == RunState.PAUSED:
             runs_its_failed_steps_again(db, resumed, actor_id)
         return resumed
     return wrapped
+
+
+def _waits_for_scores_afresh(db: Session, run: Any) -> None:
+    """A step that was waiting for its agents' scores (``match_wait``) when the mission stopped gets the whole
+    wait again: the time it was stopped doesn't count."""
+    from core.models.orchestration import OrchestrationTask
+    from modules.coordination.match_wait import stop_waiting
+
+    for task in db.query(OrchestrationTask).filter(OrchestrationTask.run_id == run.id).all():
+        stop_waiting(task)
 
 
 def runs_its_failed_steps_again(db: Session, run: Any, actor_id: str) -> List[Any]:

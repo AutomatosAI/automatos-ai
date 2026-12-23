@@ -39,7 +39,7 @@ vi.mock('next/link', () => ({
 }))
 
 import { CHECKED_A_MOMENT_AGO, CHECK_AGAIN, READINESS_TITLE } from '@/components/proactive/readiness-list'
-import { useCardState } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 import {
   BROWSER_DETAILS,
   WhatAutoDependsOn,

@@ -74,8 +74,9 @@ def screen(monkeypatch) -> dict:
     return stored
 
 
-def _plane(monkeypatch, on: bool) -> None:
+def _plane(monkeypatch, on: bool, mode: str = "on") -> None:
     monkeypatch.setattr(config, "POLICY_PLANE_ENABLED", on)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", mode if on else "off")
 
 
 def _client() -> TestClient:
@@ -143,6 +144,14 @@ def test_while_the_plane_is_on_the_environments_limit_applies_as_before(screen, 
     _plane(monkeypatch, True)
     monkeypatch.setattr(config, "APP_RATE_LIMIT_PER_MINUTE", 3)
     assert _refused_on_the_last(_answers(_client(), 4), 3)
+
+
+def test_a_plane_that_only_watches_limits_no_request(screen, monkeypatch):
+    """PRD-192: ``shadow`` records what enforcement would do. A limit there would be the plane changing requests."""
+    _plane(monkeypatch, True, mode="shadow")
+    monkeypatch.setattr(config, "APP_RATE_LIMIT_PER_MINUTE", 3)
+    assert limit_applies() is False
+    assert set(_answers(_client(), 6)) == {200}
 
 
 def test_a_value_set_on_the_screen_applies_with_the_plane_off(screen, monkeypatch):

@@ -10,7 +10,6 @@ import { MainLayout } from '@/components/layout/main-layout'
 import { Chat } from '@/components/chatbot/chat'
 import { useResetAgentLink } from '@/components/chatbot/agent-link'
 import { ChatTabs, type ChatTab } from '@/components/chatbot/chat-tabs'
-import { FirstRunNudge } from '@/components/local/first-run-nudge'
 import { AppSidebar } from '@/components/chatbot/sidebar'
 import { StudioChatShell } from '@/components/chatbot/studio-chat-shell'
 import { AutoNowRail } from '@/components/chatbot/auto-now-rail'
@@ -282,15 +281,6 @@ export default function ChatPage() {
     </div>
   )
 
-  const chatBody = (
-    <>
-      {/* PRD-233 S3: local-edition first-run nudge — renders nothing in saas
-          or once an LLM key exists; a zero-height overlay in both layouts. */}
-      <FirstRunNudge />
-      {conversation}
-    </>
-  )
-
   const historyPanel = (
     <AppSidebar
       onChatSelect={handleChatSelect}
@@ -332,7 +322,7 @@ export default function ChatPage() {
         >
           <div className="sh-chat-body">
             {backToAssignments}
-            {chatBody}
+            {conversation}
           </div>
         </StudioChatShell>
       </MainLayout>
@@ -417,7 +407,7 @@ export default function ChatPage() {
             </>
           )}
 
-          <div className="h-full">{chatBody}</div>
+          <div className="h-full">{conversation}</div>
         </div>
       </div>
     </MainLayout>

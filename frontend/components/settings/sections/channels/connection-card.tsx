@@ -10,10 +10,10 @@
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SecretField } from '@/components/settings/parts/secret-field'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
 
 import { modeHint, modeName } from './channel-platforms'
