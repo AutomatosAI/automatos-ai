@@ -24,6 +24,9 @@ export interface MediaCapForm {
   readonly dirty: boolean
 }
 
+/** The box before the cap is read: nothing to show, and nothing to save. */
+export const NOTHING_READ: MediaCapForm = { text: '', amount: undefined, dirty: false }
+
 /**
  * The box as it stands: the saved cap, or what was typed over it. An amount equal to the saved one is no change.
  * A saved value the server could not read is answered as 0 with a `problem`: the box is then empty, so that any

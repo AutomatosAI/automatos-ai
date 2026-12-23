@@ -7,8 +7,6 @@
  * says the operator switched it off (§4.5, §4.9); a workspace cannot turn on what the install has not. An editor or
  * a viewer reads the state as words, with who can change it (D29, §4.10).
  */
-import { useState } from 'react'
-
 import { LOCKED_BY_OPERATOR } from '@/components/settings/parts/parts-copy'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
@@ -20,7 +18,8 @@ import {
   WORKSPACE_SWITCH_LABEL, seriesHelp, workspaceSwitchHelp,
 } from './copy'
 import { MEDIA_CAP_ANCHOR, MediaCapRow } from './media-cap-row'
-import type { MediaCapRowProps } from './media-cap-row'
+import { useMediaCapDraft } from './use-media-cap'
+import type { MediaCapDraft } from './use-media-cap'
 import type { WorkspaceSocials } from './use-workspace-socials'
 
 const SERIES_ANCHOR = settingAnchor(WORKSPACE_CATEGORY, 'socials.series_approval')
@@ -38,7 +37,11 @@ function lockedReasonOf(available: boolean, readOnly: boolean): string | undefin
   return readOnly ? ASK_A_MANAGER : undefined
 }
 
-function RowsWhileOn({ socials, readOnly, typed, setTyped }: WorkspaceSocialsCardProps & MediaCapRowProps) {
+interface RowsWhileOnProps extends WorkspaceSocialsCardProps {
+  readonly cap: MediaCapDraft
+}
+
+function RowsWhileOn({ socials, readOnly, cap }: RowsWhileOnProps) {
   return (
     <>
       <SwitchRow
@@ -51,7 +54,7 @@ function RowsWhileOn({ socials, readOnly, typed, setTyped }: WorkspaceSocialsCar
         testId="socials-series-switch"
         id={SERIES_ANCHOR}
       />
-      <MediaCapRow readOnly={readOnly} typed={typed} setTyped={setTyped} />
+      <MediaCapRow cap={cap} readOnly={readOnly} />
     </>
   )
 }
@@ -68,7 +71,7 @@ function OffLine() {
 
 export function WorkspaceSocialsCard({ socials, readOnly }: WorkspaceSocialsCardProps) {
   const { available, enabled } = socials
-  const [typedCap, setTypedCap] = useState<string | null>(null)
+  const cap = useMediaCapDraft({ enabled, readOnly })
   const unsaved = useDraft().dirtyAreas.includes(SOCIALS_AREA_ID)
   return (
     <SettingsCard
@@ -85,9 +88,7 @@ export function WorkspaceSocialsCard({ socials, readOnly }: WorkspaceSocialsCard
         testId="socials-workspace-switch"
         id={settingAnchor(WORKSPACE_CATEGORY, 'socials.enabled')}
       />
-      {enabled
-        ? <RowsWhileOn socials={socials} readOnly={readOnly} typed={typedCap} setTyped={setTypedCap} />
-        : <OffLine />}
+      {enabled ? <RowsWhileOn socials={socials} readOnly={readOnly} cap={cap} /> : <OffLine />}
     </SettingsCard>
   )
 }

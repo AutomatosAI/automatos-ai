@@ -2,11 +2,11 @@
 
 /**
  * PRD-315 — the most a workspace's paid media tools may spend on Socials in a month, with what is spent so far:
- * typed, and saved with the section's Save. Drawn only while Socials is on; what was typed is the card's to keep, so
- * turning Socials off and on again does not lose it. Its read is its own: while it is out, or failed (with Retry),
- * the row says so and the rest of the card stays in use. A reader sees the amount as text.
+ * typed, and saved with the section's Save (./use-media-cap.ts). Drawn only while Socials is on. Its read is its
+ * own: while it is out, or failed (with Retry), the row says so and the rest of the card stays in use. A reader
+ * sees the amount as text.
  */
-import type { Dispatch, SetStateAction } from 'react'
+import { useId } from 'react'
 
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
@@ -14,91 +14,75 @@ import { WHO_CAN_CHANGE } from '@/components/settings/sections/auto/copy'
 import { resetsLine } from '@/components/settings/sections/limits/budget/copy'
 import { SPEND_PREFIX, dollars } from '@/components/settings/sections/limits/copy'
 import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
-import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import { Input } from '@/components/ui/input'
 import type { SocialMediaToolsResponse } from '@/lib/brand-style-types'
 import {
   MEDIA_CAP_FAILED, MEDIA_CAP_HELP, MEDIA_CAP_LABEL, MEDIA_CAP_LOADING, MEDIA_CAP_NOT_LOADED, MEDIA_CAP_UNIT,
-  MEDIA_CAP_UNREADABLE, NOT_A_CAP, SOCIALS_AREA_ID, spentLine,
+  MEDIA_CAP_UNREADABLE, NOT_A_CAP, spentLine,
 } from './copy'
-import { mediaCapForm } from './media-cap'
-import { useMediaCap } from './use-media-cap'
-import type { MediaCap } from './use-media-cap'
+import type { MediaCapDraft } from './use-media-cap'
 
 export const MEDIA_CAP_ANCHOR = settingAnchor(WORKSPACE_CATEGORY, 'socials.media_monthly_cap_usd')
-const TEST_ID = 'socials-media-cap'
 const NOTE_CLASS = 'm-0 text-[12.5px] leading-normal text-muted-foreground'
 const PROBLEM_CLASS = 'm-0 text-[12.5px] leading-normal text-foreground'
 
-export interface MediaCapRowProps {
-  readonly readOnly: boolean
-  /** What was typed and is not saved; null for nothing. */
-  readonly typed: string | null
-  readonly setTyped: Dispatch<SetStateAction<string | null>>
+interface CapBoxProps {
+  readonly cap: MediaCapDraft
+  readonly ids: RowIds
+  /** The id of the sentence that says what an amount is. */
+  readonly errorId: string
 }
 
-interface CapFormProps extends MediaCapRowProps {
-  readonly tools: SocialMediaToolsResponse
-  readonly onSave: MediaCap['save']
-}
-
-function useCapForm({ tools, readOnly, typed, setTyped, onSave }: CapFormProps) {
-  const form = mediaCapForm(tools.caps, typed)
-  const wrong = form.dirty && form.amount === undefined
-  const save = async () => {
-    if (form.amount === undefined) return
-    const sent = typed
-    await onSave(form.amount)
-    // What was typed while the save was out stays, unsaved.
-    setTyped((now) => (now === sent ? null : now))
-  }
-  useDraftPart({
-    id: SOCIALS_AREA_ID, area: SOCIALS_AREA_ID, label: MEDIA_CAP_LABEL, dirty: form.dirty && !readOnly,
-    blocked: wrong ? NOT_A_CAP : null, save, discard: () => setTyped(null),
-  })
-  return { text: form.text, wrong }
-}
-
-function CapForm(props: CapFormProps) {
-  const { tools: { caps, spend }, readOnly, setTyped } = props
-  const { text, wrong } = useCapForm(props)
-  const control = (ids: RowIds) => (
+function CapBox({ cap, ids, errorId }: CapBoxProps) {
+  return (
     <span className="inline-flex items-center gap-2">
       <span className="text-[13px] text-muted-foreground">{SPEND_PREFIX}</span>
       <Input
-        id={ids.controlId} value={text} inputMode="decimal" aria-describedby={ids.helpId}
-        aria-invalid={wrong || undefined} onChange={(event) => setTyped(event.target.value)}
-        className="h-9 w-28 rounded-lg font-mono text-[13.5px]"
+        id={ids.controlId} value={cap.text} inputMode="decimal" aria-invalid={cap.wrong || undefined}
+        aria-describedby={cap.wrong ? `${ids.helpId} ${errorId}` : ids.helpId}
+        onChange={(event) => cap.type(event.target.value)} className="h-9 w-28 rounded-lg font-mono text-[13.5px]"
       />
       <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">{MEDIA_CAP_UNIT}</span>
     </span>
   )
+}
+
+/** Under the row once it is read: a saved amount that cannot be read, and this month's spend. */
+function SpendLines({ tools: { caps, spend } }: { readonly tools: SocialMediaToolsResponse }) {
   return (
-    <SettingRow
-      label={MEDIA_CAP_LABEL} help={MEDIA_CAP_HELP} testId={TEST_ID} id={MEDIA_CAP_ANCHOR} control={control}
-      readOnly={readOnly} value={`${dollars(caps.monthly_usd)} ${MEDIA_CAP_UNIT}`}
-      lockedReason={readOnly ? WHO_CAN_CHANGE : undefined}
-    >
-      {wrong && <p role="alert" className={PROBLEM_CLASS}>{NOT_A_CAP}</p>}
+    <>
       {caps.problem !== null && <p className={PROBLEM_CLASS} data-testid="socials-media-cap-problem">{MEDIA_CAP_UNREADABLE}</p>}
       <p className={NOTE_CLASS} data-testid="socials-media-spent">
         {spentLine(dollars(spend.month_usd), dollars(caps.monthly_usd))} {resetsLine(spend.period_end)}
       </p>
-    </SettingRow>
+    </>
   )
 }
 
-export function MediaCapRow(props: MediaCapRowProps) {
-  const { read, tools, save } = useMediaCap()
-  if (tools) return <CapForm {...props} tools={tools} onSave={save} />
-  const failed = read.state === 'failed'
+/** The row's value as words: the amount, or how its read stands. */
+function valueOf({ read, tools }: MediaCapDraft): string {
+  if (tools) return `${dollars(tools.caps.monthly_usd)} ${MEDIA_CAP_UNIT}`
+  return read.state === 'failed' ? MEDIA_CAP_NOT_LOADED : MEDIA_CAP_LOADING
+}
+
+export interface MediaCapRowProps {
+  readonly cap: MediaCapDraft
+  readonly readOnly: boolean
+}
+
+export function MediaCapRow({ cap, readOnly }: MediaCapRowProps) {
+  const errorId = useId()
+  const { read, tools, wrong } = cap
   return (
     <SettingRow
-      label={MEDIA_CAP_LABEL} help={MEDIA_CAP_HELP} testId={TEST_ID} id={MEDIA_CAP_ANCHOR}
-      readOnly value={failed ? MEDIA_CAP_NOT_LOADED : MEDIA_CAP_LOADING}
+      label={MEDIA_CAP_LABEL} help={MEDIA_CAP_HELP} testId="socials-media-cap" id={MEDIA_CAP_ANCHOR}
+      readOnly={readOnly || !tools} value={valueOf(cap)} lockedReason={readOnly ? WHO_CAN_CHANGE : undefined}
+      control={(ids) => <CapBox cap={cap} ids={ids} errorId={errorId} />}
     >
-      {failed && <LoadFailed message={MEDIA_CAP_FAILED} onRetry={read.retry} testId="socials-media-cap-failed" />}
+      {read.state === 'failed' && <LoadFailed message={MEDIA_CAP_FAILED} onRetry={read.retry} testId="socials-media-cap-failed" />}
+      {wrong && <p id={errorId} role="alert" className={PROBLEM_CLASS}>{NOT_A_CAP}</p>}
+      {tools && <SpendLines tools={tools} />}
     </SettingRow>
   )
 }

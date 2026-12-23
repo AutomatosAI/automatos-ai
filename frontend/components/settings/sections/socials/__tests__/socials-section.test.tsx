@@ -48,7 +48,7 @@ import type { SystemSetting } from '@/lib/api/system-settings'
 import type { SocialMediaToolsResponse } from '@/lib/brand-style-types'
 import {
   ASK_A_MANAGER, INSTALL_READ_FAILED, INSTALL_ROW_MISSING, MEDIA_CAP_FAILED, MEDIA_CAP_UNREADABLE, NOT_A_CAP, RESET_TICK,
-  SOCIALS_OFF_LINE, WHO_DECIDES_OPERATOR, WHO_DECIDES_WORKSPACE,
+  SOCIALS_OFF_LINE, TURN_ON_TO_SAVE, WHO_DECIDES_OPERATOR, WHO_DECIDES_WORKSPACE,
 } from '../copy'
 import { SocialsSection } from '../socials-section'
 
@@ -224,7 +224,7 @@ describe('Settings → Socials, series approval (PRD-315)', () => {
 
 describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
   const capRow = () => within(screen.getByTestId('socials-media-cap'))
-  const capBox = async () => await capRow().findByRole('textbox', { name: 'Media spend a month' })
+  const capBox = () => screen.findByRole('textbox', { name: 'Media spend a month' })
   const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } })
   const save = async () => {
     await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
@@ -251,6 +251,22 @@ describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
     expect(client.getQueryData(mediaToolsKey('ws-1'))).toEqual(mediaTools(45.5))
   })
 
+  it('a read that set out before the save does not put the old amount back', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.updateSocialMediaTools.mockResolvedValue(mediaTools(45))
+    render(section(false))
+    type(await capBox(), '45')
+    let answerLate: (tools: SocialMediaToolsResponse) => void = () => undefined
+    api.getSocialMediaTools.mockReturnValueOnce(new Promise<SocialMediaToolsResponse>((resolve) => { answerLate = resolve }))
+    act(() => { void client.invalidateQueries({ queryKey: mediaToolsKey('ws-1') }) })
+    expect(api.getSocialMediaTools).toHaveBeenCalledTimes(2)
+    await save()
+    await waitFor(() => expect(saveBar()).toBeNull())
+    await act(async () => { answerLate(mediaTools(30)) })
+    expect(await capBox()).toHaveValue('45')
+    expect(client.getQueryData(mediaToolsKey('ws-1'))).toEqual(mediaTools(45))
+  })
+
   it('takes 0, which stops paid media', async () => {
     answerWorkspace({ available: true, enabled: true })
     api.updateSocialMediaTools.mockResolvedValue(mediaTools(0))
@@ -265,6 +281,7 @@ describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
     render(section(false))
     type(await capBox(), typed)
     expect(capRow().getByRole('alert')).toHaveTextContent(NOT_A_CAP)
+    expect(await capBox()).toHaveAccessibleDescription(expect.stringContaining(NOT_A_CAP))
     expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(api.updateSocialMediaTools).not.toHaveBeenCalled()
   })
@@ -294,7 +311,7 @@ describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
     await waitFor(() => expect(screen.queryByTestId('socials-media-cap-problem')).toBeNull())
   })
 
-  it('keeps an unsaved amount while Socials is turned off and on again, and never for another workspace', async () => {
+  it('keeps an unsaved amount, with Save off and why, while Socials is turned off; never for another workspace', async () => {
     answerWorkspace({ available: true, enabled: true })
     const view = render(section(false))
     type(await capBox(), '45')
@@ -302,11 +319,12 @@ describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
     answerWorkspace({ available: true, enabled: false })
     view.rerender(section(false))
     expect(screen.getByTestId('socials-off-line')).toBeInTheDocument()
-    expect(saveBar()).toBeNull()
+    expect(screen.getByTestId('save-bar-blocked')).toHaveTextContent(TURN_ON_TO_SAVE)
+    expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeDisabled()
     answerWorkspace({ available: true, enabled: true })
     view.rerender(section(false))
     expect(await capBox()).toHaveValue('45')
-    expect(saveBar()).not.toBeNull()
+    expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeEnabled()
     answerWorkspace({ available: true, enabled: true }, 'owner', 'ws-2')
     view.rerender(section(false))
     expect(await capBox()).toHaveValue('30')
@@ -317,7 +335,7 @@ describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
     answerWorkspace({ available: true, enabled: true })
     api.getSocialMediaTools.mockRejectedValueOnce(new Error('offline'))
     render(section(false))
-    expect(await capRow().findByText(MEDIA_CAP_FAILED)).toBeInTheDocument()
+    expect(await screen.findByText(MEDIA_CAP_FAILED)).toBeInTheDocument()
     expect(capRow().queryByRole('textbox')).toBeNull()
     expect(workspaceSwitch().getByRole('switch')).toBeEnabled()
     fireEvent.click(capRow().getByRole('button', { name: 'Retry' }))
@@ -329,9 +347,8 @@ describe('Settings → Socials, who and when (PRD-315)', () => {
   it('an editor or viewer reads both as words, with who can change them', async () => {
     answerWorkspace({ available: true, enabled: true, series_approval: true }, 'viewer')
     render(section(false, true))
-    const cap = within(screen.getByTestId('socials-media-cap'))
-    expect(await cap.findByText('$30.00 a month')).toBeInTheDocument()
-    expect(cap.getByText(WHO_CAN_CHANGE)).toBeInTheDocument()
+    expect(await screen.findByText('$30.00 a month')).toBeInTheDocument()
+    expect(within(screen.getByTestId('socials-media-cap')).getByText(WHO_CAN_CHANGE)).toBeInTheDocument()
     const series = within(screen.getByTestId('socials-series-switch'))
     expect(series.getByTestId('setting-row-value')).toHaveTextContent('On')
     expect(series.getByText(WHO_CAN_CHANGE)).toBeInTheDocument()

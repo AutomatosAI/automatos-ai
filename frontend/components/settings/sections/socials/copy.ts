@@ -42,6 +42,8 @@ export const MEDIA_CAP_HELP =
   'The Brand kit’s AI tools show the same amount.'
 export const MEDIA_CAP_UNIT = 'a month'
 export const NOT_A_CAP = 'Enter an amount in dollars from 0 to 100,000, with at most two decimals.'
+/** Why Save is off for an amount typed before Socials was turned off. */
+export const TURN_ON_TO_SAVE = 'Turn Socials on to save the media spend, or discard the change.'
 export const MEDIA_CAP_LOADING = 'Loading…'
 export const MEDIA_CAP_NOT_LOADED = 'Not loaded'
 export const MEDIA_CAP_FAILED = 'The monthly media spend did not load. Nothing was changed.'
