@@ -82,7 +82,8 @@ def test_the_plan_the_owner_took_up_is_their_goal(chat):
     assert _refusal(chat, AUTOS_GOAL, *said) is None
 
 
-@pytest.mark.parametrize("latest", ["Hmm, what does that cost?", "I'm not sure, what does that cost?"])
+@pytest.mark.parametrize("latest", ["Hmm, what does that cost?", "I'm not sure, what does that cost?",
+                                    "No, don't do it."])
 def test_a_plan_the_owner_did_not_take_up_is_not_their_goal(chat, latest):
     said = (("user", "What would you add here?"), ("assistant", PLAN), ("user", latest))
 
@@ -123,6 +124,8 @@ def test_another_chats_request_is_not_this_chats(chat):
     "Don’t make a mission, just add the four agents.",
     "Do it here please, without using a mission",
     "Do it without a mission and tell me when it is done",
+    "I'm not technical, so please add the agents without a mission.",
+    "Don't start a mission until I approve. Add the agents without a mission now.",
 ])
 def test_the_owner_asking_for_no_mission_gets_none_and_the_work_done(chat, latest):
     refusal = _refusal(chat, ASKED, *THE_CHAT, ("user", latest))
@@ -138,6 +141,7 @@ def test_the_owner_asking_for_no_mission_gets_none_and_the_work_done(chat, lates
     "Don't start a mission with the Analyst in it, use the Content Creator.",
     "Why did it run without a mission?",
     "Don't do this without a mission.",
+    "Please do not, honestly, run this without a mission.",
     "It did that without a mission. Can you set it up as a mission this time?",
     AGREED,
 ])

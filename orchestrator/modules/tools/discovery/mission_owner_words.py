@@ -46,7 +46,9 @@ LETS_IT_RUN = re.compile(r"\blet it run\b|\bno need to check\b|\bdon'?t (?:check
 # F308 (night 9): the owner saying go ahead to what they, or Auto, said just before.
 GOES_AHEAD = re.compile(r"\b(?:yes|yep|yeah|sure|ok(?:ay)?|go ahead|go on|do it|please do|do that|launch it|"
                         r"start it|run it|approve\w*)\b|\bthat'?s (?:what i asked|it|right)\b", re.I)
-NOT_SURE = re.compile(r"\bnot\s+(?:\w+\s+)?sure\b", re.I)
+# "I'm not sure" and "No, don't do it" are no go-ahead, whatever words they hold.
+HOLDS_BACK = re.compile(r"\bnot\s+(?:\w+\s+)?sure\b|\b(?:don['’]?t|do not|never)\s+(?:do|start|run|launch|go|approve)\b"
+                        r"(?:\s+(?:it|that|this|ahead|on)\b)?", re.I)
 # Auto's reply saying the steps won't wait ("each step runs without stopping") promises no check.
 NO_PAUSE = re.compile(r"\b(?:won'?t|will not|doesn'?t|does not|don'?t|do not|not|never|no need to)\s+(?:\w+\s+){0,2}?"
                       r"(?:paus|stop|wait|check)\w*|\bwithout (?:stopping|pausing|waiting|checking)\b"
@@ -103,7 +105,7 @@ def autos_last_words(db: Session, workspace_id: Any, params: Dict[str, Any]) -> 
 def reply_taken_up(db: Session, workspace_id: Any, params: Dict[str, Any], said: Sequence[str]) -> str:
     """Auto's last reply in the chat the call came from when the owner's latest words take it
     up ("Yes this is great let's do it."), else ""."""
-    latest = NOT_SURE.sub(" ", said[0]) if said else ""
+    latest = HOLDS_BACK.sub(" ", said[0]) if said else ""
     return autos_last_words(db, workspace_id, params) if GOES_AHEAD.search(latest) else ""
 
 

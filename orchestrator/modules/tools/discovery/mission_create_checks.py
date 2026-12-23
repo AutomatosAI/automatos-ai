@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 ASKS_FOR_A_MISSION = re.compile(r"\b(?:start|create|make|set up|launch|begin|new)\s+(?:a\s+|another\s+|the\s+)?"
                                 r"mission\b", re.I)
 # Night 8: "Don't make a mission this time. Run my saved playbook…" is no ask for one.
-NOT_A_MISSION = re.compile(r"\b(?:don'?t|do not|never|no need to|not)\s+(?:\w+\s+){0,2}?(?:start|create|make|set up|"
+NOT_A_MISSION = re.compile(r"\b(?:don['’]?t|do not|never|no need to|not)\s+(?:\w+\s+){0,2}?(?:start|create|make|set up|"
                            r"launch|begin|new)\s+(?:a\s+|another\s+|the\s+)?mission\b", re.I)
 # 23 Dec 2026: "Can you try to do the task without a mission?" The clause ends at the word: "without a mission
 # statement", "don't start a mission until I say" and "don't make a mission with the Analyst" ask for something else.
@@ -52,6 +52,8 @@ NO_MISSION = re.compile(r"\b(?:don['’]?t|do not)\s+(?:use|need|want|make|creat
                         + _CLAUSE_ENDS, re.I)
 # "Why did it run without a mission?" and "never do this without a mission" ask for none of that.
 TELLS_OF_ONE = re.compile(r"\b(?:why|never|not|did|ran|was|were|went)\b|n['’]t\b", re.I)
+# "I'm not technical, so please do it without a mission": the ask starts after the last of these.
+_ASK_STARTS = re.compile(r"\b(?:so|but|please|can you|could you)\b", re.I)
 AS_A_MISSION = re.compile(r"\bas\s+a\s+mission\b|\b(?:make|turn)\s+(?:it|this|that)\s+(?:into\s+)?a\s+mission\b", re.I)
 _SENTENCES = re.compile(r"[^.!?\n]+[.!?]?")
 MISSION_ACTION = "platform_create_mission"
@@ -175,13 +177,13 @@ def _without_one(said: Sequence[str]) -> Optional[str]:
     latest = said[0] if said else ""
     if not any(_asks_for_none(sentence) for sentence in _SENTENCES.findall(latest)):
         return None
-    rest = NO_MISSION.sub(" ", WITHOUT_A_MISSION.sub(" ", latest))
+    rest = NOT_A_MISSION.sub(" ", WITHOUT_A_MISSION.sub(" ", latest))
     return None if ASKS_FOR_A_MISSION.search(rest) or AS_A_MISSION.search(rest) else WITHOUT_ONE_ASKED
 
 
 def _asks_for_none(sentence: str) -> bool:
     without = WITHOUT_A_MISSION.search(sentence)
-    if without and not TELLS_OF_ONE.search(sentence[:without.start()]):
+    if without and not TELLS_OF_ONE.search(_ASK_STARTS.split(sentence[:without.start()])[-1]):
         return True
     return bool(NO_MISSION.search(sentence))
 
