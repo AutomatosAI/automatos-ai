@@ -253,6 +253,10 @@ def test_person_installed_pack_keeps_dual_grant_rule_unchanged(db, ws) -> None:
     unlisted_on_pack = _agent(db, ws, "Not In Pack", configuration={"partner_packs": [PERSONAL_PACK_NAME]})
 
     store.install_pack(db, ws, parse_pack(PERSONAL_PACK_DOC), cred_id, agent_ids=[allowed.id, unlisted_on_agent.id])
+    # PRD-318 US-102 makes install_pack grant partner_packs; strip it on unlisted_on_agent to assert the
+    # runtime dual-grant check still refuses an agent whose configuration omits the pack.
+    unlisted_on_agent.configuration = {}
+    db.commit()
     base = [{"type": "function", "function": {"name": "search_knowledge", "parameters": {}}}]
 
     assert _names(offer.with_partner_tools(base, db, allowed.id, ws)) == ["search_knowledge", PERSONAL_TOOL]
