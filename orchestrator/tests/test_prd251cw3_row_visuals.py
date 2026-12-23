@@ -97,7 +97,7 @@ def test_a_rows_slots_carry_its_visual(bank):  # noqa: F811
 def test_a_toolkit_the_workspace_cannot_use_is_refused_and_nothing_is_saved(bank, monkeypatch):  # noqa: F811
     monkeypatch.setattr(plan_row_visuals, "media_capabilities", lambda db, ws: _caps(*FAL, *KIE_STILLS))
     refused = [
-        (_row("ai_images", "higgsfield_mcp"), "Higgsfield is not connected: connect it in Composio"),
+        (_row("ai_images", "higgsfield_mcp"), "Higgsfield is not connected: connect it on Tools & Integrations"),
         (_row("ai_images", "dalle"), "dalle is not a toolkit Socials makes images or footage with"),
         (_row("ai_footage", "kieai", fmt="video"), "Kie.ai does not offer"),
     ]
@@ -167,7 +167,7 @@ def test_a_via_slot_is_made_by_that_toolkit_only_and_priced_as_every_shot():
     ((_, _, price),) = asyncio.run(footage_recipes._price(None, WS_A, named.shots))
     assert price == pytest.approx(config.SOCIALS_FOOTAGE_CEILING_IMAGE_USD)  # booked as any Kie.ai still
     gone = _plan_for({"still_1": {"prompt": "A harbour", "via": "kieai"}}, _caps(*FAL))
-    assert gone.shots == () and gone.fallback == {"still_1": "Kie.ai is not connected: connect it in Composio"}  # never fal.ai
+    assert gone.shots == () and gone.fallback == {"still_1": "Kie.ai is not connected: connect it on Tools & Integrations"}  # never fal.ai
     assert media_tools.shot_usd() == {"image": price, "video": pytest.approx(config.SOCIALS_FOOTAGE_CEILING_VIDEO_USD)}
 
 

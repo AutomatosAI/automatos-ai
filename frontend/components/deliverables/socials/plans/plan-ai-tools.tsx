@@ -12,7 +12,7 @@ import { BRAND_KIT_HREF } from '@/lib/deliverables/tabs'
 import { useSocialMediaTools } from '@/hooks/use-media-tools'
 import { MEDIA_TYPE_LABELS } from '../../brand/brand-ai-tools'
 
-export const AI_TOOLS_NOTE = 'Paid AI tools are connected in Composio and chosen in the Brand kit; templates and Kokoro need nothing.'
+export const AI_TOOLS_NOTE = 'Paid AI tools are connected on Tools & Integrations and chosen in the Brand kit; templates and Kokoro need nothing.'
 
 /** "AI images: fal.ai · Footage: Off · …": each default by the label it is offered under. */
 export function defaultsSummary(tools: SocialMediaToolsResponse): string {

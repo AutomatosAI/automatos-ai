@@ -20,7 +20,7 @@ import type { ConnectAppControl, ConnectOutcome } from '@/hooks/use-connect-app'
 import { WORKSPACE_APPS_KEY, fetchWorkspaceApps } from '@/hooks/use-tools-api'
 import { sameApp } from './app-view'
 import { handleComposioConnectedMessage } from './composio-connection-message'
-import { CONNECT_FAILED, SIGN_IN_UNFINISHED, unfinishedMessage } from './copy'
+import { CONNECT_FAILED, SIGN_IN_STILL_WAITING, SIGN_IN_UNFINISHED, stillWaitingMessage, unfinishedMessage } from './copy'
 
 /** Whether this person may connect and disconnect apps: yes (a workspace owner or admin), no, or
  * not known yet (the workspace and its role are still loading). */
@@ -68,6 +68,9 @@ async function announce(outcome: ConnectOutcome, label: string, queryClient: Ret
       return handleComposioConnectedMessage({ app: label, connected: false }, { queryClient, toast })
     case 'unfinished':
       toast(SIGN_IN_UNFINISHED, { description: unfinishedMessage(label) })
+      return
+    case 'slow':
+      toast(SIGN_IN_STILL_WAITING, { description: stillWaitingMessage(label) })
       return
     case 'failed':
       toast.error(CONNECT_FAILED, { description: outcome.message })

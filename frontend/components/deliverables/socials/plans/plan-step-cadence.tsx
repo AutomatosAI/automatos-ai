@@ -42,7 +42,7 @@ export const ROW_FORMAT_CHOICES = [
   { value: 'story_image', label: 'Story (image)' },
   { value: 'story_video', label: 'Story (video)' },
 ] as const
-export const NO_CHANNELS = 'Connect a channel in Composio first: the plan posts only to connected channels.'
+export const NO_CHANNELS = 'Connect a channel on Tools & Integrations first: the plan posts only to connected channels.'
 
 /** PRD-251C (US-C301): a story row's channels that take no stories are left out of it. */
 export function storyNote(left: ReadonlyArray<string>): string | null {

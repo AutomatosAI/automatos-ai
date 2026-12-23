@@ -85,7 +85,7 @@ def validate_defaults(changes: Mapping[str, Any], choices: Mapping[str, List[Dic
     for kind, value in changes.items():
         allowed = [choice["value"] for choice in choices.get(kind) or []]
         if value not in allowed:
-            raise InvalidPost(f"the {kind.replace('_', ' ')} default must be one of {', '.join(allowed)}: connect a toolkit in Composio first")
+            raise InvalidPost(f"the {kind.replace('_', ' ')} default must be one of {', '.join(allowed)}: connect a toolkit on Tools & Integrations first")
         merged[kind] = value
     return merged
 

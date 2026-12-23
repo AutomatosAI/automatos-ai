@@ -148,10 +148,17 @@ describe('useConnectApp (blank-first, the Tools page)', () => {
     expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'failed', message: 'Connecting Gmail needs an owner or admin.' }, 'Gmail')
   })
 
-  it('after five minutes with the window still open it settles as a closed window does, and Connect works again', async () => {
+  it('after ten minutes with the window still open it settles as slow, still accepts a late callback or focus, and Connect works again', async () => {
     initiateMock.mockResolvedValue({ redirect_url: 'https://auth.example/gmail' })
     const { hook, onSettled, checkConnected } = setup()
     await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+
+    // Five minutes is no longer a timeout — the sign-in link stays live for 10 minutes.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    })
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(hook.result.current.connecting).toBe('GMAIL')
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
@@ -160,12 +167,72 @@ describe('useConnectApp (blank-first, the Tools page)', () => {
     expect(popup.closed).toBe(false)
     expect(checkConnected).toHaveBeenCalledWith('GMAIL')
     expect(onSettled).toHaveBeenCalledTimes(1)
-    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'unfinished' }, 'Gmail')
+    expect(onSettled).toHaveBeenCalledWith('GMAIL', { kind: 'slow' }, 'Gmail')
     expect(hook.result.current.connecting).toBeNull()
+
+    // A late callback message after `slow` is still accepted once.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'COMPOSIO_CONNECTED', app: 'GMAIL', connected: true },
+        origin: window.location.origin,
+      }))
+    })
+    expect(onSettled).toHaveBeenCalledTimes(2)
+    expect(onSettled).toHaveBeenLastCalledWith('GMAIL', { kind: 'connected' }, 'Gmail')
 
     await act(async () => hook.result.current.connect('SLACK', 'Slack'))
     expect(initiateMock).toHaveBeenCalledTimes(2)
     expect(hook.result.current.connecting).toBe('SLACK')
+  })
+
+  it('re-checks on window focus both while waiting and after settling as slow, and accepts a late refusal', async () => {
+    let connected = false
+    initiateMock.mockResolvedValue({ redirect_url: 'https://auth.example/gmail' })
+    const check = vi.fn(async () => connected)
+    const { hook, onSettled } = setup(check)
+
+    // 1. Focus while waiting (pending) settles as connected once checkConnected answers true.
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+    connected = true
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+    })
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(onSettled).toHaveBeenLastCalledWith('GMAIL', { kind: 'connected' }, 'Gmail')
+
+    // 2. Focus after settling as slow accepts late completion.
+    connected = false
+    await act(async () => hook.result.current.connect('GMAIL', 'Gmail'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+    })
+    expect(onSettled).toHaveBeenLastCalledWith('GMAIL', { kind: 'slow' }, 'Gmail')
+    expect(hook.result.current.waitingLate).toBe(true)
+
+    connected = true
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+    })
+    expect(onSettled).toHaveBeenLastCalledWith('GMAIL', { kind: 'connected' }, 'Gmail')
+    expect(hook.result.current.waitingLate).toBe(false)
+
+    // 3. Late refusal (connected: false) after slow settles as ended and clears waitingLate.
+    connected = false
+    await act(async () => hook.result.current.connect('SLACK', 'Slack'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+    })
+    expect(hook.result.current.waitingLate).toBe(true)
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'COMPOSIO_CONNECTED', app: 'SLACK', connected: false },
+        origin: window.location.origin,
+      }))
+    })
+    expect(onSettled).toHaveBeenLastCalledWith('SLACK', { kind: 'ended' }, 'Slack')
+    expect(hook.result.current.waitingLate).toBe(false)
   })
 
   it('opens no sign-in once the component is gone, and closes the blank window it opened', async () => {

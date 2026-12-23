@@ -24,7 +24,7 @@ const CHANNELS: SocialChannel[] = [
       },
     ],
     verified: true,
-    setup_note: 'Composio removed its managed X credentials in February 2026 — connect X with your own X API app in Composio',
+    setup_note: 'Managed X credentials are no longer provided — connect X with your own X API app on Tools & Integrations',
   },
   {
     toolkit: 'youtube',

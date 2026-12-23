@@ -1,26 +1,34 @@
 'use client'
 
 /**
- * Connect a toolkit the workspace has not connected yet, through the Composio connect flow
- * (the Tools page's own: POST /api/composio/connect/{app} and its hosted sign-in, in a
- * window of its own). Paid media tools are connected in Composio only (PRD-251 D15). The
- * page that shows it reads its choices again when the window reports back (CONNECTED_MESSAGE).
+ * PRD-318 US-201.3 — Connect a toolkit the workspace has not connected yet, using the shared
+ * connect hook (`hooks/use-connect-app.ts`), so every sign-in outcome (connected, refused,
+ * blocked, closed, slow, late, or server refusal message) is reported honestly, and workspace
+ * members who may not connect see "Ask an owner or admin to connect".
  */
-import { useEffect, useState } from 'react'
-import { Plug } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Loader2, Plug } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { useInitiateConnection } from '@/hooks/use-composio-api'
+import { ASK_TO_CONNECT, CONNECTING } from '@/components/tools/copy'
+import { useCanConnectApps, useCheckConnected } from '@/components/tools/use-tools-connect'
+import { CONNECTED_MESSAGE, useConnectApp } from '@/hooks/use-connect-app'
+import type { ConnectOutcome } from '@/hooks/use-connect-app'
+import { WORKSPACE_APPS_KEY } from '@/hooks/use-tools-api'
 
-// What the Composio callback page posts to the window that opened it.
-export const CONNECTED_MESSAGE = 'COMPOSIO_CONNECTED'
-const POPUP_FEATURES = 'width=600,height=700'
+export { CONNECTED_MESSAGE }
 
 interface ConnectToolkitProps {
   toolkit: string
   label: string
   /** What connecting it brings, e.g. "your Fish Audio voices". */
   purpose: string
+}
+
+interface ToolkitStatus {
+  readonly tone: 'done' | 'problem'
+  readonly text: string
 }
 
 /** The connect flow ends in a window of its own: read the page's choices again when it reports
@@ -40,34 +48,72 @@ export function useRefetchOnConnect(refetch: () => unknown): void {
   }, [refetch])
 }
 
-export function ConnectToolkit({ toolkit, label, purpose }: ConnectToolkitProps) {
-  const initiate = useInitiateConnection()
-  const [failed, setFailed] = useState(false)
+function statusForOutcome(outcome: ConnectOutcome, label: string): ToolkitStatus | null {
+  switch (outcome.kind) {
+    case 'connected':
+      return { tone: 'done', text: `${label} is connected.` }
+    case 'ended':
+      return { tone: 'problem', text: `${label} didn't connect. Try again.` }
+    case 'unfinished':
+      return { tone: 'problem', text: `The ${label} sign-in window closed before it finished. Try again.` }
+    case 'slow':
+      return { tone: 'problem', text: `Still waiting for the ${label} sign-in. Finish in the sign-in window, or press Connect to try again.` }
+    case 'blocked':
+      return { tone: 'problem', text: `Your browser blocked the sign-in window for ${label}. Allow pop-ups for this site, then try again.` }
+    case 'failed':
+      return { tone: 'problem', text: outcome.message }
+    case 'redirected':
+      return null
+  }
+}
 
-  const connect = async () => {
-    setFailed(false)
-    const appName = toolkit.toUpperCase()
-    try {
-      const result = await initiate.mutateAsync({
-        appName,
-        callbackUrl: `${window.location.origin}/tools/callback?connected=${appName}`,
-      })
-      if (result?.redirect_url) window.open(result.redirect_url, `Connect ${label}`, POPUP_FEATURES)
-    } catch {
-      setFailed(true)
+export function ConnectToolkit({ toolkit, label, purpose }: ConnectToolkitProps) {
+  const permission = useCanConnectApps()
+  const queryClient = useQueryClient()
+  const checkConnected = useCheckConnected()
+  const [status, setStatus] = useState<ToolkitStatus | null>(null)
+
+  const onSettled = useCallback((_app: string, outcome: ConnectOutcome, name: string) => {
+    setStatus(statusForOutcome(outcome, name))
+    if (outcome.kind === 'connected') {
+      void queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['composio', 'connections'] })
     }
+  }, [queryClient])
+
+  const control = useConnectApp({ windowMode: 'blank-first', whenBlocked: 'say-so', checkConnected, onSettled })
+  const busy = control.connecting !== null
+
+  if (permission === 'no') {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>{ASK_TO_CONNECT} {label} to use {purpose}.</span>
+      </div>
+    )
   }
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" onClick={connect} disabled={initiate.isLoading}>
-        <Plug className="mr-1.5 h-4 w-4" aria-hidden />
-        Connect {label}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy || permission === 'unknown'}
+        onClick={() => {
+          setStatus(null)
+          control.connect(toolkit.toUpperCase(), label)
+        }}
+      >
+        {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Plug className="mr-1.5 h-4 w-4" aria-hidden />}
+        {busy ? CONNECTING : `Connect ${label}`}
       </Button>
-      <span className="text-xs text-muted-foreground">Connect it in Composio to use {purpose}.</span>
-      {failed && (
-        <span role="alert" className="text-xs text-destructive">
-          Could not start the {label} connection. Try again.
+      <span className="text-xs text-muted-foreground">Connect it to use {purpose}.</span>
+      {status && (
+        <span
+          role={status.tone === 'problem' ? 'alert' : 'status'}
+          className={status.tone === 'problem' ? 'text-xs text-destructive' : 'text-xs text-[hsl(var(--success))]'}
+        >
+          {status.text}
         </span>
       )}
     </div>

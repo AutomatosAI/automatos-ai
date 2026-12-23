@@ -75,8 +75,16 @@ export default function ComposioCallbackPage() {
                     )
                 }
                 window.close()
+            } else if (!appName) {
+                router.push('/tools')
             } else {
-                router.push(outcome === 'ended' ? '/tools?error=connection_failed' : '/tools')
+                const params = new URLSearchParams({ connect_app: appName })
+                if (outcome === 'ended') {
+                    params.set('error', 'connection_failed')
+                } else {
+                    params.set('connect_result', outcome)
+                }
+                router.push(`/tools?${params.toString()}`)
             }
         }
 

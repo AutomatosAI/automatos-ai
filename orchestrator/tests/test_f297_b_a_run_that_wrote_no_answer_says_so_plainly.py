@@ -30,7 +30,7 @@ def test_0254_says_gmail_is_not_connected_and_shows_no_raw_error():
     plain = plain_no_answer(DUMP_0254)
     assert plain.splitlines()[0] == NO_ANSWER_HEADER
     assert plain.count("Gmail is not connected in this workspace") == 1          # said once, not per call
-    assert "connect it in Composio, or ask for the work without it" in plain
+    assert "connect it on Tools & Integrations, or ask for the work without it" in plain
     assert "error_type" not in plain and "{" not in plain and "agent 323" not in plain
 
 

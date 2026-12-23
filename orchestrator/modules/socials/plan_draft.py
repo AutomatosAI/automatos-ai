@@ -199,7 +199,7 @@ def checked_draft(raw: Mapping[str, Any], ctx: DraftContext, sources: DraftSourc
     warnings: List[str] = []
     connected = [str(c["toolkit"]) for c in ctx.channels]
     if not connected:
-        warnings.append("No social channel is connected yet: connect one in Composio, then pick it in the cadence.")
+        warnings.append("No social channel is connected yet: connect one on Tools & Integrations, then pick it in the cadence.")
     starts, ends = _dates(raw, ctx.today, warnings)
     plan = {
         "name": _text(raw.get("name"), campaigns.CAMPAIGN_NAME_MAX_CHARS) or NAME_FALLBACK.format(day=ctx.today.strftime("%d %b")),

@@ -128,9 +128,9 @@ describe('the Composio callback page (PRD-286 US-101)', () => {
   })
 
   it.each([
-    ['ended', '/tools?error=connection_failed'],
-    ['pending', '/tools'],
-    ['connected', '/tools'],
+    ['ended', '/tools?connect_app=NOTION&error=connection_failed'],
+    ['pending', '/tools?connect_app=NOTION&connect_result=unsettled'],
+    ['connected', '/tools?connect_app=NOTION&connect_result=connected'],
   ])('without an opener, a sign-in answered %s goes to %s', async (outcome, path) => {
     Object.defineProperty(window, 'opener', { value: null, configurable: true, writable: true })
     nav.search = 'connected=NOTION'

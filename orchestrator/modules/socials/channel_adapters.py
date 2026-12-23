@@ -140,8 +140,8 @@ CHANNEL_ADAPTERS = {
     "twitter": {
         "label": "X",
         "setup_note": (
-            "Composio removed its managed X credentials in February 2026 — connect X with "
-            "your own X API app in Composio"
+            "Managed X credentials are no longer provided — connect X with "
+            "your own X API app on Tools & Integrations"
         ),
         "kinds": {
             "text": [

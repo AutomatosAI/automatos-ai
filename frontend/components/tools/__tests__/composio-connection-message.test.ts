@@ -77,7 +77,7 @@ describe('handleComposioConnectedMessage', () => {
         )
 
         expect(deps.toast).toHaveBeenCalledWith('Connected!', {
-            description: 'GMAIL is now connected and ready to use.',
+            description: 'GMAIL is connected.',
         })
         expect(deps.setConnectingTool).toHaveBeenCalledWith(null)
         expect(deps.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['tools'] })
@@ -92,7 +92,7 @@ describe('handleComposioConnectedMessage', () => {
             named,
         )
         expect(named.toast).toHaveBeenCalledWith('Connected!', {
-            description: 'NOTION is now connected and ready to use.',
+            description: 'NOTION is connected.',
         })
 
         const anon = makeDeps()
@@ -101,7 +101,7 @@ describe('handleComposioConnectedMessage', () => {
             anon,
         )
         expect(anon.toast).toHaveBeenCalledWith('Connected!', {
-            description: 'App is now connected and ready to use.',
+            description: 'App is connected.',
         })
     })
 })
