@@ -100,6 +100,21 @@ def version_maker(db: Session, dashboard: Dashboard, version_id: Any) -> Optiona
     return None
 
 
+def widens_on_approval(db: Session, dashboard: Dashboard, version_id: Any) -> Optional[str]:
+    """The audience a waiting version asks to show the dashboard to once approved (``widening.WIDENS_TO`` on the act
+    that saved it, 23 Dec 2026); None when it asks for none, or its row is gone."""
+    from services.dashboards.widening import WIDENS_TO
+
+    rows = (db.query(AuditLog.details)
+            .filter(AuditLog.workspace_id == dashboard.workspace_id, AuditLog.resource_type == AUDIT_RESOURCE,
+                    AuditLog.resource_id == str(dashboard.id), AuditLog.action == VERSION_WAITING)
+            .order_by(AuditLog.id).all())
+    for (details,) in rows:
+        if isinstance(details, Mapping) and _saved_version(details) == str(version_id) and details.get(WIDENS_TO):
+            return str(details[WIDENS_TO])
+    return None
+
+
 def makers_of(db: Session, workspace_id: Any, dashboard_ids: Iterable[Any]) -> Dict[str, Makers]:
     """``{dashboard id as text: Makers}`` for those of ``dashboard_ids`` a key or an agent acted on."""
     wanted = sorted({str(dashboard_id) for dashboard_id in dashboard_ids})
@@ -124,4 +139,4 @@ def makers_for(db: Session, dashboard: Dashboard, *nobodys: Any) -> Makers:
     return makers_of(db, dashboard.workspace_id, (dashboard.id,)).get(str(dashboard.id), NO_MAKERS)
 
 
-__all__ = ["Makers", "NO_MAKERS", "makers_for", "makers_of", "nameless", "version_maker"]
+__all__ = ["Makers", "NO_MAKERS", "makers_for", "makers_of", "nameless", "version_maker", "widens_on_approval"]

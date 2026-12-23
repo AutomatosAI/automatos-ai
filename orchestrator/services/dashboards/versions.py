@@ -12,7 +12,9 @@ dashboard has no default.
 * **Approve or refuse** (``decide_dashboard_version``) the version that waits, as a module's page has it: 404 where
   changes need no approval; another manager than its author approves (for one a server key or an agent saved, since
   23 Dec 2026, a manager other than the people answerable for it: ``makers.ACCOUNTABLE``); any manager refuses; a
-  version with no recorded author is refused or saved again, never approved. Approved, it is checked again, feeds and limit included, then shown. Only a person decides.
+  version with no recorded author is refused or saved again, never approved. Approved, it is checked again, feeds
+  and limit included, then shown, and the dashboard shown to the whole workspace when the version asked for that
+  (``widening``, 23 Dec 2026). Only a person decides.
 
 A version becomes shown in exactly two places: ``store_version`` when it does not wait, and ``_approve``. Both
 bring the dashboard's stored feed rows in line with the shown version's tool feeds (``feed_rows.follow_shown``),
@@ -25,7 +27,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.models.dashboards import Dashboard
+from core.models.dashboards import AUDIENCES, Dashboard
 from core.models.module_host import PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN, PageDocument
 from services.a2ui_pages.document import digest_of
 from services.dashboards.access import (
@@ -35,7 +37,7 @@ from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import (
     VERSION_APPROVED, VERSION_REFUSED, VERSION_SAVED, VERSION_WAITING, audit, versions_named,
 )
-from services.dashboards.authors import makers_for
+from services.dashboards.authors import makers_for, widens_on_approval
 from services.dashboards.base_version import check_base
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
@@ -155,6 +157,9 @@ def _approve(db: Session, caller: PageCaller, dashboard: Dashboard, rows: store.
     except store.PageRaced:
         raise PageProblem(CONFLICT, RACED) from None
     follow_shown(db, dashboard.workspace_id, dashboard.id, checked.feeds)
+    widened = widens_on_approval(db, dashboard, shown.id)
+    if widened in AUDIENCES:  # 23 Dec 2026: the version asked to show the dashboard to the whole workspace
+        dashboard.audience = widened
     touch(dashboard, caller)
     return replaced + (shown,)
 
@@ -172,7 +177,9 @@ def decide_dashboard_version(db: Session, caller: PageCaller, dashboard_id: Any,
         touched = _approve(db, caller, dashboard, rows)
     else:
         touched = (store.retire(db, rows.waiting, PAGE_REFUSED, decided_by=caller.user_id),)
-    audit(db, caller, dashboard, VERSION_APPROVED if approve else VERSION_REFUSED, versions_named(touched))
+    seen_by = {"audience": dashboard.audience} if approve else {}
+    audit(db, caller, dashboard, VERSION_APPROVED if approve else VERSION_REFUSED,
+          {**versions_named(touched), **seen_by})
     return dashboard_answer(db, caller, dashboard)
 
 
