@@ -13,7 +13,9 @@ nobody was refused. Now three callers may build one, and the server alone says w
   a room's turn carry none of them, so none of them can make a dashboard.
 
 A key and an agent have a manager's standing with the dashboards services (``services.dashboards.makers``), are named
-on what they make, see the outline of a feed's answer and never a value, and decide no approval.
+on what they make, see the outline of a feed's answer and never a value, and decide no approval. Since 23 Dec 2026
+an agent uses that standing only on work someone who could use it asked for: on anyone else's, its reads, trials,
+drafts, listings and refreshes are refused (``refused_to_the_agent``), and what saves asks a person, as below.
 
 **What goes live on the call** (``LIVE_ON_THE_CALL``). A save asks for a person's yes in a chat, as it always did. From
 a key it is stored at once; from an agent too, when the work it is on was asked for by someone who could save it
@@ -51,6 +53,10 @@ MAKER_ACTIONS = frozenset({
 # key's are also on ``core.security.server_key_route_actions.LIVE_ON_A_KEYS_CALL`` (a test holds the two equal).
 LIVE_ON_THE_CALL = frozenset({SAVE, UPDATE, RESTORE})
 ASKS_A_PERSON = LIVE_ON_THE_CALL | {DELETE}
+
+NOT_ASKED_BY_A_MANAGER = ("This agent is on work that no workspace owner or admin asked for, so it can't read, try, "
+                          "draft or refresh dashboards on it. An owner or admin can file the ticket or start the "
+                          "work, or do this themselves on the Dashboards page.")
 
 MAKER_PARAM = "_dashboard_maker"
 KIND, IDENT = "kind", "id"
@@ -134,10 +140,28 @@ def a_change_must_ask(action: Optional[str], caller_context: Any) -> bool:
     return maker is not None and maker[KIND] == AGENT
 
 
+def refused_to_the_agent(db: Session, workspace_id: UUID, action: str, caller_context: Any) -> Optional[Dict[str, Any]]:
+    """The refusal of an agent's read, trial, draft, listing or refresh on work nobody who may save a dashboard asked
+    for (``dashboard_run_asker``): the agent has a manager's standing with the dashboards services, so the work's
+    asker must have it too. A save, a change or a delete asks a person instead. None when the call goes on."""
+    if action not in MAKER_ACTIONS or action in ASKS_A_PERSON or action == CHANGE:
+        return None
+    maker = maker_behind(caller_context)
+    if maker is None or maker[KIND] != AGENT or asked_by_a_manager(db, workspace_id, caller_context):
+        return None
+    return {"success": False, "permission_denied": True, "required_role": "owner_or_admin",
+            "error": NOT_ASKED_BY_A_MANAGER}
+
+
 def refused_before_a_card(db: Session, workspace_id: UUID, action: str, caller_context: Any) -> Optional[Dict[str, Any]]:
     """The refusal of a save or a delete asked for by a person who is not an owner or admin, or by nobody: they could
-    not make it, so nobody is asked about it. None when the call goes on."""
-    if action not in ASKS_A_PERSON or maker_behind(caller_context) is not None:
+    not make it, so nobody is asked about it; and an agent's call that ``refused_to_the_agent`` refuses. None when the
+    call goes on."""
+    if action not in MAKER_ACTIONS:
+        return None
+    if maker_behind(caller_context) is not None:
+        return refused_to_the_agent(db, workspace_id, action, caller_context)
+    if action not in ASKS_A_PERSON:
         return None
     if driver_is_workspace_admin(db, workspace_id, caller_context):
         return None
@@ -170,7 +194,9 @@ def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any]) -
     return maker_caller(workspace_id, Maker(MAKER_AGENT, maker[IDENT], row[0] if row is not None else None))
 
 
-__all__ = ["ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "RESTORE", "RUN_KEY", "SAVE",
-           "SCHEDULED_RUN", "UPDATE", "a_change_must_ask", "caller_of_maker", "for_its_schedule", "is_dashboard_card",
-           "live_on_the_call",
-           "maker_behind", "maker_for_the_call", "refused_before_a_card", "unattended_run"]
+__all__ = [
+    "ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "NOT_ASKED_BY_A_MANAGER",
+    "RESTORE", "RUN_KEY", "SAVE", "SCHEDULED_RUN", "UPDATE", "a_change_must_ask", "caller_of_maker",
+    "for_its_schedule", "is_dashboard_card", "live_on_the_call", "maker_behind", "maker_for_the_call",
+    "refused_before_a_card", "refused_to_the_agent", "unattended_run",
+]
