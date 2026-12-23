@@ -211,7 +211,7 @@ def key_turn(monkeypatch):
     """The wger server granted both ways to ``AGENT`` in ``WS``; the call itself is a stand-in."""
     from config import config
 
-    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", "off")
     agents = {AGENT: _agent(AGENT, mcp_servers=["wger"]), AGENT + 1: _agent(AGENT + 1, mcp_servers=["wger"])}
     db = NS(query=lambda _model: NS(filter=lambda *c: NS(first=lambda: agents.get(c[0].right.value))))
     monkeypatch.setattr(mcp_runner, "on_own_session", lambda work, *a, **kw: work(db, *a, **kw))

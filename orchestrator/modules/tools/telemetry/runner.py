@@ -24,6 +24,7 @@ from core.security.driving_user import SUPER_ADMIN, driving_user_id
 from modules.tools.discovery.action_registry import scoped_action_definition
 from modules.tools.discovery.dashboard_standing import unattended_run
 from modules.tools.execution.held_context import the_runs_context
+from modules.tools.execution.policy_asks import off_the_loop
 from modules.tools.partner.store import on_own_session
 from modules.tools.telemetry.actions import (
     TELEMETRY_LIST_METRICS,
@@ -100,10 +101,11 @@ def _record_observability(
     )
 
 
-def _check_gates(executor: Any, tool_name: str, parameters: Dict[str, Any], call: Mapping[str, Any], trace: str) -> Optional[Dict[str, Any]]:
+async def _check_gates(executor: Any, tool_name: str, parameters: Dict[str, Any], call: Mapping[str, Any], trace: str) -> Optional[Dict[str, Any]]:
     action_def = telemetry_action_definition(tool_name)
     with scoped_action_definition(action_def):
-        return executor._widget_gate(tool_name, parameters, trace) or executor._policy_gate_check(
+        return executor._widget_gate(tool_name, parameters, trace) or await off_the_loop(
+            executor._policy_gate_check,
             tool_name,
             parameters,
             agent_id=call.get("agent_id"),
@@ -138,7 +140,7 @@ async def _gated_telemetry_run(executor: Any, tool_name: str, call: Mapping[str,
             result = {"success": False, "error": RBAC_DENIED_MSG, "error_code": "telemetry_rbac_denied", "status": 403, "tool": tool_name}
             return result
 
-        blocked = _check_gates(executor, tool_name, parameters, call, trace)
+        blocked = await _check_gates(executor, tool_name, parameters, call, trace)
         if blocked is not None:
             result = blocked
             return result

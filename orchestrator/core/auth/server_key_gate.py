@@ -13,7 +13,7 @@ other route starts accepting keys (``core/auth/hybrid.py`` says why that matters
   (``services.key_limits``). Over either is a 429.
 * **A publishable key** (``ak_pub_``) is refused: it lives in a browser, so anyone can read it.
 * **Anyone else** goes through ``require_workspace_permission(permission)`` exactly as before.
-* **With the policy plane on,** these routes are exempt from slowapi's per-IP limit and limit in
+* **While the policy plane enforces,** these routes are exempt from slowapi's per-IP limit and limit in
   here instead: a server key by its own limits, anyone else by the same per-IP limit, and keys
   that fail per IP (``core.auth.server_key_ip_limit``).
 

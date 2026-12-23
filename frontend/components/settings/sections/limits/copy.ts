@@ -81,12 +81,12 @@ export const CLEARED_KEPT = 'An empty box is not saved, so the limit in force st
 
 /**
  * Under a per-address limit nobody set here, when the row carries no sentence of the server's: no limit applies
- * unless the policy plane is on, and then the value in force does.
+ * unless the policy plane enforces, and then the value in force does.
  */
 export function policyPlaneLine(inForce: string | null, fromEnvironment: boolean): string {
   const source = fromEnvironment ? 'the environment’s value' : 'the default'
   const value = inForce ? `${source}, ${inForce} a minute,` : source
-  return `Not set here. No limit applies, unless the policy plane is on: then ${value} applies.`
+  return `Not set here. No limit applies, unless the policy plane enforces: then ${value} applies.`
 }
 export const SPEND_PREFIX = '$'
 

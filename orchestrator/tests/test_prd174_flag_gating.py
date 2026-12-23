@@ -129,8 +129,8 @@ def test_f040_the_limiter_is_installed_and_fails_closed_under_the_flag():
     assert "app.add_middleware(SlowAPIMiddleware)" not in main_src
     assert "app.add_middleware(AppRateLimitMiddleware)" in limiter_src
     assert "class AppRateLimitMiddleware(RouteTreeSlowAPIMiddleware):" in limiter_src
-    # Fail-closed swallow_errors follows the flag (closed when the plane is on).
-    assert "swallow_errors=not plane_on()" in limiter_src
+    # Fail-closed swallow_errors follows the flag (closed when the plane enforces).
+    assert "swallow_errors=not plane_enforces()" in limiter_src
 
 
 def test_config_flag_defaults_off():

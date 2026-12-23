@@ -7,7 +7,7 @@
  *
  * Honest UI over silent placebo: the pane links the S3 policy-plane indicator
  * and says plainly that these settings take effect only when enforcement is on
- * (the plane ships default-OFF until PRD-192 flips it).
+ * (the plane ships default-OFF until PRD-192 flips it, and its watching stage blocks nothing).
  */
 
 import { useEffect, useState } from 'react'
@@ -22,6 +22,7 @@ import {
   useUpdateBudget,
   useGovernanceStatus,
 } from '@/hooks/use-governance'
+import { policyStage, type PolicyStage } from '@/lib/command-center/policy-plane'
 
 const POSTURES = [
   { value: 'balanced', label: 'Balanced', hint: 'Auto low-risk; ask on publish / external / destructive.' },
@@ -44,6 +45,9 @@ const WINDOWS = [
   { value: 'all', label: 'All time' },
 ]
 
+/** The stages at which these settings change nothing, as the banner says them. */
+const INERT: Partial<Record<PolicyStage, string>> = { off: 'OFF', shadow: 'only WATCHING' }
+
 type OverrideValue = '' | 'auto' | 'ask'
 
 export function PolicyPane() {
@@ -51,7 +55,7 @@ export function PolicyPane() {
   const { data: status } = useGovernanceStatus()
   const updatePolicy = useUpdatePolicy()
 
-  const enforcing = status?.policy_plane?.enforcing ?? null
+  const inert = INERT[policyStage(status) ?? 'on']
 
   const [posture, setPosture] = useState('balanced')
   const [inherit, setInherit] = useState(false)
@@ -85,11 +89,11 @@ export function PolicyPane() {
   return (
     <div className="flex flex-col gap-5">
       {/* Honest banner: settings are inert until the plane is enforcing. */}
-      {enforcing === false && (
+      {inert && (
         <Alert variant="warning" size="compact" role="note">
           <AlertTriangle />
           <AlertDescription className="text-xs">
-            The policy plane is <strong>OFF</strong> — these settings are saved but take effect only
+            The policy plane is <strong>{inert}</strong> — these settings are saved but take effect only
             when enforcement is enabled. See the “Policy plane” tile above.
           </AlertDescription>
         </Alert>

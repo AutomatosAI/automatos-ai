@@ -306,7 +306,8 @@ export interface ApprovalGrantsResponse {
 }
 
 export interface GovernanceStatus {
-  policy_plane: { enforcing: boolean }
+  /** `mode`: the plane's stage (PRD-192). `shadow` watches and blocks nothing, so it is not enforcing. */
+  policy_plane: { enforcing: boolean; mode?: 'off' | 'shadow' | 'destructive' | 'on' }
   grants: { by_status: Record<string, number>; total: number }
   audit: {
     policy_verdicts: { total: number; by_action: Record<string, number> }

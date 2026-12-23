@@ -114,7 +114,7 @@ The frontend interacts with the governance API using custom React hooks defined 
 
 *   `useApprovalGrants`: Fetches and manages the list of approval grants [frontend/hooks/use-approval-grants.ts]().
 *   `useGrantApproval`, `useDenyApproval`, `useRevokeApproval`: Provide mutation functions for approving, denying, and revoking grants [frontend/hooks/use-approval-grants.ts]().
-*   `useGovernanceStatus`: Retrieves the current status of the policy plane (enforcing or not) [frontend/hooks/use-governance.ts]().
+*   `useGovernanceStatus`: Retrieves the current status of the policy plane (its stage, and whether it enforces) [frontend/hooks/use-governance.ts]().
 *   `usePolicy`, `useBudget`, `useUpdatePolicy`, `useUpdateBudget`: Manage the workspace's AI policy and budget settings [frontend/hooks/use-governance.ts]().
 *   `useGdprEraseSubject`, `useGdprEraseWorkspace`: Handle GDPR-related data erasure operations [frontend/hooks/use-gdpr.ts]().
 

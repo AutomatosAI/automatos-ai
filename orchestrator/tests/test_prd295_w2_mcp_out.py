@@ -236,7 +236,7 @@ async def test_mcp_confirmation_fail_closed_and_credential_isolation(monkeypatch
     resolved = mcp_runner.ResolvedMcpTool(server, server.cached_tools[0], "mcp_githubmcp_merge_pr")
 
     # Even with AUTOMATOS_POLICY_PLANE=off, requires_confirmation refuses execution!
-    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", "off")
     fake_exec = SimpleNamespace(_widget_gate=lambda *_a, **_k: None, _policy_gate_check=lambda *_a, **_k: None)
     blocked = await mcp_runner._gated_mcp_run(
         fake_exec, resolved, {"parameters": {}, "agent_id": 1, "workspace_id": uuid4()},

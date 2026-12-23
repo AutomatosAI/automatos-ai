@@ -26,7 +26,7 @@ from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant
 from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
-from modules.policy.flag import policy_plane_enabled
+from modules.policy.flag import ENFORCE_MODES, policy_plane_mode
 from modules.policy.policy_document import load_policy_document, set_policy_document
 from services.audit_state import record_read, rows_lost
 from services.audit_view import Filters, erased_beside, in_utc, page, who
@@ -146,14 +146,12 @@ def get_status(
     ctx: RequestContext = Depends(require_workspace_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """The honest governance status: is the policy plane enforcing, how many
-    grants sit in each state, the recent policy-verdict counts, and the audit
-    retention window. An OFF plane reports ``enforcing: false`` loudly — the
-    operator is never falsely reassured (governance-policy §I.5)."""
-    try:
-        enforcing = bool(policy_plane_enabled())
-    except Exception:
-        enforcing = False
+    """The honest governance status: the policy plane's stage and whether it is
+    enforcing, how many grants sit in each state, the recent policy-verdict
+    counts, and the audit retention window. An OFF plane, and one that only
+    watches (``shadow``), report ``enforcing: false`` loudly — the operator is
+    never falsely reassured (governance-policy §I.5)."""
+    mode = policy_plane_mode()  # never raises: off when it cannot be read
 
     grant_rows = (
         db.query(ApprovalGrant.status, func.count(ApprovalGrant.id))
@@ -177,7 +175,7 @@ def get_status(
     by_action = {action: int(count) for action, count in verdict_rows}
 
     return {
-        "policy_plane": {"enforcing": enforcing},
+        "policy_plane": {"mode": mode, "enforcing": mode in ENFORCE_MODES},
         "grants": {"by_status": by_status, "total": sum(by_status.values())},
         "audit": {
             "policy_verdicts": {"total": sum(by_action.values()), "by_action": by_action},

@@ -127,7 +127,7 @@ NO_GRANT = ("mcp:connect",)
 def _policy_plane_off(monkeypatch):
     from config import config
 
-    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", "off")
 
 
 def _execute(tool_name, parameters, *, keyed, caller_context=None):

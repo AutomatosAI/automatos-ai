@@ -26,6 +26,7 @@ import type {
 import type { ErrorsMetric, FailureKind, MissionNumbers } from '@/hooks/use-analytics-api'
 import { NUMBER_CARD_HREFS, errorsHref } from '@/lib/command-center/number-links'
 import type { CommandCenterPeriod } from '@/lib/command-center/period'
+import { policyStage, type PolicyStage } from '@/lib/command-center/policy-plane'
 
 import { ALL_TIME, DASH, FOLLOWS_PERIOD, LAST_DAY, NOW, unlessFailed, type CardRead, type NumberCell } from './number-card'
 import type { SparklineTone } from './sparkline'
@@ -250,18 +251,23 @@ function retrievalCell(read: HealthReads['substrate']): NumberCell {
   })
 }
 
+/** What the tile says at each stage of the policy plane. A stage that blocks nothing never reads as ON. */
+const POLICY_STAGE: Readonly<Record<PolicyStage, Pick<NumberCell, 'value' | 'tone' | 'delta'>>> = {
+  off: { value: 'OFF', tone: 'warn', delta: 'not enforcing yet' },
+  shadow: { value: 'WATCHING', tone: 'warn', delta: 'records, blocks nothing' },
+  destructive: { value: 'ON', tone: 'ok', delta: 'enforcing for high-risk actions' },
+  on: { value: 'ON', tone: 'ok', delta: 'enforcing' },
+}
+
 /**
  * POLICY PLANE: is governance enforcing? OFF is shown loudly (the plane ships off) so an operator is never falsely
  * reassured. No answer (not a workspace admin, or loading) is a muted dash.
  */
 function policyPlaneCell(read: HealthReads['governance']): NumberCell {
-  const enforcing = read.data?.policy_plane?.enforcing ?? null
-  const state: SparklineTone = enforcing ? 'ok' : 'warn'
+  const stage = policyStage(read.data)
   return {
     label: 'POLICY PLANE',
-    value: enforcing == null ? DASH : enforcing ? 'ON' : 'OFF',
-    tone: enforcing == null ? 'muted' : state,
-    delta: enforcing == null ? 'admin only' : enforcing ? 'enforcing' : 'not enforcing yet',
+    ...(stage ? POLICY_STAGE[stage] : { value: DASH, tone: 'muted', delta: 'admin only' }),
     window: NOW,
     href: NUMBER_CARD_HREFS.policyPlane,
   }
