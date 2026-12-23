@@ -21,8 +21,19 @@ from core.auth.server_key_gate import API_KEY_FILER
 
 WORDED_BY_KEYS = "worded_by_keys"  # in a ticket's planning_data: server-managed, kept across a person's edits
 WORDED_BY_PEOPLE = "worded_by_people"  # the same, for the people who worded it
-TICKET_WORDS = ("title", "description", "note")
+# What a run of a ticket reads into its agent's prompt (``board_dispatcher._claim_and_sweep`` and
+# ``cli_host_service._ticket_prompt``, through ``ticket_redo.redo_block`` and ``ticket_owner_ask``): the ticket's own
+# columns, and the keys of its planning_data. A test reads the builder's inputs against these two.
+TICKET_PROMPT_FIELDS = ("title", "description", "raw_prompt", "review_feedback")
+TICKET_PROMPT_PLANNING_KEYS = ("human_qa", "owner_corrections", "previous_briefs", "previous_runs")
+# A ticket's result, which a send-back keeps in previous_runs as the draft its redo starts from.
+TICKET_KEPT_FOR_A_REDO = ("result",)
+# What an edit sends that gives the ticket new words: those columns, a note, and the board's send-back.
+TICKET_WORDS = (*TICKET_PROMPT_FIELDS, *TICKET_KEPT_FOR_A_REDO, "note", "send_back")
+# What a Playbook's run reads into its steps' prompts (``api.recipe_executor``): every field of every step, its name,
+# and what its inputs say; its description and definition too, as a person reads them.
 PLAYBOOK_WORDS = ("name", "description", "steps", "template_definition", "inputs")
+ACTOR_PREFIX = "user:"  # how an actor names a person on a ticket (``services.board_consent``)
 BY, AT, CHANGE = "by", "at", "change"
 KEY_PREFIX, PERSON_PREFIX = "sdk:", "person:"
 UNKNOWN_PERSON = "?"  # a person's edit the server could not name: never a manager
@@ -36,7 +47,14 @@ def _keys(names: Iterable[Any]) -> FrozenSet[str]:
 
 def words_the_ticket(params: Mapping[str, Any]) -> bool:
     """Whether a call's edit gives the ticket new words for its agent to read."""
-    return any(params.get(field) not in (None, "") for field in TICKET_WORDS)
+    return any(params.get(field) not in (None, "") and params.get(field) is not False for field in TICKET_WORDS)
+
+
+def prompt_planning_changed(before: Any, after: Any) -> bool:
+    """Whether ``planning_data`` changed one of the keys a run reads into its agent's prompt."""
+    old = before if isinstance(before, dict) else {}
+    new = after if isinstance(after, dict) else {}
+    return any(old.get(key) != new.get(key) for key in TICKET_PROMPT_PLANNING_KEYS)
 
 
 def mark_ticket_worded(task: Any, principal: str) -> None:
@@ -58,18 +76,37 @@ def mark_playbook_changed(playbook: Any, principal: str, change: str) -> None:
 
 def _person(name: Any) -> str:
     text = str(name or "").strip()
+    text = text[len(ACTOR_PREFIX):] if text.startswith(ACTOR_PREFIX) else text
     return text if text else UNKNOWN_PERSON
 
 
-def mark_ticket_worded_by(task: Any, person: Any) -> None:
-    """Keep ``person`` among the people who worded ``task``."""
-    planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+def worded_by(planning_data: Any, person: Any) -> dict:
+    """``planning_data`` with ``person`` among the people who worded the ticket (a new dict)."""
+    planning = planning_data if isinstance(planning_data, dict) else {}
     listed = planning.get(WORDED_BY_PEOPLE)
     kept = [str(name) for name in listed] if isinstance(listed, list) else []
     name = _person(person)
     added = name if name in kept or len(kept) < MOST_NAMED else UNKNOWN_PERSON
-    named = [*kept, added]
-    task.planning_data = {**planning, WORDED_BY_PEOPLE: sorted(set(named))}
+    return {**planning, WORDED_BY_PEOPLE: sorted({*kept, added})}
+
+
+def worded_by_the_actor(planning_data: Any, actor: Any) -> Any:
+    """``planning_data`` with the person an actor names (``user:<id>``, ``services.board_consent.actor_ref``) among
+    those who worded the ticket (a new dict); as it was for an actor that names no person (an agent's own tool)."""
+    return worded_by(planning_data, actor) if str(actor or "").startswith(ACTOR_PREFIX) else planning_data
+
+
+def mark_ticket_worded_by(task: Any, person: Any) -> None:
+    """Keep ``person`` among the people who worded ``task``."""
+    task.planning_data = worded_by(task.planning_data, person)
+
+
+def with_owners_answer(planning_data: Any, entry: Mapping[str, Any]) -> dict:
+    """``planning_data`` with a person's answer to the ticket's question added to ``human_qa``, which its next run
+    reads, and the person who answered (``entry["answered_by"]``, an actor) among those who worded it (a new dict)."""
+    planning = planning_data if isinstance(planning_data, dict) else {}
+    answers = [*(planning.get("human_qa") or []), dict(entry)]
+    return worded_by_the_actor({**planning, "human_qa": answers}, entry.get("answered_by"))
 
 
 def people_behind_ticket(task: Any) -> FrozenSet[str]:
@@ -133,7 +170,9 @@ def keys_behind_playbook(playbook: Any) -> FrozenSet[str]:
     return _keys([playbook.created_by, *(entry.get(BY) for entry in changes if isinstance(entry, dict))])
 
 
-__all__ = ["UNKNOWN_PERSON", "WORDED_BY_KEYS", "WORDED_BY_PEOPLE", "keys_behind_playbook", "keys_behind_ticket",
+__all__ = ["TICKET_KEPT_FOR_A_REDO", "TICKET_PROMPT_FIELDS", "TICKET_PROMPT_PLANNING_KEYS", "TICKET_WORDS",
+           "UNKNOWN_PERSON", "WORDED_BY_KEYS", "WORDED_BY_PEOPLE", "keys_behind_playbook", "keys_behind_ticket",
            "mark_playbook_changed", "mark_playbook_changed_by", "mark_ticket_worded", "mark_ticket_worded_by",
-           "people_behind_playbook", "playbook_edited_by", "people_behind_ticket", "with_server_entries", "words_the_playbook",
-           "words_the_ticket"]
+           "people_behind_playbook", "people_behind_ticket", "playbook_edited_by", "prompt_planning_changed",
+           "with_owners_answer", "with_server_entries", "words_the_playbook", "words_the_ticket", "worded_by",
+           "worded_by_the_actor"]

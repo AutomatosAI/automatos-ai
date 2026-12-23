@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
-from services.key_work_marks import WORDED_BY_KEYS, WORDED_BY_PEOPLE, mark_ticket_worded_by, words_the_ticket
+from services.key_work_marks import (WORDED_BY_KEYS, WORDED_BY_PEOPLE, mark_ticket_worded_by, prompt_planning_changed,
+                                     words_the_ticket)
 from services.module_host.module_keys import without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 
@@ -214,6 +215,7 @@ def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> N
     gives (``module:<id>``, ``module-install``) that the body sent is dropped."""
     from api import board_tasks as bt
 
+    planning_before = task.planning_data
     if "review_feedback" in body:
         # The reviewer's verdict. The dispatcher folds it into the prompt of the
         # next attempt (see _ticket_prompt) and clears it once consumed.
@@ -229,8 +231,8 @@ def patch_fields(task: BoardTask, body: Dict[str, Any], *, ctx: Any = None) -> N
             setattr(task, field, value)
     if body.get("note"):
         add_operator_note(task, body["note"], by=_operator_note_by(ctx))
-    if words_the_ticket(body):  # PRD-300 §5.9: the person who worded it (services.key_work_marks)
-        mark_ticket_worded_by(task, _the_person(task, ctx))
+    if words_the_ticket(body) or prompt_planning_changed(planning_before, task.planning_data):  # PRD-300 §5.9
+        mark_ticket_worded_by(task, _the_person(task, ctx))  # the person who worded it (services.key_work_marks)
 
 
 def _the_person(task: BoardTask, ctx: Any) -> Any:
