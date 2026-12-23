@@ -2,6 +2,9 @@
 
 ``try_feed`` serves ``POST /api/dashboards/feeds/try`` and Auto's trial tool alike; ``dashboard_sources`` serves
 ``GET /api/dashboards/sources`` and Auto's sources tool (a manager's: what a feed can read, ``feeds.sources``).
+Since 23 Dec 2026 a datasource's outline, read now from the datasource, is a trial too (``admit_outline_read``):
+it counts against the hour's trials and writes the "feed tried" audit row, and a server key needs
+``dashboards:write`` for it (``OUTLINE_NEEDS_WRITE``).
 
 1. ``admit_trial`` (on the database, through ``db_work``): a manager only (403); the workspace's trials in the last
    hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows, under the
@@ -60,6 +63,9 @@ SOURCE_NAMES = {
     KIND_DATASOURCE: ("connection_id", "engine"),
 }
 
+OUTLINE_READ = "outline"
+OUTLINE_NEEDS_WRITE = ("A datasource's outline is read only with the dashboards:write scope: reading it asks the "
+                       "datasource now and counts as a trial. Use a key that holds dashboards:write.")
 TOO_MANY_TRIES = ("This workspace has tried {limit} feeds in the last hour, the most an hour allows. Try again "
                   "later, or save the dashboard and let its feeds run.")
 
@@ -129,6 +135,29 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     return feed
 
 
+def admit_outline_read(db: Session, caller: PageCaller, datasource_id: str) -> None:
+    """A datasource's outline read now is a trial (``GET /api/dashboards/sources?datasource=`` and Auto's sources
+    tool): a manager only (403), within the hour's trials (429), then the audit row "feed tried" naming the
+    datasource and that its outline was read. Does not commit."""
+    check_manager(caller)
+    if not trial_left(db, caller):
+        raise PageProblem(TOO_MANY_REQUESTS, too_many_tries())
+    audit_workspace(db, caller, FEED_TRIED,
+                    {"kind": KIND_DATASOURCE, "connection_id": str(datasource_id), "read": OUTLINE_READ})
+    db.flush()
+
+
+def outline_read_admitted(db: Session, caller: PageCaller, datasource_id: str) -> None:
+    """``admit_outline_read``, committed before the datasource is asked (so the trial lock is not held across the
+    call, and the outline read's own rollback keeps the audit row); rolled back, and raised again, when refused."""
+    try:
+        admit_outline_read(db, caller, datasource_id)
+    except Exception:
+        db.rollback()
+        raise
+    db.commit()
+
+
 def note_for(caller: PageCaller, outcome: FeedOutcome) -> Optional[str]:
     """What ``caller`` is told of the fields the shape names: a server key or an agent, only what the source's own
     description says, since what was or was not in the answer can tell how long a list is."""
@@ -174,6 +203,7 @@ async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx:
 
 
 __all__ = [
-    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "note_for", "record_trial",
+    "OUTLINE_NEEDS_WRITE", "TOO_MANY_TRIES", "TRIAL_KEY", "admit_outline_read", "admit_trial", "answer_of",
+    "dashboard_sources", "note_for", "outline_read_admitted", "record_trial",
     "too_many_tries", "trial_left", "tried_details", "try_feed",
 ]
