@@ -14,7 +14,6 @@ const css = read('app/globals.css')
 const MARKDOWN_SURFACES = [
   'components/widgets/FileWidget/FilePreview.tsx',
   'components/deliverables/blog-editor.tsx',
-  'components/agents/skills/skill-detail-modal.tsx',
   'components/missions/mission-results-panel.tsx',
   'components/chatbot/text-artifact.tsx',
   'components/chatbot/sheet-artifact.tsx',
