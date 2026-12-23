@@ -2,13 +2,16 @@
 KPI API — Command Centre Dashboard Widgets
 ============================================
 
-5 endpoints returning pre-aggregated KPI data for frontend widgets, and the
-operator's read of the daily spend limit (``/daily-spend``, system admin only).
-All workspace-scoped via hybrid auth and gated by require_workspace_admin.
+6 endpoints returning pre-aggregated KPI data for frontend widgets and the Costs
+page, and the operator's read of the daily spend limit (``/daily-spend``, system
+admin only). All workspace-scoped via hybrid auth and gated by require_workspace_admin.
+
+PRD-307 Wave 3: a read that fails is answered 500 with one fixed sentence and logged,
+never as an empty list or $0. A person reading $0 believes nothing was spent.
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,6 +28,9 @@ from core.models.core import LLMUsage, BoardTask
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import StateType
 from services import daily_spend_guard
+from services.llm_usage.reads import per_call_rows
+from services.llm_usage.shapes import RoiSummary
+from services.llm_usage.work_cost import work_cost
 
 logger = logging.getLogger(__name__)
 
@@ -48,20 +54,29 @@ def _parse_period(period: str) -> int:
     return PERIOD_DAYS.get(period, 30)
 
 
+def _utc_days_ago(days: int) -> datetime:
+    """``days`` ago in naive UTC, as ``llm_usage.created_at`` is stored."""
+    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+
+
 # ── Cost Tracker ─────────────────────────────────────────────
+
+COST_TRACKER_NOT_LOADED = "The cost figures could not be loaded. Try again shortly."
+
+
+def _cost_of(rows) -> float:
+    """What these ``llm_usage`` rows cost together."""
+    return float(rows.with_entities(func.sum(LLMUsage.total_cost)).scalar() or 0)
 
 
 def _get_cost_tracker_daily_trend(db, ctx, since):
     """Per-day spend since `since`."""
     # Daily trend
     daily_rows = (
-        db.query(
+        per_call_rows(db, ctx.workspace_id, since)
+        .with_entities(
             cast(LLMUsage.created_at, Date).label("date"),
             func.sum(LLMUsage.total_cost).label("cost"),
-        )
-        .filter(
-            LLMUsage.workspace_id == ctx.workspace_id,
-            LLMUsage.created_at >= since,
         )
         .group_by(cast(LLMUsage.created_at, Date))
         .order_by(cast(LLMUsage.created_at, Date))
@@ -84,15 +99,12 @@ def _get_cost_tracker_top_agents(db, ctx, since):
         Agent.name, LLMUsage.agent_name, func.concat("Agent #", LLMUsage.agent_id)
     ).label("name")
     top_agents_rows = (
-        db.query(
+        per_call_rows(db, ctx.workspace_id, since)
+        .outerjoin(Agent, LLMUsage.agent_id == Agent.id)
+        .filter(LLMUsage.agent_id.isnot(None))
+        .with_entities(
             spender,
             func.sum(LLMUsage.total_cost).label("cost"),
-        )
-        .outerjoin(Agent, LLMUsage.agent_id == Agent.id)
-        .filter(
-            LLMUsage.workspace_id == ctx.workspace_id,
-            LLMUsage.created_at >= since,
-            LLMUsage.agent_id.isnot(None),
         )
         .group_by(spender)
         .order_by(func.sum(LLMUsage.total_cost).desc())
@@ -112,21 +124,17 @@ def get_cost_tracker(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Period spend, daily trend, top 3 agents by cost."""
+    """Period spend, daily trend, top 3 agents by cost.
+
+    Every figure sums the rows the Costs page sums (``per_call_rows``): the OpenRouter
+    activity sync's copies are left out, or each of those dollars would count twice.
+    """
     try:
         days = _parse_period(period)
-        since = datetime.now() - timedelta(days=days)
+        since = _utc_days_ago(days)
 
         # Total spend
-        total_cost = float(
-            db.query(func.sum(LLMUsage.total_cost))
-            .filter(
-                LLMUsage.workspace_id == ctx.workspace_id,
-                LLMUsage.created_at >= since,
-            )
-            .scalar()
-            or 0
-        )
+        total_cost = _cost_of(per_call_rows(db, ctx.workspace_id, since))
 
         daily_trend = _get_cost_tracker_daily_trend(db, ctx, since)
 
@@ -134,15 +142,8 @@ def get_cost_tracker(
 
         # Period-over-period change
         prev_since = since - timedelta(days=days)
-        prev_cost = float(
-            db.query(func.sum(LLMUsage.total_cost))
-            .filter(
-                LLMUsage.workspace_id == ctx.workspace_id,
-                LLMUsage.created_at >= prev_since,
-                LLMUsage.created_at < since,
-            )
-            .scalar()
-            or 0
+        prev_cost = _cost_of(
+            per_call_rows(db, ctx.workspace_id, prev_since).filter(LLMUsage.created_at < since)
         )
 
         change_pct = (
@@ -157,9 +158,31 @@ def get_cost_tracker(
             "period": period,
         }
 
-    except Exception as e:
-        logger.error("KPI cost-tracker failed: %s", e, exc_info=True)
-        return {"total_cost": 0, "change_pct": 0, "daily_trend": [], "top_agents": [], "period": period}
+    except Exception as exc:
+        logger.exception("KPI cost-tracker failed")
+        raise HTTPException(status_code=500, detail=COST_TRACKER_NOT_LOADED) from exc
+
+
+# ── What the work cost (PRD-307 Wave 3) ──────────────────────
+
+ROI_SUMMARY_NOT_LOADED = "What the work cost could not be loaded. Try again shortly."
+
+
+@router.get("/roi-summary", response_model=RoiSummary)
+def get_roi_summary(
+    period: str = Query("30d", regex="^(1d|7d|30d|90d)$"),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> RoiSummary:
+    """What the workspace's work cost over ``period`` and what came of it: the cost of one finished
+    task, Mission and Playbook run, each Playbook's cost, and the spend on work that failed
+    (``services.llm_usage.work_cost``)."""
+    try:
+        cost = work_cost(db, ctx.workspace_id, _utc_days_ago(_parse_period(period)))
+    except Exception as exc:
+        logger.exception("KPI roi-summary failed")
+        raise HTTPException(status_code=500, detail=ROI_SUMMARY_NOT_LOADED) from exc
+    return RoiSummary(period=period, **cost.model_dump())
 
 
 # ── Daily spend limit (PRD-293 US-110) ───────────────────────
@@ -189,6 +212,8 @@ def get_daily_spend(
 
 
 # ── Agent Performance ────────────────────────────────────────
+
+AGENT_PERFORMANCE_NOT_LOADED = "The agents' results could not be loaded. Try again shortly."
 
 
 def _get_agent_performance_rows(db, ctx, since):
@@ -256,9 +281,9 @@ def get_agent_performance(
 
         return {"agents": results, "total_agents": len(results), "period": period}
 
-    except Exception as e:
-        logger.error("KPI agent-performance failed: %s", e, exc_info=True)
-        return {"agents": [], "total_agents": 0, "period": period}
+    except Exception as exc:
+        logger.exception("KPI agent-performance failed")
+        raise HTTPException(status_code=500, detail=AGENT_PERFORMANCE_NOT_LOADED) from exc
 
 
 # ── Playbook Metrics ─────────────────────────────────────────
@@ -294,6 +319,8 @@ def get_playbook_metrics(
 
 
 # ── Approval Gates ───────────────────────────────────────────
+
+APPROVAL_GATES_NOT_LOADED = "The approvals could not be loaded. Try again shortly."
 
 
 def _get_approval_gates_recent(db, ctx, since):
@@ -377,15 +404,9 @@ def get_approval_gates(
             "period": period,
         }
 
-    except Exception as e:
-        logger.error("KPI approval-gates failed: %s", e, exc_info=True)
-        return {
-            "pending_count": 0,
-            "pending_missions": [],
-            "avg_approval_seconds": 0,
-            "recent_count": 0,
-            "period": period,
-        }
+    except Exception as exc:
+        logger.exception("KPI approval-gates failed")
+        raise HTTPException(status_code=500, detail=APPROVAL_GATES_NOT_LOADED) from exc
 
 
 # ── Decisions Needed (Wave 5) ────────────────────────────────

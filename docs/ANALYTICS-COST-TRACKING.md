@@ -97,6 +97,15 @@ ticket session, at launch for a Runtime Canvas terminal (`usage_before`), so a
 lane `board_task`) and `TerminalClosed` (interactive, lane `session`).
 Host contract 0.5.0.
 
+## What the work cost (PRD-307 Wave 3, 2026-12-22)
+
+`services/llm_usage/work_cost.py` places each of these rows on the ticket, Mission or Playbook run its `execution_id`
+names, and sums the spend by what came of that work: finished, failed, stopped (cancelled or closed), open, and other
+(chats, check-ins, terminal sessions, embeddings, work deleted since). The five add up to the page's total cost. The cost of
+one finished piece of work is everything spent on the work that ended, divided by the pieces that finished; a piece
+run on a subscription alone has no dollar figure and is left out of the average. `GET /api/kpi/roi-summary` and
+`platform_get_cost_breakdown` with `group_by: work` give the same figures. The rules are in PRD-307 §11.
+
 ## What the page must never do again
 
 - sum the OpenRouter activity-sync rows (`request_type='activity_sync'`) with
@@ -106,5 +115,7 @@ Host contract 0.5.0.
 - read the cumulative `Agent.model_usage_stats` blob for a period view — the
   Agents and LLM & Costs tabs use `/api/analytics/llm/usage?group_by=agent`
   for the selected period;
+- answer a failed read with $0 or an empty list — the `/api/kpi` routes answer 500 with one fixed sentence, and the
+  page says the figures did not load;
 - merge the same vendor model served by two providers into one line — every
   chart, table and projection is keyed by route (`<model>@<provider>`).

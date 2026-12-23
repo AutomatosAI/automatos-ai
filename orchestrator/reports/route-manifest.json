@@ -1,5 +1,5 @@
 {
-  "route_count": 1189,
+  "route_count": 1190,
   "routes": [
     {
       "method": "GET",
@@ -1872,6 +1872,10 @@
     {
       "method": "GET",
       "path": "/api/kpi/playbook-metrics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kpi/roi-summary"
     },
     {
       "method": "GET",

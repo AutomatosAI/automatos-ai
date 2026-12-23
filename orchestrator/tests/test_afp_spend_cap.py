@@ -329,6 +329,86 @@ def test_the_owners_notice_is_there_after_the_session_closes(new_session, world)
     assert titles == ["A product workspace reached its monthly cap: acme-store"]
 
 
+def _titles(new_session, world):
+    s = new_session()
+    try:
+        return s.execute(text("SELECT title FROM notifications WHERE workspace_id = CAST(:o AS uuid)"),
+                         {"o": world.owner}).scalars().all()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("broken", ["_insert_in_app", "dispatch"])
+def test_a_notice_that_reached_nobody_is_sent_by_the_next_meter_run(new_session, world, monkeypatch, broken):
+    """The workspace is at its cap, so no debit follows: the meter's own run has to try again."""
+    from core.services.notification_dispatcher import NotificationDispatcher
+
+    def fails(*args, **kwargs):
+        raise RuntimeError("the insert failed")
+
+    _spend(new_session, world.customer, 100)
+    s = new_session()
+    with monkeypatch.context() as patch:
+        patch.setattr(NotificationDispatcher, broken, fails)
+        assert caps.check_cap_notices(s, world.customer) is None
+    s.close()
+    assert _titles(new_session, world) == []
+    for _ in range(2):  # and it is sent once
+        s = new_session()
+        meter.meter_pending(s)
+        s.close()
+    assert _titles(new_session, world) == ["A product workspace reached its monthly cap: acme-store"]
+
+
+def test_a_notice_the_owner_turned_off_is_not_tried_again(new_session, world):
+    _spend(new_session, world.customer, 100)
+    s = new_session()
+    s.execute(text("INSERT INTO notification_preferences (workspace_id, event_type, destination) "
+                   "VALUES (CAST(:o AS uuid), 'credits_exhausted', 'silent')"), {"o": world.owner})
+    s.commit()
+    assert caps.check_cap_notices(s, world.customer) == caps.LEVEL_REACHED
+    assert world.customer not in caps.owed(s) and _titles(new_session, world) == []
+    s.close()
+
+
+def test_an_owed_notice_waits_until_the_spend_is_near_the_cap_again(new_session, world, monkeypatch):
+    told = []
+    monkeypatch.setattr(caps, "_notify_owner", lambda db, ws, level, spent, cap: told.append(level))
+    _spend(new_session, world.customer, 10)
+    s = new_session()
+    s.execute(text("UPDATE product_workspace_spend SET notified_level = -1 WHERE workspace_id = CAST(:w AS uuid)"),
+              {"w": world.customer})
+    s.commit()
+    assert caps.check_cap_notices(s, world.customer) is None and told == []
+    s.close()
+
+
+@pytest.mark.parametrize("cap", [40, None])
+def test_setting_the_cap_keeps_a_setting_saved_at_the_same_time(new_session, world, monkeypatch, cap):
+    from services import product_lifecycle
+
+    s, other = new_session(), new_session()
+    s.execute(text("UPDATE workspaces SET settings = settings || '{\"product_credit_cap\": 70}'::jsonb "
+                   "WHERE id = CAST(:c AS uuid)"), {"c": world.customer})
+    s.commit()
+    real = product_lifecycle.cap_changed
+
+    def saved_between(db, workspace_id):  # set_cap has read the row, and has not written it yet
+        other.execute(text("UPDATE workspaces SET settings = settings || '{\"integration\": \"on\"}'::jsonb "
+                           "WHERE id = CAST(:c AS uuid)"), {"c": world.customer})
+        other.commit()
+        real(db, workspace_id)
+
+    monkeypatch.setattr(product_lifecycle, "cap_changed", saved_between)
+    answer = product_lifecycle.set_cap(s, s.get(Product, uuid.UUID(world.product)), world.customer, cap)
+    settings = other.execute(text("SELECT settings FROM workspaces WHERE id = CAST(:c AS uuid)"),
+                             {"c": world.customer}).scalar()
+    s.close()
+    other.close()
+    assert answer["credit_cap"] == cap and settings.get("product_credit_cap") == cap
+    assert settings["integration"] == "on" and settings["source_external_id"] == "acme-store"
+
+
 def test_a_new_month_starts_with_nothing_spent_and_no_notice_sent(new_session, world):
     s = new_session()
     s.execute(text("INSERT INTO product_workspace_spend (workspace_id, month, credits, notified_level) VALUES "
