@@ -32,6 +32,13 @@ second one.
   cannot be deleted until its test run ends."
 - **Compare** shows two versions side by side, lines added and removed; by default the live version
   against the newest draft.
+- **HARNESS's note and Clear this note (PRD-317):** when HARNESS writes a draft, it records a one-line
+  note (`change_note`) and its `aim` (problem and predicted cases) before the draft, and shows that note on
+  its Approvals card. A system admin can clear a HARNESS-authored note and `aim` on any version (draft,
+  live, or archived) via **Clear this note** (`DELETE /api/admin/prompts/{id}/versions/{version_id}/note`),
+  which writes a `prompts:clear_note` audit row without storing the old text and refuses non-HARNESS
+  versions (including seeded versions). Any Approvals card already raised keeps its own copy, and more
+  people can read Approvals than Settings, Prompts.
 
 ## What a version must keep
 

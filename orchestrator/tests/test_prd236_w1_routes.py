@@ -618,7 +618,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # person who made each server key; the guard follows it.
     minted_by = (versions / "prd300_key_minted_by_20261223.py").read_text()
     assert 'down_revision = "prd300_credential_servers_20261223"' in minted_by
-    assert 'EXPECTED_HEAD = "prd300_key_minted_by_20261223"' in guard
+    # 2026-12-23 (PRD-317 §5.3): prd317_prompt_version_aim_20261223 chains onto prd300_key_minted_by_20261223 —
+    # HARNESS's aim JSONB column on system_prompt_versions; the guard follows it.
+    prompt_aim = (versions / "prd317_prompt_version_aim_20261223.py").read_text()
+    assert 'down_revision = "prd300_key_minted_by_20261223"' in prompt_aim
+    assert 'EXPECTED_HEAD = "prd317_prompt_version_aim_20261223"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

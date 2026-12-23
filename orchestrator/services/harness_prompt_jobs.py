@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -139,18 +140,22 @@ def evidence_again(db: Any, workspace_id: str, payload: Mapping[str, Any]) -> Op
     return Asked(evidence, values)
 
 
-def _propose_payload(payload: Mapping[str, Any], evidence: Any, draft: Any, run_id: UUID, poll: int) -> Dict[str, Any]:
-    return {"run_id": payload["run_id"], "window": payload.get("window"), "seq": payload["seq"],
-            "slug": evidence.slug, "prompt_id": str(evidence.prompt_id), "test_run_id": str(run_id),
-            "draft_version": draft.version_number, "live_version": evidence.live_version,
-            "name": evidence.name, "evidence": evidence.summary(), "poll": poll}
+def _propose_payload(payload: Mapping[str, Any], evidence: Any, draft: Any, run_id: UUID, poll: int,
+                     note: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    out = {"run_id": payload["run_id"], "window": payload.get("window"), "seq": payload["seq"],
+           "slug": evidence.slug, "prompt_id": str(evidence.prompt_id), "test_run_id": str(run_id),
+           "draft_version": draft.version_number, "live_version": evidence.live_version,
+           "name": evidence.name, "evidence": evidence.summary(), "poll": poll}
+    if note is not None:
+        out["note"] = dict(note)
+    return out
 
 
 def _queue_first_look(db: Any, run: Any, *, payload: Mapping[str, Any], evidence: Any, draft: Any,
-                      workspace_id: str) -> None:
+                      workspace_id: str, note: Optional[Mapping[str, Any]] = None) -> None:
     """The draft test's first look, in the transaction that starts the test."""
-    enqueue(db, PROPOSE_KIND, _propose_payload(payload, evidence, draft, run.id, 1), workspace_id=workspace_id,
-            key=f"{run.id}:1", run_at=_later(VERDICT_POLL_SECONDS))
+    enqueue(db, PROPOSE_KIND, _propose_payload(payload, evidence, draft, run.id, 1, note=note),
+            workspace_id=workspace_id, key=f"{run.id}:1", run_at=_later(VERDICT_POLL_SECONDS))
 
 
 def save_and_test(db: Any, workspace_id: str, payload: Mapping[str, Any], evidence: Any, text: str) -> Optional[UUID]:
@@ -161,15 +166,18 @@ def save_and_test(db: Any, workspace_id: str, payload: Mapping[str, Any], eviden
     card was raised, a run started or another version went live meanwhile."""
     from core.services import prompt_versions
     from core.services.prompt_route_check import SystemRun, route_now, start_system_run
+    from services.harness_prompt_draft import resolve_note_for_evidence
     from services.harness_prompt_evidence import HARNESS_AUTHOR
 
     if evidence_again(db, workspace_id, payload) is None:
         logger.info("[HARNESS] %s: HARNESS may no longer act on it since its draft was written; the draft is "
                     "not saved", evidence.slug)
         return None
+    resolved_note = resolve_note_for_evidence(getattr(text, "note", None), evidence.failing)
+    change_note = resolved_note.change_note(evidence.run_id) if resolved_note else DRAFT_NOTE.format(run_id=evidence.run_id)
+    aim = resolved_note.aim_dict() if resolved_note else None
     try:
-        draft = prompt_versions.save_draft(db, evidence.prompt_id, text, DRAFT_NOTE.format(run_id=evidence.run_id),
-                                           HARNESS_AUTHOR)
+        draft = prompt_versions.save_draft(db, evidence.prompt_id, str(text), change_note, HARNESS_AUTHOR, aim=aim)
     except prompt_versions.PromptChangeRefused as refusal:
         logger.warning("[HARNESS] The draft of %s was not saved (%s); no card", evidence.slug, refusal.message)
         return None
@@ -181,7 +189,8 @@ def save_and_test(db: Any, workspace_id: str, payload: Mapping[str, Any], eviden
     wanted = SystemRun(prompt_id=evidence.prompt_id, slug=evidence.slug, draft_version_id=draft.id,
                        live_version_id=evidence.live_version_id, route=route)
     first_look = functools.partial(_queue_first_look, payload=payload, evidence=evidence, draft=draft,
-                                   workspace_id=workspace_id)
+                                   workspace_id=workspace_id,
+                                   note=resolved_note.card_dict() if resolved_note else None)
     run = start_system_run(db, wanted, workspace_id, first_look)
     if run is None:
         logger.warning("[HARNESS] Draft v%s of %s: its test could not start; no card", draft.version_number,
@@ -203,7 +212,10 @@ async def draft_one(workspace_id: str, payload: Mapping[str, Any]) -> Optional[U
         return None
     key = f"{payload['run_id']}:{asked.evidence.slug}"
     try:
-        text = await write_draft(asked.values, workspace_id, key)
+        if "failing" in inspect.signature(write_draft).parameters:
+            text = await write_draft(asked.values, workspace_id, key, failing=asked.evidence.failing)
+        else:
+            text = await write_draft(asked.values, workspace_id, key)
     except Exception:
         logger.exception("[HARNESS] The draft of %s could not be written; no card", asked.evidence.slug)
         return None
@@ -275,7 +287,10 @@ def _raise_card(db: Any, workspace_id: str, payload: Mapping[str, Any], run: Any
     if live is None or draft is None:
         logger.warning("[HARNESS] A version tested for %s is gone; no card", payload.get("slug"))
         return None
-    evidence = card_evidence(payload["evidence"], run, line_diff(live.content, draft.content), draft.version_number)
+    raw_note = payload.get("note")
+    note = raw_note if (isinstance(raw_note, Mapping) and (draft.change_note or draft.aim)) else None
+    evidence = card_evidence(payload["evidence"], run, line_diff(live.content, draft.content), draft.version_number,
+                             note=note)
     return propose(db, workspace_id, int(payload["run_id"]), int(payload["seq"]), slug=str(payload["slug"]),
                    draft_version=draft.version_number, live_version=int(payload["live_version"]),
                    rationale=rationale_of(payload, run), diagnosis={"window": payload.get("window")},

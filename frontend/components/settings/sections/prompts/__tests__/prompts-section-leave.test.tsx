@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({
   listPrompts: vi.fn(), listCategories: vi.fn(), getPrompt: vi.fn(), listVersions: vi.fn(), listChanges: vi.fn(),
   saveDraft: vi.fn(), makeLive: vi.fn(), rollBack: vi.fn(), resetToDefault: vi.fn(), deleteDraft: vi.fn(),
+  clearHarnessNote: vi.fn(),
   compareVersions: vi.fn(), listTestCases: vi.fn(), addTestCase: vi.fn(), editTestCase: vi.fn(), deleteTestCase: vi.fn(),
   estimateTestRun: vi.fn(), startTestRun: vi.fn(), listTestRuns: vi.fn(), getTestRun: vi.fn(),
 }))

@@ -125,6 +125,7 @@ class SystemPromptVersion(Base):
     version_number = Column(Integer, nullable=False)
     content = Column(Text, nullable=False)
     change_note = Column(String(CHANGE_NOTE_MAX_CHARS), nullable=True)
+    aim = Column(JSONB, nullable=True)  # PRD-317 §5.3: {"problem": str, "predicted": [case_id, ...]}
     status = Column(
         String(20),
         nullable=False,
@@ -383,6 +384,7 @@ class PromptVersionResponse(BaseModel):
     version_number: int
     content: str
     change_note: Optional[str] = None
+    aim: Optional[Dict[str, Any]] = None
     status: str
     created_by: Optional[str] = None
     created_by_name: Optional[str] = None  # the person's display name; None: "system", or no such person

@@ -226,6 +226,7 @@ PRODUCT_ROUTES_MODULE = "api.products"
 ADMIN_GATED_IN_HANDLER = {
     ("DELETE", "/api/admin/plugins/{plugin_id}"),
     ("DELETE", "/api/admin/prompts/{prompt_id}/versions/{version_id}"),
+    ("DELETE", "/api/admin/prompts/{prompt_id}/versions/{version_id}/note"),
     ("DELETE", "/api/admin/workspaces/{workspace_id}"),
     ("DELETE", "/api/marketplace/items/{item_id}"),
     ("POST", "/api/admin/plugins/backfill-categories"),

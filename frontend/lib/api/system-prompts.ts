@@ -19,11 +19,17 @@ function at(promptId: string): string {
   return promptId.startsWith('/') ? promptId : `${BASE}/${promptId}`
 }
 
+export interface PromptVersionAim {
+  problem: string
+  predicted: string[]
+}
+
 export interface PromptVersion {
   id: string
   version_number: number
   content: string
   change_note: string | null
+  aim?: PromptVersionAim | null
   status: 'draft' | 'active' | 'archived'
   created_by: string | null
   /** The display name of the person who saved it; null when the system did, or the person no longer exists. */
@@ -140,6 +146,10 @@ export function resetToDefault(promptId: string, reason: string): Promise<Prompt
 
 export function deleteDraft(promptId: string, versionId: string): Promise<null> {
   return apiClient.request<null>(`${at(promptId)}/versions/${versionId}`, { method: 'DELETE' })
+}
+
+export function clearHarnessNote(promptId: string, versionId: string): Promise<PromptVersion> {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/versions/${versionId}/note`, { method: 'DELETE' })
 }
 
 /**
