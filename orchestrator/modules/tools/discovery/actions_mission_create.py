@@ -95,7 +95,9 @@ def register_mission_create_action(registry: ActionRegistry) -> None:
             "Launch an autonomous multi-agent mission. The coordinator decomposes the "
             "goal into tasks, assigns agents, and orchestrates execution. "
             "Use for complex work requiring multiple agents: research, content creation, "
-            "code generation, audits. For single-agent tasks, use platform_create_task instead."
+            "code generation, audits. For single-agent tasks, use platform_create_task instead. "
+            "Setting up the workspace needs no mission, however many agents or dashboards it takes: call "
+            "platform_create_agent once for each agent."
         ),
         category="missions",
         parameters=_CREATE_MISSION_PARAMETERS,

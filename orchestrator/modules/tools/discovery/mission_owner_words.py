@@ -21,6 +21,11 @@ on …" got Auto's "Each step will pause for your approval before proceeding." a
 question; the owner's "Yes — that's what I asked for. Go ahead." made #0033, read
 alone, with no check, and it ran start to finish in a minute. A go-ahead takes the
 check from the message before it, or from Auto's own last reply that promised it.
+
+23 Dec 2026: "Yes this is great let's do it." took up the plan Auto had just written for the
+request the owner made four messages before, and their latest two messages held neither, so
+every goal Auto wrote was refused, their own request word for word included. The reply of
+Auto's the owner takes up is what they asked for too (``reply_taken_up``).
 """
 from __future__ import annotations
 
@@ -41,6 +46,9 @@ LETS_IT_RUN = re.compile(r"\blet it run\b|\bno need to check\b|\bdon'?t (?:check
 # F308 (night 9): the owner saying go ahead to what they, or Auto, said just before.
 GOES_AHEAD = re.compile(r"\b(?:yes|yep|yeah|sure|ok(?:ay)?|go ahead|go on|do it|please do|do that|launch it|"
                         r"start it|run it|approve\w*)\b|\bthat'?s (?:what i asked|it|right)\b", re.I)
+# "I'm not sure" and "No, don't do it" are no go-ahead, whatever words they hold.
+HOLDS_BACK = re.compile(r"\bnot\s+(?:\w+\s+)?sure\b|\b(?:don['’]?t|do not|never)\s+(?:do|start|run|launch|go|approve)\b"
+                        r"(?:\s+(?:it|that|this|ahead|on)\b)?", re.I)
 # Auto's reply saying the steps won't wait ("each step runs without stopping") promises no check.
 NO_PAUSE = re.compile(r"\b(?:won'?t|will not|doesn'?t|does not|don'?t|do not|not|never|no need to)\s+(?:\w+\s+){0,2}?"
                       r"(?:paus|stop|wait|check)\w*|\bwithout (?:stopping|pausing|waiting|checking)\b"
@@ -92,6 +100,13 @@ def autos_last_words(db: Session, workspace_id: Any, params: Dict[str, Any]) -> 
     if chat_id is None:
         return ""
     return autos_last_reply(db, workspace_id, OwnerTurn(latest="", earlier="", cards=(), chat_id=chat_id))
+
+
+def reply_taken_up(db: Session, workspace_id: Any, params: Dict[str, Any], said: Sequence[str]) -> str:
+    """Auto's last reply in the chat the call came from when the owner's latest words take it
+    up ("Yes this is great let's do it."), else ""."""
+    latest = HOLDS_BACK.sub(" ", said[0]) if said else ""
+    return autos_last_words(db, workspace_id, params) if GOES_AHEAD.search(latest) else ""
 
 
 def asks_for_checks(said: Sequence[str], autos_reply: str = "") -> bool:
