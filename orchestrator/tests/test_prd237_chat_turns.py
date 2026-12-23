@@ -123,7 +123,7 @@ def test_producer_exception_becomes_error_frame():
 def test_registry_without_redis_is_honest_about_unknown_turns():
     async def scenario():
         reg = _local_registry()
-        return await reg.request_cancel("nobody"), await reg.is_in_flight("nobody"), await reg.cancel_requested("nobody")
+        return await reg.request_cancel("nobody"), await reg.is_in_flight("nobody"), await reg.cancel_requested("nobody", since=0.0)
 
     cancelled, in_flight, requested = asyncio.run(scenario())
     assert cancelled is False

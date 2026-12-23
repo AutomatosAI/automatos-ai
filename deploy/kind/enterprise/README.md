@@ -21,7 +21,7 @@ deploy/kind/enterprise/enterprise.sh expose
 
 `expose` uses `tailscale serve`, never Funnel, so only your tailnet reaches it, with a certificate browsers accept. It lasts until `unexpose` or `down`, also while the install is stopped. Where Tailscale refuses your user, they print the commands to run as root.
 
-No model key is set. Add one in **Settings → Models** before you talk to an agent. Model calls cost what they always cost.
+No model key is set. Add one in **Settings → Models** before you talk to an agent. Saved in the default workspace, it is also the key of the install's own calls (`PLATFORM_KEY_WORKSPACE_ID` in `values.yaml`). Memory and document search need an embedding provider's key too: OpenRouter's, unless you change the provider. Model calls cost what they always cost.
 
 These features are off by default in Automatos and on here, to be tested: dashboards and their live telemetry, rooms, interview cards, the MCP server, partner tools and products. `values.yaml` lists them.
 

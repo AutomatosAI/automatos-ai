@@ -54,6 +54,7 @@ from consumers.chatbot.streaming import get_streaming_handler
 from consumers.chatbot.tool_summary import SKIPPED_SUMMARY, tool_result_summary
 from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET as _TOOL_RESULT_TOKEN_BUDGET, logs_what_the_cut_keeps
 from consumers.chatbot.tool_router import get_tool_router
+from consumers.chatbot.turn_work import turn_task  # a Stop ends the turn's model call and tool loop too
 from consumers.chatbot.lean_turn import (  # Wave 2: a lean agent's turn, step by step
     a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_claim_loop_on_a_lean_turn,
     no_pinned_documents_on_a_lean_turn, no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
@@ -1304,7 +1305,7 @@ class StreamingChatService:
             finally:
                 await frames.put(END)
 
-        task = asyncio.create_task(_run())
+        task = turn_task(_run())
         while True:
             item = await frames.get()
             if item is END:
@@ -1896,7 +1897,7 @@ class StreamingChatService:
             await sse_queue.put(self.streaming_handler.format_aisdk_progress(text))
 
         _turn_progress.register(_turn_id, _emit_progress)
-        runner_task = asyncio.create_task(_runner())
+        runner_task = turn_task(_runner())
 
         try:
             while True:
