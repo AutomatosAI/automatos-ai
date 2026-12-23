@@ -328,9 +328,10 @@ def test_header_auth_blocks_security_headers_and_loki_uses_series_metadata(monke
 
 
 class _FakeStreamResp:
-    def __init__(self, status_code: int, chunks: list[bytes]):
+    def __init__(self, status_code: int, chunks: list[bytes], headers: dict | None = None):
         self.status_code = status_code
         self._chunks = chunks
+        self.headers = httpx.Headers(headers or {})
 
     async def __aenter__(self):
         return self
