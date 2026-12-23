@@ -243,9 +243,11 @@ def test_a_new_expiry_date_is_saved_and_recorded(credentials, monkeypatch):
     assert entry.audit_metadata["changes"]["expires_at"] == {"old": None, "new": when.isoformat()}
 
 
-@pytest.mark.parametrize("stored_mode,tested", [("verify-full", "verify-full"), ("disable", "disable"),
-                                                (None, "prefer"), ("", "prefer")])
-def test_the_postgres_test_uses_the_credentials_ssl_mode(monkeypatch, stored_mode, tested):
+@pytest.mark.parametrize("stored,tested", [
+    ({"ssl_mode": "verify-full"}, "verify-full"), ({"ssl_mode": "disable"}, "disable"),
+    ({"ssl": "verify-full"}, "verify-full"),  # the other Postgres credential type's name for it
+    ({}, "prefer"), ({"ssl_mode": ""}, "prefer")])
+def test_the_postgres_test_uses_the_credentials_ssl_mode(monkeypatch, stored, tested):
     from core.credentials import tester as credential_tester
 
     modes = []
@@ -259,8 +261,7 @@ def test_the_postgres_test_uses_the_credentials_ssl_mode(monkeypatch, stored_mod
     monkeypatch.setattr(credential_tester, "postgres_tls", lambda mode, *_a: modes.append(mode))
     monkeypatch.setattr(credential_tester, "operator_host_async", allowed)
     monkeypatch.setattr(credential_tester.asyncpg, "connect", no_connection)
-    data = {"host": "db.example", "database": "d", "user": "u", "password": "p"}
-    data.update({} if stored_mode is None else {"ssl_mode": stored_mode})
+    data = {"host": "db.example", "database": "d", "user": "u", "password": "p", **stored}
     asyncio.run(credential_tester.CredentialTester._test_postgres(NS(), data))
     assert modes == [tested]
 

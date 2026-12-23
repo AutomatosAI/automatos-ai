@@ -203,7 +203,7 @@ class CredentialTester:
         database = data.get('database')
         user = data.get('user')
         password = data.get('password')
-        ssl_mode = data.get('ssl_mode') or 'prefer'  # disable, allow, prefer, require, verify-ca, verify-full
+        ssl_mode = data.get('ssl_mode') or data.get('ssl') or 'prefer'  # disable, allow, prefer, require, verify-ca, verify-full
         allow_unauthorized = data.get('allowUnauthorizedCerts', False)
         
         if not all([host, database, user, password]):
