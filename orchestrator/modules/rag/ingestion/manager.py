@@ -1284,7 +1284,8 @@ class DocumentManager:
         documents_for_s3: List[Dict[str, Any]] = []
 
         # #2120: a rebuild's old chunks go in the transaction that stores the new ones, so a rebuild
-        # that fails leaves the document as searchable as it was.
+        # that fails keeps the old text. (S3 Vectors has no transaction: a failure after the put below
+        # still drops the document's vectors, as before.)
         cursor.execute("DELETE FROM document_chunks WHERE document_id = %s", (document_id,))
         for chunk in filtered_chunks:
             embedding = chunk.embedding

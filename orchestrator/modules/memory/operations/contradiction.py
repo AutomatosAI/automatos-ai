@@ -14,13 +14,13 @@ service.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.security.memory_audience import plans_each_audience_apart
 from modules.memory.injection_filter import is_standing_rule
+from modules.memory.operations.same_fact import one_value_replaced, only_negated, restates, says_all
 
 # Similarity at/above this is a near-duplicate (merge); a contradiction is high
 # subject-overlap with a conflicting value, handled separately.
@@ -64,120 +64,10 @@ def subject_overlap(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
-# "don't" and "isn't" say "not" (#2119); the three whose stem changes are spelled out.
-_NOT = re.compile(r"n['\u2019]t\b", re.IGNORECASE)
-_IRREGULAR = ((re.compile(r"\b(ca)(?=n['\u2019]t\b)", re.IGNORECASE), r"\1n"),
-              (re.compile(r"\bwo(?=n['\u2019]t\b)", re.IGNORECASE), "will"),
-              (re.compile(r"\bcannot\b", re.IGNORECASE), "can not"))
-_INITIALS = re.compile(r"\b(?:[A-Za-z]\.){2,}")
-
-
-def _written(s: str) -> List[str]:
-    """The words as written: "U.K." is one word, and a contracted "not" is a word of its own."""
-    for pattern, spelled in _IRREGULAR:
-        s = pattern.sub(spelled, s)
-    s = _INITIALS.sub(lambda m: m.group().replace(".", "") + " ", _NOT.sub(" not", s))
-    return "".join(c if c.isalnum() else " " for c in s).split()
-
-
-def _words(s: str) -> List[str]:
-    return [word.lower() for word in _written(s)]
-
-
-_ARTICLES = frozenset({"the", "a", "an"})
-
-
-def _telling(s: str) -> List[str]:
-    """The words that say something: all but the articles. An "A" inside the text is a name ("plan A")."""
-    return [word.lower() for i, word in enumerate(_written(s))
-            if word.lower() not in _ARTICLES or (i and word == "A")]
-
-
-_NEGATIONS = frozenset({"not", "no", "never"})
-# What a negation brings with it and adds nothing else: "I do not", "is no longer", "is not … any more".
-_WITH_A_NEGATION = _NEGATIONS | {"do", "does", "did", "longer", "any", "more", "anymore", "now"}
-# What stands before the first of these is what the sentence is about.
-_LINKING = frozenset({"is", "are", "was", "were", "has", "have", "had", "will", "can", "must", "should", "may"})
-# A name after one of these is whom or what the fact is about, or cannot be told from it.
-_ABOUT = frozenset({"for", "to", "from", "at", "with", "by", "of", "about"})
-
-
-def _is_subject(words: List[str], start: int, end: int) -> bool:
-    """The span is what the sentence is about: it opens it ("Acme does …", "The Midnight
-    Garden arrangement …"), alone or after one word ("Customer Acme prefers …"), comes before
-    its "is" or "has" ("The contact at Acme is …"), or owns something ("Bloom's brand voice":
-    ``_words`` splits the possessive into "bloom", "s")."""
-    opens = sum(word not in _ARTICLES for word in words[:start]) <= 1
-    linking = next((i for i, word in enumerate(words) if word in _LINKING), None)
-    owns = end < len(words) and words[end] == "s"
-    return opens or owns or (linking is not None and start < linking)
-
-
-def _names_whom(written: List[str], start: int) -> bool:
-    """The span is a name after "for", "to", "at" …: "Send Acme's invoices to Globex on Monday"."""
-    return start > 0 and written[start - 1].lower() in _ABOUT and written[start][:1].isupper()
-
-
-def _changes(a: List[str], b: List[str]) -> List[Tuple[str, int, int, int, int]]:
-    return [op for op in SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
-
-
-def _one_value_slot(a_text: str, b_text: str) -> bool:
-    """Word by word, the texts each say something different in exactly one place, and
-    that place is a value, not the subject (#1438, #2119).
-
-    A span added on one side only ("…now") is elaboration and does not count, so
-    "staging" → "production now" is one slot. "The owner of Bloom is Mia Chen. Mia …" →
-    "The owner of Initech is Aiko Hooli. Aiko …" is three: different subjects, both kept.
-    "Acme does not want …" → "Initech does not want …" is one slot, but the subject's.
-    """
-    a, b = _written(a_text), _written(b_text)
-    slots = [op for op in _changes(_words(a_text), _words(b_text)) if op[0] == "replace"]
-    if len(slots) != 1:
-        return False
-    _, i1, i2, j1, j2 = slots[0]
-    if _names_whom(a, i1) and _names_whom(b, j1):
-        return False
-    return not (_is_subject(_words(a_text), i1, i2) or _is_subject(_words(b_text), j1, j2))
-
-
-def _mutually_divergent(a_text: str, b_text: str) -> bool:
-    """True when each text asserts a word the other lacks, a short one or a number included
-    ("12 kg" and "10 kg", #2119); an article is no assertion.
-
-    This is what separates a *contradiction* (different value for a shared slot,
-    e.g. "deploy target is staging" vs "…production") from a *near-duplicate*
-    (one restates/elaborates the other). Minimal-pair contradictions are textually
-    near-identical, so text similarity alone cannot tell them apart; mutual divergence can.
-    """
-    sa, sb = set(_telling(a_text)), set(_telling(b_text))
-    return bool(sa - sb) and bool(sb - sa)
-
-
-def _only_added(a_text: str, b_text: str) -> Optional[Set[str]]:
-    """The words one text adds to the other, when it holds all of the other's words in their
-    order (articles aside); None when it does not. Nothing added is the empty set."""
-    shorter, longer = sorted((_telling(a_text), _telling(b_text)), key=len)
-    changes = _changes(shorter, longer)
-    if any(op[0] != "insert" for op in changes):
-        return None
-    return {word for _, _, _, start, end in changes for word in longer[start:end]}
-
-
-def _only_negated(a_text: str, b_text: str) -> bool:
-    """One text is the other with a negation and nothing else: "is open" → "is not open" (#2119)."""
-    added = _only_added(a_text, b_text)
-    return bool(added) and bool(added & _NEGATIONS) and added <= _WITH_A_NEGATION
-
-
 def _is_near_dup(a_text: str, b_text: str, threshold: float = DEFAULT_DUP_THRESHOLD) -> bool:
-    """Near-duplicate = highly similar AND a restatement: one text says all the other does, in
-    its order, and what it adds is not a negation. Any other pair is NOT merged: it goes to the
-    contradiction stage, which keeps both unless one value replaced another."""
-    if similarity(a_text, b_text) < threshold:
-        return False
-    added = _only_added(a_text, b_text)
-    return added is not None and not added & _NEGATIONS
+    """Near-duplicate = highly similar AND a restatement. Any other pair is NOT merged: it goes
+    to the contradiction stage, which keeps both unless one value replaced another."""
+    return similarity(a_text, b_text) >= threshold and restates(a_text, b_text)
 
 
 @dataclass
@@ -205,8 +95,8 @@ def group_near_duplicates(
 ) -> List[List[Dict[str, Any]]]:
     """Greedy single-link grouping of near-duplicate memories.
 
-    Mutually-divergent pairs (contradictions) are never grouped here even when
-    textually similar — they are resolved in the contradiction stage instead.
+    A pair that says different things is never grouped here even when textually
+    similar — it is left to the contradiction stage instead.
     """
     groups: List[List[Dict[str, Any]]] = []
     for m in memories:
@@ -223,40 +113,33 @@ def group_near_duplicates(
 
 def merge_group(group: List[Dict[str, Any]]) -> MergeGroup:
     """Pick the canonical (a standing rule, then highest importance, then newest) and record
-    provenance. A standing rule is never folded away: its owner stated it (#2119)."""
+    provenance. Only a memory whose every word the canonical has is folded in, and a standing
+    rule never is: only its owner retires it, and then it is kept (``modules.memory.retired``)."""
     canonical = max(group, key=lambda m: (is_standing_rule(m), _importance(m), _created(m)))
     merged_from = [str(m.get("id")) for m in group
-                   if m is not canonical and m.get("id") and not is_standing_rule(m)]
+                   if m is not canonical and m.get("id") and not is_standing_rule(m)
+                   and says_all(_text(canonical), _text(m))]
     return MergeGroup(canonical=canonical, merged_from=merged_from)
 
 
 def is_contradiction(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    """Same subject + mutual divergence → conflicting statements.
+    """The same sentence about the same subject, with one value replaced or the whole negated.
 
-    The pair is about the same subject (token overlap ≥ floor) AND each asserts a
-    meaningful token the other lacks (a different value for a shared slot) — so
-    they are resolved by recency+confidence rather than left as two coexisting
-    truths. Text similarity is deliberately NOT used as the upper bound: a
-    minimal-pair contradiction ("…staging" vs "…production") is near-identical
-    textually yet still a contradiction.
+    Text similarity is deliberately NOT used as the upper bound: a minimal-pair contradiction
+    ("…staging" vs "…production") is near-identical textually yet still a contradiction.
 
-    #1438: and the different value sits in ONE slot that is not the subject. Facts
-    written to one template about different subjects ("The owner of Bloom is Mia
-    Chen" / "The owner of Initech is Aiko Hooli"; "Acme does not want …" / "Initech
-    does not want …") share most words and each has words the other lacks, so they
-    passed as a contradiction and the older was deleted. Now both are kept. Where the
-    rule cannot tell (two slots changed at once; a sentence that opens with its value,
-    "Alice is on call" / "Bob is on call"), both are kept too: a stale fact stays
-    rather than a true one being deleted.
-
-    #2119: a text that is the other with a negation and nothing else contradicts it too.
+    #1438, #2119: the value sits in ONE place, and the sentence says it is a value, not whom or
+    what it is about. Facts written to one template ("The owner of Bloom is Mia Chen" / "The owner
+    of Initech is Aiko Hooli"; "Our customer Acme prefers …" / "Our customer Globex prefers …")
+    share most words, and the older used to be deleted. Where the rule cannot tell (two places
+    changed; a sentence that opens with its value, "Alice is on call" / "Bob is on call"; a newer
+    one that is narrower, "30 kg for freight"), both are kept: a stale fact stays rather than a
+    true one being deleted.
     """
     ta, tb = _text(a), _text(b)
-    if _only_negated(ta, tb):
-        return True
     if subject_overlap(ta, tb) < DEFAULT_SUBJECT_OVERLAP:
         return False
-    return _mutually_divergent(ta, tb) and _one_value_slot(ta, tb)
+    return one_value_replaced(ta, tb) or only_negated(ta, tb)
 
 
 def resolve_contradiction(a: Dict[str, Any], b: Dict[str, Any]) -> Supersession:
@@ -289,7 +172,7 @@ def select_promotions(
 
 def _supersessions(survivors: List[Dict[str, Any]]) -> List[Supersession]:
     """The contradictions among ``survivors``, each pair compared once. A fact already replaced
-    replaces nothing, and a standing rule is never the one to go: only its owner retires it (#2119)."""
+    replaces nothing, and a standing rule is never the one to go (#2119, as in ``merge_group``)."""
     found: List[Supersession] = []
     gone: Set[int] = set()
     for i, a in enumerate(survivors):
@@ -331,7 +214,8 @@ def plan_consolidation(
     for theirs in by_person.values():
         merges = [merge_group(group) for group in group_near_duplicates(theirs, dup_threshold)]
         plan.merges += [merge for merge in merges if merge.merged_from]
-        survivors = [merge.canonical for merge in merges]
+        folded = {id_ for merge in merges for id_ in merge.merged_from}
+        survivors = [m for m in theirs if str(m.get("id")) not in folded]
         replaced = _supersessions(survivors)
         plan.supersessions += replaced
         gone = {id(s.loser) for s in replaced}

@@ -60,6 +60,12 @@ def test_the_workspaces_shared_facts_are_still_tidied_together():
 @pytest.mark.parametrize("older,newer", [
     ("Customer Acme prefers invoices by email", "Customer Globex prefers invoices by email"),
     ("The client Acme wants a weekly report on Monday", "The client Globex wants a weekly report on Monday"),
+    ("Our customer Acme prefers invoices by email", "Our customer Globex prefers invoices by email"),
+    ("Our biggest customer Acme pays by card", "Our biggest customer Globex pays by card"),
+    ("The user's client Acme prefers invoices by email", "The user's client Globex prefers invoices by email"),
+    ("Customers in Leeds pay by card", "Customers in York pay by card"),
+    ("Deliveries on Monday go to Leeds", "Deliveries on Friday go to Leeds"),
+    ("The report is sent to our customer Acme by email", "The report is sent to our customer Globex by email"),
     ("The primary contact at Acme is Dana Ruiz", "The primary contact at Globex is Dana Ruiz"),
     ("Send the monthly invoices to Acme on Monday", "Send the monthly invoices to Globex on Monday"),
     ("Invoice 12 was paid by bank transfer in May", "Invoice 14 was paid by bank transfer in May"),
@@ -91,7 +97,12 @@ def test_an_agents_older_note_still_gives_way_to_the_rule():
     ("The parcel weight limit is 12 kg", "The parcel weight limit is 10 kg"),
     ("The team's daily stand-up is at 10", "The team's daily stand-up is at 11"),
     ("The free delivery area is the UK", "The free delivery area is the EU"),
-    ("The client is on plan A this year", "The client is on plan B this year"),
+    ("The project deadline is on March 1st", "The project deadline is on March 3rd"),
+    ("The user prefers Slack over email", "The user prefers Teams over email"),
+    ("Acme has 40 employees in Leeds", "Acme has 50 employees in Leeds"),
+    ("The sync is scheduled for Monday", "The sync is scheduled for Friday"),
+    ("Acme uses Slack for support", "Acme does not use Slack for support"),
+    ("Acme doesn't use Slack for support", "Acme uses Slack for support"),
     ("The office is open on bank holidays", "The office is not open on bank holidays"),
     ("The office is not open on bank holidays", "The office is open on bank holidays"),
     ("The office is open on bank holidays", "The office isn't open on bank holidays"),
@@ -105,6 +116,39 @@ def test_a_correction_replaces_the_older_fact_however_important_it_was(older, ne
     assert _deleted(_m("old", older, 1, importance=importance), _m("new", newer, 2)) == ["old"]
 
 
+@pytest.mark.parametrize("general,narrower", [
+    ("The parcel weight limit is 12 kg", "The parcel weight limit is 30 kg for freight customers"),
+    ("The cancellation notice period is 30 days",
+     "The cancellation notice period is 90 days for customers on multi year contracts"),
+    ("The office in Leeds has 4 desks", "The office in Leeds has 9 desks in the upstairs annexe for contractors"),
+    ("The office is open on bank holidays", "The office is open on bank holidays except Christmas"),
+    ("Acme has an office in Leeds", "Acme has an office in Leeds and York"),
+    ("Invoices are due after 30 days", "Invoices are due after 30 days, or 60 for Acme"),
+])
+@pytest.mark.parametrize("importance", [0.1, 0.9])
+def test_a_general_fact_and_a_narrower_one_are_both_kept(general, narrower, importance):
+    a, b = _m("a", general, 1, importance=importance), _m("b", narrower, 2)
+    assert _deleted(a, b) == []
+    assert _deleted({**a, "created_at": "2026-12-03"}, b) == []
+
+
+def test_an_exception_to_a_rule_is_kept_beside_it():
+    rule = _m("rule", MONDAY, 1, scope="workspace", **RULE)
+    for importance in (0.1, 0.9):
+        assert _deleted(rule, _m("note", MONDAY + " except to Acme", 2, importance, scope="workspace")) == []
+
+
+def test_a_fold_never_loses_a_word():
+    short, longer = "The user likes short answers", "The user likes short polite answers"
+    assert _deleted(_m("short", short, 1, 0.9), _m("longer", longer, 2)) == []
+    assert _deleted(_m("short", short, 1), _m("longer", longer, 2)) == ["short"]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "The", "...", "\u4f1a\u8bae\u5728\u5468\u4e00"])
+def test_a_text_with_few_words_or_none_is_left_alone(text):
+    assert _deleted(_m("a", text, 1), _m("b", "The office is open", 2), _m("c", None, 3)) == []
+
+
 def test_a_negation_that_says_more_than_no_is_kept_beside_the_fact():
     assert _deleted(_m("a", "The office is open on bank holidays", 1, importance=0.9),
                     _m("b", "The office is not open on bank holidays in May", 2)) == []
@@ -115,8 +159,7 @@ def test_a_negation_that_says_more_than_no_is_kept_beside_the_fact():
     "The smoke-ventilation contractor for InBuildUK is the UK firm!",
 ])
 def test_a_restatement_still_folds_into_one(again):
-    assert _deleted(_m("a", "The smoke ventilation contractor for InBuildUK is a UK firm.", 1, importance=0.9),
-                    _m("b", again, 2)) == ["b"]
+    assert _deleted(_m("a", "The smoke ventilation contractor for InBuildUK is a UK firm.", 1), _m("b", again, 2)) == ["a"]
 
 
 def test_a_fact_that_was_replaced_replaces_nothing_itself():
