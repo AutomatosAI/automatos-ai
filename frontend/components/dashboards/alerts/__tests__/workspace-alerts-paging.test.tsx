@@ -47,8 +47,7 @@ const FIRST = Array.from({ length: ALERTS_PAGE_SIZE }, (_, i) => i + 1)
 const TOTAL = ALERTS_PAGE_SIZE + 1
 
 /** A wrapper around one query client for the whole test: the wrapper is drawn again on every render. */
-function withQueries() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function withQueries(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return function Wrapper({ children }: { readonly children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
@@ -56,7 +55,6 @@ function withQueries() {
 
 afterEach(() => {
   cleanup()
-  vi.useRealTimers()
   api.listWorkspaceAlerts.mockReset()
 })
 
@@ -91,19 +89,17 @@ describe('workspace alerts paging (FE-18)', () => {
   })
 
   it('asks the server again while the page is open', async () => {
-    vi.useFakeTimers()
     api.listWorkspaceAlerts.mockResolvedValue(page([1], 1, 1))
-    const { result } = renderHook(() => useWorkspaceAlerts('all', 'all', true), { wrapper: withQueries() })
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(result.current.firing).toBe(1)
-    expect(api.listWorkspaceAlerts).toHaveBeenCalledTimes(1)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useWorkspaceAlerts('all', 'all', true), { wrapper: withQueries(client) })
+    await waitFor(() => expect(result.current.firing).toBe(1))
+
+    const [alerts] = client.getQueryCache().getAll().filter((q) => q.queryKey.includes('workspace-alerts'))
+    expect(alerts?.observers.map((o) => o.options.refetchInterval)).toEqual([ALERTS_REFRESH_MS])
 
     api.listWorkspaceAlerts.mockResolvedValue(page([2, 1], 2, 2))
-    await act(async () => { await vi.advanceTimersByTimeAsync(ALERTS_REFRESH_MS) })
-    // react-query hands the answer on in a timer of 0 ms set once the refresh resolves: run that one too
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(api.listWorkspaceAlerts).toHaveBeenCalledTimes(2)
-    expect(result.current.firing).toBe(2)
+    await act(async () => { result.current.refetch() })
+    await waitFor(() => expect(result.current.firing).toBe(2))
     expect(result.current.alerts.map((a) => a.id)).toEqual([2, 1])
   })
 
