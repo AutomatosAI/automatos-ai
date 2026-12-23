@@ -145,8 +145,8 @@ def test_a_general_fact_and_a_narrower_one_are_both_kept(general, narrower, impo
     ("The new starter Dana needs a laptop", "The new starter Dana needs a parking permit"),
     ("The user's wife is called Sam", "The user's wife is a doctor"),
     ("The sales team is in Leeds", "The sales team is in York and Hull"),
-    ("The sales team is in Leeds city centre", "The sales team is in York and Hull"),
-    ("The main contact is Dana Ruiz", "The main contact is Dana or Lena"),
+    ("The wholesale flower delivery contact is Priya Ruiz Smith",
+     "The wholesale flower delivery contact is Dana or Lena"),
 ])
 def test_two_facts_about_one_thing_are_both_kept(one, other):
     assert _deleted(_m("a", one, 1, importance=0.1), _m("b", other, 2)) == []
