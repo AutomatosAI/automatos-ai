@@ -21,17 +21,17 @@ from tests.test_prd309_w2_tools_datasources import WS_A, _caller
 NOT_FOR_TELEMETRY = credential_binding.NOT_FOR_TELEMETRY.format(type_name="some_app_api_key")
 
 
-def _bound_before_to_another_credential(db):
+def _bound_before_to_another_credential(session):
     """A datasource bound, before 23 Dec 2026, to a credential not made for telemetry: its row, as it stands."""
-    made = _datasource(db, credential_id=_credential(db, 61, 1, {"token": "tok"}))
-    other = _credential(db, 62, ANOTHER_TYPE, {"api_key": "app-key"})
-    datasources._get_row(db, WS_A, made["id"]).credential_id = other
-    db.commit()
+    made = _datasource(session, credential_id=_credential(session, 61, 1, {"token": "tok"}))
+    other = _credential(session, 62, ANOTHER_TYPE, {"api_key": "app-key"})
+    datasources._get_row(session, WS_A, made["id"]).credential_id = other
+    session.commit()
     return made["id"], other
 
 
 @pytest.mark.parametrize("change", [{"name": "Prom renamed"}, {"is_enabled": False}])
-def test_a_rename_or_a_switch_off_with_the_same_binding_goes_through(db, change):
+def test_a_rename_or_a_switch_off_with_the_same_binding_goes_through(db, change):  # noqa: F811
     datasource_id, other = _bound_before_to_another_credential(db)
 
     updated = update_datasource(db, _caller(WS_A), datasource_id, {**change, "credential_id": other})
@@ -41,7 +41,7 @@ def test_a_rename_or_a_switch_off_with_the_same_binding_goes_through(db, change)
 
 
 @pytest.mark.parametrize("change", [{"base_url": "https://prom.example.com/prometheus"}, {"auth_mode": "header"}])
-def test_the_same_credential_on_a_new_address_or_auth_mode_is_checked_again(db, change):
+def test_the_same_credential_on_a_new_address_or_auth_mode_is_checked_again(db, change):  # noqa: F811
     datasource_id, other = _bound_before_to_another_credential(db)
 
     with pytest.raises(PageProblem) as refused:

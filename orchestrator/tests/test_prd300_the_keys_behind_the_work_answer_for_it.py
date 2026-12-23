@@ -100,6 +100,7 @@ def test_the_maker_of_a_key_that_reworded_the_ticket_may_not_approve_the_agents_
 
     caller = maker_caller(ws, Maker(MAKER_AGENT, AGENT, "Scout", accountable=accountable))
     made = make_dashboard(db, caller, NewDashboard(title=d.TITLE, document=d.document()))
+    db.commit()  # a refused request rolls its session back: what it decides on must be stored first
     dashboard_id, version = made["dashboard"]["id"], made["waiting"]["version"]
     assert admin.post(d.url(dashboard_id, f"/versions/{version}/approve")).status_code == 403
     assert owner.post(d.url(dashboard_id, f"/versions/{version}/approve")).status_code == 200

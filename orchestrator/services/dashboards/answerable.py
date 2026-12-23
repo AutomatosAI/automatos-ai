@@ -17,6 +17,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.auth.clerk_person import clerk_person_row
 from services.dashboards.makers import UNKNOWN_PERSON
 
 KEY_PREFIX = "sdk:"  # modules.tools.execution.key_asks.PRINCIPAL_PREFIX
@@ -32,8 +33,10 @@ def person_named(db: Session, name: Any) -> str:
         return UNKNOWN_PERSON
     if text.isdigit():
         return text
-    column = User.email if "@" in text else User.clerk_user_id
-    row = db.query(User.id).filter(column == text).order_by(User.id).first()
+    if "@" in text:
+        row = db.query(User.id).filter(User.email == text).order_by(User.id).first()
+    else:
+        row = clerk_person_row(db, text)
     return str(row[0]) if row else UNKNOWN_PERSON
 
 

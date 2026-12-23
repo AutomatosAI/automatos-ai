@@ -149,7 +149,9 @@ def test_a_key_with_dashboards_write_reads_an_outline_as_a_trial(db, ws, client_
     answer = _outline(client_for(key, key_scopes=(DASHBOARDS_READ, DASHBOARDS_WRITE)))
 
     assert answer.status_code == 200, answer.text
-    assert asked == [CONNECTION] and _tried(db, ws) == [TRIED]
+    (tried,) = _tried(db, ws)
+    assert asked == [CONNECTION] and {k: v for k, v in tried.items() if k != "maker"} == TRIED
+    assert tried["maker"]["kind"] == "api_key"
 
 
 def test_a_key_of_another_workspace_holding_write_is_not_taken_for_this_ones(db, ws, client_for, asked):

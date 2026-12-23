@@ -81,16 +81,29 @@ def _made_by_key(db, ws, person):
 def _made_by_agent(db, ws, accountable):
     caller = maker_caller(ws, Maker(MAKER_AGENT, str(AGENT), "Scout", accountable=accountable))
     made = make_dashboard(db, caller, NewDashboard(title=d.TITLE, document=d.document()))
+    db.commit()  # a refused request rolls its session back: what it decides on must be stored first
     return made["dashboard"]["id"], made["waiting"]["version"]
 
 
 def test_making_a_key_records_the_person_who_made_it(db, ws):
-    from api.api_keys import ApiKeyCreateRequest, create_api_key
+    """``POST /api/api-keys`` keeps the person who made the key."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api import api_keys as api_keys_api
+    from core.auth.hybrid import get_request_context_hybrid
+    from core.database.database import get_db
 
     ctx, pk = h.member(db, ws, "owner")
-    made = create_api_key(ApiKeyCreateRequest(name="Reports key", permissions=["dashboards:read"]), ctx, db)
+    app = FastAPI()
+    app.include_router(api_keys_api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
+    app.dependency_overrides[api_keys_api.STEP_UP] = lambda: ctx  # a fresh step-up is the route's own test's
+    made = TestClient(app).post("/api/api-keys", json={"name": "Reports key", "permissions": ["dashboards:read"]})
 
-    row = db.query(SdkApiKey.minted_by_user_id).filter(SdkApiKey.id == uuid.UUID(str(made.id))).one()
+    assert made.status_code == 201, made.text
+    row = db.query(SdkApiKey.minted_by_user_id).filter(SdkApiKey.id == uuid.UUID(made.json()["id"])).one()
     assert row[0] == pk
 
 

@@ -133,6 +133,7 @@ def account(monkeypatch):
     monkeypatch.setattr(team_api, "invite_member_to_workspace", invite)
     monkeypatch.setattr(team_api, "AuditService", lambda db: SimpleNamespace(log=lambda **e: effects.audits.append(e)))
     monkeypatch.setattr(api_keys_api, "ApiKeyService", SimpleNamespace(create_api_key=mint))
+    monkeypatch.setattr(api_keys_api, "resolve_user_pk", lambda db, ctx: 1)  # PRD-300: who made the key
     return effects
 
 
