@@ -9,6 +9,7 @@ import { MobileSidebar } from './mobile-sidebar'
 import { Header } from './header'
 import { StudioSidebar, type StudioSidebarProps } from './studio-sidebar'
 import { StudioHeader } from './studio-header'
+import { MAIN_CONTENT_ID, SkipLink } from './skip-link'
 import { AutoWidget } from '../chatbot/chat-widget'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { ThemeFrameSlot } from '@/components/theme-host/theme-frame-slot'
@@ -95,15 +96,24 @@ function StudioDesktopShell({ children, fullBleed, autoWidget, askAutoShown }: D
   // so the inset comes out of its height.
   return (
     <div className="sh-shell safe-bottom" data-ask-auto-room={askAutoRoom(askAutoShown)}>
+      <SkipLink />
       <StudioRail collapsed={collapsed} onToggle={toggleCollapsed} />
       <div className="sh-main">
         <StudioHeader />
         {fullBleed ? (
-          <main className="sh-fullbleed flex-1 min-h-0 flex flex-col">
+          <main
+            id={MAIN_CONTENT_ID}
+            tabIndex={-1}
+            className="sh-fullbleed flex-1 min-h-0 flex flex-col focus:outline-none"
+          >
             {children}
           </main>
         ) : (
-          <main className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16">
+          <main
+            id={MAIN_CONTENT_ID}
+            tabIndex={-1}
+            className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16 focus:outline-none"
+          >
             <motion.div
               initial={false}
               animate={{ opacity: 1, y: 0 }}
@@ -192,6 +202,7 @@ function ClassicShell({ children, fullBleed, autoWidget, askAutoShown, isMobileL
       className={bleed ? 'h-[100dvh] flex flex-col overflow-hidden gradient-bg' : 'min-h-screen gradient-bg overflow-x-hidden'}
       data-ask-auto-room={askAutoRoom(askAutoShown)}
     >
+      <SkipLink />
       {/* Desktop Sidebar — hidden below lg */}
       {!isMobileLayout && (
         <>
@@ -239,8 +250,14 @@ function ClassicShell({ children, fullBleed, autoWidget, askAutoShown, isMobileL
         <Header onMenuClick={handleMenuClick} />
 
         <main
+          id={MAIN_CONTENT_ID}
+          tabIndex={-1}
           data-bleed={bleed ? 'phone' : undefined}
-          className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16'}
+          className={
+            bleed
+              ? 'flex-1 min-h-0 flex flex-col focus:outline-none'
+              : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16 scroll-mt-16 focus:outline-none'
+          }
         >
           <motion.div
             initial={false}
