@@ -76,6 +76,9 @@ describe('the logo variants', () => {
     expect(await within(section).findByAltText('Logo for dark backgrounds')).toHaveAttribute('src', 'blob:variant')
 
     fireEvent.click(within(section).getByRole('button', { name: /Remove/ }))
+    const question = screen.getByRole('alertdialog', { name: 'Remove the logo for dark backgrounds?' })
+    expect(api.delete).not.toHaveBeenCalled()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/documents/brand-kit/logo-dark'))
     expect(await within(section).findByRole('button', { name: /Upload logo for dark backgrounds/ })).toBeInTheDocument()
   })

@@ -33,12 +33,12 @@ describe('the skills filters', () => {
   it('writes the count of the chosen filter in the colour that reads on its fill', async () => {
     render(<WorkspaceSkillsTab />)
     await screen.findByText('Skill 1')
-    const installed = screen.getByRole('button', { name: /^Installed/ })
-    expect(within(installed).getByText('2')).toHaveClass('text-muted-foreground')
+    const added = screen.getByRole('button', { name: /^Added/ })
+    expect(within(added).getByText('2')).toHaveClass('text-muted-foreground')
 
-    fireEvent.click(installed)
-    expect(within(installed).getByText('2')).toHaveClass('text-primary-foreground')
-    expect(within(installed).getByText('2')).not.toHaveClass('text-muted-foreground')
+    fireEvent.click(added)
+    expect(within(added).getByText('2')).toHaveClass('text-primary-foreground')
+    expect(within(added).getByText('2')).not.toHaveClass('text-muted-foreground')
     expect(within(screen.getByRole('button', { name: /^Created here/ })).getByText('1')).toHaveClass('text-muted-foreground')
   })
 })

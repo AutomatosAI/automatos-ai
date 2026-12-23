@@ -214,7 +214,7 @@ describe('the cards of the main column open and close (PRD-315 1.15)', () => {
   it('start closed, each saying its values in one line', async () => {
     await renderClosed()
     expect(openStates()).toEqual(['false', 'false', 'false'])
-    expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update', 'Members may choose, admins install', '1 pinned'])
+    expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update', 'Members may choose, admins add themes', '1 pinned'])
     expect(header('themes-install')).toHaveAttribute('aria-expanded', 'false')
     expect(summaryOf('themes-install')).toBe('Upload a .autotheme file')
   })
@@ -231,7 +231,7 @@ describe('the cards of the main column open and close (PRD-315 1.15)', () => {
     api.getInstalledThemes.mockResolvedValue({ installs: [installRow()] })
     api.getThemeSettings.mockResolvedValue(themeSettings({ membersMayChoose: false, installRole: 'owner', pins: [PIN] }))
     await renderClosed()
-    expect(CARDS.map(summaryOf)).toEqual(['1 theme', 'Members see the workspace default, only the owner installs', 'None pinned'])
+    expect(CARDS.map(summaryOf)).toEqual(['1 theme', 'Members see the workspace default, only the owner adds themes', 'None pinned'])
   })
 
   it('come back as they were left (PRD-315 1.10)', async () => {

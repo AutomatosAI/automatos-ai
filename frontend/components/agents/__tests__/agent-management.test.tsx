@@ -43,8 +43,10 @@ vi.mock('react-intersection-observer', () => ({ useInView: () => [() => {}, true
 vi.mock('@/lib/api-client', () => ({ apiClient: { setCurrentPage: vi.fn() } }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
 vi.mock('@/components/shared/page-header', () => ({
-  PageHeader: ({ title, titleAccent, lede, actions }: { title: string; titleAccent: string; lede: string; actions: ReactNode }) => (
-    <header><h1>{title} {titleAccent}</h1><p>{lede}</p>{actions}</header>
+  PageHeader: ({ eyebrow, title, titleAccent, lede, actions }: {
+    eyebrow: string; title: string; titleAccent: string; lede: string; actions: ReactNode
+  }) => (
+    <header><p>{eyebrow}</p><h1>{title} {titleAccent}</h1><p>{lede}</p>{actions}</header>
   ),
 }))
 vi.mock('@/components/agents/roster/use-roster-data', () => ({

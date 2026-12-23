@@ -82,7 +82,8 @@ function ticket(over: Partial<BoardTask> = {}): BoardTask {
 }
 
 afterEach(() => cleanup())
-beforeEach(() => requestMock.mockReset())
+// In braces: a function handed back to beforeEach is called again as its clean-up, and a mock is one.
+beforeEach(() => { requestMock.mockReset() })
 
 function withQueries() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

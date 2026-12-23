@@ -98,7 +98,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The modules this install offers, switched on or off for this workspace.' },
   { id: 'workspace-appearance', group: 'workspace', label: 'Appearance', icon: 'paintbrush', ...MANAGED, edition: 'all',
     line: 'The themes in this workspace, and the look every member starts from.',
-    words: ['themes', 'workspace look', ...LOOK_WORDS] },
+    words: ['themes', 'look', 'workspace look', ...LOOK_WORDS] },
   { id: 'limits', group: 'workspace', label: 'Limits', icon: 'gauge', ...MANAGED, edition: 'all', installSettings: true,
     line: 'What this workspace may spend on models, and what happens at the limit.', words: ['budget', 'spending'] },
   { id: 'billing', group: 'workspace', label: 'Billing', icon: 'credit-card', ...MANAGERS_ONLY, edition: 'billing',

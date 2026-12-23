@@ -43,7 +43,7 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
   const installs = installed.data ?? []
 
   return (
-    <section aria-label="Themes in this workspace" className="space-y-3">
+    <div className="space-y-3">
       {installs.length === 0 ? (
         <p className="text-sm text-muted-foreground">{NO_INSTALLS}</p>
       ) : (
@@ -64,6 +64,6 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
       )}
       {!canManage && <p className="text-xs text-muted-foreground">{MEMBERS_SEE_ONLY}</p>}
       {canManage && <UpdateCompare install={comparing} onClose={() => setComparing(null)} />}
-    </section>
+    </div>
   )
 }

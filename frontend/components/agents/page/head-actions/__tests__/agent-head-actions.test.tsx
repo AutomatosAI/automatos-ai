@@ -151,7 +151,7 @@ describe('the status control', () => {
     render(<AgentStatusControl />)
     choose('Paused')
     const dialog = await screen.findByTestId('agent-status-confirm')
-    expect(dialog).toHaveTextContent('The board did not say whether Invoice Desk has tasks in progress.')
+    expect(dialog).toHaveTextContent('The board did not say whether Invoice Desk has tickets in progress.')
     expect(world.update).not.toHaveBeenCalled()
   })
 

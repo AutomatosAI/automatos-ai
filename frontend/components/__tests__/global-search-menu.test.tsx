@@ -147,7 +147,8 @@ describe('Settings', () => {
     fireEvent.change(screen.getByPlaceholderText(/Search pages/), { target: { value: 'billing' } })
     await waitFor(() => expect(listed(dialog, 'Settings')).toEqual([]))
     fireEvent.change(screen.getByPlaceholderText(/Search pages/), { target: { value: 'limits' } })
-    await waitFor(() => expect(listed(dialog, 'Settings')).toEqual([]))
+    // Everyone may read Limits; the install's own settings in it are only the operator's to find.
+    await waitFor(() => expect(listed(dialog, 'Settings')).toEqual(['LimitsWorkspace']))
   })
 
   it('is not listed before anything is typed', async () => {

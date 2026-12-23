@@ -9,7 +9,7 @@
  * what a key write said (a first key failing its check, a replace or a removal that half worked) staying on screen
  * once the keys are read again.
  */
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), request: vi.fn() }))
@@ -235,9 +235,10 @@ describe('a provider’s card under a lock', () => {
     fireEvent.click(ask().getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
     expect(api.delete).not.toHaveBeenCalled()
-    await act(async () => { fireEvent.click(ask().getByRole('button', { name: 'Remove' })) })
+    const question = ask()
+    await act(async () => { fireEvent.click(question.getByRole('button', { name: 'Remove' })) })
     expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
-    expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('remove-secret-confirm')).toBeNull())
   })
 
   it.each([
