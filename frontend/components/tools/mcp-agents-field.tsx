@@ -25,9 +25,19 @@ interface Props {
   agentsInput: string
   agents?: readonly McpWorkspaceAgent[]
   onChange: (v: string) => void
+  label?: string
+  help?: string
+  emptyWarning?: string
 }
 
-export function McpAgentsField({ agentsInput, agents = [], onChange }: Props) {
+export function McpAgentsField({
+  agentsInput,
+  agents = [],
+  onChange,
+  label = AGENTS_LABEL,
+  help = AGENTS_HELP,
+  emptyWarning = NO_AGENTS_WARNING,
+}: Props) {
   const inputId = useId()
   const { ids: selectedIds, invalidTokens } = parseAgentIdsInput(agentsInput)
   const hasInvalid = invalidTokens.length > 0
@@ -43,7 +53,7 @@ export function McpAgentsField({ agentsInput, agents = [], onChange }: Props) {
   return (
     <div className="space-y-1.5 text-xs">
       <label htmlFor={inputId} className="block font-medium">
-        {AGENTS_LABEL}
+        {label}
       </label>
       {agents.length > 0 && (
         <fieldset className="max-h-40 overflow-y-auto divide-y divide-border rounded-md border border-border bg-background">
@@ -93,10 +103,10 @@ export function McpAgentsField({ agentsInput, agents = [], onChange }: Props) {
       )}
       {empty && (
         <span role="alert" className="block font-medium text-warning">
-          {NO_AGENTS_WARNING}
+          {emptyWarning}
         </span>
       )}
-      <span className="block text-muted-foreground">{AGENTS_HELP}</span>
+      <span className="block text-muted-foreground">{help}</span>
     </div>
   )
 }

@@ -1,31 +1,171 @@
 'use client'
 
 import { useState } from 'react'
-import { Play, Trash2 } from 'lucide-react'
+import { Pencil, Play, Trash2 } from 'lucide-react'
 
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
-import type { InstalledPackView } from './connector-types'
+import type { ConnectorConnectionView, InstalledPackView } from './connector-types'
 import { ADD_CONNECTOR, NO_CONNECTORS, REMOVE_CONNECTOR_LINE, removeConnectorTitle } from './developer-copy'
 import { NoneYet } from './developer-parts'
 
 interface Props {
   packs: InstalledPackView[]
+  connections?: ConnectorConnectionView[]
   busy: boolean
   dryRunArgs: string
   onDryRunArgsChange: (value: string) => void
   onDryRun: (pack: InstalledPackView) => void
+  onEdit?: (pack: InstalledPackView) => void
+  onAttachCredential?: (packName: string, credentialId: number) => Promise<boolean>
   /** Rejects when it was refused, after saying so. */
   onRemove: (name: string) => Promise<void>
   /** Opens the form that adds one; null while it is open. */
   onAdd: (() => void) | null
 }
 
+export function isCompatiblePackConnection(
+  conn: ConnectorConnectionView,
+  pack: Pick<InstalledPackView, 'schema' | 'auth_driver'>,
+): boolean {
+  if (conn.health === 'disabled' || conn.pack_compatible === false) return false
+  if (pack.schema === 'automatos-partner-pack/v2') {
+    return !pack.auth_driver || conn.driver === pack.auth_driver
+  }
+  return conn.driver === 'generic_api'
+}
+
+function PackCredentialChooser({
+  pack,
+  connections,
+  busy,
+  onAttach,
+}: {
+  pack: InstalledPackView
+  connections: ConnectorConnectionView[]
+  busy: boolean
+  onAttach?: (packName: string, credentialId: number) => Promise<boolean>
+}) {
+  const [picking, setPicking] = useState(false)
+  const [chosen, setChosen] = useState('')
+  const compatible = connections.filter((c) => isCompatiblePackConnection(c, pack))
+
+  if (!picking) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-warning">
+        <span>No connection</span>
+        {onAttach && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setPicking(true)}
+            className="rounded border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
+          >
+            Choose
+          </button>
+        )}
+      </span>
+    )
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <select
+        aria-label={`Choose connection for ${pack.name}`}
+        value={chosen}
+        onChange={(e) => setChosen(e.target.value)}
+        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+      >
+        <option value="">Select connection…</option>
+        {compatible.map((c) => (
+          <option key={c.id} value={String(c.id)}>
+            {c.name} ({c.driver})
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={busy || !chosen}
+        onClick={() => {
+          const cid = Number(chosen)
+          if (onAttach && Number.isInteger(cid) && cid > 0) {
+            void onAttach(pack.name, cid).then((ok) => {
+              if (ok) setPicking(false)
+            })
+          }
+        }}
+        className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground disabled:opacity-50"
+      >
+        Save
+      </button>
+      <button
+        type="button"
+        onClick={() => setPicking(false)}
+        className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted"
+      >
+        Cancel
+      </button>
+    </span>
+  )
+}
+
+function PackSubtitle({
+  pack,
+  connections,
+  busy,
+  onAttachCredential,
+}: {
+  pack: InstalledPackView
+  connections: ConnectorConnectionView[]
+  busy: boolean
+  onAttachCredential?: (packName: string, credentialId: number) => Promise<boolean>
+}) {
+  const isModule = Boolean(pack.module_id)
+  const missingCred = pack.credential_missing === true || pack.credential_id === null
+  const hasAgentDetails = pack.agent_details !== undefined
+  const agentDetails = pack.agent_details ?? []
+  const notReaching = pack.not_reaching_agents ?? []
+
+  return (
+    <div className="space-y-0.5 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span>{pack.tools.length} tool(s)</span>
+        {isModule ? (
+          <span>· From the module {pack.module_name || pack.module_id}</span>
+        ) : agentDetails.length > 0 ? (
+          <span>· Agents: {agentDetails.map((a) => a.name).join(', ')}</span>
+        ) : (
+          <span>· {hasAgentDetails ? 0 : pack.agents.length} agent(s) assigned</span>
+        )}
+        <span>·</span>
+        {missingCred ? (
+          <PackCredentialChooser
+            pack={pack}
+            connections={connections}
+            busy={busy}
+            onAttach={onAttachCredential}
+          />
+        ) : (
+          <span>Connection: {pack.credential_name || `#${pack.credential_id}`}</span>
+        )}
+      </div>
+      {!isModule && notReaching.length > 0 && (
+        <div role="status" data-testid={`not-reaching-${pack.name}`} className="font-medium text-warning">
+          Not reaching: {notReaching.map((a) => a.name).join(', ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ConnectorInstalledPacks({
   packs,
+  connections = [],
   busy,
   dryRunArgs,
   onDryRunArgsChange,
   onDryRun,
+  onEdit,
+  onAttachCredential,
   onRemove,
   onAdd,
 }: Props) {
@@ -52,44 +192,64 @@ export function ConnectorInstalledPacks({
         <NoneYet text={NO_CONNECTORS} action={ADD_CONNECTOR} onAdd={onAdd} />
       ) : (
         <div className="space-y-2">
-          {packs.map((pack) => (
-            <div
-              key={pack.name}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{pack.title}</span>
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                    {pack.schema?.endsWith('/v2') ? 'v2' : 'v1'} · {pack.auth_driver || 'generic_api'}
-                  </span>
+          {packs.map((pack) => {
+            const isModule = Boolean(pack.module_id)
+            return (
+              <div
+                key={pack.name}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">{pack.title}</span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                      {pack.schema?.endsWith('/v2') ? 'v2' : 'v1'} · {pack.auth_driver || 'generic_api'}
+                    </span>
+                  </div>
+                  <PackSubtitle
+                    pack={pack}
+                    connections={connections}
+                    busy={busy}
+                    onAttachCredential={onAttachCredential}
+                  />
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  {pack.tools.length} tool(s) · {pack.agents.length} agent(s) assigned
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onDryRun(pack)}
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
+                  >
+                    <Play className="h-3 w-3" />
+                    Dry-run Read
+                  </button>
+                  {!isModule && onEdit && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onEdit(pack)}
+                      aria-label={`Edit ${pack.name}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Edit
+                    </button>
+                  )}
+                  {!isModule && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setRemoving(pack)}
+                      aria-label={`Remove ${pack.name}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onDryRun(pack)}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
-                >
-                  <Play className="h-3 w-3" />
-                  Dry-run Read
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setRemoving(pack)}
-                  aria-label={`Remove ${pack.name}`}
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
       {removing && (

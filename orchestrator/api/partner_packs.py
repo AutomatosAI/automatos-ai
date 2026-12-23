@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -71,8 +71,107 @@ def _require_on() -> None:
         raise HTTPException(status_code=NOT_FOUND, detail=OFF)
 
 
-def _described(installed: InstalledPack) -> Dict[str, Any]:
+def _load_pack_context(
+    db: Any,
+    workspace_id: Any,
+    packs: List[InstalledPack],
+) -> tuple[Optional[Dict[int, Any]], Optional[Dict[int, str]], Optional[Dict[str, str]]]:
+    """Batch-load workspace agents, active credentials, and module display names for ``packs``."""
+    if not hasattr(db, "query"):
+        return None, None, None
+    from core.models import Agent
+    from core.models.credentials import Credential
+    from core.models.module_host import ModulePackage
+
+    agent_ids = sorted({aid for p in packs for aid in p.agents})
+    cred_ids = sorted({int(p.credential_id) for p in packs if p.credential_id is not None})
+    module_ids = sorted({str(p.module_id) for p in packs if getattr(p, "module_id", None)})
+    agents_by_id: Dict[int, Any] = {}
+    if agent_ids:
+        rows = db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.id.in_(agent_ids)).all()
+        agents_by_id = {int(a.id): a for a in rows}
+    creds_by_id: Dict[int, str] = {}
+    if cred_ids:
+        crows = (
+            db.query(Credential.id, Credential.name)
+            .filter(
+                Credential.workspace_id == workspace_id,
+                Credential.id.in_(cred_ids),
+                Credential.is_active.is_(True),
+            )
+            .all()
+        )
+        creds_by_id = {int(cid): str(cname) for cid, cname in crows}
+    modules_by_id: Dict[str, str] = {}
+    if module_ids:
+        for pkg in db.query(ModulePackage).filter(ModulePackage.module_id.in_(module_ids)).all():
+            manifest = pkg.manifest if isinstance(pkg.manifest, dict) else {}
+            modules_by_id[str(pkg.module_id)] = str(manifest.get("name") or pkg.module_id)
+    return agents_by_id, creds_by_id, modules_by_id
+
+
+def _agent_reach_details(
+    installed: InstalledPack,
+    agents_by_id: Optional[Dict[int, Any]],
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    from modules.tools.partner.offer import packs_named
+
+    if agents_by_id is None or getattr(installed, "module_id", None):
+        return [], []
+    agent_details: List[Dict[str, Any]] = []
+    not_reaching: List[Dict[str, Any]] = []
+    for aid in installed.agents:
+        agent = agents_by_id.get(aid)
+        if agent is None:
+            continue
+        reaching = installed.pack.name in packs_named(getattr(agent, "configuration", None))
+        entry = {"id": aid, "name": str(agent.name or f"Agent #{aid}"), "reaching": reaching}
+        agent_details.append(entry)
+        if not reaching:
+            not_reaching.append({"id": aid, "name": entry["name"]})
+    return agent_details, not_reaching
+
+
+def _pack_tool_views(pack: Any) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    tools = [
+        {
+            "name": full_tool_name(pack.name, tool),
+            "description": tool.description,
+            "scope": tool.scope,
+            "operations": [op.name for op in tool.operations],
+        }
+        for tool in pack.tools
+    ]
+    operation_details = [
+        {
+            "tool": tool.name,
+            "name": op.name,
+            "method": op.method,
+            "path": op.path,
+            "risk": op.effective_risk,
+            "requires_confirmation": op.effective_requires_confirmation,
+        }
+        for tool in pack.tools
+        for op in tool.operations
+    ]
+    return tools, operation_details
+
+
+def _described(
+    installed: InstalledPack,
+    *,
+    agents_by_id: Optional[Dict[int, Any]] = None,
+    creds_by_id: Optional[Dict[int, str]] = None,
+    modules_by_id: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     pack = installed.pack
+    module_id = getattr(installed, "module_id", None)
+    cred_id = installed.credential_id
+    cred_name = creds_by_id.get(int(cred_id)) if (creds_by_id is not None and cred_id is not None) else None
+    credential_missing = cred_id is None or (creds_by_id is not None and cred_name is None)
+    agent_details, not_reaching = _agent_reach_details(installed, agents_by_id)
+    tools, operation_details = _pack_tool_views(pack)
+    module_name = modules_by_id.get(module_id, module_id) if (module_id and modules_by_id is not None) else module_id
     return {
         "name": pack.name,
         "title": pack.title,
@@ -80,32 +179,19 @@ def _described(installed: InstalledPack) -> Dict[str, Any]:
         "schema": pack.schema_id,
         "auth_driver": pack.auth_driver or "generic_api",
         "description": pack.description,
-        "credential_id": installed.credential_id,
+        "credential_id": cred_id,
+        "credential_name": cred_name,
+        "credential_missing": credential_missing,
         "agents": list(installed.agents),
-        "module_id": getattr(installed, "module_id", None),
+        "agent_details": agent_details,
+        "not_reaching_agents": not_reaching,
+        "module_id": module_id,
+        "module_name": module_name,
+        "pack": pack.as_stored(),
         "max_concurrency": pack.max_concurrency,
         "max_calls_per_minute": pack.max_calls_per_minute,
-        "tools": [
-            {
-                "name": full_tool_name(pack.name, tool),
-                "description": tool.description,
-                "scope": tool.scope,
-                "operations": [op.name for op in tool.operations],
-            }
-            for tool in pack.tools
-        ],
-        "operation_details": [
-            {
-                "tool": tool.name,
-                "name": op.name,
-                "method": op.method,
-                "path": op.path,
-                "risk": op.effective_risk,
-                "requires_confirmation": op.effective_requires_confirmation,
-            }
-            for tool in pack.tools
-            for op in tool.operations
-        ],
+        "tools": tools,
+        "operation_details": operation_details,
     }
 
 
@@ -127,7 +213,14 @@ def list_partner_packs(
 ) -> Dict[str, Any]:
     """List the workspace's installed partner packs (v1 and v2)."""
     _require_on()
-    return {"packs": [_described(installed) for installed in installed_packs(db, ctx.workspace_id)]}
+    packs = installed_packs(db, ctx.workspace_id)
+    agents_by_id, creds_by_id, modules_by_id = _load_pack_context(db, ctx.workspace_id, packs)
+    return {
+        "packs": [
+            _described(installed, agents_by_id=agents_by_id, creds_by_id=creds_by_id, modules_by_id=modules_by_id)
+            for installed in packs
+        ]
+    }
 
 
 @router.get("/catalog", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -212,7 +305,9 @@ def install_partner_pack(
         clashes = taken_names(db, pack)
         if clashes:
             raise PackError(f"These tool names are already tools of the platform's own: {clashes}.")
-        return _described(install_pack(db, ctx.workspace_id, pack, body.credential_id, body.agents))
+        installed = install_pack(db, ctx.workspace_id, pack, body.credential_id, body.agents)
+        agents_by_id, creds_by_id, modules_by_id = _load_pack_context(db, ctx.workspace_id, [installed])
+        return _described(installed, agents_by_id=agents_by_id, creds_by_id=creds_by_id, modules_by_id=modules_by_id)
     except PackError as refused:
         raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
 
@@ -232,7 +327,8 @@ def attach_pack_credential(
         raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
     if updated is None:
         raise HTTPException(status_code=NOT_FOUND, detail="No pack of that name is installed in this workspace.")
-    return _described(updated)
+    agents_by_id, creds_by_id, modules_by_id = _load_pack_context(db, ctx.workspace_id, [updated])
+    return _described(updated, agents_by_id=agents_by_id, creds_by_id=creds_by_id, modules_by_id=modules_by_id)
 
 
 @router.delete("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -241,9 +337,13 @@ def remove_partner_pack(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Remove an installed partner pack."""
+    """Remove an installed partner pack (refuses module-owned packs with 422)."""
     _require_on()
-    if not remove_pack(db, ctx.workspace_id, name):
+    try:
+        removed = remove_pack(db, ctx.workspace_id, name)
+    except PackError as refused:
+        raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
+    if not removed:
         raise HTTPException(status_code=NOT_FOUND, detail="No pack of that name is installed in this workspace.")
     return {"removed": name}
 

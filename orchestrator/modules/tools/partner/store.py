@@ -171,48 +171,66 @@ def _check_credential(db: Any, workspace_id: Any, credential_id: int, pack: Opti
         raise PackError(f"A pack's credential must be of the type '{CREDENTIAL_TYPE}': a base URL and an API key.")
 
 
-def _check_agents(db: Any, workspace_id: Any, agent_ids: Tuple[int, ...]) -> None:
-    from core.models import Agent
-
-    if len(agent_ids) > MAX_AGENTS_PER_PACK:
-        raise PackError(f"A pack may be allowed to at most {MAX_AGENTS_PER_PACK} agents.")
-    if not agent_ids:
-        return
-    found = {row.id for row in db.query(Agent.id).filter(Agent.id.in_(agent_ids),
-                                                         Agent.workspace_id == _uuid(workspace_id)).all()}
-    unknown = [agent_id for agent_id in agent_ids if agent_id not in found]
-    if unknown:
-        raise PackError(f"Agents {unknown} are not this workspace's agents.")
-
-
 def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: int,
                  agent_ids: Sequence[int] = ()) -> InstalledPack:
     """Install ``pack`` in the workspace, or replace the one of its name, for the agents named in
-    ``agent_ids``. Raises :class:`PackError` when the credential is not this workspace's or not a
-    ``generic_api`` one, or an agent is not this workspace's."""
+    ``agent_ids`` (PRD-318 US-102 D11: writes both the pack row and each agent's ``partner_packs``
+    list in one transaction). Raises :class:`PackError` if the credential is invalid, an agent is
+    not this workspace's, or any target agent already has the maximum 10 connectors."""
     from core.models.tool_assignments import WorkspaceToolConfig
+    from modules.tools.mcp_out.agent_grants import checked_agents_for_grant, sync_agent_config_grants
+    from modules.tools.partner.offer import CONFIG_KEY as PARTNER_CONFIG_KEY, MAX_PACKS_PER_AGENT
 
-    agents = _agent_ids(list(agent_ids))
+    requested_ids = _agent_ids(list(agent_ids))
+    if len(requested_ids) > MAX_AGENTS_PER_PACK:
+        raise PackError(f"A pack may be allowed to at most {MAX_AGENTS_PER_PACK} agents.")
     _check_credential(db, workspace_id, credential_id, pack=pack)
-    _check_agents(db, workspace_id, agents)
+
     tool_id = tool_id_for(pack.name)
     row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id).first()
-    existing_module_id = (row.configuration or {}).get("module_id") if row is not None and isinstance(row.configuration, dict) else None
+    existing_cfg = row.configuration if row is not None and isinstance(row.configuration, dict) else {}
+    existing_module_id = existing_cfg.get(MODULE_ID_KEY)
     if existing_module_id:
         raise PackError(
             f"Pack '{pack.name}' belongs to module '{existing_module_id}' and cannot be replaced here. "
             f"Use PATCH /api/partner-packs/{pack.name}/credential to attach or change its credential."
         )
+
+    previous_ids = _agent_ids(existing_cfg.get(AGENTS_KEY))
+    granted_agents = checked_agents_for_grant(
+        db,
+        workspace_id,
+        requested_ids,
+        already=previous_ids,
+        error_cls=PackError,
+        missing_message="Agents {missing} are not this workspace's agents.",
+    )
+    final_agent_ids = tuple(sorted(granted_agents.keys()))
+
+    # Validate max-per-agent and update agent configurations BEFORE committing (one atomic txn).
+    sync_agent_config_grants(
+        db,
+        workspace_id,
+        config_key=PARTNER_CONFIG_KEY,
+        entry_name=pack.name,
+        agents=granted_agents,
+        previous_ids=previous_ids,
+        max_per_agent=MAX_PACKS_PER_AGENT,
+        error_cls=PackError,
+        item_noun="connectors",
+        case_insensitive=False,
+    )
+
     if row is None:
         row = WorkspaceToolConfig(workspace_id=_uuid(workspace_id), tool_id=tool_id, display_name=pack.title)
         db.add(row)
     row.display_name, row.enabled, row.credential_id = pack.title, True, int(credential_id)
-    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(agents)}
+    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(final_agent_ids)}
     row.cached_metadata = {"version": pack.version, "tools": [tool.name for tool in pack.tools]}
     db.commit()
     logger.info("[partner-tools] pack %s %s installed in workspace %s for %d agent(s)", pack.name, pack.version,
-                workspace_id, len(agents))
-    return InstalledPack(pack, int(credential_id), agents)
+                workspace_id, len(final_agent_ids))
+    return InstalledPack(pack, int(credential_id), final_agent_ids)
 
 
 def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: int) -> Optional[InstalledPack]:
@@ -235,13 +253,31 @@ def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: in
 
 
 def remove_pack(db: Any, workspace_id: Any, name: str) -> bool:
-    """Remove the workspace's pack of that name; False when there was none."""
+    """Remove the workspace's pack of that name and revoke it from every agent in one transaction;
+    False when there was none. Refuses module-owned packs with :class:`PackError` (PRD-318 US-102.6)."""
     from core.models.tool_assignments import WorkspaceToolConfig
+    from modules.tools.mcp_out.agent_grants import revoke_agent_config_grant
+    from modules.tools.partner.offer import CONFIG_KEY as PARTNER_CONFIG_KEY
 
-    removed = (_rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id_for(name))
-               .delete(synchronize_session=False))
+    row = _rows(db, workspace_id).filter(WorkspaceToolConfig.tool_id == tool_id_for(name)).first()
+    if row is None:
+        return False
+    cfg = row.configuration if isinstance(row.configuration, dict) else {}
+    module_id = cfg.get(MODULE_ID_KEY)
+    if isinstance(module_id, str) and module_id:
+        raise PackError(
+            f"Connector '{name}' belongs to module '{module_id}' and cannot be removed here."
+        )
+    revoke_agent_config_grant(
+        db,
+        workspace_id,
+        config_key=PARTNER_CONFIG_KEY,
+        entry_name=name,
+        case_insensitive=False,
+    )
+    db.delete(row)
     db.commit()
-    return bool(removed)
+    return True
 
 
 def credential_fields(db: Any, workspace_id: Any, credential_id: Optional[int]) -> Dict[str, Any]:

@@ -10,6 +10,7 @@ import type {
   InstalledPackView,
   StarterPackView,
 } from './connector-types'
+import { formatAgentIdsError, parseAgentIdsInput, type McpWorkspaceAgent } from './mcp-connector-types'
 
 function parseJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim()
@@ -24,18 +25,44 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+function normalizeWorkspaceAgents(raw: unknown): McpWorkspaceAgent[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { items?: unknown } | null)?.items)
+      ? (raw as { items: unknown[] }).items
+      : []
+  const agents: McpWorkspaceAgent[] = []
+  for (const row of rows as Array<{ id?: number | string; name?: string | null }>) {
+    const id = typeof row?.id === 'number' ? row.id : Number(row?.id)
+    if (!Number.isInteger(id) || id <= 0) continue
+    agents.push({ id, name: row?.name?.trim() || `Agent #${id}` })
+  }
+  return agents
+}
+
+async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
+  try {
+    if (typeof apiClient.getAgents !== 'function') return []
+    return normalizeWorkspaceAgents(await apiClient.getAgents())
+  } catch {
+    return []
+  }
+}
+
 async function fetchConnectorBundle(knownEnabled: boolean) {
   if (knownEnabled) {
-    const [packsRes, connRes, catRes] = await Promise.allSettled([
-      apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs'),
-      apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections'),
-      apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog'),
+    const [packsRes, connRes, catRes, agents] = await Promise.all([
+      apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs').catch(() => null),
+      apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
+      apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog').catch(() => null),
+      fetchWorkspaceAgents(),
     ])
-    if (packsRes.status === 'rejected') return null
+    if (packsRes === null) return null
     return {
-      packs: packsRes.value?.packs ?? [],
-      connections: connRes.status === 'fulfilled' ? (connRes.value?.connections ?? []) : [],
-      starters: catRes.status === 'fulfilled' ? (catRes.value?.starters ?? []) : [],
+      packs: packsRes?.packs ?? [],
+      connections: connRes?.connections ?? [],
+      starters: catRes?.starters ?? [],
+      agents,
     }
   }
   let packsRes: { packs?: InstalledPackView[] } | null
@@ -44,31 +71,41 @@ async function fetchConnectorBundle(knownEnabled: boolean) {
   } catch {
     return null
   }
-  const [connRes, catRes] = await Promise.allSettled([
-    apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections'),
-    apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog'),
+  const [connRes, catRes, agents] = await Promise.all([
+    apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
+    apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog').catch(() => null),
+    fetchWorkspaceAgents(),
   ])
   return {
     packs: packsRes?.packs ?? [],
-    connections: connRes.status === 'fulfilled' ? (connRes.value?.connections ?? []) : [],
-    starters: catRes.status === 'fulfilled' ? (catRes.value?.starters ?? []) : [],
+    connections: connRes?.connections ?? [],
+    starters: catRes?.starters ?? [],
+    agents,
   }
 }
 
-async function submitPackInstall(packJson: string, selectedCredId: string, agentIdsInput: string) {
+async function submitPackInstall(
+  packJson: string,
+  selectedCredId: string,
+  agentIdsInput: string,
+  editing: boolean,
+) {
   const parsed = parseJsonObject(packJson)
   const name = parsed ? String(parsed.name || '').trim() : ''
   const credId = Number(selectedCredId)
   if (!parsed || !name || !Number.isFinite(credId) || credId <= 0) {
     return { ok: false, message: 'Provide valid pack JSON with a "name" and select a workspace connection.' }
   }
-  const agents = agentIdsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
+  const { ids: agents, invalidTokens } = parseAgentIdsInput(agentIdsInput)
+  if (invalidTokens.length > 0) {
+    return { ok: false, message: formatAgentIdsError(invalidTokens) }
+  }
   await apiClient.put(`/api/partner-packs/${encodeURIComponent(name)}`, {
     pack: parsed,
     credential_id: credId,
     agents,
   })
-  return { ok: true, message: `Installed custom connector "${name}".` }
+  return { ok: true, message: editing ? `Saved custom connector "${name}".` : `Installed custom connector "${name}".` }
 }
 
 async function executePackDryRun(pack: InstalledPackView, dryRunArgs: string): Promise<string> {
@@ -93,10 +130,10 @@ async function executeConnectionTest(conn: ConnectorConnectionView): Promise<str
 }
 
 function useBusyRunner(setBusy: (b: boolean) => void) {
-  return async (fn: () => Promise<void>) => {
+  return async <T,>(fn: () => Promise<T>): Promise<T> => {
     setBusy(true)
     try {
-      await fn()
+      return await fn()
     } finally {
       setBusy(false)
     }
@@ -118,6 +155,7 @@ function useConnectionTester(refresh: () => Promise<void>, setStatusMsg: (m: str
 
 function useConnectorDraftState() {
   const [showEditor, setShowEditor] = useState(false)
+  const [editingPack, setEditingPack] = useState<InstalledPackView | null>(null)
   const [showNewConnection, setShowNewConnection] = useState(false)
   const [packJson, setPackJson] = useState('')
   const [selectedCredId, setSelectedCredId] = useState('')
@@ -125,44 +163,83 @@ function useConnectorDraftState() {
   const [dryRunArgs, setDryRunArgs] = useState('')
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [dryRunOutput, setDryRunOutput] = useState<string | null>(null)
+  const resetDraft = () => {
+    setEditingPack(null)
+    setPackJson('')
+    setSelectedCredId('')
+    setAgentIdsInput('')
+  }
   return {
-    showEditor, setShowEditor, showNewConnection, setShowNewConnection,
+    showEditor, setShowEditor, editingPack, setEditingPack, showNewConnection, setShowNewConnection,
     packJson, setPackJson, selectedCredId, setSelectedCredId,
     agentIdsInput, setAgentIdsInput, dryRunArgs, setDryRunArgs,
-    statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput,
+    statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput, resetDraft,
   }
 }
 
-export function useCustomConnectors(enabled?: boolean | null) {
-  const [available, setAvailable] = useState<boolean | null>(enabled === false ? false : null)
-  const [packs, setPacks] = useState<InstalledPackView[]>([])
-  const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
-  const [starters, setStarters] = useState<StarterPackView[]>([])
-  const [busy, setBusy] = useState(false)
-  const draft = useConnectorDraftState()
-  const withBusy = useBusyRunner(setBusy)
+type DraftState = ReturnType<typeof useConnectorDraftState>
+type BusyRunner = ReturnType<typeof useBusyRunner>
 
-  const refresh = useCallback(async () => {
-    if (enabled === null) return
-    if (enabled === false) { setAvailable(false); return }
-    const bundle = await fetchConnectorBundle(enabled === true)
-    if (!bundle) return setAvailable(false)
-    setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters); setAvailable(true)
-  }, [enabled])
+function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
+  const openAddForm = () => {
+    if (draft.showEditor && draft.editingPack === null) return
+    draft.resetDraft()
+    draft.setStatusMsg(null)
+    draft.setShowEditor(true)
+  }
 
-  useEffect(() => { void refresh() }, [refresh])
-  const { testingCredId, handleTestConnection } = useConnectionTester(refresh, draft.setStatusMsg)
+  const startEdit = (pack: InstalledPackView) => {
+    const liveIds = pack.agent_details !== undefined ? pack.agent_details.map((a) => a.id) : pack.agents
+    draft.setEditingPack(pack)
+    draft.setPackJson(pack.pack ? JSON.stringify(pack.pack, null, 2) : '')
+    draft.setSelectedCredId(pack.credential_id ? String(pack.credential_id) : '')
+    draft.setAgentIdsInput(liveIds.join(', '))
+    draft.setStatusMsg(null)
+    draft.setShowEditor(true)
+  }
+
+  const cancelEditor = () => {
+    draft.resetDraft()
+    draft.setShowEditor(false)
+  }
+
+  const loadStarter = (starter: StarterPackView) => {
+    draft.resetDraft()
+    draft.setPackJson(JSON.stringify(starter.pack, null, 2))
+    draft.setShowEditor(true)
+    draft.setStatusMsg(`Loaded starter pack "${starter.title}" (${starter.schema}).`)
+  }
 
   const handleInstall = () => withBusy(async () => {
     draft.setStatusMsg(null)
     try {
-      const outcome = await submitPackInstall(draft.packJson, draft.selectedCredId, draft.agentIdsInput)
-      if (outcome.ok) { draft.setShowEditor(false); await refresh() }
+      const outcome = await submitPackInstall(
+        draft.packJson, draft.selectedCredId, draft.agentIdsInput, Boolean(draft.editingPack),
+      )
+      if (outcome.ok) { draft.resetDraft(); draft.setShowEditor(false); await refresh() }
       draft.setStatusMsg(outcome.message)
     } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
   })
 
-  /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the status line. */
+  return { openAddForm, startEdit, cancelEditor, loadStarter, handleInstall }
+}
+
+function useConnectorPackActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
+  const handleAttachCredential = (packName: string, credentialId: number): Promise<boolean> => withBusy(async () => {
+    draft.setStatusMsg(null)
+    try {
+      await apiClient.patch(`/api/partner-packs/${encodeURIComponent(packName)}/credential`, {
+        credential_id: credentialId,
+      })
+      draft.setStatusMsg(`Updated connection for "${packName}".`)
+      await refresh()
+      return true
+    } catch (err: unknown) {
+      draft.setStatusMsg(err instanceof Error ? err.message : `Failed to update connection for "${packName}"`)
+      return false
+    }
+  })
+
   const handleRemove = (name: string) => withBusy(async () => {
     try {
       await apiClient.delete(`/api/partner-packs/${encodeURIComponent(name)}`)
@@ -176,9 +253,36 @@ export function useCustomConnectors(enabled?: boolean | null) {
     catch (err: unknown) { draft.setDryRunOutput(err instanceof Error ? err.message : 'Dry-run failed') }
   })
 
+  return { handleAttachCredential, handleRemove, handleDryRun }
+}
+
+export function useCustomConnectors(enabled?: boolean | null) {
+  const [available, setAvailable] = useState<boolean | null>(enabled === false ? false : null)
+  const [packs, setPacks] = useState<InstalledPackView[]>([])
+  const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
+  const [starters, setStarters] = useState<StarterPackView[]>([])
+  const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
+  const [busy, setBusy] = useState(false)
+  const draft = useConnectorDraftState()
+  const withBusy = useBusyRunner(setBusy)
+
+  const refresh = useCallback(async () => {
+    if (enabled === null) return
+    if (enabled === false) { setAvailable(false); return }
+    const bundle = await fetchConnectorBundle(enabled === true)
+    if (!bundle) return setAvailable(false)
+    setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters)
+    setAgents(bundle.agents); setAvailable(true)
+  }, [enabled])
+
+  useEffect(() => { void refresh() }, [refresh])
+  const { testingCredId, handleTestConnection } = useConnectionTester(refresh, draft.setStatusMsg)
+  const editorActions = useConnectorEditorActions(draft, withBusy, refresh)
+  const packActions = useConnectorPackActions(draft, withBusy, refresh)
+
   return {
-    available, packs, connections, starters, busy, testingCredId,
-    handleTestConnection, refresh, handleInstall, handleRemove, handleDryRun, ...draft,
+    available, packs, connections, starters, agents, busy, testingCredId,
+    handleTestConnection, refresh, ...editorActions, ...packActions, ...draft,
   }
 }
 

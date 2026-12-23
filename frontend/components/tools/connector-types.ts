@@ -18,6 +18,12 @@ export interface PackToolInfo {
   operations: string[]
 }
 
+export interface PackAgentDetail {
+  id: number
+  name: string
+  reaching: boolean
+}
+
 export interface InstalledPackView {
   name: string
   title: string
@@ -26,7 +32,14 @@ export interface InstalledPackView {
   auth_driver?: string
   description: string
   credential_id: number | null
+  credential_name?: string | null
+  credential_missing?: boolean
+  module_id?: string | null
+  module_name?: string | null
+  pack?: Record<string, unknown> | null
   agents: number[]
+  agent_details?: PackAgentDetail[]
+  not_reaching_agents?: Array<{ id: number; name: string }>
   tools: PackToolInfo[]
   operation_details?: PackOperationDetail[]
 }
