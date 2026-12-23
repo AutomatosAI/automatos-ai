@@ -139,15 +139,20 @@ export function ItemModelSection({ item }: { item: MarketplaceItem }) {
   // Prefer model_config, fall back to the agent's llm_config, then the platform default.
   // A plain fetch, not react-query: this section renders inside dialogs that tests
   // mount without a QueryClientProvider, and a failed read just leaves the fallback empty.
+  const { signedIn } = useMarketplaceAccess()
   const [platformRoute, setPlatformRoute] = useState<ModelRoute>(NO_MODEL_ROUTE)
   useEffect(() => {
+    if (!signedIn) {
+      setPlatformRoute(NO_MODEL_ROUTE)
+      return
+    }
     let cancelled = false
     Promise.resolve()
       .then(() => fetchPlatformDefaultRoute())
       .then((route) => { if (!cancelled && route?.model_id) setPlatformRoute(route) })
       .catch(() => { /* no platform default readable here: the item's own model stands */ })
     return () => { cancelled = true }
-  }, [])
+  }, [signedIn])
   const modelConfig = item.metadata?.model_config || {}
   const llmConfig = item.metadata?.configuration?.llm_config || {}
   const capabilities: string[] = item.metadata?.configuration?.capabilities || []
