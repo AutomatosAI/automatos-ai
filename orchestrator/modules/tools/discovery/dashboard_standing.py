@@ -25,7 +25,9 @@ small change (``CHANGE``) saves too, so it asks as well (``a_change_must_ask``).
 the version still waits for a manager, as every version there does. Deleting waits for a person whoever asks.
 
 ``maker_for_the_call`` is the executor's strip-then-inject: ``MAKER_PARAM`` is taken from every call's parameters and
-put back by the server for the dashboard tools alone.
+put back by the server for the dashboard tools alone. Since 23 Dec 2026 so is ``MAKER_WORK``, what an agent's save is
+made on, from which ``caller_of_maker`` names the people answerable for it (``dashboard_answerable``); a key's are the
+person who made it.
 """
 from __future__ import annotations
 
@@ -116,12 +118,18 @@ def maker_for_the_call(action: str, params: Any, caller_context: Any) -> Any:
     (``dashboard_held_read``), and the key or agent the call is made by; a caller's own are taken away."""
     from modules.tools.discovery.dashboard_held_read import held_for_the_call
 
+    from modules.tools.discovery.dashboard_answerable import MAKER_WORK, work_of_the_call
+
     params = held_for_the_call(action, params, caller_context)
     if not isinstance(params, dict):
         return params
-    kept = {key: value for key, value in params.items() if key != MAKER_PARAM}
+    kept = {key: value for key, value in params.items() if key not in (MAKER_PARAM, MAKER_WORK)}
     maker = maker_behind(caller_context) if action in MAKER_ACTIONS else None
-    return {**kept, MAKER_PARAM: maker} if maker is not None else kept
+    if maker is None:
+        return kept
+    saves = maker[KIND] == AGENT and (action in LIVE_ON_THE_CALL or action == CHANGE)
+    work = {MAKER_WORK: work_of_the_call(action, caller_context)} if saves else {}
+    return {**kept, MAKER_PARAM: maker, **work}
 
 
 def live_on_the_call(db: Session, workspace_id: UUID, action: Optional[str], caller_context: Any) -> bool:
@@ -181,17 +189,24 @@ def is_dashboard_card(db: Session, workspace_id: Any, grant_id: int) -> bool:
     return row is not None and row[0] in ASKS_A_PERSON | {CHANGE}
 
 
-def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any]) -> Any:
-    """The dashboards services' caller for the server's ``MAKER_PARAM``, its name read from its row."""
+def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any], work: Any = None) -> Any:
+    """The dashboards services' caller for the server's ``MAKER_PARAM``, its name read from its row, and the people
+    answerable for what it saves: a key's maker, or, for an agent's save, everyone behind ``work`` (the server's
+    ``MAKER_WORK``; nobody when it has none, so nothing it saves is approved)."""
     from core.models.core import Agent
+    from modules.tools.discovery.dashboard_answerable import accountable_for_the_work
     from modules.tools.execution.key_asks import the_asking_key
+    from services.dashboards.answerable import minter_of
     from services.dashboards.makers import MAKER_AGENT, MAKER_KEY, Maker, maker_caller
 
     if maker[KIND] == KEY:
         asker = the_asking_key(db, workspace_id)
-        return maker_caller(workspace_id, Maker(MAKER_KEY, maker[IDENT], asker.name if asker is not None else None))
+        return maker_caller(workspace_id, Maker(MAKER_KEY, maker[IDENT], asker.name if asker is not None else None,
+                                                accountable=(minter_of(db, workspace_id, maker[IDENT]),)))
     row = db.query(Agent.name).filter(Agent.id == int(maker[IDENT]), Agent.workspace_id == workspace_id).first()
-    return maker_caller(workspace_id, Maker(MAKER_AGENT, maker[IDENT], row[0] if row is not None else None))
+    accountable = accountable_for_the_work(db, workspace_id, work) if work is not None else ()
+    return maker_caller(workspace_id, Maker(MAKER_AGENT, maker[IDENT], row[0] if row is not None else None,
+                                            accountable=accountable))
 
 
 __all__ = [

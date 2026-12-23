@@ -68,7 +68,7 @@ def _listed(dashboard: Dashboard, caller: PageCaller, read: _Read) -> Dict[str, 
     waits = key in read.waiting
     return {**record_of(dashboard, read.names, made), "shown": key in read.shown,
             "waiting": waits if manages(caller) else None,
-            "can_approve": can_approve(caller, saver, waits, made.of_version(version) is not None)}
+            "can_approve": can_approve(caller, saver, waits, made.answerable_for(version))}
 
 
 def list_dashboards(db: Session, caller: PageCaller) -> Dict[str, Any]:

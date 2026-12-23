@@ -62,6 +62,8 @@ class SdkApiKey(Base):
     # users row its headless chat turns run as (api/chat_server_key.py), made on first use.
     model_allow_list = Column(JSONB, nullable=True)
     service_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # PRD-300 §5.4 (23 Dec 2026): the person who made the key, answerable for what it saves (None: nobody known).
+    minted_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     # PRD-288 Wave 1 (§9.2): the module this key was minted for (``<namespace>.<slug>``), or None for
     # every other key. A module's key is minted when the module is switched on in the workspace.

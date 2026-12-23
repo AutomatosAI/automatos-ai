@@ -75,6 +75,7 @@ from modules.tools.discovery.dashboard_compose import (
     telemetry_series_tiles,
     trial_feed_for_tile,
 )
+from modules.tools.discovery.dashboard_answerable import MAKER_WORK
 from modules.tools.discovery.dashboard_standing import MAKER_PARAM, caller_of_maker
 from modules.tools.discovery.dashboard_tile import (
     SHOWN_STATUSES,
@@ -147,7 +148,7 @@ def driving_caller(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -
     act accepts). When a server-verified calling agent id rides on ``_agent_id`` (``record_tool_agent``),
     returns ``AgentPageCaller`` so per-agent telemetry datasource grants are enforced (PRD-311 D1)."""
     if makers_tools.by_a_maker(params):
-        return caller_of_maker(db, workspace_id, params[MAKER_PARAM])
+        return caller_of_maker(db, workspace_id, params[MAKER_PARAM], params.get(MAKER_WORK))
     user_id = params.get("_driving_user_id")
     role = role_of_user(db, workspace_id, user_id, params.get("_driving_super_admin") is True)
     raw_agent_id = params.get("_agent_id")

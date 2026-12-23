@@ -158,7 +158,9 @@ def test_the_acts_of_a_key_are_audited_as_the_keys(shop):
     rows = _rows(shop, "SELECT action, actor_type, user_id, details FROM audit_logs "
                        "WHERE workspace_id = CAST(:w AS uuid) AND resource_type = 'dashboard' ORDER BY id")
     assert [row[:3] for row in rows] == [("dashboard:made", "api_key", None)]
-    assert rows[0][3]["maker"] == {"kind": "api_key", "id": f"sdk:{made['id']}", "name": "acme backend"}
+    # Since 23 Dec 2026 the row names who is answerable for the key: nobody is recorded as making this one.
+    assert rows[0][3]["maker"] == {"kind": "api_key", "id": f"sdk:{made['id']}", "name": "acme backend",
+                                   "accountable": ["?"]}
 
 
 def test_a_key_reads_how_each_feed_goes_and_no_messages(shop):

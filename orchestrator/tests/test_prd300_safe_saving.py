@@ -176,8 +176,9 @@ def _another_key(ws):
 
 
 def _approved_by_key(db, ws, owner):
-    """A dashboard a server key made and the owner approved: the key's client, its id and its shown version."""
-    key = d.client_factory(db)(h.server_key(ws), KEY_SCOPES)
+    """A dashboard a server key made and the owner approved: the key's client, its id and its shown version. The key
+    is another admin's, who is answerable for what it saves (23 Dec 2026), so the owner may approve it."""
+    key = d.client_factory(db)(d.key_made_by(db, ws, h.member(db, ws, "admin")[1]), KEY_SCOPES)
     made = d.make_one(key)
     dashboard_id = made["dashboard"]["id"]
     assert owner.post(d.url(dashboard_id, f"/versions/{made['waiting']['version']}/approve")).status_code == 200

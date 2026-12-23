@@ -10,9 +10,9 @@ dashboard has no default.
   ``editions.current().page_changes_need_approval``, waiting (an older waiting version is withdrawn; there the
   save needs a person).
 * **Approve or refuse** (``decide_dashboard_version``) the version that waits, as a module's page has it: 404 where
-  changes need no approval; another manager than its author approves (any manager, for one a server key or an agent
-  saved: ``authors``); any manager refuses; a version with no recorded author is refused or saved again, never
-  approved. Approved, it is checked again, feeds and limit included, then shown. Only a person decides.
+  changes need no approval; another manager than its author approves (for one a server key or an agent saved, since
+  23 Dec 2026, a manager other than the people answerable for it: ``makers.ACCOUNTABLE``); any manager refuses; a
+  version with no recorded author is refused or saved again, never approved. Approved, it is checked again, feeds and limit included, then shown. Only a person decides.
 
 A version becomes shown in exactly two places: ``store_version`` when it does not wait, and ``_approve``. Both
 bring the dashboard's stored feed rows in line with the shown version's tool feeds (``feed_rows.follow_shown``),
@@ -39,7 +39,7 @@ from services.dashboards.authors import makers_for
 from services.dashboards.base_version import check_base
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
-from services.dashboards.makers import maker_of
+from services.dashboards.makers import UNKNOWN_PERSON, maker_of, may_approve_its_version
 from services.page_documents import store
 from services.module_host.module_pages import CONFLICT, FORBIDDEN, NOT_FOUND, PageCaller, PageProblem
 
@@ -50,6 +50,9 @@ NO_PERSON = "Approving a dashboard's version needs a person who is signed in."
 OWN_VERSION = "You saved this version, so another workspace owner or admin must approve or refuse it."
 NO_KNOWN_AUTHOR = ("Nobody is recorded as the person who saved this version, so it can't be approved. Refuse it, "
                    "then save the change again.")
+NOBODY_ANSWERABLE = ("Nobody is recorded as the person who asked for this version, so it can't be approved. Refuse "
+                     "it, then save the change again.")
+ASKED_FOR_IT = "You asked for this version, so another workspace owner or admin must approve or refuse it."
 
 
 def store_version(db: Session, caller: PageCaller, dashboard: Dashboard, checked: CheckedVersion,
@@ -121,11 +124,24 @@ def _waiting_to_decide(db: Session, caller: PageCaller, dashboard: Dashboard, ve
         raise PageProblem(NOT_FOUND, NOT_THE_WAITING)
     if caller.user_id is None:
         raise PageProblem(FORBIDDEN, NO_PERSON)
-    if approve and waiting.created_by is None and makers_for(db, dashboard, None).of_version(waiting.id) is None:
-        raise PageProblem(CONFLICT, NO_KNOWN_AUTHOR)
+    if approve and waiting.created_by is None:
+        _check_a_makers_version(db, caller, dashboard, waiting)
     if approve and waiting.created_by == caller.user_id:
         raise PageProblem(FORBIDDEN, OWN_VERSION)
     return rows
+
+
+def _check_a_makers_version(db: Session, caller: PageCaller, dashboard: Dashboard, waiting: PageDocument) -> None:
+    """409 when a version no person saved names no key or agent, or nobody answerable for it (or someone unknown);
+    403 when the caller is answerable for it."""
+    makers = makers_for(db, dashboard, None)
+    if makers.of_version(waiting.id) is None:
+        raise PageProblem(CONFLICT, NO_KNOWN_AUTHOR)
+    answerable = makers.answerable_for(waiting.id)
+    if not answerable or UNKNOWN_PERSON in answerable:
+        raise PageProblem(CONFLICT, NOBODY_ANSWERABLE)
+    if not may_approve_its_version(answerable, caller.user_id):
+        raise PageProblem(FORBIDDEN, ASKED_FOR_IT)
 
 
 def _approve(db: Session, caller: PageCaller, dashboard: Dashboard, rows: store.LiveRows) -> Tuple[PageDocument, ...]:
@@ -161,6 +177,7 @@ def decide_dashboard_version(db: Session, caller: PageCaller, dashboard_id: Any,
 
 
 __all__ = [
-    "NOT_THE_WAITING", "NO_APPROVAL", "NO_KNOWN_AUTHOR", "NO_PERSON", "OWN_VERSION", "RACED",
+    "ASKED_FOR_IT", "NOBODY_ANSWERABLE", "NOT_THE_WAITING", "NO_APPROVAL", "NO_KNOWN_AUTHOR", "NO_PERSON",
+    "OWN_VERSION", "RACED",
     "decide_dashboard_version", "save_dashboard_version", "save_on", "store_version",
 ]

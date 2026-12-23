@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
@@ -224,6 +225,7 @@ def create_api_key(
         team=body.team,
         expires_at=body.expires_at,
         model_allow_list=body.model_allow_list,
+        minted_by_user_id=resolve_user_pk(db, ctx),  # PRD-300 §5.4: answerable for what the key saves
     )
 
     logger.info(

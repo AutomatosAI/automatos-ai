@@ -9,7 +9,8 @@
   (409), and may be refused.
 * On approval the version is checked again: a connection gone while it waited, or other dashboards that now show
   the workspace's limit of tool feeds, refuse it (422) and it keeps waiting.
-* A server key's version waits as a person's does (15 Dec 2026) and is any manager's to approve; a key approves none.
+* A server key's version waits as a person's does (15 Dec 2026) and is any manager's to approve but the person who
+  made the key (23 Dec 2026); a key approves none.
 * Each answer writes its audit row.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``). Composio is allowed on this
@@ -237,14 +238,19 @@ def test_on_approval_the_limit_counts_what_other_dashboards_show_now(db, ws, aut
     assert _statuses(db, ws, waiting["dashboard"]["id"]) == [PAGE_WAITING]
 
 
-def test_a_server_keys_version_waits_and_any_manager_approves_it(db, ws, author, client_for):
-    key = client_for(h.server_key(ws), ("dashboards:read", "dashboards:write"))
+def test_a_server_keys_version_waits_and_a_manager_other_than_its_maker_approves_it(db, ws, author, approver,
+                                                                                   client_for):
+    # Since 23 Dec 2026 the person who made the key is answerable for its version, so another manager approves it.
+    key = client_for(d.key_made_by(db, ws, author[1]), ("dashboards:read", "dashboards:write"))
     made = d.make_one(key, audience="workspace")
     dashboard_id, version = made["dashboard"]["id"], made["waiting"]["version"]
     assert (made["document"], made["can_approve"], made["waiting"]["by_you"]) == (None, False, False)
-    assert made["waiting"]["saved_by_name"] == "A server key"
+    assert made["waiting"]["saved_by_name"] == "Reports key (server key)"
 
     seen = author[0].get(d.url(dashboard_id)).json()
-    assert (seen["can_approve"], seen["waiting"]["saved_by_name"]) == (True, "A server key")
-    assert _decide(author[0], dashboard_id, version, "approve").status_code == 200
+    assert (seen["can_approve"], seen["waiting"]["saved_by_name"]) == (False, "Reports key (server key)")
+    assert approver[0].get(d.url(dashboard_id)).json()["can_approve"] is True
+    assert _decide(author[0], dashboard_id, version, "approve").status_code == 403
+    assert _decide(approver[0], dashboard_id, version, "approve").status_code == 200
     assert _statuses(db, ws, dashboard_id) == [PAGE_SHOWN]
+

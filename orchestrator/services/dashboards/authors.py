@@ -8,6 +8,9 @@ of them has a row that names no person (``nameless``), so a workspace whose dash
 audit row past the workspace's retention is gone, and its name with it: the dashboard then names nobody, and a
 version of it that waits can be refused or saved again, as one with no known author always could.
 
+Since 23 Dec 2026 a maker's audit row also names the people answerable for what it saves (``makers.ACCOUNTABLE``):
+``Makers.answerable_for`` gives them for one version, empty when the row names none.
+
 Nothing here writes.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ from core.workspaces.audit import AuditLog
 from services.dashboards.audit import (
     AUDIT_RESOURCE, DASHBOARD_CHANGED, DASHBOARD_MADE, VERSION_SAVED, VERSION_WAITING,
 )
-from services.dashboards.makers import MAKER_KEY_IN_DETAILS, MAKER_KINDS, shown_as
+from services.dashboards.makers import ACCOUNTABLE, MAKER_KEY_IN_DETAILS, MAKER_KINDS, shown_as
 
 SAVES = (DASHBOARD_MADE, VERSION_SAVED, VERSION_WAITING)  # the acts that store a version, named last in their row
 TOUCHES = (DASHBOARD_MADE, VERSION_SAVED, DASHBOARD_CHANGED)  # the acts that mark the dashboard changed
@@ -36,10 +39,16 @@ class Makers:
     made_by: Optional[str] = None
     changed_by: Optional[str] = None
     versions: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    answerable: Mapping[str, Tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
 
     def of_version(self, version_id: Any) -> Optional[str]:
         """The name of the maker that saved the version, or None when a person did, or nobody is recorded."""
         return self.versions.get(str(version_id))
+
+    def answerable_for(self, version_id: Any) -> Tuple[str, ...]:
+        """The people answerable for the version a maker saved (``users.id`` as text, or unknown); empty when its
+        row names none, or a person saved it."""
+        return self.answerable.get(str(version_id), ())
 
 
 NO_MAKERS = Makers()
@@ -66,7 +75,14 @@ def _with_act(makers: Makers, action: str, details: Mapping[str, Any]) -> Makers
     version = _saved_version(details) if action in SAVES else None
     return Makers(made_by=name if action == DASHBOARD_MADE else makers.made_by,
                   changed_by=name if action in TOUCHES else makers.changed_by,
-                  versions={**makers.versions, version: name} if version else makers.versions)
+                  versions={**makers.versions, version: name} if version else makers.versions,
+                  answerable={**makers.answerable, version: _answerable(maker)} if version else makers.answerable)
+
+
+def _answerable(maker: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The people an audit row's maker names as answerable for what it saved, as text."""
+    named = maker.get(ACCOUNTABLE)
+    return tuple(str(person) for person in named) if isinstance(named, list) else ()
 
 
 def version_maker(db: Session, dashboard: Dashboard, version_id: Any) -> Optional[Tuple[str, str]]:

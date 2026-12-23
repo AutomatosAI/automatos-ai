@@ -81,12 +81,14 @@ NO_KEY_DELETES = Depends(refuse_key_credential(DELETE_OVER_MCP))
 
 def caller_of(db: Session, ctx: RequestContext) -> PageCaller:
     """The caller as the dashboard services take them: workspace, ``users.id`` and workspace role; a server key is
-    itself, with no person."""
+    itself, with no person, answerable through the person who made it."""
     if is_server_key(ctx):
         from modules.tools.execution.key_asks import key_name
+        from services.dashboards.answerable import minter_of
 
         key = str(ctx.user.id)
-        return maker_caller(ctx.workspace_id, Maker(MAKER_KEY, key, key_name(db, ctx.workspace_id, key)))
+        return maker_caller(ctx.workspace_id, Maker(MAKER_KEY, key, key_name(db, ctx.workspace_id, key),
+                                                    accountable=(minter_of(db, ctx.workspace_id, key),)))
     return PageCaller(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx), role=caller_role(db, ctx))
 
 
