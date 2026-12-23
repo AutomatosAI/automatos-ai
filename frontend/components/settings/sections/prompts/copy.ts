@@ -55,6 +55,8 @@ export const HIDE_COMPARE = 'Hide compare'
 export const SAVE_FIRST = 'Save the text as a draft before you test it or make it live.'
 export const NO_DRAFT_YET = 'Edit the text and save it as a draft to test it or make it live.'
 export const VERSIONS_NOT_READ_YET = 'The draft is saved. Test and Make live wait until the versions are read again.'
+/** Under the text of a workspace's own prompt that nobody has changed since versions began to be kept (PRD-307). */
+export const NO_VERSION_YET_LINE = 'The words in use now. Saving makes a new draft; it never goes live on its own.'
 export const VERSIONS_REREAD_FAILED =
   'The draft was saved, but the versions could not be read again, so the text shown is the one you saved. Test and '
   + 'Make live wait until the versions are read.'
@@ -67,12 +69,19 @@ export function versionWords(number: number): string {
 export function editingFrom(number: number, state: string): string {
   return `From version ${number} (${state}). Saving makes a new draft; it never goes live on its own.`
 }
+/** Under a draft that is older than the words in use: they changed after it was saved. */
+export function liveSince(number: number): string {
+  return `Version ${number} went live after this draft was saved. Making the draft live takes its place.`
+}
 
 // ===== Versions =====
 export const VERSIONS_TITLE = 'Versions'
 export const VERSIONS_LINE = 'Newest first. Roll back returns to any earlier version.'
+export const NOTHING_CHANGED_YET =
+  'These words have not changed since versions began to be kept. The first change, or the first draft, keeps them as version 1.'
 /** The closed card's line (PRD-315 1.15): "3 versions, version 12 live". */
 export function versionsSummary(versions: readonly Pick<PromptVersion, 'version_number' | 'status'>[]): string {
+  if (versions.length === 0) return 'No version yet'
   const live = versions.find((version) => version.status === 'active')
   const count = versions.length === 1 ? '1 version' : `${versions.length} versions`
   return live ? `${count}, version ${live.version_number} live` : `${count}, none live`
@@ -135,6 +144,8 @@ export function versionOption(version: Pick<PromptVersion, 'version_number' | 's
 // ===== Record and runs (side column) =====
 export const FACTS_TITLE = 'Facts'
 export const LIVE_FACT = STATE_WORDS.active
+/** The live fact when no version is kept yet. */
+export const WORDS_IN_USE = 'The words in use'
 export const LAST_TEST_FACT = 'Last test'
 export const NO_TEST_FOR_DRAFT = 'None for this draft'
 export const NO_DRAFT = 'No draft'
@@ -160,6 +171,7 @@ const ACTION_WORDS: Readonly<Record<PromptChange['action'], string>> = {
   roll_back: 'Rolled back',
   reset: 'Reset to default',
   harness: 'Proposed by HARNESS and made live',
+  edit: 'Edited in place',
 }
 
 /** "Made live, replacing version 11 · 18 November 2026 · by <name>" (no "by" for a person who is gone). */
@@ -264,8 +276,13 @@ export const ESTIMATE_ROUTE = 'Answers from'
 export const ESTIMATE_JUDGE = 'Judged by'
 export const START_FAILED = 'The test did not start. Try again in a moment.'
 
-export function startLine(number: number): string {
-  return `Each case runs twice, once with version ${number} and once with the live version. This spends model tokens, booked as the install’s own cost.`
+const BOOKED_ON_THE_INSTALL = 'booked as the install’s own cost'
+const PAID_BY_THE_WORKSPACE = 'paid by this workspace, inside its spending limits'
+
+/** `ownPrompt`: a workspace's own prompt, whose tests the workspace pays for (PRD-307). */
+export function startLine(number: number, ownPrompt = false): string {
+  const paid = ownPrompt ? PAID_BY_THE_WORKSPACE : BOOKED_ON_THE_INSTALL
+  return `Each case runs twice, once with version ${number} and once with the live version. This spends model tokens, ${paid}.`
 }
 export function callsWords(answers: number, judges: number, total: number): string {
   return `${total} (${answers} answers, at most ${judges} judgements)`
@@ -287,6 +304,15 @@ export const DELETE = 'Delete'
 export const SAVE_CASE = 'Save case'
 export const CASE_NAME = 'Name'
 export const CASE_INPUT = INPUT_TITLE
+/** The values a case of a workspace's own prompt gives (PRD-307); any other is a name the step's words read. */
+const CASE_INPUT_LABELS: ReadonlyMap<string, string> = new Map([
+  ['message', 'The message the agent answers'],
+  ['input', 'What the run was given'],
+  ['previous_steps', 'What the earlier steps answered'],
+])
+export function caseInputLabel(name: string): string {
+  return CASE_INPUT_LABELS.get(name) ?? `{${name}}`
+}
 export const CASE_MUST_CONTAIN = 'Must contain (one per line)'
 export const CASE_MUST_NOT_CONTAIN = 'Must not contain (one per line)'
 export const CASE_EXPECTATION = 'Expectation (one sentence a judge reads)'
@@ -315,6 +341,14 @@ export const REASON_HELP = 'One line. It is kept with the version. Roll back ask
 export const NOT_CHANGED = 'Nothing was changed. Try again in a moment.'
 export const NO_TEST_RUN = 'There is no test run on this version. It is recorded as made live without a test, with your reason.'
 export const NOT_FINISHED_NOTE = 'That run has not finished, so this is recorded as made live without a test, with your reason.'
+
+/** Where the install makes a version live only after a passing test (PRD-307): no test yet, one under way, or a failed one. */
+export const NEEDS_A_PASSING_TEST =
+  'There is no test run on this version. On this install a version goes live only after a test in which every case passed, so test this draft first.'
+export const NOT_FINISHED_YET =
+  'That run has not finished. On this install a version goes live only after a test in which every case passed.'
+export const NOT_PASSED =
+  'On this install a version goes live only after a test in which every case passed, and in this one a case failed.'
 
 export function reasonCount(length: number, max: number): string {
   return `${length} / ${max}`

@@ -35,9 +35,10 @@ const NO_EDITS: Edits = {}
 /**
  * @param read The text read: the newest draft's, else the live one's.
  * @param versions The versions read, newest first.
+ * @param startWith Words typed elsewhere and not saved yet, which the text starts with as an unsaved edit; null: none.
  */
-export function usePromptText(promptId: string, read: string, versions: readonly PromptVersion[]) {
-  const [edits, setEdits] = useState<Edits>(NO_EDITS)
+export function usePromptText(promptId: string, read: string, versions: readonly PromptVersion[], startWith: string | null = null) {
+  const [edits, setEdits] = useState<Edits>(() => (startWith === null || startWith === read ? NO_EDITS : { content: startWith }))
   const [refused, setRefused] = useState<string | null>(null)
   const [saved, setSaved] = useState<PromptVersion | null>(null)
   const refresh = useRefreshPrompts()

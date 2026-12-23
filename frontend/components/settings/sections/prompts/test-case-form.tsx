@@ -20,10 +20,10 @@ import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { addTestCase, editTestCase, type PromptTestCase } from '@/lib/api/system-prompts'
 
-import { bodyOf, fieldsOf, isComplete, sameFields, type CaseFields } from './case-fields'
+import { bodyOf, fieldsOf, isComplete, sameFields, withNames, type CaseFields } from './case-fields'
 import {
   CANCEL, CASES_TITLE, CASE_EXPECTATION, CASE_INPUT, CASE_MUST_CONTAIN, CASE_MUST_NOT_CONTAIN, CASE_NAME, CASE_NOT_SAVED,
-  NEEDS_A_CHECK, SAVE_CASE,
+  NEEDS_A_CHECK, SAVE_CASE, caseInputLabel,
 } from './copy'
 import { useRefreshPrompt } from './prompt-queries'
 
@@ -48,13 +48,18 @@ export interface TestCaseFormProps {
   /** The case being edited; null: a new case. */
   readonly testCase: PromptTestCase | null
   readonly inputNames: readonly string[]
+  /** The case must give exactly `inputNames` (a workspace's own prompt): an older case's form is fitted to them. */
+  readonly exactNames?: boolean
   readonly onDone: () => void
   /** Told whether the form holds input not yet saved. */
   readonly onChanged?: (changed: boolean) => void
 }
 
-export function TestCaseForm({ promptId, testCase, inputNames, onDone, onChanged }: TestCaseFormProps) {
-  const [initial] = useState<CaseFields>(() => fieldsOf(testCase, inputNames))
+export function TestCaseForm({ promptId, testCase, inputNames, exactNames = false, onDone, onChanged }: TestCaseFormProps) {
+  const [initial] = useState<CaseFields>(() => {
+    const own = fieldsOf(testCase, inputNames)
+    return exactNames ? withNames(own, inputNames) : own
+  })
   const [fields, setFields] = useState<CaseFields>(initial)
   const save = useInstantSave()
   const refresh = useRefreshPrompt(promptId)
@@ -82,7 +87,7 @@ export function TestCaseForm({ promptId, testCase, inputNames, onDone, onChanged
       <Field label={CASE_NAME}>{(id) => <Input id={id} value={fields.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
       {Object.keys(fields.input).length > 0 && <span className={LABEL_CLASS}>{CASE_INPUT}</span>}
       {Object.entries(fields.input).map(([name, value]) => (
-        <Field key={name} label={name}>
+        <Field key={name} label={exactNames ? caseInputLabel(name) : name}>
           {(id) => <Textarea id={id} value={value} onChange={(event) => setInput(name, event.target.value)} className="min-h-[72px] font-mono text-[12.5px]" />}
         </Field>
       ))}

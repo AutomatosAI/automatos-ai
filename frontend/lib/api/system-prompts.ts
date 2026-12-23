@@ -3,6 +3,9 @@
  *
  * Saving makes a draft; Make live, Roll back and Reset to default each want a one-line reason
  * (at most REASON_MAX_CHARS). A refused version answers 422 with the sentence to show.
+ *
+ * The functions that take a prompt take a stored prompt's id, or the address of one of a workspace's own prompts
+ * (`workspacePromptId` in `workspace-prompts.ts`, PRD-307): its routes answer in the same shapes.
  */
 
 import { apiClient } from '../api-client'
@@ -10,6 +13,11 @@ import { apiClient } from '../api-client'
 const BASE = '/api/admin/prompts'
 
 export const REASON_MAX_CHARS = 200
+
+/** Where a prompt's routes are: under the stored prompts, or at the address a workspace's own prompt is named by. */
+function at(promptId: string): string {
+  return promptId.startsWith('/') ? promptId : `${BASE}/${promptId}`
+}
 
 export interface PromptVersion {
   id: string
@@ -39,6 +47,8 @@ export interface StoredPrompt {
   active_content: string | null
   draft_version_number: number | null
   version_count: number
+  /** The install makes a draft live only after a test in which every case passed (PRD-307). */
+  needs_passing_test?: boolean
   created_at: string
   updated_at: string
 }
@@ -50,9 +60,11 @@ export interface PromptCategory {
 
 export interface PromptChange {
   id: string
-  action: 'make_live' | 'roll_back' | 'reset' | 'harness'
+  /** `edit`: a workspace's own prompt changed where its words are edited, not through its versions. */
+  action: 'make_live' | 'roll_back' | 'reset' | 'harness' | 'edit'
   from_version: number | null
   to_version: number
+  /** Empty for an `edit`: nobody was asked. */
   reason: string
   /** users.id of the person; null is the system. */
   made_by: number | null
@@ -87,47 +99,47 @@ export function listCategories(): Promise<PromptCategory[]> {
 }
 
 export function getPrompt(promptId: string): Promise<StoredPrompt> {
-  return apiClient.request<StoredPrompt>(`${BASE}/${promptId}`)
+  return apiClient.request<StoredPrompt>(at(promptId))
 }
 
 export function listVersions(promptId: string): Promise<PromptVersion[]> {
-  return apiClient.request<PromptVersion[]>(`${BASE}/${promptId}/versions`)
+  return apiClient.request<PromptVersion[]>(`${at(promptId)}/versions`)
 }
 
 export function listChanges(promptId: string): Promise<PromptChange[]> {
-  return apiClient.request<PromptChange[]>(`${BASE}/${promptId}/changes`)
+  return apiClient.request<PromptChange[]>(`${at(promptId)}/changes`)
 }
 
 export function saveDraft(promptId: string, content: string, changeNote: string | null): Promise<PromptVersion> {
-  return apiClient.request<PromptVersion>(`${BASE}/${promptId}/versions`, {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/versions`, {
     method: 'POST',
     body: JSON.stringify({ content, change_note: changeNote }),
   })
 }
 
 export function makeLive(promptId: string, versionId: string, reason: string): Promise<PromptVersion> {
-  return apiClient.request<PromptVersion>(`${BASE}/${promptId}/versions/${versionId}/activate`, {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/versions/${versionId}/activate`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
   })
 }
 
 export function rollBack(promptId: string, versionId: string, reason: string): Promise<PromptVersion> {
-  return apiClient.request<PromptVersion>(`${BASE}/${promptId}/rollback`, {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/rollback`, {
     method: 'POST',
     body: JSON.stringify({ version_id: versionId, reason }),
   })
 }
 
 export function resetToDefault(promptId: string, reason: string): Promise<PromptVersion> {
-  return apiClient.request<PromptVersion>(`${BASE}/${promptId}/reset`, {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/reset`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
   })
 }
 
 export function deleteDraft(promptId: string, versionId: string): Promise<null> {
-  return apiClient.request<null>(`${BASE}/${promptId}/versions/${versionId}`, { method: 'DELETE' })
+  return apiClient.request<null>(`${at(promptId)}/versions/${versionId}`, { method: 'DELETE' })
 }
 
 /**
@@ -243,45 +255,45 @@ export interface PromptTestEstimate {
 /** Estimate a run of a draft. A run that cannot start answers 422 with the sentence to show. */
 export function estimateTestRun(promptId: string, versionId: string): Promise<PromptTestEstimate> {
   const params = new URLSearchParams({ version_id: versionId })
-  return apiClient.request<PromptTestEstimate>(`${BASE}/${promptId}/runs/estimate?${params.toString()}`)
+  return apiClient.request<PromptTestEstimate>(`${at(promptId)}/runs/estimate?${params.toString()}`)
 }
 
 /** Start testing a draft against the live version: answers at once, queued. 409 while one is queued or running. */
 export function startTestRun(promptId: string, versionId: string): Promise<PromptTestRunSummary> {
-  return apiClient.request<PromptTestRunSummary>(`${BASE}/${promptId}/runs`, {
+  return apiClient.request<PromptTestRunSummary>(`${at(promptId)}/runs`, {
     method: 'POST',
     body: JSON.stringify({ version_id: versionId }),
   })
 }
 
 export function listTestRuns(promptId: string): Promise<PromptTestRunSummary[]> {
-  return apiClient.request<PromptTestRunSummary[]>(`${BASE}/${promptId}/runs`)
+  return apiClient.request<PromptTestRunSummary[]>(`${at(promptId)}/runs`)
 }
 
 export function getTestRun(promptId: string, runId: string): Promise<PromptTestRun> {
-  return apiClient.request<PromptTestRun>(`${BASE}/${promptId}/runs/${runId}`)
+  return apiClient.request<PromptTestRun>(`${at(promptId)}/runs/${runId}`)
 }
 
 export function listTestCases(promptId: string): Promise<PromptTestCase[]> {
-  return apiClient.request<PromptTestCase[]>(`${BASE}/${promptId}/cases`)
+  return apiClient.request<PromptTestCase[]>(`${at(promptId)}/cases`)
 }
 
 export function addTestCase(promptId: string, testCase: PromptTestCaseInput): Promise<PromptTestCase> {
-  return apiClient.request<PromptTestCase>(`${BASE}/${promptId}/cases`, {
+  return apiClient.request<PromptTestCase>(`${at(promptId)}/cases`, {
     method: 'POST',
     body: JSON.stringify(testCase),
   })
 }
 
 export function editTestCase(promptId: string, caseId: string, testCase: PromptTestCaseInput): Promise<PromptTestCase> {
-  return apiClient.request<PromptTestCase>(`${BASE}/${promptId}/cases/${caseId}`, {
+  return apiClient.request<PromptTestCase>(`${at(promptId)}/cases/${caseId}`, {
     method: 'PUT',
     body: JSON.stringify(testCase),
   })
 }
 
 export function deleteTestCase(promptId: string, caseId: string): Promise<null> {
-  return apiClient.request<null>(`${BASE}/${promptId}/cases/${caseId}`, { method: 'DELETE' })
+  return apiClient.request<null>(`${at(promptId)}/cases/${caseId}`, { method: 'DELETE' })
 }
 
 /** Two versions and their line diff; by default the live version against the newest draft. */
@@ -290,5 +302,5 @@ export function compareVersions(promptId: string, baseId?: string, otherId?: str
   if (baseId) params.set('base', baseId)
   if (otherId) params.set('other', otherId)
   const query = params.toString()
-  return apiClient.request<PromptComparison>(`${BASE}/${promptId}/compare${query ? `?${query}` : ''}`)
+  return apiClient.request<PromptComparison>(`${at(promptId)}/compare${query ? `?${query}` : ''}`)
 }

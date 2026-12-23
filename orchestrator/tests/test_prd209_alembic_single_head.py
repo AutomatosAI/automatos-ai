@@ -310,7 +310,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # product_workspace_spend (a new table): what a product's workspace spent this month.
 # 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto product_spend_cap_20261113 —
 # change_proposals, approver_keys and change_executors: a change a person signs before the Executor applies it.
-EXPECTED_HEAD = "prd316_w1_signed_changes_20261222"
+# 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto
+# prd316_w1_signed_changes_20261222 — workspace_prompt_versions, workspace_prompt_test_cases and
+# workspace_prompt_test_runs (three new tables): the versions and tests of a workspace's own prompts.
+EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"
 
 
 def _literal(node: ast.AST):

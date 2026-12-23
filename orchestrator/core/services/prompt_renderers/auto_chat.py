@@ -42,15 +42,19 @@ Tools = Tuple[Mapping[str, Any], ...]
 
 
 @dataclass(frozen=True)
-class _WithoutSoul:
-    """Auto's row as the chat reads it, with no soul: its personality block is then the preset."""
+class SpeakingWith:
+    """An agent's row as the chat reads it, with ``words`` for its persona. With none it has no persona, and Auto's
+    personality block is then the preset."""
 
     row: Any
+    words: str = ""
 
     def __getattr__(self, name: str) -> Any:
         if name == "use_custom_persona":
-            return False
-        if name in ("custom_persona_prompt", "persona"):
+            return bool(self.words.strip())
+        if name == "custom_persona_prompt":
+            return self.words if self.words.strip() else None
+        if name in ("persona", "persona_id"):
             return None
         return getattr(self.row, name)
 
@@ -73,15 +77,15 @@ def _chat_agent(slug: str, workspace_id: Any, row: Any) -> Tuple[Any, Dict[str, 
     from consumers.chatbot.personality import load_orchestrator_settings
 
     settings = {**load_orchestrator_settings(str(workspace_id)), "personality_mode": mode}
-    return _WithoutSoul(row), {"orchestrator_settings": settings}
+    return SpeakingWith(row), {"orchestrator_settings": settings}
 
 
 def _person_turn(message: str) -> Dict[str, str]:
     return {"role": "user", "content": message}
 
 
-async def _full_turn(chat: Any, db: Any, workspace_id: Any, agent: Any, message: str, tools: List[Any],
-                     settings: Dict[str, Any]) -> Tuple[Messages, Tools]:
+async def full_turn(chat: Any, db: Any, workspace_id: Any, agent: Any, message: str, tools: List[Any],
+                    settings: Dict[str, Any]) -> Tuple[Messages, Tools]:
     """The chat's full path: the turn's messages, then the CHATBOT build with the chat's own tools."""
     from consumers.chatbot.integration import apply_orchestration_to_messages
     from modules.context import ContextMode, ContextService
@@ -116,7 +120,7 @@ async def _section_turn(slug: str, chat: Any, db: Any, workspace_id: Any, row: A
     if slug == SHORT_REPLY:
         return await _atom_turn(chat, row, message, tools)
     agent, settings = _chat_agent(slug, workspace_id, row)
-    messages, sent_tools = await _full_turn(chat, db, workspace_id, agent, message, tools, settings)
+    messages, sent_tools = await full_turn(chat, db, workspace_id, agent, message, tools, settings)
     if slug == PLAN_MODE:
         return await with_plan_mode(messages), ()
     return messages, sent_tools

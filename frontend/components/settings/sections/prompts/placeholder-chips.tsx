@@ -19,12 +19,19 @@ function token(name: string): string {
 }
 
 export interface PlaceholderChipsProps {
-  readonly names: readonly string[]
+  /** null: the names are not said, only a refusal is (a workspace's own prompt, PRD-307). */
+  readonly names: readonly string[] | null
   /** The server's sentence for the last refused save, or null. */
   readonly refused: string | null
 }
 
+function RefusedLine({ refused }: { readonly refused: string | null }) {
+  if (!refused) return null
+  return <p role="alert" className="m-0 text-[12.5px] text-destructive" data-testid="prompt-text-refused">{refused}</p>
+}
+
 export function PlaceholderChips({ names, refused }: PlaceholderChipsProps) {
+  if (names === null) return <RefusedLine refused={refused} />
   const named = namesIn(refused)
   const shown = [...names, ...named.filter((name) => !names.includes(name))]
   return (
@@ -42,7 +49,7 @@ export function PlaceholderChips({ names, refused }: PlaceholderChipsProps) {
           )
         })}
       </ul>
-      {refused && <p role="alert" className="m-0 text-[12.5px] text-destructive" data-testid="prompt-text-refused">{refused}</p>}
+      <RefusedLine refused={refused} />
     </div>
   )
 }

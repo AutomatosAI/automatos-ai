@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
-import { NOTE_LABEL, STATE_WORDS, TEXT_LABEL, editingFrom } from './copy'
+import { NOTE_LABEL, NO_VERSION_YET_LINE, STATE_WORDS, TEXT_LABEL, editingFrom, liveSince } from './copy'
 import { PlaceholderChips } from './placeholder-chips'
 import { NOTE_MAX_CHARS } from './prompt-model'
 import type { PromptText } from './use-prompt-text'
@@ -20,21 +20,31 @@ import type { PromptText } from './use-prompt-text'
 const FIELD_CLASS = 'min-h-[320px] font-mono text-[13px] leading-relaxed'
 
 export interface PromptTextCardProps {
-  readonly names: readonly string[]
+  /** null: the names are not said. */
+  readonly names: readonly string[] | null
   /** The version the text on screen starts from: the newest draft, else the live one. */
   readonly from: PromptVersion | undefined
+  /** The number of the version in use, when it went live after `from`, a draft, was saved. */
+  readonly newerLive?: number
+  /** No version is kept yet: the text is the words in use (a workspace's own prompt nobody has changed since). */
+  readonly noVersionYet?: boolean
   readonly text: PromptText
   readonly readOnly: boolean
   /** The actions row, drawn under the chips for a person who may change the prompt. */
   readonly actions: ReactNode
 }
 
-export function PromptTextCard({ names, from, text, readOnly, actions }: PromptTextCardProps) {
+function lineOf({ from, newerLive, noVersionYet }: Pick<PromptTextCardProps, 'from' | 'newerLive' | 'noVersionYet'>): string | undefined {
+  if (!from) return noVersionYet ? NO_VERSION_YET_LINE : undefined
+  const line = editingFrom(from.version_number, STATE_WORDS[from.status])
+  return newerLive === undefined ? line : `${line} ${liveSince(newerLive)}`
+}
+
+export function PromptTextCard({ names, from, newerLive, noVersionYet = false, text, readOnly, actions }: PromptTextCardProps) {
   const fieldId = useId()
   const noteId = useId()
-  const line = from ? editingFrom(from.version_number, STATE_WORDS[from.status]) : undefined
   return (
-    <SettingsCard alwaysOpen title={TEXT_LABEL} description={line} unsaved={text.dirty} testId="prompt-text-card">
+    <SettingsCard alwaysOpen title={TEXT_LABEL} description={lineOf({ from, newerLive, noVersionYet })} unsaved={text.dirty} testId="prompt-text-card">
       <div className="flex flex-col gap-4 py-3">
         {readOnly ? (
           <pre className="m-0 whitespace-pre-wrap rounded-lg border border-border bg-secondary/40 p-4 font-mono text-[13px] leading-relaxed text-foreground" data-testid="prompt-text-read">

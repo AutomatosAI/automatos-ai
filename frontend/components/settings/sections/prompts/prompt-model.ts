@@ -5,7 +5,9 @@
 import { setWhenLine } from '@/components/settings/parts/parts-copy'
 import { refusalOf } from '@/components/shared/page/draft/draft-model'
 import type { ApiHttpError } from '@/lib/api-client'
-import type { PromptChange, PromptTestRunState, PromptTestRunSummary, PromptVersion } from '@/lib/api/system-prompts'
+import type {
+  PromptChange, PromptTestRunState, PromptTestRunSummary, PromptVersion, StoredPrompt,
+} from '@/lib/api/system-prompts'
 import { settingsSectionHref } from '@/lib/settings/sections'
 
 import { whoDid } from './copy'
@@ -58,6 +60,19 @@ export function promptsHref(slug?: string, runId?: string | null): string {
   if (!slug) return settingsSectionHref('prompts')
   const params: Record<string, string> = { [PROMPT_PARAM]: slug, ...(runId ? { [RUN_PARAM]: runId } : {}) }
   return settingsSectionHref('prompts', { params })
+}
+
+/**
+ * What an opened prompt's screens need of it: a stored prompt, or one of a workspace's own (PRD-307), whose `id` is
+ * the address its calls go to.
+ */
+export interface OpenedPrompt extends Pick<
+  StoredPrompt, 'id' | 'slug' | 'display_name' | 'active_version_number' | 'active_content' | 'needs_passing_test'
+> {
+  /** The names the code fills in; null: none are said (a workspace's own prompt). */
+  readonly placeholders: readonly string[] | null
+  /** The values every test case gives, no more and no fewer; undefined: a case takes the names of the others. */
+  readonly case_keys?: readonly string[]
 }
 
 /** The newest draft: the versions come newest first. */

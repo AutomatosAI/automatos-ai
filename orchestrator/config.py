@@ -2690,6 +2690,14 @@ class Config:
     # submit locks the answers. Off by default: until it is on, the tool is not offered and the submit route answers
     # 404; a card saved before it was switched off still shows.
     GRILL_ME_CARDS_ENABLED: bool = os.getenv("GRILL_ME_CARDS_ENABLED", "false").strip().lower() == "true"
+    # A changed prompt goes live only after its test cases pass (PRD-307 §4.3), for the whole install: the stored
+    # prompts, and each workspace's agent personas and Playbook steps. Off by default: a prompt goes live tested or
+    # not, and its record says which (PRD-294 D18). What stays allowed when it is on: services/workspace_prompts/gate.py.
+    PROMPT_REQUIRE_PASSING_EVAL: bool = os.getenv("PROMPT_REQUIRE_PASSING_EVAL", "false").strip().lower() == "true"
+    # Once a week the test cases of every prompt in use run again, and a prompt that fails a case it used to pass files
+    # a ticket for a person (services/prompt_drift). Off by default: a run makes model calls, paid by the workspace
+    # whose prompt it is.
+    PROMPT_EVAL_DRIFT_SWEEP_ENABLED: bool = os.getenv("PROMPT_EVAL_DRIFT_SWEEP_ENABLED", "false").strip().lower() == "true"
     # How often, in seconds, the feeds job looks for tool feeds that are due.
     DASHBOARD_FEEDS_TICK_SECONDS: int = int(os.getenv("DASHBOARD_FEEDS_TICK_SECONDS", "60"))
     # The shortest interval, in seconds, a tool feed may ask to be run at.

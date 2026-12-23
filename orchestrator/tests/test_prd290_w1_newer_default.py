@@ -26,10 +26,12 @@ from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.models.core import Agent, WorkflowTemplate
 from core.workspaces.audit import AuditLog
+from core.workspaces.audit_actor import acting_for
 from services.module_host import entitlement, module_defaults, replacing, switching
 from services.module_host.entitlement import ProviderRegistry
 from services.module_host.packages import Actor
 from services.module_host.replacing import DEFAULT_REPLACED
+from services.workspace_prompts.gate import PromptGateRefused
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd290_w1_brings as b
 
@@ -151,6 +153,20 @@ def test_a_replaced_playbook_takes_the_new_steps_on_the_workspace_s_copy_of_its_
     playbook = db.get(WorkflowTemplate, world.playbook)
     assert playbook.steps[0]["prompt_template"] == NEWER_PROMPT
     assert playbook.steps[0]["agent_id"] == world.watch
+
+
+def test_the_modules_newer_words_need_no_passing_test_where_the_install_asks_for_one(db, world, monkeypatch):
+    _add_newer(db, world, playbook_prompt=NEWER_PROMPT)
+    monkeypatch.setattr(config, "PROMPT_REQUIRE_PASSING_EVAL", True)
+    with acting_for(world.watch, None, None):
+        mine = db.get(WorkflowTemplate, world.playbook)
+        mine.steps = [{**mine.steps[0], "prompt_template": "My own words."}, *mine.steps[1:]]
+        with pytest.raises(PromptGateRefused):
+            db.commit()
+        db.rollback()
+        replacing.replace_with_default(db, world.actor, world.id, "playbook", world.ids.playbook)
+    db.expire_all()
+    assert db.get(WorkflowTemplate, world.playbook).steps[0]["prompt_template"] == NEWER_PROMPT
 
 
 def test_an_editor_cannot_replace_and_nothing_changes(db, world):

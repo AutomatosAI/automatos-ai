@@ -39,6 +39,8 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     ("MODEL_CATALOG_REFRESH_ENABLED", "ModelCatalogScheduler", "services.model_catalog_scheduler",
      "get_model_catalog_scheduler"),  # PRD-287 US-103
     (None, "PromptRouteScheduler", "services.prompt_route_jobs", "get_prompt_route_scheduler"),  # PRD-294 US-301
+    ("PROMPT_EVAL_DRIFT_SWEEP_ENABLED", "PromptDriftScheduler", "services.prompt_drift",
+     "get_prompt_drift_scheduler"),  # PRD-307 §4.3
     ("DASHBOARDS_ENABLED", "DashboardFeedsScheduler", "services.dashboards.feed_scheduler",
      "get_dashboard_feeds_scheduler"),  # PRD-300 US-111
     (None, "SandboxReaperScheduler", "services.sandbox.reaper",

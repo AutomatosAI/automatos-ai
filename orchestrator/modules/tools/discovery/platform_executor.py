@@ -142,6 +142,7 @@ from modules.tools.discovery.session_ticket import carries_the_session_ticket  #
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
 from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, room_permission_denial, the_dial_skips_no_card)  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
+from services.workspace_prompts.gate import PromptGateRefused  # PRD-307 §4.3: a prompt that must be tested first
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
     wait_for_board_task,
@@ -1224,7 +1225,8 @@ class PlatformActionExecutor:
         except Exception as e:
             logger.error(f"[PlatformExecutor] {action_name} failed: {e}", exc_info=True)
             await run_in_threadpool(self._roll_back_quietly)
-            return {"success": False, "error": f"Action '{action_name}' failed"}
+            said = str(e) if isinstance(e, PromptGateRefused) else f"Action '{action_name}' failed"
+            return {"success": False, "error": said}
 
     def _roll_back_quietly(self) -> None:
         """A failed handler's work, rolled back; a rollback that fails too changes nothing the

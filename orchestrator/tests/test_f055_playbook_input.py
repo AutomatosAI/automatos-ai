@@ -8,7 +8,7 @@ but it should never have been given a template variable to puzzle over.
 """
 from __future__ import annotations
 
-from api.recipe_executor import (
+from core.services.playbook_placeholders import (
     fill_step_placeholders,
     substitute_playbook_input,
     unresolved_input_placeholders,

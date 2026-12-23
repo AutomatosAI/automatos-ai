@@ -20,6 +20,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { agentModelName } from '@/components/agents/model-name'
 import { useAgents } from '@/hooks/use-agent-api'
 import type { PlaybookFormValues } from './create-playbook-modal'
+import { StepVersions, type StepVersionsSource } from './playbook-step-versions'
 import { ErrorHandlingField, ReviewGateControl, keepGatesValid } from './review-gate/review-gate-control'
 
 interface Agent {
@@ -87,7 +88,8 @@ function VariableHighlightTextarea({
   )
 }
 
-export function PlaybookStepBuilder() {
+/** `versions`: where the saved steps' versions and tests are (PRD-307); undefined for a new Playbook. */
+export function PlaybookStepBuilder({ versions }: { versions?: StepVersionsSource }) {
   const methods = useFormContext<PlaybookFormValues>()
   const steps = methods.watch('steps')
   const { data: agentsData, isLoading: agentsLoading } = useAgents()
@@ -319,6 +321,7 @@ export function PlaybookStepBuilder() {
                   placeholder="Enter the prompt for this step. Use {variable_name} for input variables..."
                 />
               </div>
+              <StepVersions source={versions} step={step} />
             </div>
 
             {/* Pre-Exec Command (optional) */}

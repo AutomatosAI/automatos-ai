@@ -259,6 +259,12 @@
     "DELETE /api/workflows/{workflow_id}": [
       "workflow:deleted"
     ],
+    "DELETE /api/workspace-prompts/{target_kind}/{target_id}/cases/{case_id}": [
+      "prompt_test:deleted"
+    ],
+    "DELETE /api/workspace-prompts/{target_kind}/{target_id}/versions/{version_id}": [
+      "prompt_version:deleted"
+    ],
     "DELETE /api/workspaces/{workspace_id}/canvas/sessions": [
       "canvas:session_stopped"
     ],
@@ -1357,6 +1363,19 @@
       "workspace_move:import"
     ],
     "POST /api/workspace-move/import/preview": "reads",
+    "POST /api/workspace-prompts/{target_kind}/{target_id}/cases": [
+      "prompt_test:created"
+    ],
+    "POST /api/workspace-prompts/{target_kind}/{target_id}/rollback": [
+      "prompt_version:created"
+    ],
+    "POST /api/workspace-prompts/{target_kind}/{target_id}/runs": "starts_a_run",
+    "POST /api/workspace-prompts/{target_kind}/{target_id}/versions": [
+      "prompt_version:created"
+    ],
+    "POST /api/workspace-prompts/{target_kind}/{target_id}/versions/{version_id}/activate": [
+      "prompt_version:updated"
+    ],
     "POST /api/workspaces/current/onboarding/reset": [
       "workspace:onboarding_reset"
     ],
@@ -1603,6 +1622,9 @@
     ],
     "PUT /api/workflows/{workflow_id}": [
       "workflow:updated"
+    ],
+    "PUT /api/workspace-prompts/{target_kind}/{target_id}/cases/{case_id}": [
+      "prompt_test:updated"
     ],
     "PUT /api/workspaces/current/budget": [
       "workspace.spending_limit.changed"

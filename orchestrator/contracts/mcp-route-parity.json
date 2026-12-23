@@ -22,6 +22,7 @@
     {"match": "/api/v1/approver-keys", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys/**", "reason": "a-person-only"},
     {"match": "/api/dashboards/**", "reason": "a-person-only"},
+    {"match": "/api/workspace-prompts/**", "reason": "a-person-only"},
     {"match": "GET /api/dashboards", "action": "platform_read_dashboard"},
     {"match": "POST /api/dashboards", "action": "platform_save_dashboard"},
     {"match": "GET /api/dashboards/catalogue", "action": "platform_read_dashboard"},

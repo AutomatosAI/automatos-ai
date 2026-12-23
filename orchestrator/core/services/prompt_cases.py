@@ -42,7 +42,8 @@ def _cases(db: Session, prompt_id: UUID) -> Query:
                                                  SystemPromptTestCase.deleted_at.is_(None))
 
 
-def _fields(body: PromptCaseBody) -> Dict[str, object]:
+def case_fields(body: PromptCaseBody) -> Dict[str, object]:
+    """The columns a body writes on a case, a stored prompt's or a workspace's own (PRD-307 §4.3)."""
     return {
         "name": body.name,
         "input": dict(body.input),
@@ -85,7 +86,7 @@ def find_case(db: Session, prompt_id: UUID, case_id: UUID) -> SystemPromptTestCa
 def add_case(db: Session, prompt_id: UUID, body: PromptCaseBody, user_id: int) -> SystemPromptTestCase:
     """A new case of the prompt, made by ``user_id``; refused when its input does not fit the prompt."""
     _checked_input(db, prompt_id, body)
-    case = SystemPromptTestCase(prompt_id=prompt_id, created_by=user_id, **_fields(body))
+    case = SystemPromptTestCase(prompt_id=prompt_id, created_by=user_id, **case_fields(body))
     db.add(case)
     return _committed(db, case)
 
@@ -94,7 +95,7 @@ def edit_case(db: Session, prompt_id: UUID, case_id: UUID, body: PromptCaseBody)
     """The case replaced by ``body``; who made it, and ``seeded_as``, stay."""
     case = find_case(db, prompt_id, case_id)
     _checked_input(db, prompt_id, body)
-    for name, value in {**_fields(body), "updated_at": datetime.utcnow()}.items():
+    for name, value in {**case_fields(body), "updated_at": datetime.utcnow()}.items():
         setattr(case, name, value)
     return _committed(db, case)
 
@@ -109,4 +110,4 @@ def delete_case(db: Session, prompt_id: UUID, case_id: UUID) -> None:
     db.commit()
 
 
-__all__ = ["CASE_NOT_FOUND", "NAME_TAKEN", "add_case", "delete_case", "edit_case", "find_case", "list_cases"]
+__all__ = ["CASE_NOT_FOUND", "NAME_TAKEN", "add_case", "case_fields", "delete_case", "edit_case", "find_case", "list_cases"]

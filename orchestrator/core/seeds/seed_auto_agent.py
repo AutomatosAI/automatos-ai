@@ -295,6 +295,12 @@ _CURRENT_PERSONA_HASHES = frozenset(
 )
 
 
+def is_shipped_persona(text: str) -> bool:
+    """Whether ``text`` is a personality of Auto's that Automatos ships today: the default, or one of the presets
+    Settings offers."""
+    return _persona_hash(text) in _CURRENT_PERSONA_HASHES
+
+
 def _backfill_auto_persona(agent: Agent) -> str:
     """Bring one Auto row's persona up to the current doctrine-carrying seed.
 

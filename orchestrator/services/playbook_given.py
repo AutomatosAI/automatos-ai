@@ -3,7 +3,7 @@
 Auto ran New Cafe Onboarding (playbook 102) for Larder & Loaf with input_data
 {cafe_name, owner_name, owner_email, first_order, delivery_day}. A step's own words
 read a run's details only through a placeholder ({input.<name>}, {{name}} or a bare
-{input}: api.recipe_executor.fill_step_placeholders), and no step of playbook 102 has
+{input}: core.services.playbook_placeholders.fill_step_placeholders), and no step of playbook 102 has
 one. The details sat only at the foot of the step's system prompt, as "trigger data"
 metadata, while step 1's own words said "Please provide the following details for the
 new cafe: cafe_name, contact_person, contact_email, usual_harbour_blend_kg (e.g., 6)…"
@@ -33,7 +33,7 @@ GIVEN_ASK = ("The owner gave these for this run. Use them wherever this step nee
              "a default day, a name or an amount), these win. Never ask the owner for any of them.")
 # A bare {input}: substitute_playbook_input gives the step every detail of the run.
 BARE_INPUT = "{" + INPUT_KEY + "}"
-# F130's {{name}} blank, which api.recipe_executor fills from the run's detail of that name.
+# F130's {{name}} blank, which core.services.playbook_placeholders fills from the run's detail of that name.
 _NAMED_BLANK = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 # A trigger's payload (api/composio.py, api/webhooks.py); the run shows its content itself.
 TRIGGER_KEYS = ("content", "metadata")

@@ -3,12 +3,11 @@
 /**
  * PRD-294 §4.4, §4.8 — one version in the opened prompt's list: its number, state, when it was saved and by whom
  * (a name, or "the system"; never a bare id), the reason it was made live (and the mark when that was without a
- * test) from the prompt's record, its note, and the latest test run on it (a link to the result; a re-test of the
+ * test) from the prompt's record, unless its words were edited in place and nobody was asked, its note, and the latest test run on it (a link to the result; a re-test of the
  * live text, started by the system after a model change, reads as such). An older version can be rolled back to
  * (the reason dialog asks); a draft can be deleted, after a tick.
  */
 import { useState } from 'react'
-import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -23,7 +22,8 @@ import {
   DELETE_DRAFT, LIVE_RETEST_WORD, NOT_CHANGED, ROLL_BACK, STATE_WORDS, WITHOUT_TEST_MARK, byLine, changeLine,
   deleteDraftWords, noteLine, reasonLine, runResultWords, versionWords, whoDid,
 } from './copy'
-import { dayOf, isLiveRetest, promptsHref, startedBy } from './prompt-model'
+import { dayOf, isLiveRetest, startedBy } from './prompt-model'
+import { RunLink } from './prompt-place'
 import { useRefreshPrompts } from './prompt-queries'
 
 const LINK_CLASS = cn('w-fit rounded-sm text-[12.5px] text-foreground underline underline-offset-[3px] hover:text-muted-foreground', FOCUS_RING)
@@ -36,14 +36,14 @@ function whenAndWho(version: PromptVersion): string {
   return [dayOf(version.created_at), who && byLine(who)].filter(Boolean).join(' · ')
 }
 
-/** The latest test run on this exact version, as a link to its result. */
+/** The latest test run on this exact version: it opens its result. */
 function LatestRunLink({ slug, run }: { readonly slug: string; readonly run: PromptTestRunSummary }) {
   const who = startedBy(run)
   const words = [isLiveRetest(run) ? LIVE_RETEST_WORD : null, runResultWords(run), who && byLine(who)]
   return (
-    <Link href={promptsHref(slug, run.id)} className={LINK_CLASS} data-testid="version-latest-run">
+    <RunLink slug={slug} runId={run.id} className={LINK_CLASS} testId="version-latest-run">
       {words.filter(Boolean).join(' · ')}
-    </Link>
+    </RunLink>
   )
 }
 
@@ -93,7 +93,7 @@ export function VersionRow({ promptId, slug, version, change, readOnly, onRollBa
         </div>
         <span className="text-[12.5px] text-muted-foreground" data-testid="version-when-who">{whenAndWho(version)}</span>
         {change && <span className="text-[12.5px] text-muted-foreground">{changeLine(change, dayOf(change.made_at))}</span>}
-        {change && <span className="text-[12.5px] text-foreground" data-testid="version-reason">{reasonLine(change.reason)}</span>}
+        {change?.reason && <span className="text-[12.5px] text-foreground" data-testid="version-reason">{reasonLine(change.reason)}</span>}
         {version.change_note && <span className="text-[12.5px] text-muted-foreground">{noteLine(version.change_note)}</span>}
         {version.latest_run && <LatestRunLink slug={slug} run={version.latest_run} />}
       </div>

@@ -6,7 +6,8 @@
   previous), **Reset to default** saves the contract's ``default`` as a new version and makes it live.
   Make live of a draft with no finished test run (§4.5) is allowed (D18): its change row has
   ``without_test`` set and its audit row says ``without_test: true``; after one, the audit row names that
-  run (``test_run_id``).
+  run (``test_run_id``). Where the install asks for a passing test (``PROMPT_REQUIRE_PASSING_EVAL``, PRD-307
+  §4.3, off by default), a draft whose latest finished run did not pass every case is refused, a HARNESS one too.
   Each wants a reason, runs the same check on the text, and in one transaction archives the live
   version, makes the chosen one live, writes a ``system_prompt_changes`` row and one ``audit_logs`` row
   (``services/admin_audit.record``, which commits them together). When the audit row cannot be written
@@ -224,8 +225,14 @@ def _go_live(db: Session, prompt: SystemPrompt, target: SystemPromptVersion, act
 
 
 def _test_record(db: Session, version_id: UUID) -> Mapping[str, Any]:
-    """What Make live records of the draft's test (D18): its latest finished run, or that it had none."""
+    """What Make live records of the draft's test (D18): its latest finished run, or that it had none. Refused
+    when the install asks for a passing one and this is not one (PRD-307 §4.3)."""
+    from services.workspace_prompts.gate import refusal_to_go_live
+
     run = finished_run(db, version_id)
+    refusal = refusal_to_go_live(run)
+    if refusal is not None:
+        raise PromptChangeRefused(CONFLICT, refusal)
     return {WITHOUT_TEST: run is None, TEST_RUN_ID: str(run.id) if run is not None else None}
 
 

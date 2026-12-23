@@ -201,12 +201,12 @@ def test_a_clash_is_read_by_its_index_and_a_draft_gone_meanwhile_is_not_found():
     gone, kept = NS(get=lambda model, key: None), NS(get=lambda model, key: object())
     draft = uuid.uuid4()
 
-    running = prompt_test_runs._clash_refusal(kept, _clash(RUN_ONE_ACTIVE_INDEX), draft)
-    vanished = prompt_test_runs._clash_refusal(gone, _clash("system_prompt_test_runs_draft_version_id_fkey"), draft)
+    running = prompt_test_runs.clash_refusal(kept, _clash(RUN_ONE_ACTIVE_INDEX), draft)
+    vanished = prompt_test_runs.clash_refusal(gone, _clash("system_prompt_test_runs_draft_version_id_fkey"), draft)
 
     assert (running.status_code, running.message) == (409, prompt_test_runs.ALREADY_RUNNING)
     assert (vanished.status_code, vanished.message) == (404, prompt_versions.VERSION_NOT_FOUND)
-    assert prompt_test_runs._clash_refusal(kept, _clash("another_index"), draft) is None
+    assert prompt_test_runs.clash_refusal(kept, _clash("another_index"), draft) is None
 
 
 # --------------------------------------------------------------------------- a prompt that does not exist

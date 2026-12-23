@@ -59,6 +59,7 @@ CUSTOMER_PURPOSES = frozenset({
     "socials_compose",        # modules/socials/compose
     "socials_plan_draft",     # modules/socials/plan_draft
     "web_search",             # services/web_search — a tool inside an ask
+    "workspace_prompt_test",  # services/workspace_prompts/runner — a workspace tests its own prompt (PRD-307 §4.3)
 })
 
 

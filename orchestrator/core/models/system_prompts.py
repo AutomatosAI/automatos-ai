@@ -405,6 +405,7 @@ class PromptResponse(BaseModel):
     active_content: Optional[str] = None
     draft_version_number: Optional[int] = None  # the newest draft's
     version_count: int = 0
+    needs_passing_test: bool = False  # the install makes a draft live only once its tests pass (PRD-307)
     created_at: str
     updated_at: str
 

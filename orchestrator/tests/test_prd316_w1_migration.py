@@ -1,6 +1,6 @@
 """PRD-316 Wave 1: prd316_w1_signed_changes_20261222, the feature's one migration.
 
-* It chains onto ``product_spend_cap_20261113`` and is the one head.
+* It chains onto ``product_spend_cap_20261113``, and the one head is HEAD.
 * It creates three tables and their indexes, each only when missing. It alters no table and writes no row, and its
   downgrade drops exactly those three.
 * No column can hold a private key: an approval key's row has the public half and the browser's own id for it.
@@ -27,6 +27,7 @@ from tests.test_prd277_w4_migration import _parents, _revisions
 
 ORCH = Path(__file__).resolve().parents[1]
 REVISION, PARENT = "prd316_w1_signed_changes_20261222", "product_spend_cap_20261113"
+HEAD = "prd307_w3_workspace_prompts_20261223"  # PRD-307 Wave 3: a workspace's own prompts, on this one
 MIGRATION = ORCH / "alembic" / "versions" / f"{REVISION}.py"
 MODELS = (ChangeProposal, ApproverKey, ChangeExecutor)
 TABLES = tuple(model.__tablename__ for model in MODELS)
@@ -48,11 +49,11 @@ def _statements(step: str) -> list:
     return said
 
 
-def test_it_chains_onto_the_last_head_and_is_the_one_head():
+def test_it_chains_onto_its_parent_and_there_is_one_head():
     module, revisions = _load(), _revisions()
     assert (module.revision, module.down_revision) == (REVISION, PARENT)
     assert [rev for rev, down in revisions.items() if PARENT in _parents(down)] == [REVISION]
-    assert set(revisions) - {p for down in revisions.values() for p in _parents(down)} == {REVISION}
+    assert set(revisions) - {p for down in revisions.values() for p in _parents(down)} == {HEAD}
 
 
 def test_it_only_adds_three_tables_and_their_indexes():

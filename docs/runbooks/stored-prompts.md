@@ -7,6 +7,9 @@ The store holds the prompts the product sends to models: Auto's sections, the ro
 reviewers and judges, the summaries. Each has a contract in code (`orchestrator/core/services/prompt_contracts/`):
 what uses it, the names the code fills in, and its default text. A prompt is one text for the whole install.
 
+A workspace's own prompts, its agents' personas and its Playbooks' steps, have versions and tests of their own:
+[below](#a-workspaces-own-prompts).
+
 ## Who can change a prompt
 
 A system admin, signed in as a person: a Clerk or session sign-in, a paired phone, or the local edition's
@@ -179,6 +182,45 @@ when. A draft with no finished run can still be made live, with the reason Make 
 change row has `without_test` set and its audit row says `"without_test": true`. After a finished run, the
 audit row names it (`"test_run_id"`). Roll back and Reset to default record no test.
 
+An install can refuse an untested draft instead: the next section.
+
+## Only a tested prompt goes live (off by default)
+
+`PROMPT_REQUIRE_PASSING_EVAL=true` makes a passing test a condition of Make live
+([PRD-307 §12](../PRDS/PRD-307-FINOPS-BUDGETS-MODEL-ROLES-AND-AI-GATEWAY.md)). It is read from the environment when
+a process starts, and it holds for the whole install: the stored prompts and every workspace's own.
+
+- **Make live** is refused (409) until the draft's latest finished test passed every one of its cases. A prompt with
+  no test cases cannot be tested, so it needs a case first. The dialog says so before the change is sent.
+- **A save that changes words in use** (a workspace's agent or Playbook, from any page, tool or key) is refused, and
+  the answer says to save the words as a draft in Versions and tests. Nothing else in that save is kept either.
+- **Still allowed, untested:** Roll back; Reset to default; the first words of an agent that has no history yet; a new
+  step; taking a persona away; a personality of Auto's that Automatos ships; a module's newer default; the install's
+  own updates; a workspace import. A changed one is recorded like any other.
+- **It guards against a slip, not against intent.** A step is known by its id, so a step deleted and added again is a
+  new step. Whoever may edit the Playbook can do that.
+
+A HARNESS card follows the same rule: approving it makes the draft live only if its test passed every case.
+
+## The weekly check (off by default)
+
+A model can change behind its name, so words nobody touched can stop doing what they did.
+`PROMPT_EVAL_DRIFT_SWEEP_ENABLED=true` runs every prompt's test cases again once a week, on the words in use:
+Mondays at 05:00 UTC, one prompt every two minutes. It needs the `scheduler` role and the job queue, as the other
+schedules do.
+
+- **What it runs:** each stored prompt with a live version and a case, and each workspace prompt with a case, in the
+  workspaces that are open. A prompt being tested at that moment, or whose agent or model is missing, is logged and
+  left until the next week.
+- **What it looks for:** a case that passed the last time these same words were asked, has not been edited since, and
+  fails now. The first check of a version has nothing to compare with. A call that failed, or a judge that could not
+  be asked, says nothing about the words.
+- **What it does:** files one ticket, in Review, for a person: the cases that failed and why, the model now and when
+  they passed, and where the prompt is. A stored prompt's ticket goes to the install's default workspace, a
+  workspace's own to that workspace. While it is open, no other is filed for that prompt. The words are never changed.
+- **What it costs:** each case is asked once, plus one judge call when it has an expectation. A stored prompt's check
+  is the install's overhead. A workspace's own is paid by that workspace, inside its spending limits.
+
 ## Which version served a call
 
 Each model call's usage row (`llm_usage.prompt_versions`) names the stored prompts the call was built
@@ -236,3 +278,37 @@ version went live since. Approving rolls back through Roll back, with the reason
 approved by <person>", and the HARNESS change is marked `rolled_back`. Once a rollback card for a change has
 been raised, denied or withdrawn, HARNESS does not raise another for it. A system admin can still roll back by
 hand in Settings > Prompts at any time.
+
+## A workspace's own prompts
+
+An agent's persona and each step of a Playbook have versions, test cases and tests too, in the workspace they belong
+to ([PRD-307 §12](../PRDS/PRD-307-FINOPS-BUDGETS-MODEL-ROLES-AND-AI-GATEWAY.md)). **Versions and tests** opens them:
+
+- an agent's persona: the agent's page, **Persona**;
+- Auto's personality: **Settings → Auto**, the Personality card;
+- a Playbook step: the Playbook's editor, on each saved step.
+
+**Who.** Whoever may read the agent or the Playbook sees them; whoever may edit it changes them. Auto's words are the
+workspace's settings: only someone with `workspace:manage` changes them. A server key gets none of these routes.
+
+**The history** begins at the first change, wherever it is made: the page, the Playbook editor, Auto, an agent's tool
+or a key. The words it replaced become version 1. Each version says who made it, and an agent's change names the
+agent and the person it worked for. A workspace persona's edit is a version for every agent that speaks with it.
+Words changed by SQL, or by an edit of a persona every workspace shares, are recorded at the next change.
+
+**What differs from a stored prompt:**
+
+- Roll back brings the old words back as a new version, so each version keeps the record of its own change.
+- There is no Reset to default and there are no starter cases.
+- A persona's case gives one `message`. A step's case gives `input` (what the run was given), `previous_steps` (what
+  the steps before it answered; not for the first step) and every name the step's words read. A value may be empty.
+- A test asks the agent's own model. An agent that works as a session on its owner's machine cannot be asked, so the
+  workspace's default model answers for it; the estimate says so. An expectation is judged by the workspace's default
+  model.
+- The workspace pays, as for its agents' other calls, inside its spending limits: usage rows carry `request_type`
+  `workspace_prompt_test`. A call a limit stops fails its case, in the limit's own words.
+
+**What a test leaves out.** No tool runs: a call to one is shown. Memory is not searched. A step's `pre_exec` command
+is not run, so what it would have put in the prompt is missing.
+
+**Moving a workspace** to another install takes the words. Their versions, cases and runs stay behind.

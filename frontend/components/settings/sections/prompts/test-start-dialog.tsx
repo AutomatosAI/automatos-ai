@@ -7,7 +7,6 @@
  * 409 then).
  */
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -18,7 +17,8 @@ import { listTestRuns, startTestRun, type PromptVersion } from '@/lib/api/system
 
 import { CANCEL, START, START_FAILED, START_TITLE, startLine } from './copy'
 import { EstimateFacts } from './estimate-facts'
-import { CONFLICT_STATUS, isRunActive, promptsHref, refusalSentence, statusOf } from './prompt-model'
+import { CONFLICT_STATUS, isRunActive, refusalSentence, statusOf } from './prompt-model'
+import { useOpenRun, usePromptPlace } from './prompt-place'
 import { useEstimate } from './prompt-queries'
 
 /** Starts a run of the draft; when one is already under way, its id instead. */
@@ -42,7 +42,8 @@ interface BodyProps {
 
 function StartBody({ promptId, slug, version, onClose }: BodyProps) {
   const estimate = useEstimate(promptId, version.id, true)
-  const router = useRouter()
+  const openRun = useOpenRun(slug)
+  const ownPrompt = usePromptPlace() !== null
   const [starting, setStarting] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
   const start = async () => {
@@ -51,7 +52,7 @@ function StartBody({ promptId, slug, version, onClose }: BodyProps) {
     try {
       const runId = await startOrFindRun(promptId, version.id)
       onClose()
-      router.replace(promptsHref(slug, runId))
+      openRun(runId)
     } catch (error) {
       setRefused(refusalSentence(error) ?? START_FAILED)
       setStarting(false)
@@ -61,7 +62,7 @@ function StartBody({ promptId, slug, version, onClose }: BodyProps) {
     <>
       <AlertDialogHeader>
         <AlertDialogTitle className="font-serif text-[21px] font-medium leading-tight">{START_TITLE}</AlertDialogTitle>
-        <AlertDialogDescription className="text-sm text-foreground">{startLine(version.version_number)}</AlertDialogDescription>
+        <AlertDialogDescription className="text-sm text-foreground">{startLine(version.version_number, ownPrompt)}</AlertDialogDescription>
       </AlertDialogHeader>
       <EstimateFacts estimate={estimate} />
       {refused && <p role="alert" className="m-0 text-[12.5px] text-destructive" data-testid="test-start-refused">{refused}</p>}

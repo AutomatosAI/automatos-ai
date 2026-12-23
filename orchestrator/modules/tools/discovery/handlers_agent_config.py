@@ -33,6 +33,7 @@ from modules.tools.discovery.agent_config_fields import (
     plugin_ids,
 )
 from modules.tools.discovery.agent_config_key_writes import a_keys_config_write
+from services.workspace_prompts.gate import PromptGateRefused
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,9 @@ async def set_agent_persona(db: Session, workspace_id: UUID, params: Dict[str, A
     except (PersonaNotFound, PersonaElsewhere):
         db.rollback()
         return _failed(PERSONA_NOT_FOUND)
+    except PromptGateRefused as refused:  # PRD-307 §4.3: a persona in use is tested before it changes
+        db.rollback()
+        return _failed(str(refused))
     except Exception:  # noqa: BLE001 — logged; nothing was changed
         db.rollback()
         logger.exception("[agent-config] could not set the persona of agent %s", agent.id)

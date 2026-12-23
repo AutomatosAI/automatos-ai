@@ -128,13 +128,15 @@ def get_persona(db: Session, workspace_id: Any, persona_id: Any) -> Any:
     return persona
 
 
-def workspace_persona(db: Session, workspace_id: Any, persona_id: Any) -> Any:
-    """The workspace-scoped persona ``persona_id`` of ``workspace_id``, or None."""
+def workspace_persona(db: Session, workspace_id: Any, persona_id: Any, *, lock: bool = False) -> Any:
+    """The workspace-scoped persona ``persona_id`` of ``workspace_id``, its row held for a change when ``lock``, or
+    None."""
     from core.models.personas import Persona
 
-    return db.query(Persona).filter(
+    query = db.query(Persona).filter(
         Persona.id == persona_id, Persona.scope == WORKSPACE, Persona.workspace_id == workspace_id,
-    ).first()
+    )
+    return (query.with_for_update() if lock else query).first()
 
 
 def agents_using(db: Session, workspace_id: Any, persona_id: Any) -> int:
@@ -213,7 +215,8 @@ def delete_workspace_persona(db: Session, workspace_id: Any, persona_id: Any) ->
     and commit. Raises ``PersonaNotFound`` when it is not a workspace persona of ``workspace_id``."""
     from core.models.core import Agent
 
-    persona = workspace_persona(db, workspace_id, persona_id)
+    # Held first, then its agents: the order in which an edit of it holds them, so the two never wait on each other.
+    persona = workspace_persona(db, workspace_id, persona_id, lock=True)
     if persona is None:
         raise PersonaNotFound()
     name = persona.name

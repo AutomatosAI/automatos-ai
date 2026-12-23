@@ -11,6 +11,7 @@ import { act, renderHook } from '@testing-library/react'
 
 import {
   editDataOf,
+  ownPlaybookRowId,
   playbookAddress,
   viewQueryAddress,
   usePlaybookDialogState,
@@ -155,8 +156,17 @@ describe('usePlaybookDialogState', () => {
     expect(result.current.state).toEqual({
       kind: 'edit',
       playbookId: 'weekly-digest-1',
+      playbookRowId: 7,
       initialData: editDataOf(STORED),
     })
+  })
+
+  it("gives a number to keep step versions under only for a Playbook of the workspace's own (PRD-307)", () => {
+    expect(ownPlaybookRowId(STORED)).toBe(7)
+    expect(ownPlaybookRowId({ id: '7' })).toBe(7)
+    expect(ownPlaybookRowId({ ...STORED, is_system: true })).toBeUndefined()
+    expect(ownPlaybookRowId({ ...STORED, is_marketplace_item: true })).toBeUndefined()
+    expect(ownPlaybookRowId({ id: null })).toBeUndefined()
   })
 
   it('keeps the same starting values object across re-renders after one edit()', () => {
