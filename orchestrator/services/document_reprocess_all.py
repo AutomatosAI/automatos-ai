@@ -3,8 +3,8 @@
 Moved out of ``api/documents.py`` (``_reprocess_workspace``) so the route and ``platform_reprocess_all_documents``
 run one loop. The caller says which documents: the route passes every document of the workspace, the action
 those in its caller's reach. Each is rebuilt in turn, on its own row, through ``api.documents._reprocess_from_source``
-(the single reprocess's path: its chunks dropped, then the ingestion pipeline run again, which writes its status and
-chunk count). Each is first claimed as the single reprocess claims it (``document_key_writes.claimed``): a document
+(the single reprocess's path: the ingestion pipeline run again, which puts the new chunks in the old ones' place and
+writes its status and chunk count). Each is first claimed as the single reprocess claims it (``document_key_writes.claimed``): a document
 another rebuild or an upload is processing now is skipped, since two rebuilds of one document's chunks at once clear
 each other's. A document with no stored source is skipped, its status put back, and counted as failed; one that fails
 is marked failed and logged, and the loop goes on. The batch's outcome goes to the log.

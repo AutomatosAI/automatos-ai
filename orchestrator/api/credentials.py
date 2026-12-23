@@ -31,6 +31,7 @@ from core.credentials.service import (
     CredentialInUseError,
     CredentialNotFoundError,
     CredentialValidationError,
+    tagged,
 )
 from core.credentials.encryption import EncryptionKeyError
 from core.credentials.external_sources import (
@@ -358,7 +359,7 @@ def _get_item_query(db, ctx, credential_type_id, environment, active_only, searc
     if tags:
         tag_list = tags.split(',')
         for tag in tag_list:
-            query = query.filter(Credential.tags.contains([tag]))
+            query = query.filter(tagged(tag))
     return query
 
 

@@ -6,7 +6,6 @@ Document processing pipeline for ingesting documents into RAG system.
 """
 
 import logging
-import re
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ import pdfplumber
 from docx import Document as DocxDocument
 
 from ..chunking import SemanticChunker, SemanticChunk
+from .table_text import docx_text
 
 logger = logging.getLogger(__name__)
 
@@ -76,12 +76,11 @@ class DocumentProcessor:
             text = ""
             with pdfplumber.open(file_path) as pdf:
                 for page in pdf.pages:
-                    page_text = page.extract_text()
+                    # A character drawn twice on one spot (some PDFs' bold) is read once; "committee 1000" stays
+                    page_text = page.dedupe_chars().extract_text()
                     if page_text:
                         # Remove null characters and other problematic characters
                         page_text = page_text.replace('\x00', '').replace('\x01', '').replace('\x02', '')
-                        # Fix double characters (common PDF extraction issue)
-                        page_text = re.sub(r'(.)\1+', r'\1', page_text)
                         text += page_text + "\n"
             return text.strip()
         except Exception as e:
@@ -92,10 +91,7 @@ class DocumentProcessor:
         """Extract text from DOCX file"""
         try:
             doc = DocxDocument(file_path)
-            text = ""
-            for paragraph in doc.paragraphs:
-                text += paragraph.text + "\n"
-            return text.strip()
+            return docx_text(doc)
         except Exception as e:
             logger.error(f"Error extracting text from DOCX {file_path}: {e}")
             return ""

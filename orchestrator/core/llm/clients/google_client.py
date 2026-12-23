@@ -120,13 +120,14 @@ def _why_it_stopped(response: Any) -> Optional[str]:
 
 
 def _llm_response(response: Any, model: str) -> LLMResponse:
-    """The platform's response from Gemini's: text, token usage and why it stopped."""
+    """The platform's response from Gemini's: text, token usage and why it stopped. Gemini counts
+    its thinking apart from the answer and bills both as output, so both are completion tokens (#2120)."""
     usage = response.usage_metadata
     return LLMResponse(
         content=response.text or "",
         usage={
             "prompt_tokens": usage.prompt_token_count or 0,
-            "completion_tokens": usage.candidates_token_count or 0,
+            "completion_tokens": (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
             "total_tokens": usage.total_token_count or 0,
         } if usage else None,
         model=model,

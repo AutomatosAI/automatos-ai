@@ -4,8 +4,7 @@
 ``DocumentManager.upload_document(file_type=…)`` (no such parameter), then read
 the int it returns as a dict — and would have created a second document. It now
 shares ``_reprocess_from_source`` with ``reprocess-all``: fetch the stored source
-(local or ``s3://``), drop the document's chunks, run the pipeline on the same
-row. Fakes stand in for Postgres, S3 and the manager: what is pinned is which
+(local or ``s3://``), run the pipeline on the same row. Fakes stand in for Postgres, S3 and the manager: what is pinned is which
 document is rebuilt, from where, and what is left behind.
 """
 from __future__ import annotations
@@ -75,7 +74,7 @@ async def test_a_local_source_rebuilds_the_same_document(sql, tmp_path):
     source.write_text("# hello", encoding="utf-8")
     manager = _Manager()
     assert await api._reprocess_from_source(manager, 7, str(source), "notes.md") is True
-    assert sql[0] == ("DELETE FROM document_chunks WHERE document_id = %s", (7,))
+    assert sql == []  # #2120: the old chunks are the pipeline's to replace, once the new ones are ready
     assert manager.processed == [(7, "notes.md", "markdown", "# hello")]
 
 

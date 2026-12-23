@@ -838,24 +838,16 @@ def _local_source(file_path: str, filename: Optional[str]) -> tuple[str, Optiona
 
 async def _reprocess_from_source(doc_manager, doc_id: int, file_path: Optional[str], filename: Optional[str]) -> bool:
     """Rebuild one document's chunks from its stored source, on the SAME
-    document row: drop its chunks, then run the ingestion pipeline, which writes
-    the row's status and chunk_count. False, with nothing touched, when there
-    is no source to rebuild from. Shared by the single and the batch reprocess."""
+    document row: run the ingestion pipeline, which puts the new chunks in the
+    old ones' place in one transaction (#2120: a rebuild that fails keeps the old)
+    and writes the row's status and chunk_count. False, with nothing touched, when
+    there is no source to rebuild from. Shared by the single and the batch reprocess."""
     if not file_path:
         return False
     local_path, tmp_path = _local_source(file_path, filename)
     try:
         if not local_path or not os.path.exists(local_path):
             return False
-        import psycopg2
-
-        conn = psycopg2.connect(**db_config)
-        try:
-            with conn.cursor() as cursor:
-                cursor.execute("DELETE FROM document_chunks WHERE document_id = %s", (doc_id,))
-            conn.commit()
-        finally:
-            conn.close()
         await doc_manager._process_document(doc_id, local_path, doc_manager.processor.detect_file_type(local_path))
         return True
     finally:
