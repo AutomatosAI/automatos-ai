@@ -10,7 +10,9 @@ Since 23 Dec 2026 the people who worded the work are kept beside the keys, so ``
 to be an owner or admin as well: a ticket's in ``planning_data`` (``WORDED_BY_PEOPLE``), a Playbook's in its
 ``changelog`` as ``person:<name>`` (``mark_playbook_changed_by``). A person is named as their ``users.id``, or as
 the principal the call carried; one the server could not name is ``UNKNOWN_PERSON``, who is no manager. What the
-server wrote there is kept whatever a person's edit of the field sends (``with_server_entries``).
+server wrote there is kept whatever a person's edit of the field sends (``with_server_entries``). A send-back's note,
+a re-brief and an answer to the ticket's question name their writer by the actor they carry (``actors_name``): a
+person, a key, or, for anyone else, ``UNKNOWN_PERSON``.
 """
 from __future__ import annotations
 
@@ -57,12 +59,17 @@ def prompt_planning_changed(before: Any, after: Any) -> bool:
     return any(old.get(key) != new.get(key) for key in TICKET_PROMPT_PLANNING_KEYS)
 
 
-def mark_ticket_worded(task: Any, principal: str) -> None:
-    """Keep ``principal`` among the keys that worded ``task``."""
-    planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+def worded_by_key(planning_data: Any, principal: str) -> dict:
+    """``planning_data`` with the key ``principal`` among the keys that worded the ticket (a new dict)."""
+    planning = planning_data if isinstance(planning_data, dict) else {}
     listed = planning.get(WORDED_BY_KEYS)
     named = _keys([*(listed if isinstance(listed, list) else []), principal])
-    task.planning_data = {**planning, WORDED_BY_KEYS: sorted(named)}
+    return {**planning, WORDED_BY_KEYS: sorted(named)}
+
+
+def mark_ticket_worded(task: Any, principal: str) -> None:
+    """Keep ``principal`` among the keys that worded ``task``."""
+    task.planning_data = worded_by_key(task.planning_data, principal)
 
 
 def mark_playbook_changed(playbook: Any, principal: str, change: str) -> None:
@@ -90,10 +97,21 @@ def worded_by(planning_data: Any, person: Any) -> dict:
     return {**planning, WORDED_BY_PEOPLE: sorted({*kept, added})}
 
 
-def worded_by_the_actor(planning_data: Any, actor: Any) -> Any:
-    """``planning_data`` with the person an actor names (``user:<id>``, ``services.board_consent.actor_ref``) among
-    those who worded the ticket (a new dict); as it was for an actor that names no person (an agent's own tool)."""
-    return worded_by(planning_data, actor) if str(actor or "").startswith(ACTOR_PREFIX) else planning_data
+def actors_name(actor: Any) -> str:
+    """Whom an actor (``services.board_consent.actor_ref``) names: a person's ``user:<id>`` as their id, a server
+    key's as its ``sdk:<key id>``, and anything else (an agent's own tool, another channel's sender) as
+    ``UNKNOWN_PERSON``: words always come from someone, so one the server cannot name is no manager."""
+    text = str(actor or "").strip()
+    if text.startswith(KEY_PREFIX) or text.startswith(ACTOR_PREFIX + KEY_PREFIX):
+        return text[text.index(KEY_PREFIX):]
+    return _person(text) if text.startswith(ACTOR_PREFIX) else UNKNOWN_PERSON
+
+
+def worded_by_the_actor(planning_data: Any, actor: Any) -> dict:
+    """``planning_data`` with whom the actor names (``actors_name``) among the keys or the people who worded the
+    ticket (a new dict)."""
+    name = actors_name(actor)
+    return worded_by_key(planning_data, name) if name.startswith(KEY_PREFIX) else worded_by(planning_data, name)
 
 
 def mark_ticket_worded_by(task: Any, person: Any) -> None:
@@ -103,7 +121,8 @@ def mark_ticket_worded_by(task: Any, person: Any) -> None:
 
 def with_owners_answer(planning_data: Any, entry: Mapping[str, Any]) -> dict:
     """``planning_data`` with a person's answer to the ticket's question added to ``human_qa``, which its next run
-    reads, and the person who answered (``entry["answered_by"]``, an actor) among those who worded it (a new dict)."""
+    reads, and whom ``entry["answered_by"]`` names among those who worded it (``actors_name``: a sender another
+    channel names, such as ``telegram:<id>``, is ``UNKNOWN_PERSON``) (a new dict)."""
     planning = planning_data if isinstance(planning_data, dict) else {}
     answers = [*(planning.get("human_qa") or []), dict(entry)]
     return worded_by_the_actor({**planning, "human_qa": answers}, entry.get("answered_by"))
@@ -175,4 +194,4 @@ __all__ = ["TICKET_KEPT_FOR_A_REDO", "TICKET_PROMPT_FIELDS", "TICKET_PROMPT_PLAN
            "mark_playbook_changed", "mark_playbook_changed_by", "mark_ticket_worded", "mark_ticket_worded_by",
            "people_behind_playbook", "people_behind_ticket", "playbook_edited_by", "prompt_planning_changed",
            "with_owners_answer", "with_server_entries", "words_the_playbook", "words_the_ticket", "worded_by",
-           "worded_by_the_actor"]
+           "worded_by_key", "worded_by_the_actor", "actors_name"]

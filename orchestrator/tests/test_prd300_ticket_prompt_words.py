@@ -6,7 +6,8 @@
   builder actually reads and fails when a new input is not in those lists.
 * The board's PATCH names the person who sets any of them: a review note, a result (which a send-back keeps as the
   draft its redo starts from), or a change to one of those planning keys. A change to another planning key does not.
-* A send-back's note, a re-brief and an answer to the ticket's question name the person behind them too.
+* A send-back's note, a re-brief and an answer to the ticket's question name who is behind them too: a person, a
+  server key, or, for an agent's own tool or another channel's sender, a person the server cannot name.
 * A Playbook's run reads its name, inputs and steps; any edit of a step counts, so every field of a step does.
 
 No database, model or network.
@@ -182,7 +183,7 @@ def test_a_change_to_a_planning_key_the_prompt_reads_counts():
 
 # ── a send-back, a re-brief and an answer ───────────────────────────────────
 
-def test_a_send_back_and_a_rebrief_name_the_person_and_not_an_agents_tool():
+def test_a_send_back_and_a_rebrief_name_the_person_and_an_agents_tool_names_nobody_known():
     corrected = ticket_redo.with_correction({"other": 1}, "Add the totals", by="user:" + EDITOR, at=AT)
     rebriefed = ticket_redo.with_new_brief({}, "Old words", by="user:" + EDITOR, at=AT)
     by_a_tool = ticket_redo.with_correction({}, "Add the totals", by="platform_tool", at=AT)
@@ -190,7 +191,24 @@ def test_a_send_back_and_a_rebrief_name_the_person_and_not_an_agents_tool():
     assert marks.people_behind_ticket(NS(planning_data=corrected)) == {EDITOR}
     assert corrected["other"] == 1 and corrected["owner_corrections"][-1]["note"] == "Add the totals"
     assert marks.people_behind_ticket(NS(planning_data=rebriefed)) == {EDITOR}
-    assert marks.people_behind_ticket(NS(planning_data=by_a_tool)) == frozenset()
+    assert marks.people_behind_ticket(NS(planning_data=by_a_tool)) == {marks.UNKNOWN_PERSON}
+
+
+def test_a_send_back_by_a_server_key_names_the_key_and_no_person():
+    corrected = ticket_redo.with_correction({}, "Add the totals", by="user:sdk:key-1", at=AT)
+    ticket = NS(planning_data=corrected, created_by_type="user", created_by_id="1")
+
+    assert marks.keys_behind_ticket(ticket) == {"sdk:key-1"}
+    assert marks.people_behind_ticket(ticket) == frozenset()
+
+
+@pytest.mark.parametrize("actor, named", [
+    ("user:" + EDITOR, EDITOR), ("user:sdk:key-1", "sdk:key-1"), ("sdk:key-1", "sdk:key-1"),
+    ("telegram:123", marks.UNKNOWN_PERSON), ("platform_tool", marks.UNKNOWN_PERSON), (None, marks.UNKNOWN_PERSON),
+    ("user:", marks.UNKNOWN_PERSON),
+])
+def test_whom_an_actor_names(actor, named):
+    assert marks.actors_name(actor) == named
 
 
 def test_a_send_back_by_a_person_the_server_could_not_name_is_no_managers():
@@ -207,6 +225,13 @@ def test_an_answer_to_the_tickets_question_names_who_answered():
     assert [entry["a"] for entry in after["human_qa"]] == ["Mine", "Now"] and after["other"] == 1
     assert before["human_qa"] == [{"q": "Which?", "a": "Mine"}]
     assert marks.people_behind_ticket(NS(planning_data=after)) == {EDITOR}
+
+
+def test_an_answer_from_another_channels_sender_names_nobody_known():
+    after = marks.with_owners_answer({}, {"q": "When?", "a": "Now", "answered_by": "telegram:123", "at": AT})
+
+    assert after["human_qa"][-1]["a"] == "Now"
+    assert marks.people_behind_ticket(NS(planning_data=after)) == {marks.UNKNOWN_PERSON}
 
 
 def test_answering_a_tickets_question_keeps_the_answer_and_who_gave_it():
