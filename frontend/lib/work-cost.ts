@@ -38,7 +38,7 @@ export const OUTCOME_LABELS: Record<WorkOutcome, string> = {
   failed: 'Failed',
   stopped: 'Cancelled or closed',
   open: 'Still open, or waiting for a review',
-  other: 'Everything else: chats, check-ins, sessions, planning Missions and deleted work',
+  other: 'Everything else: chats, check-ins, sessions and deleted work',
 }
 
 /** An outcome's cost, or "plan" when a subscription paid for all of it. */

@@ -8,11 +8,11 @@ add up to that page's total:
 - ``failed``: work that failed, so its spend gave nothing back;
 - ``stopped``: work that was cancelled, or a ticket closed without being done;
 - ``open``: work still going, waiting for a review or not started again yet;
-- ``other``: every call booked to no such work: chats, agents' check-ins, sessions opened in a terminal, planning a
-  Mission (booked to its workspace alone, so its Mission's own budget does not count it), embeddings, and work deleted
-  since.
+- ``other``: every call booked to no such work: chats, agents' check-ins, sessions opened in a terminal, embeddings,
+  and work deleted since.
 
-A Mission's steps belong to their Mission and a Playbook step's ticket to its run, so nothing is counted twice.
+A Mission's planning, steps and checks belong to their Mission and a Playbook step's ticket to its run, so nothing is
+counted twice.
 
 **The cost of one finished piece of work** is everything spent on the work that has ended (finished, failed and
 stopped) divided by the pieces that finished: a run that failed twice before it worked cost all three. A piece whose

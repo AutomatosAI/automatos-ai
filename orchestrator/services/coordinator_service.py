@@ -52,6 +52,7 @@ from core.models.orchestration_enums import (
     TERMINAL_RUN_STATES,
     DONE_TASK_STATES,
 )
+from core.security.surface import as_the_workspaces_own, origin_surface
 from modules.coordination import progress_ledger
 from modules.coordination.agent_matcher import AgentMatcher, build_match_annotation, resolve_named_agent
 from modules.coordination.dispatcher import MissionDispatcher
@@ -94,6 +95,7 @@ from services.orchestration_board_bridge import (
 )
 from services.agent_output_scope import ingests_only_when_opted_in  # F305 (night 9)
 from services.budgets.errors import SpendingStop
+from services.mission_cost import planning_booked_to
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
@@ -2584,15 +2586,12 @@ class CoordinatorService:
         # swap in a stale cached runtime under us mid-flight.
         agent_arg: Any = agent_runtime if agent_runtime is not None else agent_id
 
-        # F155: a widget-born mission's task runs under the widget key's scopes
-        # and team lock (core.security.surface.origin_surface).
-        from core.security.surface import origin_surface
-
         # F196: a mission's final write (its synthesis task) is a long deliverable.
         from core.llm.output_budget import LONG_DELIVERABLE, output_purpose
 
         writes_the_deliverable = getattr(task, "task_type", None) == TaskType.SYNTHESIS.value
         try:
+            # F155: a widget-born mission's task runs under the widget key's scopes and team lock.
             with origin_surface(origin), (output_purpose(LONG_DELIVERABLE) if writes_the_deliverable
                                           else contextlib.nullcontext()):
                 result = await asyncio.wait_for(
@@ -2910,7 +2909,6 @@ class CoordinatorService:
         # Decompose goal into task DAG. F155: a widget-born mission is planned
         # under its widget key's restrictions (the planning pack's documents,
         # graph and history), even later on the tick.
-        from core.security.surface import as_the_workspaces_own, origin_surface
         from services.turned_down_plans import turned_down_before, turned_down_block
 
         # F171 (B34): the plans this conversation just turned down, and why.
@@ -2921,7 +2919,7 @@ class CoordinatorService:
             owner_feedback = ""
 
         try:  # PRD-299 Wave 2: a server key's planner runs as the workspace's own, with no mark
-            with as_the_workspaces_own(), origin_surface(mission_config):
+            with as_the_workspaces_own(), origin_surface(mission_config), planning_booked_to(run):
                 decomposition = await MissionPlanner.decompose(
                     goal=goal,
                     workspace_id=workspace_id,
@@ -4025,10 +4023,8 @@ class CoordinatorService:
 
         # Call planner to generate replacement tasks (F155: under a widget-born
         # mission's origin, as its first plan is; PRD-299: a key's, as the workspace's own).
-        from core.security.surface import as_the_workspaces_own, origin_surface
-
         try:
-            with as_the_workspaces_own(), origin_surface(run.config):
+            with as_the_workspaces_own(), origin_surface(run.config), planning_booked_to(run):
                 decomposition = await MissionPlanner.replan(
                     goal=run.goal,
                     workspace_id=run.workspace_id,
