@@ -5,8 +5,8 @@
   that is not there (``managed_dashboard``), so nobody learns a dashboard exists by trying to change it.
 * **Opening** is a manager's always, and anyone else's in the workspace (``members:read``) when the dashboard's
   audience is ``workspace`` AND it has a shown version (``may_open``). Anything else is 404 with one sentence. Since
-  23 Dec 2026 an agent on the workspace's own work reads only a dashboard shown to the whole workspace, or one it
-  made or saved a version of (``agent_reach``): any other is the same 404.
+  23 Dec 2026 an agent on the workspace's own work reads and changes only a dashboard shown to the whole workspace,
+  or one it made (``agent_reach``): any other is the same 404.
 * Where the edition says page changes need approval, a change needs a known author (``check_author_known``): the rule
   "another manager than the author approves" can be judged only then. A server key and an agent are known authors
   (``makers.MakerCaller``, 15 Dec 2026): their version waits, and a manager decides it.
@@ -136,10 +136,11 @@ def reached_dashboard(db: Session, caller: PageCaller, dashboard: Dashboard) -> 
 
 def dashboard_to_change(db: Session, caller: PageCaller, dashboard_id: Any) -> Dashboard:
     """The dashboard, for a workspace manager who is about to write it, its row locked until the transaction ends
-    (module docstring); the same 404 for anyone else as for a dashboard not there."""
+    (module docstring); the same 404 for anyone else as for a dashboard not there, and for an agent on the workspace's
+    own work for one out of its reach (``agent_reach``)."""
     if not manages(caller):
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
-    return find_dashboard(db, caller, dashboard_id, locked=True)
+    return reached_dashboard(db, caller, find_dashboard(db, caller, dashboard_id, locked=True))
 
 
 def may_open(caller: PageCaller, dashboard: Dashboard, has_shown: bool) -> bool:

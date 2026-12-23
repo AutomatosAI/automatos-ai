@@ -1,7 +1,7 @@
 """PRD-300 §5.4 (23 Dec 2026): an agent on the workspace's own work reads the dashboards the whole workspace sees.
 
 * An agent reads, lists, opens the history of, drafts from and refreshes a dashboard shown to the whole workspace,
-  and one it made or saved a version of; a dashboard shown to managers alone that it did not make is the same 404
+  and one it made; a dashboard shown to managers alone that it did not make is the same 404
   as one not there, and is left out of its list.
 * Another agent's dashboard is not this agent's own.
 * A person who manages the workspace, and a server key, read every dashboard as before.

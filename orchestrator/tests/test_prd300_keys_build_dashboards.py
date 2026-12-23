@@ -11,9 +11,9 @@ tools' own executor:
   the route a delete, an approval and a refusal of a version are refused with a sentence;
 * another workspace's dashboard is not found;
 * an agent's save, change of audience and small change wait for a person on any work (23 Dec 2026), whoever filed or
-  started it, and the yes builds the dashboard as the agent; its delete waits the same way; its reads of a dashboard
-  the whole workspace sees follow who asked for the work, keys that reworded it included; the same call with no
-  run, or with a forged maker, is refused and stores nothing.
+  started it, and the yes builds the dashboard as the agent; its delete waits the same way; it changes and deletes
+  its own dashboards; its reads of a dashboard the whole workspace sees follow who asked for the work, keys that
+  reworded it included; the same call with no run, or with a forged maker, is refused and stores nothing.
 
 Where the edition asks for approval: tests/test_prd300_w1_dashboards_approval.py. Who a call is made by, without a
 database: tests/test_prd300_keys_and_agents_standing.py. Stood in for: the approval's notice, the memory of a click
@@ -344,8 +344,18 @@ def _key_id(shop, scopes):
 
 
 def _one_card(shop):
-    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
+    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid) "
+                                "AND status = 'pending'")
     return grant_id
+
+
+def _agents_own(shop, agent):
+    """A dashboard the agent made, on its card's yes: an agent on a run changes no manager's dashboard but its own
+    (and those the whole workspace sees)."""
+    _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())
+    _approve(shop, _one_card(shop))
+    [(dashboard_id,)] = _rows(shop, "SELECT CAST(id AS text) FROM dashboards WHERE workspace_id = CAST(:w AS uuid)")
+    return dashboard_id
 
 
 @pytest.mark.parametrize("filer", ["admin", "builder key", "editor", "key", "agent", "missing"])
@@ -368,7 +378,7 @@ def test_an_agents_save_on_any_work_waits_for_a_person_and_their_yes_saves_it(sh
 
 
 def test_an_agent_on_a_ticket_a_key_filed_shows_a_dashboard_to_the_workspace_only_on_a_card(shop, agent):
-    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    dashboard_id = _agents_own(shop, agent)
     context = _ticket(shop, "api_key", _key_id(shop, BUILDER))
 
     asked = _as_agent(shop, agent, UPDATE, context, dashboard_id=dashboard_id, audience="workspace")
@@ -470,7 +480,7 @@ def test_the_card_of_a_dashboards_change_is_an_owners_or_an_admins_to_decide(sho
 
 
 def test_a_small_change_on_an_editors_ticket_waits_too(shop, agent):
-    made = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    made = _agents_own(shop, agent)
     editors = _ticket(shop, "user", _person(shop, "editor"))
     asked = _as_agent(shop, agent, CHANGE, editors, dashboard_id=made, tile=TILE, label="Orders")
     assert asked["success"] is False and _count(shop, "page_documents") == 1, asked
@@ -489,7 +499,7 @@ def test_an_agent_on_a_run_builds_a_dashboard_as_itself_once_a_person_says_yes(s
 
 
 def test_an_agents_delete_waits_and_the_yes_runs_it_as_the_agent(shop, agent):
-    made = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    made = _agents_own(shop, agent)
     asked = _as_agent(shop, agent, DELETE, dashboard_id=made)
     assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
 

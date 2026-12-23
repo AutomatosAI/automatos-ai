@@ -63,7 +63,7 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
             return cleared
         call = _Call(self.db, self.workspace_id, action_name, params, caller_context)
         try:
-            refused = refused_before_a_card(self.db, self.workspace_id, action_name, caller_context)
+            refused = refused_before_a_card(self.db, self.workspace_id, action_name, caller_context, params)
             if refused is not None:  # PRD-300: an editor's save of a dashboard, which no yes could make theirs
                 return refused
             live = live_on_the_call(self.db, self.workspace_id, action_name, caller_context)

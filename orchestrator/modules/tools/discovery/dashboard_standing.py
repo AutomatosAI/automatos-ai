@@ -170,14 +170,36 @@ def refused_to_the_agent(db: Session, workspace_id: UUID, action: str, caller_co
             "error": NOT_ASKED_BY_A_MANAGER}
 
 
-def refused_before_a_card(db: Session, workspace_id: UUID, action: str, caller_context: Any) -> Optional[Dict[str, Any]]:
+def out_of_the_agents_reach(db: Session, workspace_id: UUID, action: str, params: Any,
+                            maker: Mapping[str, str]) -> Optional[Dict[str, Any]]:
+    """The refusal of an agent's save, change or delete of a dashboard out of its reach (``agent_reach``: neither
+    shown to the whole workspace nor made by it), the same sentence as for one not there; None otherwise. A call that
+    names no dashboard of the workspace is left to the card's own check (``dashboard_key_writes.card_targets``)."""
+    dashboard_id = params.get("dashboard_id") if isinstance(params, Mapping) else None
+    if maker[KIND] != AGENT or action not in ASKS_A_PERSON | {CHANGE} or dashboard_id is None:
+        return None
+    from services.dashboards.access import NO_DASHBOARD, dashboard_row
+    from services.dashboards.agent_reach import within_reach
+    from services.dashboards.makers import MAKER_AGENT, Maker, maker_caller
+
+    dashboard = dashboard_row(db, workspace_id, dashboard_id)
+    if dashboard is None or within_reach(db, maker_caller(workspace_id, Maker(MAKER_AGENT, maker[IDENT])), dashboard):
+        return None
+    return {"success": False, "error": NO_DASHBOARD}
+
+
+def refused_before_a_card(db: Session, workspace_id: UUID, action: str, caller_context: Any,
+                          params: Any = None) -> Optional[Dict[str, Any]]:
     """The refusal of a save or a delete asked for by a person who is not an owner or admin, or by nobody: they could
-    not make it, so nobody is asked about it; and an agent's call that ``refused_to_the_agent`` refuses. None when the
-    call goes on."""
+    not make it, so nobody is asked about it; and an agent's call that ``refused_to_the_agent`` refuses, or that
+    names a dashboard out of its reach (``out_of_the_agents_reach``, with the call's ``params``). None when the call
+    goes on."""
     if action not in MAKER_ACTIONS:
         return None
-    if maker_behind(caller_context) is not None:
-        return refused_to_the_agent(db, workspace_id, action, caller_context)
+    maker = maker_behind(caller_context)
+    if maker is not None:
+        refused = refused_to_the_agent(db, workspace_id, action, caller_context)
+        return refused if refused is not None else out_of_the_agents_reach(db, workspace_id, action, params, maker)
     if action not in ASKS_A_PERSON:
         return None
     if driver_is_workspace_admin(db, workspace_id, caller_context):
@@ -222,5 +244,5 @@ __all__ = [
     "ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "NOT_ASKED_BY_A_MANAGER",
     "RESTORE", "RUN_KEY", "SAVE", "SCHEDULED_RUN", "UPDATE", "an_agents_save_asks", "caller_of_maker",
     "for_its_schedule", "is_dashboard_card", "live_on_the_call", "maker_behind", "maker_for_the_call",
-    "refused_before_a_card", "refused_to_the_agent", "runs_on_the_click", "unattended_run",
+    "out_of_the_agents_reach", "refused_before_a_card", "refused_to_the_agent", "runs_on_the_click", "unattended_run",
 ]
