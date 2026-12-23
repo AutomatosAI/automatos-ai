@@ -52,7 +52,7 @@ export function BoardColumn({ column, onOpenTask, onDeleteTask }: BoardColumnPro
 
             {column.tasks.length === 0 && !snapshot.isDraggingOver && (
               <div className="flex items-center justify-center h-24 text-[10px] text-muted-foreground/30">
-                No tasks
+                No tickets
               </div>
             )}
           </div>

@@ -41,7 +41,7 @@ export const ID_NOT_COPIED = 'The agent ID could not be copied.'
 // Share to Marketplace (asks once, in place)
 export const SHARE_HEADING = 'Share to Marketplace'
 export const SHARE_BODY =
-  'Shares a copy of this agent to the Marketplace, where other workspaces can find and install it. This agent stays in your workspace, and you are credited as its creator.'
+  'Shares a copy of this agent to the Marketplace, where other workspaces can find and add it. This agent stays in your workspace, and you are credited as its creator.'
 export const SHARE_APPROVAL =
   'Trusted creators (5+ approved items) are published at once. New contributors go through a quick review.'
 export const SHARE_ACTION = 'Share to Marketplace'

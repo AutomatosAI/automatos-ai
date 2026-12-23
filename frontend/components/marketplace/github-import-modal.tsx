@@ -92,7 +92,7 @@ export function GitHubImportModal({ open, onClose, onImportComplete, initialUrl 
           <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
             <p className="text-sm">
               <span className="font-medium">New install?</span> Start with the free baseline skills:
-              the Automatos skills library imports as marketplace skills you can enable per agent.
+              the Automatos skills library imports as Marketplace skills you can turn on for each agent.
             </p>
             <div className="flex items-center justify-between gap-2">
               <code className="text-xs text-muted-foreground truncate">{BASELINE_SKILLS_REPO_URL}</code>

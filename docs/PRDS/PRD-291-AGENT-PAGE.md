@@ -174,7 +174,7 @@ Read in `orchestrator/core/editions.py` (`session_mode`, `billing`) and `PRD-287
 - Fields, choices and sliders on General, Persona, Model and Heartbeat, and the ticks on Tools, are saved by **Save**. One press saves every changed tab, each through its own existing call, and reports which part failed if one does.
 - When anything has changed, a bar (64 high) sits at the foot of the open agent: "Unsaved changes", **Discard**, **Save**.
 - Leaving with unsaved changes asks once: **Save**, **Discard** or **Stay**. That covers another agent in the list, a menu entry, the Back button and closing the tab.
-- Switches on Capabilities save at once, as today, and show "Saved" beside the one that changed. The ticks on Tools ride the main save today **[T]** (`agent-configuration-modal.tsx`, `tool_ids`), and still do.
+- **Changed by PRD-315 7.5: the switches on Capabilities are now part of the page's one Save.** As first built: switches on Capabilities save at once, as today, and show "Saved" beside the one that changed. The ticks on Tools ride the main save today **[T]** (`agent-configuration-modal.tsx`, `tool_ids`), and still do.
 
 ### 4.6 New agent (Wave 1)
 

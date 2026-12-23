@@ -2,8 +2,8 @@
 
 /**
  * PRD-296 Wave 4 — Coding sandboxes on `/tools` (`#coding-sandboxes`): whether this install can run them, the
- * workspace's sessions with a one-press Destroy, and the recent branch checks. Hidden when the route is not there or
- * the person may not use it.
+ * workspace's sessions with their Destroy, which asks first, and the recent branch checks. Hidden when the route is
+ * not there or the person may not use it.
  *
  * PRD-315 4.3: a folding card. Closed, it says how many are running.
  */
@@ -11,7 +11,7 @@ import { RefreshCw } from 'lucide-react'
 
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
-import { AuditTrail, SessionsTable, StatusTile, formatTtl } from './coding-sandboxes-parts'
+import { AuditTrail, DestroyQuestion, SessionsTable, StatusTile, formatTtl } from './coding-sandboxes-parts'
 import { SANDBOXES_LINE, SANDBOXES_TITLE, sandboxesSummary } from './developer-copy'
 import { BlockBody, StatusLine } from './developer-parts'
 import { sandboxesReady } from './sandbox-types'
@@ -91,15 +91,13 @@ export function CodingSandboxesSection({ state, opening }: CodingSandboxesSectio
           <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {includeInactive ? `Recent Sessions (${status.sessions.length})` : `Active Sandboxes (${status.sessions.length})`}
           </h3>
-          <SessionsTable
-            sessions={status.sessions}
-            destroyingId={state.destroyingId}
-            confirmingId={state.confirmingId}
-            onAskConfirm={state.setConfirmingId}
-            onCancelConfirm={() => state.setConfirmingId(null)}
-            onDestroy={(id) => void state.handleDestroy(id)}
-          />
+          <SessionsTable sessions={status.sessions} onAskDestroy={state.setConfirmingId} />
         </div>
+        <DestroyQuestion
+          session={status.sessions.find((session) => session.session_id === state.confirmingId)}
+          onClose={() => state.setConfirmingId(null)}
+          onDestroy={state.handleDestroy}
+        />
         <AuditTrail audits={status.recent_audits} />
       </BlockBody>
     </SettingsCard>

@@ -56,6 +56,10 @@ function dsOf(overrides: Partial<TelemetryDatasource> & { id: string; name: stri
   }
 }
 
+/** Open, so its rows can be read and pressed. */
+const OPEN = { open: true, onOpenChange: () => undefined }
+const CLOSED = { open: false, onOpenChange: () => undefined }
+
 beforeEach(() => {
   state.rows = [
     dsOf({ id: 'ds-prom', name: 'Cluster Prometheus', allow_agent_read: true }),
@@ -76,7 +80,7 @@ afterEach(() => {
 describe('AgentTelemetryDatasourcesSection', () => {
   it('lists enabled datasources with allow_agent_read badges and lets managers toggle them', () => {
     const onChange = vi.fn()
-    render(<AgentTelemetryDatasourcesSection selectedIds={[]} onChange={onChange} readOnly={false} />)
+    render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={[]} onChange={onChange} readOnly={false} />)
     expect(screen.getByTestId('agent-telemetry-ds-ds-prom')).toBeInTheDocument()
     expect(screen.getByTestId('agent-telemetry-ds-ds-loki')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-telemetry-ds-ds-off')).toBeNull()
@@ -91,6 +95,7 @@ describe('AgentTelemetryDatasourcesSection', () => {
     const onChange = vi.fn()
     render(
       <AgentTelemetryDatasourcesSection
+        opening={OPEN}
         selectedIds={['ds-off', 'ds-deleted']}
         onChange={onChange}
         readOnly={false}
@@ -106,7 +111,7 @@ describe('AgentTelemetryDatasourcesSection', () => {
   it('disables granting new datasources for editors without workspace:manage while allowing removal', () => {
     state.canManage = false
     const onChange = vi.fn()
-    render(<AgentTelemetryDatasourcesSection selectedIds={['ds-prom']} onChange={onChange} readOnly={false} />)
+    render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={['ds-prom']} onChange={onChange} readOnly={false} />)
     expect(screen.getByTestId('agent-telemetry-ds-manage-note')).toHaveTextContent(TELEMETRY_DS_MANAGE_NOTE)
     expect(screen.getByRole('checkbox', { name: 'Cluster Loki' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: 'Cluster Prometheus' })).not.toBeDisabled()
@@ -117,7 +122,7 @@ describe('AgentTelemetryDatasourcesSection', () => {
 
   it('stays completely read-only for viewers', () => {
     const onChange = vi.fn()
-    render(<AgentTelemetryDatasourcesSection selectedIds={['ds-prom']} onChange={onChange} readOnly />)
+    render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={['ds-prom']} onChange={onChange} readOnly />)
     expect(screen.getByRole('checkbox', { name: 'Cluster Prometheus' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: 'Cluster Loki' })).toBeDisabled()
   })
@@ -128,7 +133,7 @@ describe('AgentTelemetryDatasourcesSection', () => {
       ...ids.map((id) => dsOf({ id, name: id })),
       dsOf({ id: 'ds-extra', name: 'Extra Prom' }),
     ]
-    render(<AgentTelemetryDatasourcesSection selectedIds={ids} onChange={vi.fn()} readOnly={false} />)
+    render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={ids} onChange={vi.fn()} readOnly={false} />)
     expect(screen.getByTestId('agent-telemetry-ds-limit-note')).toHaveTextContent(
       telemetryDsLimitNote(TELEMETRY_DS_LIMIT),
     )
@@ -137,7 +142,7 @@ describe('AgentTelemetryDatasourcesSection', () => {
 
   it('shows empty state and Auto note when isAuto is true', () => {
     state.rows = []
-    render(<AgentTelemetryDatasourcesSection selectedIds={[]} onChange={vi.fn()} readOnly={false} isAuto />)
+    render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={[]} onChange={vi.fn()} readOnly={false} isAuto />)
     expect(screen.getByTestId('agent-telemetry-ds-empty')).toHaveTextContent(TELEMETRY_DS_EMPTY)
     expect(screen.getByTestId('agent-telemetry-ds-auto-note')).toHaveTextContent(TELEMETRY_DS_AUTO_NOTE)
   })
@@ -145,7 +150,15 @@ describe('AgentTelemetryDatasourcesSection', () => {
   it('hides the section cleanly when dashboards/telemetry are unavailable (404 / off) and nothing is granted', () => {
     state.rows = []
     state.isUnavailable = true
-    const { container } = render(<AgentTelemetryDatasourcesSection selectedIds={[]} onChange={vi.fn()} readOnly={false} />)
+    const { container } = render(<AgentTelemetryDatasourcesSection opening={OPEN} selectedIds={[]} onChange={vi.fn()} readOnly={false} />)
     expect(container.firstChild).toBeNull()
+  })
+
+  // PRD-315 6.4: closed, the card says what is on, and keeps its rows.
+  it('says in a line how many datasources are on and which while it is closed', () => {
+    render(<AgentTelemetryDatasourcesSection opening={CLOSED} selectedIds={['ds-prom']} onChange={vi.fn()} readOnly={false} />)
+    expect(screen.getByTestId('card-summary')).toHaveTextContent('1 on of 2: Cluster Prometheus')
+    expect(screen.getByTestId('agent-telemetry-ds-ds-prom')).not.toBeVisible()
+    expect(screen.queryByTestId('unsaved-chip')).toBeNull()
   })
 })

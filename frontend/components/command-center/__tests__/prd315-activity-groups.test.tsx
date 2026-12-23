@@ -108,7 +108,7 @@ describe.each([
 
 it("Studio's cards say when on a phone too, where the stylesheet drops the time", () => {
   render(<ActivityTab />)
-  expect(within(runs()[0]).getByText(/^10:00 · Task/)).toHaveClass('ts', 'max-md:!block', 'max-md:col-start-2')
+  expect(within(runs()[0]).getByText(/^10:00 · Ticket/)).toHaveClass('ts', 'max-md:!block', 'max-md:col-start-2')
 })
 
 describe('each run still opens what it did', () => {

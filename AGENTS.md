@@ -65,7 +65,8 @@ Use these in identifiers and in user-facing copy.
 |---|---|
 | **Playbook** | recipe (legacy) |
 | **Mission** | workflow, job |
-| **Task** | (`BoardTask`; a mission's sub-tasks are `OrchestrationTask`) |
+| **Task** | (in identifiers: `BoardTask`; a mission's sub-tasks are `OrchestrationTask`) |
+| **Ticket** | task, card (in user-facing copy, for a `BoardTask` on the board) |
 | **Deliverable** | output, workspace file, artifact (in user-facing copy) |
 | **Knowledge Graph** | business graph |
 | **Command Center** | activity |

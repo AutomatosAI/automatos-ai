@@ -51,7 +51,7 @@ const FALLBACK_COLORS: Record<string, string> = {
 
 const SOURCE_LABELS: Record<string, string> = {
   chat: 'Chat',
-  task: 'Task',
+  task: 'Ticket',
   mission: 'Mission',
   heartbeat: 'Heartbeat',
   playbook: 'Playbook',

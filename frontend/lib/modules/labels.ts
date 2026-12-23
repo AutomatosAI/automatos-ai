@@ -243,7 +243,7 @@ export function switchOffSentence(row: Pick<ModuleRow, 'key' | 'scopes'>): strin
 
 /** The Task an install request filed, as a person reads it. */
 export function installRequestedSentence(request: { readonly task_id: number; readonly number: string | null }): string {
-  return `Install requested: Task ${request.number ?? request.task_id}.`
+  return `Install requested: Ticket ${request.number ?? request.task_id}.`
 }
 
 /**

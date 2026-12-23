@@ -145,9 +145,9 @@ describe.each<ViewMode>(['grid', 'list'])('what an agent has done, in %s view (P
   })
 
   it('counts its tasks, one as one', () => {
-    expect(drawOne({ performance_metrics: { tasks_completed: 12 } })).toHaveTextContent('12 tasks')
+    expect(drawOne({ performance_metrics: { tasks_completed: 12 } })).toHaveTextContent('12 tickets')
     cleanup()
-    expect(drawOne({ performance_metrics: { tasks_completed: 1 } }).textContent).toMatch(/1 task(?!s)/)
+    expect(drawOne({ performance_metrics: { tasks_completed: 1 } }).textContent).toMatch(/1 ticket(?!s)/)
   })
 })
 

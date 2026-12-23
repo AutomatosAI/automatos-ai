@@ -83,8 +83,10 @@ describe('the sources and a trial', () => {
       starts_at: '2026-12-15T10:00:00Z', ends_at: null, generator_url: null,
       created_at: '2026-12-15T10:00:00Z', updated_at: null, resolved_at: null,
     }
-    expect(parseWorkspaceAlerts({ alerts: [alert], count: 1 })).toEqual({ alerts: [alert], count: 1 })
-    expect(parseWorkspaceAlerts({ alerts: [{ ...alert, status: '' }], count: 1 })).toBeNull()
+    const answer = { alerts: [alert], count: 1, total: 1, firing: 1 }
+    expect(parseWorkspaceAlerts(answer)).toEqual(answer)
+    expect(parseWorkspaceAlerts({ ...answer, alerts: [{ ...alert, status: '' }] })).toBeNull()
+    expect(parseWorkspaceAlerts({ alerts: [alert], count: 1 })).toBeNull()
   })
 
   it('reads a trial and refuses an unknown status', () => {

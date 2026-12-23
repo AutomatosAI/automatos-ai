@@ -22,10 +22,12 @@ const GMAIL = {
   logo_url: null, categories: [], action_count: 1, trigger_count: 0, agents: [],
 }
 
+const FOLD = { savedIds: [3], opening: { open: false, onOpenChange: () => undefined } }
+
 function renderPicker(readOnly: boolean, onChange = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  render(<AgentToolsPicker selectedIds={[3]} onChange={onChange} readOnly={readOnly} />, { wrapper })
+  render(<AgentToolsPicker selectedIds={[3]} onChange={onChange} fold={FOLD} readOnly={readOnly} />, { wrapper })
   return onChange
 }
 

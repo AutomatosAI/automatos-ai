@@ -1,12 +1,14 @@
 'use client'
 
 /**
- * PRD-296 Wave 4 — the parts of Coding sandboxes on `/tools`: a readiness tile, the sessions with their one-press
- * Destroy (it asks first), and the recent branch checks. Moved out of coding-sandboxes-section.tsx (PRD-315 4.3).
+ * PRD-296 Wave 4 — the parts of Coding sandboxes on `/tools`: a readiness tile, the sessions with their Destroy and
+ * the question it asks first, and the recent branch checks. Moved out of coding-sandboxes-section.tsx (PRD-315 4.3).
  */
 import { CheckCircle2, ChevronRight, GitBranch, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { formatRelative } from '@/lib/format-relative'
+import { DESTROY_SANDBOX_LINE, destroySandboxTitle } from './developer-copy'
 import type { SandboxAuditView, SandboxSessionView } from './sandbox-types'
 
 const DESTROYABLE_STATUSES = new Set(['active', 'provisioning', 'destroying', 'failed'])
@@ -40,53 +42,18 @@ export function StatusTile({ label, value, ok, detail }: { label: string; value:
   )
 }
 
-function DestroyControl({
-  session,
-  destroying,
-  confirming,
-  onAskConfirm,
-  onCancelConfirm,
-  onConfirm,
-}: {
-  session: SandboxSessionView
-  destroying: boolean
-  confirming: boolean
-  onAskConfirm: () => void
-  onCancelConfirm: () => void
-  onConfirm: () => void
-}) {
-  const label = session.task_id || session.session_id.slice(0, 8)
-  if (confirming) {
-    return (
-      <div className="flex items-center gap-1.5">
-        <span className="text-[11px] text-destructive">Destroy?</span>
-        <button
-          type="button"
-          disabled={destroying}
-          onClick={onConfirm}
-          aria-label={`Confirm destroy sandbox ${label}`}
-          className="rounded-md bg-destructive px-2 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
-        >
-          {destroying ? 'Destroying…' : 'Confirm'}
-        </button>
-        <button
-          type="button"
-          disabled={destroying}
-          onClick={onCancelConfirm}
-          className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
-        >
-          Cancel
-        </button>
-      </div>
-    )
-  }
+/** What a session is called: the ticket it works on, or the start of its id. */
+function sandboxName(session: SandboxSessionView): string {
+  return session.task_id || session.session_id.slice(0, 8)
+}
+
+function DestroyControl({ session, onAsk }: { session: SandboxSessionView; onAsk: () => void }) {
   return (
     <button
       type="button"
-      disabled={destroying}
-      onClick={onAskConfirm}
-      aria-label={`Destroy sandbox ${label}`}
-      className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+      onClick={onAsk}
+      aria-label={`Destroy sandbox ${sandboxName(session)}`}
+      className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/10"
     >
       <Trash2 className="h-3 w-3" />
       {session.status === 'failed' || session.status === 'destroying' ? 'Retry destroy' : 'Destroy'}
@@ -94,20 +61,35 @@ function DestroyControl({
   )
 }
 
-export function SessionsTable({
-  sessions,
-  destroyingId,
-  confirmingId,
-  onAskConfirm,
-  onCancelConfirm,
+/** Destroy asks first. Not drawn once the session has left the list, as when it had already ended. */
+export function DestroyQuestion({
+  session,
+  onClose,
   onDestroy,
 }: {
+  session: SandboxSessionView | undefined
+  onClose: () => void
+  onDestroy: (sessionId: string) => Promise<void>
+}) {
+  if (!session) return null
+  return (
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={destroySandboxTitle(sandboxName(session))}
+      description={DESTROY_SANDBOX_LINE}
+      confirmLabel="Destroy"
+      onConfirm={() => onDestroy(session.session_id)}
+    />
+  )
+}
+
+export function SessionsTable({
+  sessions,
+  onAskDestroy,
+}: {
   sessions: SandboxSessionView[]
-  destroyingId: string | null
-  confirmingId: string | null
-  onAskConfirm: (sessionId: string) => void
-  onCancelConfirm: () => void
-  onDestroy: (sessionId: string) => void
+  onAskDestroy: (sessionId: string) => void
 }) {
   if (sessions.length === 0) {
     return (
@@ -128,7 +110,7 @@ export function SessionsTable({
           >
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono font-medium text-foreground">{s.task_id || s.session_id.slice(0, 8)}</span>
+                <span className="font-mono font-medium text-foreground">{sandboxName(s)}</span>
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${statusPillClass(s.status)}`}>
                   {s.status}
                 </span>
@@ -147,16 +129,7 @@ export function SessionsTable({
                 {s.expires_at && <span>Expires {formatRelative(s.expires_at)}</span>}
               </div>
             </div>
-            {destroyable && (
-              <DestroyControl
-                session={s}
-                destroying={destroyingId === s.session_id}
-                confirming={confirmingId === s.session_id}
-                onAskConfirm={() => onAskConfirm(s.session_id)}
-                onCancelConfirm={onCancelConfirm}
-                onConfirm={() => onDestroy(s.session_id)}
-              />
-            )}
+            {destroyable && <DestroyControl session={s} onAsk={() => onAskDestroy(s.session_id)} />}
           </div>
         )
       })}
@@ -200,7 +173,7 @@ export function AuditTrail({ audits }: { audits: SandboxAuditView[] }) {
                   {evt.success ? (
                     <CheckCircle2 className="h-3 w-3 shrink-0 text-success" aria-label="Succeeded" />
                   ) : (
-                    <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-label="Denied" />
+                    <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-label="Did not succeed" />
                   )}
                   <span className="shrink-0 font-mono text-[11px] font-medium text-foreground">{evt.action}</span>
                   {statusCode !== null && (

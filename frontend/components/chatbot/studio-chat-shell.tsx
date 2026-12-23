@@ -153,7 +153,7 @@ export function StudioChatShell({
 
   // The page's own copy of the chat was read before a rename, and may still be the last chat's while the next loads.
   const loadedTitle = selectedChat?.id === selectedChatId ? selectedChat.title : undefined
-  const activeTitle = actions.renamed[selectedChatId] ?? loadedTitle ?? titles[selectedChatId] ?? 'New conversation'
+  const activeTitle = actions.renamed[selectedChatId] ?? loadedTitle ?? titles[selectedChatId] ?? 'New chat'
 
   // One control per panel: it collapses a column on a desktop and opens a
   // sheet on a compact viewport.
@@ -206,8 +206,8 @@ export function StudioChatShell({
           type="button"
           className="sh-chat-side-toggle"
           onClick={toggleThreadsPanel}
-          aria-label={threadsShown ? 'Hide threads' : 'Show threads'}
-          title={threadsShown ? 'Hide threads' : 'Show threads'}
+          aria-label={threadsShown ? 'Hide chats' : 'Show chats'}
+          title={threadsShown ? 'Hide chats' : 'Show chats'}
         >
           {threadsShown ? (
             <PanelLeftClose style={{ width: 14, height: 14, strokeWidth: 1.6 }} />
@@ -217,7 +217,7 @@ export function StudioChatShell({
         </button>
         <span className="sh-chat-eyebrow">Operations</span>
         <span className="sh-chat-sep">·</span>
-        <span className="sh-chat-crumb">Conversations</span>
+        <span className="sh-chat-crumb">Chats</span>
         <ChevronRight className="sh-chat-chev" />
         <span className="sh-chat-active" title={activeTitle}>
           {activeTitle}
@@ -234,7 +234,7 @@ export function StudioChatShell({
       <div className="sh-chat-grid">
         {/* Threads list */}
         {!isCompact && !threadsCollapsed && (
-          <aside className="sh-chat-threads" aria-label="Chat threads">
+          <aside className="sh-chat-threads" aria-label="Chats">
             {threadsPanel}
           </aside>
         )}
@@ -256,7 +256,7 @@ export function StudioChatShell({
       {isCompact && (
         <Sheet open={threadsSheetOpen} onOpenChange={setThreadsSheetOpen}>
           <SheetContent side="left" className="w-[280px] p-0 safe-bottom">
-            <aside className="sh-chat-threads h-full border-r-0" aria-label="Chat threads">
+            <aside className="sh-chat-threads h-full border-r-0" aria-label="Chats">
               {threadsPanel}
             </aside>
           </SheetContent>
@@ -288,7 +288,7 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
   if (!missionId) {
     return (
       <div className="sh-chat-rail-empty" aria-label="Mission">
-        <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
+        <p className="sh-chat-rail-eyebrow">Mission · this chat</p>
         <p className="sh-chat-rail-empty-body">
           No Mission in this chat yet. Ask for one: once you start it, its
           progress shows here. To see your Missions, press + in the message box and choose Mission.
@@ -301,7 +301,7 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
   if (loading || !mission) {
     return (
       <div aria-label="Mission">
-        <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
+        <p className="sh-chat-rail-eyebrow">Mission · this chat</p>
         <div className="sh-chat-rail-title">Loading mission…</div>
         <div className="sh-chat-rail-id">{missionId.slice(0, 14)}</div>
       </div>
@@ -318,7 +318,7 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
   return (
     <div className="contents" aria-label="Mission">
       <div>
-        <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
+        <p className="sh-chat-rail-eyebrow">Mission · this chat</p>
         <div className="sh-chat-rail-title">{mission.goal}</div>
         <div className="sh-chat-rail-meta">
           <span className="sh-chat-rail-id">{mission.id.slice(0, 14)}</span>

@@ -1,26 +1,26 @@
 'use client'
 
 /**
- * PRD-301 §4.7 (US-302 to US-304) — the look editor on the section frame, shared by You › Look and Workspace look:
- * the read (GET /api/themes/studio-look), the loading shape and a failed read with Retry (then no form, so a failed
- * read is never saved over a real look), the draft as the section's one Save part, the main column (the head, then
- * with Open all and Close all the presets, in You › Look the person's saved looks, and the four group cards) and the
- * side column (the live preview, and how the layers work with the way to the other section).
+ * PRD-301 §4.7 (US-302 to US-304), PRD-315 8.3 — the look editor on the section frame, shared by the two Appearance
+ * pages, a person's own and the workspace's: the read (GET /api/themes/studio-look), the loading shape and a failed
+ * read with Retry (then no form, so a failed read is never saved over a real look), the draft as the page's one Save
+ * part, and the look's cards: the head, the presets, on a person's own page their saved looks, and the four groups.
  *
- * Every card starts closed, saying what it holds, and comes back as it was left. Look and Workspace look each keep
- * their own memory of it (PRD-315 1.10, 1.13).
+ * The page gives what stands around them: its theme part above (which reads for itself, so it stays in use while the
+ * look is out or failed), what the side column holds besides the live preview, and the open and closed state of
+ * every card on the page, the look's included (`LOOK_CARDS`).
  *
- * The editor's state is held above the frame, so the main column and the preview in the side column read one
- * draft; its Save part registers inside the frame's draft. Workspace look is read-only for anyone the server says
+ * What the person changed is held above the frame, so the main column and the preview in the side column read one
+ * draft; its Save part registers inside the frame's draft. The workspace look is read-only for anyone the server says
  * may not manage it, as well as for a reader (D29).
  */
-import { SectionFrame, SideCard } from '@/components/settings/parts/section-frame'
-import type { LoadingCards } from '@/components/settings/parts/section-frame'
-import { sectionReadOf } from '@/components/settings/parts/section-read'
-import type { SectionRead } from '@/components/settings/parts/section-read'
+import { useMemo, type ReactNode } from 'react'
+
+import { PartState } from '@/components/settings/parts/part-state'
+import { SectionFrame } from '@/components/settings/parts/section-frame'
+import { SECTION_READY, sectionReadOf } from '@/components/settings/parts/section-read'
 import { OpenCloseAll } from '@/components/shared/fold/settings-card'
-import { useCardState } from '@/components/shared/fold/use-card-state'
-import { SIDE_TEXT, SectionLink } from '@/components/settings/sections/themes/section-link'
+import type { CardState } from '@/components/shared/fold/use-card-state'
 import { useStudioLook } from '@/hooks/use-studio-look'
 import type { SettingsSectionId } from '@/lib/settings/sections'
 import type { StudioLook, StudioLookError, StudioLookState } from '@/lib/studio-look/contract'
@@ -29,7 +29,7 @@ import type { LookDraft, LookLayer } from '@/lib/studio-look/draft'
 import { LOOK_GROUPS } from '@/lib/studio-look/draft-compare'
 import { ColoursCard } from './colours-card'
 import { EditingToneProvider } from './editing-tone'
-import { FAILED_DETAIL, LAYERS_MINE, LAYERS_TITLE, LAYERS_WORKSPACE, MINE_LINK, WORKSPACE_LINK } from './copy'
+import { FAILED_DETAIL, LOOK_TITLES } from './copy'
 import { DensityCard } from './density-card'
 import { FontsCard } from './fonts-card'
 import { LookEditorProvider } from './look-editor'
@@ -38,15 +38,15 @@ import { LookPreview } from './look-preview'
 import { PresetsRow } from './presets-row'
 import { SAVED_LOOKS_CARD, SavedLooksRow } from './saved-looks-row'
 import { ShapeCard } from './shape-card'
-import { LOOK_AREAS, PRESETS_AREA, useLookDraftPart, useLookEditorState } from './use-look-draft'
-import type { LookEditorState } from './use-look-draft'
+import { LOOK_AREAS, PRESETS_AREA, useLookDraftPart, useLookEditorState, useLookEdits } from './use-look-draft'
+import type { LookDraftOptions, LookEditorState, LookEdits } from './use-look-draft'
 
-const LOADING_CARDS: LoadingCards = { main: 3, side: 1 }
-const CARDS_OF: Readonly<Record<LookLayer, readonly string[]>> = {
+const LOADING_CARDS = 3
+/** The look's cards on each page, in order: the page lists them among its own. */
+export const LOOK_CARDS: Readonly<Record<LookLayer, readonly string[]>> = {
   mine: [PRESETS_AREA, SAVED_LOOKS_CARD, ...LOOK_GROUPS],
   workspace: [PRESETS_AREA, ...LOOK_GROUPS],
 }
-const SECTION_OF: Readonly<Record<LookLayer, SettingsSectionId>> = { mine: 'look', workspace: 'workspace-look' }
 
 /** How a section stores its draft: the person's fields, or the workspace look and its locks. */
 export interface LookEditorWrite {
@@ -55,14 +55,17 @@ export interface LookEditorWrite {
   readonly errors: readonly StudioLookError[]
 }
 
-function LookMain({ editorState }: { readonly editorState: LookEditorState }) {
+interface LookCardsProps {
+  readonly editorState: LookEditorState
+  readonly cards: CardState
+}
+
+function LookCards({ editorState, cards }: LookCardsProps) {
   useLookDraftPart(editorState)
   const { layer } = editorState.editor
-  const cards = useCardState(CARDS_OF[layer], 'closed', `settings.${SECTION_OF[layer]}`)
   return (
     <div className="flex flex-col gap-4" data-testid={`look-editor-${layer}`}>
       <LookHead />
-      <OpenCloseAll cards={cards} />
       <PresetsRow opening={cards.bind(PRESETS_AREA)} />
       {layer === 'mine' && <SavedLooksRow opening={cards.bind(SAVED_LOOKS_CARD)} />}
       <ColoursCard opening={cards.bind('colours')} />
@@ -73,56 +76,72 @@ function LookMain({ editorState }: { readonly editorState: LookEditorState }) {
   )
 }
 
-function LayersCard({ layer }: { readonly layer: LookLayer }) {
-  const mine = layer === 'mine'
-  return (
-    <SideCard title={LAYERS_TITLE} testId="look-layers">
-      <p className={SIDE_TEXT}>{mine ? LAYERS_MINE : LAYERS_WORKSPACE}</p>
-      <SectionLink section={mine ? 'workspace-look' : 'look'}>{mine ? WORKSPACE_LINK : MINE_LINK}</SectionLink>
-    </SideCard>
-  )
-}
-
-interface ReadyProps {
+export interface LookEditorFrameProps {
+  /** The page the editor is on. */
+  readonly section: SettingsSectionId
   readonly layer: LookLayer
-  readonly state: StudioLookState
-  readonly base: StudioLook
   readonly readOnly: boolean
   readonly write: LookEditorWrite
-  readonly read: SectionRead
+  /** Which of the page's cards are open: its theme cards and the look's. */
+  readonly cards: CardState
+  /** The page's theme part, above the look. */
+  readonly themes: ReactNode
+  /** The side column under the live preview. */
+  readonly sideEnd: ReactNode
 }
 
-function ReadyLookEditor({ layer, state, base, readOnly, write, read }: ReadyProps) {
-  const editorState = useLookEditorState({
-    layer, state, base, readOnly, refusedErrors: write.errors, onSave: (draft) => write.save(draft, state, base),
-  })
+interface LookPartProps {
+  readonly options: LookDraftOptions
+  readonly edits: LookEdits
+}
+
+/** The look's cards, in the main column. */
+function LookMain({ options, edits, cards }: LookPartProps & { readonly cards: CardState }) {
+  const editorState = useLookEditorState(options, edits)
   return (
     <LookEditorProvider value={editorState.editor}>
-      <EditingToneProvider>
-        <SectionFrame
-          section={SECTION_OF[layer]} areas={LOOK_AREAS} readOnly={readOnly} read={read} loadingCards={LOADING_CARDS}
-          main={<LookMain editorState={editorState} />}
-          side={<><LookPreview /><LayersCard layer={layer} /></>}
-        />
-      </EditingToneProvider>
+      <LookCards editorState={editorState} cards={cards} />
     </LookEditorProvider>
   )
 }
 
-export interface LookEditorFrameProps {
-  readonly layer: LookLayer
-  readonly readOnly: boolean
-  readonly write: LookEditorWrite
+/** The live preview, in the side column: the same edits over the same look. */
+function LookSide({ options, edits }: LookPartProps) {
+  return (
+    <LookEditorProvider value={useLookEditorState(options, edits).editor}>
+      <LookPreview />
+    </LookEditorProvider>
+  )
 }
 
-export function LookEditorFrame({ layer, readOnly, write }: LookEditorFrameProps) {
-  const query = useStudioLook()
-  const read = sectionReadOf([query], FAILED_DETAIL)
-  const state = query.data
+/** The look and the one under it, once there is a look to edit. */
+function readLook(state: StudioLookState | undefined): Pick<LookDraftOptions, 'state' | 'base'> | null {
   const base = state === undefined ? null : workspaceBase(state)
-  if (read.state !== 'ready' || state === undefined || base === null) {
-    return <SectionFrame section={SECTION_OF[layer]} readOnly={readOnly} read={read} loadingCards={LOADING_CARDS} main={null} />
+  return state === undefined || base === null ? null : { state, base }
+}
+
+/**
+ * The page is one tree whether the look has been read or not: only the look's own place changes when it arrives, so
+ * the theme part above it, and a question open in it, are never drawn afresh.
+ */
+export function LookEditorFrame({ section, layer, readOnly, write, cards, themes, sideEnd }: LookEditorFrameProps) {
+  const query = useStudioLook()
+  const edits = useLookEdits()
+  const read = useMemo(() => readLook(query.data), [query.data])
+  const locked = readOnly || (layer === 'workspace' && read !== null && !read.state.mayManage)
+  const options: LookDraftOptions | null = read && {
+    layer, ...read, readOnly: locked, refusedErrors: write.errors, onSave: (draft) => write.save(draft, read.state, read.base),
   }
-  const locked = readOnly || (layer === 'workspace' && !state.mayManage)
-  return <ReadyLookEditor layer={layer} state={state} base={base} readOnly={locked} write={write} read={read} />
+  const look = options
+    ? <LookMain options={options} edits={edits} cards={cards} />
+    : <PartState name={LOOK_TITLES[layer]} read={sectionReadOf([query], FAILED_DETAIL)} cards={LOADING_CARDS} />
+  return (
+    <EditingToneProvider>
+      <SectionFrame
+        section={section} areas={options ? LOOK_AREAS : undefined} readOnly={locked} read={SECTION_READY}
+        main={<><OpenCloseAll cards={cards} />{themes}{look}</>}
+        side={<>{options && <LookSide options={options} edits={edits} />}{sideEnd}</>}
+      />
+    </EditingToneProvider>
+  )
 }

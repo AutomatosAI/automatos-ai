@@ -8,11 +8,13 @@
  * without a source, a title the bank holds and the plan's never-say words, with the reason.
  * PRD-251C US-C101: the bank says, in the server's words, when research cannot run. US-C106: a
  * topic close to a post the workspace already has says so ("Posted 5 Oct 2026 as ..."), with a
- * link that opens that post. US-C207: it says when research last ran.
+ * link that opens that post. US-C207: it says when research last ran. PRD-315 8.5: Delete on a
+ * topic asks first.
  */
 import { useState } from 'react'
 import Link from 'next/link'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { SocialPlanAutoTopic, SocialTopic } from '@/lib/socials-plan-types'
@@ -80,6 +82,7 @@ interface PlanStepBankProps {
 export function PlanStepBank({ planId, ideas = [], onLeaveOut = () => undefined }: PlanStepBankProps) {
   const [adding, setAdding] = useState(false)
   const [all, setAll] = useState(false)
+  const [asked, setAsked] = useState<SocialTopic | null>(null)
   const { data } = useSocialPlanTopics(planId)
   const write = useWriteSocialTopic(planId ?? '')
   const research = useResearchSocialPlan()
@@ -114,11 +117,20 @@ export function PlanStepBank({ planId, ideas = [], onLeaveOut = () => undefined 
         {shown.map((topic) => (
           <TopicCard key={topic.id} topic={topic}
             onPin={(day) => write.mutate({ kind: 'pin', topicId: topic.id, pinnedOn: day })}
-            onDelete={() => write.mutate({ kind: 'delete', topicId: topic.id })} />
+            onDelete={() => setAsked(topic)} />
         ))}
       </div>
       {!all && topics.length > SHOWN_AT_FIRST && (
         <Button type="button" variant="ghost" className="self-start" onClick={() => setAll(true)}>Show all {topics.length} topics</Button>
+      )}
+      {asked && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setAsked(null)}
+          title={`Delete the topic “${asked.title}”?`}
+          description="Auto makes no post from it, and its facts go with it. This cannot be undone."
+          onConfirm={async () => { await write.mutateAsync({ kind: 'delete', topicId: asked.id }) }}
+        />
       )}
     </div>
   )

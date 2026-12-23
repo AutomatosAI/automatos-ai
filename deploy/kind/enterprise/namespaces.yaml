@@ -1,0 +1,41 @@
+# The enterprise test install's namespaces. Automatos's two enforce the "restricted" pod
+# security level, as strict.sh's do. war-room-demo stands for a customer's own workloads:
+# the one namespace the module's cluster reader may read (war-room.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos-worker
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos-stores
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos-edge
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: automatos-m-automatos-war-room
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: war-room-demo

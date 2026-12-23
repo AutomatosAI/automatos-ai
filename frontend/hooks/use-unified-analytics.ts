@@ -21,7 +21,7 @@ import { periodFor, unifiedAnalyticsKeys, wsScope } from './unified-analytics/sh
 export { unifiedAnalyticsKeys }
 export { useAnalyticsOverview, useChannelActivity, useHeartbeatActivity } from './unified-analytics/overview'
 export { useWorkflowAnalytics } from './unified-analytics/missions'
-export { useDocumentAnalyticsUnified } from './unified-analytics/documents'
+export { useDocumentAnalyticsUnified, useMoreDocuments } from './unified-analytics/documents'
 export { usePlanUsage } from './unified-analytics/plan-usage'
 export { useRecommendations } from './unified-analytics/recommendations'
 
@@ -294,7 +294,9 @@ export function useTriggerOpenRouterSync() {
       // Invalidate related queries so they refetch with fresh data
       queryClient.invalidateQueries({ queryKey: unifiedAnalyticsKeys.openrouterCredits() })
       queryClient.invalidateQueries({ queryKey: unifiedAnalyticsKeys.openrouterKeyInfo() })
-      queryClient.invalidateQueries({ queryKey: ['unified-analytics', 'costs'] })
+      // The spend, for every range: the totals, and the daily cost, the projections and the comparison under 'llm'.
+      queryClient.invalidateQueries({ queryKey: ['unified-analytics', wsScope(), 'costs'] })
+      queryClient.invalidateQueries({ queryKey: ['unified-analytics', wsScope(), 'llm'] })
     },
   })
 }

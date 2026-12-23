@@ -31,7 +31,7 @@ def refused_calls_lines(denials: List[Any]) -> List[str]:
 APPROVAL_NOT_ON_RECORD = "approval not on record"
 HOLD_OUTCOMES = {
     "approved": "the operator approved it",
-    "denied": "the operator denied it",
+    "denied": "the operator rejected it",
     "no answer": "no answer in time, so it did not run",
     APPROVAL_NOT_ON_RECORD: "the host reported an approval that is not on record",
 }

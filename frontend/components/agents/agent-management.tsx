@@ -32,7 +32,7 @@ import type { AgentSection } from '@/lib/agents/tabs'
 import { cn } from '@/lib/utils'
 import { AgentRoster } from './agent-roster'
 import {
-  AGENTS_ROUTE_HINT, CLASSIC_API_ERROR, CLASSIC_FAILED_BODY, CLASSIC_FAILED_TITLE, RETRY, ROSTER_EYEBROW, ROSTER_LEDE,
+  AGENTS_ROUTE_HINT, CLASSIC_API_ERROR, CLASSIC_FAILED_BODY, CLASSIC_FAILED_TITLE, AGENTS_NAME, RETRY, ROSTER_LEDE,
   SEARCH_ROSTER, SECTIONS_LABEL,
 } from './roster/roster-copy'
 import { ClassicRosterFilters } from './roster/roster-filters'
@@ -118,9 +118,9 @@ export function AgentsClassicFrame({ section, actions, notice, children }: Agent
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Agent"
-        titleAccent="Management"
-        eyebrow={`${ROSTER_EYEBROW} · ${AGENT_SECTION_LABELS[section].toLowerCase()}`}
+        title={AGENT_SECTION_LABELS[section]}
+        titleAccent=""
+        eyebrow={AGENTS_NAME}
         lede={ROSTER_LEDE}
         actions={actions}
       />

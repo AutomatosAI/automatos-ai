@@ -10,7 +10,7 @@ import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-draw
 import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useDocuments } from '@/hooks/use-document-api'
 import { useIsStudio } from '@/hooks/use-studio-theme'
-import type { KbSection } from '@/lib/documents/sections'
+import { KB_SECTION_LABELS, KNOWLEDGE_BASE_NAME, type KbSection } from '@/lib/documents/sections'
 
 import { DocumentsTeamFilter } from './sections/documents-team-filter'
 import { KnowledgeHeadActions } from './sections/knowledge-head-actions'
@@ -79,9 +79,9 @@ export function DocumentManagement() {
       {/* Header */}
       <div ref={ref}>
         <PageHeader
-          title="Knowledge"
-          titleAccent="Bases"
-          eyebrow="Workforce · what they know"
+          title={KB_SECTION_LABELS[section]}
+          titleAccent=""
+          eyebrow={`${KNOWLEDGE_BASE_NAME} · what your agents know`}
           lede="Documents, code repositories, and references your agents can read. Add a source, scope who sees it, and your workforce becomes more accurate with every search."
           actions={<KnowledgeHeadActions section={section} uploading={upload.uploading} canEdit={canEdit} onAdd={() => changeAdding(true)} />}
         />

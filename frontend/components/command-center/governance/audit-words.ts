@@ -44,9 +44,16 @@ export function actorWord(actorType: string): string {
   return ACTOR_TYPES.find((o) => o.value === actorType)?.label ?? actorType
 }
 
-/** A kind of thing in words: "Board task", never "board_task". */
+/** The kinds that people know by another name than the log's (PRD-315 8.4). */
+const KIND_NAMES: Readonly<Record<string, string>> = { task: 'ticket', board_task: 'ticket' }
+
+function kindName(resourceType: string): string {
+  return KIND_NAMES[resourceType] ?? resourceType.replace(/_/g, ' ')
+}
+
+/** A kind of thing in words: "Ticket", never "board_task". */
 export function kindWords(resourceType: string | null): string {
-  const kind = (resourceType ?? '').replace(/_/g, ' ')
+  const kind = kindName(resourceType ?? '')
   return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : ''
 }
 
@@ -67,7 +74,7 @@ const READ = 'audit:read'
 function lookedFor(filters: unknown): string {
   const { thing, ...others } = (filters ?? {}) as Record<string, unknown>
   const { type, id } = (thing ?? {}) as Record<string, unknown>
-  const what = [type && String(type).replace(/_/g, ' '), id].filter(Boolean).join(' ')
+  const what = [type && kindName(String(type)), id].filter(Boolean).join(' ')
   const names = Object.keys(others).map((name) => name.replace(/_/g, ' '))
   return [what && `History of ${what}`, names.length > 0 && `Filtered by ${names.join(', ')}`]
     .filter(Boolean).join('. ')

@@ -114,11 +114,19 @@ describe('the workforce strip’s cards open their lists', () => {
     expect(hrefOf('$ / REQ')).toBeNull()
   })
 
-  it.each(['owner', 'admin'])('Cache-hit and $/req open Analytics for an %s', (role) => {
+  it.each(['owner', 'admin'])('Cache-hit opens Analytics for an %s, and $/req opens its costs (PRD-315 D7)', (role) => {
     r.role = { workspace: { id: 'w1', role } }
     render(<StatsStrip frame={SUMMARY_1D} />)
     expect(hrefOf('CACHE-HIT')).toBe('/analytics')
-    expect(hrefOf('$ / REQ')).toBe('/analytics')
+    expect(hrefOf('$ / REQ')).toBe('/analytics?tab=costs')
+  })
+})
+
+describe('money on the number cards (PRD-315 D7)', () => {
+  it('is one figure: the cost of a request', () => {
+    const { container } = render(<><StatsStrip frame={SUMMARY_1D} /><IsItWorkingStrip frame={SUMMARY_1D} /></>)
+    expect(container.textContent?.match(/\$\d/g)).toHaveLength(1)
+    expect(valueOf('$ / REQ').textContent).toBe('$0.0050')
   })
 })
 
@@ -146,7 +154,7 @@ describe('what Errors and Missions count (PRD-315 3.1, 3.2)', () => {
   it('Errors is the failures Activity lists, by kind, not the log of every subsystem', () => {
     render(<IsItWorkingStrip frame={SUMMARY_7D} />)
     expect(valueOf('ERRORS').textContent).toBe('3')
-    expect(said('ERRORS')).toContain('2 Playbook runs · 1 task')
+    expect(said('ERRORS')).toContain('2 Playbook runs · 1 ticket')
   })
 
   it('no failures is a healthy 0, whatever a subsystem logged', () => {

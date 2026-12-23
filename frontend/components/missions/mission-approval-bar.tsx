@@ -16,11 +16,14 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useApproveMission, useRejectMission } from '@/hooks/use-missions-api'
+import { APPROVE, REJECT } from '@/lib/governance/approval-words'
 import type { MissionDetailResponse } from '@/types/missions'
 import { approveBody, BUDGET_MIN_TOKENS } from './approve-body'
 import { MissionStepCheckToggle } from './mission-step-check-toggle'
 
 const PARALLEL_CHOICES = ['1', '2', '3'] as const
+/** As a Mission's ticket says it (activity/board/mission-verdict.tsx). */
+const KEEP = 'Keep the plan'
 
 interface MissionApprovalBarProps {
   missionId: string
@@ -39,12 +42,12 @@ export function MissionApprovalBar({ missionId, mission }: MissionApprovalBarPro
 
   if (mission.state !== 'awaiting_approval') return null
 
-  const sendBack = () =>
+  const rejectPlan = () =>
     reject.mutate(
       { id: missionId, body: { reason: reason.trim() } },
       {
         onSuccess: () => {
-          toast.success('Plan rejected — provide more details')
+          toast.success('Plan rejected. The Mission is cancelled.')
           setReason('')
           setRejecting(false)
         },
@@ -63,12 +66,13 @@ export function MissionApprovalBar({ missionId, mission }: MissionApprovalBarPro
           missionId={missionId}
           mission={mission}
           approve={approve}
+          rejecting={rejecting}
           onReject={() => setRejecting((open) => !open)}
         />
       </div>
       <MissionStepCheckToggle missionId={missionId} />
       {rejecting && (
-        <RejectNote reason={reason} onReason={setReason} sending={reject.isLoading} onSend={sendBack} />
+        <RejectNote reason={reason} onReason={setReason} sending={reject.isLoading} onSend={rejectPlan} />
       )}
     </section>
   )
@@ -81,7 +85,7 @@ function PlanFacts({ mission }: { mission: MissionDetailResponse }) {
     <div className="min-w-[240px] flex-1">
       <div className="flex items-center gap-2 text-sm text-primary">
         <Eye className="h-4 w-4 shrink-0" />
-        <span>Review the plan below, then approve or reject</span>
+        <span>Review the plan below, then approve or reject. Rejecting it cancels the Mission.</span>
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         {complexity && (
@@ -101,11 +105,13 @@ function PlanFacts({ mission }: { mission: MissionDetailResponse }) {
 
 interface ApproveControlsProps extends MissionApprovalBarProps {
   approve: ReturnType<typeof useApproveMission>
+  /** The reason box is open: the button that opened it closes it again. */
+  rejecting: boolean
   onReject: () => void
 }
 
 /** How many steps may run at once and the budget (F165), then Reject and Approve. */
-function ApproveControls({ missionId, mission, approve, onReject }: ApproveControlsProps) {
+function ApproveControls({ missionId, mission, approve, rejecting, onReject }: ApproveControlsProps) {
   const [maxConcurrent, setMaxConcurrent] = useState<string | null>(null)
   // F165: the approve route takes a token budget; plan edits go to the plan route first.
   const [tokenBudget, setTokenBudget] = useState('')
@@ -120,7 +126,7 @@ function ApproveControls({ missionId, mission, approve, onReject }: ApproveContr
       { id: missionId, body },
       {
         onSuccess: () => {
-          toast.success('Plan approved — mission is running')
+          toast.success('Plan approved. The Mission is running.')
           setMaxConcurrent(null)
           setTokenBudget('')
         },
@@ -165,7 +171,7 @@ function ApproveControls({ missionId, mission, approve, onReject }: ApproveContr
         onClick={onReject}
       >
         <XCircle className="w-3.5 h-3.5 mr-1.5" />
-        Reject
+        {rejecting ? KEEP : REJECT}
       </Button>
       <Button
         size="sm"
@@ -174,7 +180,7 @@ function ApproveControls({ missionId, mission, approve, onReject }: ApproveContr
         onClick={send}
       >
         <Check className="w-3.5 h-3.5 mr-1.5" />
-        Approve
+        {APPROVE}
       </Button>
     </div>
   )
@@ -187,12 +193,13 @@ interface RejectNoteProps {
   onSend: () => void
 }
 
-/** Why the plan goes back. */
+/** Why the plan is rejected. The server cancels the Mission with it (`reject_plan`), and keeps the reason. */
 function RejectNote({ reason, onReason, sending, onSend }: RejectNoteProps) {
   return (
     <div className="flex gap-2">
       <Textarea
-        placeholder="Why should this plan be revised?"
+        aria-label="Why reject the plan?"
+        placeholder="Why reject the plan?"
         value={reason}
         onChange={(e) => onReason(e.target.value)}
         className="min-h-[60px] text-sm bg-background/50"
@@ -205,7 +212,7 @@ function RejectNote({ reason, onReason, sending, onSend }: RejectNoteProps) {
         disabled={sending || !reason.trim()}
         onClick={onSend}
       >
-        Send
+        {REJECT}
       </Button>
     </div>
   )

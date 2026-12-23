@@ -39,6 +39,9 @@ const ACME = { ...GMAIL, id: null, app_name: 'ACME', display_name: 'Acme', descr
 const NOTION = { id: 100, app_name: 'NOTION', display_name: 'Notion', description: 'Docs and wikis.', categories: ['Productivity'] }
 const SLACK_ASSIGNED: AgentAssignedTool = { id: 9, name: 'SLACK', description: 'Team chat.', provider: 'Composio', connected: false }
 
+/** The card with the apps the agent does not have is open here; agent-tools-picker-fold.test.tsx has it closed. */
+const OPEN_CARD = { open: true, onOpenChange: () => undefined }
+
 let workspaceApps: { apps: unknown[]; total: number; needs_connecting: unknown[] }
 
 function answer(path: string): unknown {
@@ -63,7 +66,7 @@ function AgentForm({ initial, agentTools }: { initial: number[]; agentTools?: re
     <div>
       <input aria-label="Agent name" value={name} onChange={(event) => setName(event.target.value)} />
       <output data-testid="tool-ids">{JSON.stringify(ids)}</output>
-      <AgentToolsPicker selectedIds={ids} onChange={onChange} agentTools={agentTools} />
+      <AgentToolsPicker selectedIds={ids} onChange={onChange} fold={{ savedIds: initial, opening: OPEN_CARD }} agentTools={agentTools} />
     </div>
   )
 }

@@ -9,8 +9,11 @@
  * anyone but an install admin (the API's role, through the enterprise session) sees nothing. The
  * API checks the admin; the buttons only spare a request it would refuse.
  */
+import { useState } from 'react'
 import { LogOut, UserX } from 'lucide-react'
+import { toast } from 'sonner'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { deactivatePerson, endSessionsOf } from '@/lib/enterprise/auth-api'
 import { actionErrorMessage } from '@/lib/enterprise/messages'
@@ -25,23 +28,45 @@ interface EnterpriseMemberActionsProps {
   readonly onChanged: () => void
 }
 
+type AccessChange = 'end-sessions' | 'deactivate'
+
+/** What each button asks (PRD-315 8.5), and the word on the button that answers it. */
+const QUESTIONS: Readonly<Record<AccessChange, (who: string) => { title: string; description: string; confirmLabel: string }>> = {
+  'end-sessions': (who) => ({
+    title: `Sign ${who} out everywhere?`,
+    description: 'Every session they have ends now. They can sign in again.',
+    confirmLabel: 'Sign out',
+  }),
+  deactivate: (who) => ({
+    title: `Deactivate ${who}?`,
+    description: 'They are signed out and cannot sign in until they are reactivated.',
+    confirmLabel: 'Deactivate',
+  }),
+}
+
 export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberActionsProps) {
   const installAdmin = isInstallAdmin(systemRoleOf(useEnterpriseSession()))
   const endSessions = useEnterpriseStepUp(endSessionsOf)
   const deactivate = useEnterpriseStepUp(deactivatePerson)
   const userId = Number(member.user_id)
   const who = displayName(member)
+  const [asking, setAsking] = useState<AccessChange | null>(null)
   if (!installAdmin) return null
 
-  const run = async (question: string, action: (id: number) => Promise<unknown>) => {
-    if (!Number.isSafeInteger(userId) || !confirm(question)) return
+  const ask = (change: AccessChange) => {
+    if (Number.isSafeInteger(userId)) setAsking(change)
+  }
+
+  // A refusal is said and rethrown, which keeps the question open to try again.
+  const run = async (change: AccessChange) => {
     try {
-      await action(userId)
-      onChanged()
+      await (change === 'deactivate' ? deactivate(userId) : endSessions(userId))
     } catch (error) {
       console.error('[team] the access change failed', error)
-      alert(actionErrorMessage(error))
+      toast.error(actionErrorMessage(error))
+      throw error
     }
+    onChanged()
   }
 
   return (
@@ -51,7 +76,7 @@ export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberA
         size="icon"
         title="End sessions"
         aria-label={`End ${who}'s sessions`}
-        onClick={() => void run(`Sign ${who} out everywhere?`, endSessions)}
+        onClick={() => ask('end-sessions')}
         className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-foreground transition-all"
       >
         <LogOut className="w-4 h-4" />
@@ -61,11 +86,19 @@ export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberA
         size="icon"
         title="Deactivate"
         aria-label={`Deactivate ${who}`}
-        onClick={() => void run(`Deactivate ${who}? They are signed out and cannot sign in until reactivated.`, deactivate)}
+        onClick={() => ask('deactivate')}
         className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 transition-all"
       >
         <UserX className="w-4 h-4" />
       </Button>
+      {asking && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setAsking(null)}
+          {...QUESTIONS[asking](who)}
+          onConfirm={() => run(asking)}
+        />
+      )}
     </>
   )
 }

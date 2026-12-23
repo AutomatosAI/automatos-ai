@@ -63,7 +63,7 @@ Approval rows and question rows have distinct API verbs. `question_not_approval`
 | Operation | Required role | API behavior |
 |---|---|---|
 | List questions (`kind=question`) | Any workspace role via `require_workspace_question_reader` | Lists question rows in the caller’s workspace, with an optional `status` filter. [orchestrator/api/approval_grants.py:111-135]() |
-| List approvals (any other `kind`, or no `kind`) | Owner, admin, or editor: the route also calls `require_workspace_answerer` | A member or viewer gets 403 "Only owners, admins and editors can grant or deny approvals." [orchestrator/api/approval_grants.py:124-125](), [orchestrator/core/auth/workspace_admin.py:171-178]() |
+| List approvals (any other `kind`, or no `kind`) | Owner, admin, or editor: the route also calls `require_workspace_answerer` | A member or viewer gets 403 "Only owners, admins and editors can approve or reject approvals." [orchestrator/api/approval_grants.py:124-125](), [orchestrator/core/auth/workspace_admin.py:171-178]() |
 | Grant, deny, or answer | Chosen by the grant via `require_grant_answerer` | A plain question is answered or dismissed by an owner, admin, editor, or member; any other grant, including a question card answered as an approval (`answered_as_a_question` false), by an owner, admin, or editor. An id the workspace doesn’t hold is checked by the approvals rule, so a member or viewer gets 403 for it, not 404. Approval and question rows use separate verbs. [orchestrator/core/auth/workspace_admin.py:192-220](), [orchestrator/api/approval_grants.py:146-162]() |
 | Revoke | Owner or admin via `require_workspace_admin` | Retracts an authorization after it has been given. [orchestrator/api/approval_grants.py:8-9]() |
 

@@ -103,9 +103,9 @@ keeps **Make your own**.
 
 ## Adding a theme to the workspace
 
-Owners and admins add themes, as the workspace's **Who may install themes** allows. Every other member sees "A
-workspace owner or admin adds themes to this workspace." In a workspace where only the owner installs, an admin sees
-"In this workspace only the workspace owner can install themes." in place of the button.
+Owners and admins add themes, as the workspace's **Who may add themes** allows. Every other member sees "A
+workspace owner or admin adds themes to this workspace." In a workspace where only the owner adds themes, an admin sees
+"In this workspace only the workspace owner can add themes." in place of the button.
 
 1. Put the theme in the hero and click **Add to my workspace** (or do it from its **Details**). It adds the newest
    version your Automatos can run. The button is greyed when there is none: "No version of this theme runs on this
@@ -114,20 +114,20 @@ workspace owner or admin adds themes to this workspace." In a workspace where on
 3. You see "Added to this workspace. Each member chooses it for themselves." (or "This version is already in this
    workspace.").
 
-Then each member clicks **Use this theme**, here or in **Settings › Theme**. A Marketplace theme needs no
+Then each member clicks **Use this theme**, here or in **Settings › You › Appearance**. A Marketplace theme needs no
 opt-in, and it can be the workspace default.
 
 - When the workspace already runs the theme, the page shows **In this workspace** with its version. When a newer
-  version is listed and the install has not moved to it: "A newer version is listed and this install has not moved to
-  it: review it under "Installed in this workspace"."
-- When the workspace runs its own upload of the theme: "This workspace runs its own upload of this theme. Uninstall it
+  version is listed and the install has not moved to it: "A newer version is listed and this workspace has not
+  moved to it: review it under "Themes in this workspace"."
+- When the workspace runs its own upload of the theme: "This workspace runs its own upload of this theme. Remove it
   below to add the Marketplace version."
 - A version approved later updates the install by itself: its row in the installed list says **Updates itself; pin to
   hold**. A pinned install gets **Update available** instead and stays until an owner or admin applies it. See
   [Managing themes](../themes/managing-themes.md#updates).
 
-Below the strip, the tab repeats **Install theme** (for a private upload) and the workspace's installed list, under
-**Installed in this workspace**, with the same actions as **Settings › Themes**. Each row shows the cover
+Below the strip, the tab repeats **Add theme** (for a private upload) and the workspace's list of themes, under
+**Themes in this workspace**, with the same actions as **Settings › Workspace › Appearance**. Each row shows the cover
 of its theme's listing, when the theme is listed. A private upload of a theme that has an Official listing says
 "Official x.y.z is listed", and **View** puts that listing in the hero.
 
@@ -137,7 +137,7 @@ of its theme's listing, when the theme is listed. A private upload of a theme th
 
 Any member can submit a theme for review. The strip's last card, **Make your own theme**, links to the Automatos
 Design Kit (**Open the Design Kit**), and **Submit a theme package for review** opens the form: "Submit your theme
-package for review. Once a person at Automatos approves it, every workspace can install it from the Marketplace."
+package for review. Once a person at Automatos approves it, every workspace can add it from the Marketplace."
 
 1. Choose the `.autotheme` file and click **Submit for review**. On the hosted edition you may be asked to confirm it's
    you.

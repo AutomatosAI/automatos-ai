@@ -35,6 +35,15 @@ export function noPersonasIn(category: string | null): string {
   return category === null ? 'No personas found.' : `No personas found in category "${category}".`
 }
 
+/** The card with the personas the agent does not have, closed until it is opened (PRD-315 6.4). */
+export const OTHER_PERSONAS_TITLE = 'Other personas'
+
+/** That card's line: how many it holds, or the one picked from it that waits for Save. */
+export function otherPersonasSummary(count: number, pickedName: string | null): string {
+  if (pickedName !== null) return `${SELECTED}: ${pickedName}`
+  return count === 1 ? '1 more to choose from' : `${count} more to choose from`
+}
+
 export function temperatureLine(value: number): string {
   return `Temperature: ${value}`
 }

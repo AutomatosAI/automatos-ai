@@ -38,12 +38,12 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
   const { chooseInstall, choosing } = useChooseInstall()
   const [comparing, setComparing] = useState<InstalledTheme | null>(null)
 
-  if (installed.isLoading) return <p className="text-sm text-muted-foreground">Loading installed themes…</p>
+  if (installed.isLoading) return <p className="text-sm text-muted-foreground">Loading themes…</p>
   if (installed.isError) return <p className="text-sm text-destructive">{themeErrorMessage(installed.error)}</p>
   const installs = installed.data ?? []
 
   return (
-    <section aria-label="Installed themes" className="space-y-3">
+    <div className="space-y-3">
       {installs.length === 0 ? (
         <p className="text-sm text-muted-foreground">{NO_INSTALLS}</p>
       ) : (
@@ -64,6 +64,6 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
       )}
       {!canManage && <p className="text-xs text-muted-foreground">{MEMBERS_SEE_ONLY}</p>}
       {canManage && <UpdateCompare install={comparing} onClose={() => setComparing(null)} />}
-    </section>
+    </div>
   )
 }

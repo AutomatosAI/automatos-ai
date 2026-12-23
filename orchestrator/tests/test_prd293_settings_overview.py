@@ -55,8 +55,8 @@ ATTENTION_URL = "/api/settings/attention"
 WS = uuid.uuid4()
 OTHER_WS = uuid.uuid4()
 
-YOU = {"profile", "notifications", "phones-devices", "theme", "look"}
-READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "themes", "workspace-look", "limits", "channels", "voice", "socials"}
+YOU = {"profile", "notifications", "phones-devices", "appearance"}
+READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "workspace-appearance", "limits", "channels", "voice", "socials"}
 MANAGERS_ONLY = {"credentials", "billing"}
 DEVELOPER = {"api-keys", "webhooks", "widget"}
 EDITION_DEVELOPER = DEVELOPER - {"api-keys"}

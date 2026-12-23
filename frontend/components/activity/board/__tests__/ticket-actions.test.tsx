@@ -3,14 +3,14 @@
  * stage; a cancelled ticket says who stopped it and when.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import type { BoardTask } from '@/types/board'
 
 const hooks = vi.hoisted(() => ({
   update: { mutate: vi.fn(), isLoading: false },
-  cancel: { mutate: vi.fn(), isLoading: false },
+  cancel: { mutateAsync: vi.fn(), isLoading: false },
   agents: [{ id: 7, name: 'Words' }, { id: 9, name: 'Numbers' }],
 }))
 const requestMock = vi.hoisted(() => vi.fn())
@@ -33,7 +33,7 @@ function ticket(over: Partial<BoardTask> = {}): BoardTask {
     review_mode: 'auto', source_id: '1139', ...over }
 }
 
-beforeEach(() => { hooks.update.mutate.mockReset(); hooks.cancel.mutate.mockReset(); requestMock.mockReset() })
+beforeEach(() => { hooks.update.mutate.mockReset(); hooks.cancel.mutateAsync.mockReset(); requestMock.mockReset() })
 afterEach(cleanup)
 
 describe('what the board offers', () => {
@@ -68,10 +68,15 @@ describe('in the viewer', () => {
     expect(hooks.update.mutate).toHaveBeenCalledWith({ taskId: '1139', payload: { assigned_agent_id: 9 } }, expect.anything())
   })
 
-  it('cancels a ticket', () => {
+  it('cancels a ticket, once the person has said yes (PRD-315 7.4)', async () => {
+    hooks.cancel.mutateAsync.mockResolvedValue({ status: 'cancelled', applied: true })
     render(<TicketActionsBar task={ticket({ status: 'blocked' })} />)
     fireEvent.click(screen.getByRole('button', { name: /Cancel ticket/ }))
-    expect(hooks.cancel.mutate).toHaveBeenCalledWith('1139', expect.anything())
+    const question = screen.getByRole('alertdialog', { name: /^Cancel .*\?$/ })
+    expect(hooks.cancel.mutateAsync).not.toHaveBeenCalled()
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel ticket' }))
+    expect(hooks.cancel.mutateAsync).toHaveBeenCalledWith('1139')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   })
 
   it('a cancelled ticket says who stopped it, when and why', () => {

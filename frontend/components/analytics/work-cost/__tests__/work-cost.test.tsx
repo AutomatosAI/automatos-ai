@@ -23,6 +23,8 @@ const work = (over: Partial<FinishedWorkCost> = {}): FinishedWorkCost => ({
   finished: 3, finished_on_plan: 0, ended_cost_usd: 1.05, cost_per_finished_usd: 0.35, ...over,
 })
 
+const OPEN = { open: true, onOpenChange: () => {} }
+
 const COST: WorkCostData = {
   period: '30d',
   total_cost_usd: 6.85,
@@ -65,18 +67,18 @@ afterEach(cleanup)
 describe('What the work cost', () => {
   it('asks for the range of the page and shows the cost of one finished task and of failed work', async () => {
     api.request.mockResolvedValue(COST)
-    show(<WorkCost days={30} />)
+    show(<WorkCost opening={OPEN} days={30} />)
 
     expect(await screen.findByText('$0.35')).toBeInTheDocument()
     expect(api.request).toHaveBeenCalledWith('/api/kpi/roi-summary?period=30d')
-    expect(within(figure('One finished task')).getByText('3 finished')).toBeInTheDocument()
+    expect(within(figure('One finished ticket')).getByText('3 finished')).toBeInTheDocument()
     expect(within(figure('Spent on failed work')).getByText('$0.40')).toBeInTheDocument()
     expect(within(figure('Spent on failed work')).getByText('6% of all spend')).toBeInTheDocument()
   })
 
   it('shows a dash and the reason where there is no average, never $0', async () => {
     api.request.mockResolvedValue(COST)
-    show(<WorkCost days={30} />)
+    show(<WorkCost opening={OPEN} days={30} />)
 
     const missions = figure((await screen.findByText('One finished Mission')).textContent as string)
     expect(missions).toHaveTextContent('—')
@@ -87,7 +89,7 @@ describe('What the work cost', () => {
 
   it('gives each outcome and each Playbook its cost, and says "plan" where a subscription paid', async () => {
     api.request.mockResolvedValue(COST)
-    show(<WorkCost days={7} />)
+    show(<WorkCost opening={OPEN} days={7} />)
 
     await screen.findByText('Weekly menu')
     expect(rowOf(/^Everything else/)).toHaveTextContent('$5.40')
@@ -101,18 +103,18 @@ describe('What the work cost', () => {
 
   it('says how many Playbooks are not shown', async () => {
     api.request.mockResolvedValue({ ...COST, playbooks_total: 14 })
-    show(<WorkCost days={90} />)
+    show(<WorkCost opening={OPEN} days={90} />)
 
     expect(await screen.findByText('And 12 more that cost less.')).toBeInTheDocument()
   })
 
   it('says a failed read failed, shows no figure, and reads again on the button', async () => {
     api.request.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(COST)
-    show(<WorkCost days={30} />)
+    show(<WorkCost opening={OPEN} days={30} />)
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('What the work cost did not load')
-    expect(screen.getByTestId('work-cost')).not.toHaveTextContent('$')
+    expect(screen.getByTestId('costs-work')).not.toHaveTextContent('$')
 
     await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('$0.35')).toBeInTheDocument()
@@ -122,7 +124,7 @@ describe('What the work cost', () => {
   it('says so when no work used a model', async () => {
     const outcomes = COST.outcomes.map((line) => ({ ...line, cost_usd: 0, tokens: 0, plan_tokens: 0 }))
     api.request.mockResolvedValue({ ...COST, outcomes, playbooks: [], playbooks_total: 0 })
-    show(<WorkCost days={30} />)
+    show(<WorkCost opening={OPEN} days={30} />)
 
     expect(await screen.findByText('No work used a model in this period.')).toBeInTheDocument()
   })

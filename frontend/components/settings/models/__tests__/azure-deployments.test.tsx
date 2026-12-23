@@ -24,8 +24,8 @@ vi.mock('@/components/models/model-popup', () => ({ ModelPopup: () => null }))
 import { AzureDeployments } from '../azure/azure-deployments'
 import type { DeploymentScope } from '../azure/deployment-types'
 import {
-  FIELD_MODEL, FIELD_NAME, INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY,
-  SAVE_DEPLOYMENT, YOUR_DEPLOYMENTS, YOUR_DEPLOYMENTS_DESCRIPTION,
+  CANCEL, FIELD_MODEL, FIELD_NAME, INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION, NAME_A_DEPLOYMENT, NOT_ON_OWN_KEY,
+  REMOVE_DEPLOYMENT_LINE, SAVE_DEPLOYMENT, YOUR_DEPLOYMENTS, YOUR_DEPLOYMENTS_DESCRIPTION,
 } from '../azure/deployment-copy'
 import { DEPLOYMENT, INSTALL_DEPLOYMENT, modelsRouteAnswer } from './models-world'
 
@@ -104,15 +104,38 @@ describe('your deployments', () => {
     }), WAIT)
   })
 
-  it('a refused removal is shown in the server’s own sentence and the deployment stays', async () => {
-    api.delete.mockRejectedValue(new Error(IN_USE))
+  /** Presses Remove on the one deployment, and hands back the question (PRD-315 8.5). */
+  async function askToRemove(): Promise<{ section: HTMLElement; question: HTMLElement }> {
     renderList()
     const section = await workspaceSection()
-
     fireEvent.click(within(section).getByRole('button', { name: 'Remove Production GPT' }))
+    return { section, question: screen.getByRole('alertdialog', { name: 'Remove Production GPT?' }) }
+  }
 
-    await waitFor(() => expect(within(section).getByTestId('deployments-refusal').textContent).toBe(IN_USE), WAIT)
+  it('asks before one is removed, and Cancel removes nothing', async () => {
+    const { question } = await askToRemove()
+    expect(question).toHaveTextContent(REMOVE_DEPLOYMENT_LINE)
+    fireEvent.click(within(question).getByRole('button', { name: CANCEL }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api.delete).not.toHaveBeenCalled()
+  })
+
+  it('removes it on Remove, and the question closes', async () => {
+    api.delete.mockResolvedValue(undefined)
+    const { question } = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(), WAIT)
     expect(api.delete).toHaveBeenCalledWith(`${WORKSPACE_PATH}/7`)
+  })
+
+  it('a refused removal is shown in the server’s own sentence, in the question, and the deployment stays', async () => {
+    api.delete.mockRejectedValue(new Error(IN_USE))
+    const { section, question } = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(within(question).getByTestId('deployments-refusal').textContent).toBe(IN_USE), WAIT)
+    expect(api.delete).toHaveBeenCalledWith(`${WORKSPACE_PATH}/7`)
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     expect(within(section).getAllByTestId('deployment-row')).toHaveLength(1)
   })
 

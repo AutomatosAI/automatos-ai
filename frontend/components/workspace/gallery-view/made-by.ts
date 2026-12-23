@@ -14,7 +14,7 @@ export const MADE_BY_SOURCE: Readonly<Record<string, string>> = {
   mission: 'Mission',
   playbook: 'Playbook',
   heartbeat: 'Heartbeat',
-  task: 'Task',
+  task: 'Ticket',
   chat: 'Chat',
   agent_output: 'Generated',
   document: 'Templates',

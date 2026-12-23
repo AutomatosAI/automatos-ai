@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
+import { RejectPluginsQuestion } from '@/components/admin/plugins/reject-plugins-question'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { Card, CardContent } from '@/components/ui/card'
@@ -178,6 +179,7 @@ function AdminPluginsPendingConsole() {
   const [rejectingId, setRejectingId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState('')
   const [batchActionLoading, setBatchActionLoading] = useState(false)
+  const [askingReject, setAskingReject] = useState(false)
 
   const limit = 20
 
@@ -301,32 +303,6 @@ function AdminPluginsPendingConsole() {
     }
   }
 
-  // Batch reject
-  async function handleBatchReject() {
-    if (selectedIds.size === 0) return
-    const reason = window.prompt('Enter rejection reason for all selected plugins:')
-    if (!reason) return
-
-    setBatchActionLoading(true)
-    try {
-      const ids = Array.from(selectedIds)
-      for (const id of ids) {
-        await apiClient.request(`/api/admin/plugins/${id}/reject`, {
-          method: 'POST',
-          body: { reason },
-        })
-      }
-      setPlugins((prev) => prev.filter((p) => !selectedIds.has(p.id)))
-      setTotal((prev) => prev - selectedIds.size)
-      setSelectedIds(new Set())
-    } catch (err: any) {
-      setError(err?.message || 'Failed to batch reject')
-      fetchPlugins()
-    } finally {
-      setBatchActionLoading(false)
-    }
-  }
-
   // Toggle selection
   function toggleSelect(pluginId: string) {
     setSelectedIds((prev) => {
@@ -411,7 +387,7 @@ function AdminPluginsPendingConsole() {
                   <Button
                     size="sm"
                     variant="destructive"
-                    onClick={handleBatchReject}
+                    onClick={() => setAskingReject(true)}
                     disabled={batchActionLoading}
                   >
                     {batchActionLoading ? (
@@ -433,6 +409,10 @@ function AdminPluginsPendingConsole() {
               </div>
             </CardContent>
           </Card>
+        )}
+
+        {askingReject && (
+          <RejectPluginsQuestion ids={Array.from(selectedIds)} onClose={() => setAskingReject(false)} onRejected={fetchPlugins} onRefused={fetchPlugins} />
         )}
 
         {/* Error */}

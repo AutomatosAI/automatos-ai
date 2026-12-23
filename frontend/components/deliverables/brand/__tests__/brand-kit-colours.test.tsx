@@ -46,7 +46,9 @@ vi.mock('@/lib/api-client', () => {
 
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
-import { BrandKitDesign } from '../brand-kit-design'
+import { useCardState, type CardsStart } from '@/components/shared/fold/use-card-state'
+import { BRAND_CARD_IDS } from '../brand-kit-card-ids'
+import { BrandKitCards } from '../brand-kit-cards'
 import { ROLE_LABELS } from '../brand-kit-colours'
 import { roleErrorsFrom, saveErrorMessage } from '../save-errors'
 import { useBrandKitForm } from '../use-brand-kit-form'
@@ -54,14 +56,14 @@ import { withPaletteFrom } from '../use-brand-palette'
 
 const api = apiClient as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-function Harness({ canEdit }: { canEdit: boolean }) {
+function Harness({ canEdit, start }: { canEdit: boolean; start: CardsStart }) {
   const form = useBrandKitForm()
-  return <BrandKitDesign form={form} canEdit={canEdit} />
+  return <BrandKitCards form={form} canEdit={canEdit} cards={useCardState(BRAND_CARD_IDS, start)} />
 }
 
 async function colours(canEdit = true) {
-  render(<Harness canEdit={canEdit} />)
-  const section = await screen.findByRole('region', { name: 'Colours' })
+  render(<Harness canEdit={canEdit} start="open" />)
+  const section = await screen.findByRole('region', { name: 'Colour roles' })
   return section
 }
 
@@ -110,6 +112,8 @@ describe('the colour roles', () => {
     expect(api.get.mock.calls.filter(([path]) => path === '/api/documents/brand-kit')).toHaveLength(2)
     expect(within(role(section, 'accent')).getByLabelText('Accent (highlights) hex')).toHaveValue('#c2410c')
     expect(within(role(section, 'accent')).queryByRole('button', { name: /Reset to derived/ })).toBeNull()
+    // The reset is stored already: the card holds nothing to save (PRD-315 6.7).
+    expect(screen.getByRole('button', { name: /^Colours/ })).not.toHaveTextContent('Unsaved')
   })
 
   it('shows the save\'s contrast refusal under the role it names, and clears it once the role changes', async () => {
@@ -127,6 +131,23 @@ describe('the colour roles', () => {
     expect(toast.error).toHaveBeenCalledWith('palette.muted: muted on paper is 1.8:1; text needs 4.5:1')
     fireEvent.change(within(role(section, 'muted')).getByLabelText('Secondary text hex'), { target: { value: '#3f4450' } })
     expect(within(role(section, 'muted')).queryByRole('alert')).toBeNull()
+  })
+
+  it('opens the closed Colours card when Save refuses a colour, so the reason is seen (PRD-315 6.7)', async () => {
+    server.putError = new Error(JSON.stringify({
+      message: 'Invalid brand kit',
+      errors: [{ loc: ['palette', 'muted'], msg: 'muted on paper is 1.8:1; text needs 4.5:1' }],
+    }))
+    render(<Harness canEdit start="closed" />)
+    await screen.findByTestId('brand-kit-cards')
+    expect(screen.getByRole('button', { name: 'Colours' })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('muted on paper is 1.8:1; text needs 4.5:1')
+    expect(screen.getByRole('button', { name: 'Colours' })).toHaveAttribute('aria-expanded', 'true')
+    // The person may close it again.
+    fireEvent.click(screen.getByRole('button', { name: 'Colours' }))
+    expect(screen.getByRole('button', { name: 'Colours' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('sends an edited role as set, and only the set roles, with how far the accent goes', async () => {

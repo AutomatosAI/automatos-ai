@@ -2,7 +2,7 @@
  * PRD-261 A-12a — the SDK's two approval cards, `cards.ToolApproval` and `cards.MissionApproval`.
  *
  * A theme places these and never draws its own (PRD §4.4). Each one is the host's own widget
- * (ToolApprovalWidget, MissionApprovalWidget), so Approve & run, Deny and Reject are the host's
+ * (ToolApprovalWidget, MissionApprovalWidget), so Approve and Reject are the host's
  * calls, and each is already a protected surface (components/theme-host/protected-surface.tsx,
  * A-12c). The theme hands over the payload and where it came from; the host builds the widget's
  * metadata, and checks the payload the way the host's chat checks one off the wire
@@ -105,7 +105,7 @@ export interface CardOrigin {
 export interface ToolApprovalProps extends CardOrigin {
   readonly data: ToolApprovalData
   readonly title?: string
-  /** Told once an approve or a deny went through (never after a failed call). */
+  /** Told once an approve or a reject went through (never after a failed call). */
   readonly onDecided?: (decision: ApprovalDecision) => void
   readonly onClose?: () => void
 }

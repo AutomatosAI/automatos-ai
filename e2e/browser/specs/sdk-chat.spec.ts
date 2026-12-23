@@ -28,7 +28,7 @@ import { watchPage } from '../support/watch'
 // 1. The stream renders: the reply's words arrive and the turn ends.
 // 2. Stop keeps the partial reply (P260-FX-30), marked stopped, and cancels the turn on the server.
 // 3. Try again sends the owner's last message again, on the same conversation, and the new reply replaces the old.
-// 4. A tool approval files under its reply as the host's card, and Approve & run posts the decision.
+// 4. A tool approval files under its reply as the host's card, and Approve posts the decision.
 
 const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
 const HELLO_A11B: InstalledTheme = { installId: '00000000-0000-4000-8000-0000000a11b0', fixture: 'hello-a11b' }
@@ -45,7 +45,7 @@ const ANSWER = 'Here are three laptops under 1,000 euros.'
 const AGAIN = 'Here are three more laptops.'
 const PARTIAL = 'I am still writing the comparison'
 const APPROVAL_TEXT = 'This action needs your approval before it runs.'
-const APPROVE_BUTTON = 'Approve & run'
+const APPROVE_BUTTON = 'Approve'
 const APPROVED = 'Approved.'
 const TOOL_CARD = '[data-protected-surface="tool-approval"]'
 const SHARING_FAILURE = /Invalid hook call|Minified React error|not in this SDK build/i

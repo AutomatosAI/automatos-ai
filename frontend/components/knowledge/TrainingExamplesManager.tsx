@@ -14,16 +14,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   Star,
   Trash2,
   Upload,
@@ -35,6 +25,9 @@ import {
   FileUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { FigureLine } from '@/components/shared/figure-line'
+import { DeleteExampleQuestion } from './delete-questions'
+import { exampleFigures } from './section-figures'
 
 interface TrainingExample {
   id: number
@@ -126,6 +119,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
     }
   }
 
+  /** Rejects when it was refused, after saying so, which keeps the question open to try again. */
   const handleDelete = async () => {
     if (!deleteId) return
     try {
@@ -133,14 +127,13 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
         `/api/knowledge/sources/database/${sourceId}/examples/${deleteId}`,
         { method: 'DELETE' }
       )
-      if (res.ok) {
-        toast.success('Example deleted')
-        setDeleteId(null)
-        fetchExamples()
-        fetchStats()
-      }
+      if (!res.ok) throw new Error(`The delete was refused (${res.status})`)
+      toast.success('Example deleted')
+      fetchExamples()
+      fetchStats()
     } catch (err) {
       toast.error('Failed to delete example')
+      throw err
     }
   }
 
@@ -191,41 +184,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
 
   return (
     <div className="space-y-4">
-      {/* Stats Bar */}
-      {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold">{stats.total_examples}</div>
-              <div className="text-xs text-muted-foreground">Total Examples</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-warning">
-                {stats.verified_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Golden SQL</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-muted-foreground">
-                {stats.unverified_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Unverified</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-info">
-                {stats.auto_generated_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Auto-generated</div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      {stats && <FigureLine label="Training example figures" figures={exampleFigures(stats)} />}
 
       {/* Controls */}
       <div className="flex items-center gap-3">
@@ -406,25 +365,11 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
         </div>
       )}
 
-      {/* Delete Confirmation */}
-      <AlertDialog
-        open={deleteId !== null}
-        onOpenChange={() => setDeleteId(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Training Example?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently remove this training example. This cannot be
-              undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteExampleQuestion
+        target={examples.find((ex) => ex.id === deleteId) ?? null}
+        onClose={() => setDeleteId(null)}
+        onDelete={handleDelete}
+      />
     </div>
   )
 }

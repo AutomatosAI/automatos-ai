@@ -5,7 +5,7 @@
  * visitor: the member tab's own SkillGridCard and SkillListCard, header and view toggle, over the
  * public read of the global skills, by name.
  *
- * Read-only: nothing is "Added", there is no Enabled count or import, Add to Workspace goes to
+ * Read-only: nothing is marked Added, there is no Added count or import, Add to Workspace goes to
  * sign-in carrying the skill's link, and Details opens the public detail. The workspace's own skills
  * are never read.
  */

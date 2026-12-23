@@ -21,9 +21,9 @@ export interface DeliverablePreviewActionsProps {
   deliverable: Deliverable
   downloadUrl: string | null
   downloading: boolean
-  deleting: boolean
   onDownload: () => void
   onOpenInExplorer: () => void
+  /** Asks before the Deliverable is deleted. */
   onDelete: () => void
   /** Shown for a preview that fills the panel (a PDF, a web page): opens it full screen. */
   onFullscreen?: () => void
@@ -33,7 +33,6 @@ export function DeliverablePreviewActions({
   deliverable,
   downloadUrl,
   downloading,
-  deleting,
   onDownload,
   onOpenInExplorer,
   onDelete,
@@ -67,14 +66,9 @@ export function DeliverablePreviewActions({
         variant="outline"
         size="sm"
         onClick={onDelete}
-        disabled={deleting}
         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
       >
-        {deleting ? (
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        ) : (
-          <Trash2 className="mr-2 h-4 w-4" />
-        )}
+        <Trash2 className="mr-2 h-4 w-4" />
         Delete
       </Button>
     </div>

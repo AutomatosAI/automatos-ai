@@ -89,8 +89,8 @@ export function targetHref(watch: WatchRow): string | null {
 const WATCH_TYPE_WORDS: Readonly<Record<string, string>> = Object.freeze({
   mission: 'Mission',
   playbook_execution: 'Playbook run',
-  scheduled_playbook: 'Routine',
-  board_task: 'Task',
+  scheduled_playbook: 'Playbook',
+  board_task: 'Ticket',
 })
 
 const EVENT_WORDS: Readonly<Record<string, string>> = Object.freeze({

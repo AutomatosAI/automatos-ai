@@ -46,14 +46,14 @@ export function filedTicketHref(created: unknown): string {
 async function fileNow(create: CreateNow, payload: CreateTaskPayload, agentName: string | null, navigate: Navigate) {
   try {
     const created = await create(payload)
-    toast.success(agentName ? `Task assigned to ${agentName}.` : 'Task created.', {
+    toast.success(agentName ? `Ticket assigned to ${agentName}.` : 'Ticket created.', {
       duration: 5000,
       action: { label: 'View on Board', onClick: () => navigate(filedTicketHref(created)) },
     })
     toastAssignmentWarning(created)  // PRD-256 F430: what a CLI-session agent cannot call
     return true
   } catch {
-    toast.error('Failed to create task')
+    toast.error('Failed to create ticket')
     return false
   }
 }
@@ -65,7 +65,7 @@ async function fileLater(create: CreateLater, payload: CreateTaskPayload, opts: 
     return refuse('The time must be in the future')
   }
   // PRD-127 attachments are ephemeral; a ticket filed later cannot carry them.
-  if (opts.attachmentCount > 0) return refuse('Attachments can’t be scheduled — create the task now instead')
+  if (opts.attachmentCount > 0) return refuse('Attachments can’t be scheduled — create the ticket now instead')
   try {
     await create({
       title: payload.title,

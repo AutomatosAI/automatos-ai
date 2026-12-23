@@ -9,7 +9,7 @@
  * what a key write said (a first key failing its check, a replace or a removal that half worked) staying on screen
  * once the keys are read again.
  */
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), request: vi.fn() }))
@@ -221,6 +221,24 @@ describe('a provider’s card under a lock', () => {
     expect(check.getByTestId('setting-row-locked')).toHaveTextContent(KEPT_REASON)
     expect(check.getByRole('button', { name: TEST_KEY })).toBeDisabled()
     expect(card.getByTestId('locked-key-remove')).toBeInTheDocument()
+  })
+
+  it('a locked key is removed only after asking: Cancel keeps it, Remove deletes it', async () => {
+    setWorld({ keys: [savedKey(7, 'anthropic')], policy: policy({ workspace_keys: KEPT_REASON }) })
+    api.delete.mockResolvedValue({})
+    await openModels(false)
+    const row = within((await providerCard('anthropic')).getByTestId('locked-key-remove'))
+    const ask = () => {
+      fireEvent.click(row.getByRole('button', { name: 'Remove' }))
+      return within(screen.getByTestId('remove-secret-confirm'))
+    }
+    fireEvent.click(ask().getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
+    expect(api.delete).not.toHaveBeenCalled()
+    const question = ask()
+    await act(async () => { fireEvent.click(question.getByRole('button', { name: 'Remove' })) })
+    expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
+    await waitFor(() => expect(screen.queryByTestId('remove-secret-confirm')).toBeNull())
   })
 
   it.each([
@@ -470,7 +488,7 @@ describe('a provider’s card keeps what a key write said when the keys are read
       .toHaveTextContent('The new key works and is saved, but the old key could not be deleted: Service unavailable')
   })
 
-  it('a removal that deleted one key of two: the refusal stays once the other key is read back', async () => {
+  it('a removal that deleted one key of two: the question stays with the refusal once the other key is read back', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic'), keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
     await openModels(false)
     const card = await providerCard('anthropic')
@@ -482,6 +500,6 @@ describe('a provider’s card keeps what a key write said when the keys are read
     expect(await card.findByText(/Second Setter/)).toBeInTheDocument()
     expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
     expect(api.delete).toHaveBeenCalledWith('/api/keys/8')
-    expect(within(card.getByTestId('workspace-key')).getByRole('alert')).toHaveTextContent('Key not found')
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toHaveTextContent('Key not found')
   })
 })

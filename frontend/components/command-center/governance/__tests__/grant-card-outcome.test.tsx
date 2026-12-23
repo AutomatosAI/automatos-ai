@@ -18,20 +18,13 @@ const { grantMutate, denyMutate, revokeMutate, toast } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/hooks/use-approval-grants', () => ({
-  useApprovalGrants: vi.fn(),
   useGrantApproval: () => ({ isLoading: false, mutateAsync: grantMutate }),
   useDenyApproval: () => ({ isLoading: false, mutateAsync: denyMutate }),
   useRevokeApproval: () => ({ isLoading: false, mutateAsync: revokeMutate }),
 }))
-vi.mock('@/hooks/use-missions-api', () => ({
-  useMissions: () => ({ data: { missions: [] }, isLoading: false, isError: false }),
-  useApproveMission: () => ({ isLoading: false, mutateAsync: vi.fn() }),
-  useRejectMission: () => ({ isLoading: false, mutateAsync: vi.fn() }),
-  useUpdateMissionPlan: () => ({ isLoading: false, mutateAsync: vi.fn() }),
-}))
 vi.mock('sonner', () => ({ toast }))
 
-import { GrantCard } from '../approvals-inbox'
+import { GrantCard } from '../grant-card'
 
 const NO_AGENT = 'Cannot reject a task with no assigned agent'
 
@@ -66,24 +59,24 @@ describe('GrantCard — what the click ran', () => {
     for (const mock of [grantMutate, denyMutate, revokeMutate, toast.success, toast.error]) mock.mockReset()
   })
 
-  it("night 17's #2827: a granted click whose call was refused toasts the failure, not 'granted'", async () => {
+  it("night 17's #2827: an approved click whose call was refused toasts the failure, not 'approved'", async () => {
     grantMutate.mockResolvedValue(granted({ success: false, error: NO_AGENT }))
     render(<GrantCard grant={grant()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`Approved, but execution failed: ${NO_AGENT}`))
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('a granted click whose call ran toasts success', async () => {
+  it('an approved click whose call ran toasts success', async () => {
     grantMutate.mockResolvedValue(granted({ success: true }))
     render(<GrantCard grant={grant()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
-    // PRD-292 §4.7: what was allowed, never the grant's row number.
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Allowed: Update task status'))
+    // PRD-292 §4.7: what was approved, never the grant's row number.
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Approved: Update a ticket'))
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -102,7 +95,7 @@ describe('GrantCard — what the click ran', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Revoke/ }))
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('No longer allowed: Update task status'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('No longer approved: Update a ticket'))
     expect(toast.error).not.toHaveBeenCalled()
   })
 })

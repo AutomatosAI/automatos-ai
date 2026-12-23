@@ -12,6 +12,7 @@ import { ThemeBootScripts } from '@/components/theme-host/theme-boot'
 import { ThemeImportMap } from '@/components/theme-host/theme-import-map'
 import { StudioLookStyle } from '@/components/theme-host/studio-look-style'
 import { resolveStudioLookFirstPaint } from '@/lib/studio-look/first-paint-server'
+import { APP_TITLE } from '@/lib/page-title'
 import './globals.css'
 
 // Force dynamic rendering to prevent build-time Clerk errors
@@ -21,8 +22,10 @@ export const dynamic = 'force-dynamic'
 // and loaded with next/font/local in app/core-fonts.ts (no build-time Google fetch). The
 // .studio scope picks these up via CSS variables.
 
+// PRD-315 8.1: the first paint's title, and a public page's. Each page's own name is put before the
+// product's in the browser, once the menu that names it is known (components/layout/page-title.tsx).
 export const metadata: Metadata = {
-  title: 'Automatos AI Platform',
+  title: APP_TITLE,
   description: 'Automatos Studio: agents, documents, socials and a marketplace on the open-source Automatos OS',
 }
 

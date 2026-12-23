@@ -197,10 +197,10 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('each address draws its own section', () => {
-  it.each(SECTIONS)('%s at %s, and no other', (_label, address, marker) => {
+  it.each(SECTIONS)('%s at %s, and no other', (label, address, marker) => {
     openAt(address)
     expect(screen.getByTestId('main-layout')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Knowledge Bases')
+    expect(screen.getByRole('heading', { level: 1, name: label })).toBeInTheDocument()
     expect(drawnMarkers()).toEqual([marker])
     expect(nav.router.replace).not.toHaveBeenCalled()
   })

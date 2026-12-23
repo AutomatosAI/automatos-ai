@@ -56,7 +56,7 @@ export const DISCONNECT_BODY = 'Its stored settings are deleted. To use it again
 export function removeTitle(name: string): string {
   return `Remove ${name}?`
 }
-export const REMOVE_BODY = 'Its stored settings are deleted.'
+export const REMOVE_BODY = 'Its stored settings are deleted. This cannot be undone.'
 
 // ===== What connect and Test say (toasts) =====
 export const VERIFY_FAILED = 'verify failed'

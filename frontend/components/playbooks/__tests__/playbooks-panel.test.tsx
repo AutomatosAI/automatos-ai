@@ -101,8 +101,8 @@ afterEach(() => {
 describe('PlaybooksPanel header and controls', () => {
   it('renders PageHeader, SearchInput, ViewToggle, and omits mining controls', () => {
     renderPanel()
-    expect(screen.getByText('Playbooks · reusable steps')).toBeInTheDocument()
-    expect(screen.getByTestId('page-title')).toHaveTextContent('My Playbooks')
+    expect(screen.getByText('Assignments · reusable steps')).toBeInTheDocument()
+    expect(screen.getByTestId('page-title')).toHaveTextContent(/^Playbooks$/)
     expect(screen.getByRole('button', { name: /refresh/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /new playbook/i })).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Search playbooks...')).toBeInTheDocument()

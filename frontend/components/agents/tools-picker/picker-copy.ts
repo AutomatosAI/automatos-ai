@@ -11,6 +11,20 @@ export const SEARCH_FAILED = 'The search did not work. Try again.'
 export const NO_APPS_CONNECTED =
   'No apps are connected yet. Search above to connect one. Apps are managed on Tools & Integrations.'
 
+/** Above the apps: how many are ticked, unsaved ticks included, of how many the tab lists. */
+export function onOf(ticked: number, total: number): string {
+  return `${ticked} on of ${total}`
+}
+
+/** The agent's apps come first; the rest is a card, closed until it is asked for (PRD-315 6.4). */
+export const NO_APP_TICKED = 'This agent has no app on.'
+export const OTHER_APPS_TITLE = 'Other connected apps'
+
+/** That card's line: how many of its apps are not ticked, and how many were ticked and wait for Save. */
+export function otherAppsSummary(notOn: number, waiting: number): string {
+  return waiting === 0 ? `${notOn} not on` : `${notOn} not on, ${waiting} ticked and not saved`
+}
+
 export function nowConnected(label: string): string {
   return `${label} is now connected for the whole workspace, and ticked for this agent.`
 }

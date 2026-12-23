@@ -21,17 +21,20 @@
  *
  * PRD-268 US-C20c: a plan that carries `approval_view` also shows who asked, the goal, its number,
  * the steps and the approval policy that held it, before the buttons, and answers keys 1 (Reject)
- * and 3 (Approve & run) while the card has focus (approval-view-parts.tsx). Without one it is today's.
+ * and 3 (Approve) while the card has focus (approval-view-parts.tsx). Without one it is today's.
  */
 
 import { useState } from 'react'
 import { ClipboardCheck, Check, X, Clock } from 'lucide-react'
 import { WidgetBase } from '../WidgetBase'
 import { registerWidget } from '../registry'
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { OversightNote } from '../oversight-note'
 import { ApprovalViewParts, useApprovalCardBody } from '../approval-view-parts'
 import { MISSION_APPROVAL_TITLE } from '@/lib/chat/approvals'
+import { APPROVE, REJECT, cardShowsRisk, knownRisk } from '@/lib/governance/approval-words'
+import { cn } from '@/lib/utils'
 import { ProtectedSurface } from '@/components/theme-host/protected-surface'
 import { useCountdown } from '@/hooks/use-countdown'
 import { useApproveMission, useRejectMission, useUpdateMissionPlan } from '@/hooks/use-missions-api'
@@ -91,7 +94,7 @@ function MissionApprovalCard({
     try {
       await approve.mutateAsync({ id: data.mission_id, body: {} })
       setDone('approved')
-      toast.success('Mission approved — execution started')
+      toast.success('Mission approved. Its first steps are starting.')
       onClose?.()
     } catch {
       toast.error('Failed to approve mission')
@@ -150,8 +153,8 @@ function MissionApprovalCard({
 
         {/* PRD-181 S5 (EU-AI-Act Art.14): risk tier + oversight rationale so the
             approver sees the risk classification and why a human is in the loop. */}
-        {(data.risk_tier || data.oversight_rationale) && (
-          <OversightNote tier={data.risk_tier} riskClass={data.risk_class} rationale={data.oversight_rationale} />
+        {cardShowsRisk(data) && (
+          <OversightNote tier={data.risk_tier} riskClass={knownRisk(data.risk_class)} rationale={data.oversight_rationale} />
         )}
 
         <MissionTaskList tasks={tasks} disabled={busy || done !== null} onCommitRole={commitRole} />
@@ -168,13 +171,16 @@ function MissionApprovalCard({
         {done ? (
           <p className="text-sm text-muted-foreground">Plan {done}.</p>
         ) : (
-          <div className="flex gap-2">
-            <Button size="sm" disabled={busy} onClick={handleApprove} className="flex-1" {...card.allowOnceKey}>
-              <Check className="h-4 w-4 mr-1" /> {approve.isLoading ? 'Starting…' : 'Approve & run'}
-            </Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={handleReject} {...card.refuseKey}>
-              <X className="h-4 w-4 mr-1" /> Reject
-            </Button>
+          <div className="space-y-2">
+            <p className="text-xs text-muted-foreground">Approve starts the Mission. Reject cancels it.</p>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={busy} onClick={handleApprove} className={cn('flex-1', TOUCH_TARGET)} {...card.allowOnceKey}>
+                <Check className="h-4 w-4 mr-1" /> {approve.isLoading ? 'Starting…' : APPROVE}
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy} onClick={handleReject} className={TOUCH_TARGET} {...card.refuseKey}>
+                <X className="h-4 w-4 mr-1" /> {REJECT}
+              </Button>
+            </div>
           </div>
         )}
       </div>

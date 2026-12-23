@@ -43,7 +43,7 @@ type OpenThreadsProps = Omit<ThreadsPanelProps, 'compact' | 'onNew' | 'listRef'>
 
 function OpenThreads({ selectedChatId, openChatIds, unreadChatIds, titles, opener, actions, onCloseTab, chats }: OpenThreadsProps) {
   return (
-    <div className="sh-chat-thread-list open" role="group" aria-label="Open conversations">
+    <div className="sh-chat-thread-list open" role="group" aria-label="Open chats">
       <div className="sh-chat-thread-empty" style={{ paddingBottom: 2 }}>Open</div>
       {openChatIds.map((id) => {
         const known = chats.find((chat) => chat.id === id)
@@ -51,7 +51,7 @@ function OpenThreads({ selectedChatId, openChatIds, unreadChatIds, titles, opene
         return (
           <ThreadRow
             key={id}
-            thread={{ id, title: actions.renamed[id] ?? known?.title ?? titles[id] ?? 'Conversation' }}
+            thread={{ id, title: actions.renamed[id] ?? known?.title ?? titles[id] ?? 'Chat' }}
             active={id === selectedChatId}
             opening={id === opener.openingId}
             unread={unread}
@@ -70,7 +70,7 @@ function OpenThreads({ selectedChatId, openChatIds, unreadChatIds, titles, opene
 function ReadFailed({ onRetry }: { readonly onRetry: () => void }) {
   return (
     <div className="sh-chat-thread-empty flex flex-col items-start gap-2" role="alert">
-      <span>Couldn&apos;t load conversations</span>
+      <span>Couldn&apos;t load your chats</span>
       <button type="button" className="sh-chat-act" onClick={onRetry}>Retry</button>
     </div>
   )
@@ -87,7 +87,7 @@ function ThreadRows({ list, searching, selectedChatId, opener, actions }: Thread
   return (
     <>
       {list.chats.length === 0 && (
-        <div className="sh-chat-thread-empty">{searching ? 'No chats found' : 'No conversations yet'}</div>
+        <div className="sh-chat-thread-empty">{searching ? 'No chats found' : 'No chats yet'}</div>
       )}
       {list.chats.map((chat) => (
         <ThreadRow
@@ -113,7 +113,7 @@ export function ThreadsPanel({ compact, onNew, listRef, ...shared }: ThreadsPane
   return (
     <>
       <div className={compact ? 'sh-chat-threads-head !pr-11' : 'sh-chat-threads-head'}>
-        <span className="sh-chat-eyebrow-mono">Threads</span>
+        <span className="sh-chat-eyebrow-mono">Chats</span>
         <button type="button" className="sh-chat-act" onClick={onNew}>
           <Plus style={{ width: 11, height: 11 }} />
           <span>New</span>
@@ -129,7 +129,7 @@ export function ThreadsPanel({ compact, onNew, listRef, ...shared }: ThreadsPane
         ref={listRef}
         tabIndex={-1}
         role="group"
-        aria-label={searching ? 'Chats found' : 'Recent conversations'}
+        aria-label={searching ? 'Chats found' : 'Recent chats'}
         className={cn('sh-chat-thread-list', TOUCH_BUTTONS, INSET_FOCUS_RING)}
       >
         <ThreadRows list={list} searching={searching} selectedChatId={shared.selectedChatId} opener={shared.opener} actions={shared.actions} />

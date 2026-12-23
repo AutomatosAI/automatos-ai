@@ -29,17 +29,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { PageHeader, FilterTabs, TabsContent } from '@/components/shared'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import {
   useBlogPosts,
   usePublishPost,
@@ -212,36 +202,37 @@ function BlogPostCard({
             </Button>
           ) : null}
 
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-destructive"
-                title={canEdit ? 'Delete' : 'Viewers have read-only access'} aria-label={canEdit ? 'Delete' : 'Viewers have read-only access'}
-                disabled={!canEdit}
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Archive this post?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  &quot;{post.title}&quot; will be archived and hidden from the blog widget.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => onDelete(post)}>
-                  Archive
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-destructive"
+            title={canEdit ? 'Delete' : 'Viewers have read-only access'} aria-label={canEdit ? 'Delete' : 'Viewers have read-only access'}
+            disabled={!canEdit}
+            onClick={() => onDelete(post)}
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
         </div>
       </div>
     </div>
+  )
+}
+
+/** Deleting a post archives it (api/blog.py), so what is said is where it goes. */
+function DeletePostQuestion({ post, onClose, onDelete }: {
+  post: BlogPost | null
+  onClose: () => void
+  onDelete: (post: BlogPost) => Promise<unknown>
+}) {
+  if (post === null) return null
+  return (
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={`Delete the post ${post.title}?`}
+      description="It moves to Archived, and the blog widget no longer shows it. It can be published again from there."
+      onConfirm={async () => { await onDelete(post) }}
+    />
   )
 }
 
@@ -268,6 +259,8 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
   const [isEditorOpen, setIsEditorOpen] = useState(false)
   const [editingPostId, setEditingPostId] = useState<string | null>(null)
   const [activeStatusTab, setActiveStatusTab] = useState('all')
+  /** The post whose Delete waits for a yes. */
+  const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null)
 
   const { data, isLoading, refetch } = useBlogPosts(filters)
   const posts = data?.posts || []
@@ -336,7 +329,7 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
               onEdit={handleEdit}
               onPublish={(p) => publishMutation.mutate(p.id)}
               onUnpublish={(p) => unpublishMutation.mutate(p.id)}
-              onDelete={(p) => deleteMutation.mutate(p.id)}
+              onDelete={setPostToDelete}
             />
           ))}
         </div>
@@ -355,6 +348,10 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
 
   // Blog editor — single entry point, has Write Manually / Have Agents Write It modes
   const editor = isEditorOpen && <BlogEditor postId={editingPostId} onClose={handleEditorClose} />
+  // The hook says why a delete was refused, and the question stays open.
+  const deleteQuestion = (
+    <DeletePostQuestion post={postToDelete} onClose={() => setPostToDelete(null)} onDelete={(p) => deleteMutation.mutateAsync(p.id)} />
+  )
 
   if (variant === 'studio') {
     return (
@@ -380,6 +377,7 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
         </div>
         {list}
         {editor}
+        {deleteQuestion}
       </div>
     )
   }
@@ -388,8 +386,8 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
     <div className="space-y-4">
       {/* Header */}
       <PageHeader
-        title="Blog"
-        titleAccent="Posts"
+        title="Blogs"
+        titleAccent=""
         subtitle="Manage published and draft blog content"
         actions={
           <Button size="sm" onClick={handleCreatePost}>
@@ -406,6 +404,7 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
         <TabsContent value={activeStatusTab}>{list}</TabsContent>
       </FilterTabs>
       {editor}
+      {deleteQuestion}
     </div>
   )
 }

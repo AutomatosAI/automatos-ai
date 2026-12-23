@@ -5,7 +5,7 @@
  *
  * Hero card for the Marketplace Featured slot. Theatrical "look at this"
  * pedestal visual: spotlight cone, rim light, drifting dust motes,
- * a glassy hero tile in the center. Item copy + Install CTA overlay. Dark
+ * a glassy hero tile in the center. Item copy + Add button overlay. Dark
  * canvas, orange brand accents, animated SVG, no JS timers.
  */
 
@@ -15,6 +15,7 @@ import { Star, Download } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import type { MarketplaceItem } from './marketplace-homepage'
+import { addNamed, addedTimes } from './words'
 
 interface FeaturedShowcaseCardProps {
   item: MarketplaceItem
@@ -41,11 +42,6 @@ const MOTES = Array.from({ length: 28 }, (_, i) => {
   }
 })
 
-function formatInstalls(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
-  return n.toString()
-}
-
 export function FeaturedShowcaseCard({
   item,
   isAdmin,
@@ -63,7 +59,8 @@ export function FeaturedShowcaseCard({
   const glowId = `ms-glow-${uid}`
   const softId = `ms-soft-${uid}`
 
-  const handleInstall = (e: React.MouseEvent) => {
+  // Opens the item, where it is read and then added.
+  const handleAdd = (e: React.MouseEvent) => {
     e.stopPropagation()
     onItemClick(item.id)
   }
@@ -396,17 +393,18 @@ export function FeaturedShowcaseCard({
             <span className="text-muted-foreground/60">·</span>
             <span className="flex items-center gap-1">
               <Download className="h-3 w-3" />
-              {formatInstalls(item.install_count)} installs
+              {addedTimes(item.install_count)}
             </span>
           </div>
         </div>
 
-        {/* ── Install CTA (bottom-right) ────────────────────────── */}
+        {/* ── Add (bottom-right) ────────────────────────────────── */}
         <div className="absolute right-6 bottom-5 z-10">
           <Button
-            onClick={handleInstall}
+            aria-label={addNamed(item.name)}
+            onClick={handleAdd}
           >
-            Install
+            Add
             <svg
               width="14"
               height="14"

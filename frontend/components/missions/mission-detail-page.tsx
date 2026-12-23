@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Pause, Play, X, Save, RefreshCw, RotateCcw, Package } from 'lucide-react'
+import { ArrowLeft, Pause, Play, Save, RefreshCw, RotateCcw, Package } from 'lucide-react'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,7 @@ import {
   ResizablePanelGroup,
 } from '@/components/ui/resizable'
 // StatsBar removed — stats visible in budget bar + task nodes
+import { CancelMissionButton } from './cancel-mission'
 import { MissionBudgetBar } from './mission-budget-bar'
 import { MissionDAGCanvas } from './mission-dag-canvas'
 import { MissionActivityFeed } from './mission-activity-feed'
@@ -42,7 +43,8 @@ import { MissionDeliverablesPanel } from './mission-deliverables-panel'
 import { MissionApprovalBar } from './mission-approval-bar'
 import { MissionStepCheckToggle } from './mission-step-check-toggle'
 import { useIsBelowWidth } from '@/hooks/use-below-width'
-import { useMission, usePauseMission, useResumeMission, useCancelMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
+import { useMission, usePauseMission, useResumeMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
+import { missionDisplayTitle } from '@/lib/missions/display-title'
 import { useMissionStore } from '@/stores/mission-store'
 import type { MissionDetailResponse, TaskResponse } from '@/types/missions'
 import { computeMissionStats, TERMINAL_RUN_STATES } from '@/types/missions'
@@ -51,21 +53,6 @@ import { toast } from 'sonner'
 
 interface MissionDetailPageProps {
   missionId: string
-}
-
-/**
- * Short display title for the header: an explicit config name wins, else the
- * goal's first sentence-ish clause, hard-capped at 90 chars so a full mission
- * brief never becomes the page headline. The complete goal stays visible in
- * the mission Overview.
- */
-function missionDisplayTitle(goal: string, config?: Record<string, unknown>): string {
-  const configured = config?.name
-  if (typeof configured === 'string' && configured.trim()) return configured.trim()
-  const trimmed = (goal || '').trim()
-  const firstStop = trimmed.search(/[.:!?]\s/)
-  const clause = firstStop > 15 ? trimmed.slice(0, firstStop) : trimmed
-  return clause.length > 90 ? `${clause.slice(0, 90).trimEnd()}…` : clause
 }
 
 const MOBILE_BREAKPOINT_PX = 768
@@ -285,7 +272,6 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
 
   const pauseMutation = usePauseMission()
   const resumeMutation = useResumeMission()
-  const cancelMutation = useCancelMission()
   const saveAsRoutineMutation = useSaveAsRoutine()
   const replanMutation = useReplanMission()
   const rerunMutation = useRerunMission()
@@ -357,6 +343,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
   }
 
   const isTerminal = (TERMINAL_RUN_STATES as readonly string[]).includes(mission.state)
+  const displayTitle = missionDisplayTitle(mission.goal, mission.config as Record<string, unknown>)
 
   return (
     <div className="flex flex-col h-full">
@@ -374,7 +361,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
         {/* Title row */}
         <PageHeader
           title="Mission"
-          titleAccent={missionDisplayTitle(mission.goal, mission.config as Record<string, unknown>)}
+          titleAccent={displayTitle}
           eyebrow={`Operations · mission ${missionId.slice(0, 8)}`}
           lede={
             [
@@ -413,33 +400,20 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                 Resume
               </Button>
             )}
-            {!isTerminal && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-destructive border-destructive/30"
-                onClick={() => cancelMutation.mutate(missionId, {
-                  onError: (err) => toast.error(err.message),
-                })}
-                disabled={cancelMutation.isLoading}
-              >
-                <X className="w-3.5 h-3.5 mr-1.5" />
-                Cancel
-              </Button>
-            )}
+            {!isTerminal && <CancelMissionButton missionId={missionId} name={displayTitle} />}
             {mission.state === 'completed' && (
               <Dialog open={showSaveRoutine} onOpenChange={setShowSaveRoutine}>
                 <DialogTrigger asChild>
                   <Button variant="outline" size="sm">
                     <Save className="w-3.5 h-3.5 mr-1.5" />
-                    Save as Routine
+                    Save as Playbook
                   </Button>
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-md">
                   <DialogHeader>
-                    <DialogTitle>Save as Routine</DialogTitle>
+                    <DialogTitle>Save as Playbook</DialogTitle>
                     <DialogDescription>
-                      Save this mission&apos;s task structure as a reusable routine template.
+                      Save this Mission&apos;s steps as a Playbook you can run again.
                     </DialogDescription>
                   </DialogHeader>
                   <div className="space-y-4 py-2">
@@ -457,7 +431,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                       <Label htmlFor="routine-description">Description (optional)</Label>
                       <Textarea
                         id="routine-description"
-                        placeholder="Describe what this routine does..."
+                        placeholder="What this Playbook does"
                         value={routineDescription}
                         onChange={(e) => setRoutineDescription(e.target.value)}
                         rows={3}
@@ -503,7 +477,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                           {
                             onSuccess: (data) => {
                               toast.success(
-                                `Routine "${data.name}" saved (${data.task_count} tasks)`,
+                                `Playbook "${data.name}" saved with ${data.task_count} steps`,
                               )
                               setShowSaveRoutine(false)
                               setRoutineName('')
@@ -515,7 +489,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                         )
                       }}
                     >
-                      {saveAsRoutineMutation.isLoading ? 'Saving...' : 'Save Routine'}
+                      {saveAsRoutineMutation.isLoading ? 'Saving...' : 'Save Playbook'}
                     </Button>
                   </DialogFooter>
                 </DialogContent>

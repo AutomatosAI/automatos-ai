@@ -1,11 +1,11 @@
 /**
- * PRD-291 US-103, US-105, US-108 — the Capabilities tab: a switch calls its route at once (the Configure
- * popup's PUT for plugins, POST or DELETE for skills), shows "Saved" beside itself, and goes back with a
- * sentence when the save fails; the empty state links to the Marketplace; a failed read says so; a viewer
- * reads On or Off and has no switch.
+ * PRD-291 US-103, US-105, US-108, PRD-315 6.4 — the Capabilities tab: what the agent has first and the rest in a
+ * card that starts closed, with counts, Open all and Close all, kept in this browser; the Skills filter searches
+ * every skill, folded or not; long lists show their first rows; the empty state links to the Marketplace; a failed
+ * read says so. What a press and Save do is in capabilities-save.test.tsx.
  */
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const world = vi.hoisted(() => ({
@@ -15,6 +15,7 @@ const world = vi.hoisted(() => ({
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { id: 'ws-1' }, canEdit: world.canEdit }) }))
 vi.mock('../../../agent-page-context', () => ({
@@ -29,103 +30,44 @@ vi.mock('next/link', async () => {
   }
 })
 
-import CapabilitiesTab from '../../capabilities-tab'
-import { EMPTY_PLUGINS_TITLE, NOT_SAVED, PLUGINS_FAILED } from '../capabilities-copy'
+import { EMPTY_PLUGINS_TITLE, PLUGINS_FAILED } from '../capabilities-copy'
+import {
+  AGENT_SKILLS_PATH, FAIL, answer, isUnsaved, openAll, press, renderTab, resetWorld, row, saveAll, switchOf,
+} from './capabilities-stand-in'
 
-const FAIL = Symbol('fail')
-const PLUGINS = {
-  items: [
-    { plugin_id: 'a1', name: 'Invoice reader', version: '1.2', description: 'Reads invoices.', security_status: 'safe',
-      skills_count: 3, commands_count: 2, token_estimate: 1200 },
-    { plugin_id: 'b2', name: 'Converter', version: '0.9', token_estimate: 400 },
-  ],
-}
-const SKILLS = {
-  items: [
-    { skill_id: 7, name: 'Approval policy', estimated_tokens: 300 },
-    { skill_id: 8, name: 'Brand voice', estimated_tokens: 50 },
-  ],
-}
-
-function answer(overrides: Record<string, unknown> = {}) {
-  world.routes = {
-    '/api/workspaces/ws-1/plugins': PLUGINS,
-    '/api/agents/12/plugins': { items: [{ plugin_id: 'a1' }] },
-    '/api/workspaces/ws-1/skills': SKILLS,
-    '/api/agents/12/skills': { data: [{ id: 7, name: 'Approval policy' }] },
-    ...overrides,
-  }
-}
-
-async function renderTab() {
-  render(<CapabilitiesTab />)
-  await act(async () => {})
-}
-
-function row(name: string): HTMLElement {
-  return screen.getByText(name).closest('li') as HTMLElement
-}
-
-/** A promise the test answers when it chooses. */
-function deferred() {
-  let resolve: (value: unknown) => void = () => undefined
-  const promise = new Promise<unknown>((settle) => { resolve = settle })
-  return { promise, resolve: (value: unknown) => resolve(value) }
-}
-
-async function press(name: string) {
-  await act(async () => { fireEvent.click(screen.getByRole('switch', { name })) })
-}
-
-beforeEach(() => {
-  world.canEdit = true
-  answer()
-  world.api.get.mockImplementation((path: string) => {
-    const route = world.routes[path]
-    if (route === FAIL || route === undefined) return Promise.reject(new Error(`offline: ${path}`))
-    return Promise.resolve(route)
-  })
-  world.api.put.mockResolvedValue({ success: true })
-  world.api.post.mockResolvedValue({ data: {} })
-  world.api.delete.mockResolvedValue({ data: {} })
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-})
+beforeEach(() => resetWorld(world))
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   vi.restoreAllMocks()
 })
 
+const filterBox = () => screen.getByRole('searchbox', { name: 'Filter skills' })
+const typeFilter = (value: string) => fireEvent.change(filterBox(), { target: { value } })
+const cardButton = (testId: string) => within(screen.getByTestId(testId)).getByRole('button', { expanded: false })
+
+/** A workspace of `total` skills, "Skill 001" and so on, with the first `on` of them on for the agent. */
+function manySkills(total: number, on: number) {
+  const items = Array.from({ length: total }, (_, index) => ({
+    skill_id: index + 1, name: `Skill ${String(index + 1).padStart(3, '0')}`, estimated_tokens: 10,
+  }))
+  answer(world, {
+    '/api/workspaces/ws-1/skills': { items },
+    [AGENT_SKILLS_PATH]: { data: items.slice(0, on).map(({ skill_id }) => ({ id: skill_id })) },
+  })
+}
+
+const tilesIn = (testId: string) => within(screen.getByTestId(testId)).getAllByTestId('capability-row')
+
 describe('CapabilitiesTab, plugins', () => {
   it('shows each row as the popup did, with the estimate of the ones that are on', async () => {
     await renderTab()
-    expect(screen.getByRole('switch', { name: 'Invoice reader' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('switch', { name: 'Converter' })).toHaveAttribute('aria-checked', 'false')
+    openAll()
+    expect(switchOf('Invoice reader')).toHaveAttribute('aria-checked', 'true')
+    expect(switchOf('Converter')).toHaveAttribute('aria-checked', 'false')
     expect(within(row('Invoice reader')).getByText('Verified')).toBeInTheDocument()
     expect(within(row('Invoice reader')).getByText('3 skills · 2 commands · ~1,200 tokens')).toBeInTheDocument()
-    expect(screen.getAllByTestId('capability-estimate')[0]).toHaveTextContent('~1,200 tokens1 assigned')
-  })
-
-  it('saves a switch at once with the full id list and says Saved beside it', async () => {
-    await renderTab()
-    await press('Converter')
-    expect(world.api.put).toHaveBeenCalledWith('/api/agents/12/plugins', { plugin_ids: ['a1', 'b2'] })
-    expect(screen.getByRole('switch', { name: 'Converter' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(row('Converter')).getByText('Saved')).toBeInTheDocument()
-    expect(within(row('Invoice reader')).queryByText('Saved')).toBeNull()
-    expect(world.refetch).toHaveBeenCalled()
-    const skillReads = world.api.get.mock.calls.filter(([path]) => path === '/api/agents/12/skills')
-    expect(skillReads).toHaveLength(2)
-  })
-
-  it('puts the switch back and says so when the save fails', async () => {
-    world.api.put.mockRejectedValue(new Error('down'))
-    await renderTab()
-    await press('Invoice reader')
-    expect(world.api.put).toHaveBeenCalledWith('/api/agents/12/plugins', { plugin_ids: [] })
-    expect(screen.getByRole('switch', { name: 'Invoice reader' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(row('Invoice reader')).getByText(NOT_SAVED)).toBeInTheDocument()
-    expect(world.refetch).not.toHaveBeenCalled()
+    expect(screen.getAllByTestId('capability-estimate')[0]).toHaveTextContent('~1,200 tokens')
   })
 
   it('links to the Skills page at its own address, not an old ?tab= link (PRD-291 §4.10)', async () => {
@@ -134,78 +76,98 @@ describe('CapabilitiesTab, plugins', () => {
   })
 
   it('shows the empty state with a link to the Marketplace', async () => {
-    answer({ '/api/workspaces/ws-1/plugins': { items: [] } })
+    answer(world, { '/api/workspaces/ws-1/plugins': { items: [] } })
     await renderTab()
     expect(screen.getByText(EMPTY_PLUGINS_TITLE)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Browse Marketplace' })).toHaveAttribute('href', '/marketplace')
+    expect(screen.queryByTestId('other-capabilities')).toBeNull()
   })
 
   it('says the list did not load, never that it is empty, and reads again on Retry', async () => {
-    answer({ '/api/agents/12/plugins': FAIL })
+    answer(world, { '/api/agents/12/plugins': FAIL })
     await renderTab()
     expect(screen.getByText(PLUGINS_FAILED)).toBeInTheDocument()
     expect(screen.queryByText(EMPTY_PLUGINS_TITLE)).toBeNull()
-    answer()
+    answer(world)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })) })
-    expect(screen.getByRole('switch', { name: 'Converter' })).toBeInTheDocument()
+    expect(switchOf('Invoice reader')).toBeInTheDocument()
   })
 })
 
-describe('CapabilitiesTab, skills', () => {
-  it('adds a skill with POST and its id', async () => {
+describe('CapabilitiesTab, what the agent has comes first (PRD-315 6.4)', () => {
+  it('shows what is on, and keeps the rest in closed cards that say how many they hold', async () => {
     await renderTab()
-    await press('Brand voice')
-    expect(world.api.post).toHaveBeenCalledWith('/api/agents/12/skills', [8])
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(row('Brand voice')).getByText('Saved')).toBeInTheDocument()
+    expect(screen.getByTestId('capability-count')).toHaveTextContent('1 on of 2')
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('1 on of 3')
+    expect(switchOf('Invoice reader')).toBeVisible()
+    expect(switchOf('Approval policy')).toBeVisible()
+    expect(screen.getByText('Converter')).not.toBeVisible()
+    expect(screen.getByText('Brand voice')).not.toBeVisible()
+    expect(within(screen.getByTestId('other-capabilities')).getByTestId('card-summary')).toHaveTextContent('1 not on')
+    expect(within(screen.getByTestId('other-skills')).getByTestId('card-summary')).toHaveTextContent('2 not on')
   })
 
-  it('removes a skill with DELETE on its id', async () => {
+  it('opens and closes both cards at once, or one on its own, and remembers it in this browser', async () => {
+    const first = await renderTab()
+    openAll()
+    expect(screen.getByText('Converter')).toBeVisible()
+    expect(screen.getByText('Brand voice')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Close all' }))
+    expect(screen.getByText('Brand voice')).not.toBeVisible()
+    fireEvent.click(cardButton('other-skills'))
+    first.unmount()
+
     await renderTab()
-    await press('Approval policy')
-    expect(world.api.delete).toHaveBeenCalledWith('/api/agents/12/skills/7')
-    expect(screen.getByRole('switch', { name: 'Approval policy' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('Brand voice')).toBeVisible()
+    expect(screen.getByText('Converter')).not.toBeVisible()
   })
 
-  it('keeps a skill switch while the read after a plugin save is on its way, and reads again once the skill saved', async () => {
+  it('says so when nothing is on, and draws no card and no Open all when everything is', async () => {
+    answer(world, { '/api/agents/12/plugins': { items: [] } })
+    const first = await renderTab()
+    expect(screen.getByText('This agent has no plugin on.')).toBeInTheDocument()
+    first.unmount()
+
+    answer(world, {
+      '/api/agents/12/plugins': { items: [{ plugin_id: 'a1' }, { plugin_id: 'b2' }] },
+      [AGENT_SKILLS_PATH]: { data: [{ id: 7 }, { id: 8 }, { id: 9 }] },
+    })
     await renderTab()
-    const staleSkills = deferred()
-    world.routes['/api/agents/12/skills'] = staleSkills.promise
-    await press('Converter')
-    const skillSave = deferred()
-    world.api.post.mockReturnValue(skillSave.promise)
-    await press('Brand voice')
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
-
-    await act(async () => { staleSkills.resolve({ data: [{ id: 7, name: 'Approval policy' }] }) })
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
-
-    world.routes['/api/agents/12/skills'] = { data: [{ id: 7, name: 'Approval policy' }, { id: 8, name: 'Brand voice' }] }
-    await act(async () => { skillSave.resolve({ data: {} }) })
-    const skillReads = () => world.api.get.mock.calls.filter(([path]) => path === '/api/agents/12/skills').length
-    await waitFor(() => expect(skillReads()).toBe(3))
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('other-capabilities')).toBeNull()
+    expect(screen.queryByTestId('other-skills')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open all' })).toBeNull()
   })
 
-  it('puts a skill switch back when the save fails', async () => {
-    world.api.post.mockRejectedValue(new Error('down'))
+  it('shows the first 12 of the skills that are on and the first 24 of the rest, then more of each', async () => {
+    manySkills(117, 14)
     await renderTab()
-    await press('Brand voice')
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'false')
-    expect(within(row('Brand voice')).getByText(NOT_SAVED)).toBeInTheDocument()
+    openAll()
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('14 on of 117')
+    expect(tilesIn('tile-grid')).toHaveLength(12)
+    expect(tilesIn('tile-grid-others')).toHaveLength(24)
+    const [moreOn, moreOthers] = screen.getAllByRole('button', { name: 'Show more' })
+    expect(screen.getByText('12 of 14 shown')).toBeInTheDocument()
+    expect(screen.getByText('24 of 103 shown')).toBeInTheDocument()
+    fireEvent.click(moreOthers)
+    expect(tilesIn('tile-grid-others')).toHaveLength(48)
+    fireEvent.click(moreOn)
+    expect(tilesIn('tile-grid')).toHaveLength(14)
   })
-})
 
-describe('CapabilitiesTab, for a viewer', () => {
-  it('reads On or Off as words and has no switch', async () => {
-    world.canEdit = false
+  it('keeps a pressed row where it is until Save, and says on the closed card that something waits in it', async () => {
     await renderTab()
-    // The only switch a viewer has is the filter's own "On only" (view state, saves nothing).
-    expect(screen.getAllByRole('switch').map((item) => item.getAttribute('id'))).toEqual(['agent-skills-on-only'])
-    expect(within(row('Invoice reader')).getByTestId('capability-word')).toHaveTextContent('On')
-    expect(within(row('Converter')).getByTestId('capability-word')).toHaveTextContent('Off')
-    expect(within(row('Brand voice')).getByTestId('capability-word')).toHaveTextContent('Off')
-    expect(world.api.put).not.toHaveBeenCalled()
+    openAll()
+    press('Brand voice')
+    expect(within(screen.getByTestId('tile-grid-others')).getByText('Brand voice')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close all' }))
+    const card = screen.getByTestId('other-skills')
+    expect(within(card).getByTestId('card-summary')).toHaveTextContent('1 not on, 1 switched on and not saved')
+    expect(within(within(card).getByRole('button', { name: /^Other skills/ })).getByText('Unsaved')).toBeInTheDocument()
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('2 on of 3')
+
+    await saveAll()
+    expect(within(screen.getByTestId('tile-grid')).getByText('Brand voice')).toBeVisible()
+    expect(within(card).getByTestId('card-summary')).toHaveTextContent(/^1 not on$/)
   })
 })
 
@@ -234,127 +196,105 @@ describe('CapabilitiesTab, layout (PRD-291 §4.9a)', () => {
     await renderTab()
     expect(within(screen.getByTestId('tab-main')).getByTestId('tile-grid').tagName).toBe('UL')
     const footnote = screen.getByRole('link', { name: 'Skills' }).closest('p') as HTMLElement
+    expect(footnote).toHaveTextContent('Switches change the agent when you press Save.')
     expect(screen.getByTestId('tab-columns').compareDocumentPosition(footnote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('agent-tab-capabilities').outerHTML).not.toContain('max-w-[720px]')
   })
 })
 
 describe('CapabilitiesTab, the Skills filter (D31)', () => {
-  const countOf = () => screen.getByRole('heading', { name: 'Skills' }).parentElement as HTMLElement
-
-  it('says how many skills are shown of how many while text narrows them', async () => {
+  it('finds a skill in the closed card, and says how many are shown of how many', async () => {
     await renderTab()
-    expect(countOf()).toHaveTextContent('2 in the workspace')
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: '  BRAND ' } })
+    expect(screen.getByText('Brand voice')).not.toBeVisible()
+    typeFilter('  BRAND ')
     expect(screen.queryByText('Approval policy')).toBeNull()
-    expect(screen.getByText('Brand voice')).toBeInTheDocument()
-    expect(countOf()).toHaveTextContent('1 of 2')
+    expect(switchOf('Brand voice')).toBeVisible()
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('1 of 3')
+    expect(screen.getByTestId('capability-count')).toHaveTextContent('1 on of 2') // the filter is the skills' alone
+    typeFilter('')
+    expect(screen.getByText('Brand voice')).not.toBeVisible()
+  })
+
+  it('finds a skill past the first rows of a long list', async () => {
+    manySkills(117, 2)
+    await renderTab()
+    typeFilter('Skill 11')
+    expect(tilesIn('tile-grid')).toHaveLength(8) // 110 to 117
+    expect(switchOf('Skill 117')).toBeVisible()
   })
 
   it('says so on one line when nothing matches, and the plugins are not touched', async () => {
     await renderTab()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'zzz' } })
+    typeFilter('zzz')
     expect(screen.getByText('No skill matches.')).toBeInTheDocument()
-    expect(countOf()).toHaveTextContent('0 of 2')
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('0 of 3')
     expect(screen.getByText('Invoice reader')).toBeInTheDocument()
   })
 
-  it('"On only" shows the skills that are on and never saves anything', async () => {
+  it('"On only" shows the skills that are on and changes nothing', async () => {
     await renderTab()
     fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
     expect(screen.getByText('Approval policy')).toBeInTheDocument()
     expect(screen.queryByText('Brand voice')).toBeNull()
-    expect(countOf()).toHaveTextContent('1 of 2')
-    expect(world.api.post).not.toHaveBeenCalled()
-    expect(world.api.put).not.toHaveBeenCalled()
-    expect(world.api.delete).not.toHaveBeenCalled()
+    expect(screen.getByTestId('skill-count')).toHaveTextContent('1 of 3')
+    expect(screen.getByTestId('dirty')).toHaveTextContent('false')
   })
 
-  it('still saves a switch while a filter is active', async () => {
+  it('takes a press while a filter is active, and Save sends it', async () => {
     await renderTab()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
-    await press('Brand voice')
-    expect(world.api.post).toHaveBeenCalledWith('/api/agents/12/skills', [8])
-    expect(within(row('Brand voice')).getByText('Saved')).toBeInTheDocument()
+    typeFilter('brand')
+    press('Brand voice')
+    expect(isUnsaved('Brand voice')).toBe(true)
+    await saveAll()
+    expect(world.api.post).toHaveBeenCalledWith(AGENT_SKILLS_PATH, [8])
   })
 
-  it('keeps a skill that failed to save in view with its message', async () => {
-    world.api.post.mockRejectedValue(new Error('down'))
+  it('keeps the same box, and what was typed, as the list under it changes', async () => {
     await renderTab()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
-    await press('Brand voice')
-    expect(within(row('Brand voice')).getByText(NOT_SAVED)).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Brand voice' })).toHaveAttribute('aria-checked', 'false')
+    const box = filterBox()
+    box.focus()
+    typeFilter('brand')
+    typeFilter('')
+    expect(filterBox()).toBe(box)
+    expect(document.activeElement).toBe(box)
   })
-})
 
-describe('CapabilitiesTab, "On only" holds a skill just switched off', () => {
-  const filterBox = () => screen.getByRole('searchbox', { name: 'Filter skills' })
-
-  it('keeps the row, says Saved, and leaves focus on the same switch; changing the text then drops it', async () => {
+  it('"On only" holds a skill just switched off, with focus on its switch, until it is saved', async () => {
     await renderTab()
     fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
-    const approval = screen.getByRole('switch', { name: 'Approval policy' })
+    const approval = switchOf('Approval policy')
     approval.focus()
-    await press('Approval policy')
-    expect(world.api.delete).toHaveBeenCalledWith('/api/agents/12/skills/7')
-    expect(within(row('Approval policy')).getByText('Saved')).toBeInTheDocument()
+    press('Approval policy')
     expect(within(row('Approval policy')).getByTestId('capability-word')).toHaveTextContent('Off')
-    expect(screen.getByRole('switch', { name: 'Approval policy' })).toBe(approval)
+    expect(isUnsaved('Approval policy')).toBe(true)
+    expect(switchOf('Approval policy')).toBe(approval)
     expect(document.activeElement).toBe(approval)
-    fireEvent.change(filterBox(), { target: { value: 'policy' } })
+    await saveAll()
     expect(screen.queryByText('Approval policy')).toBeNull()
-  })
-
-  it('drops the held row when "On only" is turned off and on again', async () => {
-    await renderTab()
-    const onOnly = screen.getByRole('switch', { name: 'On only' })
-    fireEvent.click(onOnly)
-    await press('Approval policy')
-    expect(screen.getByText('Approval policy')).toBeInTheDocument()
-    fireEvent.click(onOnly)
-    fireEvent.click(onOnly)
-    expect(screen.queryByText('Approval policy')).toBeNull()
-  })
-
-  it('shows a failed save in the row, with the switch back On, on the same switch', async () => {
-    world.api.delete.mockRejectedValue(new Error('down'))
-    await renderTab()
-    fireEvent.click(screen.getByRole('switch', { name: 'On only' }))
-    const approval = screen.getByRole('switch', { name: 'Approval policy' })
-    approval.focus()
-    await press('Approval policy')
-    expect(within(row('Approval policy')).getByText(NOT_SAVED)).toBeInTheDocument()
-    expect(screen.getByRole('switch', { name: 'Approval policy' })).toBe(approval)
-    expect(approval).toHaveAttribute('aria-checked', 'true')
-    expect(document.activeElement).toBe(approval)
   })
 })
 
 describe('CapabilitiesTab, counts and skill tiles', () => {
-  it('announces each count as a status, under its own test id, reading "N of M" while filtering', async () => {
+  it('announces each count as a status, under its own test id', async () => {
     await renderTab()
     const plugins = screen.getByTestId('capability-count')
     const skills = screen.getByTestId('skill-count')
     expect(plugins).not.toBe(skills)
     expect(plugins).toHaveAttribute('role', 'status')
     expect(skills).toHaveAttribute('role', 'status')
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter skills' }), { target: { value: 'brand' } })
-    expect(screen.getByTestId('skill-count')).toHaveTextContent('1 of 2')
-    expect(screen.getByTestId('capability-count')).toHaveTextContent('2 from the Marketplace') // the filter is the skills' alone
   })
 
-  it('draws a skill tile with the same foot row before and after a save', async () => {
+  it('draws a skill tile with the same foot row before and after a press', async () => {
     await renderTab()
+    openAll()
     const foot = within(row('Brand voice')).getByTestId('capability-foot')
     expect(foot.children).toHaveLength(2)
     expect(foot.firstElementChild).toHaveTextContent('')
     expect(within(foot).getByRole('switch', { name: 'Brand voice' })).toBeInTheDocument()
-    await press('Brand voice')
-    const after = within(row('Brand voice')).getByTestId('capability-foot')
-    expect(after).toBe(foot)
+    press('Brand voice')
+    expect(within(row('Brand voice')).getByTestId('capability-foot')).toBe(foot)
     expect(foot.children).toHaveLength(2)
-    expect(foot.firstElementChild).toHaveTextContent('Saved')
+    expect(foot.firstElementChild).toHaveTextContent('Unsaved')
     expect(within(foot).getByTestId('capability-word')).toHaveTextContent('On')
   })
 

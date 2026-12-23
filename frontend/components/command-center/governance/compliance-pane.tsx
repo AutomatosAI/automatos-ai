@@ -3,12 +3,14 @@
 /**
  * CompliancePane — PRD-196 S7 (P2-15, governance I.4). GDPR self-service the
  * API already guards: export the bundle, erase a data subject (rendering the
- * honest gaps + untagged-history report — the point, not a footnote), and erase
- * the whole workspace behind the typed confirmation the API enforces.
+ * honest gaps + untagged-history report — the point, not a footnote), which asks
+ * first (PRD-315 8.5), and erase the whole workspace behind the typed confirmation
+ * the API enforces.
  */
 
 import { useEffect, useState } from 'react'
 import { Download, ShieldOff, AlertTriangle, Loader2 } from 'lucide-react'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { toast } from 'sonner'
@@ -20,6 +22,7 @@ import { LegalHolds } from './legal-holds'
 export function CompliancePane() {
   const [exporting, setExporting] = useState(false)
   const [subjectId, setSubjectId] = useState('')
+  const [askingSubject, setAskingSubject] = useState(false)
   const [confirmWs, setConfirmWs] = useState('')
   const [currentWs, setCurrentWs] = useState<string | null>(null)
 
@@ -60,8 +63,9 @@ export function CompliancePane() {
       const { held } = await eraseSubject.mutateAsync(sid)
       if (held) toast.warning('Nothing was erased: a legal hold keeps them')
       else toast.success('Subject erase ran — see the report below')
-    } catch {
+    } catch (error) {
       toast.error('Subject erase failed')
+      throw error  // the question stays open, so the admin can try again
     }
   }
 
@@ -113,10 +117,19 @@ export function CompliancePane() {
             placeholder="user:123"
             className="flex-1 rounded border border-border bg-background px-2 py-1 text-sm"
           />
-          <Button size="sm" disabled={!subjectId.trim() || eraseSubject.isLoading} onClick={handleEraseSubject}>
+          <Button size="sm" disabled={!subjectId.trim() || eraseSubject.isLoading} onClick={() => setAskingSubject(true)}>
             {eraseSubject.isLoading ? 'Erasing…' : 'Erase subject'}
           </Button>
         </div>
+
+        <DeleteConfirmation
+          open={askingSubject}
+          onOpenChange={setAskingSubject}
+          title={`Erase ${subjectId.trim()}?`}
+          description="The memories tagged with this id are deleted for good. This cannot be undone. The report then shows what was and was not deleted."
+          confirmLabel="Erase subject"
+          onConfirm={handleEraseSubject}
+        />
 
         {result && (result.held ? <Held result={result} /> : <EraseReport result={result} />)}
       </section>

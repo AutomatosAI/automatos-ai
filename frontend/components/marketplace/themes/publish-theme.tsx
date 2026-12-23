@@ -34,7 +34,7 @@ export const CHOOSE_PACKAGE = 'Choose a .autotheme file'
 export const NOT_A_THEME_PACKAGE = 'Choose a .autotheme file: the theme kit builds one from your theme.'
 export const EMPTY_PACKAGE = 'This file is empty.'
 export const PUBLISH_INTRO =
-  'Submit your theme package for review. Once a person at Automatos approves it, every workspace can install it from the Marketplace.'
+  'Submit your theme package for review. Once a person at Automatos approves it, every workspace can add it from the Marketplace.'
 
 /** Why `file` can't be submitted, as far as its name and size show, or null. */
 export function packageFileProblem(file: File): string | null {

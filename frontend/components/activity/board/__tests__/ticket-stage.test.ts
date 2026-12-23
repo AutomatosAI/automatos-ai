@@ -57,7 +57,7 @@ describe('stageReason', () => {
   it("a mission's card is approved on its mission, never by ticket verdict (D6)", () => {
     // Review of #857: ticket Approve marked the card done and the mission never started.
     expect(stageReason({ status: 'review', review_reason: 'mission_plan', blocked_code: null })!.stage).toBe('Plan to approve')
-    const viewer = read('components/activity/board/board-task-viewer.tsx')
+    const viewer = read('components/activity/board/ticket-review.tsx')
     expect(viewer).toContain('const missionDecides = isMissionTicket(task)')
     // 3b: the mission's own Approve and Reject (mission-verdict.test.tsx)
     expect(viewer).toContain('<MissionVerdict task={task} onDecided={onDecided} />')

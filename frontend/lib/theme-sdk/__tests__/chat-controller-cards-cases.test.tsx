@@ -1,7 +1,7 @@
 /**
  * PRD-261 A-19e1 — the SDK's chat (lib/theme-sdk/chat.ts) on the hello theme's chat page
  * (support/hello-chat-page.tsx) with the host's own cards placed: ToolApproval and MissionApproval
- * (the host's widgets, whose Approve & run, Deny and Reject call the host's hooks, mocked here at the
+ * (the host's widgets, whose Approve and Reject call the host's hooks, mocked here at the
  * hook as the widgets' own tests mock them) and MissionSuggestionCard, over the REAL chat controller,
  * approvals store, conversation loading and session store. The stream hook (useChatWithReceipts) is a
  * stand-in, as the PRD-260 chat tests stood it in; lib/chat-controller/__tests__/controller-cases.test.ts
@@ -113,7 +113,7 @@ const STORED_REPLY = message('m2-stored', 'assistant', NEEDS_OK)
 const TOOL_APPROVAL = { grant_id: 42, action: 'platform_delete_document', params: { document_id: 7 }, risk_tier: 'human_in_the_loop' }
 const MISSION_APPROVAL = { mission_id: 'm-1', goal: 'Refund the customer', task_count: 1, tasks: [{ title: 'Issue refund' }] }
 const RAN = { grant: { id: 42, status: 'revoked', details: { executed_result: { success: true } } } }
-const APPROVE = { name: /approve & run/i }
+const APPROVE = { name: /approve/i }
 const CLOSE = { name: 'Close' }
 /** The hello page's message list (support/hello-chat-page.tsx). */
 const CONVERSATION = { name: 'Conversation' }
@@ -185,7 +185,7 @@ afterEach(() => {
 })
 
 describe('approve and deny via the host cards', () => {
-  it('Approve & run calls the grant (useGrantApproval with its id); the card shows it ran and nothing waits any more', async () => {
+  it('Approve calls the grant (useGrantApproval with its id); the card shows it ran and nothing waits any more', async () => {
     grants.grant.mockResolvedValue(RAN)
     await raisedAndEnded({ tool_approval: TOOL_APPROVAL })
     expect(seen.chat?.approvalWaiting).toBe(true)
@@ -198,7 +198,7 @@ describe('approve and deny via the host cards', () => {
     expect(seen.chat?.approvalWaiting).toBe(false)
   })
 
-  it('a failed approve keeps the card waiting; Deny calls useDenyApproval with the grant id; the X takes the card away', async () => {
+  it('a failed approve keeps the card waiting; Reject calls useDenyApproval with the grant id; the X takes the card away', async () => {
     grants.grant.mockRejectedValue(new Error('403'))
     grants.deny.mockResolvedValue({ grant: { id: 42, status: 'denied' } })
     await raisedAndEnded({ tool_approval: TOOL_APPROVAL })
@@ -207,7 +207,7 @@ describe('approve and deny via the host cards', () => {
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Failed to approve the action'))
     expect(card).toHaveAttribute('data-status', 'waiting')
     expect(seen.chat?.approvalWaiting).toBe(true)
-    await click(within(card).getByRole('button', { name: /deny/i }))
+    await click(within(card).getByRole('button', { name: /reject/i }))
     expect(grants.deny).toHaveBeenCalledWith(42)
     await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent(/will not run/i))
     expect(card).toHaveAttribute('data-status', 'answered')
@@ -215,7 +215,7 @@ describe('approve and deny via the host cards', () => {
     expect(screen.queryByText(TOOL_APPROVAL_TITLE)).toBeNull()
   })
 
-  it("the Mission card's Approve & run and Reject are the host's; the wait lasts until the last card settles", async () => {
+  it("the Mission card's Approve and Reject are the host's; the wait lasts until the last card settles", async () => {
     missions.approve.mockResolvedValue({ mission: { id: 'm-1' } })
     missions.reject.mockResolvedValue({ mission: { id: 'm-2' } })
     await raisedAndEnded({ mission_approval: MISSION_APPROVAL, tool_approval: TOOL_APPROVAL })
@@ -236,7 +236,7 @@ describe('approve and deny via the host cards', () => {
 })
 
 describe('a card outlives the chat screen (P260-FX-08, M46)', () => {
-  it('opened again, the conversation shows the waiting card after it, and Approve & run still calls grant(42)', async () => {
+  it('opened again, the conversation shows the waiting card after it, and Approve still calls grant(42)', async () => {
     grants.grant.mockResolvedValue(RAN)
     const view = await raisedAndEnded({ tool_approval: TOOL_APPROVAL })
     await openAgain(view, 'c1', [QUESTION, STORED_REPLY])

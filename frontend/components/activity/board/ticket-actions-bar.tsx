@@ -21,12 +21,14 @@ import type { BoardTask } from '@/types/board'
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { CardKnowledgeButton, offersKnowledge } from './card-knowledge-button'
 import { OpenTicketRoomDialog } from './open-ticket-room-dialog'
+import { CancelTicketConfirm } from './cancel-ticket'
 import { canAssign, canCancel, isMissionTicket, whoStopped } from './ticket-actions'
 import { useAgentChoices, useTicketActions } from './ticket-actions-menu'
 
 export function TicketActionsBar({ task }: { task: BoardTask }) {
   const agents = useAgentChoices()
   const actions = useTicketActions(task)
+  const [cancelling, setCancelling] = useState(false)
   const canAct = useCanAct()  // PRD-292 §4.10: a viewer gets Discuss and the links, not Assign or Cancel
   if (isMissionTicket(task)) {
     return (
@@ -63,9 +65,12 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
         </select>
       )}
       {canAct && canCancel(task) && (
-        <Button size="sm" variant="outline" className="h-8 text-xs" disabled={actions.busy} onClick={actions.cancelIt}>
-          <XCircle className="w-3.5 h-3.5 mr-1.5" /> Cancel ticket
-        </Button>
+        <>
+          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={actions.busy} onClick={() => setCancelling(true)}>
+            <XCircle className="w-3.5 h-3.5 mr-1.5" /> Cancel ticket
+          </Button>
+          <CancelTicketConfirm task={task} open={cancelling} onOpenChange={setCancelling} />
+        </>
       )}
       <DiscussLink task={task} />
       <TicketRoomControl task={task} />

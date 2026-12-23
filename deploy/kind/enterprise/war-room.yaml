@@ -1,0 +1,94 @@
+# What the War Room module's cluster reader needs around its chart, and something to read.
+#
+# In an enterprise install the platform's own charts give the reader its role. Here it is
+# written out: get and list, only in war-room-demo, on what the module's kube toolset names,
+# and the nodes. No secrets, no exec, nothing that changes the cluster.
+#
+# The demo: checkout-api is healthy; payments-worker logs a database error and exits, so it
+# is always in CrashLoopBackOff for an incident to find.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: war-room-reader
+  namespace: war-room-demo
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [events.k8s.io], resources: [events], verbs: [get, list]}
+  - {apiGroups: [apps], resources: [deployments, replicasets], verbs: [get, list]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: war-room-reader
+  namespace: war-room-demo
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: war-room-reader}
+subjects:
+  - {kind: ServiceAccount, name: reader-kube, namespace: automatos-m-automatos-war-room}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: war-room-reader-nodes
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: war-room-reader-nodes
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: war-room-reader-nodes}
+subjects:
+  - {kind: ServiceAccount, name: reader-kube, namespace: automatos-m-automatos-war-room}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: war-room-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: checkout-api}
+  template:
+    metadata:
+      labels: {app: checkout-api}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: checkout-api
+          image: busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command: ["sh", "-c", "echo 'INFO checkout-api: ready'; exec sleep infinity"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-worker
+  namespace: war-room-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: payments-worker}
+  template:
+    metadata:
+      labels: {app: payments-worker}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: payments-worker
+          image: busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          command:
+            - sh
+            - -c
+            - |
+              echo 'INFO payments-worker: starting'
+              sleep 5
+              echo 'ERROR payments-worker: FATAL database connection pool exhausted (max_connections=5)' >&2
+              exit 1
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}

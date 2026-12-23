@@ -40,7 +40,7 @@ const CHECK_AGAIN = 'Check again'
 const FRAME_PATH = '/agents'
 const LOOKS_PATH = '/looks'
 /** PRD-301: where /looks sends Studio. */
-const STUDIO_LOOK_SETTINGS = /\/settings\/look$/
+const STUDIO_LOOK_SETTINGS = /\/settings\/appearance#look$/
 const STUDIO = 'studio'
 const MANAGE = 'This look'
 const RENAMED = 'Focus look'
@@ -121,7 +121,7 @@ describeParity('keyboard focus survives what Play swaps (FX-22)', (variant) => {
     const play = await variant.makeAvailable(request)
     await chooseStyle(page, STUDIO, APP_URL)
     await page.goto(LOOKS_PATH)
-    // PRD-301: under Studio, /looks opens Settings › Look (Studio's own look editor), not the note.
+    // PRD-301: under Studio, /looks opens the look in Settings › You › Appearance (Studio's own look editor), not the note.
     await expect(page).toHaveURL(STUDIO_LOOK_SETTINGS)
     await expect(page.getByRole('button', { name: SWITCH_TO_PLAY })).toHaveCount(0)
     await expect(page.locator('html')).not.toHaveClass(PLAY_CLASS)

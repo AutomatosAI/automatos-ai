@@ -4,9 +4,9 @@
  * BoardTab — Studio kanban for the Command Centre.
  *
  * Real interactions, no dead UI:
- *  - Drag-and-drop between columns via `@hello-pangea/dnd` + the existing
- *    `useUpdateTaskStatus` mutation (same one the classic BoardView uses,
- *    so optimistic updates + invalidations behave identically).
+ *  - Drag-and-drop between columns via `@hello-pangea/dnd` + `useTicketMoves`
+ *    (the classic BoardView's too, so optimistic updates + invalidations
+ *    behave identically). A drop on Cancelled asks first (PRD-315 7.4).
  *  - Click a card → opens the existing `BoardTaskViewer` slideover with
  *    the full task detail / logs / actions.
  *  - Two modes: six-column kanban (default), by-agent lanes.
@@ -32,10 +32,11 @@ import {
   type DropResult,
 } from '@hello-pangea/dnd'
 import { BookMarked, CheckSquare, RefreshCw, Target } from 'lucide-react'
-import { useBoardTasks, useUpdateTaskStatus } from '@/hooks/use-board-tasks'
+import { useBoardTasks } from '@/hooks/use-board-tasks'
 import { useAssignableAgents } from '@/hooks/use-agent-api'
 import { useTicketDeepLink } from '@/hooks/use-ticket-deep-link'
 import { BoardTaskViewer } from '@/components/activity/board/board-task-viewer'
+import { useTicketMoves } from '@/components/activity/board/cancel-ticket'
 import { TicketActionsMenu } from '@/components/activity/board/ticket-actions-menu'
 import { stageReason } from '@/components/activity/board/ticket-stage'
 import { runsInSession, ticketKind } from '@/components/activity/board/ticket-kind'
@@ -89,10 +90,10 @@ export function BoardTab() {
     from_suggestions: fromSuggestions,
   })
   const { data: agents } = useAssignableAgents()
-  const updateStatus = useUpdateTaskStatus()
   const canAct = useCanAct()
 
   const allTasks = useMemo(() => columns.flatMap((c) => c.tasks), [columns])
+  const ticketMoves = useTicketMoves(allTasks)
 
   const openTicket = useCallback((task: BoardTask, questionId: number | null = null) => {
     setOpenTask(task)
@@ -112,7 +113,7 @@ export function BoardTab() {
     const nextStatus = (destination.droppableId.includes('::')
       ? destination.droppableId.split('::')[1]
       : destination.droppableId) as BoardStatus
-    updateStatus.mutate({ taskId: draggableId, status: nextStatus })
+    ticketMoves.move(draggableId, nextStatus)
   }
 
   const handleCardClick = (task: BoardTask) => openTicket(task)
@@ -140,7 +141,7 @@ export function BoardTab() {
       {canAct && createOpen && <CreateTaskDialog open onOpenChange={setCreateOpen} />}
 
       {isLoading ? (
-        <div className="cc-panel-empty">Loading tasks…</div>
+        <div className="cc-panel-empty">Loading tickets…</div>
       ) : (
         <DragDropContext onDragEnd={handleDragEnd}>
           {mode === 'column' ? (
@@ -158,6 +159,7 @@ export function BoardTab() {
           )}
         </DragDropContext>
       )}
+      {ticketMoves.question}
 
       <BoardTaskViewer
         task={openTask}
@@ -277,7 +279,7 @@ function KanbanKindRow({ task }: { task: BoardTask }) {
         <span
           className="high"
           style={{ color: 'hsl(0 72% 60%)' }}
-          title={`Agent missed its ack deadline — task requeued ${(task.attempts ?? 1) - 1}×`}
+          title={`Agent missed its ack deadline — ticket requeued ${(task.attempts ?? 1) - 1}×`}
         >
           · UNRESPONSIVE
         </span>
@@ -331,7 +333,7 @@ function ColumnMode({
                   className={`cc-kb-body${snapshot.isDraggingOver ? ' drag-over' : ''}`}
                 >
                   {tasks.length === 0 ? (
-                    <div className="cc-kb-empty">NO TASKS</div>
+                    <div className="cc-kb-empty">NO TICKETS</div>
                   ) : (
                     tasks.map((t, i) => (
                       <KanbanCard
@@ -379,7 +381,7 @@ function LaneMode({
   if (groups.length === 0) {
     return (
       <div className="cc-panel-empty">
-        No active tasks. Done items don&apos;t appear in the lane view.
+        No active tickets. Done items don&apos;t appear in the lane view.
       </div>
     )
   }

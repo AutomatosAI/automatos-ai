@@ -3,6 +3,8 @@
 import { useState } from 'react'
 import { Pencil, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
+import { REMOVE_SERVER_LINE, removeServerTitle } from './developer-copy'
 import type { McpServerView } from './mcp-connector-types'
 
 /** The chip's hover text for a tool an admin marked "Only reads". */
@@ -13,19 +15,19 @@ interface Props {
   busy: boolean
   onEdit: (srv: McpServerView) => void
   onRefreshTools: (name: string) => void
-  onRemove: (name: string) => void
+  /** Rejects when it was refused, after saying so. */
+  onRemove: (name: string) => Promise<void>
 }
 
 interface CardProps {
   srv: McpServerView
   busy: boolean
-  confirming: boolean
   onEdit: (srv: McpServerView) => void
   onRefreshTools: (name: string) => void
-  onRemoveClick: (name: string) => void
+  onAskRemove: (srv: McpServerView) => void
 }
 
-function McpServerCard({ srv, busy, confirming, onEdit, onRefreshTools, onRemoveClick }: CardProps) {
+function McpServerCard({ srv, busy, onEdit, onRefreshTools, onAskRemove }: CardProps) {
   return (
     <div className="space-y-2 rounded-lg border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -64,12 +66,11 @@ function McpServerCard({ srv, busy, confirming, onEdit, onRefreshTools, onRemove
           <button
             type="button"
             disabled={busy}
-            onClick={() => onRemoveClick(srv.name)}
-            aria-label={confirming ? `Confirm remove MCP ${srv.name}` : `Remove MCP ${srv.name}`}
+            onClick={() => onAskRemove(srv)}
+            aria-label={`Remove MCP ${srv.name}`}
             className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
           >
             <Trash2 className="h-3 w-3" />
-            {confirming ? 'Confirm?' : null}
           </button>
         </div>
       </div>
@@ -96,16 +97,7 @@ function McpServerCard({ srv, busy, confirming, onEdit, onRefreshTools, onRemove
 }
 
 export function McpServerList({ servers, busy, onEdit, onRefreshTools, onRemove }: Props) {
-  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
-
-  const handleRemoveClick = (name: string) => {
-    if (confirmRemove !== name) {
-      setConfirmRemove(name)
-      return
-    }
-    setConfirmRemove(null)
-    onRemove(name)
-  }
+  const [removing, setRemoving] = useState<McpServerView | null>(null)
 
   return (
     <div className="space-y-3">
@@ -114,12 +106,21 @@ export function McpServerList({ servers, busy, onEdit, onRefreshTools, onRemove 
           key={srv.name}
           srv={srv}
           busy={busy}
-          confirming={confirmRemove === srv.name}
           onEdit={onEdit}
           onRefreshTools={onRefreshTools}
-          onRemoveClick={handleRemoveClick}
+          onAskRemove={setRemoving}
         />
       ))}
+      {removing && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setRemoving(null)}
+          title={removeServerTitle(removing.display_name)}
+          description={REMOVE_SERVER_LINE}
+          confirmLabel="Remove"
+          onConfirm={() => onRemove(removing.name)}
+        />
+      )}
     </div>
   )
 }

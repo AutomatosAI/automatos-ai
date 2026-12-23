@@ -121,19 +121,21 @@ describe('AnalyticsOpenRouterCredits Sync Activity super_admin gate', () => {
     })
   }
 
+  const OPEN = { open: true, onOpenChange: () => undefined }
+
   it('hides the Sync Activity button for non-super-admins', async () => {
     roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
     mockOpenRouterResponses()
-    wrap(<AnalyticsOpenRouterCredits />)
+    wrap(<AnalyticsOpenRouterCredits opening={OPEN} />)
 
-    await waitFor(() => expect(screen.getByText('Remaining Balance')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Remaining balance now')).toBeTruthy())
     expect(screen.queryByRole('button', { name: /Sync Activity/i })).toBeNull()
   })
 
   it('shows the Sync Activity button for super_admin', async () => {
     roleRef.current = { systemRole: 'super_admin', isAdmin: true, isSuperAdmin: true, isLoading: false }
     mockOpenRouterResponses()
-    wrap(<AnalyticsOpenRouterCredits />)
+    wrap(<AnalyticsOpenRouterCredits opening={OPEN} />)
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Sync Activity/i })).toBeTruthy())
   })

@@ -3,18 +3,18 @@
   "files": {
     "app/agents/page.tsx": "be1507c267aef413c7548e36bc6f2992b4ce48cfc39a613637d3eff6dd08ef2d",
     "app/assignments/page.tsx": "b60e8d030a3772855c7a921052f6547cb904e4920c49fcacb5ad191d416800d2",
-    "app/chat/page.tsx": "80806aed3756ea47fe3ecfc7f7ead9b4a2b9002716ea10bbe3ec852e9a3b0b46",
+    "app/chat/page.tsx": "47d6cdfd4e5fb1ca523d520871d708e7803d5a16a3b66efe7475ab51cc8e36f8",
     "app/command-center/page.tsx": "20dbb683b75d710843ca454b79d75eaced31cd5a6f91115261a4920ec9e2f419",
-    "app/deliverables/page.tsx": "8d6daee8922c2619cc71e7bd3bb23e177f5fc6b22bb14e9eedd49225a5b96d55",
+    "app/deliverables/page.tsx": "14626a44b468aa098d9990a0d1f7a18e3f1150c4eb293155c3368c65547bf713",
     "app/documents/page.tsx": "c9f4e8544bcee335de2a26132cb6d7f1945e1ec0dd1c467e19116702beadf808",
     "app/missions/[id]/page.tsx": "9b72bd2142aefbf2d205e6de039a920a02186693c369218a58a23bb64ed69af9",
     "app/page.tsx": "da72491fc863f00521ac024f4c43c7e9810ac206cb7f61dcb619453adcbfe533",
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
-    "components/agents/studio/agent-management-studio.tsx": "2f29be11c95641cebd7aac79c241606bcaa65a1dbc112a700f5fc3c272f6cc77",
-    "components/chatbot/studio-chat-shell.tsx": "e80d938060565561c15983d64a8d96821013390997b82b35004dfe37da705284",
-    "components/command-center/command-center-shell.tsx": "86d2b0188ec029dd759cd0ee444c1ed2e2111389ceb819e601467139c2530457",
+    "components/agents/studio/agent-management-studio.tsx": "e5ac8a858c6520369910172a6e6281f79476efd70c9af28e32d599763241a17e",
+    "components/chatbot/studio-chat-shell.tsx": "76a9957b33cb8256960ea16dcac49e082aed33ee8a87729ec9784c42d5161445",
+    "components/command-center/command-center-shell.tsx": "6dcffe45690ddd1391386938e16c77a6410ee1c8aa423e1812ad687b6deba1e0",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",
-    "components/documents/document-management.tsx": "068defe725eb3141c2c722abfaf63cf0dbdebfeafa858d033a36a63eaa9c07c5",
-    "components/playbooks/PlaybooksPanel.tsx": "03c38dc555749dec83f7b149fd61f72321c3b1e593875ea3429e3118783bb050"
+    "components/documents/document-management.tsx": "3f40fa93c0b1866de101f71356c10d687290a4fb1ea65b67d765c3c1a397ebe8",
+    "components/playbooks/PlaybooksPanel.tsx": "1bb444d4ca5f96a7f855503f16c66ef1b69877261063a27ada75cd4242d41caa"
   }
 }

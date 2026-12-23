@@ -1,5 +1,5 @@
 /**
- * PRD-301 §4.3, §4.7, D29 (US-302, US-304) — Settings → Workspace look (Workspace).
+ * PRD-301 §4.3, §4.7, D29 (US-302, US-304) — the look part of Settings → Workspace → Appearance.
  *
  * - An owner or admin picks a preset, locks a group and saves: one PUT /api/themes/studio-look/workspace with the
  *   full look and the locks; plain Studio with a lock is saved as no look.
@@ -20,8 +20,11 @@ vi.mock('@/lib/studio-look/tokens', async () => {
 })
 vi.mock('@/lib/studio-look/paint', async () => (await import('./look-world')).fakePaint)
 vi.mock('@/lib/studio-look/fonts', async () => (await import('./look-world')).fakeWebFonts)
+// No workspace is open, so the page's theme part reads nothing and stays loading: these tests are the look's.
+vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: null }), useWorkspaceOptional: () => null }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ style: 'studio' }) }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/workspace-look' }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/workspace-appearance' }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/ui/slider', () => ({ Slider: () => null }))
 
@@ -29,17 +32,17 @@ import type { WorkspaceRole } from '@/components/shared/page/manager-rule'
 import { PLAIN_LOOK, lookState } from '@/lib/studio-look/__tests__/look-fixture'
 import { settingsAccessOf, settingsSection } from '@/lib/settings/sections'
 import type { SettingsPerson } from '@/lib/settings/sections'
-import { WorkspaceLookSection } from '../workspace-look-section'
+import { WorkspaceAppearanceSection } from '../../appearance/workspace-appearance-section'
 import { group, openAllCards, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
 
-/** Whether the shell opens Workspace look read-only for this role (PRD-293 §4.1, D29). */
+/** Whether the shell opens the workspace's Appearance read-only for this role (PRD-293 §4.1, D29). */
 function readOnlyFor(role: WorkspaceRole): boolean {
   const person: SettingsPerson = {
     role, isOperator: false,
     edition: { billing: true, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false },
     hosted: { cloudSyncOn: false },
   }
-  return settingsAccessOf(settingsSection('workspace-look'), person) === 'read'
+  return settingsAccessOf(settingsSection('workspace-appearance'), person) === 'read'
 }
 
 async function ready() {
@@ -66,7 +69,7 @@ describe('an owner or admin changes the workspace look', () => {
   it.each(['owner', 'admin'] as const)('%s: picks a preset, locks colours and saves the full look with the locks', async (role) => {
     expect(readOnlyFor(role)).toBe(false)
     serveLook(api, lookState({ mayManage: true }))
-    renderSection(WorkspaceLookSection, readOnlyFor(role))
+    renderSection(WorkspaceAppearanceSection, readOnlyFor(role))
     await ready()
     pickPreset('Plain')
     fireEvent.click(lockSwitch('colours'))
@@ -78,7 +81,7 @@ describe('an owner or admin changes the workspace look', () => {
 
   it('a lock alone on plain Studio is saved as no look', async () => {
     serveLook(api, lookState({ mayManage: true }))
-    renderSection(WorkspaceLookSection)
+    renderSection(WorkspaceAppearanceSection)
     await ready()
     fireEvent.click(lockSwitch('fonts'))
     expect(group('fonts').getByText('Unsaved')).toBeInTheDocument()
@@ -88,7 +91,7 @@ describe('an owner or admin changes the workspace look', () => {
 
   it('Reset to preset goes back to the preset as it ships', async () => {
     serveLook(api, lookState({ mayManage: true, workspaceLook: { ...PLAIN_LOOK, density: 'roomy' } }))
-    renderSection(WorkspaceLookSection)
+    renderSection(WorkspaceAppearanceSection)
     await ready()
     expect(screen.getByTestId('look-edited')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reset to preset' }))
@@ -99,7 +102,7 @@ describe('an owner or admin changes the workspace look', () => {
 
   it('Density and motion are the workspace default, with no lock', async () => {
     serveLook(api, lookState({ mayManage: true }))
-    renderSection(WorkspaceLookSection)
+    renderSection(WorkspaceAppearanceSection)
     await ready()
     expect(group('density').getByText('The workspace default. Each member may still change their own.')).toBeInTheDocument()
     expect(screen.queryByTestId('look-lock-density')).toBeNull()
@@ -111,7 +114,7 @@ describe('everyone else reads it (D29)', () => {
   it.each(['editor', 'viewer'] as const)('%s: every value and lock as words, nothing to pick or save', async (role) => {
     expect(readOnlyFor(role)).toBe(true)
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK, locks: { shape: true } }))
-    renderSection(WorkspaceLookSection, readOnlyFor(role))
+    renderSection(WorkspaceAppearanceSection, readOnlyFor(role))
     await ready()
     expect(screen.queryAllByRole('switch')).toHaveLength(0)
     expect(screen.getByTestId('look-lock-shape')).toHaveTextContent('Locked')
@@ -126,7 +129,7 @@ describe('everyone else reads it (D29)', () => {
 
   it('a person the server says may not manage it reads it too, whatever the list says', async () => {
     serveLook(api, lookState({ mayManage: false }))
-    renderSection(WorkspaceLookSection, false)
+    renderSection(WorkspaceAppearanceSection, false)
     await ready()
     expect(screen.queryAllByRole('switch')).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Reset to preset' })).toBeNull()

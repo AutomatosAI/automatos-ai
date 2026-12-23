@@ -6,10 +6,10 @@
  * once there is a project.
  */
 import { useState, type ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ codegraphListProjects: vi.fn(), codegraphIndexGithub: vi.fn() }))
+const api = vi.hoisted(() => ({ codegraphListProjects: vi.fn(), codegraphIndexGithub: vi.fn(), codegraphDeleteProject: vi.fn() }))
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
@@ -35,6 +35,8 @@ const PROJECT = {
   id: 1, name: 'sample-project', source_type: 'github', source_url: 'https://github.com/example/sample', branch: 'main', language: 'python',
   total_files: 12, total_symbols: 3400, total_relationships: 900, last_indexed: '2026-01-02T00:00:00Z', index_duration_seconds: 3, status: 'active',
 }
+/** The line of figures above the tabs (PRD-315 6.10). */
+const figures = () => screen.queryByRole('list', { name: 'Code graph figures' })
 const indexButtons = () => screen.queryAllByRole('button', { name: 'Index GitHub Repo' })
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const submit = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Index Repository' })) })
@@ -49,6 +51,7 @@ async function openDialogFromEmptyCard() {
 beforeEach(() => {
   api.codegraphListProjects.mockReset().mockResolvedValue([])
   api.codegraphIndexGithub.mockReset().mockResolvedValue({})
+  api.codegraphDeleteProject.mockReset().mockResolvedValue({})
   toastError.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -68,12 +71,45 @@ describe('CodeGraph with projects', () => {
   })
 })
 
+describe('deleting a project (PRD-315 8.5)', () => {
+  const question = () => screen.findByRole('alertdialog')
+  const answer = async (name: string) => fireEvent.click(within(await question()).getByRole('button', { name }))
+
+  async function askToDelete() {
+    api.codegraphListProjects.mockResolvedValue([PROJECT])
+    render(<Panel />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete this project' }))
+  }
+
+  it('asks by name, and deletes it once the question is answered', async () => {
+    await askToDelete()
+    expect(await question()).toHaveTextContent('Delete the project sample-project?')
+    expect(await question()).toHaveTextContent('This cannot be undone.')
+    expect(api.codegraphDeleteProject).not.toHaveBeenCalled()
+
+    api.codegraphListProjects.mockResolvedValue([])
+    await answer('Delete')
+    await waitFor(() => expect(api.codegraphDeleteProject).toHaveBeenCalledWith(1))
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('says it was not deleted, and keeps the question open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    api.codegraphDeleteProject.mockRejectedValue(new Error('Internal server error'))
+    await askToDelete()
+    await answer('Delete')
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('sample-project was not deleted', { description: 'Internal server error' }))
+    expect(await question()).toBeInTheDocument()
+  })
+})
+
 describe('CodeGraph with no projects', () => {
   it('is one card with the button that adds one: no figures at zero, no empty tabs', async () => {
     render(<Panel />)
     expect(await screen.findByText('No projects yet')).toBeInTheDocument()
     expect(indexButtons()).toHaveLength(1)
-    expect(screen.queryByText('Files Indexed')).toBeNull()
+    expect(figures()).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
   })
 
@@ -109,7 +145,7 @@ describe('CodeGraph with no projects', () => {
       exclude_patterns: ['node_modules', '__pycache__', '.git', 'dist', 'build', '.next'],
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(await screen.findByText('Files Indexed')).toBeInTheDocument()
+    await waitFor(() => expect(figures()).toHaveTextContent('1 project12 files indexed3,400 functions and classes900 connections between them'))
     expect(screen.getAllByRole('tab')).toHaveLength(3)
     expect(screen.getByText('sample-project')).toBeInTheDocument()
   })

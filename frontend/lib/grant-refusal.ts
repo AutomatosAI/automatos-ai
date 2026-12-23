@@ -14,7 +14,7 @@
 const FORBIDDEN_STATUS = 403
 
 /** The line a refused (403) read of the approvals shows (the server's `ANSWERER_ONLY`). */
-export const APPROVALS_REFUSAL_LINE = 'Only owners, admins and editors can grant or deny approvals.'
+export const APPROVALS_REFUSAL_LINE = 'Only owners, admins and editors can approve or reject approvals.'
 
 /** The line a refused (403) read of the questions shows (the server's `QUESTION_READER_ONLY`). */
 export const QUESTIONS_REFUSAL_LINE = 'Only people in this workspace can read its questions.'

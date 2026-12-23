@@ -1,5 +1,5 @@
 /**
- * PRD-261 A-07d — the words an installed theme shows wherever it is listed (Settings → Theme and Themes, the
+ * PRD-261 A-07d — the words an installed theme shows wherever it is listed (the two Appearance pages, the
  * Marketplace, the theme menu and ⌘K), and the package checks' words.
  *
  * The opt-in wording is NOT here: the dialog shows the server's own sentence
@@ -26,15 +26,15 @@ export const UPDATE_AVAILABLE = 'Update available'
 export const UPDATES_ITSELF = 'Updates itself; pin to hold'
 export const UPDATES_ITSELF_HINT =
   'Each new Marketplace version of this theme replaces this one once it is approved. Pin a version under Pinned versions to keep it.'
-/** The note of the Pinned versions card (Settings → Themes, sections/themes/settings-cards.tsx). */
+/** The note of the Pinned versions card (Settings → Workspace → Appearance, sections/themes/settings-cards.tsx). */
 export const PINS_NOTE =
   'Marketplace themes update themselves to each new version. A pinned theme stays on that version until it is unpinned.'
 /** `InstalledTheme.ownerType` of a version installed from the Marketplace (services/themes/choices.py). */
 const MARKETPLACE_OWNER = 'marketplace'
 export const DEFAULT_BADGE = 'Workspace default'
 export const IN_USE = 'In use'
-export const MEMBERS_SEE_ONLY = 'A workspace owner or admin installs, updates and removes themes.'
-export const NO_INSTALLS = 'No themes are installed in this workspace yet.'
+export const MEMBERS_SEE_ONLY = 'A workspace owner or admin adds, updates and removes themes.'
+export const NO_INSTALLS = 'No themes have been added to this workspace yet.'
 /** Make default's reason when it is off: shown beside the button, and as its title. */
 export const UNREVIEWED_NOT_DEFAULT = 'A theme that was not reviewed can’t be the workspace default.'
 
@@ -57,7 +57,7 @@ export const SIGNATURE_FILE_ACCEPT = '.sig.json,application/json'
 export const ADD_SIGNATURE_FILE = 'Add its signature file'
 export const REMOVE_SIGNATURE_FILE = 'Remove'
 export const SIGNATURE_FILE_HINT =
-  'Optional: the .sig.json released with the theme. Automatos checks it before anything is installed.'
+  'Optional: the .sig.json released with the theme. Automatos checks it before anything is added.'
 export const SIGNATURE_FILE_CHOSEN = 'Signature file:'
 
 // ===== The scan report of an upload (scan-report.tsx) =====
@@ -112,9 +112,9 @@ export const VERDICT_LABELS: Readonly<Record<string, string>> = {
  * an error at BLOCK_AT. A private upload is stored and installed whatever the verdict (`scan.py`).
  */
 export const HIDDEN_AI_REVIEW =
-  'Every check shown here passed or was not measured. The verdict comes from the AI code read, which this report leaves out: it could not read all of the code (for example, this install has no Anthropic API key), or it asked for a person to look. That review is only for a Marketplace listing: a private upload installs here whatever the verdict.'
+  'Every check shown here passed or was not measured. The verdict comes from the AI code read, which this report leaves out: it could not read all of the code (for example, this install has no Anthropic API key), or it asked for a person to look. That review is only for a Marketplace listing: a private upload is added here whatever the verdict.'
 export const HIDDEN_AI_BLOCKED =
-  'No check shown here found an error. The verdict comes from the AI code read, which this report leaves out: it rated this code high risk. A private upload installs here whatever the verdict.'
+  'No check shown here found an error. The verdict comes from the AI code read, which this report leaves out: it rated this code high risk. A private upload is added here whatever the verdict.'
 
 /**
  * Under a Needs a reviewer or Blocked verdict that a check shown explains: this screen is a private upload's
@@ -122,7 +122,7 @@ export const HIDDEN_AI_BLOCKED =
  * is stored and installed whatever the verdict (records.save_private_upload).
  */
 export const PRIVATE_INSTALLS_ANYWAY =
-  'A private upload is not reviewed by Automatos: it installs here whatever the verdict. The checks above say what to look at before you use it.'
+  'A private upload is not reviewed by Automatos: it is added here whatever the verdict. The checks above say what to look at before you use it.'
 
 /** A cloned page whose core file this release changed or no longer ships (drift.stale_clones). */
 export function staleCloneWords(route: string | null, path: string | null, stillShipped: boolean): string {

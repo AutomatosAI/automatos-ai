@@ -47,6 +47,25 @@ export const SANDBOXES_TITLE = 'Coding sandboxes'
 export const SANDBOXES_LINE =
   'Temporary, closed-off places where agents work on code. Each one can push only to its own Git branches.'
 
+/** What each Remove, Delete and Destroy asks first (PRD-315 8.5), in the words of what the server does. */
+export const removeConnectorTitle = (title: string) => `Remove the connector ${title}?`
+export const REMOVE_CONNECTOR_LINE =
+  'Agents lose its tools at once. The connection it signs in with is kept. To have the connector back, you have to add it again.'
+export const removeServerTitle = (name: string) => `Remove the MCP server ${name}?`
+export const REMOVE_SERVER_LINE =
+  'Every agent that uses it loses its tools. The server itself is not touched. To have it back, you have to add it again and choose its tools and agents.'
+export const deleteDatasourceTitle = (name: string) => `Delete the datasource ${name}?`
+export const DELETE_DATASOURCE_LINE =
+  'Its connection settings are deleted, and this cannot be undone. If a dashboard reads it, you are asked again first.'
+/** The second question, when dashboards read it: "Delete the datasource Cluster Prom? 2 dashboards use it". */
+export const deleteUsedDatasourceTitle = (name: string, dashboards: number) =>
+  `Delete the datasource ${name}? ${dashboards === 1 ? '1 dashboard uses it' : `${dashboards} dashboards use it`}`
+export const DATASOURCE_USED_LINE =
+  'The figures these dashboards read from it stop, and say that it was removed. This cannot be undone.'
+export const destroySandboxTitle = (name: string) => `Destroy the sandbox ${name}?`
+export const DESTROY_SANDBOX_LINE =
+  'It is stopped, and its access to Git is taken back. Work in it that was not pushed is lost. This cannot be undone.'
+
 export const NONE_YET = 'None yet'
 export const CLUSTER_READY = 'Cluster Prometheus is ready to connect'
 export const SANDBOXES_NOT_READY = 'Not ready on this install'

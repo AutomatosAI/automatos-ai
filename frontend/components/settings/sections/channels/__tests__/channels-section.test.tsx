@@ -307,6 +307,19 @@ describe("connect, Test, Disconnect and Remove send today's requests", () => {
     fireEvent.click(within(await screen.findByTestId('remove-channel-dialog')).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/channels/ch-teams'))
   })
+
+  it('a refused disconnect keeps the question open and says why in it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    serve(SERVED, [TELEGRAM])
+    api.delete.mockRejectedValue(Object.assign(new Error('Only an owner can disconnect it.'), { status: 403 }))
+    renderSection()
+
+    fireEvent.click(within(await screen.findByTestId('channel-ch-1')).getByRole('button', { name: 'Disconnect' }))
+    const question = within(await screen.findByTestId('remove-channel-dialog'))
+    fireEvent.click(question.getByRole('button', { name: 'Disconnect' }))
+    expect(await question.findByRole('alert')).toHaveTextContent('Only an owner can disconnect it.')
+    await waitFor(() => expect(question.getByRole('button', { name: 'Disconnect' })).toBeEnabled())
+  })
 })
 
 describe('secrets and the Save bar', () => {

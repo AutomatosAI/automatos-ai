@@ -4,7 +4,7 @@
  * owner or admin sees it in SaaS.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
@@ -53,6 +53,7 @@ describe('ReportKnowledgeButton', () => {
 
     expect(screen.getByText('Added to Knowledge')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove from Knowledge' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/reports/r-7f3a/add-to-knowledge', { method: 'DELETE' }))
   })

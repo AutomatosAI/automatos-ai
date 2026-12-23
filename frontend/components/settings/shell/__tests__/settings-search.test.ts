@@ -100,6 +100,23 @@ describe('searching', () => {
     expect(labels(operator, 'prompts')).toEqual(['Prompts'])
   })
 
+  it.each([
+    ['theme', ['Appearance', 'Appearance']],
+    ['colours', ['Appearance', 'Appearance']],
+    ['look', ['Appearance', 'Appearance']],
+    ['keys', ['API keys', 'Models']],
+  ])('finds a section by another word people use: %s (PRD-315 8.2)', (words, found) => {
+    expect(labels(operator, words)).toEqual(found)
+  })
+
+  it('finds Billing by what is in it, and marks no part of its name', () => {
+    const owner: SettingsPerson = { ...operator, isOperator: false, edition: HOSTED }
+    const [hit] = searchSettings(entriesOf(owner), 'invoices').ordered
+    expect(hit.entry.label).toBe('Billing')
+    expect(hit.match).toEqual([0, 0])
+    expect(labels(viewer, 'invoices')).toEqual([])
+  })
+
   it('finds nothing for a blank query', () => {
     expect(searchSettings(entriesOf(operator), '   ').ordered).toEqual([])
   })

@@ -16,13 +16,16 @@ function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** `/api/agents/` and `/api/agents` are one route. */
-function isPath(path: string): (url: URL) => boolean {
-  return (url) => url.pathname.replace(/\/$/, '') === path
+/** `/api/agents/` and `/api/agents` are one route. A pattern stands for a path that holds an id. */
+function isPath(path: string | RegExp): (url: URL) => boolean {
+  return (url) => {
+    const asked = url.pathname.replace(/\/$/, '')
+    return typeof path === 'string' ? asked === path : path.test(asked)
+  }
 }
 
 /** Answers GET `path` with sample data. Any other method goes on to the real backend. */
-export async function answerRead(page: Page, path: string, answer: Answer): Promise<void> {
+export async function answerRead(page: Page, path: string | RegExp, answer: Answer): Promise<void> {
   await page.route(isPath(path), async (route: Route) => {
     const request = route.request()
     if (!READS.has(request.method())) return route.fallback()

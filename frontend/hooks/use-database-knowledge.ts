@@ -140,7 +140,7 @@ export function useDatabaseKnowledge() {
     }
   }
 
-  // Delete a database source
+  // Delete a database source. Throws after saying why, so the question that asked stays open.
   const deleteSource = async (sourceId: number) => {
     setLoading(true)
     try {
@@ -152,6 +152,7 @@ export function useDatabaseKnowledge() {
     } catch (err: any) {
       setError(err.message || 'Failed to delete database source')
       toast.error(err.message || 'Failed to delete database source')
+      throw err
     } finally {
       setLoading(false)
     }

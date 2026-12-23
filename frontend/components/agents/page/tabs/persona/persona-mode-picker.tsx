@@ -18,7 +18,7 @@ export function PersonaModePicker({ mode, onChange }: PersonaModePickerProps) {
     <fieldset className="flex flex-col gap-3 border-0 p-0">
       <legend className={cn('mb-1.5', SECTION_HEADING)}>{PERSONA_TITLE}</legend>
       <p className={`mb-1.5 text-xs text-muted-foreground ${READABLE_CLASS}`}>{PERSONA_LEAD}</p>
-      <TileGrid testId="persona-mode-grid">
+      <TileGrid tile="small" testId="persona-mode-grid">
         {PERSONA_MODES.map((option) => (
           <label
             key={option}

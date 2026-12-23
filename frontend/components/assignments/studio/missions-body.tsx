@@ -1,16 +1,14 @@
 'use client'
 
 /**
- * MissionsBody — the toolbar + view body for the Studio Missions queue.
- *
- * Used standalone on /missions (wrapped with editorial top) and inside
+ * MissionsBody — the toolbar + view body for the Studio Missions queue, inside
  * the Assignments hub flip-tab. Keeps view/filter/search state local.
  */
 
 import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useUser } from '@/lib/auth-hooks'
-import { LayoutGrid, LayoutList, Table2, Search, Target } from 'lucide-react'
+import { Target } from 'lucide-react'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMissions } from '@/hooks/use-missions-api'
@@ -21,15 +19,11 @@ import { displayStateLabel } from '@/lib/proactive/display-state'
 import { needsYouFirst } from '@/lib/proactive/row-status'
 import type { MissionResponse, RunState } from '@/types/missions'
 
-import { StatusHead } from './status-head'
 import { MissionCard } from './mission-card'
-import { MISSION_GROUPS } from './mission-groups'
+import { MissionGroupsView } from './mission-groups-view'
 import { MissionOwner, missionOwner } from './mission-owner'
-import { MissionRow } from './mission-row'
+import { MissionsToolbar, type ChipKey, type View } from './missions-toolbar'
 import { LIST_DID_NOT_LOAD, ListEmpty } from './list-empty'
-
-type View = 'grouped' | 'cards' | 'table'
-type ChipKey = 'all' | 'mine' | 'auto' | 'failed'
 
 const STATE_TONE: Record<RunState, 'ok' | 'err' | 'warn' | 'info' | 'run' | 'muted'> = {
   pending: 'muted',
@@ -77,13 +71,11 @@ function fmtTokens(n: number) {
 interface MissionsBodyProps {
   /** Limit the queries — smaller fetch when embedded in the hub. */
   limit?: number
-  /** Hide the status groups that have zero items (default true). */
-  hideEmptyGroups?: boolean
   /** Opens the new Mission form: the button on the card a workspace with no Missions sees. */
   onCreate?: () => void
 }
 
-export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: MissionsBodyProps) {
+export function MissionsBody({ limit = 100, onCreate }: MissionsBodyProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { user } = useUser()
@@ -135,111 +127,19 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: 
     return list
   }, [allMissions, chip, search, userKey])
 
+  // The person asked for some Missions, so no group may hide one (PRD-315 6.8).
+  const wanted = search.trim().toLowerCase()
+  const narrowedBy = chip === 'all' && wanted === '' ? null : `${chip} ${wanted}`
+
   const handleOpen = (id: string) => router.push(`/missions/${id}` as any)
 
   return (
     <>
-      {/* Toolbar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div className="view-toggle" role="group" aria-label="View">
-          <button
-            type="button"
-            className={view === 'grouped' ? 'on' : ''}
-            onClick={() => setPreferred('grouped')}
-          >
-            <LayoutList style={{ width: 11, height: 11 }} />
-            Grouped
-          </button>
-          <button
-            type="button"
-            className={view === 'cards' ? 'on' : ''}
-            onClick={() => setPreferred('cards')}
-          >
-            <LayoutGrid style={{ width: 11, height: 11 }} />
-            Cards
-          </button>
-          {!isPhone && (
-            <button
-              type="button"
-              className={view === 'table' ? 'on' : ''}
-              onClick={() => setPreferred('table')}
-            >
-              <Table2 style={{ width: 11, height: 11 }} />
-              Table
-            </button>
-          )}
-        </div>
-
-        <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-          {(
-            [
-              { k: 'all', l: 'All', c: counts.all },
-              { k: 'mine', l: 'Mine', c: counts.mine },
-              { k: 'auto', l: 'Auto-driven', c: counts.auto },
-              { k: 'failed', l: 'Failed only', c: counts.failed, tone: 'err' as const },
-            ] as { k: ChipKey; l: string; c: number; tone?: 'err' }[]
-          ).map((p) => {
-            const on = chip === p.k
-            return (
-              <button
-                key={p.k}
-                type="button"
-                className={`studio-pill ${on ? 'run' : p.tone ?? 'muted'}`}
-                onClick={() => setChip(p.k)}
-                style={{
-                  cursor: 'pointer',
-                  background: on ? 'var(--fg)' : undefined,
-                  color: on ? 'hsl(var(--background))' : undefined,
-                  padding: '4px 10px',
-                  fontSize: 10.5,
-                }}
-              >
-                {p.l}
-                <span style={{ opacity: 0.7, fontSize: 10 }}>{p.c}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: 'var(--paper)',
-              border: '1px solid hsl(var(--border))',
-              borderRadius: 6,
-              padding: '0 10px',
-              height: 28,
-              minWidth: 220,
-            }}
-          >
-            <Search style={{ width: 12, height: 12, color: 'var(--fg-3)' }} />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Find by name, ID, owner…"
-              style={{
-                border: 0,
-                outline: 'none',
-                background: 'transparent',
-                fontSize: 12,
-                color: 'var(--fg)',
-                flex: 1,
-              }}
-            />
-          </label>
-        </div>
-      </div>
+      <MissionsToolbar
+        view={view} onView={setPreferred} withTable={!isPhone}
+        chip={chip} onChip={setChip} counts={counts}
+        search={search} onSearch={setSearch}
+      />
 
       {/* Body: as tall as what it holds, so the page's room for the Ask Auto button comes after the last row. */}
       <div style={{ flex: '1 0 auto' }}>
@@ -280,11 +180,7 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: 
             No missions match this filter.
           </div>
         ) : view === 'grouped' ? (
-          <GroupedView
-            missions={filtered}
-            onOpen={handleOpen}
-            hideEmptyGroups={hideEmptyGroups}
-          />
+          <MissionGroupsView missions={filtered} narrowedBy={narrowedBy} onOpen={handleOpen} />
         ) : view === 'cards' ? (
           /* A class, not an inline grid: a media query cannot override an
              inline style, and this goes 1-up on a phone (PRD-246 US-004). */
@@ -296,53 +192,19 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: 
         ) : (
           <TableView missions={filtered} onOpen={handleOpen} />
         )}
+        <ListedOf listed={allMissions.length} total={missionData?.total} />
       </div>
     </>
   )
 }
 
-function GroupedView({
-  missions,
-  onOpen,
-  hideEmptyGroups,
-}: {
-  missions: MissionResponse[]
-  onOpen: (id: string) => void
-  hideEmptyGroups: boolean
-}) {
+/** The list holds the newest Missions only: says so when the workspace has more, so no group's count reads as the whole. */
+function ListedOf({ listed, total = listed }: { listed: number; total?: number }) {
+  if (total <= listed) return null
   return (
-    <>
-      {MISSION_GROUPS.map((g) => {
-        // PRD-268 US-W04: in each group, the Missions that need the person come first.
-        const items = needsYouFirst(missions.filter((m) => g.states.includes(m.state)))
-        if (items.length === 0 && hideEmptyGroups) return null
-        return (
-          <section key={g.label}>
-            <StatusHead pip={g.pip} label={g.label} count={items.length} />
-            {items.length === 0 ? (
-              <div
-                className="pg-panel"
-                style={{
-                  padding: 14,
-                  fontFamily: 'var(--font-geist-mono, monospace)',
-                  fontSize: 11.5,
-                  color: 'var(--fg-3)',
-                  marginBottom: 6,
-                }}
-              >
-                Nothing here.
-              </div>
-            ) : (
-              <div className="pg-panel" style={{ padding: 0, marginBottom: 6 }}>
-                {items.map((m) => (
-                  <MissionRow key={m.id} mission={m} onOpen={onOpen} />
-                ))}
-              </div>
-            )}
-          </section>
-        )
-      })}
-    </>
+    <p role="status" className="m-0 py-3 text-center text-sm text-muted-foreground">
+      Showing the newest {listed.toLocaleString()} of {total.toLocaleString()} Missions. The search and the filters look through these.
+    </p>
   )
 }
 

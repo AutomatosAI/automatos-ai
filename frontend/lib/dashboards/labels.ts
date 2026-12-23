@@ -105,7 +105,7 @@ export const REFRESHING = 'Refreshing'
 export const REFRESHED_JUST_NOW = 'Refreshed just now'
 export const HISTORY = 'History'
 export const DELETE = 'Delete'
-export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
+export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it. This cannot be undone.'
 export const HOW_THIS_IS_MADE = 'How this is made'
 /** "Refreshed 2 min ago". */
 export function refreshedAgo(when: string): string {
@@ -572,6 +572,8 @@ export const NOTHING_CONNECTED_LINE =
 export const CONNECT_TELEMETRY_CTA = 'Connect Prometheus or Loki in Tools & Integrations'
 export const DRAFTED_WITH_AUTO = 'Drafted with Auto'
 export const AI_ASSISTED_TRIAGE = 'AI-assisted alert triage'
+/** An alert's state when its feed's source failed too many times in a row to check its rule (`alert_kind: no_data`). */
+export const ALERT_NO_DATA = 'No data'
 export const DRAFT = 'Draft'
 export const YOU_SEE_FIGURES = 'You see the figures. Auto does not.'
 export const NO_DRAFT_MADE = 'No draft was made, so there is nothing to save or discard.'

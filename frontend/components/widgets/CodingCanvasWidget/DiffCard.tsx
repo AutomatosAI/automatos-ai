@@ -7,7 +7,7 @@
  * Renders one SDK permission prompt: a file edit shows an in-bundle Monaco DIFF
  * (old vs proposed content — no new heavy dep; @monaco-editor/react is already
  * bundled and exports DiffEditor); a bare permission (e.g. Bash) shows the tool.
- * Approve applies / Deny reverts + informs the session (the panel wires the
+ * Approve applies / Reject reverts + informs the session (the panel wires the
  * `onDecide` callback to the session). An auto-accepted card renders resolved
  * with a visible "auto-accepted" badge rather than action buttons.
  */
@@ -15,8 +15,10 @@
 import dynamic from 'next/dynamic'
 import { Check, X, Loader2 } from 'lucide-react'
 
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { APPROVE, REJECT } from '@/lib/governance/approval-words'
 import type { ApprovalCard, ApprovalDecision } from './diffApproval'
 
 // Monaco diff editor — SSR-unsafe, so dynamic like CodeEditor. Already bundled.
@@ -81,19 +83,21 @@ export function DiffCard({ card, onDecide }: DiffCardProps) {
           <Button
             size="sm"
             variant="outline"
+            className={TOUCH_TARGET}
             onClick={() => onDecide(card.requestId, 'deny')}
             data-testid="diff-deny"
           >
             <X className="mr-1 h-3.5 w-3.5" />
-            Deny
+            {REJECT}
           </Button>
           <Button
             size="sm"
+            className={TOUCH_TARGET}
             onClick={() => onDecide(card.requestId, 'approve')}
             data-testid="diff-approve"
           >
             <Check className="mr-1 h-3.5 w-3.5" />
-            Approve
+            {APPROVE}
           </Button>
         </div>
       )}
@@ -113,7 +117,7 @@ function StatusBadge({ card }: { card: ApprovalCard }) {
     return <Badge variant="secondary">approved</Badge>
   }
   if (card.status === 'denied') {
-    return <Badge variant="destructive">denied</Badge>
+    return <Badge variant="destructive">rejected</Badge>
   }
   return <Badge variant="outline">pending</Badge>
 }

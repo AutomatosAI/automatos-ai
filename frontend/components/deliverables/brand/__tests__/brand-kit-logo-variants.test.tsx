@@ -40,14 +40,16 @@ vi.mock('@/lib/api-client', () => {
 })
 
 import { apiClient } from '@/lib/api-client'
-import { BrandKitDesign } from '../brand-kit-design'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import { BRAND_CARD_IDS } from '../brand-kit-card-ids'
+import { BrandKitCards } from '../brand-kit-cards'
 import { useBrandKitForm } from '../use-brand-kit-form'
 
 const api = apiClient as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 function Harness() {
   const form = useBrandKitForm()
-  return <BrandKitDesign form={form} canEdit />
+  return <BrandKitCards form={form} canEdit cards={useCardState(BRAND_CARD_IDS, 'open')} />
 }
 
 beforeEach(() => {
@@ -74,6 +76,9 @@ describe('the logo variants', () => {
     expect(await within(section).findByAltText('Logo for dark backgrounds')).toHaveAttribute('src', 'blob:variant')
 
     fireEvent.click(within(section).getByRole('button', { name: /Remove/ }))
+    const question = screen.getByRole('alertdialog', { name: 'Remove the logo for dark backgrounds?' })
+    expect(api.delete).not.toHaveBeenCalled()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/documents/brand-kit/logo-dark'))
     expect(await within(section).findByRole('button', { name: /Upload logo for dark backgrounds/ })).toBeInTheDocument()
   })

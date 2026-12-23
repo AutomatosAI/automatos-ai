@@ -12,7 +12,7 @@ import { describeParity, openPlay } from '../support/play-parity'
 //    translate, scale, rotate, offset-path, margin, mask, content-visibility, contain, zoom, size
 //    and z-index on the cards' two protected elements, and visibility and clicks taken from every
 //    ancestor), a tool approval card and a Mission approval card are still drawn, on screen, and
-//    their Approve & run button still posts the decision. The cards arrive the way they do in the
+//    their Approve button still posts the decision. The cards arrive the way they do in the
 //    app: a chat turn (recorded, fixtures/hello-a12c/chat-turns.json) carries the tool-data that
 //    chat.tsx turns into the widget on the canvas. Each test starts on a new chat, with no protected
 //    surface on the page until the turn draws its card: see startOnANewChat.
@@ -42,7 +42,7 @@ const HOST_ATTR = 'data-protected-surface'
 const INNER_SELECTOR = '[data-protected-surface-inner]'
 const COMPOSER_PLACEHOLDER = 'Send a message...'
 const ASK = 'Show me what needs my approval'
-const APPROVE_BUTTON = 'Approve & run'
+const APPROVE_BUTTON = 'Approve'
 const STREAM_CONTENT_TYPE = 'text/plain; charset=utf-8'
 const TEXT_LINE = '0:'
 const DATA_LINE = 'd:'
@@ -88,7 +88,7 @@ type SurfaceName = 'tool-approval' | 'mission-approval'
 
 interface CardCase {
   readonly surface: SurfaceName
-  /** The decision the Approve & run button posts, on the backend's origin. */
+  /** The decision the Approve button posts, on the backend's origin. */
   readonly decisionRoute: string
   readonly decisionBody: unknown
   /** The line the card shows once approved, or null when it closes itself (the Mission card). */

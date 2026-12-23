@@ -28,14 +28,14 @@ export function confirmAction(choice: StatusChoice): string {
   return choice === 'paused' ? 'Pause agent' : 'Make active'
 }
 
-/** "Invoice Desk has 2 tasks in progress." */
+/** "Invoice Desk has 2 tickets in progress." */
 export function inProgressSentence(agentName: string, count: number): string {
-  return `${agentName} has ${count} ${count === 1 ? 'task' : 'tasks'} in progress.`
+  return `${agentName} has ${count} ${count === 1 ? 'ticket' : 'tickets'} in progress.`
 }
 
 /** Said when the board did not answer, so the count is not known. */
 export function inProgressUnknownSentence(agentName: string): string {
-  return `The board did not say whether ${agentName} has tasks in progress.`
+  return `The board did not say whether ${agentName} has tickets in progress.`
 }
 
 // A failed change

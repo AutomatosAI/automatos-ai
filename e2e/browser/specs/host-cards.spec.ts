@@ -7,7 +7,7 @@ import { watchPage } from '../support/watch'
 //
 // The host-cards hello theme (fixtures/hello-a12a) renders the SDK's HeaderUtilities in its frame's
 // header, and its route /x/hello-a12a places the SDK's ToolApproval for one grant. The card is the
-// host's own protected surface, and Approve & run posts the host's own decision (answered here),
+// host's own protected surface, and Approve posts the host's own decision (answered here),
 // after which the card shows the host's outcome line and the theme hears 'approved' through
 // onDecided. The theme imports nothing of the host but the SDK.
 
@@ -19,9 +19,12 @@ const GRANT_ID = 12101
 const GRANT_ROUTE = '**/api/v1/approval-grants/*/grant'
 const GRANT_PATH = `/api/v1/approval-grants/${GRANT_ID}/grant`
 const GRANT_ANSWER = { grant: { id: GRANT_ID, status: 'granted', details: {} } }
-const ACTION = 'platform_delete_document'
+/** The card leads with the action in words; the tool's own name is under Details (PRD-315 7.1). */
+const ACTION = 'Delete the document'
+const TOOL_NAME = 'platform_delete_document'
+const DETAILS_BUTTON = 'Details'
 const HELP_BUTTON = 'Help & documentation'
-const APPROVE_BUTTON = 'Approve & run'
+const APPROVE_BUTTON = 'Approve'
 /** The host's outcome line for a grant whose answer reports no run (ToolApprovalWidget executedOutcomeLine). */
 const APPROVED_LINE = 'Approved.'
 const APPROVED = 'approved'
@@ -58,6 +61,9 @@ test.describe("a theme places the host's cards", () => {
     await expect(card).toHaveCount(1)
     await expect(card).toBeVisible()
     await expect(card).toContainText(ACTION)
+    await expect(card).not.toContainText(TOOL_NAME)
+    await card.getByRole('button', { name: DETAILS_BUTTON, exact: true }).click()
+    await expect(card).toContainText(TOOL_NAME)
     await expect(route.getByTestId('hello-a12a-decision')).toHaveText(WAITING)
 
     await card.getByRole('button', { name: APPROVE_BUTTON }).click()

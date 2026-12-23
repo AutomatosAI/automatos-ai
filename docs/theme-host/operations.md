@@ -269,7 +269,7 @@ A failed pull changes no revocation and keeps the revoked keys it had. The error
 | `off` | Off | Off (switching it on is refused, 409) | Off |
 
 Any other value of `THEMES_PRIVATE_UPLOAD` reads as `off`, and the server logs a warning. A workspace owner or admin
-changes the workspace setting in **Settings › Themes**, or with `PUT /api/themes/settings`
+changes the workspace setting in **Settings › Workspace › Appearance**, or with `PUT /api/themes/settings`
 (`{"privateUploads": "on" | "off" | null}`; `null` goes back to the default). `GET /api/themes/settings` answers what
 applies: `privateUploads.effective` is `on`, `off` or `admins`, beside the stored setting, its default and the platform
 switch.
@@ -287,7 +287,7 @@ The scan report is stored with each package (`theme_packages.scan_report`). Wher
 
 | Where | What it shows |
 |---|---|
-| The answer of `POST /api/themes/import` and `POST /api/marketplace/themes/submit`, and the scan report in **Install theme** and **Publish theme** | The verdict and every check but the AI code read |
+| The answer of `POST /api/themes/import` and `POST /api/marketplace/themes/submit`, and the scan report in **Add theme** and **Publish theme** | The verdict and every check but the AI code read |
 | `GET /api/themes/installs/{installId}/compare/{packageId}` | The two verdicts, and each top-level field that changed (still without the AI code read) |
 | `GET /api/admin/themes/{packageId}/report` and the report in `/admin/themes` | The whole report |
 

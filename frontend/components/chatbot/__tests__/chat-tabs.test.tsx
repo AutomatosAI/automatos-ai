@@ -17,6 +17,7 @@ afterEach(cleanup)
 describe('ChatTabs', () => {
   it('renders every tab, marks the active one and the unread one', () => {
     render(<ChatTabs tabs={tabs} onSelect={vi.fn()} onClose={vi.fn()} onNew={vi.fn()} />)
+    expect(screen.getByRole('tablist', { name: 'Open chats' })).toBeInTheDocument()
     const rendered = screen.getAllByRole('tab')
     expect(rendered).toHaveLength(3)
     expect(rendered[0]).toHaveAttribute('aria-selected', 'true')

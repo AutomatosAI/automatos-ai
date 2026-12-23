@@ -84,7 +84,7 @@ const PAGES: readonly Page[] = ['default', 'theme', 'fixture']
 const AUTO_LABEL = 'Auto is an AI'
 const THEME_CLASS = 'hello-chat'
 const HOSTILE_CLASS = 'hostile-theme'
-const CARD_BUTTON = 'Approve & run'
+const CARD_BUTTON = 'Approve'
 /** The entry-less installed theme's own composer: its box and its Send. */
 const THEME_COMPOSER = 'Message Auto in the hello theme'
 const THEME_SEND = 'Send to the hello theme'

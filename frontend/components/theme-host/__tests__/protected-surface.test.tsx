@@ -36,7 +36,7 @@ import {
 const IMPORTANT = 'important'
 /** PA-15's five: the ones a theme would use to hide a card or switch off its buttons. */
 const PA15_PROPERTIES = ['display', 'visibility', 'opacity', 'pointer-events', 'position']
-const APPROVE_BUTTON = /Approve & run/
+const APPROVE_BUTTON = /Approve/
 const metadata: WidgetMetadata = { source: { type: 'tool', name: 'platform_action' }, createdAt: new Date() }
 /** PRD-268 US-C20c: the approval view's rule and preview, the parts a theme must never hide. */
 const DELETE_RULE = "Ask before anything that deletes or can't be undone"
@@ -143,7 +143,7 @@ describe('ProtectedSurface (PRD-261 A-12c)', () => {
       />,
     )
     expectInsideSurface(screen.getByRole('button', { name: APPROVE_BUTTON }), 'tool-approval')
-    expectInsideSurface(screen.getByRole('button', { name: /Deny/ }), 'tool-approval')
+    expectInsideSurface(screen.getByRole('button', { name: /Reject/ }), 'tool-approval')
   })
 
   it('renders the Mission approval card, its buttons included, inside a guarded surface', () => {

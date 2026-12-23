@@ -1,20 +1,24 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FigureLine } from '@/components/shared/figure-line'
 import { apiClient } from "@/lib/api-client"
 import { AddProjectDialog } from './add-project-dialog'
+import { DeleteProjectQuestion } from './delete-questions'
 import { CodeGraphVisualization } from './CodeGraphVisualization'
 import { NoProjectsCard, type ProjectsRead } from './no-projects-card'
+import { codeFigures } from './section-figures'
 import { 
-  Database, FileCode, Search, GitBranch, Trash2, RotateCw,
+  Database, Search, GitBranch, Trash2, RotateCw,
   Activity, TrendingUp, Loader2, CheckCircle2, XCircle,
-  Code2, FunctionSquare, FileSearch, Network
+  FunctionSquare, FileSearch, Network
 } from 'lucide-react'
 
 interface Project {
@@ -58,6 +62,7 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
   // Before the first answer there is nothing to say about how many projects there are.
   const [projectsRead, setProjectsRead] = useState<ProjectsRead>('reading')
   const [error, setError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<Project | null>(null)
   
   // Search state
   const [selectedProject, setSelectedProject] = useState<string>('')
@@ -171,22 +176,15 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
     }
   }
 
-  const handleDeleteProject = async (projectId: number) => {
-    if (!confirm('Are you sure you want to delete this project? This action cannot be undone.')) {
-      return
-    }
-
+  // Once the question is answered (PRD-315 8.5). A refusal is said, then keeps the question open.
+  const handleDeleteProject = async (project: Project) => {
     try {
-      setLoading(true)
-      setError(null)
-      await apiClient.codegraphDeleteProject(projectId)
-      await loadProjects()
+      await apiClient.codegraphDeleteProject(project.id)
     } catch (e: any) {
-      setError(e?.message || 'Failed to delete project')
-      console.error('Error deleting project:', e)
-    } finally {
-      setLoading(false)
+      toast.error(`${project.name} was not deleted`, { description: e?.message || 'Try again in a moment.' })
+      throw e
     }
+    await loadProjects()
   }
 
   const handleReindex = async (projectId: number) => {
@@ -201,15 +199,6 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
       console.error('Error re-indexing:', e)
       await loadProjects() // Reload to get real status on error
     }
-  }
-
-  // Calculate stats
-  const stats = {
-    totalProjects: projects.length,
-    totalFiles: projects.reduce((sum, p) => sum + p.total_files, 0),
-    totalSymbols: projects.reduce((sum, p) => sum + p.total_symbols, 0),
-    totalRelationships: projects.reduce((sum, p) => sum + (p.total_relationships || 0), 0),  // NEW
-    activeProjects: projects.filter(p => p.status === 'active').length
   }
 
   const header = (
@@ -234,84 +223,8 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
     <div className="codegraph-panel space-y-6">
       {header}
 
-      {/* Header Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                  <Database className="w-5 h-5 text-info" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-bold leading-none">{stats.totalProjects}</div>
-                  <div className="text-sm text-muted-foreground truncate">Projects</div>
-                </div>
-              </div>
-              <div className="shrink-0 text-right text-xs text-info">
-                Active repositories
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                  <FileCode className="w-5 h-5 text-success" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-bold leading-none">{stats.totalFiles.toLocaleString()}</div>
-                  <div className="text-sm text-muted-foreground truncate">Files Indexed</div>
-                </div>
-              </div>
-              <div className="shrink-0 text-right text-xs text-success">
-                Source files tracked
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                  <Code2 className="w-5 h-5 text-agent" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-bold leading-none">{(stats.totalSymbols / 1000).toFixed(1)}K</div>
-                  <div className="text-sm text-muted-foreground truncate">Code Symbols</div>
-                </div>
-              </div>
-              <div className="shrink-0 text-right text-xs text-agent">
-                Functions &amp; classes
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                  <Network className="w-5 h-5 text-warning" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-2xl font-bold leading-none">{(stats.totalRelationships / 1000).toFixed(1)}K</div>
-                  <div className="text-sm text-muted-foreground truncate">Relationships</div>
-                </div>
-              </div>
-              <div className="shrink-0 text-right text-xs text-warning">
-                Code connections
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <DeleteProjectQuestion target={deleting} onClose={() => setDeleting(null)} onDelete={handleDeleteProject} />
+      <FigureLine label="Code graph figures" figures={codeFigures(projects)} />
 
       {/* Error Display */}
       {error && (
@@ -419,7 +332,7 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
                     <Button 
                       size="sm" 
                       variant="outline"
-                      onClick={() => handleDeleteProject(project.id)}
+                      onClick={() => setDeleting(project)}
                       disabled={loading}
                       title="Delete this project" aria-label="Delete this project"
                     >

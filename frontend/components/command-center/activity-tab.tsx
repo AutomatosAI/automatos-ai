@@ -32,11 +32,11 @@ import { useAddressStatus } from './use-address-status'
 
 type Density = 'cards' | 'table'
 
-// PRD-292 §4.7: the feed's `task` rows are board tickets (services/activity_service.py), so the pill says Tasks.
+// PRD-292 §4.7: the feed's `task` rows are board tickets (services/activity_service.py), so the pill says Tickets.
 const TYPE_FILTERS: { key: string; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'routine', label: 'Routines' },
-  { key: 'task', label: 'Tasks' },
+  { key: 'task', label: 'Tickets' },
   { key: 'mission', label: 'Missions' },
   { key: 'chat', label: 'Chats' },
   { key: 'recipe', label: 'Playbooks' },

@@ -1,4 +1,4 @@
-/** PRD-252 R1 — an approval row in Needs you opens the ticket at its approval, with Grant and Deny there. */
+/** PRD-252 R1 — an approval row in Needs you opens the ticket at its approval, with Approve and Reject there. */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 
@@ -10,7 +10,7 @@ vi.mock('@/hooks/use-approval-grants', () => ({
     return { data: { grants: pending.grants } }
   },
 }))
-vi.mock('@/components/command-center/governance/approvals-inbox', () => ({
+vi.mock('@/components/command-center/governance/grant-card', () => ({
   GrantCard: ({ grant }: { grant: { reason: string } }) => <div>{grant.reason}</div>,
 }))
 

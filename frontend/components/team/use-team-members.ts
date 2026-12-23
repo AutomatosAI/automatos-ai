@@ -3,9 +3,10 @@
 /**
  * The team page's data: the current workspace's members and pending invitations, and the
  * actions on them (revoke an invitation, change a role, remove a member). Each action reloads
- * both lists when it succeeds. Moved out of team-management.tsx unchanged.
+ * both lists when it succeeds, and says so when it was refused.
  */
 import { useState, useEffect } from 'react'
+import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { isEnterprise } from '@/lib/auth-edition'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
@@ -61,12 +62,14 @@ function useTeamRoster(workspaceId: string | null) {
     return { members, pendingInvites, loadingMembers, error, fetchMembers }
 }
 
-/** Revoke, role change and remove; each asks first where it destroys, then reloads the roster. */
+/**
+ * Revoke, role change and remove; each reloads the roster. Revoke and remove are asked about where their buttons are
+ * (PRD-315 8.5), and reject when they were refused, after saying so, so the question can stay open.
+ */
 function useMemberActions(workspaceId: string | null, fetchMembers: () => Promise<void>) {
     const changeRole = useStepUp(patchMemberRole)
 
     const handleRevokeInvite = async (invitationId: number) => {
-        if (!confirm("Revoke this pending invitation?")) return
         try {
             await apiClient.request(`/api/workspaces/${workspaceId}/team/invitations/${invitationId}`, {
                 method: 'DELETE',
@@ -74,7 +77,8 @@ function useMemberActions(workspaceId: string | null, fetchMembers: () => Promis
             fetchMembers()
         } catch (err) {
             console.error("Failed to revoke invitation:", err)
-            alert("Failed to revoke invitation")
+            toast.error('The invitation was not revoked', { description: themeErrorMessage(err) })
+            throw err
         }
     }
 
@@ -86,13 +90,11 @@ function useMemberActions(workspaceId: string | null, fetchMembers: () => Promis
         } catch (err) {
             console.error("Failed to update role:", err)
             // The server's sentence, the closed confirmation, or "couldn't confirm it's you".
-            alert(themeErrorMessage(err))
+            toast.error(themeErrorMessage(err))
         }
     }
 
     const handleRemoveMember = async (memberId: number) => {
-        if (!confirm("Are you sure you want to remove this member?")) return
-
         try {
             await apiClient.request(`/api/workspaces/${workspaceId}/team/members/${memberId}`, {
                 method: 'DELETE'
@@ -100,7 +102,8 @@ function useMemberActions(workspaceId: string | null, fetchMembers: () => Promis
             fetchMembers()
         } catch (err) {
             console.error("Failed to remove member:", err)
-            alert("Failed to remove member")
+            toast.error('The member was not removed', { description: themeErrorMessage(err) })
+            throw err
         }
     }
 

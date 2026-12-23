@@ -3,8 +3,9 @@
  * the Runtime section's parts (runtime profile, a lean agent's allowed models, memory profile, session tools).
  *
  * The page's two contexts are stand-ins: `useAgentPage()` answers the agent's id, its saved session gaps and
- * whether the person may edit; `useSettingsDraft()` holds the settings form in React state and records every
- * `setRuntimeField` and `setModelConfig`. "save" reads what the page's Save would send for these fields:
+ * whether the person may edit; `useSettingsDraft()` holds the settings form in React state, with the form it
+ * started from as the saved one, and records every `setRuntimeField` and `setModelConfig`. "save" reads what
+ * the page's Save would send for these fields:
  * `runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields))`, the fragment the settings draft's
  * `agentUpdatePayload` spreads into `configuration`, and the model_config whole.
  *
@@ -15,6 +16,9 @@
  * answer on whether the model takes a thinking level (`useThinkingSupport`, tested with Settings → Auto): the
  * test says it (`thinkingSupport`, 'unsupported' unless given), and the form's `thinking_level` is written
  * through `setField`.
+ *
+ * PRD-315 6.5: most of the tab's cards start closed. A test that reads what is in them has them open, as a person
+ * who pressed "Open all" before (`cards`, 'open' unless given); `cards: 'start'` draws the tab as it is first seen.
  */
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { render } from '@testing-library/react'
@@ -119,10 +123,13 @@ export interface RenderOptions {
   readonly modelConfig?: Detail
   readonly sessionToolGaps?: readonly unknown[] | null
   readonly canEdit?: boolean
+  readonly systemAgent?: boolean
   /** The stand-in's answer for session mode (ignored with `realSessionMode`). */
   readonly sessionMode?: SessionModeStandIn
   /** Whether the model shown takes a thinking level, as the catalogue would answer ('unsupported' unless given). */
   readonly thinkingSupport?: ThinkingSupport
+  /** Which cards are open: all of them (unless given), as a first visit has them, or as this browser kept them. */
+  readonly cards?: 'open' | 'start' | 'kept'
   /** Wraps the page, e.g. in a QueryClientProvider for the real session mode read. */
   readonly wrapper?: ComponentType<{ children: ReactNode }>
 }
@@ -137,6 +144,15 @@ export interface RenderedModelTab {
 }
 
 export const DEFAULT_AGENT_ID = 7
+
+/** Where this browser keeps which of the tab's cards are open. */
+export const KEPT_CARDS_KEY = 'automatos-open-cards.agent.model'
+const CARD_IDS = ['runtime', 'folder', 'profiles', 'temperature', 'max_tokens', 'advanced', 'session-tools']
+
+function setCards(cards: RenderOptions['cards'] = 'open') {
+  if (cards === 'start') window.localStorage.removeItem(KEPT_CARDS_KEY)
+  if (cards === 'open') window.localStorage.setItem(KEPT_CARDS_KEY, JSON.stringify(Object.fromEntries(CARD_IDS.map((id) => [id, true]))))
+}
 
 type FormRuntimeFields = ReturnType<RuntimeModule['runtimeFieldsFromConfiguration']>
 
@@ -154,18 +170,24 @@ interface PageProps {
 
 function Page({ loaded, options, spies }: PageProps) {
   const { ModelTab, runtime, stand } = loaded
-  const [form, setForm] = useState<StandInForm>(() => ({
+  const [saved] = useState<StandInForm>(() => ({
     model_config: { ...(options.modelConfig ?? {}) },
     runtime_fields: runtime.runtimeFieldsFromConfiguration(options.configuration ?? {}),
     thinking_level: typeof options.configuration?.thinking_level === 'string' ? options.configuration.thinking_level : 'off',
   }))
+  const [form, setForm] = useState<StandInForm>(saved)
   stand.agentPage = {
     agentId: options.agentId ?? DEFAULT_AGENT_ID,
-    agent: { session_tool_gaps: options.sessionToolGaps ?? null },
+    agent: {
+      session_tool_gaps: options.sessionToolGaps ?? null,
+      configuration: options.configuration ?? {},
+      is_system_agent: options.systemAgent ?? false,
+    },
     canEdit: options.canEdit ?? true,
   }
   stand.draft = {
     form,
+    saved,
     setField: (key: string, value: unknown) => {
       spies.setField(key, value)
       setForm((prev) => ({ ...prev, [key]: value }))
@@ -196,6 +218,7 @@ export function renderModelTab(loaded: LoadedModelTab, options: RenderOptions = 
   const spies: RenderedModelTab = { setRuntimeField: vi.fn(), setModelConfig: vi.fn(), setField: vi.fn(), onSave: vi.fn() }
   loaded.stand.sessionMode = options.sessionMode ?? { on: true, failed: false }
   loaded.stand.thinking = { support: options.thinkingSupport ?? 'unsupported', retry: vi.fn() }
+  setCards(options.cards)
   render(<Page loaded={loaded} options={options} spies={spies} />, options.wrapper ? { wrapper: options.wrapper } : undefined)
   return spies
 }

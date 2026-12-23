@@ -122,11 +122,11 @@ Sources: [frontend/tailwind.config.ts:3-33](), [frontend/tailwind.config.ts:46-1
 
 ## 19.5. Navigation & Layout
 
-The shared provider tree mounts `GlobalSearch` alongside the page content [frontend/components/providers.tsx:127-140](). The global search hook defines core navigation results, including routes for Agents, Chat, Analytics, Marketplace, Settings, and Command Center [frontend/hooks/use-global-search.ts:36-55](). It can also add pages from the active theme’s navigation registry [frontend/hooks/use-global-search.ts:60-66]().
+The shared provider tree mounts `GlobalSearch` alongside the page content [frontend/components/providers.tsx:127-140](). The global search lists the pages of the menu the server sends (`GET /api/menu`), entries and sub-entries, under the names the menu gives them [frontend/lib/menu/pages.ts](). It adds the Settings sections and settings the person may open [frontend/components/shared/settings-results.tsx](), and the active theme’s own pages [frontend/hooks/use-global-search.ts](). The browser tab says the same names [frontend/components/layout/page-title.tsx]().
 
 For sidebars, headers, mobile navigation, profile menus, role-based filtering, and Studio menu configuration, see [Navigation & Layout](#19.5).
 
-Sources: [frontend/components/providers.tsx:127-140](), [frontend/hooks/use-global-search.ts:36-55](), [frontend/hooks/use-global-search.ts:60-66]()
+Sources: [frontend/components/providers.tsx:127-140](), [frontend/hooks/use-global-search.ts](), [frontend/lib/menu/pages.ts](), [frontend/components/layout/page-title.tsx]()
 
 ---
 

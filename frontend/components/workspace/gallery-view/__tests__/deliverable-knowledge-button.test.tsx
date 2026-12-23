@@ -4,7 +4,7 @@
  * Only documents offer it; a picture or an agent report does not.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
@@ -52,7 +52,6 @@ function actions(deliverable: typeof INVOICE) {
       deliverable={deliverable}
       downloadUrl={deliverable.preview_url}
       downloading={false}
-      deleting={false}
       onDownload={() => {}}
       onOpenInExplorer={() => {}}
       onDelete={() => {}}
@@ -93,6 +92,7 @@ describe('DeliverableKnowledgeButton', () => {
     expect(screen.queryByRole('button', { name: /Add to Knowledge/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove from Knowledge' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/deliverables/d-invoice-1/knowledge', { method: 'DELETE' }))
   })

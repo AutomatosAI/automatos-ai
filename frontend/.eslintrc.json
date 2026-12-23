@@ -1,6 +1,7 @@
 {
   "extends": ["next/core-web-vitals"],
   "rules": {
+    "no-alert": "error",
     "jsx-a11y/control-has-associated-label": [
       "error",
       {

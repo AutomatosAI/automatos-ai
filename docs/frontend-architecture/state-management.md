@@ -198,7 +198,7 @@ graph TD
     style M fill:#fcc,stroke:#333,stroke-width:2px
     style N fill:#fcc,stroke:#333,stroke-width:2px
 ```
-This diagram illustrates the data flow on an agent's page (`/agents/<id>`). The page reads the agent (`useAgent`, polled every 10 seconds), its model configuration and the agent list with the agents that cannot run. General, Model and Tools share one settings draft (`useSettingsDraft`); Persona and Heartbeat each register a part of their own (`useDraftPart`). One press of Save runs every changed part, sending only what changed, and the mutations invalidate the agent's queries so the page reads them again. Switches on Capabilities save at once and are not part of Save. The contract is `frontend/components/agents/page/README.md`.
+This diagram illustrates the data flow on an agent's page (`/agents/<id>`). The page reads the agent (`useAgent`, polled every 10 seconds), its model configuration and the agent list with the agents that cannot run. General, Model and Tools share one settings draft (`useSettingsDraft`); Persona, Capabilities and Heartbeat register their own parts (`useDraftPart`). One press of Save runs every changed part, sending only what changed, and the mutations invalidate the agent's queries so the page reads them again. The contract is `frontend/components/agents/page/README.md`.
 
 Sources: [frontend/hooks/use-page-api.ts:10-34](), [frontend/components/providers.tsx:78-85](), [frontend/hooks/use-agent-api.ts:100-507](), [frontend/hooks/use-unified-analytics.ts:46-296](), [frontend/hooks/use-model-api.ts:10-57](), [frontend/hooks/use-skills-api.ts:10-36]()
 

@@ -1,17 +1,21 @@
 'use client'
 
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { Mail, Clock, X } from 'lucide-react'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import type { PendingInvitation } from './team-types'
 
 interface PendingInvitationsProps {
     pendingInvites: PendingInvitation[]
-    onRevoke: (invitationId: number) => void
+    /** Rejects when it was refused, after saying so. */
+    onRevoke: (invitationId: number) => Promise<void>
 }
 
-/** The "Pending invitations (n)" card: each invitation's email, role and expiry, with Revoke. */
+/** The "Pending invitations (n)" card: each invitation's email, role and expiry, with Revoke, which asks first (PRD-315 8.5). */
 export function PendingInvitations({ pendingInvites, onRevoke }: PendingInvitationsProps) {
+    const [revoking, setRevoking] = useState<PendingInvitation | null>(null)
     return (
         <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -41,7 +45,7 @@ export function PendingInvitations({ pendingInvites, onRevoke }: PendingInvitati
                         <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => onRevoke(inv.id)}
+                            onClick={() => setRevoking(inv)}
                             className="text-muted-foreground hover:text-red-400 hover:bg-red-400/10"
                             title="Revoke invitation"
                         >
@@ -51,6 +55,16 @@ export function PendingInvitations({ pendingInvites, onRevoke }: PendingInvitati
                     </div>
                 ))}
             </div>
+            {revoking && (
+                <DeleteConfirmation
+                    open
+                    onOpenChange={(next) => !next && setRevoking(null)}
+                    title={`Revoke the invitation to ${revoking.email}?`}
+                    description="The link they were sent stops working. This cannot be undone, but you can send them a new invitation."
+                    confirmLabel="Revoke"
+                    onConfirm={() => onRevoke(revoking.id)}
+                />
+            )}
         </motion.div>
     )
 }

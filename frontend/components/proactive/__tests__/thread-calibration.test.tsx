@@ -117,7 +117,7 @@ describe('the calibration card from the part', () => {
     expect(screen.getByTestId('the-message')).toHaveAttribute('data-part-types', '')
     expect(within(card()).getByText(BAKERY)).toBeInTheDocument()
     expect(within(card()).getByText('from 6 Deliverables')).toBeInTheDocument()
-    expect(within(card()).getByText('from 2 Conversations')).toBeInTheDocument()
+    expect(within(card()).getByText('from 2 Chats')).toBeInTheDocument()
     OFFERS.forEach((offer) => expect(within(card()).getByText(offer)).toBeInTheDocument())
     expect(screen.getByRole('button', { name: SOUNDS_RIGHT })).toBeEnabled()
     expect(screen.getByRole('button', { name: SOMETHING_OFF })).toBeEnabled()

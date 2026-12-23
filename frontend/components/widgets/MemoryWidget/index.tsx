@@ -183,7 +183,7 @@ export function MemoryWidget({
             <MemoryList
               memories={displayMemories}
               onDelete={handleDelete}
-              emptyMessage="No memories were injected into this conversation"
+              emptyMessage="No memories were used in this chat"
               showRelevance
             />
           </TabsContent>
@@ -192,7 +192,7 @@ export function MemoryWidget({
             <MemoryList
               memories={displayMemories}
               onDelete={handleDelete}
-              emptyMessage="No memories have been stored from this conversation"
+              emptyMessage="No memories have been stored from this chat"
               showRelevance={false}
             />
           </TabsContent>

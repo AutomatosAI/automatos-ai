@@ -35,21 +35,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import {
   Select,
   SelectContent,
@@ -246,12 +237,14 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
     }
   }, [workspace?.id, isNew, skillId, name, content, description, category, tagList, acknowledgeWarnings, createWorkspaceSkill, updateWorkspaceSkill, onClose, toast])
 
+  /** Rejects when it was refused, after the hook has said why, which keeps the question open to try again. */
   const handleDelete = useCallback(async () => {
     if (!workspace?.id || skillId === null) return
     setSaving(true)
     const ok = await deleteWorkspaceSkill(workspace.id, skillId)
     setSaving(false)
-    if (ok) onClose(true)
+    if (!ok) throw new Error('The skill was not deleted.')
+    onClose(true)
   }, [workspace?.id, skillId, deleteWorkspaceSkill, onClose])
 
   const handleAssign = useCallback(async () => {
@@ -494,26 +487,15 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this skill?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently removes the skill from your workspace and unassigns it from any agents.
-              {skill?.forked_from_skill_id && ' The original marketplace skill will still be available to re-install.'}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteConfirmation
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Delete the skill ${skill?.name ?? ''}?`}
+        description={`It is deleted from this workspace, and every agent that uses it loses it. This cannot be undone.${
+          skill?.forked_from_skill_id ? ' The Marketplace skill it was copied from can still be added.' : ''
+        }`}
+        onConfirm={handleDelete}
+      />
     </>
   )
 }

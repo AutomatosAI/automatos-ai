@@ -10,8 +10,8 @@ import { recordLength, takePictures } from '../support/page-lengths/pictures'
 // measured in screens of scrolling, and it fails over its limit. Every page opened is also saved as a
 // picture, light and dark, on a desktop and on a phone, whether it passes or not (page-pictures/).
 
-/** The buttons that answer an approval or take the answer back (command-center/governance/approvals-inbox.tsx). */
-const ACTS_ON_AN_APPROVAL = /^(Grant|Deny|Revoke|Approve|Reject)\b/
+/** The buttons that answer an approval or take the answer back (command-center/governance/grant-card.tsx). */
+const ACTS_ON_AN_APPROVAL = /^(Approve|Reject|Revoke|Grant|Deny)\b/
 /** Between two presses of a list's Show more. */
 const SHOW_MORE_GAP_MS = 100
 
@@ -61,8 +61,8 @@ test.describe('the length of a page', { tag: '@lengths' }, () => {
       expect(await rows.count()).toBe(EXPIRED_APPROVALS)
     }).toPass({ intervals: [SHOW_MORE_GAP_MS] })
     await expect(expired.getByRole('button', { name: ACTS_ON_AN_APPROVAL })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Grant', exact: true })).toHaveCount(LIVE_APPROVALS)
-    await expect(page.getByRole('button', { name: 'Deny', exact: true })).toHaveCount(LIVE_APPROVALS)
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(LIVE_APPROVALS)
+    await expect(page.getByRole('button', { name: 'Reject', exact: true })).toHaveCount(LIVE_APPROVALS)
   })
 
   test('a link to a provider with no key opens its card on Models', async ({ page }) => {

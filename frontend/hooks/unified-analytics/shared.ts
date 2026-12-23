@@ -6,6 +6,11 @@ export function periodFor(days: number): string {
   return days <= 1 ? '24h' : days <= 7 ? '7d' : days <= 30 ? '30d' : '90d'
 }
 
+/** The same period in words: "last 24 hours", "last 30 days". */
+export function periodWords(days: number): string {
+  return days <= 1 ? 'last 24 hours' : `last ${days} days`
+}
+
 // Workspace scope for cache correctness: when admin switches workspace,
 // cached data for workspace A must not bleed into workspace B.
 export function wsScope() {
@@ -21,6 +26,7 @@ export const unifiedAnalyticsKeys = {
   agents: (days: number) => ['unified-analytics', wsScope(), 'agents', days] as const,
   workflows: (days: number) => ['unified-analytics', wsScope(), 'workflows', days] as const,
   documents: (days: number) => ['unified-analytics', wsScope(), 'documents', days] as const,
+  moreDocuments: () => ['unified-analytics', wsScope(), 'documents', 'more'] as const,
   costs: (days: number) => ['unified-analytics', wsScope(), 'costs', days] as const,
   recommendations: () => ['unified-analytics', wsScope(), 'recommendations'] as const,
   planUsage: () => ['unified-analytics', wsScope(), 'plan-usage'] as const,

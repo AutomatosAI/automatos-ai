@@ -77,11 +77,11 @@ describe('a failed read', () => {
     expect(screen.queryByText('No recent activity')).toBeNull()
   })
 
-  it('Board at a glance: a dash, not "No tasks yet"', () => {
+  it('Board at a glance: a dash, not "No tickets yet"', () => {
     render(<BoardGlanceWidget period="1d" />)
     expect(dash()).toHaveTextContent(NOT_LOADED_DASH)
     expect(screen.getByRole('status')).toHaveTextContent('The board could not be loaded.')
-    expect(screen.queryByText('No tasks yet')).toBeNull()
+    expect(screen.queryByText('No tickets yet')).toBeNull()
   })
 
   it('Agent Reports: a dash, not "0 most recent"', () => {

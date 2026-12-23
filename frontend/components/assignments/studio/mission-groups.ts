@@ -11,6 +11,8 @@ export interface MissionGroup {
   readonly states: readonly RunState[]
   /** The colour of the dot beside the group's name. */
   readonly pip: string
+  /** Nothing in it waits for anybody, so the group starts closed (PRD-315 6.8). */
+  readonly finished?: boolean
 }
 
 export const MISSION_GROUPS: readonly MissionGroup[] = [
@@ -19,6 +21,6 @@ export const MISSION_GROUPS: readonly MissionGroup[] = [
   { label: 'Paused', states: ['paused'], pip: 'hsl(var(--info))' },
   { label: 'Drafts', states: ['pending'], pip: 'hsl(var(--muted-foreground))' },
   { label: 'Failed', states: ['failed'], pip: 'hsl(var(--accent))' },
-  { label: 'Completed', states: ['completed'], pip: 'hsl(82 50% 22%)' },
-  { label: 'Cancelled', states: ['cancelled'], pip: 'hsl(40 30% 70%)' },
+  { label: 'Completed', states: ['completed'], pip: 'hsl(82 50% 22%)', finished: true },
+  { label: 'Cancelled', states: ['cancelled'], pip: 'hsl(40 30% 70%)', finished: true },
 ]

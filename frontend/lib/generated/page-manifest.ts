@@ -36,13 +36,13 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "agents"
     ],
     "key": "chat",
-    "purpose": "Talk with Auto: ask questions, kick off missions and tasks, and pick up earlier conversations.",
+    "purpose": "Talk with Auto: ask questions, kick off missions and tickets, and pick up earlier chats.",
     "quick_prompts": [
       {
         "text": "What can you do from here?"
       },
       {
-        "text": "Summarise my recent conversations"
+        "text": "Summarise my recent chats"
       }
     ],
     "route": "/chat",
@@ -67,7 +67,7 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "playbook_executions"
     ],
     "key": "command-center",
-    "purpose": "Your workspace pulse: what agents, missions, tasks and playbooks have been doing, what is running now, and what needs attention.",
+    "purpose": "Your workspace pulse: what agents, missions, tickets and playbooks have been doing, what is running now, and what needs attention.",
     "quick_prompts": [
       {
         "text": "Summarise today"
@@ -360,7 +360,7 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "widgets"
     ],
     "key": "marketplace",
-    "purpose": "Ready-made agents, skills and plugins to install into this workspace.",
+    "purpose": "Ready-made agents, skills and plugins to add to this workspace.",
     "quick_prompts": [
       {
         "text": "Find an agent for research"

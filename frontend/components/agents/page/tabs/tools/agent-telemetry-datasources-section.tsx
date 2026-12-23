@@ -7,11 +7,11 @@
  * `useTelemetryDatasourcesCatalog()`, flows changes into the shared settings draft
  * (`telemetry_datasources`, saved under `configuration.telemetry_datasources`), keeps stale
  * disabled/removed grants visible so they can be unchecked, and enforces `canManage` for new grants.
+ * PRD-315 6.4: a card that opens and closes; closed, its line says how many are on and which.
  */
-import { Activity } from 'lucide-react'
-
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useTelemetryDatasourcesCatalog } from '@/hooks/use-telemetry-datasources-catalog'
 import type { TelemetryDatasource } from '@/lib/api/datasources'
@@ -26,6 +26,7 @@ import {
   TELEMETRY_DS_MANAGE_NOTE,
   TELEMETRY_DS_TITLE,
   TELEMETRY_DS_UNAVAILABLE_BADGE,
+  onOfNamed,
   telemetryDsLimitNote,
 } from './tools-copy'
 
@@ -34,6 +35,9 @@ export interface AgentTelemetryDatasourcesSectionProps {
   readonly onChange: (next: string[]) => void
   readonly readOnly: boolean
   readonly isAuto?: boolean
+  readonly opening: CardOpening
+  /** The choice is not as it was last saved. */
+  readonly unsaved?: boolean
 }
 
 interface DatasourceOption {
@@ -146,29 +150,39 @@ function DatasourceOptionCard({
   )
 }
 
+/** The closed card's line: Auto's rule, the list's state, or how many are on and which. */
+function summaryOf(options: readonly DatasourceOption[], selectedIds: readonly string[], isAuto: boolean, state: { isLoading: boolean; failed: boolean }): string {
+  if (isAuto) return TELEMETRY_DS_AUTO_NOTE
+  if (state.isLoading) return TELEMETRY_DS_LOADING
+  if (state.failed) return TELEMETRY_DS_LOAD_ERROR
+  if (options.length === 0) return TELEMETRY_DS_EMPTY
+  return onOfNamed(options.filter((option) => selectedIds.includes(option.id)).map((option) => option.name), options.length)
+}
+
 export function AgentTelemetryDatasourcesSection({
   selectedIds,
   onChange,
   readOnly,
   isAuto = false,
+  opening,
+  unsaved = false,
 }: AgentTelemetryDatasourcesSectionProps) {
   const { data: rows = [], canManage, isLoading, isError, isUnavailable = false } = useTelemetryDatasourcesCatalog()
   if (isUnavailable && selectedIds.length === 0) return null
   const options = optionsFrom(rows, selectedIds)
   const atLimit = selectedIds.length >= TELEMETRY_DS_LIMIT
+  const failed = isError && !isUnavailable
 
   return (
-    <Card className="bg-secondary/30 border-border/30" data-testid="agent-telemetry-datasources-section">
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <Activity className="h-5 w-5 text-[hsl(var(--info))]" />
-          {TELEMETRY_DS_TITLE}
-        </CardTitle>
-        <p className={`text-sm text-muted-foreground ${READABLE_CLASS}`} data-testid="agent-telemetry-ds-hint">
-          {TELEMETRY_DS_HINT}
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <SettingsCard
+      title={TELEMETRY_DS_TITLE}
+      description={<span className={`block ${READABLE_CLASS}`} data-testid="agent-telemetry-ds-hint">{TELEMETRY_DS_HINT}</span>}
+      summary={summaryOf(options, selectedIds, isAuto, { isLoading, failed })}
+      unsaved={unsaved}
+      testId="agent-telemetry-datasources-section"
+      {...opening}
+    >
+      <div className="space-y-3">
         {isAuto && (
           <p className="text-sm text-muted-foreground" data-testid="agent-telemetry-ds-auto-note">
             {TELEMETRY_DS_AUTO_NOTE}
@@ -181,7 +195,7 @@ export function AgentTelemetryDatasourcesSection({
         )}
         {isLoading ? (
           <p className="text-sm text-muted-foreground">{TELEMETRY_DS_LOADING}</p>
-        ) : isError && !isUnavailable ? (
+        ) : failed ? (
           <p className="text-sm text-destructive">{TELEMETRY_DS_LOAD_ERROR}</p>
         ) : options.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="agent-telemetry-ds-empty">
@@ -209,7 +223,7 @@ export function AgentTelemetryDatasourcesSection({
             {telemetryDsLimitNote(TELEMETRY_DS_LIMIT)}
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   )
 }

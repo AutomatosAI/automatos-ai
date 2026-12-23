@@ -26,7 +26,7 @@ function MarkedLabel({ hit }: { readonly hit: SettingsSearchHit }) {
   return (
     <span className="text-[13.5px] font-medium text-foreground">
       {label.slice(0, start)}
-      <mark className="rounded-sm bg-warning/40 px-0.5 text-foreground">{label.slice(start, end)}</mark>
+      {end > start && <mark className="rounded-sm bg-warning/40 px-0.5 text-foreground">{label.slice(start, end)}</mark>}
       {label.slice(end)}
     </span>
   )

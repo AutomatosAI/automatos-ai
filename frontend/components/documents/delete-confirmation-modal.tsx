@@ -1,371 +1,125 @@
-
 'use client'
 
-import * as React from 'react'
-import { useState, useEffect, useMemo } from 'react'
-import {
-  Trash2,
-  AlertTriangle,
-  FileText,
-  Database,
-  Link,
-  Loader2,
-  CheckCircle
-} from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Badge } from '@/components/ui/badge'
+/**
+ * PRD-315 8.5: what is asked before a document is deleted from the Knowledge Base. Besides a yes or no it shows what
+ * goes with the document (GET /api/documents/{id}/delete-impact), and has two boxes to tick before Delete works.
+ * `onConfirm` rejects when the server refused, after saying so, which keeps the question open to try again.
+ */
+import { useEffect, useState } from 'react'
+
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
+import { FigureLine, type Figure } from '@/components/shared/figure-line'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiClient } from '@/lib/api-client'
 
-interface DeleteConfirmationModalProps {
-  documentId: number | null
-  filename: string
-  open: boolean
-  onClose: () => void
-  onConfirm: (documentId: number) => Promise<void>
-}
+const DELETE_LINE =
+  'The document, and everything read from it, is taken out of your knowledge, and agents can no longer find it. This cannot be undone.'
+const TICKS = ['I understand what is deleted with it.', 'I understand that this cannot be undone.'] as const
 
 interface DeleteImpact {
-  vector_chunks: number
-  embeddings: number
-  references: number
-  workflows_affected: string[]
-  storage_freed: string
-  dependencies: Array<{
-    type: 'workflow' | 'agent' | 'context'
-    name: string
-    impact: 'high' | 'medium' | 'low'
-  }>
+  readonly vector_chunks: number
+  readonly embeddings: number
+  /** How many times it was used. */
+  readonly references: number
+  readonly storage_freed: string
+  /** What uses it, by name. The server names none yet. */
+  readonly workflows_affected?: readonly string[]
+  readonly dependencies?: ReadonlyArray<{ readonly type: string; readonly name: string; readonly impact: string }>
 }
 
-export function DeleteConfirmationModal({ 
-  documentId, 
-  filename, 
-  open, 
-  onClose, 
-  onConfirm 
-}: DeleteConfirmationModalProps) {
-  const [loading, setLoading] = useState(false)
-  const [impact, setImpact] = useState<DeleteImpact | null>(null)
-  const [confirmationText, setConfirmationText] = useState('')
-  const [acknowledgeImpact, setAcknowledgeImpact] = useState(false)
-  const [acknowledgeNoUndo, setAcknowledgeNoUndo] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
+interface DeleteConfirmationModalProps {
+  readonly documentId: number | null
+  readonly filename: string
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly onConfirm: (documentId: number) => Promise<void>
+}
 
-  React.useEffect(() => {
-    if (open && documentId) {
-      loadDeleteImpact()
-    }
-  }, [open, documentId])
-
-  const loadDeleteImpact = async () => {
-    if (!documentId) return
-    
-    setLoading(true)
-    setError(null)
-    
-    try {
-      // Try to get delete impact analysis from API
-      const impactData = await apiClient.request<DeleteImpact>(`/api/documents/${documentId}/delete-impact`)
-      setImpact(impactData)
-    } catch (err) {
-      console.warn('Could not load delete impact data:', err)
-      // Set minimal impact data - mock data is handled in api-client.ts
-      setImpact({
-        vector_chunks: 0,
-        embeddings: 0,
-        references: 0,
-        workflows_affected: [],
-        storage_freed: '0 MB',
-        dependencies: []
+/** What goes with the document: undefined while it is read, null when it could not be. */
+function useDeleteImpact(documentId: number): DeleteImpact | null | undefined {
+  const [impact, setImpact] = useState<DeleteImpact | null>()
+  useEffect(() => {
+    let current = true
+    apiClient
+      .request<DeleteImpact>(`/api/documents/${documentId}/delete-impact`)
+      .then((answer) => { if (current) setImpact(answer) })
+      .catch((error: unknown) => {
+        console.warn('Could not load what goes with the document:', error)
+        if (current) setImpact(null)
       })
-    } finally {
-      setLoading(false)
-    }
-  }
+    return () => { current = false }
+  }, [documentId])
+  return impact
+}
 
-  const handleConfirm = async () => {
-    if (!documentId || !canConfirm) return
-    
-    setDeleting(true)
-    setError(null)
-    
-    try {
-      await onConfirm(documentId)
-      onClose()
-      resetState()
-    } catch (err) {
-      console.error('Delete error:', err)
-      setError(err instanceof Error ? err.message : 'Failed to delete document')
-    } finally {
-      setDeleting(false)
-    }
-  }
+function impactFigures(impact: DeleteImpact): Figure[] {
+  return [
+    { value: impact.vector_chunks.toLocaleString(), words: impact.vector_chunks === 1 ? 'chunk' : 'chunks' },
+    { value: impact.embeddings.toLocaleString(), words: impact.embeddings === 1 ? 'embedding' : 'embeddings' },
+    { value: impact.references.toLocaleString(), words: impact.references === 1 ? 'use so far' : 'uses so far' },
+    { value: impact.storage_freed, words: 'freed' },
+  ]
+}
 
-  const resetState = () => {
-    setConfirmationText('')
-    setAcknowledgeImpact(false)
-    setAcknowledgeNoUndo(false)
-    setError(null)
-    setImpact(null)
-  }
-
-  // SIMPLIFIED: Just require checkboxes, no filename matching
-  const canConfirm = useMemo(() => {
-    const result = acknowledgeImpact && acknowledgeNoUndo
-    
-    console.log('[Delete Modal] Validation (SIMPLIFIED):', {
-      acknowledgeImpact,
-      acknowledgeNoUndo,
-      canConfirm: result
-    })
-    
-    return result
-  }, [acknowledgeImpact, acknowledgeNoUndo])
-
-  const getImpactColor = (impact: 'high' | 'medium' | 'low') => {
-    switch (impact) {
-      case 'high':
-        return 'bg-red-500/10 text-red-400 border-red-500/20'
-      case 'medium':
-        return 'bg-warning/10 text-warning border-warning/20'
-      case 'low':
-        return 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
-      default:
-        return 'bg-gray-500/10 text-gray-400 border-gray-500/20'
-    }
-  }
-
-  const getDependencyIcon = (type: string) => {
-    switch (type) {
-      case 'workflow':
-        return Database
-      case 'agent':
-        return CheckCircle
-      case 'context':
-        return Link
-      default:
-        return FileText
-    }
-  }
-
-  if (!open || !documentId) return null
-
+/** What uses the document, by name; nothing when nothing does. */
+function UsedBy({ impact }: { readonly impact: DeleteImpact }) {
+  const names = [
+    ...(impact.workflows_affected ?? []),
+    ...(impact.dependencies ?? []).map((each) => `${each.name} (${each.type}, ${each.impact} impact)`),
+  ]
+  if (names.length === 0) return null
   return (
-    <Dialog open={open} onOpenChange={deleting ? undefined : onClose}>
-      <DialogContent size="sm">
-        <DialogHeader>
-          <DialogTitle className="flex items-center space-x-2 text-destructive">
-            <AlertTriangle className="w-6 h-6" />
-            <span>Confirm Document Deletion</span>
-          </DialogTitle>
-        </DialogHeader>
-
-        <div className="overflow-y-auto space-y-6">
-            {/* Warning Message */}
-            <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-4">
-              <div className="flex items-start space-x-3">
-                <AlertTriangle className="w-5 h-5 text-red-400 mt-0.5 flex-shrink-0" />
-                <div>
-                  <h3 className="font-semibold text-red-400 mb-1">
-                    You are about to permanently delete this document
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    This action cannot be undone. The document and all associated data will be permanently removed from the system.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Document Info */}
-            <div className="bg-secondary/30 rounded-lg p-4">
-              <div className="flex items-center space-x-3">
-                <div className="w-12 h-12 rounded-lg bg-red-500/20 flex items-center justify-center">
-                  <FileText className="w-6 h-6 text-red-400" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-lg">{filename}</h3>
-                  <p className="text-sm text-muted-foreground">Document ID: #{documentId}</p>
-                </div>
-              </div>
-            </div>
-
-            {loading && (
-              <div className="flex items-center justify-center py-8">
-                <div className="text-center">
-                  <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-warning" />
-                  <p className="text-sm text-muted-foreground">Analyzing deletion impact...</p>
-                </div>
-              </div>
-            )}
-
-            {/* Impact Analysis */}
-            {impact && !loading && (
-              <div className="space-y-4">
-                <h4 className="font-semibold flex items-center space-x-2">
-                  <Database className="w-4 h-4 text-warning" />
-                  <span>Deletion Impact Analysis</span>
-                </h4>
-
-                {/* Impact Metrics */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <div className="bg-secondary/30 rounded-lg p-3 text-center">
-                    <p className="text-2xl font-bold text-warning">{impact.vector_chunks}</p>
-                    <p className="text-xs text-muted-foreground">Vector Chunks</p>
-                  </div>
-                  <div className="bg-secondary/30 rounded-lg p-3 text-center">
-                    <p className="text-2xl font-bold text-purple-400">{impact.embeddings}</p>
-                    <p className="text-xs text-muted-foreground">Embeddings</p>
-                  </div>
-                  <div className="bg-secondary/30 rounded-lg p-3 text-center">
-                    <p className="text-2xl font-bold text-blue-400">{impact.references}</p>
-                    <p className="text-xs text-muted-foreground">References</p>
-                  </div>
-                  <div className="bg-secondary/30 rounded-lg p-3 text-center">
-                    <p className="text-2xl font-bold text-green-400">{impact.storage_freed}</p>
-                    <p className="text-xs text-muted-foreground">Storage Freed</p>
-                  </div>
-                </div>
-
-                {/* Affected Workflows */}
-                {impact.workflows_affected && impact.workflows_affected.length > 0 && (
-                  <div className="bg-warning/5 border border-warning/20 rounded-lg p-4">
-                    <h5 className="font-medium text-warning mb-2">Affected Workflows</h5>
-                    <div className="space-y-1">
-                      {impact.workflows_affected.map((workflow, index) => (
-                        <Badge key={index} variant="outline" className="mr-2 mb-1">
-                          {workflow}
-                        </Badge>
-                      ))}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2">
-                      These workflows may be affected by deleting this document.
-                    </p>
-                  </div>
-                )}
-
-                {/* Dependencies */}
-                {impact.dependencies && impact.dependencies.length > 0 && (
-                  <div>
-                    <h5 className="font-medium mb-3">System Dependencies</h5>
-                    <div className="space-y-2">
-                      {impact.dependencies.map((dep, index) => {
-                        const Icon = getDependencyIcon(dep.type)
-                        return (
-                          <div key={index} className="flex items-center justify-between p-3 bg-secondary/20 rounded-lg">
-                            <div className="flex items-center space-x-3">
-                              <Icon className="w-4 h-4 text-muted-foreground" />
-                              <div>
-                                <p className="font-medium text-sm">{dep.name}</p>
-                                <p className="text-xs text-muted-foreground capitalize">{dep.type}</p>
-                              </div>
-                            </div>
-                            <Badge className={getImpactColor(dep.impact)}>
-                              {dep.impact} impact
-                            </Badge>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Confirmation Requirements */}
-            <div className="space-y-4 border-t border-border/30 pt-6">
-              <h4 className="font-semibold text-red-400">Confirmation Required</h4>
-              
-              {/* Type filename confirmation */}
-              <div className="space-y-2">
-                <Label htmlFor="confirmation">
-                  Type the filename to confirm deletion: <span className="font-mono text-sm">{filename}</span>
-                </Label>
-                <Input
-                  id="confirmation"
-                  value={confirmationText}
-                  onChange={(e) => setConfirmationText(e.target.value)}
-                  placeholder={filename}
-                  className="bg-secondary/50 border-border/50"
-                  disabled={deleting}
-                />
-              </div>
-
-              {/* Acknowledgment checkboxes */}
-              <div className="space-y-3">
-                <div className="flex items-start space-x-2">
-                  <Checkbox 
-                    id="acknowledge-impact"
-                    checked={acknowledgeImpact}
-                    onCheckedChange={(checked) => setAcknowledgeImpact(checked === true)}
-                    disabled={deleting}
-                  />
-                  <Label htmlFor="acknowledge-impact" className="text-sm leading-5">
-                    I understand the impact of this deletion and accept responsibility for any system disruptions.
-                  </Label>
-                </div>
-                
-                <div className="flex items-start space-x-2">
-                  <Checkbox 
-                    id="acknowledge-no-undo"
-                    checked={acknowledgeNoUndo}
-                    onCheckedChange={(checked) => setAcknowledgeNoUndo(checked === true)}
-                    disabled={deleting}
-                  />
-                  <Label htmlFor="acknowledge-no-undo" className="text-sm leading-5">
-                    I understand that this action cannot be undone and the document will be permanently deleted.
-                  </Label>
-                </div>
-              </div>
-            </div>
-
-            {/* Error Message */}
-            {error && (
-              <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-3">
-                <p className="text-red-400 text-sm">{error}</p>
-              </div>
-            )}
-
-        </div>
-
-        <DialogFooter className="border-t border-border/30 pt-4">
-          <Button
-            variant="outline"
-            onClick={onClose}
-            disabled={deleting}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={handleConfirm}
-            disabled={!canConfirm || deleting}
-            className="bg-red-600 hover:bg-red-700"
-          >
-            {deleting ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Deleting...
-              </>
-            ) : (
-              <>
-                <Trash2 className="w-4 h-4 mr-2" />
-                Delete Document
-              </>
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div className="space-y-1 text-sm">
+      <p className="m-0 font-medium text-foreground">Used by</p>
+      <ul className="m-0 max-h-40 list-disc overflow-y-auto pl-5 text-muted-foreground">
+        {names.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+    </div>
   )
+}
+
+function Impact({ documentId }: { readonly documentId: number }) {
+  const impact = useDeleteImpact(documentId)
+  if (impact === undefined) return <p role="status" className="m-0 text-sm text-muted-foreground">Counting what goes with it…</p>
+  if (impact === null) return <p className="m-0 text-sm text-muted-foreground">What goes with it could not be counted.</p>
+  return (
+    <>
+      <FigureLine label="What goes with it" figures={impactFigures(impact)} />
+      <UsedBy impact={impact} />
+    </>
+  )
+}
+
+type QuestionProps = Omit<DeleteConfirmationModalProps, 'documentId' | 'open'> & { readonly documentId: number }
+
+function DeleteDocumentQuestion({ documentId, filename, onClose, onConfirm }: QuestionProps) {
+  const [ticked, setTicked] = useState<readonly string[]>([])
+  const tick = (words: string, on: boolean) => setTicked((now) => (on ? [...now, words] : now.filter((each) => each !== words)))
+  return (
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={`Delete the document ${filename}?`}
+      description={DELETE_LINE}
+      confirmDisabled={ticked.length < TICKS.length}
+      onConfirm={() => onConfirm(documentId)}
+    >
+      <Impact documentId={documentId} />
+      <div className="space-y-3">
+        {TICKS.map((words, index) => (
+          <div key={words} className="flex items-start gap-2">
+            <Checkbox id={`delete-document-${index}`} checked={ticked.includes(words)} onCheckedChange={(on) => tick(words, on === true)} />
+            <Label htmlFor={`delete-document-${index}`} className="text-sm leading-5">{words}</Label>
+          </div>
+        ))}
+      </div>
+    </DeleteConfirmation>
+  )
+}
+
+/** Drawn anew for each document, so the boxes start unticked. */
+export function DeleteConfirmationModal({ documentId, open, ...question }: DeleteConfirmationModalProps) {
+  if (!open || documentId === null) return null
+  return <DeleteDocumentQuestion key={documentId} documentId={documentId} {...question} />
 }

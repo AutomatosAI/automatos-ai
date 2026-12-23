@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 
 import { McpConnectorsSection, type McpServerView } from '../mcp-connectors-section'
 import { ADD_SERVER, NO_SERVERS, SERVERS_LINE } from '../developer-copy'
@@ -22,6 +22,9 @@ vi.mock('@/lib/api-client', () => ({
     getAgents: (...args: unknown[]) => getAgentsMock(...args),
   },
 }))
+
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
 
 /** The block, open, with its state from the hook the page uses, and a button for the page's Add. */
 function McpBlock() {
@@ -290,6 +293,51 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     expect(freshSlug.value).toBe('')
     expect(freshSlug.readOnly).toBe(false)
     expect(freshSlug.getAttribute('aria-readonly')).toBe('false')
+  })
+})
+
+describe('Remove asks first (PRD-315 8.5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getAgentsMock.mockResolvedValue([])
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+  })
+
+  async function askToRemove(): Promise<HTMLElement> {
+    render(<McpBlock />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove MCP wgercatalogue' }))
+    return screen.findByRole('alertdialog', { name: 'Remove the MCP server Fourteen catalogue?' })
+  }
+
+  it('Cancel removes nothing', async () => {
+    const question = await askToRemove()
+    expect(question).toHaveTextContent('Every agent that uses it loses its tools.')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(deleteMock).not.toHaveBeenCalled()
+  })
+
+  it('removes the server once confirmed, reads the list again and says so', async () => {
+    deleteMock.mockResolvedValue({ removed: 'wgercatalogue' })
+    const question = await askToRemove()
+    getMock.mockResolvedValue({ servers: [] })
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('/api/mcp-connectors/wgercatalogue'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByRole('status')).toHaveTextContent('Removed MCP server "wgercatalogue".')
+    expect(screen.getByText(NO_SERVERS)).toBeTruthy()
+  })
+
+  it('stays open and says why when the server refuses', async () => {
+    deleteMock.mockRejectedValue(new Error('That server is busy.'))
+    const question = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('That server is busy.'))
+    await waitFor(() => expect(within(question).getByRole('button', { name: 'Remove' })).toBeEnabled())
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
   })
 })
 

@@ -5,7 +5,8 @@
  * (PRD-291), where three agent screens each kept their own copy before.
  *
  * - The workspace's connected apps, with tick boxes; a tick is the app's id in the form's
- *   `tool_ids` (agent-tool.ts says which id).
+ *   `tool_ids` (agent-tool.ts says which id). The agent's own are first; the rest are in a card that
+ *   starts closed (PRD-315 6.4, picker-app-lists.tsx).
  * - This agent's apps that are not connected: ticked as they are, marked "Not connected", each
  *   with Connect; they can be unticked.
  * - "Search apps to connect": catalogue matches that are not connected, each with Connect.
@@ -14,16 +15,17 @@
  *   whole workspace. A blocked window asks for pop-ups; the page never navigates away, so the
  *   unsaved form around the tab is kept.
  */
-import { useCallback, useId, useRef } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 
-import { TileGrid } from '@/components/shared/page/columns'
 import type { TileSize } from '@/components/shared/page/columns'
 import { ConnectControl } from '@/components/tools/connect-control'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
 import { Input } from '@/components/ui/input'
 import type { AgentAssignedTool, PickerApp } from './agent-tool'
 import { NO_APPS_CONNECTED, SEARCH_PLACEHOLDER } from './picker-copy'
+import { PickerAppLists } from './picker-app-lists'
+import type { PickerFold } from './picker-app-lists'
 import { AppTickRow } from './picker-rows'
 import { PickerNoticeLine, SearchResults } from './picker-search-results'
 import { usePickerConnect } from './use-picker-connect'
@@ -38,6 +40,8 @@ export interface AgentToolsPickerProps {
   /** The ids ticked in the form (`tool_ids`). */
   readonly selectedIds: readonly number[]
   readonly onChange: ToolIdsUpdate
+  /** What the agent had at the last save, and whether the card with the other apps is open. */
+  readonly fold: PickerFold
   /** The agent's assigned apps from its read; none for a new agent. */
   readonly agentTools?: readonly AgentAssignedTool[]
   /**
@@ -72,12 +76,20 @@ export function withId(ids: readonly number[], id: number): number[] {
   return ids.includes(id) ? [...ids] : [...ids, id]
 }
 
-/** Connect, wired to this tab: the id to tick is remembered per app when its connect starts. */
+const NONE_CONNECTED_HERE: readonly number[] = []
+
+/**
+ * Connect, wired to this tab: the id to tick is remembered per app when its connect starts. An app connected here
+ * stays beside the agent's own, where the person can see it is ticked, not in the card with the other apps.
+ */
 function useTickingConnect(onChange: ToolIdsUpdate) {
   const startedIds = useRef(new Map<string, number>())
+  const [connectedHere, setConnectedHere] = useState(NONE_CONNECTED_HERE)
   const onConnected = useCallback((app: string) => {
     const id = startedIds.current.get(app)
-    if (id !== undefined) onChange((ids) => withId(ids, id))
+    if (id === undefined) return
+    onChange((ids) => withId(ids, id))
+    setConnectedHere((ids) => withId(ids, id))
   }, [onChange])
   const control = usePickerConnect(onConnected)
   const { connect: start } = control
@@ -88,7 +100,7 @@ function useTickingConnect(onChange: ToolIdsUpdate) {
     startedIds.current = new Map(startedIds.current).set(app.name, app.id)
     start(app)
   }, [start])
-  return { ...control, connect }
+  return { ...control, connect, connectedHere }
 }
 
 function LoadingRows() {
@@ -100,12 +112,12 @@ function LoadingRows() {
   )
 }
 
-export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS, wide = false, readOnly = false }: AgentToolsPickerProps) {
+export function AgentToolsPicker({ selectedIds, onChange, fold, agentTools = NO_TOOLS, wide = false, readOnly = false }: AgentToolsPickerProps) {
   const baseId = useId()
   const lists = usePickerLists(agentTools)
   const search = usePickerSearch(lists.listedNames)
   const permission = useCanConnectApps()
-  const { connecting, connect, notice, clearNotice } = useTickingConnect(onChange)
+  const { connecting, connect, connectedHere, notice, clearNotice } = useTickingConnect(onChange)
   const toggle = useCallback((app: PickerApp) => {
     clearNotice()
     onChange((ids) => toggledIds(ids, app.id))
@@ -130,6 +142,19 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
   )
   const rows = [...lists.connected, ...lists.notConnected]
   const notConnected = new Set(lists.notConnected.map((app) => app.name))
+  const drawRow = (app: PickerApp) => (
+    <AppTickRow
+      key={`${app.name}-${app.id}`}
+      app={app}
+      inputId={`${baseId}-tool-${app.id}`}
+      checked={selectedIds.includes(app.id)}
+      onToggle={toggle}
+      disabled={readOnly}
+      notConnected={notConnected.has(app.name)}
+      expired={isExpired(app)}
+      connect={notConnected.has(app.name) ? connectFor(app) : undefined}
+    />
+  )
 
   return (
     <div className="space-y-4" data-testid="agent-tools-picker">
@@ -148,21 +173,10 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
       {lists.loading ? <LoadingRows /> : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground py-4" data-testid="picker-empty">{NO_APPS_CONNECTED}</p>
       ) : (
-        <TileGrid tile={pickerTileSize(wide)}>
-          {rows.map((app) => (
-            <AppTickRow
-              key={`${app.name}-${app.id}`}
-              app={app}
-              inputId={`${baseId}-tool-${app.id}`}
-              checked={selectedIds.includes(app.id)}
-              onToggle={toggle}
-              disabled={readOnly}
-              notConnected={notConnected.has(app.name)}
-              expired={isExpired(app)}
-              connect={notConnected.has(app.name) ? connectFor(app) : undefined}
-            />
-          ))}
-        </TileGrid>
+        <PickerAppLists
+          apps={rows} selectedIds={selectedIds} fold={fold} search={search.search} tile={pickerTileSize(wide)} drawRow={drawRow}
+          isOwn={(app) => notConnected.has(app.name) || connectedHere.includes(app.id)}
+        />
       )}
     </div>
   )

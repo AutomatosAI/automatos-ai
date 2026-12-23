@@ -265,6 +265,18 @@ describe('PRD-261 A-12f — database knowledge', () => {
     expect(deletes).toEqual([['/api/knowledge/sources/database/5', { method: 'DELETE' }]])
   })
 
+  it('rejects when the server refuses to delete a source, so what asked can stay open', async () => {
+    client.request.mockImplementation((url: string, options?: { method?: string }) =>
+      options?.method === 'DELETE' ? Promise.reject(new Error('A Playbook reads it.')) : answerDatabase(url, options))
+    const { result } = renderHook(() => useDatabaseKnowledge())
+    await waitFor(() => expect(result.current.sources).toHaveLength(1))
+
+    await act(async () => {
+      await expect(result.current.deleteSource(5)).rejects.toThrow('A Playbook reads it.')
+    })
+    expect(result.current.sources).toHaveLength(1)
+  })
+
   it('asks a question of a source, sending only the flags the theme set as booleans', async () => {
     client.request.mockImplementation(answerDatabase)
     const { result } = renderHook(() => useDatabaseKnowledge())

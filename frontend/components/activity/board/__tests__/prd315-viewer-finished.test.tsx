@@ -76,13 +76,13 @@ afterEach(() => {
 describe('a failed ticket (PRD-315 2.23)', () => {
   it('shows what it was asked to do, its error once, what it made, its notes, and Run Now', () => {
     open(ticket({ result: 'Half of the list', runtime_ref: { session_notes: [{ note: 'Waited for the menu' }] } }))
-    expect(screen.getByText('Task Failed')).toBeInTheDocument()
+    expect(screen.getByText('Ticket Failed')).toBeInTheDocument()
     expect(screen.getByText('Write the autumn price list.')).toBeInTheDocument()
     expect(screen.getAllByText(ERROR)).toHaveLength(1)
     expect(screen.getByText('Half of the list')).toBeInTheDocument()
     expect(screen.getByText('Waited for the menu')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Run Now/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Re-run Task/ })).not.toBeInTheDocument()  // the same thing, once
+    expect(screen.queryByRole('button', { name: /Re-run Ticket/ })).not.toBeInTheDocument()  // the same thing, once
   })
 
   it('shows the draft it kept when the run made nothing', () => {
@@ -92,7 +92,7 @@ describe('a failed ticket (PRD-315 2.23)', () => {
 
   it('still says what it was asked to do when it gave no error', () => {
     open(ticket({ error_message: undefined }))
-    expect(screen.getByText('Task Failed')).toBeInTheDocument()
+    expect(screen.getByText('Ticket Failed')).toBeInTheDocument()
     expect(screen.getByText('Write the autumn price list.')).toBeInTheDocument()
     expect(screen.queryByText('Error Details')).not.toBeInTheDocument()
   })

@@ -61,7 +61,7 @@ const TYPE_CONFIG = {
   },
   task: {
     icon: ListTodo,
-    label: 'Task',
+    label: 'Ticket',
     accentColor: 'text-[hsl(var(--info))]',
     borderColor: 'border-l-[hsl(var(--info))]',
   },

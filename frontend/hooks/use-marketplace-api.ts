@@ -171,13 +171,13 @@ export function useInstallMarketplaceItem() {
       // PRD-270 US-270-14e: a new copy of an Automatos Cloud agent may clear its update notice
       void refreshCloudUpdates(queryClient)
 
-      toast.success('Agent installed successfully!', {
+      toast.success('Agent added to your workspace', {
         description: data.message || 'The agent has been added to your workspace.'
       })
     },
     onError: (error: any) => {
-      toast.error('Failed to install agent', {
-        description: error?.message || 'An error occurred while installing the agent.'
+      toast.error('The agent was not added', {
+        description: error?.message || 'An error occurred while adding the agent.'
       })
       console.error('Installation error:', error)
     }

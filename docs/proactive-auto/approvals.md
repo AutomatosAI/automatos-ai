@@ -13,7 +13,7 @@ The following files were used as context for generating this page:
 - [frontend/components/widgets/approval-view-parts.tsx](../../frontend/components/widgets/approval-view-parts.tsx)
 - [frontend/lib/theme-sdk/host-cards/approvals.tsx](../../frontend/lib/theme-sdk/host-cards/approvals.tsx)
 - [frontend/components/activity/board/blocked-reason.ts](../../frontend/components/activity/board/blocked-reason.ts)
-- [frontend/components/activity/board/board-task-viewer.tsx](../../frontend/components/activity/board/board-task-viewer.tsx)
+- [frontend/components/activity/board/ticket-blocked.tsx](../../frontend/components/activity/board/ticket-blocked.tsx)
 
 </details>
 
@@ -42,12 +42,14 @@ The preview is what the call will really send, with the same redaction the card 
 
 ### The buttons
 
-| Card | Allow | Refuse |
-|---|---|---|
-| Action approval | **Approve & run** | **Deny** |
-| Mission plan | **Approve & run** | **Reject** |
+Every approval has the same two buttons, **Approve** and **Reject**, and a line above them that says what each does:
 
-After **Deny**, the card says "Denied — the action will not run."
+| Card | Approve | Reject |
+|---|---|---|
+| Action approval | The action runs | It does not run |
+| Mission plan | The Mission starts | The Mission is cancelled |
+
+After **Reject** on an action, the card says "Rejected. The action will not run."
 
 With the card focused, the keyboard works too: **1** refuses and **3** approves. **2** does nothing for now: it is kept
 for an "Always allow" choice, which is not built. Every approval is for this one action only.
@@ -73,7 +75,7 @@ policy and its approval settings:
 | The Balanced policy | "Balanced policy: ask before anything that sends to other people or acts in another app" |
 | The Strict policy | "Strict policy: ask before any change in this workspace" |
 | The Permissive policy | "Permissive policy: ask only before anything that deletes or can't be undone" |
-| Mission and ticket approval: always ask | "Ask before a Mission runs, or a task an agent or a key filed" |
+| Mission and ticket approval: always ask | "Ask before a Mission runs, or a ticket an agent or a key filed" |
 | Mission and ticket approval: ask above the budget | "Ask before work that costs more than your approval ceiling" |
 | Mission and ticket approval: full autonomy, while it is off | "Ask before work runs while full autonomy is off" |
 
@@ -82,8 +84,9 @@ When the rule can't be named, the card says "Ask before this runs". It never sho
 ## Tickets waiting for approval
 
 A ticket on the Board that is waiting for an approval shows the same sentence. In the ticket, the heading reads
-"Waiting for your approval (grant #N)" with the rule under it, and the buttons **Approve #N** and **Move to In
-Progress**. Before Proactive Auto, this spot showed the policy's internal key.
+"Waiting for your approval" with the rule under it, and one button, **Approve**. The two other ways to let it run,
+**Move to In Progress** and **Run Now**, are under **Other ways**, each with a line that says what it does. Both count
+as your approval.
 
 ## Approving from the phone
 
@@ -96,7 +99,7 @@ An approval that was already answered, revoked or has lapsed still opens, but of
 
 ## Questions
 
-**Why does the card say "Approve & run" and not "Allow once"?** The buttons keep their existing words until an
+**Why does the card say "Approve" and not "Allow once"?** The buttons say what every other approval's say until an
 "Always allow" choice exists. That choice would write a standing rule, and it isn't built.
 
 **Does the card show when the approval expires?** Not on the web. The view carries an expiry when there is one, but

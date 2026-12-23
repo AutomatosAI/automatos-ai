@@ -138,7 +138,7 @@ Sources:
 
 ## Agent Plugins & Skills
 
-Agents can be assigned portable skills and plugins via workspace association tables (`agent_skills`, `AgentAssignedPlugin`). The skill loader materializes these capabilities into active execution contexts during prompt assembly, utilizing functions like `_fetch_attachable_skills` to guarantee proper workspace scoping (`orchestrator/api/agents.py`). On the agent's page, the **Capabilities** tab switches them: plugins from `/api/workspaces/{workspaceId}/plugins` against `/api/agents/{agentId}/plugins`, and skills from `/api/workspaces/{workspaceId}/skills` against `/api/agents/{agentId}/skills`. The workspace's skills are managed on **Agent Management → Skills** (`/agents/skills`).
+Agents can be assigned portable skills and plugins via workspace association tables (`agent_skills`, `AgentAssignedPlugin`). The skill loader materializes these capabilities into active execution contexts during prompt assembly, utilizing functions like `_fetch_attachable_skills` to guarantee proper workspace scoping (`orchestrator/api/agents.py`). On the agent's page, the **Capabilities** tab switches them, and the page's **Save** sends the changes: plugins from `/api/workspaces/{workspaceId}/plugins` against `/api/agents/{agentId}/plugins`, and skills from `/api/workspaces/{workspaceId}/skills` against `/api/agents/{agentId}/skills`. The workspace's skills are managed on **Agent Management → Skills** (`/agents/skills`).
 
 For details, see [Agent Plugins & Skills](agent-plugins-skills.md).
 

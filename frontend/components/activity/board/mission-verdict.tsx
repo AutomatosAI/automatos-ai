@@ -7,20 +7,25 @@
  * cancels it through the mission's reject endpoint. Changing the plan instead
  * happens on the mission's page. A step in Review is its mission's to check.
  * F291: Approve takes a note, which every step of the mission is given.
+ *
+ * PRD-315 7.3: the buttons say Approve and Reject; the line above them says what each does to the mission.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { boardQueryKeys } from '@/hooks/use-board-tasks'
 import { useApproveMission, useRejectMission } from '@/hooks/use-missions-api'
+import { APPROVE, REJECT } from '@/lib/governance/approval-words'
 import { missionHref } from '@/lib/ticket-links'
 import type { BoardTask } from '@/types/board'
 
 const MISSION_PLAN = 'mission_plan'
+const VERDICT_BUTTON = `flex-1 ${TOUCH_TARGET}`
 
 function failure(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
@@ -43,6 +48,7 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
+  const effectId = useId()
   const approve = useApproveMission()
   const reject = useRejectMission()
   const queryClient = useQueryClient()
@@ -66,8 +72,8 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
     })
 
   return (
-    <div className="space-y-3 pt-2 border-t border-border/30" data-testid="mission-verdict">
-      <p className="text-xs text-muted-foreground">
+    <div className="space-y-3" data-testid="mission-verdict">
+      <p id={effectId} className="text-xs text-muted-foreground">
         This is the mission&apos;s plan. Approve starts the mission; Reject cancels it. To change the plan instead,{' '}
         <Link href={missionHref(missionId) as any} className="text-primary underline-offset-2 hover:underline" data-testid="review-on-mission">
           open the mission
@@ -76,14 +82,14 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
       </p>
       {rejecting && (
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium">Why reject the plan?</span>
+          <span className="text-xs font-medium">Why reject the plan? Rejecting it cancels the mission.</span>
           <textarea
             autoFocus
             value={reason}
             disabled={busy}
             onChange={(e) => setReason(e.target.value)}
             rows={2}
-            className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+            className="max-h-[30vh] w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
           />
         </label>
       )}
@@ -96,21 +102,21 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
             onChange={(e) => setNote(e.target.value)}
             rows={2}
             data-testid="plan-note"
-            className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+            className="max-h-[30vh] w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
           />
         </label>
       )}
       <div className="flex gap-3">
-        <Button variant="outline" className="flex-1" disabled={busy} onClick={() => setRejecting((open) => !open)}>
-          {rejecting ? 'Keep the plan' : <><XCircle className="w-4 h-4 mr-2" /> Reject the plan</>}
+        <Button variant="outline" className={VERDICT_BUTTON} disabled={busy} onClick={() => setRejecting((open) => !open)} aria-describedby={effectId}>
+          {rejecting ? 'Keep the plan' : <><XCircle className="w-4 h-4 mr-2" /> {REJECT}</>}
         </Button>
         {rejecting ? (
-          <Button variant="destructive" className="flex-1" disabled={busy || !why} onClick={rejectNow}>
-            <XCircle className="w-4 h-4 mr-2" /> Reject and cancel the mission
+          <Button variant="destructive" className={VERDICT_BUTTON} disabled={busy || !why} onClick={rejectNow} aria-describedby={effectId}>
+            <XCircle className="w-4 h-4 mr-2" /> {REJECT}
           </Button>
         ) : (
-          <Button className="flex-1" disabled={busy} onClick={approveNow}>
-            <CheckCircle2 className="w-4 h-4 mr-2" /> Approve the plan
+          <Button className={VERDICT_BUTTON} disabled={busy} onClick={approveNow} aria-describedby={effectId}>
+            <CheckCircle2 className="w-4 h-4 mr-2" /> {APPROVE}
           </Button>
         )}
       </div>

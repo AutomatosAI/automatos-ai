@@ -5,7 +5,7 @@
       "key": "chat",
       "route": "/chat",
       "title": "Chat",
-      "purpose": "Talk with Auto: ask questions, kick off missions and tasks, and pick up earlier conversations.",
+      "purpose": "Talk with Auto: ask questions, kick off missions and tickets, and pick up earlier chats.",
       "entities": ["chats", "messages", "agents"],
       "tabs": [],
       "actions": [
@@ -18,14 +18,14 @@
       ],
       "quick_prompts": [
         {"text": "What can you do from here?"},
-        {"text": "Summarise my recent conversations"}
+        {"text": "Summarise my recent chats"}
       ]
     },
     {
       "key": "command-center",
       "route": "/command-center",
       "title": "Command Center",
-      "purpose": "Your workspace pulse: what agents, missions, tasks and playbooks have been doing, what is running now, and what needs attention.",
+      "purpose": "Your workspace pulse: what agents, missions, tickets and playbooks have been doing, what is running now, and what needs attention.",
       "entities": ["missions", "board_tasks", "watches", "routines", "playbook_executions"],
       "tabs": ["summary", "board", "calendar", "activity", "watchlist", "governance"],
       "actions": [
@@ -224,7 +224,7 @@
       "key": "marketplace",
       "route": "/marketplace",
       "title": "Marketplace",
-      "purpose": "Ready-made agents, skills and plugins to install into this workspace.",
+      "purpose": "Ready-made agents, skills and plugins to add to this workspace.",
       "entities": ["marketplace_agents", "skills", "plugins", "widgets"],
       "tabs": [],
       "actions": [

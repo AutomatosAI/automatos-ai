@@ -1,6 +1,6 @@
 """Approve on a ticket held for approval gives that approval (``api/board_ticket_holds.py``, 18 Dec 2026).
 
-The policy "Ask before a Mission runs, or a task an agent or a key filed" parks a ticket blocked on a
+The policy "Ask before a Mission runs, or a ticket an agent or a key filed" parks a ticket blocked on a
 pending approval grant whose subject is the ticket. The board's Approve answered 422 ("it is waiting
 for something"), so the owner approved the ticket and then granted the same hold again in Governance. Now a person's Approve
 gives the hold through the grant route's own path (``api.approval_grants.give_the_approval``):
@@ -31,7 +31,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.approval_grants import KIND_APPROVAL, KIND_QUESTION, ApprovalGrant
 
-POLICY = "Ask before a Mission runs, or a task an agent or a key filed"
+POLICY = "Ask before a Mission runs, or a ticket an agent or a key filed"
 
 
 class _Req:

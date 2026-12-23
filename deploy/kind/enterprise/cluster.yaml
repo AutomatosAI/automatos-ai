@@ -1,0 +1,21 @@
+# The kind cluster of the enterprise test install (enterprise.sh). One node, labelled as the
+# application node group a module's chart asks for. The three ports are the gateway's
+# (edge.yaml), on this machine's loopback only: `enterprise.sh expose` puts them on a tailnet.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+# A busy machine starts the control plane slowly: kubeadm gives up after a minute by default.
+kubeadmConfigPatches:
+  - |
+    kind: InitConfiguration
+    timeouts:
+      controlPlaneComponentHealthCheck: 10m0s
+      kubeletHealthCheck: 10m0s
+      kubernetesAPICall: 10m0s
+nodes:
+  - role: control-plane
+    labels:
+      automatos/node-group: application
+    extraPortMappings:
+      - {containerPort: 30443, hostPort: 9443, listenAddress: "127.0.0.1"}  # Automatos
+      - {containerPort: 30444, hostPort: 9444, listenAddress: "127.0.0.1"}  # sign-in (Keycloak)
+      - {containerPort: 30445, hostPort: 9445, listenAddress: "127.0.0.1"}  # files (MinIO)

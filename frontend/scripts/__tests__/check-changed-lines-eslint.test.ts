@@ -54,6 +54,12 @@ describe('isFinding', () => {
     expect(gate.isFinding(rawFetch, 'frontend/components/__tests__/x.test.tsx', touched)).toBe(true)
   })
 
+  it("counts the browser's own alert and confirm boxes (PRD-315 8.5)", () => {
+    const box = { ruleId: 'no-alert', message: 'Unexpected confirm.', line: 20, endLine: 20 }
+    expect(gate.isFinding(box, 'frontend/components/x.tsx', touched)).toBe(true)
+    expect(gate.isFinding(box, 'frontend/components/x.tsx', new Set([21]))).toBe(false)
+  })
+
   it('ignores rules this gate does not enforce', () => {
     const other = { ruleId: 'react-hooks/exhaustive-deps', message: 'missing dep', line: 20, endLine: 20 }
     expect(gate.isFinding(other, 'frontend/components/x.tsx', touched)).toBe(false)
@@ -103,6 +109,16 @@ describe('classifyFindings', () => {
   it('still fails a raw fetch on a changed line, whatever the file had before', () => {
     const rawFetch = { ruleId: 'no-restricted-syntax', message: 'Use apiClient instead of raw fetch', line: 20, endLine: 20 }
     expect(levels([rawFetch], [rawFetch])).toEqual(['error'])
+  })
+})
+
+describe('toFinding', () => {
+  it('says what to use in place of a browser box', () => {
+    const message = { ruleId: 'no-alert', message: 'Unexpected confirm.', line: 7, endLine: 7 }
+    const finding = gate.toFinding('frontend/components/x.tsx', { level: 'error', message })
+    expect(finding).toMatchObject({ level: 'error', line: 7 })
+    expect(finding.text).toContain('Unexpected confirm. (no-alert)')
+    expect(finding.text).toContain('components/shared/delete-confirmation.tsx')
   })
 })
 

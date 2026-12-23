@@ -10,7 +10,7 @@ import { ThemeSlotPage } from '@/components/theme-host/theme-slot-page'
  * (lookEditor@1), full bleed inside MainLayout (the theme's frame). Under Classic, or a theme with
  * no look editor: the core's note (components/theme-host/no-look-editor-note.tsx), which offers
  * no switch, and says how to get a theme while the workspace has none to choose. PRD-301 (US-301):
- * under Studio itself the page opens Settings › You › Look, where Studio's own look is edited
+ * under Studio itself the page opens Settings › You › Appearance, where Studio's own look is edited
  * (components/theme-host/open-studio-look.tsx). The style comes from the UiStyleProvider, which
  * the server starts from the style cookie, so the first paint is already the right one.
  */

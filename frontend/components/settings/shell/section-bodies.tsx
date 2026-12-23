@@ -14,6 +14,8 @@ import type { ComponentType, ReactNode } from 'react'
 import { AboutSection } from '@/components/settings/sections/about/about-section'
 import { ApiKeysHeadAction } from '@/components/settings/sections/api-keys/api-keys-head-action'
 import { ApiKeysSection } from '@/components/settings/sections/api-keys/api-keys-section'
+import { AppearanceSection } from '@/components/settings/sections/appearance/appearance-section'
+import { WorkspaceAppearanceSection } from '@/components/settings/sections/appearance/workspace-appearance-section'
 import { AutoSection } from '@/components/settings/sections/auto/auto-section'
 import { BillingSection } from '@/components/settings/sections/billing/billing-section'
 import { BlockedActionsSection } from '@/components/settings/sections/blocked-actions/blocked-actions-section'
@@ -24,8 +26,6 @@ import { CredentialStoreHeadAction } from '@/components/settings/sections/creden
 import { CredentialStoreSection } from '@/components/settings/sections/credential-store/credential-store-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { LimitsSection } from '@/components/settings/sections/limits/limits-section'
-import { LookSection } from '@/components/settings/sections/look/look-section'
-import { WorkspaceLookSection } from '@/components/settings/sections/look/workspace-look-section'
 import { LoggingSection } from '@/components/settings/sections/logging/logging-section'
 import { ModelsSection } from '@/components/settings/sections/models/models-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
@@ -36,8 +36,6 @@ import { ProfileSection } from '@/components/settings/sections/profile/profile-s
 import { PromptsSection } from '@/components/settings/sections/prompts/prompts-section'
 import { SessionModeSection } from '@/components/settings/sections/session-mode/session-mode-section'
 import { SocialsSection } from '@/components/settings/sections/socials/socials-section'
-import { ThemeSection } from '@/components/settings/sections/theme/theme-section'
-import { ThemesSection } from '@/components/settings/sections/themes/themes-section'
 import { VoiceSection } from '@/components/settings/sections/voice/voice-section'
 import { WebhooksSection } from '@/components/settings/sections/webhooks/webhooks-section'
 import { WidgetSection } from '@/components/settings/sections/widget/widget-section'
@@ -54,13 +52,11 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   profile: ProfileSection,
   notifications: NotificationsSection,
   'phones-devices': PhonesDevicesSection,
-  theme: ThemeSection,
-  look: LookSection,
+  appearance: AppearanceSection,
   auto: AutoSection,
   models: ModelsSection,
   modules: ModulesSection,
-  themes: ThemesSection,
-  'workspace-look': WorkspaceLookSection,
+  'workspace-appearance': WorkspaceAppearanceSection,
   billing: BillingSection,
   'move-workspace': MoveWorkspaceSection,
   channels: ChannelsSection,

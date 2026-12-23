@@ -47,6 +47,8 @@ vi.mock('@/hooks/use-system-config-api', () => ({ useSystemIcons: () => ({ data:
 // PRD-265: the dev reset page reads the trial balance through react-query; this
 // suite is about edition gating, not the balance.
 vi.mock('@/hooks/use-billing-summary', () => ({ useBillingSummary: () => ({ data: undefined }) }))
+// PRD-315 D6: Workspace Admin links an operator to the review queues; this suite is about edition gating, not roles.
+vi.mock('@/contexts/role-context', () => ({ useSystemRoleOptional: () => null }))
 vi.mock('@/components/team/team-management', () => ({
   TeamManagement: () => <div data-testid="team-management" />,
 }))

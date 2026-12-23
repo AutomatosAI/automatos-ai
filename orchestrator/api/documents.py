@@ -1481,20 +1481,15 @@ def track_usage_event(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+# The periods the usage figures take, in days (PRD-315 6.3: 90d was read as 7). Any other value reads as 7 days.
+USAGE_PERIOD_DAYS = {"24h": 1, "7d": 7, "30d": 30, "90d": 90}
+
+
 def _get_usage_analytics_start_time(period):
     """Start of the analytics window for the requested period."""
     from datetime import datetime, timedelta
 
-    # Parse period
-    if period == "24h":
-        start_time = datetime.now() - timedelta(hours=24)
-    elif period == "7d":
-        start_time = datetime.now() - timedelta(days=7)
-    elif period == "30d":
-        start_time = datetime.now() - timedelta(days=30)
-    else:
-        start_time = datetime.now() - timedelta(days=7)
-    return start_time
+    return datetime.now() - timedelta(days=USAGE_PERIOD_DAYS.get(period, USAGE_PERIOD_DAYS["7d"]))
 
 
 def _get_usage_analytics_popular_docs(db, ctx):
@@ -1608,7 +1603,7 @@ def _get_usage_analytics_time_series(db, ctx, start_time):
 
 @router.get("/analytics/usage")
 def get_usage_analytics(
-    period: str = Query("7d", description="Time period (24h, 7d, 30d)"),
+    period: str = Query("7d", description="Time period (24h, 7d, 30d, 90d)"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):

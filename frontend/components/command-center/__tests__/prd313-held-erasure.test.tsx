@@ -1,6 +1,6 @@
 /** PRD-313 US-303 — an erasure that a hold keeps waiting is listed at once, and is not called a success. */
 import { beforeEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), eraseGdprSubject: vi.fn() }))
@@ -24,6 +24,8 @@ it('shows what waits as soon as it waits', async () => {
   await screen.findByText('Legal holds')
   fireEvent.change(screen.getByLabelText('Subject id'), { target: { value: 'customer-42' } })
   fireEvent.click(screen.getByRole('button', { name: 'Erase subject' }))
+  // It asks first (PRD-315 8.5).
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Erase subject' }))
   expect(await screen.findByText('Waiting for a hold')).toBeInTheDocument()
   await waitFor(() => expect(toast.warning).toHaveBeenCalled())
   expect(toast.success).not.toHaveBeenCalled()

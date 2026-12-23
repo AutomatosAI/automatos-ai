@@ -1,17 +1,18 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { DragDropContext, type DropResult } from '@hello-pangea/dnd'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BoardColumn } from './board-column'
 import { BoardFiltersBar } from './board-filters'
 import { BoardTaskViewer } from './board-task-viewer'
+import { useTicketMoves } from './cancel-ticket'
 import { CreateTaskDialog } from './create-task-dialog'
+import { useTicketDelete } from './delete-ticket'
 import { HostOfflineBanner } from './host-offline-banner'
-import { useBoardTasks, useUpdateTaskStatus, type BoardFilters } from '@/hooks/use-board-tasks'
+import { useBoardTasks, type BoardFilters } from '@/hooks/use-board-tasks'
 import { useTicketDeepLink } from '@/hooks/use-ticket-deep-link'
-import { useDeleteTask } from '@/hooks/use-board-tasks-api'
 import type { BoardTask, BoardStatus } from '@/types/board'
 import { cn } from '@/lib/utils'
 import { useCanAct } from '@/components/command-center/use-can-act'
@@ -31,28 +32,23 @@ export function BoardView({ period, className }: BoardViewProps) {
   // Merge agent filter from dropdown
   const activeFilters = { ...filters, agent_id: selectedAgentId }
   const { columns, isLoading, data } = useBoardTasks(activeFilters)
-  const updateStatus = useUpdateTaskStatus()
-  const deleteTask = useDeleteTask()
+  const allTasks = useMemo(() => columns.flatMap((column) => column.tasks), [columns])
+  // PRD-315 7.4: a card dropped on Cancelled asks first; every other drop moves at once.
+  const { move, question } = useTicketMoves(allTasks)
+  const { ask: askToDelete, question: deleteQuestion } = useTicketDelete(allTasks)
   // PRD-292 §4.10 (D11): a viewer reads the board; Create Task is not drawn and a card does not drag (board-card.tsx).
   const canAct = useCanAct()
 
-  const handleDeleteTask = useCallback((taskId: string) => {
-    deleteTask.mutate(taskId)
-  }, [deleteTask])
-
   const totalTasks = data?.total ?? 0
 
-  const handleDragEnd = useCallback((result: DropResult) => {
+  const handleDragEnd = (result: DropResult) => {
     if (!canAct || !result.destination) return
     const sourceStatus = result.source.droppableId as BoardStatus
     const destStatus = result.destination.droppableId as BoardStatus
     if (sourceStatus === destStatus) return
 
-    updateStatus.mutate({
-      taskId: result.draggableId,
-      status: destStatus,
-    })
-  }, [canAct, updateStatus])
+    move(result.draggableId, destStatus)
+  }
 
   const [taskViewerOpen, setTaskViewerOpen] = useState(false)
 
@@ -100,7 +96,7 @@ export function BoardView({ period, className }: BoardViewProps) {
         {canAct && (
           <Button size="sm" onClick={() => setCreateOpen(true)} className="shrink-0">
             <Plus className="w-3.5 h-3.5 mr-1.5" />
-            Create Task
+            Create Ticket
           </Button>
         )}
       </div>
@@ -126,13 +122,15 @@ export function BoardView({ period, className }: BoardViewProps) {
                   key={column.status}
                   column={column}
                   onOpenTask={handleOpenTask}
-                  onDeleteTask={handleDeleteTask}
+                  onDeleteTask={askToDelete}
                 />
               ))
             )}
           </div>
         </DragDropContext>
       </div>
+      {question}
+      {deleteQuestion}
 
       {/* Task viewer modal */}
       <BoardTaskViewer task={openTask} open={taskViewerOpen} focusQuestionId={focusQuestion} onOpenChange={handleTaskViewerChange} />

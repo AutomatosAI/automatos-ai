@@ -121,21 +121,17 @@ export function ServerModelsRow({ readOnly }: { readonly readOnly: boolean }) {
 
 /** A key saved before a lock still counts; it can be removed, once asked. */
 export function LockedKeyRemoveRow({ label, onRemove }: { readonly label: string; readonly onRemove: () => Promise<void> }) {
-  const removing = useInstantSave()
   const [asking, setAsking] = useState(false)
-  const busy = removing.phase === 'saving'
   return (
     <SettingRow
       label={LOCKED_KEY_LABEL} help={LOCKED_KEY_HELP} testId="locked-key-remove"
       control={(
-        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={busy} onClick={() => setAsking(true)}>
+        <Button type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} onClick={() => setAsking(true)}>
           {REMOVE}
         </Button>
       )}
     >
-      <RefusedLine save={removing} />
-      <RemoveSecretConfirm label={label} open={asking} busy={busy}
-        onConfirm={() => { setAsking(false); void removing.run(onRemove) }} onCancel={() => setAsking(false)} />
+      <RemoveSecretConfirm label={label} open={asking} onRemove={onRemove} onClose={() => setAsking(false)} />
     </SettingRow>
   )
 }

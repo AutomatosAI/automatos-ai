@@ -2,10 +2,11 @@
 
 /**
  * PRD-287 US-204 and US-307 — one scope's deployments in the Azure OpenAI block: the list, "Name a
- * deployment", Change and Remove. A refusal (a name already named, no own key, an install that cannot call
- * Azure, a removal while agents use it) is shown in the server's own sentence. Where the list may not be
- * changed (a workspace not on its own Azure key), it is drawn without actions, with `notice` saying why. In a card
- * that already carries its title, it is given none, so nothing is said twice (PRD-315 1.8).
+ * deployment", Change and Remove, which asks first (PRD-315 8.5). A refusal (a name already named, no own key, an
+ * install that cannot call Azure, a removal while agents use it) is shown in the server's own sentence, a removal's in
+ * the question. Where the list may not be changed (a workspace not on its own Azure key), it is drawn without actions,
+ * with `notice` saying why. In a card that already carries its title, it is given none, so nothing is said twice
+ * (PRD-315 1.8).
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -13,7 +14,11 @@ import { Plus } from 'lucide-react'
 
 import { ErrorState } from '@/components/shared/error-state'
 import { Button } from '@/components/ui/button'
-import { DEPLOYMENTS_FAILED, LOADING_DEPLOYMENTS, NAME_A_DEPLOYMENT, deploymentNamed, deploymentRemoved, deploymentSaved } from './deployment-copy'
+import { RemoveQuestion } from '../../parts/remove-question'
+import {
+  DEPLOYMENTS_FAILED, LOADING_DEPLOYMENTS, NAME_A_DEPLOYMENT, REMOVE_DEPLOYMENT_LINE, deploymentNamed, deploymentRemoved, deploymentSaved,
+  removeDeploymentTitle,
+} from './deployment-copy'
 import { DeploymentForm } from './deployment-form'
 import { DeploymentList } from './deployment-list'
 import { EMPTY_DEPLOYMENT, changesBody, createBody, valuesOf } from './deployment-types'
@@ -36,6 +41,7 @@ function useDeploymentActions(scope: DeploymentScope) {
   const api = useAzureDeployments(scope)
   const [target, setTarget] = useState<DeploymentFormTarget | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<AzureDeployment | null>(null)
   const refuse = (error: Error) => setRefusal(error.message)
   const open = (next: DeploymentFormTarget | null) => {
     setRefusal(null)
@@ -55,15 +61,19 @@ function useDeploymentActions(scope: DeploymentScope) {
     }
     api.add.mutate(createBody(values), { onSuccess: done(deploymentNamed(name)), onError: refuse })
   }
-  const remove = (deployment: AzureDeployment) => {
+  const askRemove = (deployment: AzureDeployment | null) => {
     setRefusal(null)
-    api.remove.mutate(deployment.id, { onSuccess: () => toast.success(deploymentRemoved(deployment.model_id)), onError: refuse })
+    setRemoving(deployment)
   }
-  return { api, target, refusal, open, save, remove }
+  const remove = async (deployment: AzureDeployment) => {
+    await api.remove.mutateAsync(deployment.id)
+    toast.success(deploymentRemoved(deployment.model_id))
+  }
+  return { api, target, refusal, removing, open, save, askRemove, remove }
 }
 
 export function AzureDeployments({ scope, title, description, writable, notice = null, onTyped }: AzureDeploymentsProps) {
-  const { api, target, refusal, open, save, remove } = useDeploymentActions(scope)
+  const { api, target, refusal, removing, open, save, askRemove, remove } = useDeploymentActions(scope)
   const { list } = api
   return (
     <section className="space-y-2" data-testid={`azure-deployments-${scope}`}>
@@ -83,7 +93,16 @@ export function AzureDeployments({ scope, title, description, writable, notice =
           writable={writable && target === null}
           removingId={api.remove.isLoading ? api.remove.variables ?? null : null}
           onChange={(deployment) => open({ mode: 'edit', id: deployment.id, values: valuesOf(deployment) })}
-          onRemove={remove}
+          onRemove={askRemove}
+        />
+      )}
+      {removing && (
+        <RemoveQuestion
+          title={removeDeploymentTitle(removing.display_name || removing.model_id)}
+          description={REMOVE_DEPLOYMENT_LINE}
+          refusalTestId="deployments-refusal"
+          onRemove={() => remove(removing)}
+          onClose={() => askRemove(null)}
         />
       )}
       {writable && target && (

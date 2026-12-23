@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-316 §4 — a change's card in the approvals inbox: it opens the change to read and sign, in place of Grant. */
+/** PRD-316 §4 — a change's card in the approvals inbox: it opens the change to read and sign, in place of Approve. */
 import { useState } from 'react'
 import { KeyRound } from 'lucide-react'
 
@@ -11,11 +11,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ChangeReading } from './change-reading'
 import { READ_AND_SIGN } from './words'
 
-export function ReadAndSign({ changeId, reason }: { readonly changeId: string; readonly reason: string | null }) {
+interface ReadAndSignProps {
+  readonly changeId: string
+  readonly reason: string | null
+  /** The card's lead, which says what the button is about. */
+  readonly describedBy?: string
+}
+
+export function ReadAndSign({ changeId, reason, describedBy }: ReadAndSignProps) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)} className={CARD_ACTION_BUTTON}>
+      <Button size="sm" onClick={() => setOpen(true)} className={CARD_ACTION_BUTTON} aria-describedby={describedBy}>
         <KeyRound className={CARD_ACTION_ICON} /> {READ_AND_SIGN}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

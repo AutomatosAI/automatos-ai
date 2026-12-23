@@ -14,6 +14,7 @@ import { ToolLogo } from '@/components/ui/tool-logo'
 import { useInstallPlaybookFromMarketplace } from '@/hooks/use-playbook-api'
 import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { ADDING_LABEL, ADD_LABEL, addedTimes, addedToast } from './words'
 
 /** 'recipe' is the marketplace API's value for a playbook. */
 export const isPlaybookType = (itemType: string) => itemType === 'recipe'
@@ -43,7 +44,7 @@ export function useMarketplaceItemDetail(itemId: number, itemType: string) {
   return { item, loading, error }
 }
 
-/** Installs the item through its own route: playbooks and agents install differently. */
+/** Adds the item through its own route: Playbooks and agents are added differently. */
 export function useInstallMarketplaceDetailItem(itemType: string, onDone: () => void) {
   const [installing, setInstalling] = useState(false)
   const installPlaybook = useInstallPlaybookFromMarketplace()
@@ -55,13 +56,14 @@ export function useInstallMarketplaceDetailItem(itemType: string, onDone: () => 
       const result: any = isPlaybookType(itemType)
         ? await installPlaybook.mutateAsync(item.id)
         : await apiClient.post(`/api/marketplace/items/${item.id}/install`)
-      sonnerToast.success(`${noun} added to workspace!`, {
-        description: result?.message || `${item.name} has been added to your workspace.`
-      })
+      const added = addedToast(noun, item.name)
+      // An agent's answer also says which model it was given, so it is shown; a Playbook's says nothing more.
+      const said = isPlaybookType(itemType) ? null : result?.message
+      sonnerToast.success(added.title, { description: said || added.description })
       onDone()
     } catch (error: any) {
-      sonnerToast.error('Failed to add to workspace', {
-        description: error?.message || `Failed to add ${noun.toLowerCase()} to workspace. Please try again.`
+      sonnerToast.error(isPlaybookType(itemType) ? 'The Playbook was not added' : 'The agent was not added', {
+        description: error?.message || 'Try again in a moment.'
       })
     } finally {
       setInstalling(false)
@@ -94,7 +96,7 @@ export function ItemModalHeader({ item, installing, onInstall }: {
               {signedIn && (
                 <div className="flex items-center gap-1">
                   <Download className="w-3 h-3" />
-                  <span>{item.install_count} installs</span>
+                  <span>{addedTimes(item.install_count)}</span>
                 </div>
               )}
             </div>
@@ -104,7 +106,7 @@ export function ItemModalHeader({ item, installing, onInstall }: {
         <div className="flex items-center gap-2 flex-shrink-0">
           <Button onClick={onInstall} disabled={installing}>
             <Download className="w-4 h-4 mr-2" />
-            {installing ? 'Adding...' : 'Add to Workspace'}
+            {installing ? ADDING_LABEL : ADD_LABEL}
           </Button>
         </div>
       </div>

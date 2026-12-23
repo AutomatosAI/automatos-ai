@@ -1,6 +1,6 @@
 """Approve on a ticket held for a person's approval gives that approval (18 Dec 2026).
 
-A workspace policy such as "Ask before a Mission runs, or a task an agent or a key filed" parks a
+A workspace policy such as "Ask before a Mission runs, or a ticket an agent or a key filed" parks a
 ticket ``blocked`` with a pending approval grant whose subject is the ticket ("Awaiting human
 approval (grant #N): …"). The board's Approve on that ticket answered 422 ("it is waiting for something before it can go on"), so
 the owner approved the ticket and then had to grant the same hold again in Governance. A person's

@@ -56,6 +56,7 @@ vi.mock('@/lib/api-client', () => {
   return { apiClient, default: apiClient }
 })
 
+import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { SocialsTab } from '@/components/deliverables/socials/socials-tab'
 import { SERIES_LEFT_LABELS } from '@/components/deliverables/socials/socials-series'
@@ -108,6 +109,7 @@ beforeEach(() => {
   vi.mocked(apiClient.approveSocialCampaignSeries).mockReset()
   vi.mocked(apiClient.setWorkspaceSeriesApproval).mockClear()
   vi.mocked(apiClient.addSocialCampaignPost).mockClear()
+  vi.mocked(apiClient.removeSocialCampaignPost).mockClear()
 })
 afterEach(cleanup)
 
@@ -135,6 +137,33 @@ describe('the Campaigns view', () => {
     fireEvent.change(picker, { target: { value: LOOSE.id } })
     fireEvent.click(within(detail).getByRole('button', { name: 'Add to campaign' }))
     await waitFor(() => expect(apiClient.addSocialCampaignPost).toHaveBeenCalledWith('camp-1', LOOSE.id))
+  })
+
+  /** Presses the button that takes the launch post out, and hands back the question (PRD-315 8.5). */
+  async function askToTakeOut(): Promise<HTMLElement> {
+    const detail = await openCampaigns()
+    fireEvent.click(within(detail).getByRole('button', { name: 'Take Launch day out of the campaign' }))
+    return screen.getByRole('alertdialog', { name: 'Take “Launch day” out of the campaign?' })
+  }
+
+  it('asks before a post is taken out: Cancel changes nothing, Take out takes it out', async () => {
+    const question = await askToTakeOut()
+    expect(question).toHaveTextContent('The post itself stays')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(apiClient.removeSocialCampaignPost).not.toHaveBeenCalled()
+    cleanup()
+
+    fireEvent.click(within(await askToTakeOut()).getByRole('button', { name: 'Take out' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(apiClient.removeSocialCampaignPost).toHaveBeenCalledWith('camp-1', LAUNCH.id)
+  })
+
+  it('keeps the question open and says why when the server will not take it out', async () => {
+    vi.mocked(apiClient.removeSocialCampaignPost).mockRejectedValueOnce(new Error('The campaign does not hold that post'))
+    fireEvent.click(within(await askToTakeOut()).getByRole('button', { name: 'Take out' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The campaign does not hold that post'))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 
   it('an owner turns series approval on; a viewer sees no switch and no Approve series', async () => {

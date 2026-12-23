@@ -76,6 +76,7 @@ export interface BrandImage {
   busy: boolean
   refresh: (stored: boolean) => Promise<void>
   upload: (file: File | undefined) => Promise<void>
+  /** Says why itself when the server refuses, then throws. */
   remove: () => Promise<void>
 }
 
@@ -138,6 +139,7 @@ export function useBrandImage(kind: BrandImageKind, patch: (p: Partial<BrandKit>
       toast.success(spec.removed)
     } catch (e: any) {
       toast.error(e?.message || spec.removeFailed)
+      throw e  // the question stays open, so the person can try again
     } finally {
       setBusy(false)
     }

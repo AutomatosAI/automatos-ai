@@ -88,18 +88,28 @@ describe('deleting a post', () => {
   it('an owner deletes it after one confirmation', async () => {
     renderQueue(waiting('a'))
     fireEvent.click(within(pane()).getByRole('button', { name: 'Delete' }))
-    const ask = within(pane()).getByRole('alertdialog', { name: 'Delete post' })
+    const ask = screen.getByRole('alertdialog', { name: 'Delete this post?' })
     expect(ask).toHaveTextContent(DELETE_CONFIRM)
     expect(api.deleteSocialPost).not.toHaveBeenCalled()
-    fireEvent.click(within(ask).getByRole('button', { name: 'Delete post' }))
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(api.deleteSocialPost).toHaveBeenCalledWith('a'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
-  it('Keep it changes nothing, and an editor sees no Delete', () => {
+  it('keeps the question open when the server refuses', async () => {
+    api.deleteSocialPost.mockRejectedValueOnce(new Error('It has gone out on a channel.'))
     renderQueue(waiting('a'))
     fireEvent.click(within(pane()).getByRole('button', { name: 'Delete' }))
-    fireEvent.click(within(pane()).getByRole('button', { name: 'Keep it' }))
-    expect(within(pane()).queryByRole('alertdialog', { name: 'Delete post' })).toBeNull()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' })).toBeEnabled())
+    expect(api.deleteSocialPost).toHaveBeenCalledTimes(1)
+  })
+
+  it('Cancel changes nothing, and an editor sees no Delete', () => {
+    renderQueue(waiting('a'))
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     cleanup()
     state.role = 'editor'
     renderQueue(waiting('b'))

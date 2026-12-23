@@ -133,17 +133,17 @@ describe('Settings → Phones & devices: the list (PRD-266 US-005c)', () => {
     const revoke = await screen.findByRole('button', { name: `Revoke ${PHONE_NAME}` })
 
     fireEvent.click(revoke)
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent(PHONE_NAME)
     expect(dialog).toHaveTextContent('pairs again with a new code')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(calls).not.toContain(REVOKE)
 
     fireEvent.click(screen.getByRole('button', { name: `Revoke ${PHONE_NAME}` }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(calls).toContain(REVOKE))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     await waitFor(() => expect(calls.filter((route) => route === DEVICES)).toHaveLength(2))
   })
 
@@ -153,9 +153,10 @@ describe('Settings → Phones & devices: the list (PRD-266 US-005c)', () => {
     await renderSection('saas')
 
     fireEvent.click(await screen.findByRole('button', { name: `Revoke ${PHONE_NAME}` }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Revoking didn’t go through')
+    expect(within(dialog).getByRole('button', { name: 'Revoke' })).toBeEnabled()
   })
 
   it('an empty list says so in words', async () => {

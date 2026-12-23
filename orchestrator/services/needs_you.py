@@ -54,6 +54,7 @@ serves the count and the rows; ATTENTION and every badge read the same count.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
@@ -64,6 +65,8 @@ from sqlalchemy.orm import Session
 # kind with more says how many more; the count is always exact.
 ROWS_PER_KIND = 200
 KINDS = ("review", "question", "approval", "stuck", "failed")
+# A card's bold, code and heading marks: a row's title is plain text.
+_MARKDOWN_MARKS = re.compile(r"\*\*|`|^\s*#+\s")
 
 
 class Answers(NamedTuple):
@@ -391,18 +394,25 @@ def _grant_row(grant: Any, owner: Dict[str, Any], missions: Dict[int, Dict[str, 
     }
 
 
+def _first_line(markdown: Optional[str]) -> str:
+    """The first line with words in it, without its bold, code and heading marks."""
+    lines = (_MARKDOWN_MARKS.sub("", line).strip() for line in (markdown or "").splitlines())
+    return next((line for line in lines if line), "")
+
+
 def _grant_title(grant: Any, ticket: Dict[str, Any]) -> Optional[str]:
     """A question in its own words. Approving a ticket lets the ticket go ahead, so
     the row is titled with the ticket, never the gate's policy sentence (F274:
     #0192's read "board task requires approval under 'always_ask' policy"). Any
-    other approval says what it is for."""
+    other approval says what it is for: the first line of what its card asks
+    (PRD-315 7.1), and the gate's own sentence only when the card asks nothing."""
     from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK
 
     if grant.kind == KIND_QUESTION:
         return grant.question_md
     if grant.subject_type == SUBJECT_BOARD_TASK and ticket.get("title"):
         return ticket["title"]
-    return grant.reason or grant.tool_name or "Approval"
+    return _first_line(grant.question_md) or grant.reason or grant.tool_name or "Approval"
 
 
 def _approval_rows(db: Session, workspace_id: Any, grants: List[Any], params: Dict[str, Any],

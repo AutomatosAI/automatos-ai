@@ -38,7 +38,7 @@ const RHYTHM_LINES: Record<PlanDraft['rhythm'], string> = {
 }
 
 export const PLAN_DELETE_CONFIRM =
-  'Delete this plan? Its content bank goes with it, and it cannot be undone. The posts it made stay, as ordinary posts.'
+  'Its content bank goes with it, and it cannot be undone. The posts it made stay, as ordinary posts.'
 const STEP_BUTTON = 'flex min-h-[44px] items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium'
 
 interface PlanPageProps {
@@ -53,10 +53,11 @@ interface PlanPageProps {
 
 function DeletePlan({ planId, onDeleted }: { planId: string; onDeleted?: () => void }) {
   const remove = useDeleteSocialPlan()
-  return (
-    <DeleteAskedFirst noun="plan" question={PLAN_DELETE_CONFIRM} busy={remove.isLoading}
-      onConfirm={() => remove.mutate({ planId }, { onSuccess: () => onDeleted?.() })} />
-  )
+  const deleteIt = async () => {
+    await remove.mutateAsync({ planId })
+    onDeleted?.()
+  }
+  return <DeleteAskedFirst noun="plan" line={PLAN_DELETE_CONFIRM} onConfirm={deleteIt} />
 }
 
 interface StepBodyProps {

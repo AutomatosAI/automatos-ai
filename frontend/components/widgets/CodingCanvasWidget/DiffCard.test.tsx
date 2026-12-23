@@ -1,7 +1,7 @@
 /**
  * PRD-170 S4 — DiffCard render (vitest).
  *
- * A pending edit card renders the in-bundle Monaco diff + Approve/Deny buttons
+ * A pending edit card renders the in-bundle Monaco diff + Approve/Reject buttons
  * that fire onDecide; an auto-accepted card renders the "auto-accepted" badge
  * and NO action buttons; a resolved card hides its buttons. @monaco-editor/react
  * and next/dynamic are stubbed so the card renders without a real editor.
@@ -57,10 +57,12 @@ describe('DiffCard', () => {
     expect(onDecide).toHaveBeenCalledWith('r1', 'approve')
   })
 
-  it('fires onDecide("deny") when Deny is clicked', () => {
+  it('fires onDecide("deny") when Reject is clicked', () => {
     const onDecide = vi.fn()
     render(<DiffCard card={editCard()} onDecide={onDecide} />)
-    fireEvent.click(screen.getByTestId('diff-deny'))
+    // PRD-315 7.3: the button says Reject; what it sends is still "deny".
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     expect(onDecide).toHaveBeenCalledWith('r1', 'deny')
   })
 
@@ -76,12 +78,13 @@ describe('DiffCard', () => {
     expect(screen.queryByTestId('diff-deny')).toBeNull()
   })
 
-  it('a resolved (denied) card hides its action buttons', () => {
+  it('a rejected card says so and hides its action buttons', () => {
     render(
       <DiffCard card={editCard({ status: 'denied' })} onDecide={vi.fn()} />
     )
     expect(screen.queryByTestId('diff-approve')).toBeNull()
-    expect(screen.getByText('denied')).toBeInTheDocument()
+    expect(screen.getByText('rejected')).toBeInTheDocument()
+    expect(screen.queryByText('denied')).toBeNull()
   })
 
   it('a bare permission card (no diff) renders without a diff view', () => {
@@ -95,7 +98,7 @@ describe('DiffCard', () => {
     render(<DiffCard card={card} onDecide={vi.fn()} />)
     expect(screen.getByText('Bash')).toBeInTheDocument()
     expect(screen.queryByTestId('monaco-diff')).toBeNull()
-    // Still approvable/deniable.
+    // Still answered with its buttons.
     expect(screen.getByTestId('diff-approve')).toBeInTheDocument()
   })
 })

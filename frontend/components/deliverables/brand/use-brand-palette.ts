@@ -4,7 +4,7 @@
  * PRD-255 US-007 — the colour roles as the Brand kit page edits them. A role the owner
  * changes is `set` (Save sends it); "Reset to derived" stores the role empty
  * (PUT palette {role: ""}, merged key by key on the server) and reads the kit back, so the
- * role shows the colour it now derives from the kit's four colours. A 422 from the save's
+ * role shows the colour it now derives from the kit's colours. A 422 from the save's
  * contrast check names a role (loc ['palette', role]): its message shows under that swatch.
  * A reset is stored at once, so `onStored` runs after it (the brand board redraws, US-010).
  */
@@ -43,6 +43,8 @@ function without(errors: RoleErrors, role: BrandPaletteRole): RoleErrors {
 
 export function useBrandPalette(
   setKit: Dispatch<SetStateAction<BrandKit | null>>,
+  // Changes the kit on the page and the kit as the server holds it: a reset is stored at once.
+  changeBoth: (change: (kit: BrandKit) => BrandKit) => void,
   onStored: () => void,
   // F372: a role changed on the page is an unsaved edit until Save.
   onEdit: () => void,
@@ -61,7 +63,7 @@ export function useBrandPalette(
     try {
       await templateBlocksApi.updateBrandKit({ palette: { [role]: '' } })
       const fresh = await templateBlocksApi.getBrandKit()
-      setKit((k) => (k ? withPaletteFrom(k, fresh, role) : k))
+      changeBoth((k) => withPaletteFrom(k, fresh, role))
       setRoleErrors((errors) => without(errors, role))
       onStored()
       toast.success(`${role} follows the kit's colours again`)

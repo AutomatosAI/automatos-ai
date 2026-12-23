@@ -1,5 +1,6 @@
 /**
- * PRD-301 §4.3, §4.5, §4.7 (US-301 to US-304) — Settings → Look (You): the person's look over the workspace's.
+ * PRD-301 §4.3, §4.5, §4.7 (US-301 to US-304) — the look part of Settings → You → Appearance: the person's look over
+ * the workspace's.
  *
  * - Save sends only what differs from the workspace look (D14).
  * - A group the workspace locked is drawn read-only, "Set by your workspace", with no control.
@@ -28,14 +29,17 @@ vi.mock('@/lib/studio-look/tokens', async () => {
 vi.mock('@/lib/studio-look/paint', async () => (await import('./look-world')).fakePaint)
 vi.mock('@/lib/studio-look/fonts', async () => (await import('./look-world')).fakeWebFonts)
 const world = vi.hoisted(() => ({ style: 'studio' as string }))
+// No workspace is open, so the page's theme part reads nothing and stays loading: these tests are the look's.
+vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: null }), useWorkspaceOptional: () => null }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ style: world.style }) }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/look' }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/appearance' }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/ui/slider', () => ({ Slider: () => null }))
 
 import { PLAIN_LOOK, lookState } from '@/lib/studio-look/__tests__/look-fixture'
 import type { StudioColours, StudioLookError } from '@/lib/studio-look/contract'
-import { LookSection } from '../look-section'
+import { AppearanceSection } from '../../appearance/appearance-section'
 import { group, lookRefusal, openAllCards, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
 
 const FAILING_TEXT = '#999999'
@@ -70,10 +74,10 @@ function typeHex(label: string, value: string) {
   fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } })
 }
 
-describe('You › Look saves only what the person changed', () => {
+describe('the own look saves only what the person changed', () => {
   it('sends the changed density alone, over the workspace look', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     expect(saveBar()).toBeNull()
     fireEvent.click(group('density').getByRole('radio', { name: 'Compact' }))
@@ -85,7 +89,7 @@ describe('You › Look saves only what the person changed', () => {
 
   it('a colour changed sends all ten colours as one group', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     typeHex('Border hex, Light', '#cccccc')
     await pressSave()
@@ -99,7 +103,7 @@ describe('You › Look saves only what the person changed', () => {
 describe('a group the workspace locked', () => {
   it('is read-only, says so, and has no control', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK, locks: { colours: true } }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     const colours = group('colours')
     expect(colours.getByText('Set by your workspace')).toBeInTheDocument()
@@ -115,7 +119,7 @@ describe('never unreadable (§4.5)', () => {
   it('turns Save off with the reason while a pair fails, and Fix puts the readable colour in', async () => {
     checks.answer = (colours) => textFails(colours as StudioColours)
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     typeHex('Text hex, Light', FAILING_TEXT)
     const failing = group('colours').getByTestId('look-pair-failing')
@@ -133,7 +137,7 @@ describe('never unreadable (§4.5)', () => {
   it('shows the server’s refusal at its field', async () => {
     const refused: StudioLookError = { code: 'contrast', path: 'colours.light.border', message: 'Border on background is not seen.' }
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }), lookRefusal([refused]))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     typeHex('Border hex, Light', '#fafafa')
     await pressSave()
@@ -145,7 +149,7 @@ describe('never unreadable (§4.5)', () => {
 describe('presets, Based on and Edited', () => {
   it('a preset picked is Based on it and not Edited; a change marks it Edited; Reset goes back', async () => {
     serveLook(api, lookState())
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     expect(screen.getByTestId('look-based-on')).toHaveTextContent('Based on Studio')
     expect(screen.getByTestId('look-reset')).toBeDisabled()
@@ -164,7 +168,7 @@ describe('presets, Based on and Edited', () => {
 
   it('the first card is the Workspace look', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     const first = within(screen.getByTestId('look-presets')).getAllByTestId('preset-card')[0]
     expect(first).toHaveTextContent('Workspace look')
@@ -175,7 +179,7 @@ describe('presets, Based on and Edited', () => {
 describe('the live preview (US-303)', () => {
   it('paints the draft in a Studio region, and Dark adds the dark class', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     const region = screen.getByTestId('look-preview-region')
     expect(region).toHaveClass('studio')
@@ -193,7 +197,7 @@ describe('the live preview (US-303)', () => {
 
   it('shows the tone being edited: the Colours switch and the preview switch are one', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(within(screen.getByTestId('look-colours-tone')).getByRole('radio', { name: 'Dark' }))
     expect(screen.getByTestId('look-preview-region')).toHaveClass('dark')
@@ -208,7 +212,7 @@ describe('under an installed theme', () => {
   it('says the theme has its own looks, links to Make it yours, and draws no editor', async () => {
     world.style = 'theme:install:11111111-1111-4111-8111-111111111111'
     serveLook(api, lookState())
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     const note = await screen.findByTestId('look-theme-note')
     expect(within(note).getByRole('link', { name: 'Make it yours' })).toHaveAttribute('href', '/looks')
     expect(screen.queryByTestId('look-editor-mine')).toBeNull()

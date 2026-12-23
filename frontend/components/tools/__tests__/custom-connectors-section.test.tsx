@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 
 import { CustomConnectorsSection, buildGitHubAppManifest } from '../custom-connectors-section'
 import { useCustomConnectors } from '../use-custom-connectors'
 import { OPEN } from './open-block'
+import { pack } from './tools-world'
 
 const getMock = vi.fn()
 const putMock = vi.fn()
@@ -18,6 +19,9 @@ vi.mock('@/lib/api-client', () => ({
     delete: (...args: unknown[]) => deleteMock(...args),
   },
 }))
+
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
 
 /** The block, open, with its state from the hook the page uses. */
 function ConnectorsBlock({ enabled }: { enabled?: boolean | null }) {
@@ -158,5 +162,56 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
     })
     expect(getMock).toHaveBeenCalledWith('/api/partner-packs')
     expect(container.innerHTML).toBe('')
+  })
+})
+
+describe('Remove asks first (PRD-315 8.5)', () => {
+  let packs = [pack()]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    packs = [pack()]
+    getMock.mockImplementation((url: string) => {
+      if (url === '/api/partner-packs') return Promise.resolve({ packs })
+      if (url === '/api/partner-packs/connections') return Promise.resolve({ connections: [] })
+      return Promise.resolve({ starters: [] })
+    })
+  })
+
+  async function askToRemove(): Promise<HTMLElement> {
+    render(<ConnectorsBlock enabled />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove orders' }))
+    return screen.findByRole('alertdialog', { name: 'Remove the connector Orders?' })
+  }
+
+  it('Cancel removes nothing', async () => {
+    const question = await askToRemove()
+    expect(question).toHaveTextContent('The connection it signs in with is kept.')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(deleteMock).not.toHaveBeenCalled()
+  })
+
+  it('removes the connector once confirmed, reads the list again and says so', async () => {
+    deleteMock.mockResolvedValue({ removed: 'orders' })
+    const question = await askToRemove()
+    packs = []
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('/api/partner-packs/orders'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByRole('status')).toHaveTextContent('Removed custom connector "orders".')
+    expect(screen.queryByRole('button', { name: 'Remove orders' })).toBeNull()
+  })
+
+  it('stays open and says why when the server refuses', async () => {
+    deleteMock.mockRejectedValue(new Error('No pack of that name is installed in this workspace.'))
+    const question = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('No pack of that name is installed in this workspace.'))
+    await waitFor(() => expect(within(question).getByRole('button', { name: 'Remove' })).toBeEnabled())
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
   })
 })

@@ -56,11 +56,15 @@ describe('reading', () => {
   })
 
   it('lists workspace alerts with filters and throws UNREADABLE_ALERTS on bad shape', async () => {
-    const spy = answering({ alerts: [], count: 0 })
+    const spy = answering({ alerts: [], count: 0, total: 0, firing: 0 })
     await expect(apiClient.listWorkspaceAlerts({ status: 'firing', severity: 'warning', limit: 25 })).resolves.toEqual({
-      alerts: [], count: 0,
+      alerts: [], count: 0, total: 0, firing: 0,
     })
     expect(spy.mock.calls[0][0]).toBe('/api/workspaces/current/alerts?status=firing&severity=warning&limit=25')
+    await apiClient.listWorkspaceAlerts({ limit: 100, offset: 100 })
+    expect(spy.mock.calls[1][0]).toBe('/api/workspaces/current/alerts?limit=100&offset=100')
+    spy.mockResolvedValue({ alerts: [], count: 0 })  // an answer without the whole's counts is refused
+    await expect(apiClient.listWorkspaceAlerts()).rejects.toThrow(UNREADABLE_ALERTS)
     spy.mockResolvedValue({ bad: true })
     await expect(apiClient.listWorkspaceAlerts()).rejects.toThrow(UNREADABLE_ALERTS)
   })

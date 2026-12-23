@@ -13,6 +13,7 @@
  * request it would refuse.
  */
 import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 
 import {
   WAITING_PAGE_SIZE,
@@ -66,7 +67,7 @@ export function useEnterpriseWaitingPeople(workspaceId: string | null, enabled: 
       onPlaced()
     } catch (error) {
       console.error('[team] the person could not be added', error)
-      alert(actionErrorMessage(error))
+      toast.error(actionErrorMessage(error))
     }
   }
 

@@ -4,7 +4,7 @@
 
 // Section headings
 export const SUMMARY_HEADING = 'Summary'
-export const TASKS_HEADING = 'Tasks'
+export const TASKS_HEADING = 'Tickets'
 export const USAGE_HEADING = 'Usage'
 export const RECENT_HEADING = 'Recent activity'
 export const REPORTS_HEADING = 'Reports'
@@ -12,26 +12,26 @@ export const ASKS_HEADING = 'Asks'
 
 // Summary, Tasks and Usage (the performance read)
 export const SUCCESS_RATE = 'Success rate'
-export const TASKS_DONE = 'Tasks done'
+export const TASKS_DONE = 'Tickets done'
 export const AVERAGE_RESPONSE = 'Average response'
 export const COMPLETED = 'Completed'
 export const FAILED = 'Failed'
 export const TOTAL_TOKENS = 'Total tokens used'
 export const TOTAL_COST = 'Total cost'
-export const AVERAGE_TOKENS = 'Avg tokens per task'
+export const AVERAGE_TOKENS = 'Avg tokens per ticket'
 export const TOTAL_REQUESTS = 'Total requests'
 export const PERFORMANCE_FAILED = "This agent's numbers did not load."
 export const NO_VALUE = '—'
 
 // Recent activity (the run feed)
 // US-306 (D24): chats this agent answered in come back too; a chat from before that record is not listed.
-export const RECENT_CAPTION = 'Chats it answered, routines, Playbook runs and tasks from the last 30 days.'
-export const RECENT_EMPTY = 'No chats, routines, Playbook runs or tasks in the last 30 days.'
+export const RECENT_CAPTION = 'Chats it answered, routines, Playbook runs and tickets from the last 30 days.'
+export const RECENT_EMPTY = 'No chats, routines, Playbook runs or tickets in the last 30 days.'
 export const RECENT_FAILED = 'Recent activity did not load.'
 export const FEED_TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   routine: 'Routine',
   recipe: 'Playbook',
-  task: 'Task',
+  task: 'Ticket',
   mission: 'Mission',
   chat: 'Chat',
 })

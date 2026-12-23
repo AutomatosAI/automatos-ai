@@ -19,7 +19,7 @@ vi.mock('@/components/command-center/numbers-line', () => ({
 import { ClassicNumbers, HIDE_NUMBERS, SHOW_NUMBERS } from '../classic-numbers'
 
 const item = (label: string): StatItem => ({ label, value: 1 }) as StatItem
-const WORKFORCE = ['Working Now', 'Agents Active', 'Tasks in Queue', 'Needs Attention'].map(item)
+const WORKFORCE = ['Working Now', 'Agents Active', 'Tickets in Queue', 'Needs Attention'].map(item)
 const VITALS = ['Activation', 'Mission success rate'].map(item)
 
 afterEach(() => {
@@ -44,7 +44,7 @@ describe("Classic's numbers fold", () => {
     fireEvent.click(screen.getByRole('button', { name: SHOW_NUMBERS }))
     const rows = screen.getAllByTestId('row')
     expect(rows).toHaveLength(2)
-    expect(rows[0].textContent).toBe('Working Now,Agents Active,Tasks in Queue,Needs Attention')
+    expect(rows[0].textContent).toBe('Working Now,Agents Active,Tickets in Queue,Needs Attention')
     const hide = screen.getByRole('button', { name: HIDE_NUMBERS })
     expect(hide).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(hide)

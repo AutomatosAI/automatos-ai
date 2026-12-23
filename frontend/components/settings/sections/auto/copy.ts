@@ -29,8 +29,8 @@ export const AUTO_CARDS: readonly AutoCardWords[] = [
   { id: 'thinking', title: 'Thinking', description: 'How hard Auto reasons before it answers.' },
   { id: 'personality', title: 'Personality', description: 'How Auto writes and behaves, and where it asks you to decide.' },
   { id: 'acting', title: 'Acting on its own', description: "When it's on, Auto checks in on the workspace's work in the background and suggests what needs doing. A suggestion never runs by itself: someone presses Start." },
-  { id: 'heartbeat', title: 'Heartbeat', description: 'A regular check on your agents and Tasks. A saved change applies within about a minute.' },
-  { id: 'review', title: 'Weekly review', description: 'A weekly review of your agents, from their real Tasks and runs.' },
+  { id: 'heartbeat', title: 'Heartbeat', description: 'A regular check on your agents and tickets. A saved change applies within about a minute.' },
+  { id: 'review', title: 'Weekly review', description: 'A weekly review of your agents, from their real tickets and runs.' },
 ]
 
 export function cardWords(id: AutoCardId): AutoCardWords {
@@ -72,8 +72,8 @@ export const HELP = {
   customSoul: 'Markdown is supported. It replaces the default personality and is read on every turn.',
   communication: 'Concise keeps to the answer. Detailed explains its reasons.',
   proactive: 'What Auto does when its heartbeat finds something.',
-  channel: 'Where Auto sends approval requests, decision asks and urgent escalations. A Task is always created on the board as a backup record.',
-  heartbeat: 'Auto wakes up on a schedule to check on your agents and Tasks.',
+  channel: 'Where Auto sends approval requests, decision asks and urgent escalations. A ticket is always created on the board as a backup record.',
+  heartbeat: 'Auto wakes up on a schedule to check on your agents and tickets.',
   interval: 'How long between checks.',
   activeFrom: 'Auto does not check before this time.',
   activeUntil: 'Auto does not check after this time.',
@@ -99,7 +99,7 @@ export function soulSizeLine(text: string): string {
 }
 
 export const SOUL_PLACEHOLDER = "Describe Auto's personality, tone and behaviour."
-export const CHECKLIST_PLACEHOLDER = "- Check agent health status\n- Review pending Tasks\n- Summarize today's activity"
+export const CHECKLIST_PLACEHOLDER = "- Check agent health status\n- Review pending tickets\n- Summarize today's activity"
 export const TIMEZONE_PLACEHOLDER = 'Europe/Lisbon'
 
 /** The channel options besides the connected channels. */

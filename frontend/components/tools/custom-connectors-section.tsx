@@ -141,7 +141,7 @@ export function CustomConnectorsSection({ state, opening, onAddConnector, onAddC
           dryRunArgs={state.dryRunArgs}
           onDryRunArgsChange={state.setDryRunArgs}
           onDryRun={(p) => void state.handleDryRun(p)}
-          onRemove={(name) => void state.handleRemove(name)}
+          onRemove={state.handleRemove}
           onAdd={state.showEditor ? null : onAddConnector}
         />
         {state.dryRunOutput && (
