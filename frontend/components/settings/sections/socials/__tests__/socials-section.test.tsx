@@ -1,16 +1,23 @@
 /**
  * PRD-293 US-408 — Settings → Socials on the section frame: the workspace's switch drawn from the workspace's
  * read and saved at once; locked while the install has Socials off; read-only as words with who can change it;
- * the failed card with Retry when the workspace's read fails, and the loading shape while it is out; no Save bar,
- * as nothing takes part in a Save. For the operator: the card "For the whole install" with the install's switch,
- * saved alone; its own failed read with Retry while the workspace's card stays; the missing row; the reset with
- * its confirm. A person who is not the operator never reads the install's rows.
+ * the failed card with Retry when the workspace's read fails, and the loading shape while it is out; no Save bar
+ * for a switch. For the operator: the card "For the whole install" with the install's switch, saved alone; its own
+ * failed read with Retry while the workspace's card stays; the missing row; the reset with its confirm. A person
+ * who is not the operator never reads the install's rows.
+ *
+ * PRD-315 — series approval, saved at once, and the monthly media cap, saved alone with the section's Save: both
+ * drawn only while Socials is on; the cap's own failed read; an amount the server would refuse; read-only as words.
  */
 import type { ReactElement } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ setWorkspaceSocialsEnabled: vi.fn() }))
+const api = vi.hoisted(() => ({
+  setWorkspaceSocialsEnabled: vi.fn(), setWorkspaceSeriesApproval: vi.fn(), getSocialMediaTools: vi.fn(),
+  updateSocialMediaTools: vi.fn(),
+}))
 const settingsApi = vi.hoisted(() => ({
   getSettingsByCategory: vi.fn(),
   bulkUpdateSettings: vi.fn(),
@@ -34,15 +41,20 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: v
 
 import { LOCKED_BY_OPERATOR } from '@/components/settings/parts/parts-copy'
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { WHO_CAN_CHANGE } from '@/components/settings/sections/auto/copy'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
+import { mediaToolsKey } from '@/hooks/use-media-tools'
 import type { SystemSetting } from '@/lib/api/system-settings'
+import type { SocialMediaToolsResponse } from '@/lib/brand-style-types'
 import {
-  ASK_A_MANAGER, INSTALL_READ_FAILED, INSTALL_ROW_MISSING, RESET_TICK, WHO_DECIDES_OPERATOR, WHO_DECIDES_WORKSPACE,
+  ASK_A_MANAGER, INSTALL_READ_FAILED, INSTALL_ROW_MISSING, MEDIA_CAP_FAILED, MEDIA_CAP_UNREADABLE, NOT_A_CAP, RESET_TICK,
+  SOCIALS_OFF_LINE, TURN_ON_TO_SAVE, WHO_DECIDES_OPERATOR, WHO_DECIDES_WORKSPACE,
 } from '../copy'
 import { SocialsSection } from '../socials-section'
 
-function answerWorkspace(socials: { available: boolean; enabled: boolean }, role = 'owner') {
+function answerWorkspace(socials: { available: boolean; enabled: boolean; series_approval?: boolean }, role = 'owner', id = 'ws-1') {
   workspaceState.current = {
-    workspace: { id: 'ws-1', name: 'Acme', slug: 'acme', plan: 'basic', role, planLimits: {}, socials },
+    workspace: { id, name: 'Acme', slug: 'acme', plan: 'basic', role, planLimits: {}, socials },
     isLoading: false,
     error: null,
   }
@@ -64,8 +76,24 @@ function answerInstall(rows: SystemSetting[]) {
 
 const AT_DEFAULTS = [row(7, 'enabled', 'false', 'false'), row(8, 'media_actions', '{}', '{}'), row(9, 'post_actions', '[]', '[]')]
 
+function mediaTools(monthlyUsd: number, problem: string | null = null): SocialMediaToolsResponse {
+  return {
+    toolkits: [],
+    offered: { images: [], ai_images: [], footage: [], voice: [] },
+    defaults: { images: 'templates', ai_images: 'templates', footage: 'templates', voice: 'kokoro' },
+    caps: { monthly_usd: monthlyUsd, per_post_usd: 10, problem },
+    spend: { month_usd: 4.2, period_end: '2027-01-01T00:00:00+00:00' },
+  }
+}
+
+let client: QueryClient
+
 function section(isOperator: boolean, readOnly = false): ReactElement {
-  return <SocialsSection isOperator={isOperator} readOnly={readOnly} />
+  return (
+    <QueryClientProvider client={client}>
+      <SocialsSection isOperator={isOperator} readOnly={readOnly} />
+    </QueryClientProvider>
+  )
 }
 
 function workspaceSwitch() {
@@ -81,7 +109,9 @@ function saveBar() {
 }
 
 beforeEach(() => {
-  api.setWorkspaceSocialsEnabled.mockReset()
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  for (const call of Object.values(api)) call.mockReset()
+  api.getSocialMediaTools.mockResolvedValue(mediaTools(30))
   settingsApi.getSettingsByCategory.mockReset()
   settingsApi.bulkUpdateSettings.mockReset()
   settingsApi.resetSettingsToDefaults.mockReset()
@@ -165,6 +195,182 @@ describe('Settings → Socials, the workspace', () => {
     view.rerender(section(false))
     expect(workspaceSwitch().getByRole('switch')).toHaveAttribute('aria-checked', 'false')
   })
+})
+
+describe('Settings → Socials, series approval (PRD-315)', () => {
+  const seriesSwitch = () => within(screen.getByTestId('socials-series-switch'))
+
+  it('shows the workspace’s switch, saves it at once and reads the workspace again', async () => {
+    answerWorkspace({ available: true, enabled: true, series_approval: false })
+    api.setWorkspaceSeriesApproval.mockResolvedValue({ status: 'saved' })
+    render(section(false))
+    expect(seriesSwitch().getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+    await act(async () => { fireEvent.click(seriesSwitch().getByRole('switch')) })
+    expect(api.setWorkspaceSeriesApproval).toHaveBeenCalledWith(true)
+    expect(api.setWorkspaceSocialsEnabled).not.toHaveBeenCalled()
+    expect(workspaceState.refreshWorkspace).toHaveBeenCalledTimes(1)
+    expect(saveBar()).toBeNull()
+  })
+
+  it('a refused save says why and puts the switch back', async () => {
+    answerWorkspace({ available: true, enabled: true, series_approval: true })
+    api.setWorkspaceSeriesApproval.mockRejectedValue(Object.assign(new Error('Only an owner or admin can do this.'), { status: 403 }))
+    render(section(false))
+    await act(async () => { fireEvent.click(seriesSwitch().getByRole('switch')) })
+    expect(await seriesSwitch().findByRole('alert')).toHaveTextContent('Only an owner or admin can do this.')
+    expect(seriesSwitch().getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+describe('Settings → Socials, the monthly media cap (PRD-315)', () => {
+  const capRow = () => within(screen.getByTestId('socials-media-cap'))
+  const capBox = () => screen.findByRole('textbox', { name: 'Media spend a month' })
+  const type = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } })
+  const save = async () => {
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+  }
+
+  it('shows the cap with this month’s spend, and has nothing to save until it is changed', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    render(section(false))
+    expect(await capBox()).toHaveValue('30')
+    expect(screen.getByTestId('socials-media-spent')).toHaveTextContent('Spent this month: $4.20 of $30.00. Resets 1 Jan 2027, 00:00 UTC.')
+    expect(saveBar()).toBeNull()
+  })
+
+  it('saves the monthly cap alone, and keeps the answer where the Brand kit reads it', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.updateSocialMediaTools.mockResolvedValue(mediaTools(45.5))
+    render(section(false))
+    type(await capBox(), '45.50')
+    await save()
+    expect(api.updateSocialMediaTools).toHaveBeenCalledTimes(1)
+    expect(api.updateSocialMediaTools).toHaveBeenCalledWith({ monthly_cap_usd: 45.5 })
+    await waitFor(() => expect(saveBar()).toBeNull())
+    expect(await capBox()).toHaveValue('45.5')
+    expect(client.getQueryData(mediaToolsKey('ws-1'))).toEqual(mediaTools(45.5))
+  })
+
+  it('a read that set out before the save does not put the old amount back', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.updateSocialMediaTools.mockResolvedValue(mediaTools(45))
+    render(section(false))
+    type(await capBox(), '45')
+    let answerLate: (tools: SocialMediaToolsResponse) => void = () => undefined
+    api.getSocialMediaTools.mockReturnValueOnce(new Promise<SocialMediaToolsResponse>((resolve) => { answerLate = resolve }))
+    act(() => { void client.invalidateQueries({ queryKey: mediaToolsKey('ws-1') }) })
+    expect(api.getSocialMediaTools).toHaveBeenCalledTimes(2)
+    await save()
+    await waitFor(() => expect(saveBar()).toBeNull())
+    await act(async () => { answerLate(mediaTools(30)) })
+    expect(await capBox()).toHaveValue('45')
+    expect(client.getQueryData(mediaToolsKey('ws-1'))).toEqual(mediaTools(45))
+  })
+
+  it('takes 0, which stops paid media', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.updateSocialMediaTools.mockResolvedValue(mediaTools(0))
+    render(section(false))
+    type(await capBox(), '0')
+    await save()
+    expect(api.updateSocialMediaTools).toHaveBeenCalledWith({ monthly_cap_usd: 0 })
+  })
+
+  it.each(['', '-1', 'lots', '4.555', '100001'])('does not save %j, and says what an amount is', async (typed) => {
+    answerWorkspace({ available: true, enabled: true })
+    render(section(false))
+    type(await capBox(), typed)
+    expect(capRow().getByRole('alert')).toHaveTextContent(NOT_A_CAP)
+    expect(await capBox()).toHaveAccessibleDescription(expect.stringContaining(NOT_A_CAP))
+    expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(api.updateSocialMediaTools).not.toHaveBeenCalled()
+  })
+
+  it('a refused save keeps what was typed and says why', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.updateSocialMediaTools.mockRejectedValue(Object.assign(new Error('Only an owner or admin can do this.'), { status: 403 }))
+    render(section(false))
+    type(await capBox(), '45')
+    await save()
+    expect(await screen.findByTestId('save-bar-failure')).toHaveTextContent('Only an owner or admin can do this.')
+    expect(await capBox()).toHaveValue('45')
+  })
+
+  it('a saved amount that cannot be read spends nothing: the row says so, and 0 can be saved over it', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.getSocialMediaTools.mockResolvedValue(mediaTools(0, 'not a number of dollars'))
+    api.updateSocialMediaTools.mockResolvedValue(mediaTools(0))
+    render(section(false))
+    expect(await capBox()).toHaveValue('')
+    expect(screen.getByTestId('socials-media-cap-problem')).toHaveTextContent(MEDIA_CAP_UNREADABLE)
+    expect(capRow().queryByRole('alert')).toBeNull()
+    expect(saveBar()).toBeNull()
+    type(await capBox(), '0')
+    await save()
+    expect(api.updateSocialMediaTools).toHaveBeenCalledWith({ monthly_cap_usd: 0 })
+    await waitFor(() => expect(screen.queryByTestId('socials-media-cap-problem')).toBeNull())
+  })
+
+  it('keeps an unsaved amount, with Save off and why, while Socials is turned off; never for another workspace', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    const view = render(section(false))
+    type(await capBox(), '45')
+    expect(saveBar()).not.toBeNull()
+    answerWorkspace({ available: true, enabled: false })
+    view.rerender(section(false))
+    expect(screen.getByTestId('socials-off-line')).toBeInTheDocument()
+    expect(screen.getByTestId('save-bar-blocked')).toHaveTextContent(TURN_ON_TO_SAVE)
+    expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeDisabled()
+    answerWorkspace({ available: true, enabled: true })
+    view.rerender(section(false))
+    expect(await capBox()).toHaveValue('45')
+    expect(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })).toBeEnabled()
+    answerWorkspace({ available: true, enabled: true }, 'owner', 'ws-2')
+    view.rerender(section(false))
+    expect(await capBox()).toHaveValue('30')
+    expect(saveBar()).toBeNull()
+  })
+
+  it('a failed read says so with Retry, shows no amount, and leaves the switches in use', async () => {
+    answerWorkspace({ available: true, enabled: true })
+    api.getSocialMediaTools.mockRejectedValueOnce(new Error('offline'))
+    render(section(false))
+    expect(await screen.findByText(MEDIA_CAP_FAILED)).toBeInTheDocument()
+    expect(capRow().queryByRole('textbox')).toBeNull()
+    expect(workspaceSwitch().getByRole('switch')).toBeEnabled()
+    fireEvent.click(capRow().getByRole('button', { name: 'Retry' }))
+    expect(await capBox()).toHaveValue('30')
+  })
+})
+
+describe('Settings → Socials, who and when (PRD-315)', () => {
+  it('an editor or viewer reads both as words, with who can change them', async () => {
+    answerWorkspace({ available: true, enabled: true, series_approval: true }, 'viewer')
+    render(section(false, true))
+    expect(await screen.findByText('$30.00 a month')).toBeInTheDocument()
+    expect(within(screen.getByTestId('socials-media-cap')).getByText(WHO_CAN_CHANGE)).toBeInTheDocument()
+    const series = within(screen.getByTestId('socials-series-switch'))
+    expect(series.getByTestId('setting-row-value')).toHaveTextContent('On')
+    expect(series.getByText(WHO_CAN_CHANGE)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
+  it.each([{ available: true, enabled: false }, { available: false, enabled: true }])(
+    'while Socials is off (%j) one line says where they are, a search lands on it, and the cap is not asked for',
+    (socials) => {
+      answerWorkspace(socials)
+      render(section(false))
+      const line = screen.getByTestId('socials-off-line')
+      expect(line).toHaveTextContent(SOCIALS_OFF_LINE)
+      expect(screen.queryByTestId('socials-series-switch')).toBeNull()
+      expect(screen.queryByTestId('socials-media-cap')).toBeNull()
+      for (const key of ['socials.series_approval', 'socials.media_monthly_cap_usd']) {
+        expect(line).toContainElement(document.getElementById(settingAnchor('workspace', key)))
+      }
+      expect(api.getSocialMediaTools).not.toHaveBeenCalled()
+    },
+  )
 })
 
 describe('Settings → Socials, the operator’s card', () => {

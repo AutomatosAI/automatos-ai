@@ -1,6 +1,6 @@
 /**
- * PRD-293 US-408 — the words of Settings → Socials: the workspace's switch, the operator's card for the whole
- * install, who decides, and the install's reset.
+ * PRD-293 US-408, PRD-315 — the words of Settings → Socials: the workspace's switch, series approval and monthly
+ * media cap, the operator's card for the whole install, who decides, and the install's reset.
  */
 
 // The workspace's card
@@ -18,6 +18,41 @@ export function workspaceSwitchHelp(on: boolean): string {
 
 /** Who can change the workspace's switch, on a row an editor or a viewer reads (§4.10). */
 export const ASK_A_MANAGER = 'A workspace owner or admin turns Socials on or off.'
+
+/** The card, as the Save bar names it. */
+export const SOCIALS_AREA_ID = 'socials-workspace'
+
+/** While Socials is off: where the card's other rows are. */
+export const SOCIALS_OFF_LINE = 'Series approval and the monthly media spend are set here while Socials is on.'
+
+// Series approval (PRD-251 D6)
+export const SERIES_LABEL = 'Series approval'
+
+/** The switch's line, from its state. */
+export function seriesHelp(on: boolean): string {
+  return on
+    ? 'A campaign set to “As a series” can be approved in one go, and the Queue offers “Approve all shown”.'
+    : 'Each post is approved on its own. A plan’s week or month can still be approved together.'
+}
+
+// The monthly media cap (PRD-251 D13)
+export const MEDIA_CAP_LABEL = 'Media spend a month'
+export const MEDIA_CAP_HELP =
+  'The most your paid AI tools may spend on images, footage and voices for posts in a month. 0 stops paid media. ' +
+  'The Brand kit’s AI tools show the same amount.'
+export const MEDIA_CAP_UNIT = 'a month'
+export const NOT_A_CAP = 'Enter an amount in dollars from 0 to 100,000, with at most two decimals.'
+/** Why Save is off for an amount typed before Socials was turned off. */
+export const TURN_ON_TO_SAVE = 'Turn Socials on to save the media spend, or discard the change.'
+export const MEDIA_CAP_LOADING = 'Loading…'
+export const MEDIA_CAP_NOT_LOADED = 'Not loaded'
+export const MEDIA_CAP_FAILED = 'The monthly media spend did not load. Nothing was changed.'
+export const MEDIA_CAP_UNREADABLE = 'The saved amount cannot be read, so nothing is spent. Save a new one.'
+
+/** "Spent this month: $4.20 of $30.00." */
+export function spentLine(spent: string, cap: string): string {
+  return `Spent this month: ${spent} of ${cap}.`
+}
 
 /** What keeps working while the section could not be read. */
 export const FAILED_DETAIL = 'Socials stays as it is for this workspace.'

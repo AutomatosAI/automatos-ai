@@ -5,8 +5,7 @@
  * ../advanced/__tests__/advanced-card.test.tsx.)
  *
  * - The rows of the Models section are held in that section's own tests.
- * - SETTINGS_WITH_NO_ROW lists the settings no section draws, neither as a control nor as a value: the API alone
- *   reads and writes them, and a search does not offer them. A setting that gets a row must leave the list.
+ * - While Socials is off its other rows are not drawn, as with the heartbeat's: sections/socials/__tests__.
  * - While the heartbeat is off its other rows are not drawn; a result for one of them lands on the line that says so.
  */
 import type { ComponentType } from 'react'
@@ -14,7 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), request: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), request: vi.fn(), getSocialMediaTools: vi.fn() }))
 const system = vi.hoisted(() => ({
   getSettingsByCategory: vi.fn(), bulkUpdateSettings: vi.fn(), resetSetting: vi.fn(), resetSettingsToDefaults: vi.fn(),
   saveSecret: vi.fn(), removeSecret: vi.fn(),
@@ -49,7 +48,7 @@ import { SocialsSection } from '../../sections/socials/socials-section'
 import { byCategory, operatorAnswer, voiceRows } from '../../sections/voice/__tests__/voice-fixtures'
 import { VoiceSection } from '../../sections/voice/voice-section'
 import type { SectionBodyProps } from '../section-bodies'
-import { SETTINGS_REGISTER, SETTINGS_WITH_NO_ROW, searchedSettings, settingAnchor } from '../settings-register'
+import { SETTINGS_REGISTER, searchedSettings, settingAnchor } from '../settings-register'
 import type { RegisterSetting } from '../settings-register'
 
 const BODIES: Readonly<Partial<Record<SettingsSectionId, ComponentType<SectionBodyProps>>>> = {
@@ -65,8 +64,6 @@ const HELD_ELSEWHERE: readonly SettingsSectionId[] = ['models']
 
 const anchorOf = (setting: RegisterSetting) => settingAnchor(setting.category, setting.key)
 const SEARCHED = searchedSettings().filter((setting) => !setting.advanced)
-const noRowIn = (section: SettingsSectionId) => SETTINGS_REGISTER.filter((setting) => setting.section === section).map(anchorOf)
-  .filter((anchor) => SETTINGS_WITH_NO_ROW.includes(anchor))
 
 const INSTALL_ROWS = [
   category('api_rate_limiting', [
@@ -78,6 +75,12 @@ const INSTALL_ROWS = [
   category('socials', [row(7, 'socials', 'enabled', 'true')]),
   ...byCategory(voiceRows()),
 ]
+
+/** The media caps, which only Socials asks for. */
+const MEDIA_TOOLS = {
+  toolkits: [], offered: {}, defaults: {}, caps: { monthly_usd: 30, per_post_usd: 10, problem: null },
+  spend: { month_usd: 0, period_end: '2027-01-01T00:00:00+00:00' },
+}
 
 /** The day's spend, which only Limits asks for. */
 const DAILY_SPEND = {
@@ -108,6 +111,7 @@ beforeEach(() => {
   window.localStorage.clear()
   serve(api)
   system.getSettingsByCategory.mockResolvedValue(INSTALL_ROWS)
+  api.getSocialMediaTools.mockResolvedValue(MEDIA_TOOLS)
   voiceApi.getVoiceSettings.mockResolvedValue(operatorAnswer({ retell_voice_id: 'voice_fixture' }))
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -117,6 +121,10 @@ afterEach(() => {
 })
 
 describe('every setting a search finds has a row to land on (PRD-315 1.11)', () => {
+  it('offers every setting of the register that has a name', () => {
+    expect(searchedSettings()).toEqual(SETTINGS_REGISTER.filter((setting) => setting.label.trim() !== ''))
+  })
+
   it('knows every section that holds one', () => {
     const sections = new Set(SEARCHED.map((setting) => setting.section))
     expect([...sections].sort()).toEqual([...Object.keys(BODIES), ...HELD_ELSEWHERE].sort())
@@ -127,7 +135,6 @@ describe('every setting a search finds has a row to land on (PRD-315 1.11)', () 
     draw(section)
     await waitFor(() => expect(missing(expected)).toEqual([]))
     for (const anchor of expected) expect(document.querySelectorAll(`[id="${anchor}"]`)).toHaveLength(1)
-    expect(missing(noRowIn(section))).toEqual(noRowIn(section))
   })
 
   it('a heartbeat setting still has somewhere to land while the heartbeat is off', async () => {
