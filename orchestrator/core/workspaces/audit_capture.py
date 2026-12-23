@@ -11,6 +11,9 @@ without its row (D2) and nobody has to remember to write one. Three ways of writ
 
 ``audit_watched`` says what a row may hold. The log is PostgreSQL's, so a session on another database
 (some tests) records nothing.
+
+The same place sees the words of an agent's persona and of a Playbook's step change, and hands each change to
+``services.workspace_prompts.capture`` (PRD-307 §4.3), which keeps their versions.
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from core.database.base import Base
 from core.workspaces.audit import AuditLog, AuditService, write_with_cursor
 from core.workspaces.audit_actor import ACTOR_SYSTEM, Actor, acting, request_workspace
-from core.workspaces.audit_watched import STAMPS, WATCHED, Ref, Watched
+from core.workspaces.audit_watched import STAMPS, WATCHED, WORDS, Ref, Watched
 
 CREATED, UPDATED, DELETED = "created", "updated", "deleted"
 CHANGED, BEFORE, AFTER = "changed", "before", "after"
@@ -35,6 +38,7 @@ MAX_NAMES, MAX_KEY = 50, 60
 _NOTED = "prd313_noted_changes"
 _UNREAD = "prd313_unread_values"
 _COMPARING = "prd313_tables_being_compared"
+_WORDS_NOTED = "prd307_noted_words"
 _MISSING = object()
 # The tables that no model describes, as each database has them.
 _READ_TABLES: "WeakKeyDictionary[Any, Dict[Any, Table]]" = WeakKeyDictionary()
@@ -178,6 +182,21 @@ def _write(db: Session, notes: List[Note]) -> None:
         AuditService(db).add(**entry)
 
 
+def _may_change_words(name: str, before: Optional[Values], after: Optional[Values]) -> bool:
+    """Whether a row kept its place and one of the columns that hold its words (``WORDS``) is different."""
+    if before is None or after is None:
+        return False
+    return any(column in after and before.get(column) != after[column] for column in WORDS.get(name, ()))
+
+
+def _record_words(db: Session, changed: List[Tuple[str, Values, Values]]) -> None:
+    """Keep the versions of the words that changed. A change that must be tested first is refused: this raises."""
+    if changed:
+        from services.workspace_prompts.capture import words_changed
+
+        words_changed(db, changed)
+
+
 def record_with_cursor(cursor: Any, table_name: str, before: Optional[Values], after: Optional[Values]) -> None:
     """One change made through a psycopg2 cursor, recorded in its transaction. ``before`` is None for a new
     row and ``after`` for a deleted one."""
@@ -283,11 +302,24 @@ def _note_flushed(db: Session, _context: Any) -> None:
     kept = [note for note in notes if note is not None]
     if kept and log_is_here(db):
         db.info.setdefault(_NOTED, []).extend(kept)
+        db.info.setdefault(_WORDS_NOTED, []).extend(_changed_words(db, unread))
+
+
+def _changed_words(db: Session, unread: Mapping[int, Values]) -> Iterator[Tuple[str, Values, Values]]:
+    """The objects this flush saved whose words may have changed, before and after."""
+    for obj in db.dirty:
+        name = getattr(type(obj), "__tablename__", "")
+        if name in WORDS and _watched_of(db, obj) is not None:
+            after = {**_column_values(obj), "id": inspect(obj).identity[0]}  # an expired object has no id in memory
+            before = _before_values(obj, after, unread.get(id(obj), {}))
+            if _may_change_words(name, before, after):
+                yield name, before, after
 
 
 @event.listens_for(Session, "after_flush_postexec")
 def _write_noted(db: Session, _context: Any) -> None:
-    notes = db.info.pop(_NOTED, None)
+    notes, words = db.info.pop(_NOTED, None), db.info.pop(_WORDS_NOTED, [])
+    _record_words(db, words)
     if notes:
         _write(db, notes)
 
@@ -327,9 +359,13 @@ def _with_keys(table: Table, keys: Iterable[Any]) -> Any:
     return tuple_(*(table.c[column] for column in WATCHED[table.name].key)).in_(list(keys))
 
 
-def _compare(db: Session, watched: Watched, before: Mapping[Any, Values], after: Mapping[Any, Values]) -> None:
+def _compare(db: Session, table: str, before: Mapping[Any, Values], after: Mapping[Any, Values]) -> None:
+    watched = WATCHED[table]
     ids = [*before, *(key for key in after if key not in before)]
     notes = [_note(watched, before.get(key), after.get(key)) for key in ids]
+    if table in WORDS:
+        _record_words(db, [(table, before[key], after[key]) for key in ids
+                           if _may_change_words(table, before.get(key), after.get(key))])
     _write(db, [note for note in notes if note is not None])
 
 
@@ -374,7 +410,7 @@ def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     finally:
         comparing.remove(table_name)
     # A row that no longer matches has changed, not gone.
-    _compare(db, WATCHED[table_name], before, _rows(db, table, or_(where, _with_keys(table, before))))
+    _compare(db, table_name, before, _rows(db, table, or_(where, _with_keys(table, before))))
 
 
 def record_new(db: Session, table_name: str, **match: Any) -> None:
@@ -383,7 +419,7 @@ def record_new(db: Session, table_name: str, **match: Any) -> None:
     if not log_is_here(db) or table_name in db.info.get(_COMPARING, ()):
         return
     table = _table(db, table_name)
-    _compare(db, WATCHED[table_name], {}, _rows(db, table, _matching(table, match)))
+    _compare(db, table_name, {}, _rows(db, table, _matching(table, match)))
 
 
 def _touched(state: ORMExecuteState, table: Table) -> Any:
@@ -407,7 +443,7 @@ def _bulk(state: ORMExecuteState) -> Any:
     before = _rows(state.session, table, _touched(state, table), lock=True)
     result = state.invoke_statement()
     after = _rows(state.session, table, _with_keys(table, before)) if before and state.is_update else {}
-    _compare(state.session, watched, before, after)
+    _compare(state.session, table.name, before, after)
     return result
 
 

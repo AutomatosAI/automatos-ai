@@ -109,6 +109,8 @@ _BILLING = "Billing and credits stay with the install that holds the payment (§
 _SPENDING = "Spending limits and the spend counted against them are this install's; an owner sets them on the new one (PRD-307)."
 _PEOPLE = "People and access of this install; the importing person owns what arrives."
 _THEMES = "Installed themes are signed packages of this install; the owner installs the theme on the new one."
+_PROMPT_HISTORY = ("The versions and tests of this install's agents' and Playbook steps' words (PRD-307 §4.3). The live words "
+                   "move with their agent or Playbook, and their history on the new install starts there.")
 _REBUILT = "Rebuilt on the target when it re-indexes the documents from their files."
 
 _NOT_MOVED = (
@@ -152,6 +154,9 @@ _NOT_MOVED = (
               "their versions, as it leaves a module's pages: their tool feeds run on this install's connections."),
     not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
               "them behind with their dashboards: each was read through a connection of this install."),
+    not_moved("workspace_prompt_versions", _PROMPT_HISTORY),
+    not_moved("workspace_prompt_test_cases", _PROMPT_HISTORY),
+    not_moved("workspace_prompt_test_runs", _PROMPT_HISTORY),
     not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
               "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
               secret_columns=("credential_encrypted", "credential_id")),

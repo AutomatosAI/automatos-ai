@@ -58,6 +58,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.admin_prompts"),
     RouterSpec("api.admin_prompt_cases"),  # PRD-294 US-201: a stored prompt's test cases
     RouterSpec("api.admin_prompt_runs"),  # PRD-294 US-203: a stored prompt's test runs
+    RouterSpec("api.workspace_prompts"),  # PRD-307 §4.3: an agent persona's and a Playbook step's versions
+    RouterSpec("api.workspace_prompt_tests"),  # PRD-307 §4.3: their test cases and runs
     RouterSpec("api.bug_reports", optional=True),
     RouterSpec("api.widget_email", optional=True),
     RouterSpec("api.api_keys"),

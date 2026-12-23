@@ -26,7 +26,6 @@ import time
 import uuid as uuid_mod
 from contextlib import ExitStack
 from datetime import datetime, timezone
-import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -41,7 +40,7 @@ from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTe
 from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
 from core.security.surface import keyed_turn, origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
-from core.services.playbook_scratchpad import answer_for_next_step
+from core.services.playbook_placeholders import step_prompt, unresolved_input_placeholders
 from core.services.playbook_step_refs import resolve_step_references, step_values
 from services.step_lessons import a_playbook_step_carries_its_lessons
 from services.playbook_usage import books_spend_to_the_run, books_the_step_to_its_agent  # F321
@@ -1531,25 +1530,7 @@ async def _execute_recipe_inner(
             }
 
             # Build clean step prompt: input substitutions + trigger context
-            clean_step_prompt = fill_step_placeholders(prompt_template, input_data, answers)
-
-            # Inject trigger/input context
-            trigger_content = input_data.get("content", "") if input_data else ""
-            trigger_metadata = {k: v for k, v in (input_data or {}).items() if k not in ("content", "metadata")}
-            if trigger_content or trigger_metadata:
-                context_block_parts = []
-                key_fields = ["issue_key", "project", "summary", "issue_type", "priority"]
-                id_lines = [f"- {k}: {trigger_metadata[k]}" for k in key_fields if trigger_metadata.get(k)]
-                if id_lines:
-                    context_block_parts.append("## Ticket Reference\n" + "\n".join(id_lines))
-                if clean_step_prompt == prompt_template and trigger_content:
-                    context_block_parts.append(f"## Trigger Context\n{trigger_content}")
-                    extra_meta = {k: v for k, v in trigger_metadata.items() if k not in key_fields}
-                    if extra_meta:
-                        meta_lines = "\n".join(f"- {k}: {v}" for k, v in extra_meta.items())
-                        context_block_parts.append(f"## Additional Metadata\n{meta_lines}")
-                if context_block_parts:
-                    clean_step_prompt = "\n\n".join(context_block_parts) + f"\n\n## Your Task\n{clean_step_prompt}"
+            clean_step_prompt = step_prompt(prompt_template, input_data, answers)
 
             # A fixed generate_document step (PRD-63): a PDF/DOCX/XLSX, or a social
             # image/video rendered by media-render (PRD-251 US-117).
@@ -2151,79 +2132,6 @@ async def _execute_recipe_inner(
         db.close()
         if _engine is not None:
             _engine.dispose()
-
-
-# ---------------------------------------------------------------------------
-# Prompt resolution: the run's input and the earlier steps' answers
-# ---------------------------------------------------------------------------
-
-# `{input}` and `{input.<field>}` — the placeholders a playbook step may use to
-# reach what the run was given. Nothing else in a prompt is touched: a brace in
-# a JSON example or a code sample is the author's text, not a variable.
-_INPUT_PLACEHOLDER_RE = re.compile(r"\{input(?:\.[A-Za-z0-9_]+)?\}")
-
-
-def substitute_playbook_input(template: str, input_data: Optional[Dict[str, Any]]) -> str:
-    """Fill a step's input placeholders from the run's input.
-
-    F055 (night 2, ticket #387): a step reading "…every price and tasting note
-    in {input}" reached its agent verbatim. The engine understood only
-    ``{input.<field>}``; the bare ``{input}`` — the thing a person naturally
-    writes — passed straight through. It now means the whole input: the one
-    field when there is one, the ``content`` of a trigger or upload when there
-    is that, otherwise every field as ``key: value`` lines.
-    """
-    resolved = template
-    if not input_data:
-        return resolved
-    for key, value in input_data.items():
-        resolved = resolved.replace(f"{{input.{key}}}", str(value))
-    if "{input}" in resolved:
-        resolved = resolved.replace("{input}", _whole_input(input_data))
-    return resolved
-
-
-def _whole_input(input_data: Dict[str, Any]) -> str:
-    if len(input_data) == 1:
-        return str(next(iter(input_data.values())))
-    if input_data.get("content"):
-        return str(input_data["content"])
-    return "\n".join(f"{key}: {value}" for key, value in input_data.items())
-
-
-def unresolved_input_placeholders(text: str) -> List[str]:
-    """Input placeholders still in ``text`` after substitution — each one is a
-    variable the run did not supply."""
-    return sorted(set(_INPUT_PLACEHOLDER_RE.findall(text or "")))
-
-
-# `{{name}}` — a named blank (F130). Inner spaces allowed: `{{ name }}`.
-_NAMED_BLANK_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
-
-
-def fill_step_placeholders(
-    template: str,
-    input_data: Optional[Dict[str, Any]],
-    answers: Optional[Dict[str, str]] = None,
-) -> str:
-    """Fill a step's placeholders: F055's ``{input}`` and ``{input.<field>}``,
-    then (F130) ``{{name}}`` from the run's input of that name, else from the
-    answer an earlier step stored under that ``output_key``, and ``{output_key}``
-    from that answer.
-
-    Night 4: ``{{date}}``, ``{{month}} {{year}}`` and ``{{roast_log_filename}}``
-    reached the agents literally although the run supplied exactly those keys
-    (B8, B27, B57), and step 2's ``{{price_per_kilo}}`` stayed blank after step 1
-    stored "£22.00" under that key (B68). A blank that names neither is left as
-    written: a prompt may be asking for a template.
-    """
-    resolved = substitute_playbook_input(template, input_data)
-    answers = {key: answer_for_next_step(text) for key, text in (answers or {}).items() if text}
-    values = {**answers, **{key: str(value) for key, value in (input_data or {}).items()}}
-    resolved = _NAMED_BLANK_RE.sub(lambda m: values.get(m.group(1), m.group(0)), resolved)
-    for key, text in answers.items():
-        resolved = resolved.replace(f"{{{key}}}", text)
-    return resolved
 
 
 # ---------------------------------------------------------------------------

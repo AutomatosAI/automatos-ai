@@ -130,32 +130,42 @@ def ticket_text(verdict: Verdict) -> str:
     return "\n".join(lines)
 
 
-def open_ticket(db: Session, workspace_id: UUID, key: str) -> Optional[int]:
-    """The open ticket already filed for this change, or None."""
+def open_ticket(db: Session, workspace_id: UUID, key: str, source: str = TICKET_SOURCE) -> Optional[int]:
+    """The open ticket already filed for this change (``source`` and ``key`` name it), or None."""
     from core.models.core import BoardTask
 
     row = (db.query(BoardTask.id)
-           .filter(BoardTask.workspace_id == workspace_id, BoardTask.source_type == TICKET_SOURCE,
+           .filter(BoardTask.workspace_id == workspace_id, BoardTask.source_type == source,
                    BoardTask.source_id == key, BoardTask.status.notin_(CLOSED_STATUSES)).first())
     return row[0] if row else None
 
 
 def _new_ticket(db: Session, workspace_id: UUID, key: str, verdict: Verdict) -> int:
     """The ticket, filed as HARNESS files its evidence ticket (flushed for its id)."""
+    from services.harness_metrics import HARNESS_TAG
+
+    return new_ticket(db, workspace_id, title=ticket_title(verdict), description=ticket_text(verdict),
+                      created_by_id=TICKET_ACTOR, source_type=TICKET_SOURCE, source_id=key,
+                      tags=[HARNESS_TAG, TICKET_TAG])
+
+
+def new_ticket(db: Session, workspace_id: UUID, **says: Any) -> int:
+    """A ticket for a person's decision: in Review, with no agent and no deadline (flushed for its id)."""
     from core.models.core import BoardTask
     from modules.tools.discovery.approval_cards import OWNERS_DECISION
     from services.harness_grants import EVIDENCE_CREATED_BY, EVIDENCE_REVIEW_MODE, EVIDENCE_STATUS
-    from services.harness_metrics import HARNESS_TAG
 
     task = BoardTask(
-        workspace_id=workspace_id, title=ticket_title(verdict), description=ticket_text(verdict),
-        status=EVIDENCE_STATUS, review_mode=EVIDENCE_REVIEW_MODE, assigned_agent_id=None, sla_deadline=None,
-        created_by_type=EVIDENCE_CREATED_BY, created_by_id=TICKET_ACTOR, source_type=TICKET_SOURCE,
-        source_id=key, tags=[HARNESS_TAG, TICKET_TAG], planning_data={OWNERS_DECISION: True},
-    )
+        workspace_id=workspace_id, status=EVIDENCE_STATUS, review_mode=EVIDENCE_REVIEW_MODE, assigned_agent_id=None,
+        sla_deadline=None, created_by_type=EVIDENCE_CREATED_BY, planning_data={OWNERS_DECISION: True}, **says)
     db.add(task)
     db.flush()
     return task.id
+
+
+def one_at_a_time(db: Session, source: str, key: str) -> None:
+    """Two verdicts about one thing take turns until this transaction ends, so they file one ticket."""
+    db.execute(_LOCK, {"key": f"{source}:{key}"})
 
 
 def file_ticket(db: Session, workspace_id: Union[str, UUID], verdict: Verdict) -> Optional[int]:
@@ -164,7 +174,7 @@ def file_ticket(db: Session, workspace_id: Union[str, UUID], verdict: Verdict) -
         logger.info("[prompt-route] %s passed its re-test on %s; no ticket", verdict.slug, verdict.new.label())
         return None
     key, workspace = change_key(verdict.slug, verdict.old, verdict.new), UUID(str(workspace_id))
-    db.execute(_LOCK, {"key": f"{TICKET_SOURCE}:{key}"})
+    one_at_a_time(db, TICKET_SOURCE, key)
     existing = open_ticket(db, workspace, key)
     if existing is not None:
         db.commit()
@@ -179,6 +189,6 @@ def file_ticket(db: Session, workspace_id: Union[str, UUID], verdict: Verdict) -
 
 __all__ = [
     "CLOSED_STATUSES", "DRAFT_ARM", "FailedCase", "LIVE_ARM", "RESULT_LINK", "SETTINGS_PROMPTS_PATH", "TICKET_ACTOR", "TICKET_SOURCE",
-    "TICKET_TAG", "Verdict", "change_key", "failed_cases", "file_ticket", "needs_ticket", "open_ticket",
+    "TICKET_TAG", "Verdict", "change_key", "failed_cases", "file_ticket", "needs_ticket", "new_ticket", "one_at_a_time", "open_ticket",
     "result_link", "ticket_text", "ticket_title", "why_it_failed",
 ]

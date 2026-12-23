@@ -19,6 +19,7 @@ from core.models import Agent
 from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
+from services.workspace_prompts.gate import PromptGateRefused
 from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
 from services.auto_settings_values import (
@@ -915,6 +916,8 @@ def save_orchestrator_settings(
             auto_agent.use_custom_persona = True
 
         sync_auto_configuration(auto_agent, payload)
+    except PromptGateRefused:  # a new soul that must be tested first (PRD-307 §4.3): nothing is saved
+        raise
     except Exception:
         logger.exception("Failed to sync orchestrator settings to Auto agent for workspace %s", ctx.workspace_id)
 

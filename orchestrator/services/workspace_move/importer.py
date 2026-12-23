@@ -37,6 +37,7 @@ from services.workspace_move.reader import (
 from services.workspace_move.refs import REFS_PREFIX
 from services.workspace_move.rules import ALWAYS_ON, AUTO, CATEGORIES, DELIVERABLES, KNOWLEDGE, MEMORY
 from services.workspace_move.table_map import TABLE_RULES
+from services.workspace_prompts.gate import ungated
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,8 @@ def _run_one_category(
     counts = {"inserted": 0, "updated": 0, "skipped": 0}
     auto_settings: Optional[Mapping[str, Any]] = None
     try:
-        with _category_transaction(db, use_savepoints=use_savepoints):
+        # The words a workspace brings are its own: recorded, never held back for a test (PRD-307 §4.3).
+        with _category_transaction(db, use_savepoints=use_savepoints), ungated(db):
             if before_category is not None:
                 before_category(category)
             if category == AUTO:
@@ -240,7 +242,7 @@ def _execute_categories(
             on_category(category, dict(outcome.categories[category]))
     if state.deferred_cross_refs:
         try:
-            with _category_transaction(db, use_savepoints=use_savepoints):
+            with _category_transaction(db, use_savepoints=use_savepoints), ungated(db):
                 apply_deferred_cross_refs(db, schema, state)
         except Exception:  # noqa: BLE001 — cross-category patch must never fail already-committed categories
             logger.exception("[workspace-move] deferred cross-category patch failed for ws=%s", state.target_workspace_id)

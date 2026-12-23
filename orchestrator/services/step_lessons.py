@@ -171,7 +171,7 @@ def _standing_notes(db: Any, workspace_id: Any, agent_id: Any, run: Any, *,
             playbook_block(notes)]
 
 
-def _playbook_step_prompt(step: Dict[str, Any]) -> str:
+def playbook_step_prompt(step: Dict[str, Any]) -> str:
     """A playbook step's prompt with what its agent is told besides: what the owner gave
     for the run (F288), the lessons and standing notes (F249), that the last agent
     step's answer is the run's (F321) and where its answer goes (F269). A session
@@ -197,7 +197,7 @@ def a_playbook_step_carries_its_lessons(execute: Callable[..., Awaitable[dict]])
     @functools.wraps(execute)
     async def wrapped(*args: Any, **kwargs: Any) -> dict:
         if "clean_prompt" in kwargs:
-            kwargs = {**kwargs, "clean_prompt": _playbook_step_prompt(kwargs)}
+            kwargs = {**kwargs, "clean_prompt": playbook_step_prompt(kwargs)}
         return await execute(*args, **kwargs)
     return wrapped
 

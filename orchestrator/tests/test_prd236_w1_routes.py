@@ -602,7 +602,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # product's monthly credit cap and each of its workspaces' month; the guard follows it.
     spend_cap = (versions / "product_spend_cap_20261113.py").read_text()
     assert 'down_revision = "prd313_w4_feed_readers_20261222"' in spend_cap
-    assert 'EXPECTED_HEAD = "product_spend_cap_20261113"' in guard
+    # 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto product_spend_cap_20261113 — the versions,
+    # test cases and test runs of a workspace's own prompts; the guard follows it.
+    workspace_prompts = (versions / "prd307_w3_workspace_prompts_20261223.py").read_text()
+    assert 'down_revision = "product_spend_cap_20261113"' in workspace_prompts
+    assert 'EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

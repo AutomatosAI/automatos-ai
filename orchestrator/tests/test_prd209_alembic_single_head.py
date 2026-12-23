@@ -308,7 +308,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto
 # prd313_w4_feed_readers_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
 # product_workspace_spend (a new table): what a product's workspace spent this month.
-EXPECTED_HEAD = "product_spend_cap_20261113"
+# 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto
+# product_spend_cap_20261113 — workspace_prompt_versions, workspace_prompt_test_cases and
+# workspace_prompt_test_runs (three new tables): the versions and tests of a workspace's own prompts.
+EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"
 
 
 def _literal(node: ast.AST):

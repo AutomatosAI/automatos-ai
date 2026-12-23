@@ -7,12 +7,15 @@ after it was started is one no process is running any more (the server restarted
 it): ``close_stopped_runs`` fails it with one sentence, when the prompt's runs are next read or a run of it
 is next started. This module reads only models: ``prompt_versions`` reads it to know whether a draft was
 tested.
+
+The runs of a workspace's own prompts (PRD-307 §4.3) have the same columns in a table of their own; each read
+takes it as ``runs``.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from types import MappingProxyType
-from typing import Dict, Iterable, Mapping, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy import func, update
@@ -55,41 +58,41 @@ def run_cost(db: Session, run_id: object) -> float:
 def close_stopped_runs(db: Session, prompt_id: Optional[UUID] = None, now: Optional[datetime] = None) -> int:
     """Fail every run (of ``prompt_id``, or of any prompt) still queued or running ``RUN_STALE_AFTER`` after
     it was started; how many. Commits."""
+    return close_stopped(db, SystemPromptTestRun, *(() if prompt_id is None else (SystemPromptTestRun.prompt_id == prompt_id,)),
+                         now=now)
+
+
+def close_stopped(db: Session, runs: Any, *where: Any, now: Optional[datetime] = None) -> int:
+    """``close_stopped_runs`` over the table ``runs``, on the runs ``where`` picks."""
     moment = now or datetime.utcnow()
     closed = 0
     for state, why in ((RUN_QUEUED, NEVER_STARTED), (RUN_RUNNING, STOPPED)):
-        statement = update(SystemPromptTestRun).where(
-            SystemPromptTestRun.state == state, SystemPromptTestRun.started_at < moment - RUN_STALE_AFTER)
-        if prompt_id is not None:
-            statement = statement.where(SystemPromptTestRun.prompt_id == prompt_id)
+        statement = update(runs).where(runs.state == state, runs.started_at < moment - RUN_STALE_AFTER, *where)
         closed += int(db.execute(statement.values(state=RUN_FAILED, error=why, finished_at=moment),
                                  execution_options=_NO_SYNC).rowcount or 0)
     db.commit()
     return closed
 
 
-def latest_runs(db: Session, version_ids: Iterable[UUID]) -> Dict[UUID, SystemPromptTestRun]:
+def latest_runs(db: Session, version_ids: Iterable[UUID], runs: Any = SystemPromptTestRun) -> Dict[UUID, Any]:
     """The latest run (by when it was started) of each version that has one."""
     wanted = list(version_ids)
     if not wanted:
         return {}
-    rows = (db.query(SystemPromptTestRun).filter(SystemPromptTestRun.draft_version_id.in_(wanted))
-            .order_by(SystemPromptTestRun.started_at.asc()).all())
+    rows = db.query(runs).filter(runs.draft_version_id.in_(wanted)).order_by(runs.started_at.asc()).all()
     return {row.draft_version_id: row for row in rows}  # the last one written wins: the latest
 
 
-def finished_run(db: Session, version_id: UUID) -> Optional[SystemPromptTestRun]:
+def finished_run(db: Session, version_id: UUID, runs: Any = SystemPromptTestRun) -> Any:
     """The latest run on ``version_id`` that finished (``done``), or None: Make live without it is D18's."""
-    return (db.query(SystemPromptTestRun)
-            .filter(SystemPromptTestRun.draft_version_id == version_id, SystemPromptTestRun.state == RUN_DONE)
-            .order_by(SystemPromptTestRun.started_at.desc()).first())
+    return (db.query(runs).filter(runs.draft_version_id == version_id, runs.state == RUN_DONE)
+            .order_by(runs.started_at.desc()).first())
 
 
-def draft_is_being_tested(db: Session, version_id: UUID) -> bool:
+def draft_is_being_tested(db: Session, version_id: UUID, runs: Any = SystemPromptTestRun) -> bool:
     """Whether a run of the draft ``version_id`` is queued or running (deleting the draft would cascade it)."""
-    return db.query(SystemPromptTestRun.id).filter(
-        SystemPromptTestRun.draft_version_id == version_id,
-        SystemPromptTestRun.state.in_(RUN_ACTIVE_STATES)).first() is not None
+    return db.query(runs.id).filter(
+        runs.draft_version_id == version_id, runs.state.in_(RUN_ACTIVE_STATES)).first() is not None
 
 
 def version_numbers(db: Session, prompt_id: UUID) -> Dict[UUID, int]:
@@ -103,7 +106,7 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
-def run_summary(run: SystemPromptTestRun, numbers: Mapping[UUID, int],
+def run_summary(run: Any, numbers: Mapping[UUID, int],
                 names: Mapping[int, str] = NO_NAMES) -> PromptRunSummary:
     """The run without its per-case results, with its two versions' numbers and, from ``names`` (``users.id`` to
     display name, read once for a whole answer), the name of the person who started it."""
@@ -122,6 +125,6 @@ def run_summary(run: SystemPromptTestRun, numbers: Mapping[UUID, int],
 
 
 __all__ = [
-    "EXECUTION_PREFIX", "NEVER_STARTED", "NO_NAMES", "RUN_STALE_AFTER", "RUN_TIME_LIMIT", "STOPPED", "close_stopped_runs",
+    "EXECUTION_PREFIX", "NEVER_STARTED", "NO_NAMES", "RUN_STALE_AFTER", "RUN_TIME_LIMIT", "STOPPED", "close_stopped", "close_stopped_runs",
     "draft_is_being_tested", "execution_id", "finished_run", "latest_runs", "run_cost", "run_summary", "version_numbers",
 ]

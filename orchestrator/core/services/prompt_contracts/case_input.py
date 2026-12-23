@@ -69,9 +69,12 @@ def case_input_keys(slug: str) -> FrozenSet[str]:
 
 def case_input_refusal(slug: str, names: Iterable[str]) -> Optional[str]:
     """Why a case of ``slug`` cannot fill in exactly ``names``, in the words the screen shows; None when it can."""
-    if slug not in CONTRACTS:
-        return NO_CONTRACT
-    wanted, given = case_input_keys(slug), frozenset(names)
+    return input_refusal(case_input_keys(slug), names) if slug in CONTRACTS else NO_CONTRACT
+
+
+def input_refusal(wanted: FrozenSet[str], names: Iterable[str]) -> Optional[str]:
+    """Why a case of a prompt that takes ``wanted`` cannot fill in exactly ``names``; None when it can."""
+    given = frozenset(names)
     if given == wanted:
         return None
     unknown, missing = sorted(given - wanted), sorted(wanted - given)
@@ -84,5 +87,5 @@ def case_input_refusal(slug: str, names: Iterable[str]) -> Optional[str]:
 
 __all__ = [
     "AUTO_SECTION_SLUGS", "CALL_SITE_INPUTS", "CHAT_INPUT", "CHAT_MESSAGE_KEY", "NO_CONTRACT", "case_input_keys",
-    "case_input_refusal",
+    "case_input_refusal", "input_refusal",
 ]

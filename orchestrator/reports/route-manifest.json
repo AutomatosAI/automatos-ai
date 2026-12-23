@@ -1,5 +1,5 @@
 {
-  "route_count": 1190,
+  "route_count": 1206,
   "routes": [
     {
       "method": "GET",
@@ -4476,6 +4476,70 @@
     {
       "method": "GET",
       "path": "/api/workspace-move/import/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/cases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/cases"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/cases/{case_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/cases/{case_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/changes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/compare"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/runs/estimate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/runs/{run_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/versions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/versions/{version_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-prompts/{target_kind}/{target_id}/versions/{version_id}/activate"
     },
     {
       "method": "GET",

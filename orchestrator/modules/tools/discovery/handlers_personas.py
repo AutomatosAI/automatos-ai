@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery import persona_key_writes as rules
 from modules.tools.discovery.persona_key_writes import CREATE, DELETE, UPDATE, a_keys_persona_write
 from services import personas
+from services.workspace_prompts.gate import PromptGateRefused
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,9 @@ async def update_persona(db: Session, workspace_id: UUID, params: Dict[str, Any]
     try:
         persona = personas.update_workspace_persona(db, workspace_id, wanted, fields)
         using = personas.agents_using(db, workspace_id, wanted)
+    except PromptGateRefused as refused:  # PRD-307 §4.3: agents speak with it, so its new words are tested first
+        db.rollback()
+        return _failed(str(refused))
     except Exception:  # noqa: BLE001 — logged; nothing was changed
         db.rollback()
         logger.exception("[personas] could not change persona %s", wanted)

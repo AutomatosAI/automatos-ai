@@ -87,7 +87,8 @@ def _refused(status: int, message: str) -> PromptChangeRefused:
     return PromptChangeRefused(status, message)
 
 
-def _version_refusal(draft: SystemPromptVersion, live: Optional[SystemPromptVersion]) -> Optional[str]:
+def version_refusal(draft: Any, live: Any) -> Optional[str]:
+    """Why ``draft`` cannot be tested against ``live`` (None: nothing is live), or None."""
     if live is None:
         return NO_LIVE_VERSION
     if draft.id == live.id:
@@ -95,7 +96,8 @@ def _version_refusal(draft: SystemPromptVersion, live: Optional[SystemPromptVers
     return ONLY_A_DRAFT_IS_TESTED if draft.status != VERSION_DRAFT else None
 
 
-def _cases_refusal(count: int) -> Optional[str]:
+def cases_refusal(count: int) -> Optional[str]:
+    """Why a run of ``count`` cases cannot start, or None."""
     if count == 0:
         return NO_CASES
     return TOO_MANY_CASES.format(cap=MAX_CASES_PER_RUN, count=count) if count > MAX_CASES_PER_RUN else None
@@ -106,7 +108,7 @@ def ready_run(db: Session, prompt_id: UUID, version_id: UUID, workspace_id: Any)
     prompt = find_prompt(db, prompt_id)
     draft, live = find_version(db, prompt_id, version_id), live_version(db, prompt_id)
     cases = list_cases(db, prompt_id)
-    refusal = _version_refusal(draft, live) or _cases_refusal(len(cases))
+    refusal = version_refusal(draft, live) or cases_refusal(len(cases))
     if refusal is not None:
         raise _refused(UNPROCESSABLE, refusal)
     workspace = audit_workspace(workspace_id)
@@ -125,13 +127,14 @@ def _active_run(db: Session, prompt_id: UUID) -> Optional[SystemPromptTestRun]:
             .first())
 
 
-def _clash_refusal(db: Session, clash: IntegrityError, version_id: UUID) -> Optional[PromptChangeRefused]:
+def clash_refusal(db: Session, clash: IntegrityError, version_id: UUID, one_active: str = RUN_ONE_ACTIVE_INDEX,
+                  versions: Any = SystemPromptVersion) -> Optional[PromptChangeRefused]:
     """What a refused insert of a run means, after its rollback: another run holds the one-active-run index
     (409), or the draft is gone (404); None for any other clash, which the caller raises as it is."""
     diag = getattr(getattr(clash, "orig", None), "diag", None)
-    if getattr(diag, "constraint_name", None) == RUN_ONE_ACTIVE_INDEX or RUN_ONE_ACTIVE_INDEX in str(clash.orig):
+    if getattr(diag, "constraint_name", None) == one_active or one_active in str(clash.orig):
         return _refused(CONFLICT, ALREADY_RUNNING)
-    if db.get(SystemPromptVersion, version_id) is None:
+    if db.get(versions, version_id) is None:
         return _refused(NOT_FOUND, VERSION_NOT_FOUND)
     return None
 
@@ -157,7 +160,7 @@ def start_run(db: Session, prompt_id: UUID, version_id: UUID,
         db.flush()
     except IntegrityError as clash:
         db.rollback()
-        refusal = _clash_refusal(db, clash, version_id)
+        refusal = clash_refusal(db, clash, version_id)
         if refusal is None:
             raise
         raise refusal from clash
@@ -167,14 +170,14 @@ def start_run(db: Session, prompt_id: UUID, version_id: UUID,
     return run
 
 
-def _cost_per_case(db: Session, prompt_id: UUID, route: Route) -> List[float]:
-    """The cost per case of the prompt's latest finished runs on ``route``'s provider and model."""
-    runs = (db.query(SystemPromptTestRun)
-            .filter(SystemPromptTestRun.prompt_id == prompt_id, SystemPromptTestRun.state == RUN_DONE,
-                    SystemPromptTestRun.cases_run > 0, SystemPromptTestRun.route_provider == route.provider,
-                    SystemPromptTestRun.route_model == route.model)
-            .order_by(SystemPromptTestRun.started_at.desc()).limit(ESTIMATE_RUNS).all())
-    return [float(run.total_cost or 0.0) / run.cases_run for run in runs]
+def cost_per_case(db: Session, runs: Any, route: Route, *of_prompt: Any) -> List[float]:
+    """The cost per case of a prompt's latest finished runs on ``route``'s provider and model: the rows of ``runs``
+    that ``of_prompt`` picks."""
+    found = (db.query(runs)
+             .filter(*of_prompt, runs.state == RUN_DONE, runs.cases_run > 0, runs.route_provider == route.provider,
+                     runs.route_model == route.model)
+             .order_by(runs.started_at.desc()).limit(ESTIMATE_RUNS).all())
+    return [float(run.total_cost or 0.0) / run.cases_run for run in found]
 
 
 def _basis(per_case: Sequence[float], cases: int, calls: int, model: Optional[str]) -> str:
@@ -189,18 +192,22 @@ def _basis(per_case: Sequence[float], cases: int, calls: int, model: Optional[st
 def estimate_run(db: Session, prompt_id: UUID, version_id: UUID, workspace_id: Any) -> PromptRunEstimate:
     """What starting a run of the draft would do and, from stored usage only, what it would cost."""
     ready = ready_run(db, prompt_id, version_id, workspace_id)
-    cases = len(ready.cases)
-    answer_calls = 2 * cases
-    judge_calls = 2 * sum(1 for case in ready.cases if case.expectation)
-    judge = judge_args()
+    per_case = cost_per_case(db, SystemPromptTestRun, ready.route, SystemPromptTestRun.prompt_id == prompt_id)
+    return estimate_of(ready.cases, ready.answer, ready.route, judge_args(), per_case)
+
+
+def estimate_of(cases: Sequence[Any], answer: CallArgs, route: Route, judge: CallArgs,
+                per_case: Sequence[float]) -> PromptRunEstimate:
+    """The estimate of a run of ``cases`` asked on ``answer`` (which reaches ``route``) and judged on ``judge``."""
+    count = len(cases)
+    answer_calls, judge_calls = 2 * count, 2 * sum(1 for case in cases if case.expectation)
     judge_route = where_it_goes(judge)
-    per_case = _cost_per_case(db, prompt_id, ready.route)
     return PromptRunEstimate(
-        cases=cases, answer_calls=answer_calls, judge_calls=judge_calls, model_calls=answer_calls + judge_calls,
-        route=PromptRunRoute(service=ready.answer.service, provider=ready.route.provider, model=ready.route.model),
+        cases=count, answer_calls=answer_calls, judge_calls=judge_calls, model_calls=answer_calls + judge_calls,
+        route=PromptRunRoute(service=answer.service, provider=route.provider, model=route.model),
         judge_route=PromptRunRoute(service=judge.service, provider=judge_route.provider, model=judge_route.model),
-        estimated_cost=round(sum(per_case) / len(per_case) * cases, 6) if per_case else None,
-        runs_used=len(per_case), basis=_basis(per_case, cases, answer_calls + judge_calls, ready.route.model),
+        estimated_cost=round(sum(per_case) / len(per_case) * count, 6) if per_case else None,
+        runs_used=len(per_case), basis=_basis(per_case, count, answer_calls + judge_calls, route.model),
     )
 
 
@@ -224,6 +231,6 @@ def get_run(db: Session, prompt_id: UUID, run_id: UUID) -> SystemPromptTestRun:
 
 __all__ = [
     "ALREADY_RUNNING", "ESTIMATE_RUNS", "IS_THE_LIVE_VERSION", "MODEL_NOT_USABLE", "NO_CASES", "NO_LIVE_VERSION",
-    "ONLY_A_DRAFT_IS_TESTED", "RUNS_LISTED", "RUN_NOT_FOUND", "TOO_MANY_CASES", "estimate_run", "get_run",
-    "list_runs", "ready_run", "start_run",
+    "ONLY_A_DRAFT_IS_TESTED", "RUNS_LISTED", "RUN_NOT_FOUND", "TOO_MANY_CASES", "cases_refusal", "clash_refusal",
+    "cost_per_case", "estimate_of", "estimate_run", "get_run", "list_runs", "ready_run", "start_run", "version_refusal",
 ]

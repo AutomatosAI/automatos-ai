@@ -441,8 +441,23 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
         "system_prompt", name=None, item=Ref("system_prompts", "prompt_id", name="slug"),
         values=frozenset({"version_number", "status"}), sizes=frozenset({"content", "change_note"}),
     ),
+    "workspace_prompt_versions": Watched(  # PRD-307: an agent's persona or a Playbook step's prompt; what, not its words
+        "prompt_version", name="target_id",
+        values=frozenset({"target_kind", "target_id", "version_number", "status", "action", "reason", "from_version",
+                          "without_test"}),
+        sizes=frozenset({"content", "change_note"}),
+    ),
+    "workspace_prompt_test_cases": Watched(
+        "prompt_test", values=frozenset({"name", "target_kind", "target_id"}), sizes=frozenset({"expectation"}),
+    ),
+})
+# PRD-307 §4.3: the columns whose change may change the words of an agent's persona or of a Playbook's step.
+WORDS: Mapping[str, FrozenSet[str]] = MappingProxyType({
+    "agents": frozenset({"persona_id", "custom_persona_prompt", "use_custom_persona"}),
+    "personas": frozenset({"system_prompt"}),
+    "workflow_recipes": frozenset({"steps"}),
 })
 NO_MODEL = frozenset({"agent_reports", "agent_scheduled_tasks", "codegraph_projects", "deliverables"})
 
 
-__all__ = ["NO_MODEL", "STAMPS", "Ref", "WATCHED", "Watched"]
+__all__ = ["NO_MODEL", "STAMPS", "Ref", "WATCHED", "WORDS", "Watched"]
