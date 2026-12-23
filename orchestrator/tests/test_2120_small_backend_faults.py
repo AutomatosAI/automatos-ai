@@ -50,6 +50,34 @@ def test_a_merged_word_cell_is_given_once(tmp_path):
     assert text == "| Prices |  |\n| --- | --- |\n| Roses | 4 |"
 
 
+def test_a_cell_merged_down_is_given_once_and_a_table_inside_a_cell_is_read(tmp_path):
+    doc = WordDocument()
+    table = doc.add_table(rows=3, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "Item", "Prices"
+    table.cell(1, 0).merge(table.cell(2, 0)).text = "Roses"
+    inner = table.cell(1, 1).add_table(rows=2, cols=2)
+    for at, words in enumerate((("small", "3"), ("large", "7"))):
+        inner.cell(at, 0).text, inner.cell(at, 1).text = words
+    table.cell(2, 1).text = "5"
+    doc.save(tmp_path / "nested.docx")
+    text = mgr.DocumentProcessor().extract_text_from_docx(str(tmp_path / "nested.docx"))
+    assert text == "| Item | Prices |\n| --- | --- |\n| Roses | small, 3; large, 7 |\n|  | 5 |"
+
+
+def test_a_long_word_table_does_not_build_its_grid_again_for_each_row(monkeypatch):
+    from docx.table import Table
+
+    from modules.rag.ingestion.table_text import docx_text
+
+    doc = WordDocument()
+    doc.add_table(rows=30, cols=2)
+    builds = []
+    grid = Table._cells.fget
+    monkeypatch.setattr(Table, "_cells", property(lambda table: builds.append(1) or grid(table)))
+    assert docx_text(doc).count("\n") == 30
+    assert len(builds) <= 1
+
+
 def test_a_zero_and_a_false_in_a_spreadsheet_are_kept(tmp_path):
     book = openpyxl.Workbook()
     for row in (("Item", "Stock", "On sale", "Note"), ("Roses", 0, False, None), ("Tulips", 4, True, "two\nlines")):
@@ -241,6 +269,15 @@ def test_a_new_expiry_date_is_saved_and_recorded(credentials, monkeypatch):
     assert updated.expires_at.replace(tzinfo=None) == when.replace(tzinfo=None)
     entry = credentials.db.query(CredentialAuditLog).filter_by(credential_id=credentials.blue.id).one()
     assert entry.audit_metadata["changes"]["expires_at"] == {"old": None, "new": when.isoformat()}
+
+
+def test_a_change_in_a_workspace_drops_the_values_cached_by_name():
+    from core.credentials.resolver import CredentialResolver
+
+    resolver = CredentialResolver()
+    resolver._add_to_cache("shop:production", "old")
+    resolver.clear_cache(workspace_id="w1", credential_id=7)
+    assert resolver._get_from_cache("shop:production") is None
 
 
 @pytest.mark.parametrize("stored,tested", [

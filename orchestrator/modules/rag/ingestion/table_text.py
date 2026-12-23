@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from typing import Any, Iterable, List, Sequence
 
+from docx.oxml.simpletypes import ST_Merge
+from docx.table import _Cell
+
 
 def cell_text(value: Any) -> str:
     """One cell as text on one line. Only an empty cell (None) is blank: 0 and False are values."""
@@ -18,15 +21,27 @@ def markdown_table(rows: Sequence[Iterable[Any]]) -> str:
     return "".join("| " + " | ".join(line) + " |\n" for line in lines)
 
 
+def _word_cell_text(cell: Any) -> str:
+    """A Word cell's paragraphs, and any table inside it as "a, b; c, d"."""
+    parts = []
+    for block in cell.iter_inner_content():
+        if hasattr(block, "rows"):
+            parts.append("; ".join(", ".join(filter(None, map(cell_text, row))) for row in _table_rows(block)))
+        else:
+            parts.append(block.text)
+    return "\n".join(parts)
+
+
 def _table_rows(table: Any) -> List[List[str]]:
-    """A Word table's rows as text; a cell merged across columns or rows is given once, blank after."""
-    seen: set = set()
+    """A Word table's rows as text; a cell merged across columns or rows is given once, blank after.
+
+    Read from the table's own cells: ``row.cells`` builds the whole table's grid again for each row."""
     rows: List[List[str]] = []
-    for row in table.rows:
-        texts = []
-        for cell in row.cells:
-            texts.append("" if cell._tc in seen else cell.text)
-            seen.add(cell._tc)
+    for row in table._tbl.tr_lst:
+        texts: List[str] = []
+        for cell in row.tc_lst:
+            texts.append("" if cell.vMerge == ST_Merge.CONTINUE else _word_cell_text(_Cell(cell, table)))
+            texts += [""] * (cell.grid_span - 1)
         rows.append(texts)
     return rows
 

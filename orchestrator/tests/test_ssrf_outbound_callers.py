@@ -222,7 +222,10 @@ def test_postgres_tls_keeps_each_mode():
     assert destinations.postgres_tls("prefer", False, "h") is None
     loose = destinations.postgres_tls("require", False, "h")
     assert loose.verify_mode == ssl.CERT_NONE and not loose.check_hostname
-    assert destinations.postgres_tls("verify-ca", False, "h").verify_mode == ssl.CERT_REQUIRED
+    signed = destinations.postgres_tls("verify-ca", False, "h")
+    assert signed.verify_mode == ssl.CERT_REQUIRED and not signed.check_hostname
+    named = destinations.postgres_tls("verify-full", False, "h")
+    assert named.verify_mode == ssl.CERT_REQUIRED and named.check_hostname
 
 
 def test_a_local_install_still_tests_its_own_postgres(edition, monkeypatch):

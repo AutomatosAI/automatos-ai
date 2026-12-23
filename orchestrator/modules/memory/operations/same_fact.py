@@ -37,6 +37,11 @@ _DAYS = frozenset({"monday", "tuesday", "wednesday", "thursday", "friday", "satu
 _DATES = _MONTHS | _DAYS | {f"{day}s" for day in _DAYS}
 # What stands before the first of these is what the sentence is about: "the contact at Acme is …".
 _LINKING = frozenset({"is", "are", "was", "were", "has", "have", "had"})
+_MODALS = frozenset({"can", "could", "will", "would", "must", "should", "may", "might"})
+_AUXILIARIES = _LINKING | _MODALS | {"do", "does", "did"}
+# One of these opens a part of the sentence that says which one, or when: "users who …", "when it …".
+_WHICH = frozenset({"who", "whom", "whose", "that", "which", "when", "where", "if", "unless", "while",
+                    "because", "since", "until", "although", "though"})
 # What follows one of these is a value: "is Dana Ruiz", "prefers email", "uses Slack".
 _GIVES = _LINKING | {"prefers", "prefer", "likes", "wants", "want", "uses", "use", "needs", "need",
                      "costs", "cost", "takes", "take", "called", "named"}
@@ -99,10 +104,24 @@ def _stem(word: str) -> str:
     return next((word[:-len(end)] for end in ("es", "s", "e") if word.endswith(end)), word)
 
 
+def _negates_the_whole(words: List[str], at: int) -> bool:
+    """The negation at ``at`` is of what the sentence says ("does not use Slack", "no longer uses
+    Slack"), not of which one it is about: "users who no longer pay can post", "customers not on a
+    plan pay by card"."""
+    if at == 0:
+        return True
+    after = [word for word in words[at + 1:] if word not in _WITH_A_NEGATION]
+    if set(words[:at]) & _WHICH or set(after) & (_LINKING | _MODALS):
+        return False
+    return words[at - 1] in _AUXILIARIES or bool(after and after[0] not in _NARROWS)
+
+
 def only_negated(a: str, b: str) -> bool:
     """One text is the other with a negation and nothing else: "uses Slack", "does not use Slack"."""
     shorter, longer = sorted((_lowered(_telling(a)), _lowered(_telling(b))), key=len)
     if not set(longer) & _NEGATIONS:
+        return False
+    if not all(_negates_the_whole(longer, at) for at, word in enumerate(longer) if word in _NEGATIONS):
         return False
     added = _added([_stem(w) for w in shorter], [_stem(w) for w in longer])
     return bool(added) and bool(added & {_stem(w) for w in _NEGATIONS}) and added <= {_stem(w) for w in _WITH_A_NEGATION}

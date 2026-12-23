@@ -124,11 +124,11 @@ class SessionMemory:
 ### Contradiction-Based Consolidation
 The periodic consolidation task (`_run_consolidation`) executes contradiction-based invalidation [orchestrator/services/memory_jobs.py:6-9](). Per workspace, near-duplicate L3 memories merge into one canonical record, and contradictions are superseded by recency and confidence [orchestrator/services/memory_jobs.py:7-9](). This process replaces the older L1 session-decision scan.
 
-What the job never deletes [orchestrator/modules/memory/operations/contradiction.py]():
+What the job never deletes [orchestrator/modules/memory/operations/contradiction.py](../../orchestrator/modules/memory/operations/contradiction.py):
 *   **Another person's memory.** Each member's private memories are compared only with their own, apart from the workspace's shared ones.
 *   **A standing rule.** A rule its owner stated (`stated_by: owner`) is retired by that owner alone, so it is neither merged away nor superseded.
 
-An older fact is superseded only when the newer one is the same sentence with one value replaced ("is 12 kg", "is 10 kg") or the whole negated. The word rules that decide it [orchestrator/modules/memory/operations/same_fact.py]() lean towards keeping both memories: a different customer's name, a narrower fact ("30 kg for freight"), an exception. They are rules of thumb for English, not understanding: a stale or repeated memory can stay, and two short facts written alike ("Dana is tall", "Dana is vegetarian") can still be taken for one that changed.
+An older fact is superseded only when the newer one is the same sentence with one value replaced ("is 12 kg", "is 10 kg") or the whole negated. The word rules that decide it [orchestrator/modules/memory/operations/same_fact.py](../../orchestrator/modules/memory/operations/same_fact.py) lean towards keeping both memories: a different customer's name, a narrower fact ("30 kg for freight"), an exception. They are rules of thumb for English, not understanding: a stale or repeated memory can stay, and two short facts written alike ("Dana is tall", "Dana is vegetarian") can still be taken for one that changed.
 
 Sources: [orchestrator/modules/memory/unified_memory_service.py:38-46](), [orchestrator/modules/memory/unified_memory_service.py:128-140](), [orchestrator/services/memory_jobs.py:6-9]()
 

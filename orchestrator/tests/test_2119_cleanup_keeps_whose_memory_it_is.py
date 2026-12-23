@@ -177,6 +177,27 @@ def test_a_text_with_few_words_or_none_is_left_alone(text):
     assert _deleted(_m("a", text, 1), _m("b", "The office is open", 2), _m("c", None, 3)) == []
 
 
+@pytest.mark.parametrize("fact,other", [
+    ("Users who pay can post", "Users who no longer pay can post"),
+    ("Customers who are on a plan get support", "Customers who are not on a plan get support"),
+    ("Customers on a monthly plan pay by card", "Customers not on a monthly plan pay by card"),
+    ("Orders paid by Friday are shipped", "Orders not paid by Friday are shipped"),
+    ("When it rains the market opens late", "When it never rains the market opens late"),
+])
+def test_a_negation_of_which_one_is_not_a_negation_of_the_fact(fact, other):
+    assert _deleted(_m("a", fact, 1, importance=0.1), _m("b", other, 2)) == []
+    assert _deleted(_m("b", other, 1, importance=0.1), _m("a", fact, 2)) == []
+
+
+@pytest.mark.parametrize("fact,negated", [
+    ("Acme uses Slack for support", "Acme no longer uses Slack for support"),
+    ("Acme pays its invoices late", "Acme never pays its invoices late"),
+    ("Acme has a parking permit", "Acme has no parking permit"),
+])
+def test_a_negation_of_the_fact_itself_still_replaces_it(fact, negated):
+    assert _deleted(_m("a", fact, 1), _m("b", negated, 2)) == ["a"]
+
+
 def test_a_negation_that_says_more_than_no_is_kept_beside_the_fact():
     assert _deleted(_m("a", "The office is open on bank holidays", 1, importance=0.9),
                     _m("b", "The office is not open on bank holidays in May", 2)) == []
