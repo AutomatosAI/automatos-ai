@@ -430,6 +430,7 @@ def test_disabled_actions_omitted_from_all_model_offering_surfaces(isolated_db):
     # 2. ComposioHintService omits disabled actions from ALL tiers (Tier 1 capability, token_filtered, fallback, recipe).
     from modules.tools.capabilities.models import ComposioActionMetadata
 
+    ComposioActionMetadata.__table__.create(bind=db.connection(), checkfirst=True)
     db.query(ComposioActionMetadata).filter(ComposioActionMetadata.app_id == "gmail").delete()
     db.add_all([
         ComposioActionMetadata(
