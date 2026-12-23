@@ -5,6 +5,10 @@ then does on that work is the key's asking as much as theirs, so the work itself
 (``sdk:<key id>``): a ticket in its ``planning_data``, a Playbook in its ``changelog``. ``keys_behind_ticket`` and
 ``keys_behind_playbook`` read them, with the key that filed or made it; ``dashboard_run_asker`` then asks each one for
 its scope. Every writer returns or sets a new value, never an edit in place, and leaves the commit to its caller.
+
+Since 23 Dec 2026 an edit of a Playbook through its routes keeps every ``changelog`` entry the server wrote for a key,
+whatever ``changelog`` the edit sends, and cannot add one (``keep_server_entries``): the people answerable for a
+version an agent saves on the Playbook are read from them.
 """
 from __future__ import annotations
 
@@ -45,6 +49,26 @@ def mark_playbook_changed(playbook: Any, principal: str, change: str) -> None:
     playbook.changelog = [*kept, entry]
 
 
+def _the_servers(entry: Any) -> bool:
+    return isinstance(entry, dict) and str(entry.get(BY) or "").startswith(KEY_PREFIX)
+
+
+def with_server_entries(existing: Any, incoming: Any) -> Any:
+    """The ``changelog`` an edit sends, with every entry the server wrote in ``existing`` kept and none of its own
+    standing in for one; ``incoming`` as it came when it is no list and nothing is to be kept."""
+    kept = [entry for entry in (existing if isinstance(existing, list) else []) if _the_servers(entry)]
+    if not isinstance(incoming, list):
+        return incoming if not kept else kept
+    return [*(entry for entry in incoming if not _the_servers(entry)), *kept]
+
+
+def keep_server_entries(playbook: Any, before: Any, fields: Mapping[str, Any]) -> None:
+    """After a route set an edit's ``fields`` on ``playbook``: its ``changelog``, when the edit sent one, keeps every
+    entry the server wrote in ``before`` (the changelog the edit found)."""
+    if "changelog" in fields:
+        playbook.changelog = with_server_entries(before, fields["changelog"])
+
+
 def keys_behind_ticket(task: Any) -> FrozenSet[str]:
     """The keys that worded ``task`` since it was filed, and the one that filed it."""
     planning = task.planning_data if isinstance(task.planning_data, dict) else {}
@@ -59,5 +83,5 @@ def keys_behind_playbook(playbook: Any) -> FrozenSet[str]:
     return _keys([playbook.created_by, *(entry.get(BY) for entry in changes if isinstance(entry, dict))])
 
 
-__all__ = ["WORDED_BY_KEYS", "keys_behind_playbook", "keys_behind_ticket", "mark_playbook_changed",
-           "mark_ticket_worded", "words_the_ticket"]
+__all__ = ["WORDED_BY_KEYS", "keep_server_entries", "keys_behind_playbook", "keys_behind_ticket",
+           "mark_playbook_changed", "mark_ticket_worded", "with_server_entries", "words_the_ticket"]

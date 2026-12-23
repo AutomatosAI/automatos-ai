@@ -22,6 +22,7 @@ from core.models import WorkflowTemplate
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from services.key_work_marks import keep_server_entries
 from config import config
 
 
@@ -242,6 +243,7 @@ def update_workflow_template(
                 detail="System templates cannot be modified"
             )
         
+        before = template.changelog  # PRD-300: the entries the server wrote are kept (services.key_work_marks)
         # Update fields if provided
         updatable_fields = [
             'name', 'description', 'tags',
@@ -253,7 +255,8 @@ def update_workflow_template(
         for field in updatable_fields:
             if field in template_data:
                 setattr(template, field, template_data[field])
-        
+        keep_server_entries(template, before, template_data)
+
         template.updated_at = datetime.now()
         db.commit()
         db.refresh(template)
