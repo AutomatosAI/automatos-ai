@@ -15,6 +15,9 @@ from typing import Iterable, List, Optional, Set, Tuple
 _CONTRACTIONS = tuple((re.compile(pattern, re.IGNORECASE), spelled) for pattern, spelled in (
     (r"\bcan['\u2019]t\b|\bcannot\b", "can not"), (r"\bwon['\u2019]t\b", "will not"), (r"n['\u2019]t\b", " not"),
     (r"\bi['\u2019]m\b", "I am"), (r"['\u2019]re\b", " are"), (r"['\u2019]ve\b", " have"), (r"['\u2019]ll\b", " will")))
+# A price or a time is one word: "12.50", "9:30am", and "1,200" is "1200".
+_WORD = re.compile(r"\d+(?:[.:]\d+)+[^\W_]*|[^\W_]+")
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _INITIALS = re.compile(r"\b(?:[A-Za-z]\.){2,}")  # "U.K." is "UK"
 
 _ARTICLES = frozenset({"the", "a", "an"})
@@ -47,7 +50,7 @@ def _telling(text: str) -> List[str]:
     for pattern, spelled in _CONTRACTIONS:
         text = pattern.sub(spelled, text)
     text = _INITIALS.sub(lambda m: m.group().replace(".", "") + " ", text)
-    words = "".join(c if c.isalnum() else " " for c in text).split()
+    words = _WORD.findall(_THOUSANDS.sub("", text))
     return [word for i, word in enumerate(words) if word.lower() not in _ARTICLES or (i and word == "A")]
 
 
@@ -102,12 +105,13 @@ def only_negated(a: str, b: str) -> bool:
 
 
 def _gives_a_name(words: List[str], at: int) -> bool:
-    """The "in" at ``at`` gives the name after it: "is in Leeds", "keep invoicing in Xero", "answers
-    written in French"; not "the meeting in Leeds", which is about that one."""
+    """The "in" at ``at`` gives the name after it: "keep invoicing in Xero", "answers written in
+    French"; not "the meeting in Leeds", which is about that one, nor "Dana is in Leeds", which
+    leaves "Dana is in HR" true."""
     if words[at] != "in" or not at:
         return False
     verb, before = words[at - 1], words[at - 2] if at > 1 else ""
-    return (verb in _LINKING or (verb.endswith("ing") and before in _GIVES | {"keep", "start", "stop"})
+    return ((verb.endswith("ing") and before in _GIVES | {"keep", "start", "stop"})
             or (verb.endswith(("ed", "en")) and at > 2))
 
 
