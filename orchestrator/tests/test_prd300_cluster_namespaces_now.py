@@ -5,6 +5,8 @@
 * A run whose namespaces are all still the workspace's goes on.
 * When the proxy gives no answer nothing is read; a good answer is kept ``TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS``,
   then asked again.
+* A namespace taken away clears the feed's stored figures, so its viewers no longer see them; a check that could
+  not be made keeps the last figures, as any failed run does.
 
 No network: the proxy's answer is replaced; the datasource is a detached snapshot.
 """
@@ -14,10 +16,14 @@ import asyncio
 import json
 import uuid
 
+from datetime import datetime, timezone
+from types import SimpleNamespace as NS
+
 import pytest
 
 from config import config
-from services.dashboards.telemetry import cluster_proxy, datasources
+from services.dashboards.feed_claims import store_outcome
+from services.dashboards.telemetry import cluster_proxy, datasources, runner
 from services.dashboards.telemetry.datasources import DatasourceSnapshot
 from services.module_host.module_pages import PageProblem
 
@@ -116,3 +122,40 @@ def test_a_static_list_is_read_each_time(proxy, monkeypatch):
     with pytest.raises(PageProblem) as refused:
         datasources.materialize_target_sync(_snapshot())
     assert refused.value.message == cluster_proxy.NAMESPACES_GONE
+
+
+def _feed():
+    return NS(key="pods", source={"kind": "datasource", "connection_id": "conn-1", "engine": "prometheus",
+                                  "query": "up"}, shape={"kind": "value"})
+
+
+def _stored_feed_after_a_run(monkeypatch, snapshot):
+    """A feed with figures stored from an earlier run, after one more run of its datasource."""
+
+    async def db_work(_fn, *_args):
+        return None, snapshot
+
+    monkeypatch.setattr(runner, "query_datasource_async", lambda *_a, **_k: pytest.fail("nothing is read"))
+    outcome = asyncio.run(runner.run_datasource_feed(_feed(), WS, db_work=db_work))
+    earlier = datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc)
+    row = NS(data={"value": 7}, fetched_at=earlier, failures=0, error=None, status="ok", duration_ms=3, tried_at=earlier)
+    store_outcome(row, outcome, datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc))
+    return outcome, row
+
+
+def test_a_namespace_taken_away_clears_the_feeds_stored_figures(proxy, monkeypatch):
+    _answers(monkeypatch, ["orders"])
+
+    outcome, row = _stored_feed_after_a_run(monkeypatch, _snapshot(("payments",)))
+
+    assert outcome.clears_data is True and outcome.error == cluster_proxy.NAMESPACES_GONE
+    assert (row.data, row.fetched_at, row.status) == (None, None, "unavailable")
+
+
+def test_a_check_that_could_not_be_made_keeps_the_last_figures(proxy, monkeypatch):
+    _answers(monkeypatch, None)
+
+    outcome, row = _stored_feed_after_a_run(monkeypatch, _snapshot(("payments",)))
+
+    assert outcome.clears_data is False and outcome.error == cluster_proxy.NAMESPACES_UNKNOWN
+    assert row.data == {"value": 7} and row.fetched_at is not None and row.status == "unavailable"

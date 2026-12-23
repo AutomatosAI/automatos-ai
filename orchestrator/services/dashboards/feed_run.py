@@ -99,6 +99,9 @@ class FeedOutcome:
     note: Optional[str] = None
     declared_note: Optional[str] = None
     retry_after: Optional[int] = None
+    # The source said its figures may no longer be shown (a cluster datasource's namespace taken away): storing
+    # this failed run clears the feed's last figures too, where any other failure keeps them.
+    clears_data: bool = False
 
 
 @dataclass(frozen=True)

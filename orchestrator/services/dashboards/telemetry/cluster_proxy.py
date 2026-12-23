@@ -10,7 +10,9 @@ Prevents SSRF token exfiltration and cross-workspace namespace escalation when
 
 Each run checks the datasource again (``check_namespaces_now_sync`` / ``_async``): its label and namespaces against
 those the workspace may read now, the proxy's answer kept ``TELEMETRY_PROXY_NAMESPACES_CACHE_SECONDS``. A namespace
-taken away since the datasource was saved is no longer read, and when the proxy gives no answer nothing is read.
+taken away since the datasource was saved is no longer read (``NamespacesGone``: its feeds' stored figures are
+cleared, ``feed_claims.store_outcome``), and when the proxy gives no answer nothing is read (a plain refusal: a run that
+failed, which keeps the last figures, as any failed run does).
 """
 from __future__ import annotations
 
@@ -43,6 +45,15 @@ NAMESPACES_GONE = ("This datasource reads cluster namespaces this workspace may 
                    "Choose its namespaces again on the Datasources page.")
 NAMESPACES_UNKNOWN = ("The cluster's telemetry proxy did not say which namespaces this workspace may read, so nothing "
                       "was read. It is asked again at the next run.")
+
+
+class NamespacesGone(PageProblem):
+    """A definite answer: the datasource's namespaces are not all the workspace's now (not a check that failed)."""
+
+    def __init__(self) -> None:
+        super().__init__(UNFIT, NAMESPACES_GONE)
+
+
 # The proxy's answers, by workspace: (when it was read, by ``time.monotonic``, the answer).
 _ANSWERED: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
@@ -213,7 +224,7 @@ def _check_against(defaults: Dict[str, Any], tenant_label: str, tenant_values: S
     allowed = set(defaults.get("allowed_tenant_values") or ())
     wanted = {str(value).strip() for value in tenant_values}
     if (tenant_label or "").strip() != str(defaults.get("tenant_label")) or not wanted or not wanted <= allowed:
-        raise PageProblem(UNFIT, NAMESPACES_GONE)
+        raise NamespacesGone()
 
 
 def check_namespaces_now_sync(workspace_id: Any, tenant_label: str, tenant_values: Sequence[str]) -> None:
