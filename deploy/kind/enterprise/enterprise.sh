@@ -266,7 +266,7 @@ prepare_cluster() {
 }
 
 install_automatos() {  # [VERSION]
-    local version="${1:-}" chart=("oci://$REGISTRY/$OWNER/charts/automatos") tags=()
+    local version="${1:-}" chart=("oci://$REGISTRY/$OWNER/charts/automatos") tags=() before
     if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         chart+=(--version "$version")
     elif [ -n "$version" ]; then
@@ -274,23 +274,36 @@ install_automatos() {  # [VERSION]
         tags=(--set "api.image.tag=$version" --set "frontend.enterpriseImage.tag=$version" --set "worker.image.tag=$version")
     fi
     log "Automatos ${version:-(the newest release)}: migrations first, then the pods"
+    before="$(generations)"
     if ! helm upgrade --install "$RELEASE" "${chart[@]}" -n "$NS" -f "$HERE/values.yaml" -f "$STATE/values.yaml" \
         ${tags[@]+"${tags[@]}"} --wait --timeout 40m; then
         diagnostics
         die "the install failed; the pods and logs are above. Run the same command again once it is fixed"
     fi
-    [ ${#tags[@]} -eq 0 ] || restart_pods
+    [ ${#tags[@]} -eq 0 ] || restart_unchanged "$before"
 }
 
-# A tag such as edge can name a newer image than last time while the Deployments read the same, and
-# then nothing restarts: the old code would run on the database the migrations just moved.
-restart_pods() {
-    local pod
-    log "Restarting the pods, so they run what the tag names now"
-    kubectl -n "$NS" rollout restart "deploy/$RELEASE-api" "deploy/$RELEASE-frontend" >/dev/null
-    kubectl -n "$WORKER_NS" rollout restart "deploy/$RELEASE-worker" >/dev/null
-    for pod in api frontend; do kubectl -n "$NS" rollout status "deploy/$RELEASE-$pod" --timeout=15m; done
-    kubectl -n "$WORKER_NS" rollout status "deploy/$RELEASE-worker" --timeout=15m
+# "NAMESPACE NAME GENERATION" for each Deployment of a published image. The generation goes up when
+# Helm changes the Deployment, which restarts its pods.
+generations() {
+    local pod namespace
+    for pod in api frontend worker; do
+        namespace="$NS"
+        [ "$pod" != worker ] || namespace="$WORKER_NS"
+        printf '%s %s %s\n' "$namespace" "$RELEASE-$pod" \
+            "$(kubectl -n "$namespace" get deploy "$RELEASE-$pod" --ignore-not-found -o jsonpath='{.metadata.generation}')"
+    done
+}
+
+# A tag such as edge can name a newer image than last time while a Deployment reads the same, and then
+# Helm restarts nothing: the old code would run on the database the migrations just moved.
+restart_unchanged() {  # GENERATIONS-BEFORE
+    local namespace name
+    while read -r namespace name _; do
+        log "Restarting $name, to run what the tag names now"
+        kubectl -n "$namespace" rollout restart "deploy/$name" </dev/null >/dev/null
+        kubectl -n "$namespace" rollout status "deploy/$name" --timeout=15m </dev/null
+    done < <(grep -Fx "$1" <<<"$(generations)")
 }
 
 diagnostics() {
