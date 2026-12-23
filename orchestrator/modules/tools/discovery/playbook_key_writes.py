@@ -82,7 +82,7 @@ def keys_rules(action: str) -> Callable[[Handler], Handler]:
             from core.security.surface import server_key_turn
 
             if not server_key_turn():
-                return await handler(db, workspace_id, params)
+                return _changed_by_the_person(db, workspace_id, action, params, await handler(db, workspace_id, params))
             return await _on_the_keys_turn(action, handler, db, workspace_id, dict(params or {}))
         return wrapped
     return decorate
@@ -347,6 +347,31 @@ def _changed_by_the_key(db: Any, workspace_id: Any, action: str, call: Dict[str,
     if playbook is not None:
         mark_playbook_changed(playbook, principal, action)
         db.flush()
+
+
+def _changed_by_the_person(db: Any, workspace_id: Any, action: str, params: Dict[str, Any], out: Any) -> Any:
+    """``out``, once the Playbook whose words or steps a person's chat changed names that person in its changelog
+    (PRD-300 §5.9, ``services.key_work_marks``); committed. Nothing for a change that failed, one that changed no
+    words or steps, or a call made for nobody."""
+    from core.models.core import WorkflowTemplate
+    from services.key_work_marks import mark_playbook_changed_by, words_the_playbook
+
+    call = params or {}
+    person = call.get("_driving_user_id")
+    given = {name for name, value in call.items() if value is not None}
+    words = action != UPDATE or words_the_playbook(given)
+    if action not in _CHANGES_THE_WORK or not person or not words or not _succeeded(out):
+        return out
+    playbook = db.query(WorkflowTemplate).filter(WorkflowTemplate.id == call.get(PLAYBOOK_ID),
+                                                 WorkflowTemplate.workspace_id == workspace_id).first()
+    if playbook is not None:
+        mark_playbook_changed_by(playbook, person, action)
+        db.commit()
+    return out
+
+
+def _succeeded(out: Any) -> bool:
+    return isinstance(out, dict) and out.get("success") is True
 
 
 def _created_by_the_key(db: Any, workspace_id: Any, out: Dict[str, Any]) -> None:

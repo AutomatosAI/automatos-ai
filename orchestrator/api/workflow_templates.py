@@ -22,6 +22,8 @@ from core.models import WorkflowTemplate
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
+from services.key_work_marks import playbook_edited_by
 from config import config
 
 
@@ -242,6 +244,7 @@ def update_workflow_template(
                 detail="System templates cannot be modified"
             )
         
+        before = template.changelog  # PRD-300 §5.9: what the server wrote there is kept
         # Update fields if provided
         updatable_fields = [
             'name', 'description', 'tags',
@@ -253,7 +256,8 @@ def update_workflow_template(
         for field in updatable_fields:
             if field in template_data:
                 setattr(template, field, template_data[field])
-        
+        playbook_edited_by(template, before, template_data, resolve_user_pk(db, ctx))
+
         template.updated_at = datetime.now()
         db.commit()
         db.refresh(template)

@@ -8,7 +8,9 @@ does not record who asked, waits for a person's yes (``dashboard_standing.live_o
 Who asked is read from the row the server's mark names, in the caller's workspace, never from the call:
 
 A server key that worded the work since counts as asking too (``services.key_work_marks``, and a Mission's record of
-whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it.
+whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it. Since
+23 Dec 2026 so does a person who worded a ticket or changed a Playbook's words or steps: each one must be an owner or
+admin now, so an edit never puts someone else's words under a manager's asking.
 
 * **a ticket** (an API run's or a Claude Code session's): the person or the key that filed it. One an agent or the
   platform filed is its Mission's or its Playbook run's when it belongs to one; else the person whose approval of
@@ -32,7 +34,9 @@ from sqlalchemy import text
 from core.auth import person as people
 from core.auth.scopes import DASHBOARDS_WRITE
 from core.auth.server_key_gate import API_KEY_FILER, KEY_RUN_METADATA
-from services.key_work_marks import keys_behind_playbook, keys_behind_ticket
+from services.key_work_marks import (
+    keys_behind_playbook, keys_behind_ticket, people_behind_playbook, people_behind_ticket,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +91,11 @@ def _all_save(db: Any, workspace_id: UUID, principals: Iterable[str]) -> bool:
     return all(a_key_that_saves(db, workspace_id, principal) for principal in principals)
 
 
+def _all_managers(db: Any, workspace_id: UUID, people: Iterable[str]) -> bool:
+    """Whether every person named is an owner or admin of the workspace now; True when none is named."""
+    return all(a_manager(db, workspace_id, person) for person in people)
+
+
 def _let_run_by_a_manager(db: Any, workspace_id: UUID, ticket_id: int) -> bool:
     """Whether the latest approval that let the ticket run was an owner's or admin's, or their standing schedule's
     on a one-person install (``services.board_consent``)."""
@@ -107,6 +116,8 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
 
     row = db.query(BoardTask).filter(BoardTask.id == int(ticket_id), BoardTask.workspace_id == workspace_id).first()
     if row is None or not _all_save(db, workspace_id, keys_behind_ticket(row)):
+        return False
+    if not _all_managers(db, workspace_id, people_behind_ticket(row)):
         return False
     if row.created_by_type == API_KEY_FILER:
         return a_key_that_saves(db, workspace_id, row.created_by_id)
@@ -143,6 +154,8 @@ def _playbook_run(db: Any, workspace_id: UUID, execution_id: Any) -> bool:
     playbook = None if run is None else (db.query(WorkflowTemplate).filter(
         WorkflowTemplate.id == run.recipe_id, WorkflowTemplate.workspace_id == workspace_id).first())
     if playbook is None or not _all_save(db, workspace_id, keys_behind_playbook(playbook)):
+        return False
+    if not _all_managers(db, workspace_id, people_behind_playbook(playbook)):
         return False
     if run_a_key_started(run):
         return a_key_that_saves(db, workspace_id, (run.execution_metadata or {}).get(KEY_RUN_METADATA))
