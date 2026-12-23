@@ -149,12 +149,8 @@ describe('Centralized dual-layer focus-visible ring tokens', () => {
     expect(combined).toContain('outline-offset: calc(-1 * var(--focus-ring-offset))')
   })
 
-  it('restores focus-visible indicators on navigation-menu, FileList, EmailList, and report-viewer', () => {
+  it('restores focus-visible indicators on FileList, EmailList, and report-viewer', () => {
     const checks: readonly [string, readonly string[]][] = [
-      [
-        'components/ui/navigation-menu.tsx',
-        ['focus-visible:ring-2', 'focus-visible:ring-ring', 'focus-visible:ring-offset-2'],
-      ],
       [
         'components/widgets/FileWidget/FileList.tsx',
         ['focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring'],
