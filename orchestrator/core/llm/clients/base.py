@@ -95,8 +95,8 @@ class LLMConfig:
     # PRD-278 US-103: sign with the install's own role (the SDK's default chain), set only when the
     # key resolver answered with the install's workload identity (key_resolver.is_workload_identity).
     workload_identity: bool = False
-    # PRD-293 US-204: Auto's thinking level (low, medium, high; None: off), set by agent activation for
-    # Auto only. core.llm.reasoning_request.effort_for decides whether a call sends it.
+    # PRD-293 US-204 / #2110: the agent's thinking level ("off", "low", "medium", "high"; None: unset),
+    # set by agent activation. core.llm.reasoning_request decides what each route sends.
     reasoning_effort: Optional[str] = None
     # PRD-293 US-204: the max_tokens this config had before its thinking level enlarged it (None: not
     # enlarged). A request that goes without the level asks for this (request_max_tokens).

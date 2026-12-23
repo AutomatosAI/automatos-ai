@@ -101,7 +101,7 @@ Host contract 0.5.0.
 
 `services/llm_usage/work_cost.py` places each of these rows on the ticket, Mission or Playbook run its `execution_id`
 names, and sums the spend by what came of that work: finished, failed, stopped (cancelled or closed), open, and other
-(chats, check-ins, terminal sessions, planning a Mission, embeddings, work deleted since). The five add up to the page's total cost. The cost of
+(chats, check-ins, terminal sessions, embeddings, work deleted since). The five add up to the page's total cost. The cost of
 one finished piece of work is everything spent on the work that ended, divided by the pieces that finished; a piece
 run on a subscription alone has no dollar figure and is left out of the average. `GET /api/kpi/roi-summary` and
 `platform_get_cost_breakdown` with `group_by: work` give the same figures. The rules are in PRD-307 §11.
