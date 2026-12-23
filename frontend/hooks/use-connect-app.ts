@@ -215,8 +215,7 @@ function useFocusRecheck(
   }, [pending, late, checkConnected, settle, settleLate])
 }
 
-export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
-  const initiate = useInitiateConnection().mutateAsync
+function useConnectState(onSettled: ConnectAppOptions['onSettled']) {
   const [connecting, setConnecting] = useState<string | null>(null)
   const [waitingLate, setWaitingLate] = useState(false)
   const pending = useRef<Pending | null>(null)
@@ -229,13 +228,8 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConne
     current.stop()
     pending.current = null
     setConnecting(null)
-    if (outcome.kind === 'slow') {
-      late.current = { app, label: current.label }
-      setWaitingLate(true)
-    } else {
-      late.current = null
-      setWaitingLate(false)
-    }
+    late.current = outcome.kind === 'slow' ? { app, label: current.label } : null
+    setWaitingLate(outcome.kind === 'slow')
     onSettled(app, outcome, current.label)
   }, [onSettled])
 
@@ -255,6 +249,15 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConne
       late.current = null
     }
   }, [])
+
+  return { connecting, setConnecting, waitingLate, setWaitingLate, pending, late, mounted, settle, settleLate }
+}
+
+export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
+  const initiate = useInitiateConnection().mutateAsync
+  const state = useConnectState(onSettled)
+  const { pending, late, mounted, settle, settleLate, setConnecting, setWaitingLate } = state
+
   useConnectedMessage(pending, late, settle, settleLate)
   useFocusRecheck(pending, late, checkConnected, settle, settleLate)
 
@@ -283,7 +286,7 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConne
     }
     const stop = watchSignInWindow(started.popup, () => checkOutcome(app, UNFINISHED), () => checkOutcome(app, SLOW))
     pending.current = { ...current, started: true, stop }
-  }, [windowMode, whenBlocked, initiate, settle, checkOutcome, onSettled])
+  }, [windowMode, whenBlocked, initiate, settle, checkOutcome, onSettled, pending, late, mounted, setConnecting, setWaitingLate])
 
-  return { connecting, waitingLate, connect }
+  return { connecting: state.connecting, waitingLate: state.waitingLate, connect }
 }
