@@ -56,7 +56,7 @@ async function openIt(props: Partial<VersionsAndTestsProps> = {}) {
   return { onChanged, dialog: within(dialog) }
 }
 
-type Dialog = ReturnType<typeof within>
+type Dialog = Pick<typeof screen, 'getByText' | 'getByLabelText'>
 
 const press = (inside: Dialog, name: string) => fireEvent.click(inside.getByText(name))
 const type = (inside: Dialog, label: string, value: string) => fireEvent.change(inside.getByLabelText(label), { target: { value } })
@@ -121,7 +121,7 @@ describe('the dialog', () => {
     const { dialog } = await openIt({ target: 'auto' })
     expect(dialog.getByTestId('version-13')).toBeInTheDocument()
     const paths = api.request.mock.calls.map(([path]) => String(path))
-    expect(paths.filter((path) => path.includes('/auto/'))).toEqual([])
+    expect(paths.filter((path) => path.split('/').slice(0, -1).includes('auto'))).toEqual([]) // nothing under its name
   })
 
   it('says a refused read’s own sentence, and Retry reads again', async () => {

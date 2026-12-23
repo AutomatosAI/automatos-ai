@@ -102,7 +102,8 @@ class World:
         steps = [step(place, words, agent) for place, words in enumerate(prompts, start=1)]
         return self._saved(WorkflowTemplate(**{
             "template_id": f"prd307-{uuid.uuid4().hex[:12]}", "name": "Weekly", "description": "d",
-            "template_definition": {}, "steps": steps, "workspace_id": self.ws, "owner_type": "workspace", **fields}))
+            "template_definition": {}, "steps": steps, "workspace_id": self.ws, "owner_type": "workspace",
+            "created_by": self.owner.clerk_id, **fields}))
 
     def history(self, kind: str, target_id: Any) -> List[WorkspacePromptVersion]:
         """The versions of one prompt as stored, oldest first."""
