@@ -2712,7 +2712,7 @@ class Config:
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
     # Within those, the most one server key or one agent may make in an hour, and how many of the workspace's hour
-    # server keys and agents together may never take, so people can still try feeds (services/dashboards/trial_shares).
+    # server keys and agents together may never take, so people can still try feeds (services/dashboards/trial).
     DASHBOARD_FEED_TRIES_PER_MAKER_PER_HOUR: int = max(
         0, int(os.getenv("DASHBOARD_FEED_TRIES_PER_MAKER_PER_HOUR", "20")))
     DASHBOARD_FEED_TRIES_KEPT_FOR_PEOPLE: int = max(0, int(os.getenv("DASHBOARD_FEED_TRIES_KEPT_FOR_PEOPLE", "20")))
