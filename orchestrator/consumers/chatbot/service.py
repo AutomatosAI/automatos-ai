@@ -1649,10 +1649,24 @@ class StreamingChatService:
                     workflow_id=_wf_id, status=_wf_status, current_step=name,
                 ))
 
+            # PRD-318 US-202.2: resolve catalogue display_name and plain owner_reason for
+            # disconnected/expired Composio calls BEFORE emitting tool-result or recording
+            # outcomes, so SSE frames, receipts, and connect_app@1 never leak agent IDs or
+            # raw executor wording.
+            from consumers.chatbot.turn_parts import composio_connect_needed, plain_connect_reason
+
+            needed = composio_connect_needed(result, args, name)
+            connect_display: Optional[str] = None
+            connect_reason: Optional[str] = None
+            if needed is not None:
+                app_slug, fallback_label, is_expired = needed
+                connect_display = self._composio_display_name(app_slug) or fallback_label
+                connect_reason = plain_connect_reason(connect_display, expired=is_expired)
+
             # tool-result excerpt frame (legacy parity).
             await sse_queue.put(self.streaming_handler.format_aisdk_data(
                 "tool-result",
-                {"toolCallId": call_id, "toolName": name, "result": llm_context[:500]},
+                {"toolCallId": call_id, "toolName": name, "result": connect_reason or llm_context[:500]},
             ))
 
             # Loop-prevention proceed instructions (mutates llm_messages).
@@ -1666,7 +1680,7 @@ class StreamingChatService:
 
             # Hand back to executor with the truncated llm_context already prepared
             # so it does not re-truncate.
-            return {
+            out = {
                 "success": result.get("success", True),
                 "llm_context": llm_context,
                 "raw_result": result.get("raw_result", {}),
@@ -1674,6 +1688,10 @@ class StreamingChatService:
                 "error_type": result.get("error_type"),
                 "fatal_error": result.get("fatal_error", False),
             }
+            if connect_display is not None and connect_reason is not None:
+                out["display_name"] = connect_display
+                out["owner_reason"] = connect_reason
+            return out
 
         async def _on_tool_result(
             name: str, args: Dict[str, Any], result: Any,
@@ -1694,9 +1712,16 @@ class StreamingChatService:
             if recovery is None:
                 return None
             if recovery.get("_early_return"):
+                from consumers.chatbot.turn_parts import composio_connect_needed, plain_connect_message
+
+                final_msg = recovery.get("message")
+                needed = composio_connect_needed(result, args, name)
+                if needed is not None:
+                    app_slug, display_name, is_expired = needed
+                    final_msg = plain_connect_message(app_slug, display_name, expired=is_expired)
                 return ToolPostResult(
                     force_final=True,
-                    final_content=recovery.get("message"),
+                    final_content=final_msg,
                 )
             action_budget = recovery.get(
                 "action_not_mapped_retry_budget", action_budget,
@@ -2109,6 +2134,22 @@ class StreamingChatService:
             return {"_early_return": True, "message": raw_error_msg}
 
         return None
+
+    def _composio_display_name(self, app_slug: str) -> Optional[str]:
+        """Resolve an app's display name from ComposioAppCache (e.g. GOOGLEDRIVE -> 'Google Drive')."""
+        if not getattr(self, "db", None):
+            return None
+        try:
+            from core.models.composio_cache import ComposioAppCache
+
+            named = (
+                self.db.query(ComposioAppCache.display_name)
+                .filter(ComposioAppCache.app_name == app_slug.upper())
+                .scalar()
+            )
+            return str(named).strip() if named and str(named).strip() else None
+        except Exception:  # noqa: BLE001 — display lookup is best-effort
+            return None
 
     def _score_composio_candidates(self, user_text: str, examples_str: str) -> List[str]:
         """Score Composio action candidates against the user's query."""

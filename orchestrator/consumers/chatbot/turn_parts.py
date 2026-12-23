@@ -93,9 +93,10 @@ STREAMED = "streamed"
 __all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
            "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "GRILL_ME_CARD_PART", "LIVE_KEY", "MODEL_KEY_PART",
            "REPLY_CHIPS_PART",
-           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part", "dashboard_card_part",
-           "deliverable_card_part", "follow_up_part", "grill_me_card_part", "is_its_round", "model_key_part", "offers_replies",
-           "turn_parts", "turn_parts_frames"]
+           "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "composio_connect_needed", "connect_app_part",
+           "dashboard_card_part", "deliverable_card_part", "follow_up_part", "grill_me_card_part", "is_its_round",
+           "is_plain_connect_message", "model_key_part", "offers_replies", "plain_connect_message",
+           "plain_connect_reason", "turn_parts", "turn_parts_frames"]
 
 
 def chips_part(final: Any, outcomes: Sequence[Any]) -> Optional[Part]:
@@ -158,21 +159,105 @@ def _asks_a_sign_in(action: str, answer: Dict[str, Any]) -> bool:
     return action == ASSIGN_APP and answer.get("connected") is False and _named(answer.get("display_name")) is not None
 
 
-def connect_app_part(action: Any, result: Any) -> Optional[Part]:
-    """The ``connect_app@1`` part of one call the tracker recorded, naming the app and its display
-    name: a ``platform_connect_app`` whose answer is a sign-in (``status`` ``sign_in_needed``), or a
-    ``platform_assign_tool_to_agent`` that assigned an app the workspace has not connected
-    (``connected`` False, an app the catalogue holds), so the card never waits on Auto making the
-    second call. None for any other call, a refused one, an app connected already, and an answer
-    that names no app."""
-    answer = action_answer(result)
-    if answer is None or not _asks_a_sign_in(str(action).strip(), answer):
+_APP_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_EXECUTOR_APP_RE = re.compile(
+    r"^\s*'([A-Za-z0-9][A-Za-z0-9_-]{0,63})'\s+(?:is assigned to agent|cannot be used by agent|is not connected)\b",
+    re.IGNORECASE,
+)
+_CONNECT_ERROR_TYPES: FrozenSet[str] = frozenset({"composio_not_connected", "composio_sign_in_expired"})
+_PLAIN_CONNECT_SUFFIX = "then ask me again."
+
+
+def _format_app_label(canonical: str) -> str:
+    return re.sub(r"[_-]+", " ", canonical).strip().title()
+
+
+def _app_from_action_name(action: Any, params: Any) -> Optional[str]:
+    """Derive a Composio app prefix from an action name such as ``GMAIL_SEND_EMAIL``."""
+    raw_action = (
+        (params.get("action") or params.get("action_name"))
+        if isinstance(params, dict) and str(action or "").strip() == "composio_execute"
+        else action
+    )
+    if not isinstance(raw_action, str) or "_" not in raw_action:
         return None
-    app = _named(answer.get("app_name"))
+    prefix = raw_action.strip().split("_", 1)[0]
+    return prefix.upper() if _APP_SLUG_RE.fullmatch(prefix) else None
+
+
+def composio_connect_needed(
+    result: Any, params: Any = None, action: Any = None,
+) -> Optional[Tuple[str, str, bool]]:
+    """PRD-318 US-202.2: extract ``(app_name, display_name, expired)`` from a failed Composio tool
+    call whose ``error_type`` is ``composio_not_connected`` or ``composio_sign_in_expired``."""
+    if not isinstance(result, dict):
+        return None
+    raw = result.get("raw_result") if isinstance(result.get("raw_result"), dict) else {}
+    error_type = result.get("error_type") or raw.get("error_type")
+    if error_type not in _CONNECT_ERROR_TYPES:
+        return None
+    app = _named(raw.get("app_name")) or _named(raw.get("app")) or _named(result.get("app_name")) or _named(result.get("app"))
     if app is None:
-        logger.warning("[turn-parts] a sign-in answer names no app: the reply is saved without its connect card")
+        for text in (raw.get("error"), result.get("error")):
+            if isinstance(text, str):
+                match = _EXECUTOR_APP_RE.search(text)
+                if match:
+                    app = match.group(1)
+                    break
+    if app is None:
+        app = _app_from_action_name(action, params)
+    if app is None or not _APP_SLUG_RE.fullmatch(app):
         return None
-    return {"type": CONNECT_APP_PART, "app_name": app.upper(), "display_name": _named(answer.get("display_name")) or app}
+    canonical = app.upper()
+    display = _named(raw.get("display_name")) or _named(result.get("display_name")) or _format_app_label(canonical)
+    return canonical, display, error_type == "composio_sign_in_expired"
+
+
+def plain_connect_reason(display_name: str, *, expired: bool = False) -> str:
+    """Short owner-facing reason placed on the receipt (never contains raw executor text or agent ID)."""
+    if expired:
+        return f"Your {display_name} sign-in has expired"
+    return f"{display_name} is not connected in this workspace"
+
+
+def plain_connect_message(app_name: str, display_name: str, *, expired: bool = False) -> str:
+    """PRD-318 US-202.2: plain user-facing sentence paired with a connect card (no agent ID)."""
+    label = display_name or _format_app_label(app_name)
+    if expired:
+        return f"Your {label} sign-in has expired. Reconnect it below, {_PLAIN_CONNECT_SUFFIX}"
+    return f"{label} is not connected in this workspace yet. Connect it below, {_PLAIN_CONNECT_SUFFIX}"
+
+
+def is_plain_connect_message(answer: Any) -> bool:
+    """True when ``answer`` is the forced plain connect/reconnect sentence paired with a connect card."""
+    if not isinstance(answer, str):
+        return False
+    text = answer.strip()
+    return text.endswith(_PLAIN_CONNECT_SUFFIX) and (
+        "is not connected in this workspace yet. Connect it below," in text
+        or "sign-in has expired. Reconnect it below," in text
+    )
+
+
+def connect_app_part(action: Any, result: Any, params: Any = None) -> Optional[Part]:
+    """The ``connect_app@1`` part of one call the tracker recorded, naming the app and its display
+    name: a ``platform_connect_app`` whose answer is a sign-in (``status`` ``sign_in_needed``), a
+    ``platform_assign_tool_to_agent`` that assigned an app the workspace has not connected
+    (``connected`` False, an app the catalogue holds), or a failed Composio execution stopped on
+    ``composio_not_connected`` / ``composio_sign_in_expired`` (PRD-318 US-202.2). None for any other
+    call, a refused one, an app connected already, and an answer that names no app."""
+    answer = action_answer(result)
+    if answer is not None and _asks_a_sign_in(str(action).strip(), answer):
+        app = _named(answer.get("app_name"))
+        if app is None:
+            logger.warning("[turn-parts] a sign-in answer names no app: the reply is saved without its connect card")
+            return None
+        return {"type": CONNECT_APP_PART, "app_name": app.upper(), "display_name": _named(answer.get("display_name")) or app}
+    needed = composio_connect_needed(result, params, action)
+    if needed is None:
+        return None
+    app, display, _expired = needed
+    return {"type": CONNECT_APP_PART, "app_name": app, "display_name": display}
 
 
 def _connected_outright(outcomes: Sequence[Any]) -> FrozenSet[str]:
@@ -184,11 +269,12 @@ def _connected_outright(outcomes: Sequence[Any]) -> FrozenSet[str]:
 
 def _connect_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     """One ``connect_app@1`` part per app the turn left waiting on a sign-in, in the order first asked:
-    from a connect's sign-in answer, or from an assignment of an app that is not connected, unless a
-    connect of the same turn then connected that app outright (it needed no sign-in)."""
+    from a connect's sign-in answer, from an assignment of an app that is not connected, or from a
+    Composio call refused because the app is disconnected or expired, unless a connect of the same
+    turn then connected that app outright (it needed no sign-in)."""
     done = _connected_outright(outcomes)
-    asked = [(str(action).strip(), connect_app_part(action, result)) for action, _params, result in outcomes]
-    cards = [part for action, part in asked if part and not (action == ASSIGN_APP and part["app_name"] in done)]
+    asked = [(str(action).strip(), connect_app_part(action, result, params)) for action, params, result in outcomes]
+    cards = [part for action, part in asked if part and not (action != CONNECT_APP and part["app_name"] in done)]
     apps = dict.fromkeys(part["app_name"] for part in cards)   # each app once, in the order first asked
     return tuple(next(part for part in cards if part["app_name"] == app) for app in apps)
 

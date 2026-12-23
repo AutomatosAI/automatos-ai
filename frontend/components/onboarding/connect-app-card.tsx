@@ -20,16 +20,14 @@ import type { ConnectOutcome } from '@/hooks/use-connect-app'
  * A chat status card (same shape as US-013/US-015's power-up / intake cards)
  * that connects ONE app Auto asked for, without leaving the conversation.
  *
- * PRD-286 W2: the connect itself is the shared hook (hooks/use-connect-app.ts),
- * taken from this card and now used by the Tools page too: POST
- * /api/composio/connect/{app}, the hosted sign-in in a window opened once the
- * route answers, the callback page's `COMPOSIO_CONNECTED` message, and a refetch
- * of the connection list when the window closes. The card reflects the result
- * inline: connecting → connected / couldn't-connect. A blocked window reads as a
- * window closed without connecting: the card goes back to Connect, as before.
- * A `COMPOSIO_CONNECTED` message naming THIS card's app is honoured even when
- * the card did not open the window (the app was connected from another card or
- * the Tools page), as it always was; same origin only.
+ * PRD-286 W2 & PRD-318 US-202.1: the connect itself is the shared hook (hooks/use-connect-app.ts),
+ * used by the Tools page and agent Tools tab too: opening a blank sign-in window on click
+ * (`blank-first`, `whenBlocked: 'say-so'`), calling POST /api/composio/connect/{app}, redirecting
+ * the popup to the hosted sign-in, listening for the callback page's `COMPOSIO_CONNECTED` message,
+ * and refetching when the window closes. A blocked window stays on the page and tells the person
+ * to allow pop-ups for this site. A `COMPOSIO_CONNECTED` message naming THIS card's app is honoured
+ * even when the card did not open the window (the app was connected from another card or the Tools
+ * page), as it always was; same origin only.
  *
  * PRD-286 W4: Auto's replies draw this card too, for a `connect_app@1` part
  * (lib/chat/turn-parts.ts). Who may connect is the Tools page's three-state
@@ -98,6 +96,7 @@ function useConnectedElsewhere(canonical: string, idle: boolean, onOutcome: (out
 function failureOf(outcome: ConnectOutcome, label: string): string | null {
   if (outcome.kind === 'ended') return `${label} didn't finish connecting. Try again.`
   if (outcome.kind === 'slow') return `Still waiting for the ${label} sign-in. Finish in the sign-in window, or press Connect to try again.`
+  if (outcome.kind === 'blocked') return `Your browser blocked the sign-in window for ${label}. Allow pop-ups for this site, then try again.`
   if (outcome.kind === 'failed') return `Couldn't start the ${label} connection. Try again.`
   return null
 }
@@ -196,7 +195,7 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
     setError(failure)
   }, [refetch, markConnected, label])
 
-  const control = useConnectApp({ windowMode: 'after-answer', checkConnected, onSettled })
+  const control = useConnectApp({ windowMode: 'blank-first', whenBlocked: 'say-so', checkConnected, onSettled })
   const settledElsewhere = useCallback((outcome: ConnectOutcome) => onSettled(canonical, outcome), [onSettled, canonical])
   useConnectedElsewhere(canonical, control.connecting === null && !control.waitingLate && state !== 'connected', settledElsewhere)
 

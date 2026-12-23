@@ -381,8 +381,12 @@ def honesty_lines(receipts: Sequence[Receipt], answer: str) -> List[str]:
     waits for the owner's click (FX-004) is neither done nor refused: it writes no "I tried to" line.
     P256-FIX-N15-2: never the not-done line, which is said only in place of the claim it answers
     (``claim_removed``); an answer that carries it has nothing above, since that line names the
-    refused writes too. F449: each line once (ask 370 said the same line twice)."""
-    if says_not_done(answer):
+    refused writes too. PRD-318 US-202.2: a plain connect/reconnect sentence paired with a connect card
+    already explains the stop, so no redundant "I tried to" banner goes above it.
+    F449: each line once (ask 370 said the same line twice)."""
+    from consumers.chatbot.turn_parts import is_plain_connect_message
+
+    if says_not_done(answer) or is_plain_connect_message(answer):
         return []
     writes = [r for r in receipts if r.get("kind") == WRITE]
     lines = [TRIED_LINE.format(what=tried(r), reason=_reason_said(r, writes).rstrip(". "))

@@ -468,6 +468,11 @@ class ToolLoopExecutor:
                 content = f"Error executing {name}: {exc}"
                 success = False
 
+            # PRD-318 US-202.3: record the outcome BEFORE caller post-hook so a
+            # forced stop (`on_tool_result` returning `force_final=True`) still
+            # carries the call's outcome for turn parts (e.g. connect_app@1).
+            self.tracker.record_outcome(name, args, result)
+
             # Caller post-hook (chat: Composio recovery, fatal_error)
             if on_tool_result is not None:
                 post = await on_tool_result(name, args, result)
@@ -489,9 +494,6 @@ class ToolLoopExecutor:
                         content = post.llm_context_override
 
             tool_results.append(_tool_msg(call_id, name, content))
-            # F108: what a reply may claim; F205: what failed (a raised call's
-            # result says success False, so it is recorded as failed).
-            self.tracker.record_outcome(name, args, result)
 
             # Per-tool result inspection: fatal-error short-circuit signal.
             if isinstance(result, dict) and result.get("fatal_error"):

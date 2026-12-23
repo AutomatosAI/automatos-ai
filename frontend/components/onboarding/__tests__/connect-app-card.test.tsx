@@ -9,7 +9,7 @@
  * into chat state (connected / couldn't-connect), and that no new endpoint is
  * invented (the initiation hook is the only network call).
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 
 const { initiateMock, refetchMock, useConnectedAppsMock } = vi.hoisted(() => ({
@@ -55,7 +55,8 @@ function postComposioMessage(payload: Record<string, unknown>) {
 }
 
 describe('ConnectAppCard (US-019)', () => {
-  let openSpy: ReturnType<typeof vi.spyOn>
+  let openSpy: MockInstance<typeof window.open>
+  let popup: { closed: boolean; close: ReturnType<typeof vi.fn>; location: { href: string } }
 
   beforeEach(() => {
     initiateMock.mockReset()
@@ -66,7 +67,8 @@ describe('ConnectAppCard (US-019)', () => {
     ws.role = 'owner'
     ws.loading = false
     // jsdom's window.open is a no-op; return a fake, still-open popup.
-    openSpy = vi.spyOn(window, 'open').mockReturnValue({ closed: false } as unknown as Window)
+    popup = { closed: false, close: vi.fn(() => { popup.closed = true }), location: { href: 'about:blank' } }
+    openSpy = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -76,24 +78,38 @@ describe('ConnectAppCard (US-019)', () => {
     expect(screen.getByTestId('connect-app-button')).toHaveTextContent(/connect gmail/i)
   })
 
-  it('opens the EXISTING OAuth route + popup on connect (no new endpoint)', async () => {
+  it('opens the popup on click (blank-first) then redirects it via the EXISTING OAuth route', async () => {
     initiateMock.mockResolvedValueOnce({ redirect_url: 'https://oauth.example/authorize', app_name: 'GMAIL' })
     render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
 
     fireEvent.click(screen.getByTestId('connect-app-button'))
 
+    expect(openSpy).toHaveBeenCalledWith(
+      'about:blank',
+      expect.stringContaining('Connect Gmail'),
+      expect.stringContaining('width='),
+    )
     await waitFor(() =>
       expect(initiateMock).toHaveBeenCalledWith({
         appName: 'GMAIL',
         callbackUrl: `${window.location.origin}/tools/callback?connected=GMAIL`,
       }),
     )
-    expect(openSpy).toHaveBeenCalledWith(
-      'https://oauth.example/authorize',
-      expect.stringContaining('Connect Gmail'),
-      expect.stringContaining('width='),
-    )
+    await waitFor(() => expect(popup.location.href).toBe('https://oauth.example/authorize'))
     expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connecting')
+  })
+
+  it('says Allow pop-ups for this site when the browser blocks the sign-in window (PRD-318 US-202.1)', async () => {
+    openSpy.mockReturnValueOnce(null)
+    render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
+
+    fireEvent.click(screen.getByTestId('connect-app-button'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'failed'),
+    )
+    expect(screen.getByTestId('connect-app-error')).toHaveTextContent(/Allow pop-ups for this site/i)
+    expect(initiateMock).not.toHaveBeenCalled()
   })
 
   it('reflects a successful callback back into the card', async () => {
@@ -159,7 +175,7 @@ describe('ConnectAppCard (US-019)', () => {
     expect(initiateMock).not.toHaveBeenCalled()
   })
 
-  it('NO_AUTH apps (empty redirect_url) connect without a popup', async () => {
+  it('NO_AUTH apps (empty redirect_url) close the blank window and connect', async () => {
     initiateMock.mockResolvedValueOnce({ redirect_url: '', app_name: 'COMPOSIO_SEARCH' })
     render(<ConnectAppCard appName="COMPOSIO_SEARCH" displayName="Search" />)
 
@@ -168,10 +184,10 @@ describe('ConnectAppCard (US-019)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'),
     )
-    expect(openSpy).not.toHaveBeenCalled()
+    expect(popup.close).toHaveBeenCalled()
   })
 
-  it('an app the backend answers already connected (empty redirect_url) refetches and opens no window', async () => {
+  it('an app the backend answers already connected (empty redirect_url) refetches and closes the blank window', async () => {
     initiateMock.mockResolvedValueOnce({ redirect_url: '', app_name: 'GMAIL' })
     render(<ConnectAppCard appName="GMAIL" displayName="Gmail" />)
 
@@ -181,7 +197,7 @@ describe('ConnectAppCard (US-019)', () => {
       expect(screen.getByTestId('connect-app-card')).toHaveAttribute('data-state', 'connected'),
     )
     expect(refetchMock).toHaveBeenCalled()
-    expect(openSpy).not.toHaveBeenCalled()
+    expect(popup.close).toHaveBeenCalled()
   })
 
   it('renders as connected when the app is already active in the list', () => {
