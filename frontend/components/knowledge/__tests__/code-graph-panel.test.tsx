@@ -1,8 +1,11 @@
 /**
  * PRD-315 3.7 — CodeGraph with no project is one card with the button that adds the first, in place of figures at zero
  * and empty tabs. It waits for the server before it says there are none, and a failed read is not "none".
+ *
+ * PRD-315 4.13 — the page's head opens the dialog, so the panel is told whether it is open and has no button of its own
+ * once there is a project.
  */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,6 +20,17 @@ vi.mock('@/components/theme-host/placement-slot', () => ({
 
 import { CodeGraphPanel } from '../CodeGraphPanel'
 
+/** The panel under a head with the button that opens its dialog, as the page draws it. */
+function Panel() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Index repo</button>
+      <CodeGraphPanel indexOpen={open} onIndexOpenChange={setOpen} />
+    </>
+  )
+}
+
 const PROJECT = {
   id: 1, name: 'sample-project', source_type: 'github', source_url: 'https://github.com/example/sample', branch: 'main', language: 'python',
   total_files: 12, total_symbols: 3400, total_relationships: 900, last_indexed: '2026-01-02T00:00:00Z', index_duration_seconds: 3, status: 'active',
@@ -26,7 +40,7 @@ const fill = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const submit = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Index Repository' })) })
 
 async function openDialogFromEmptyCard() {
-  render(<CodeGraphPanel />)
+  render(<Panel />)
   await screen.findByText('No projects yet')
   fireEvent.click(indexButtons()[0])
   await screen.findByRole('dialog')
@@ -43,9 +57,20 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('CodeGraph with projects', () => {
+  it('has no button of its own to index another: the head opens the same dialog', async () => {
+    api.codegraphListProjects.mockResolvedValue([PROJECT])
+    render(<Panel />)
+    expect(await screen.findByText('sample-project')).toBeInTheDocument()
+    expect(indexButtons()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Index repo' }))
+    expect(await screen.findByRole('dialog', { name: 'Index GitHub Repository' })).toBeInTheDocument()
+  })
+})
+
 describe('CodeGraph with no projects', () => {
   it('is one card with the button that adds one: no figures at zero, no empty tabs', async () => {
-    render(<CodeGraphPanel />)
+    render(<Panel />)
     expect(await screen.findByText('No projects yet')).toBeInTheDocument()
     expect(indexButtons()).toHaveLength(1)
     expect(screen.queryByText('Files Indexed')).toBeNull()
@@ -55,7 +80,7 @@ describe('CodeGraph with no projects', () => {
   it('does not say there are none before the server has answered', async () => {
     let answer: (projects: unknown[]) => void = () => undefined
     api.codegraphListProjects.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-    render(<CodeGraphPanel />)
+    render(<Panel />)
     expect(screen.getByText('Loading projects...')).toBeInTheDocument()
     expect(screen.queryByText('No projects yet')).toBeNull()
     await act(async () => { answer([PROJECT]) })
@@ -64,7 +89,7 @@ describe('CodeGraph with no projects', () => {
 
   it('a failed read says so, and can be tried again', async () => {
     api.codegraphListProjects.mockRejectedValueOnce(new Error('The server did not answer'))
-    render(<CodeGraphPanel />)
+    render(<Panel />)
     expect(await screen.findByText('Unable to load your projects')).toBeInTheDocument()
     expect(screen.getByText('The server did not answer')).toBeInTheDocument()
     expect(screen.queryByText('No projects yet')).toBeNull()

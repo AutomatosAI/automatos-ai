@@ -15,6 +15,7 @@ import { useMarketplaceAccess } from './access/marketplace-access'
 import { PLAYBOOK_TYPE } from './access/public-shapes'
 import { ListEnd } from '@/components/shared/list-end'
 import { MarketplaceItemModal } from './marketplace-item-modal'
+import { NO_ITEM_MATCHES, NO_ITEMS } from './public/copy'
 import { VisitorCatalogError } from './public/visitor-catalog-error'
 import { PlaybookGridCard, PlaybookListRow } from './marketplace-playbook-cards'
 
@@ -106,7 +107,7 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
       ) : recipes.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
-          <p>No playbooks found. Playbooks will be available soon!</p>
+          <p>{searchQuery ? NO_ITEM_MATCHES : NO_ITEMS}</p>
         </div>
       ) : viewMode === 'list' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

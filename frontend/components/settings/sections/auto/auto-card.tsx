@@ -7,8 +7,8 @@
  */
 import type { ReactNode } from 'react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import { useAutoForm } from './auto-form-context'
 import { cardChanged } from './auto-values'

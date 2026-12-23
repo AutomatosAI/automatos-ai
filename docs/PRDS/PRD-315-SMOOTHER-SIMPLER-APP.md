@@ -303,8 +303,8 @@ The Before figures are from a real workspace, on the old code. The spec's figure
 
 ## 9. Technical notes
 
-- **The fold.** `useCardState` gains a storage key; the five sections that use it gain memory at once. When Wave 2 needs the fold outside Settings, `settings-card.tsx` and `use-card-state.ts` move to `components/shared/` and every importer moves with them, in one commit. No re-export is left behind.
-- **Open on a link.** A card's rows stay in the page while it is closed, so a hash can find one that is hidden. Before the page scrolls to it, every closed card around it is asked to open (`settings/parts/open-folds.ts`). A section writes no code for this: it gives the row or the card its `id`.
+- **The fold.** `useCardState` gains a storage key; the five sections that use it gain memory at once. When Wave 2 needs the fold outside Settings, `settings-card.tsx`, `use-card-state.ts` and what they draw with move to `components/shared/fold/` and every importer moves with them, in one commit. No re-export is left behind.
+- **Open on a link.** A card's rows stay in the page while it is closed, so a hash can find one that is hidden. Before the page scrolls to it, every closed card around it is asked to open (`shared/fold/open-folds.ts`). A section writes no code for this: it gives the row or the card its `id`.
 - **Counts.** Reuse the existing summary routes. A new route is a last resort and goes in the route manifest.
 - **File size.** `chat.tsx`, `board-task-viewer.tsx`, `analytics-costs.tsx` and `execution-kitchen.tsx` are over or near the limit. Work in them moves code out before it adds any.
 - **Work in flight.** Open pull requests touch Settings > Channels and Limits, the notification bell, Governance > Audit and the dashboard editor. This PRD's branches take main in before each push.
@@ -327,3 +327,22 @@ All 59 fixes are built. Nothing was dropped. Where the result differs from the t
 - **Dashboards.** Dates on a chart's axis are in the reader's time zone, as its tips already were.
 
 **Lengths.** The browser lane opens each page with a full workspace's worth of data and fails when it is longer than its limit (`e2e/browser/specs/page-lengths.spec.ts`; the limits are in `docs/frontend-architecture/page-rules.md`). It was written with the fix, so it holds no figure for the old code: the Before figures in section 6 are from the review. Billing is not measured, because only the hosted build draws it.
+
+### Wave 2 (packages 4 and 5)
+
+All 23 fixes are built. Nothing was dropped. Where the result differs from the text above, or a reader would not expect it:
+
+- **4.1, what is grouped.** The runs of one routine or one Playbook on one day are one row with a count. Chats, Missions and tickets each keep their own row. A failure is never hidden: the row says how many failed, and its newest failed runs (up to three) are drawn under it while it is closed. When the list was cut in that day the count reads "100+". The feed now says when there is more to read; with one kind chosen it used to give a full page as the whole, so Classic had no second page. Classic's pager says which rows it shows, not a total the feed cannot give.
+- **4.3, Tools from the top.** Search, one row for apps whose sign-in expired, Your apps, All apps, then the developer blocks, folded. A link into a developer block opens it.
+- **4.9, the folded numbers.** The line says three things, each a link to its list: "3 need you, 2 running, 1 failed in 24h". Only a workspace admin sees the failures, because the server gives that figure to nobody else. A read that failed says so and never shows 0.
+- **4.10, New ticket** opens the dialog Classic's board already had.
+- **4.11, storage as a filter.** The Library lists every document, those a drive's sync brought included. Choosing a drive shows its own folders with what is synced marked. Drives are still connected on Tools. `GET /api/documents` and its counts take a `synced` filter for this.
+- **4.12, removed.** The Library's status filter and its "Sync Error" badge had no control and no data behind them, so they are gone. The search test tool is under Advanced on Search.
+- **4.15, the switch** that checks each step sits in the approval bar, just before Approve. On a Mission that is past approval it is under the page's title, never above it.
+- **4.16, room for Ask Auto** is given once, by the page frame. An installed theme places the button itself and is not touched; the two dashboard pages that kept room of their own still do there.
+- **5.1, a rename holds.** The web app sends the title it works out from the first message each time it opens a chat. The backend now takes that automatic title only while the chat still has the one it started with (first words, the time of a voice call, or a website visitor's words and code). Search is on the backend (`q` on `GET /api/chat/history`), over titles and messages, however old the chat.
+- **5.2, Attach is two clicks.** The "+" button holds Attach files and the four modes, so the box keeps four controls: +, agent, voice and Send. A mode that is on shows as a chip above the box; pressing the chip turns it off.
+- **5.6, one card at a time.** Six cards could stand over the conversation. Now one stands above the message box, the one that blocks the person most, and the next shows once it is done or closed.
+- **5.7, a tool nobody wrote words for** reads as its name's own verb and thing ("Updated the social plan"). The tool's own name is behind the line's arrow.
+
+**How it is checked.** `e2e/browser/specs/main-list-first.spec.ts` opens eight pages with sample data. The first item of the main list must be on the first screen at 1440 x 900, and within two screens at 390 x 844.

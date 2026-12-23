@@ -166,7 +166,7 @@ Sources: [orchestrator/consumers/chatbot/service.py:5-8](), [orchestrator/consum
 
 ## 9.6 Chat UI Components
 
-The supplied backend code establishes the chat API and its request models [orchestrator/api/chat.py:14-26](). Frontend components like `Chat` [frontend/components/chatbot/chat.tsx:87-98](), `Message` [frontend/components/chatbot/message.tsx:50-62](), `MultimodalInput` [frontend/components/chatbot/chat.tsx:13](), `ChatModeBar` [frontend/components/chatbot/chat.tsx:49](), `PinAgentPicker` [frontend/components/chatbot/chat.tsx:50](), and `ArtifactViewer` [frontend/components/chatbot/chat.tsx:14]() handle the user interface, message rendering, and input.
+The supplied backend code establishes the chat API and its request models [orchestrator/api/chat.py:14-26](). Frontend components like `Chat` [frontend/components/chatbot/chat.tsx:87-98](), `Message` [frontend/components/chatbot/message.tsx:50-62](), `ChatComposer` [frontend/components/chatbot/chat-composer.tsx](), `MultimodalInput` [frontend/components/chatbot/multimodal-input.tsx](), `ComposerMenu` [frontend/components/chatbot/composer-menu.tsx](), `AgentSelector` [frontend/components/chatbot/agent-selector.tsx](), and `ArtifactViewer` [frontend/components/chatbot/chat.tsx:14]() handle the user interface, message rendering, and input.
 
 For details, see [Chat UI Components](#9.6).
 

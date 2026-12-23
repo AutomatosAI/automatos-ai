@@ -11,9 +11,9 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { Credential, CredentialType } from '@/lib/api/credentials'
 
 import { AddFields } from './add-fields'

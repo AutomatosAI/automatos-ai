@@ -8,7 +8,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON } from './chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { ConfirmWithTick, type ConfirmWords } from './confirm-with-tick'
 import { useInstantSave } from './use-instant-save'
 

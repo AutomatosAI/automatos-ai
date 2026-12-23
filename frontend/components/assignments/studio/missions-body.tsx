@@ -241,8 +241,8 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: 
         </div>
       </div>
 
-      {/* Body */}
-      <div style={{ flex: 1, minHeight: 0 }}>
+      {/* Body: as tall as what it holds, so the page's room for the Ask Auto button comes after the last row. */}
+      <div style={{ flex: '1 0 auto' }}>
         {isLoading ? (
           <div
             className="pg-panel"

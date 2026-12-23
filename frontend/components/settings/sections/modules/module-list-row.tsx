@@ -9,7 +9,7 @@
  */
 import Link from 'next/link'
 
-import { FOCUS_RING, StateChip } from '@/components/settings/parts/chips'
+import { FOCUS_RING, StateChip } from '@/components/shared/fold/chips'
 import { ModuleAction } from '@/components/settings/modules/module-action'
 import { RevokePreviousKey } from '@/components/settings/modules/revoke-previous-key'
 import { previousKeyActiveLine } from '@/lib/modules/labels'

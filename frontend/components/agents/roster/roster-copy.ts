@@ -2,6 +2,7 @@
  * PRD-291 §4.8 — the Roster's words, shared by the Classic and Studio pages. The status words, the pin mark
  * and New agent are the agent page's own (`page/agent-page-copy.ts`), so both screens say the same thing.
  */
+import { formatPercent } from '../page/tabs/activity/performance-model'
 import type { RosterFilter } from './roster-model'
 
 export { NEW_AGENT, PINNED_MARK, VIEWER_CANNOT_CREATE } from '../page/agent-page-copy'
@@ -31,19 +32,25 @@ export const FILTER_LABELS: Readonly<Record<RosterFilter, string>> = {
 export const LOADING_AGENTS = 'Loading agents...'
 export const NO_AGENTS_TITLE = 'No agents found'
 export const NO_AGENTS_BODY = 'Try adjusting your search or create a new agent.'
-export const NO_CAPABILITIES = 'No capabilities assigned'
-export const CAPABILITIES = 'Capabilities'
-export const SUCCESS_RATE = 'Success Rate'
-export const TASKS_COMPLETED = 'Tasks Completed'
-export const NOT_AVAILABLE = 'N/A'
-export const UNKNOWN_DATE = 'Unknown'
 
-export function createdOn(date: string): string {
-  return `Created: ${date}`
+const PERCENT = 100
+
+/** "Ran 2h ago". */
+export function ranLine(when: string): string {
+  return `Ran ${when}`
+}
+
+export function lastRunTitle(when: string): string {
+  return `Last run: ${when}`
 }
 
 export function tasksLine(count: number): string {
-  return `${count} tasks`
+  return `${count} task${count === 1 ? '' : 's'}`
+}
+
+/** "96% success", from a rate of 0 to 1. */
+export function successLine(rate: number): string {
+  return `${formatPercent(rate * PERCENT)} success`
 }
 
 export function moreCapabilities(count: number): string {

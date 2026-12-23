@@ -162,6 +162,8 @@ export function useTelemetryDatasources() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, TelemetryDatasourceTestResult>>({})
   const [deleteConflict, setDeleteConflict] = useState<DeleteConflictState | null>(null)
+  /** The datasource whose Delete waits for a yes. */
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try { setDatasources(await listTelemetryDatasources()); setAvailable(true) }
@@ -174,8 +176,11 @@ export function useTelemetryDatasources() {
   useEffect(() => { void refresh() }, [refresh])
 
   const openForm = (ds: TelemetryDatasource | null) => {
-    setEditing(ds); setForm(initialFormValues(ds, clusterDefaults)); setShowForm(true); setStatusMsg(null)
+    setPendingDeleteId(null); setEditing(ds); setForm(initialFormValues(ds, clusterDefaults)); setShowForm(true); setStatusMsg(null)
   }
+
+  /** The page's Add: the form opens empty. One already open to add a datasource keeps what was typed. */
+  const openAddForm = () => { if (!showForm || editing) openForm(null) }
 
   const actions = useDatasourceActions({
     clusterDefaults, editing, form, refresh, setBusy, setStatusMsg, setShowForm, setEditing, setTestResults, setDeleteConflict,
@@ -184,6 +189,8 @@ export function useTelemetryDatasources() {
   return {
     available, datasources, clusterDefaults, credentials, setCredentials,
     showForm, setShowForm, editing, setEditing, form, setForm, busy, statusMsg,
-    testResults, deleteConflict, setDeleteConflict, openForm, ...actions,
+    testResults, deleteConflict, setDeleteConflict, pendingDeleteId, setPendingDeleteId, openForm, openAddForm, ...actions,
   }
 }
+
+export type TelemetryDatasourcesState = ReturnType<typeof useTelemetryDatasources>

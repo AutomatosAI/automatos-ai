@@ -13,10 +13,10 @@
  */
 import { useCallback } from 'react'
 
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { InstallCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { InstallCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { AzureDeployments } from '@/components/settings/models/azure/azure-deployments'
 import {
   DEPLOYMENTS_FAILED, INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION, LOADING_DEPLOYMENTS,

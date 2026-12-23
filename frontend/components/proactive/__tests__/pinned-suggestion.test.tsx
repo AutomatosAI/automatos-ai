@@ -343,9 +343,12 @@ describe("the chat's Mission suggestion card says when it is answered", () => {
 describe('the seams and the source rules', () => {
   const read = (...parts: string[]) => readFileSync(path.resolve(__dirname, '..', '..', '..', ...parts), 'utf8')
 
-  it("chat.tsx draws the composer and the Mission suggestion through the wrappers, by their own names", () => {
+  it("the chat draws the composer and the Mission suggestion through the wrappers, by their own names", () => {
     const chat = read('components', 'chatbot', 'chat.tsx')
-    expect(chat).toContain("import { MultimodalInput } from '@/components/proactive/composer-with-suggestion'")
+    // PRD-315 5.2: the message box and what stands above it are chat-composer.tsx's.
+    const composer = read('components', 'chatbot', 'chat-composer.tsx')
+    expect(composer).toContain("import { MultimodalInput } from '@/components/proactive/composer-with-suggestion'")
+    expect(composer).not.toMatch(/import \{[^}]*\} from '\.\/multimodal-input'/)
     expect(chat).toContain("import { MissionSuggestionCard } from '@/components/proactive/mission-suggestion-with-presence'")
     expect(chat).not.toContain("from './multimodal-input'")
     expect(chat).not.toContain("from '@/components/chatbot/mission-suggestion-card'")

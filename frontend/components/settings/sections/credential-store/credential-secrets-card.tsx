@@ -6,7 +6,7 @@
  * part in the section's Save, and an empty value is never sent.
  */
 import { SecretField } from '@/components/settings/parts/secret-field'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 
 import { NO_SECRETS, SECRETS_LINE, SECRETS_TITLE } from './copy'
 import { bridgeNoteOf, saveSecret, type BridgeNote } from './credential-commands'

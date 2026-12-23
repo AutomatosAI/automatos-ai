@@ -6,7 +6,7 @@
  */
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 
 import type { BridgeNote } from './credential-commands'
 import { COPY_URL, FINISH_LINE, FINISH_TITLE, INSTALL_URL_LABEL, OPEN_URL } from './copy'

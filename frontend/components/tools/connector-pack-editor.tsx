@@ -12,6 +12,7 @@ interface Props {
   onSelectedCredChange: (value: string) => void
   onAgentIdsChange: (value: string) => void
   onInstall: () => void
+  onCancel: () => void
 }
 
 export function ConnectorPackEditor({
@@ -24,6 +25,7 @@ export function ConnectorPackEditor({
   onSelectedCredChange,
   onAgentIdsChange,
   onInstall,
+  onCancel,
 }: Props) {
   return (
     <div className="space-y-3 rounded-lg border border-border bg-background p-4">
@@ -66,14 +68,24 @@ export function ConnectorPackEditor({
           className="w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
         />
       </label>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onInstall}
-        className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-      >
-        {busy ? 'Saving…' : 'Save & Install Pack'}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onInstall}
+          className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : 'Save & Install Pack'}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   )
 }

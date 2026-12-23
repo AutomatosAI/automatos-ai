@@ -6,7 +6,7 @@
  * does not ship the chosen weight moves it to the nearest one it does, and the card says so.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { SelectControl } from '@/components/settings/sections/auto/controls'
 import type { ChoiceOption } from '@/components/settings/sections/auto/controls'
 import { HEADING_CASES } from '@/lib/studio-look/contract'

@@ -8,7 +8,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { OFF, ON } from '@/components/settings/parts/parts-copy'
 import { RefusedLine, SavedWord } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'

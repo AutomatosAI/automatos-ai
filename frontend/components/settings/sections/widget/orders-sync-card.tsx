@@ -7,7 +7,7 @@
  */
 import { useState } from 'react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { startShopifyOrdersSync, getShopifyOrdersSyncStatus } from '@/lib/sites/api'
 import { cn } from '@/lib/utils'
 import {

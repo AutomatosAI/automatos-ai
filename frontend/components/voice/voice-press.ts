@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * Theme voice — what a press on a voice control does, for every control that starts the host's voice: Studio's Live
- * chip (chat-mode-bar.tsx) and the voice button core draws for themes (voice-button.tsx). One copy, so a toggle, a
+ * Theme voice — what a press on a voice control does, for every control that starts the host's voice: Live in the
+ * message box's menu (chatbot/composer-menu.tsx) and the voice button core draws for themes (voice-button.tsx). One copy, so a toggle, a
  * hold and the hotkey behave the same wherever they are pressed.
  *
  * - A control owns the tab's session when it runs (or shows its end) in the engine the control starts and, when the

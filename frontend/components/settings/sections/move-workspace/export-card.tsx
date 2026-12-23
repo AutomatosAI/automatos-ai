@@ -7,7 +7,7 @@
 import { Download, Loader2, Lock } from 'lucide-react'
 import { useState } from 'react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { downloadBlob } from '@/lib/download-text'

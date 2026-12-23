@@ -9,10 +9,10 @@
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { RefusedLine } from '@/components/settings/parts/save-status'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { ChannelConfigField, ChannelPlatform } from '@/components/settings/channels/channel-types'
 
 import { AddToSlackCard } from './add-to-slack'

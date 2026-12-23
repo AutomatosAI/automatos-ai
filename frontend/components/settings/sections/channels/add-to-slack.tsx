@@ -9,8 +9,8 @@ import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
 
 import { ADD_TO_SLACK, ADD_TO_SLACK_LINE, ADD_TO_SLACK_READS, OPENING_SLACK, startSlackConnect } from './slack-connect'

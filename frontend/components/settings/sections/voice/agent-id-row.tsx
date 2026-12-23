@@ -8,7 +8,7 @@
  */
 import { useState } from 'react'
 
-import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'

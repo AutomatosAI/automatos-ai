@@ -6,8 +6,7 @@
 The following files were used as context for generating this wiki page:
 
 - [frontend/components/assignments/__tests__/mission-team-copy.test.tsx](frontend/components/assignments/__tests__/mission-team-copy.test.tsx)
-- [frontend/components/assignments/mission-card-constellation.tsx](frontend/components/assignments/mission-card-constellation.tsx)
-- [frontend/components/assignments/studio/entry-grid.tsx](frontend/components/assignments/studio/entry-grid.tsx)
+- [frontend/components/assignments/start-something.tsx](frontend/components/assignments/start-something.tsx)
 - [orchestrator/consumers/chatbot/auto.py](orchestrator/consumers/chatbot/auto.py)
 - [orchestrator/consumers/chatbot/intent_classifier.py](orchestrator/consumers/chatbot/intent_classifier.py)
 - [orchestrator/consumers/chatbot/personality.py](orchestrator/consumers/chatbot/personality.py)

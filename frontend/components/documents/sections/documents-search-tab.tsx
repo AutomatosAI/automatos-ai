@@ -9,6 +9,8 @@ import type { SearchResult } from '@/hooks/use-semantic-search-api'
 
 import { SemanticSearch } from '../semantic-search'
 
+import { SearchTools } from './search-tools'
+
 interface DocumentsSearchTabProps {
   /** The result picked in the list, kept by the section so it survives a move between its tabs. */
   readonly selected: SearchResult | null
@@ -16,8 +18,8 @@ interface DocumentsSearchTabProps {
   readonly onOpenDocument: (documentId: number) => void
 }
 
-/** The Search tab: semantic search beside the picked result. Moved from document-management.tsx. */
-export function DocumentsSearchTab({ selected, onSelect, onOpenDocument }: DocumentsSearchTabProps) {
+/** Semantic search beside the picked result. Moved from document-management.tsx. */
+function SearchAndResult({ selected, onSelect, onOpenDocument }: DocumentsSearchTabProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="lg:col-span-2">
@@ -93,5 +95,15 @@ export function DocumentsSearchTab({ selected, onSelect, onOpenDocument }: Docum
         )}
       </div>
     </div>
+  )
+}
+
+/** The Search tab: the search, and under it the tools that look at the documents another way (PRD-315 4.12). */
+export function DocumentsSearchTab(props: DocumentsSearchTabProps) {
+  return (
+    <>
+      <SearchAndResult {...props} />
+      <SearchTools />
+    </>
   )
 }

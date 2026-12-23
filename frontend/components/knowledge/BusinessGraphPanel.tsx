@@ -496,10 +496,6 @@ export function BusinessGraphPanel() {
             Last built {lastBuilt}
           </span>
         )}
-        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={handleChooseFile} disabled={importing}>
-          {importing ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Upload className="w-3 h-3 mr-1" />}
-          Import
-        </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={handleBuild} disabled={building}>
           {building ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1" />}
           Rebuild

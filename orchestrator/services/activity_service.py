@@ -118,6 +118,9 @@ class ActivityService:
         reader_id : int or None
             The reader's ``users.id``: the chats are the reader's own and the workspace's visitor
             conversations; with None, the visitor conversations alone (``services.activity_chat_reader``).
+
+        ``total`` is more than ``offset`` and the page together exactly when the period holds more items (PRD-315
+        4.1). It is the whole number only for the failed ones and on the last page.
         """
         if agent_id is not None:
             types = agent_feed_types(self.db, self.workspace_id, agent_id, types)
@@ -129,18 +132,19 @@ class ActivityService:
         want_all = types is None or len(types) == 0
         want_types = set(types) if types else set()
         wanted = wanted_statuses(status)
+        rows = offset + limit + 1  # the one over says there are more
 
         if (want_all or "chat" in want_types) and takes(wanted, COMPLETED):  # a chat is listed as completed
-            items.extend(self._fetch_chats(since, limit + offset, agent_id, reader_id))
+            items.extend(self._fetch_chats(since, rows, agent_id, reader_id))
 
         if want_all or "routine" in want_types:
-            items.extend(self._fetch_routines(since, limit + offset, agent_id, wanted))
+            items.extend(self._fetch_routines(since, rows, agent_id, wanted))
 
         if want_all or "recipe" in want_types:
-            items.extend(self._fetch_recipes(since, limit + offset, agent_id, wanted))
+            items.extend(self._fetch_recipes(since, rows, agent_id, wanted))
 
         if want_all or "task" in want_types:
-            items.extend(self._fetch_board_tasks(since, limit + offset, agent_id, wanted))
+            items.extend(self._fetch_board_tasks(since, rows, agent_id, wanted))
 
         # Sort merged results by started_at DESC
         items.sort(key=lambda x: x["started_at"] or "", reverse=True)

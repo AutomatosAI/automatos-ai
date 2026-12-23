@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { testCredential, type CredentialTestResponse } from '@/lib/api/credentials'

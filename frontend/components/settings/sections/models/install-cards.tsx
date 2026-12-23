@@ -12,9 +12,9 @@
  */
 import type { PlatformKeyStatus } from '@/components/settings/api-keys-types'
 import type { ModelsSummaryAnswer } from '@/components/settings/models/models-summary'
-import { FOR_THE_WHOLE_INSTALL } from '@/components/settings/parts/parts-copy'
-import { InstallCard, SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardState } from '@/components/settings/parts/use-card-state'
+import { FOR_THE_WHOLE_INSTALL } from '@/components/shared/fold/fold-copy'
+import { InstallCard, SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardState } from '@/components/shared/fold/use-card-state'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import { useProviderRegistry } from '@/hooks/use-provider-registry'

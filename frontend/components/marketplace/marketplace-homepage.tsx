@@ -1,17 +1,12 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import {
-  Download,
-  Star,
-  Sparkles,
-} from 'lucide-react'
+import { Download } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { PageHeader, SearchInput } from '@/components/shared'
 import { MarketplaceAgentsTab } from './marketplace-agents-tab'
 import { MarketplacePlaybooksTab } from './marketplace-playbooks-tab'
@@ -27,19 +22,18 @@ import {
   ENTERPRISE_VISITOR_EYEBROW,
   ENTERPRISE_VISITOR_LEDE,
   MEMBER_LEDE,
-  POPULAR_TITLE,
   VISITOR_EYEBROW,
   VISITOR_LEDE,
 } from './public/copy'
 import { isEnterprise } from '@/lib/auth-edition'
 import { apiClient, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useWorkspace } from '@/hooks/use-workspace'
-import { useFeaturedItems, useToggleFeatured } from '@/hooks/use-marketplace-api'
 import { useSystemRole } from '@/contexts/role-context'
 import { MarketplaceItemModal } from './marketplace-item-modal'
 import { AdminWorkspaceSwitcher } from '@/components/analytics/admin-workspace-switcher'
-import { FeaturedShowcaseCard } from './featured-showcase-card'
-import { marketplaceItemKey, type MarketplaceItemRef } from './marketplace-item-ref'
+import type { MarketplaceItemRef } from './marketplace-item-ref'
+import { ShelfPanel, ShelfToggle } from './shelf/marketplace-shelf'
+import { useMarketplaceShelf } from './shelf/use-marketplace-shelf'
 
 export interface MarketplaceItem {
   id: number
@@ -88,137 +82,6 @@ function CapabilitiesTab({ searchQuery, workspaceId, initialSubTab }: Capabiliti
         </TabsContent>
       </Tabs>
     </div>
-  )
-}
-
-// ── Featured Banner ─────────────────────────────────────────────────
-
-function FeaturedBanner({ items, isAdmin, onItemClick }: { items: MarketplaceItem[]; isAdmin: boolean; onItemClick: (item: MarketplaceItemRef) => void }) {
-  const toggleFeatured = useToggleFeatured()
-  const { signedIn } = useMarketplaceAccess() // a visitor features nothing: no "feature more" prompt
-
-  if (!items || items.length === 0) return null
-
-  // Pick the top featured item for the hero card, rest for the rail
-  const hero = items[0]
-  const rail = items.slice(1, 5)
-
-  const formatInstalls = (n: number) => {
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
-    return n.toString()
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: 0.1 }}
-    >
-      <div className="flex items-center gap-2 mb-3">
-        <Star className="h-5 w-5 text-primary" />
-        <h2 className="text-lg font-semibold">Featured</h2>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Hero card — animated Showcase */}
-        <div className="lg:col-span-2">
-          <FeaturedShowcaseCard
-            item={hero}
-            isAdmin={isAdmin}
-            onItemClick={() => onItemClick(hero)}
-            onToggleFeatured={() => toggleFeatured.mutate({ id: hero.id, type: hero.type })}
-            toggleDisabled={toggleFeatured.isLoading}
-          />
-        </div>
-
-        {/* Side rail */}
-        <div className="flex flex-col gap-3">
-          {rail.map((item) => (
-            <Card key={marketplaceItemKey(item)} className="border-border/40 bg-card/50 backdrop-blur-sm hover:border-primary/20 transition-colors cursor-pointer" onClick={() => onItemClick(item)}>
-              <CardContent className="p-3 flex items-center gap-3">
-                {item.icon && <span className="text-2xl shrink-0">{item.icon}</span>}
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-sm truncate">{item.name}</p>
-                  <p className="text-xs text-muted-foreground truncate">{item.description}</p>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  {isAdmin && (
-                    <Button aria-label="Toggle featured"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-primary/60 hover:text-primary"
-                      onClick={(e) => { e.stopPropagation(); toggleFeatured.mutate({ id: item.id, type: item.type }) }}
-                      disabled={toggleFeatured.isLoading}
-                    >
-                      <Star className="h-3 w-3 fill-current" aria-hidden="true" />
-                    </Button>
-                  )}
-                  <span className="text-xs text-muted-foreground">{formatInstalls(item.install_count)}</span>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-          {rail.length === 0 && signedIn && (
-            <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground p-4">
-              Feature more items to fill this section
-            </div>
-          )}
-        </div>
-      </div>
-    </motion.div>
-  )
-}
-
-// ── Recommendations Rail ────────────────────────────────────────────
-
-function RecommendationsRail({ items, title, onItemClick }: { items: MarketplaceItem[]; title: string; onItemClick: (item: MarketplaceItemRef) => void }) {
-  if (!items || items.length === 0) return null
-
-  const formatInstalls = (n: number) => {
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
-    return n.toString()
-  }
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: 0.2 }}
-    >
-      <div className="flex items-center gap-2 mb-3">
-        <Sparkles className="h-5 w-5 text-[hsl(var(--warning))]" />
-        <h2 className="text-lg font-semibold">{title}</h2>
-      </div>
-
-      <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin">
-        {items.map((item) => (
-          <Card
-            key={marketplaceItemKey(item)}
-            className="min-w-[200px] max-w-[220px] shrink-0 border-border/40 bg-card/50 backdrop-blur-sm hover:border-primary/20 transition-colors cursor-pointer"
-            onClick={() => onItemClick(item)}
-          >
-            <CardContent className="p-4">
-              <div className="flex items-center gap-2 mb-2">
-                {item.icon && <span className="text-2xl">{item.icon}</span>}
-                <div className="min-w-0">
-                  <p className="font-medium text-sm truncate">{item.name}</p>
-                  <p className="text-xs text-muted-foreground">{item.creator_name || 'Unknown'}</p>
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{item.description}</p>
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <Download className="h-3 w-3" /> {formatInstalls(item.install_count)}
-                </span>
-                {item.category && (
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0">{item.category}</Badge>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    </motion.div>
   )
 }
 
@@ -298,7 +161,16 @@ function MarketplaceCategoryTabList({ selectedTab }: { selectedTab: string }) {
   )
 }
 
-function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: string; workspaceId: string }) {
+interface MarketplaceCategoryTabsProps {
+  searchQuery: string
+  workspaceId: string
+  /** At the end of the row of tabs: the button that opens Featured and Recommended. */
+  shelfToggle: ReactNode
+  /** Under the row, before the results: what it opens. */
+  shelfPanel: ReactNode
+}
+
+function MarketplaceCategoryTabs({ searchQuery, workspaceId, shelfToggle, shelfPanel }: MarketplaceCategoryTabsProps) {
   const searchParams = useSearchParams()
   const [opened] = useState(() => openedMarketplaceTab(searchParams?.get('tab')))
   const [selectedTab, setSelectedTab] = useState(opened.tab)
@@ -309,10 +181,14 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, delay: 0.3 }}
+      transition={{ duration: 0.5, delay: 0.1 }}
     >
       <Tabs value={selectedTab} onValueChange={setSelectedTab} className="space-y-6">
-        <MarketplaceCategoryTabList selectedTab={selectedTab} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <MarketplaceCategoryTabList selectedTab={selectedTab} />
+          {shelfToggle}
+        </div>
+        {shelfPanel}
 
         <TabsContent value={THEMES_TAB_VALUE} className="mt-0">
           <tabs.Themes searchQuery={searchQuery} link={link?.tab === THEMES_TAB_VALUE ? link : null} />
@@ -347,7 +223,7 @@ export function MarketplaceHomepage() {
   const tabs = useMarketplaceTabs()
   const [searchQuery, setSearchQuery] = useState('')
   const [stats, setStats] = useState({ totalItems: 0, totalInstalls: 0 })
-  const { data: featuredItems, isLoading: featuredLoading } = useFeaturedItems(5)
+  const shelf = useMarketplaceShelf(searchQuery)
 
   // Admin override: lets a system admin install to a different workspace.
   // AdminWorkspaceSwitcher mutates a module-level override via setAdminWorkspaceOverride().
@@ -394,14 +270,6 @@ export function MarketplaceHomepage() {
     }
   }, [router, searchParams])
 
-  // "Recommended for You" signed in; signed out, Popular (the most installed besides the featured)
-  const [recItems, setRecItems] = useState<MarketplaceItem[]>([])
-  useEffect(() => {
-    source.popular((featuredItems as MarketplaceItem[] | undefined) || [])
-      .then(setRecItems)
-      .catch((error) => console.warn('[marketplace] the recommendations could not be read', error))
-  }, [featuredItems, source])
-
   return (
     <div className="space-y-6">
       {/* ── Storefront Header ───────────────────────────────── */}
@@ -437,17 +305,15 @@ export function MarketplaceHomepage() {
         />
       </div>
 
-      {/* ── Featured Banner ─────────────────────────────────── */}
-      {!featuredLoading && (featuredItems as MarketplaceItem[] | undefined)?.length ? (
-        <FeaturedBanner items={featuredItems as MarketplaceItem[]} isAdmin={isAdmin} onItemClick={setSelectedItem} />
-      ) : null}
-
-      {/* ── Recommendations Rail ────────────────────────────── */}
-      <RecommendationsRail items={recItems} title={signedIn ? 'Recommended for You' : POPULAR_TITLE} onItemClick={setSelectedItem} />
-
-      {/* ── Category Tabs ───────────────────────────────────── */}
+      {/* PRD-315 4.6: the search and the tabs come first, then the tab's own results. Featured and Recommended
+          open from a button at the end of the row of tabs, and are not drawn while there is a search. */}
       {signedIn && <CloudItemsLayer />}
-      <MarketplaceCategoryTabs searchQuery={searchQuery} workspaceId={effectiveWorkspaceId} />
+      <MarketplaceCategoryTabs
+        searchQuery={searchQuery}
+        workspaceId={effectiveWorkspaceId}
+        shelfToggle={<ShelfToggle shelf={shelf} />}
+        shelfPanel={<ShelfPanel shelf={shelf} isAdmin={isAdmin} onItemClick={setSelectedItem} />}
+      />
 
       {/* A ?tab=&item=&add=1 link's detail modal, for every tab but Themes (PRD-270 K22) */}
       <tabs.DeepLink workspaceId={effectiveWorkspaceId} onSearch={setSearchQuery} />

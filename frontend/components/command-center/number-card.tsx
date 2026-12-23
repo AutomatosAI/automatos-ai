@@ -7,6 +7,8 @@
  * - §4.9: a card that does not follow the page's period says its own window on the line under its number ("now",
  *   "24h", "all time"); where no period is shown, every card says its window.
  * - §4.7: a number whose read failed is a dash in the muted tone (`failedCell`), never 0 and never a healthy colour.
+ * - PRD-315 4.9: a card whose read answered that there is nothing to show (`noData`) is left out of the strip. One
+ *   that is still being read, or could not be read, stays and says so.
  */
 import Link from 'next/link'
 
@@ -33,6 +35,8 @@ export interface NumberCell {
   /** The list behind the number; null or absent: no list, not a link. */
   readonly href?: string | null
   readonly spark?: number[]
+  /** The read answered, and there is nothing to measure yet: the strip leaves the card out. */
+  readonly noData?: boolean
 }
 
 /** The page's period, and whether it is shown beside the cards (Summary and Activity draw the select). */
@@ -57,9 +61,9 @@ export interface CardRead<T> {
   readonly isError?: boolean
 }
 
-/** The card as a failed read shows it: a muted dash, its destination kept. */
+/** The card as a failed read shows it: a muted dash, its destination kept. What was not read is not "no data". */
 export function failedCell(cell: NumberCell): NumberCell {
-  return { ...cell, value: FAILED_VALUE, tone: 'muted', delta: FAILED_DELTA, spark: undefined }
+  return { ...cell, value: FAILED_VALUE, tone: 'muted', delta: FAILED_DELTA, spark: undefined, noData: false }
 }
 
 /** `cell`, or its failed form when `read` failed. */
@@ -86,11 +90,6 @@ const DOT_COLORS: Readonly<Record<SparklineTone, string>> = Object.freeze({
   info: 'hsl(var(--info))',
   muted: 'transparent',
 })
-
-/** The colour a number is written in for its tone; none for muted (the text's own colour). */
-export function toneColor(tone: SparklineTone): string | undefined {
-  return tone === 'muted' ? undefined : DOT_COLORS[tone]
-}
 
 function Dot({ tone }: { tone: SparklineTone }) {
   if (tone === 'muted') return null
@@ -141,11 +140,13 @@ export function NumberCard({ cell, frame }: { cell: NumberCell; frame: CardFrame
   )
 }
 
-/** A strip of cards (the `cc-stats` row). */
+/** A strip of cards (the `cc-stats` row), without the ones that have no data; nothing when none has. */
 export function NumberStrip({ cells, frame }: { cells: readonly NumberCell[]; frame: CardFrame }) {
+  const shown = cells.filter((cell) => !cell.noData)
+  if (shown.length === 0) return null
   return (
     <div className="cc-stats">
-      {cells.map((cell) => (
+      {shown.map((cell) => (
         <NumberCard key={cell.label} cell={cell} frame={frame} />
       ))}
     </div>

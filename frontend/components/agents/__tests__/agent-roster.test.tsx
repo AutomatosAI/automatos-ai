@@ -2,10 +2,11 @@
  * PRD-291 US-110 (§4.8) — the Roster: each card and each list row is a link to the agent's page, with no
  * "⋮" menu and no popup; the status reads Active, Paused or Error, with the reason sentence leading the
  * subtitle; a pinned agent carries the pin mark; the status pill filters; loading and empty still draw.
+ * PRD-315 4.14: a card and a row say what the agent has, and leave out what it has none of.
  */
 import type { ReactNode } from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('next/link', async () => {
   const { forwardRef } = await import('react')
@@ -104,6 +105,77 @@ describe.each<ViewMode>(['grid', 'list'])('the Roster in %s view', (view) => {
     draw(view, 'all', '', true)
     expect(screen.getByTestId('roster-loading')).toBeInTheDocument()
     expect(screen.queryAllByTestId('agent-card')).toHaveLength(0)
+  })
+})
+
+describe.each<ViewMode>(['grid', 'list'])('what an agent has done, in %s view (PRD-315 4.14)', (view) => {
+  const NOW = new Date('2026-06-10T12:00:00Z')
+
+  function drawOne(extra: Record<string, unknown> = {}) {
+    const entries = rosterEntries([agent(31, 'Ledger Check', extra)], null, { canEdit: true, role: 'editor' }, [])
+    render(<AgentRoster entries={entries} loading={false} searchTerm="" statusFilter="all" viewMode={view} />)
+    return screen.getByTestId('agent-card')
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('leaves out everything a new agent has none of', () => {
+    const card = drawOne({ performance_metrics: { success_rate: 0, tasks_completed: 0 }, created_at: '2026-06-01T09:00:00Z' })
+    expect(card).toHaveTextContent('Ledger Check')
+    expect(card).toHaveTextContent('Active')
+    expect(card).toHaveTextContent('Default model')
+    expect(card.textContent).not.toMatch(/\d|N\/A|Success|Tasks|Capabilities|No capabilities|Created|Ran/i)
+    for (const part of ['roster-facts', 'roster-last-run', 'roster-capabilities']) {
+      expect(within(card).queryByTestId(part)).toBeNull()
+    }
+  })
+
+  it('says when it last ran, with the full time on hover', () => {
+    const card = drawOne({ performance_metrics: { last_task_at: '2026-06-10T10:00:00+00:00' } })
+    const lastRun = within(card).getByTestId('roster-last-run')
+    expect(lastRun).toHaveTextContent('Ran 2h ago')
+    expect(lastRun).toHaveAttribute('datetime', '2026-06-10T10:00:00.000Z')
+    expect(lastRun.getAttribute('title')).toMatch(/^Last run: /)
+  })
+
+  it('counts its tasks, one as one', () => {
+    expect(drawOne({ performance_metrics: { tasks_completed: 12 } })).toHaveTextContent('12 tasks')
+    cleanup()
+    expect(drawOne({ performance_metrics: { tasks_completed: 1 } }).textContent).toMatch(/1 task(?!s)/)
+  })
+})
+
+describe('what an agent has, on its card (PRD-315 4.14)', () => {
+  function drawCard(extra: Record<string, unknown>) {
+    const entries = rosterEntries([agent(32, 'Ledger Check', extra)], null, { canEdit: true, role: 'editor' }, [])
+    render(<AgentRoster entries={entries} loading={false} searchTerm="" statusFilter="all" viewMode="grid" />)
+    return screen.getByTestId('agent-card')
+  }
+
+  it('shows its success rate and its team', () => {
+    const card = drawCard({ performance_metrics: { success_rate: 0.96, tasks_completed: 12 }, team: 'Finance' })
+    expect(within(card).getByTestId('roster-facts')).toHaveTextContent('96% success')
+    expect(within(card).getByText('Finance')).toBeInTheDocument()
+  })
+
+  it('shows its tools and skills on one row, and names the rest on hover', () => {
+    const card = drawCard({
+      tools: [{ id: 41, name: 'SLACK' }],
+      skills: [{ id: 1, name: 'Invoices' }, { id: 2, name: 'Contracts' }, { id: 3, name: 'Payroll' }],
+      plugins: [{ plugin_id: 'p-1', name: 'Bookkeeping' }],
+    })
+    const row = within(card).getByTestId('roster-capabilities')
+    expect(within(row).getByTitle('SLACK')).toBeInTheDocument()
+    expect(within(row).getByText('Invoices')).toBeInTheDocument()
+    expect(within(row).getByText('Contracts')).toBeInTheDocument()
+    expect(within(row).queryByText('Payroll')).toBeNull()
+    expect(within(row).getByText('+2 more')).toHaveAttribute('title', 'Payroll, Bookkeeping')
   })
 })
 

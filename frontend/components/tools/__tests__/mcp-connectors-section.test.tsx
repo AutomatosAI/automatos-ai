@@ -2,7 +2,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 import { McpConnectorsSection, type McpServerView } from '../mcp-connectors-section'
+import { ADD_SERVER, NO_SERVERS, SERVERS_LINE } from '../developer-copy'
 import { parseAgentIdsInput } from '../mcp-connector-types'
+import { useMcpConnectors } from '../use-mcp-connectors'
+import { OPEN, PAGE_ADD } from './open-block'
 
 const getMock = vi.fn()
 const putMock = vi.fn()
@@ -19,6 +22,17 @@ vi.mock('@/lib/api-client', () => ({
     getAgents: (...args: unknown[]) => getAgentsMock(...args),
   },
 }))
+
+/** The block, open, with its state from the hook the page uses, and a button for the page's Add. */
+function McpBlock() {
+  const state = useMcpConnectors()
+  return (
+    <>
+      <button type="button" onClick={state.openAddForm}>{PAGE_ADD}</button>
+      <McpConnectorsSection state={state} opening={OPEN} onAdd={state.openAddForm} />
+    </>
+  )
+}
 
 describe('McpConnectorsSection (PRD-295 S2.2)', () => {
   beforeEach(() => {
@@ -66,11 +80,12 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     })
     postMock.mockResolvedValue({ discovered_tool_count: 2 })
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
 
     await waitFor(() => {
-      expect(screen.getByText('Remote & In-VPC MCP Servers')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'MCP servers' })).toBeTruthy()
     })
+    expect(screen.getByText(SERVERS_LINE)).toBeTruthy()
     expect(screen.getByText('GitHub MCP')).toBeTruthy()
     expect(screen.getByText('list_issues (read)')).toBeTruthy()
     expect(screen.getByText('list_issues (read)').getAttribute('title')).toMatch(/Only reads/)
@@ -88,8 +103,9 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     getMock.mockResolvedValue({ servers: [] })
     putMock.mockResolvedValue({})
 
-    render(<McpConnectorsSection />)
-    fireEvent.click(await screen.findByText('Add MCP Server'))
+    render(<McpBlock />)
+    expect(await screen.findByText(NO_SERVERS)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: ADD_SERVER }))
     fireEvent.change(screen.getByPlaceholderText('e.g. githubmcp'), { target: { value: 'wger' } })
     fireEvent.change(screen.getByPlaceholderText('https://mcp.internal.corp/mcp'), {
       target: { value: 'https://wger.example.test/mcp' },
@@ -121,7 +137,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     getMock.mockResolvedValue({ servers: [savedServer({ agents: [] })] })
     putMock.mockResolvedValue({})
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     expect(await screen.findByText(/no agents: no agent can use it/)).toBeTruthy()
     fireEvent.click(screen.getByLabelText('Edit MCP wgercatalogue'))
 
@@ -157,11 +173,11 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
   it('opens Add empty after an Edit was closed', async () => {
     getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     expect(await screen.findByText(/1 agent\(s\)/)).toBeTruthy()
     fireEvent.click(screen.getByLabelText('Edit MCP wgercatalogue'))
-    fireEvent.click(screen.getByText('Close'))
-    fireEvent.click(screen.getByText('Add MCP Server'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByText(PAGE_ADD))
 
     const slug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
     expect(slug.value).toBe('')
@@ -176,7 +192,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
       { id: 701, name: 'Ops Triage' },
     ])
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
 
     const agentsInput = screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement
@@ -201,7 +217,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     ])
     putMock.mockResolvedValue({})
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
 
     const runnerBox = screen.getByLabelText('Catalogue Runner (#700)') as HTMLInputElement
@@ -231,7 +247,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     getAgentsMock.mockRejectedValue(new Error('agents unavailable'))
     putMock.mockResolvedValue({})
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
 
     const agentsInput = screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement
@@ -254,7 +270,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
   it('styles the slug read-only in edit mode and cancels via the inline Cancel button', async () => {
     getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
 
-    render(<McpConnectorsSection />)
+    render(<McpBlock />)
     fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
 
     const slug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
@@ -269,7 +285,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     expect(putMock).not.toHaveBeenCalled()
 
     // Opening Add afterward starts with an editable, empty slug.
-    fireEvent.click(screen.getByText('Add MCP Server'))
+    fireEvent.click(screen.getByText(PAGE_ADD))
     const freshSlug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
     expect(freshSlug.value).toBe('')
     expect(freshSlug.readOnly).toBe(false)

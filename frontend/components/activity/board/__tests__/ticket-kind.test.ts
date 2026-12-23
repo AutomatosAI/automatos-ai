@@ -32,9 +32,10 @@ describe('ticketKind', () => {
     expect(read('components/activity/board/board-card.tsx')).toContain('{task.number && ')
     expect(read('components/activity/board/board-task-viewer.tsx')).toContain('{task.number && ')
     expect(read('components/activity/widgets/needs-you-widget.tsx')).toContain('numberedTitle(r.number')
-    // PRD-292 D1: Classic's History tab is gone; its stream is Activity (activity-feed.tsx).
-    for (const feed of ['components/command-center/activity-tab.tsx', 'components/activity/activity-feed.tsx',
-      'components/activity/widgets/activity-widget.tsx']) {
+    // PRD-292 D1: Classic's History tab is gone; its stream is Activity (activity-feed-row.tsx draws its rows).
+    // PRD-315 4.1: Studio's rows are its cards and its table.
+    for (const feed of ['components/command-center/activity-cards.tsx', 'components/command-center/activity-table.tsx',
+      'components/activity/activity-feed-row.tsx', 'components/activity/widgets/activity-widget.tsx']) {
       expect(read(feed), feed).toContain('numberedTitle(')
     }
     expect(read('components/chatbot/task-card.tsx')).toContain('{ticketCalled(card, true)}')   // P256-FIX-N13-7: never the id

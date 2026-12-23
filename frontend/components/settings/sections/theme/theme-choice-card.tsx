@@ -8,8 +8,8 @@
  * and the card says who decides (§4.10).
  */
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON, StateChip } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { OUTLINE_BUTTON, StateChip } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { ITEM_LIST_CLASS, LockedLine, ThemeItem } from '@/components/settings/sections/themes/theme-item'
 import { useChooseInstall } from '@/components/settings/themes/choose-install'
 import { USE_THEME } from '@/components/settings/themes/installed-row'

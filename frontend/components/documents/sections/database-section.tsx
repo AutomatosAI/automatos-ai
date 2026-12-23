@@ -11,14 +11,20 @@ import { DatabaseSourcesCard } from './database-sources-card'
 import { DATABASE_TAB_IDS, DEFAULT_DATABASE_TAB, DatabaseTabs } from './database-tabs'
 import { keptOneOf, useKeptChoice } from './use-kept-choice'
 
+interface DatabaseSectionProps {
+  /** Whether the dialog that adds a database is open: the page's head opens it (PRD-315 4.13). */
+  readonly adding: boolean
+  readonly onAddingChange: (open: boolean) => void
+}
+
 /**
  * PRD-291 §4.10 — the Database section (`/documents/database`): the connected sources, then its six tabs. Moved from
  * document-management.tsx. Its open tab and the chosen source are kept across a move between sections, per workspace,
  * for as long as the app is open (use-kept-choice.ts), as they were while the page stayed mounted: a kept source that
- * no longer exists falls back to the first, a kept tab that is not one of the six to SQL Explorer. Its dialogs live
- * here and reset on a move.
+ * no longer exists falls back to the first, a kept tab that is not one of the six to SQL Explorer. Its dialogs reset on
+ * a move.
  */
-export function DatabaseSection() {
+export function DatabaseSection({ adding, onAddingChange }: DatabaseSectionProps) {
   const workspaceId = useWorkspace().workspace?.id
   const {
     sources: databaseSources,
@@ -31,7 +37,6 @@ export function DatabaseSection() {
   } = useDatabaseKnowledge()
   const [keptTab, setDatabaseTab] = useKeptChoice('database-tab', workspaceId)
   const databaseTab = keptOneOf(keptTab, DATABASE_TAB_IDS, DEFAULT_DATABASE_TAB)
-  const [showAddDatabaseModal, setShowAddDatabaseModal] = useState(false)
   const [sourceToDelete, setSourceToDelete] = useState<{ id: number; name: string } | null>(null)
 
   // PRD-160 S4: one source selection shared across all six Database tabs
@@ -49,7 +54,7 @@ export function DatabaseSection() {
         activeId={activeDbSource?.id}
         onSelect={(id) => keepDbSourceId(String(id))}
         onSync={(id) => void syncSchema(id)}
-        onAdd={() => setShowAddDatabaseModal(true)}
+        onAdd={() => onAddingChange(true)}
         onDelete={setSourceToDelete}
       />
 
@@ -66,8 +71,8 @@ export function DatabaseSection() {
 
       {/* Add Database Modal: the sources are fetched again after one is added */}
       <AddDatabaseModal
-        isOpen={showAddDatabaseModal}
-        onClose={() => setShowAddDatabaseModal(false)}
+        isOpen={adding}
+        onClose={() => onAddingChange(false)}
         onSuccess={() => refreshDatabaseSources()}
       />
 

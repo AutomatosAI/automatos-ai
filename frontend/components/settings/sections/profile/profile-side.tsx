@@ -14,7 +14,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
 
 import { EDITION_LABELS, reportedVersion } from '@/lib/settings/install-version'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/workspace-provider'

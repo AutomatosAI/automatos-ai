@@ -33,7 +33,7 @@ vi.mock('@/components/models/model-popup', () => ({ ModelPopup: () => null }))
 
 import { SEARCH_MODELS, addKeyFor } from '@/components/models/model-copy'
 import { NO_KEY_YET } from '@/components/models/reason-words'
-import { UNSAVED } from '@/components/settings/parts/parts-copy'
+import { UNSAVED } from '@/components/shared/fold/fold-copy'
 import { resetModelPolicyCache } from '@/hooks/use-model-policy'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import { AllModelsSection } from '../all-models-section'

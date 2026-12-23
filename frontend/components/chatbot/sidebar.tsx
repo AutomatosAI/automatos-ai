@@ -1,16 +1,19 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useRef } from 'react'
 import { Plus, Search, Settings } from 'lucide-react'
-import { useRouter } from 'next/navigation'
+import { ListEnd } from '@/components/shared/list-end'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
+import type { ThreadList } from '@/hooks/use-thread-list'
+import type { Chat, ChatMessage } from '@/types'
 import { SidebarHistoryItem } from './sidebar-history-item'
-import { getChatHistory } from '@/lib/chat/api'
-import type { Chat } from '@/types'
+import { ThreadDialogs } from './threads/thread-dialogs'
+import { type OpenThread, useOpenThread } from './threads/use-open-thread'
+import { type ThreadActions, useThreadActions } from './threads/use-thread-actions'
+import { useThreadSearch } from './threads/use-thread-search'
 
 export interface AppSidebarProps {
   user?: {
@@ -18,7 +21,7 @@ export interface AppSidebarProps {
     name?: string
     email?: string
   }
-  onChatSelect?: (chat: Chat, messages: any[]) => void
+  onChatSelect?: (chat: Chat, messages: ChatMessage[]) => void
   onNewChat?: () => void
   /** PRD-237: the conversation on screen — highlighted in the list. */
   activeChatId?: string | null
@@ -26,77 +29,94 @@ export interface AppSidebarProps {
   onChatClosed?: (chatId: string) => void
 }
 
+interface DayGroup {
+  readonly label: string
+  readonly chats: readonly Chat[]
+}
+
+/** The chats under the day they started: today, yesterday, or before that. A day with none has no heading. */
+function byDay(chats: readonly Chat[], now: Date): readonly DayGroup[] {
+  const today = now.toDateString()
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()
+  const dayOf = (chat: Chat) => new Date(chat.createdAt).toDateString()
+  return [
+    { label: 'Today', chats: chats.filter((chat) => dayOf(chat) === today) },
+    { label: 'Yesterday', chats: chats.filter((chat) => dayOf(chat) === yesterday) },
+    { label: 'Older', chats: chats.filter((chat) => dayOf(chat) !== today && dayOf(chat) !== yesterday) },
+  ].filter((group) => group.chats.length > 0)
+}
+
+interface HistoryRowsProps {
+  readonly list: ThreadList
+  readonly searching: boolean
+  readonly activeChatId: string | null
+  readonly opener: OpenThread
+  readonly actions: ThreadActions
+}
+
+/** A read that failed says so and offers it again: it used to say there was no history. */
+function ReadFailed({ onRetry }: { readonly onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-center gap-2 py-4 text-sm text-muted-foreground">
+      <span>Couldn&apos;t load your chats</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>Retry</Button>
+    </div>
+  )
+}
+
+function HistoryRows({ list, searching, activeChatId, opener, actions }: HistoryRowsProps) {
+  if (list.status === 'loading') {
+    return (
+      <div className="flex items-center justify-center py-8" role="status" aria-label="Loading chats">
+        <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    )
+  }
+  if (list.status === 'failed') return <ReadFailed onRetry={list.retry} />
+  return (
+    <>
+      {list.chats.length === 0 && (
+        <div className="text-center py-8 text-muted-foreground text-sm">
+          {searching ? 'No chats found' : 'No chat history'}
+        </div>
+      )}
+      {byDay(list.chats, new Date()).map((group) => (
+        <div key={group.label}>
+          <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            {group.label}
+          </div>
+          <div className="space-y-1">
+            {group.chats.map((chat) => (
+              <SidebarHistoryItem
+                key={chat.id}
+                chat={chat}
+                isActive={chat.id === activeChatId}
+                opening={chat.id === opener.openingId}
+                onOpen={() => void opener.open(chat.id, chat)}
+                ask={actions.ask}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+      {list.stale && <ReadFailed onRetry={list.retry} />}
+      <ListEnd shown={list.chats.length} hasMore={list.hasMore} busy={list.loadingMore} onMore={list.showMore} />
+    </>
+  )
+}
+
+/** Classic's chat history. PRD-315 5.1: the same list, search, Show more, Rename and Delete as Studio's threads panel. */
 export function AppSidebar({ user, onChatSelect, onNewChat, activeChatId = null, onChatClosed }: AppSidebarProps) {
-  const router = useRouter()
-  const [chats, setChats] = useState<Chat[]>([])
-  const [searchQuery, setSearchQuery] = useState('')
-  const [isLoading, setIsLoading] = useState(true)
+  const listRef = useRef<HTMLDivElement>(null)
+  const { typed, setTyped, searching, list, found } = useThreadSearch(activeChatId)
+  const opener = useOpenThread({ onSelectChat: onChatSelect })
 
-  useEffect(() => {
-    loadChatHistory()
-  }, [])
-
-  const loadChatHistory = async () => {
-    try {
-      setIsLoading(true)
-      const history = await getChatHistory(20)
-      setChats(history)
-    } catch (error) {
-      console.error('Failed to load chat history:', error)
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleNewChat = () => {
-    if (onNewChat) {
-      onNewChat()
-    }
-    // refresh list so the most recent chat appears after first message
-    loadChatHistory().catch(() => {})
-  }
-
-  const handleChatDelete = (chatId: string) => {
-    setChats(prev => prev.filter(c => c.id !== chatId))
+  // A deleted chat leaves the tabs too. When it was the one on screen, a new chat takes its place first.
+  const handleDeleted = (chatId: string) => {
+    if (chatId === activeChatId) onNewChat?.()
     onChatClosed?.(chatId)
   }
-
-  const filteredChats = searchQuery
-    ? chats.filter(chat => 
-        chat.title.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : chats
-
-  // Group chats by date (date-only comparisons for mutual exclusivity)
-  const today = new Date()
-  const todayDateString = today.toDateString()
-  
-  const yesterday = new Date(today)
-  yesterday.setDate(yesterday.getDate() - 1)
-  const yesterdayDateString = yesterday.toDateString()
-  
-  // Normalize to start of yesterday (midnight) for olderChats comparison
-  const startOfYesterday = new Date(yesterday)
-  startOfYesterday.setHours(0, 0, 0, 0)
-
-  const todayChats = filteredChats.filter(c => {
-    const chatDate = new Date(c.createdAt)
-    return chatDate.toDateString() === todayDateString
-  })
-
-  const yesterdayChats = filteredChats.filter(c => {
-    const chatDate = new Date(c.createdAt)
-    return chatDate.toDateString() === yesterdayDateString
-  })
-
-  const olderChats = filteredChats.filter(c => {
-    const chatDate = new Date(c.createdAt)
-    const chatDateString = chatDate.toDateString()
-    // Exclude chats from today or yesterday, only include older ones
-    return chatDateString !== todayDateString && 
-           chatDateString !== yesterdayDateString &&
-           chatDate < startOfYesterday
-  })
+  const actions = useThreadActions({ onDeleted: handleDeleted, fallback: listRef })
 
   return (
     <div className="flex flex-col h-full w-full bg-transparent">
@@ -107,7 +127,7 @@ export function AppSidebar({ user, onChatSelect, onNewChat, activeChatId = null,
         </div>
 
         <Button
-          onClick={handleNewChat}
+          onClick={() => onNewChat?.()}
           className="w-full rounded-2xl shadow-[0_0_18px_hsla(var(--primary)/0.25)]"
         >
           <Plus className="w-4 h-4 mr-2" />
@@ -118,87 +138,29 @@ export function AppSidebar({ user, onChatSelect, onNewChat, activeChatId = null,
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 z-10 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
             placeholder="Search chats..."
+            aria-label="Search chats"
             className="pl-10 rounded-full"
           />
+          <p role="status" className="sr-only">{found}</p>
         </div>
       </div>
 
       <Separator className="bg-border/50" />
 
-      {/* Chat History */}
-      <ScrollArea className="flex-1 px-2">
-        <div className="space-y-4 py-4">
-          {isLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : filteredChats.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground text-sm">
-              {searchQuery ? 'No chats found' : 'No chat history'}
-            </div>
-          ) : (
-            <>
-              {todayChats.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Today
-                  </div>
-                  <div className="space-y-1">
-                    {todayChats.map((chat) => (
-                      <SidebarHistoryItem
-                        key={chat.id}
-                        chat={chat}
-                        onDelete={handleChatDelete}
-                        onSelect={onChatSelect}
-                        isActive={chat.id === activeChatId}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {yesterdayChats.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Yesterday
-                  </div>
-                  <div className="space-y-1">
-                    {yesterdayChats.map((chat) => (
-                      <SidebarHistoryItem
-                        key={chat.id}
-                        chat={chat}
-                        onDelete={handleChatDelete}
-                        onSelect={onChatSelect}
-                        isActive={chat.id === activeChatId}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {olderChats.length > 0 && (
-                <div>
-                  <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Older
-                  </div>
-                  <div className="space-y-1">
-                    {olderChats.map((chat) => (
-                      <SidebarHistoryItem
-                        key={chat.id}
-                        chat={chat}
-                        onDelete={handleChatDelete}
-                        onSelect={onChatSelect}
-                        isActive={chat.id === activeChatId}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+      {/* Chat History. The scroll area's inner box is a table, which grows past the panel with a long title and takes
+          the row's menu with it: here it is a block, as wide as the panel. */}
+      <ScrollArea className="flex-1 px-2 [&_[data-radix-scroll-area-viewport]>div]:!block">
+        <div
+          ref={listRef}
+          tabIndex={-1}
+          role="group"
+          aria-label={searching ? 'Chats found' : 'Your chats'}
+          className="space-y-4 py-4 outline-none [@media(pointer:coarse)]:[&_button]:min-h-[44px]"
+        >
+          <HistoryRows list={list} searching={searching} activeChatId={activeChatId} opener={opener} actions={actions} />
         </div>
       </ScrollArea>
 
@@ -224,7 +186,7 @@ export function AppSidebar({ user, onChatSelect, onNewChat, activeChatId = null,
           </div>
         </div>
       )}
+      <ThreadDialogs actions={actions} />
     </div>
   )
 }
-

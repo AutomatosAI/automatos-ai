@@ -6,7 +6,7 @@
  * is refused with HTTP 403 and Clerk's reverification hint. Each request goes through `useStepUp`
  * (lib/theme-host/api.ts), so the person is asked to confirm it's them and the request is sent once more, as on the
  * API keys page; the local edition sends it as it is. Every place that changes a credential uses this hook:
- * Settings → Credentials, the Tools page's New In-Core Connection form, and a telemetry datasource's inline
+ * Settings → Credentials, the Tools page's Add a connection form, and a telemetry datasource's inline
  * "Create credential".
  *
  * A confirmation that was closed, that did not satisfy step-up, or that no one can give (a key caller) becomes a

@@ -10,7 +10,7 @@
  *   takes over, and the section's next read then says Set here. When the install locks such rows, the section
  *   draws the row locked with `LOCKED_BY_ENVIRONMENT`; the chip is the same.
  */
-import { ResetLink, StateChip, type ChipTone } from './chips'
+import { ResetLink, StateChip, type ChipTone } from '@/components/shared/fold/chips'
 import { SOURCE_WORDS, type ValueSource } from './parts-copy'
 
 const SOURCE_TONES: Readonly<Record<ValueSource, ChipTone>> = {

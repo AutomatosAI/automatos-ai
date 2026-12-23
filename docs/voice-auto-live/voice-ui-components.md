@@ -7,7 +7,7 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/app/chat/layout.tsx](../../frontend/app/chat/layout.tsx)
 - [frontend/app/x/[...path]/page.tsx](../../frontend/app/x/[...path]/page.tsx)
-- [frontend/components/chatbot/chat-mode-bar.tsx](../../frontend/components/chatbot/chat-mode-bar.tsx)
+- [frontend/components/chatbot/composer-menu.tsx](../../frontend/components/chatbot/composer-menu.tsx)
 - [frontend/components/chatbot/chat.tsx](../../frontend/components/chatbot/chat.tsx)
 - [frontend/components/chatbot/composer-actions.tsx](../../frontend/components/chatbot/composer-actions.tsx)
 - [frontend/components/chatbot/composer-voice.tsx](../../frontend/components/chatbot/composer-voice.tsx)
@@ -143,7 +143,7 @@ Sources:
 
 | Surface | File | What it does |
 |---|---|---|
-| **Live chip** | [frontend/components/chatbot/chat-mode-bar.tsx](../../frontend/components/chatbot/chat-mode-bar.tsx) | In the mode bar under the chat box. Pressed while the tab's session is a live call; a press starts Auto Live on the conversation on screen or ends the call. Its title says why Live can't start, and a press still tries. |
+| **Live** | [frontend/components/chatbot/composer-menu.tsx](../../frontend/components/chatbot/composer-menu.tsx) | In the menu the message box's "+" opens. Checked while the tab's session is a live call; choosing it starts Auto Live on the conversation on screen or ends the call. Its line says why Live can't start, and choosing it still tries. |
 | **Call strip** | [frontend/components/voice/LiveVoiceMode.tsx](../../frontend/components/voice/LiveVoiceMode.tsx) | Above the message box while the session is a live call: the "AI voice assistant" caption, the state and timer, the microphone state, mute, the device picker and End; a failure in plain words with Try again and Close. |
 | **Presence wave** | [frontend/components/voice/host-presence-orb.tsx](../../frontend/components/voice/host-presence-orb.tsx) over [frontend/components/voice/PresenceOrb.tsx](../../frontend/components/voice/PresenceOrb.tsx) | The chat's full-bleed background while a session runs: the phase as its state, the engine's levels read each frame through a getter, never a render. |
 | **Quick-ask button** | [frontend/components/chatbot/composer-voice.tsx](../../frontend/components/chatbot/composer-voice.tsx) | Beside Send in the composer's action row [frontend/components/chatbot/composer-actions.tsx](../../frontend/components/chatbot/composer-actions.tsx): the shared `VoiceButton` in quick mode, held, with no hotkey (Space types into the box). |
@@ -152,7 +152,7 @@ Sources:
 messages through `useChatWithReceipts`.
 
 Sources:
-- [frontend/components/chatbot/chat-mode-bar.tsx](../../frontend/components/chatbot/chat-mode-bar.tsx)
+- [frontend/components/chatbot/composer-menu.tsx](../../frontend/components/chatbot/composer-menu.tsx)
 - [frontend/components/voice/LiveVoiceMode.tsx](../../frontend/components/voice/LiveVoiceMode.tsx)
 - [frontend/components/voice/host-presence-orb.tsx](../../frontend/components/voice/host-presence-orb.tsx)
 - [frontend/components/chatbot/composer-voice.tsx](../../frontend/components/chatbot/composer-voice.tsx)
@@ -236,7 +236,7 @@ graph TD
 ```mermaid
 graph TD
     subgraph "Studio and themes"
-        LiveChip["Live chip (chat-mode-bar.tsx)"]
+        LiveItem["Live, in the composer menu (composer-menu.tsx)"]
         Strip["LiveVoiceMode"]
         Wave["HostPresenceOrb / PresenceOrb"]
         Button["VoiceButton (composer, voice.VoiceButton)"]
@@ -257,7 +257,7 @@ graph TD
         Socket["WS /api/voice/retell/llm-websocket/{call_id}"]
     end
 
-    LiveChip --> Provider
+    LiveItem --> Provider
     Button --> Provider
     Provider --> Strip
     Provider --> Wave

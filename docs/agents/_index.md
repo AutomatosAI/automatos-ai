@@ -94,7 +94,7 @@ Sources:
 
 ## The Roster
 
-The Roster (`/agents`) lists the workspace's agents as cards or rows, with search, the status pills (All, Active, Paused and, when an agent cannot run, Needs attention) and Grid or List. Its head has Refresh and **New agent**. A card opens the agent's page; a pinned agent carries a pin mark. It has no number cards, no Configuration tab and no card menu. The Roster reads the agent list (`GET /api/agents/`) and the agents that cannot run (`GET /api/models/agents/cannot-run`) through `useRosterData`.
+The Roster (`/agents`) lists the workspace's agents as cards or rows, with search, the status pills (All, Active, Paused and, when an agent cannot run, Needs attention) and Grid or List. Its head has Refresh and **New agent**. A card says the agent's name, model and state and when it last ran, then its tasks, success rate, team and up to three tools or skills, each only when it has some. A card opens the agent's page; a pinned agent carries a pin mark. It has no number cards, no Configuration tab and no card menu. The Roster reads the agent list (`GET /api/agents/`) and the agents that cannot run (`GET /api/models/agents/cannot-run`) through `useRosterData`.
 
 Sources:
 - [frontend/components/agents/roster/use-roster-data.ts]()

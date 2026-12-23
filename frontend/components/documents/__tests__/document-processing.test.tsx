@@ -4,15 +4,18 @@
  *
  * PRD-315 2.16, 3.7, 3.8 — it opens on the list its tab's count is about, says only what is so, counts and lists what
  * the server holds, and shows one card with Upload before the first document.
+ *
+ * PRD-315 4.12 — which list shows is a filter over them, not a second row of tabs under the page's.
  */
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 import type { BackendDocument } from '../sections/types'
 
 const start = vi.hoisted(() => ({ mutateAsync: vi.fn(), isLoading: false }))
 const toastError = vi.hoisted(() => vi.fn())
+const view = vi.hoisted(() => ({ studio: true }))
 /** What the server answers: its count of each status, the documents of each list, and the live queue. */
 const server = vi.hoisted(() => ({
   statuses: {} as Record<string, number>,
@@ -54,6 +57,7 @@ vi.mock('@/hooks/use-document-lists', () => ({
 vi.mock('@/hooks/use-processing-queue-websocket', () => ({
   useProcessingQueueWebSocket: () => ({ queueStatus: server.queue, isConnected: true, lastUpdate: null, isLoading: false }),
 }))
+vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => view.studio }))
 vi.mock('../processing/live-indicator', () => ({ LiveIndicator: () => null }))
 vi.mock('../processing/processing-steps', () => ({ ProcessingSteps: () => null }))
 vi.mock('../processing/live-progress-bar', () => ({ LiveProgressBar: ({ progress }: { progress: number }) => <div data-testid="progress">{progress}</div> }))
@@ -80,8 +84,8 @@ function serverHolds(documents: Array<BackendDocument & { status: string }>, sta
   Object.assign(server, { documents, statuses: statuses ?? counted })
 }
 
-const openList = (name: RegExp) => fireEvent.mouseDown(screen.getByRole('tab', { name }))
-const chosenList = () => screen.getByRole('tab', { selected: true }).textContent
+const openList = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const chosenList = () => screen.getByRole('button', { pressed: true }).textContent
 
 /** A promise the case settles by hand, to look at the page while the call is in flight. */
 function deferred() {
@@ -96,6 +100,7 @@ beforeEach(() => {
   start.mutateAsync = vi.fn().mockResolvedValue(undefined)
   start.isLoading = false
   toastError.mockClear()
+  view.studio = true
   Object.assign(server, { queue: null, hasMore: false, showMore: vi.fn(), refreshLists: vi.fn().mockResolvedValue(undefined), asked: [] })
   serverHolds([WAITING_DOCUMENT])
 })
@@ -184,7 +189,7 @@ describe('what the Processing tab opens on (PRD-315 2.16)', () => {
     serverHolds([FAILED, WAITING_DOCUMENT], { failed: 12, uploaded: 1, processed: 1930 })
     server.queue = { processing: [], pending: [], failed: [{ document_id: 7, error: 'The file is password protected' }] }
     renderPage(vi.fn().mockResolvedValue(undefined))
-    expect(chosenList()).toBe('Failed (12)')
+    expect(chosenList()).toBe('Failed 12')
     expect(screen.getByRole('heading', { name: 'Failed Processing (12)' })).toBeInTheDocument()
     expect(screen.getByText('broken.pdf')).toBeInTheDocument()
     expect(screen.getByText('The file is password protected')).toBeInTheDocument()
@@ -193,6 +198,19 @@ describe('what the Processing tab opens on (PRD-315 2.16)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     })
     expect(start.mutateAsync).toHaveBeenCalledWith('7')
+  })
+
+  it.each([['Studio', true], ['Classic', false]] as const)('%s: the lists are a filter, one of them pressed, and draw no tabs', (_style, studio) => {
+    view.studio = studio
+    serverHolds([FAILED, WAITING_DOCUMENT])
+    renderPage()
+    const lists = within(screen.getByRole('group', { name: 'Documents by progress' })).getAllByRole('button')
+    expect(lists.map((list) => list.textContent)).toEqual(['Processing Queue 1', 'Active Processing', 'Completed', 'Failed 1'])
+    expect(screen.queryByRole('tab')).toBeNull()
+    openList(/Processing Queue/)
+    expect(chosenList()).toBe('Processing Queue 1')
+    expect(screen.getByText('report.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('broken.pdf')).toBeNull()
   })
 
   it('stays on Failed when the last failure is retried, and says there are none', () => {
@@ -207,12 +225,12 @@ describe('what the Processing tab opens on (PRD-315 2.16)', () => {
   it('with no failures, opens on what is being processed, then on what waits', () => {
     serverHolds([{ id: 2, filename: 'live.pdf', status: 'processing' }, WAITING_DOCUMENT])
     renderPage()
-    expect(chosenList()).toBe('Active Processing (1)')
+    expect(chosenList()).toBe('Active Processing 1')
     expect(screen.getByText('live.pdf')).toBeInTheDocument()
     cleanup()
     serverHolds([WAITING_DOCUMENT])
     renderPage()
-    expect(chosenList()).toBe('Processing Queue (1)')
+    expect(chosenList()).toBe('Processing Queue 1')
   })
 
   it('an empty queue names what is still being processed or has failed, and never says all is done', () => {
@@ -260,7 +278,7 @@ describe('the Completed list (PRD-315 3.8)', () => {
     serverHolds(finished, { processed: 1930, completed: 12 })
     server.hasMore = true
     renderPage(undefined, { team: 'sales' })
-    expect(chosenList()).toBe('Completed (1,942)')
+    expect(chosenList()).toBe('Completed 1,942')
     expect(server.asked[server.asked.length - 1]).toEqual({ team: 'sales', statuses: ['processed', 'completed'], pageSize: 10, total: 1942 })
     expect(screen.getByText('Showing 10 of 1,942')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
@@ -284,7 +302,7 @@ describe('before the first document (PRD-315 3.7)', () => {
     renderPage(undefined, { onOpenUpload: upload })
     expect(screen.getByText('No documents yet')).toBeInTheDocument()
     expect(screen.queryByText('Processed Today')).toBeNull()
-    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('group')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Upload documents' }))
     expect(upload).toHaveBeenCalledTimes(1)
   })

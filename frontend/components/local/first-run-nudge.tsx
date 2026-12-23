@@ -14,15 +14,21 @@
  * Reads the two queries Settings → Models already runs, under the SAME query
  * keys, so saving a key there hides the nudge without a reload. No new
  * api-client methods. SaaS: never renders, never fetches.
+ *
+ * PRD-315 5.6: the chat draws it above its message box, in the page's flow
+ * (`floating={false}`), with the card that comes after it as `otherwise`
+ * (components/onboarding/first-run-card.tsx). A theme's chat draws it with no
+ * props: over the top of whatever hosts it.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
 import { KeyRound, X } from 'lucide-react'
 import { apiClient } from '@/lib/api-client'
 import { isLocal } from '@/lib/auth-edition'
 import { SETTINGS_MODELS_PATH } from '@/lib/settings/models-links'
+import { cn } from '@/lib/utils'
 
 export const FIRST_RUN_NUDGE_STORAGE_KEY = 'automatos:local-first-run-nudge:dismissed'
 export const FIRST_RUN_NUDGE_SETTINGS_HREF = SETTINGS_MODELS_PATH
@@ -67,7 +73,14 @@ export function hasAnyLlmKey(
   return byok || platformConfigured
 }
 
-export function FirstRunNudge() {
+export interface FirstRunNudgeProps {
+  /** Over the top of its host, taking no room (the default), or in the flow where it is put. */
+  readonly floating?: boolean
+  /** Drawn in its place when it has nothing to say. */
+  readonly otherwise?: ReactNode
+}
+
+export function FirstRunNudge({ floating = true, otherwise = null }: FirstRunNudgeProps) {
   // Start hidden and read storage after mount, so hydration never flashes a
   // banner the operator already dismissed.
   const [dismissed, setDismissed] = useState(true)
@@ -88,47 +101,54 @@ export function FirstRunNudge() {
     enabled: armed,
   })
 
-  if (!armed || !keys.isSuccess || !platform.isSuccess) return null
-  if (hasAnyLlmKey(keys.data, platform.data)) return null
+  if (armed && (keys.isLoading || platform.isLoading)) return null
+  if (!armed || !keys.isSuccess || !platform.isSuccess) return <>{otherwise}</>
+  if (hasAnyLlmKey(keys.data, platform.data)) return <>{otherwise}</>
 
   const dismiss = () => {
     persistDismissed()
     setDismissed(true)
   }
 
+  const banner = (
+    // As wide as its words, up to the screen's width less a margin (floating) or
+    // its place's width: the words wrap inside it instead of running past an edge.
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="first-run-nudge"
+      className={cn(
+        'flex w-max items-center gap-3 rounded-2xl border border-border bg-background/95 px-4 py-2 text-sm shadow-lg backdrop-blur sm:rounded-full',
+        floating ? 'absolute left-1/2 top-3 max-w-[calc(100vw-2rem)] -translate-x-1/2' : 'max-w-full',
+      )}
+    >
+      <KeyRound className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+      <span className="min-w-0">{FIRST_RUN_NUDGE_MESSAGE}</span>
+      <Link
+        href={FIRST_RUN_NUDGE_SETTINGS_HREF}
+        data-testid="first-run-nudge-link"
+        className="shrink-0 font-medium underline underline-offset-4 hover:text-foreground"
+      >
+        {FIRST_RUN_NUDGE_LINK_LABEL}
+      </Link>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        data-testid="first-run-nudge-dismiss"
+        onClick={dismiss}
+        className="shrink-0 rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+  if (!floating) return banner
   return (
     // Zero-height anchor: overlays the top of whichever chat layout hosts it
-    // (classic `relative` container or the studio flex column) without
-    // taking space from the Chat. Inline flex/height beat the studio's
-    // `.sh-chat-main > * { flex: 1 }` rule. The banner is as wide as its
-    // words up to the screen's width less a margin; on a phone the words wrap
-    // inside it instead of running past its edge.
+    // without taking space from it. Inline flex/height beat a host's
+    // `> * { flex: 1 }` rule.
     <div className="relative z-30" style={{ flex: '0 0 auto', height: 0 }}>
-      <div
-        role="status"
-        aria-live="polite"
-        data-testid="first-run-nudge"
-        className="absolute left-1/2 top-3 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-border bg-background/95 px-4 py-2 text-sm shadow-lg backdrop-blur sm:rounded-full"
-      >
-        <KeyRound className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-        <span className="min-w-0">{FIRST_RUN_NUDGE_MESSAGE}</span>
-        <Link
-          href={FIRST_RUN_NUDGE_SETTINGS_HREF}
-          data-testid="first-run-nudge-link"
-          className="shrink-0 font-medium underline underline-offset-4 hover:text-foreground"
-        >
-          {FIRST_RUN_NUDGE_LINK_LABEL}
-        </Link>
-        <button
-          type="button"
-          aria-label="Dismiss"
-          data-testid="first-run-nudge-dismiss"
-          onClick={dismiss}
-          className="shrink-0 rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
+      {banner}
     </div>
   )
 }

@@ -38,8 +38,8 @@ vi.mock('next/link', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
-import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
-import { openCardsKey } from '@/components/settings/parts/use-card-state'
+import { LIST_PAGE_SIZE } from '@/components/shared/fold/show-more'
+import { openCardsKey } from '@/components/shared/fold/use-card-state'
 import { PromptsSection } from '../prompts-section'
 import {
   CASE, CHANGES, COMPARISON, DRAFT_TEXT, ESTIMATE, IDENTITY, LIVE_RETEST, OPERATOR_NAME, ROUTER, RUN_DONE, liveRetestRun,

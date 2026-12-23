@@ -1,0 +1,50 @@
+/*
+ * PRD-315 4.16: the floating Ask Auto button stands over the bottom right corner of every page that shows it, so
+ * each of those pages ends with room for it. MainLayout marks its shell with data-ask-auto-room while the button
+ * is there; a page without the button has no mark and no room. An installed theme's frame places the button
+ * itself and is never marked, so nothing here changes its size.
+ *
+ * The button is 3rem high and wide and stands at most 1rem off the corner (components/chatbot/chat-widget.tsx).
+ * What scrolls is not the same box on every page, so the room goes to whichever box does:
+ *   1. a padded page: the main itself, or the window;
+ *   2. a full-width page in the `.cc-page` frame: that frame;
+ *   3. a phone page that is one scrolling list, as the list of Settings is.
+ * A settings section and an agent's page end their own column with 4rem (`pb-16`), which is the button's height
+ * and its distance from the corner, so they need no more.
+ */
+[data-ask-auto-room] {
+  --ask-auto-room: 5rem;
+}
+
+/* A page with a bar stuck to its foot already ends with that bar. Room below it would lift the bar off the foot:
+   a sticky box stops at its scroller's padding. */
+[data-ask-auto-room] main:not(.sh-fullbleed):not([data-bleed]):not(:has(.sticky.bottom-0)) {
+  padding-bottom: var(--ask-auto-room);
+}
+
+[data-ask-auto-room] :is(.sh-fullbleed, [data-bleed]) .cc-page {
+  padding-bottom: var(--ask-auto-room);
+}
+/* The frame's own room at the foot of a section that scrolls with the page is part of this one, not added to it. */
+[data-ask-auto-room] :is(.sh-fullbleed, [data-bleed]) .cc-page .cc-work:not(.fill) > .cc-body {
+  padding-bottom: 0;
+}
+
+/* An open dashboard and its alerts keep room of their own (`pb-24`) for an installed theme's frame, which gives none.
+   Here the shell gives it, so theirs is not added to it. */
+[data-ask-auto-room] [data-own-room] {
+  padding-bottom: 0;
+}
+
+[data-ask-auto-room] [data-bleed] > div > .overflow-y-auto {
+  padding-bottom: var(--ask-auto-room);
+}
+
+/* A bar pinned to the foot (the Save bar, a dashboard's Tell Auto) ends beside the button, not under it: a
+   full-width page's bar runs to the window's edge, a padded page's stops short of it already. */
+[data-ask-auto-room] main .sticky.bottom-0 {
+  padding-right: 4.5rem;
+}
+[data-ask-auto-room] main:not(.sh-fullbleed):not([data-bleed]) .sticky.bottom-0 {
+  padding-right: 3.5rem;
+}

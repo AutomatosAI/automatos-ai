@@ -14,15 +14,16 @@
  *  - Server-side filters: priority + agent dropdowns + search. All wired
  *    to `useBoardTasks` (the same hook the classic view uses).
  *
- * No speculative "New task" / "Filter" / "Export" buttons here — the
- * Command Centre is for monitoring + triage, not creation. Task creation
- * lives in /chat?mode=plan and routine creation in /agents.
+ *  - New ticket (PRD-315 4.10) opens the dialog Assignments and the classic
+ *    BoardView open, for whoever may change the board.
  *
  * PRD-292 §4.10 (D11): a workspace viewer sees the board and opens any ticket, but its cards do not drag (the drag
- * library's own `isDragDisabled`, not a hidden handle), and a card offers no actions menu or Try again.
+ * library's own `isDragDisabled`, not a hidden handle), and a card offers no actions menu or Try again. New ticket is
+ * not drawn for one either.
  */
 
 import { useCallback, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import {
   DragDropContext,
   Droppable,
@@ -45,6 +46,11 @@ import type { BoardTask, BoardStatus } from '@/types/board'
 import { toneFor } from './agent-tones'
 import { BoardToolbar, type BoardDensity as Density, type BoardMode as Mode } from './board-toolbar'
 import { NO_RETRY, useCanAct } from './use-can-act'
+
+const CreateTaskDialog = dynamic(
+  () => import('@/components/activity/board/create-task-dialog').then((m) => m.CreateTaskDialog),
+  { ssr: false },
+)
 
 const COLUMN_META: Record<BoardStatus, { label: string; color: string }> = {
   inbox:       { label: 'Inbox',       color: 'hsl(30 14% 12%)' },
@@ -74,6 +80,7 @@ export function BoardTab() {
   const [openTask, setOpenTask] = useState<BoardTask | null>(null)
   const [focusQuestion, setFocusQuestion] = useState<number | null>(null)
   const [viewerOpen, setViewerOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
 
   const { columns, isLoading } = useBoardTasks({
     agent_id: agentFilter,
@@ -128,7 +135,9 @@ export function BoardTab() {
         onSearch={setSearch}
         fromSuggestions={fromSuggestions}
         onFromSuggestions={setFromSuggestions}
+        onNewTicket={canAct ? () => setCreateOpen(true) : undefined}
       />
+      {canAct && createOpen && <CreateTaskDialog open onOpenChange={setCreateOpen} />}
 
       {isLoading ? (
         <div className="cc-panel-empty">Loading tasks…</div>

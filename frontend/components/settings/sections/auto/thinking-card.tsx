@@ -8,8 +8,8 @@
  * sends for the level is the dial's own rule (`savedThinkingLevel`, in `payloadOf`).
  */
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { THINKING_HELP } from '@/components/settings/orchestrator-settings-config'
 import { RETRY } from '@/components/shared/page/page-copy'
 import { AutoCard } from './auto-card'

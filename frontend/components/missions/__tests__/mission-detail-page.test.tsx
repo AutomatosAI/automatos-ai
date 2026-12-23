@@ -39,6 +39,7 @@ vi.mock('@/hooks/use-missions-api', () => ({
   useSaveAsRoutine: () => ({ mutate: vi.fn(), isLoading: false }),
   useReplanMission: () => ({ mutate: vi.fn(), isLoading: false }),
   useRerunMission: () => ({ mutate: vi.fn(), isLoading: false }),
+  useUpdateMissionSettings: () => ({ mutate: vi.fn(), isLoading: false }),
 }))
 
 vi.mock('@/components/ui/resizable', () => ({

@@ -55,6 +55,12 @@ interface MarketplaceSkillsTabProps {
   workspaceId: string
 }
 
+/** Whether a skill answers the page's search. An empty search keeps every skill. */
+function matchesSearch(skill: Skill | EnabledSkill, query: string): boolean {
+  const words = [skill.name, skill.description, skill.category, ...(skill.tags || [])]
+  return !query || words.some((word) => word?.toLowerCase().includes(query))
+}
+
 // ===================================================================
 // Component
 // ===================================================================
@@ -147,23 +153,14 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
     }
   }
 
-  // Client-side search filter (matches plugin tab pattern)
-  const filteredAvailable = useMemo(() => {
-    const query = searchQuery.toLowerCase().trim()
-    if (!query) return available.filter(s => !s.is_enabled)
-
-    return available
-      .filter(s => !s.is_enabled)
-      .filter(
-        s =>
-          s.name.toLowerCase().includes(query) ||
-          s.description?.toLowerCase().includes(query) ||
-          s.category?.toLowerCase().includes(query) ||
-          (s.tags || []).some(t => t.toLowerCase().includes(query))
-      )
-  }, [available, searchQuery])
-
-  const enabledIds = new Set(enabled.map(s => s.skill_id))
+  // The page's search covers both lists: the skills to enable and the enabled ones (PRD-315 4.6).
+  const query = searchQuery.toLowerCase().trim()
+  const filteredAvailable = useMemo(
+    () => available.filter((skill) => !skill.is_enabled && matchesSearch(skill, query)),
+    [available, query],
+  )
+  const shownEnabled = useMemo(() => enabled.filter((skill) => matchesSearch(skill, query)), [enabled, query])
+  const onlyEnabledMatch = Boolean(query) && filteredAvailable.length === 0 && shownEnabled.length > 0
 
   // Loading skeleton (matches plugin tab)
   if (loading) {
@@ -226,7 +223,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
       </div>
 
       {/* Available Skills */}
-      {filteredAvailable.length === 0 && !loading ? (
+      {onlyEnabledMatch ? null : filteredAvailable.length === 0 && !loading ? (
         <div className="text-center py-12">
           <div className="w-16 h-16 rounded-lg bg-secondary/30 flex items-center justify-center mx-auto mb-4">
             {iconMappings['global_skill'] ? (
@@ -280,18 +277,18 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
       )}
 
       {/* Enabled Skills */}
-      {enabled.length > 0 && (
+      {shownEnabled.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <CheckCircle className="w-4 h-4 text-primary" />
             <h4 className="text-sm font-semibold text-primary uppercase tracking-wider">
               Enabled for Workspace
             </h4>
-            <StatusBadge size="sm" status="success">{enabled.length}</StatusBadge>
+            <StatusBadge size="sm" status="success">{shownEnabled.length}</StatusBadge>
           </div>
           {viewMode === 'list' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {enabled.map(skill => (
+              {shownEnabled.map(skill => (
                 <SkillListCard
                   key={skill.skill_id}
                   skill={skill}
@@ -305,7 +302,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
               <AnimatePresence>
-                {enabled.map((skill, index) => (
+                {shownEnabled.map((skill, index) => (
                   <SkillGridCard
                     key={skill.skill_id}
                     skill={skill}

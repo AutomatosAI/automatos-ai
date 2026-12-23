@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import { Download, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { ShowMore, useFirstRows } from '@/components/settings/parts/show-more'
+import { ShowMore, useFirstRows } from '@/components/shared/fold/show-more'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { billingErrorMessage } from '@/lib/billing-errors'

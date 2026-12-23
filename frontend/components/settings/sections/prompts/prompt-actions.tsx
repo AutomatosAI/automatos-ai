@@ -9,7 +9,7 @@
 import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 
 import {

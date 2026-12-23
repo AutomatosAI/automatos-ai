@@ -11,7 +11,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON, FOCUS_RING, OUTLINE_BUTTON, StateChip } from '@/components/settings/parts/chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON, FOCUS_RING, OUTLINE_BUTTON, StateChip } from '@/components/shared/fold/chips'
 import { REMOVE } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { RemoveSecretConfirm } from '@/components/settings/parts/secret-parts'

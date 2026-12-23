@@ -4,9 +4,9 @@ import { useState } from 'react'
 import { CheckCircle, Clock, RefreshCw, Zap } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { FailedDocument, ProcessingDocument, QueueStatus } from '@/hooks/use-processing-queue-api'
 
+import { FilterChips, type FilterChip } from '../filter-chips'
 import { openingList, type DocumentCounts, type DocumentList } from '../sections/document-status'
 
 import { ActiveRow } from './active-row'
@@ -118,26 +118,36 @@ function FailedList({ team, counts, queue, runs }: ProcessingListsProps) {
   )
 }
 
-/** The four lists, open on the one the tab's count is about (PRD-315 2.16). */
+/** The list on screen. */
+function ChosenList({ list, ...props }: ProcessingListsProps & { readonly list: DocumentList }) {
+  switch (list) {
+    case 'waiting':
+      return <WaitingList {...props} />
+    case 'processing':
+      return <ActiveList team={props.team} counts={props.counts} live={props.queue?.processing ?? []} />
+    case 'finished':
+      return <FinishedList {...props} />
+    case 'failed':
+      return <FailedList {...props} />
+  }
+}
+
+/**
+ * The four lists, open on the one the tab's count is about (PRD-315 2.16). Which one shows is a filter, as in the
+ * Library, not a second row of tabs (PRD-315 4.12).
+ */
 export function ProcessingLists(props: ProcessingListsProps) {
-  const { counts, queue } = props
+  const { counts } = props
   // Chosen once, on opening: a retry that empties Failed does not move the person to another list.
-  const [list, setList] = useState<string>(() => openingList(counts))
+  const [list, setList] = useState<DocumentList>(() => openingList(counts))
+  const chips = LISTS.map(({ list: value, label }): FilterChip<DocumentList> => ({
+    value, label, count: counts[value].count > 0 ? counts[value].count : undefined,
+  }))
   return (
-    <Tabs value={list} onValueChange={setList} className="space-y-6">
-      <TabsList>
-        {LISTS.map((entry) => (
-          <TabsTrigger key={entry.list} value={entry.list}>
-            {counts[entry.list].count > 0 ? `${entry.label} (${counts[entry.list].count.toLocaleString()})` : entry.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      <TabsContent value="waiting" className="space-y-4"><WaitingList {...props} /></TabsContent>
-      <TabsContent value="processing" className="space-y-4">
-        <ActiveList team={props.team} counts={counts} live={queue?.processing ?? []} />
-      </TabsContent>
-      <TabsContent value="finished" className="space-y-4"><FinishedList {...props} /></TabsContent>
-      <TabsContent value="failed" className="space-y-4"><FailedList {...props} /></TabsContent>
-    </Tabs>
+    <div className="space-y-6">
+      <FilterChips label="Documents by progress" chips={chips} value={list} onChange={setList} />
+      {/* A list starts afresh when it is chosen, as a tab's did. */}
+      <div key={list} className="space-y-4"><ChosenList {...props} list={list} /></div>
+    </div>
   )
 }

@@ -7,7 +7,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON, StateChip } from '@/components/settings/parts/chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON, StateChip } from '@/components/shared/fold/chips'
 import { ConfirmWithTick } from '@/components/settings/parts/confirm-with-tick'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { deleteTestCase, type PromptTestCase } from '@/lib/api/system-prompts'

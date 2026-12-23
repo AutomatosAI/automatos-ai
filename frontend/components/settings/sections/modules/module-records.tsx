@@ -9,7 +9,7 @@
  */
 import { useState } from 'react'
 
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { SideCard } from '@/components/settings/parts/section-frame'

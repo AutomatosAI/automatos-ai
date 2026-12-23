@@ -29,19 +29,19 @@ function McpServerCard({ srv, busy, confirming, onEdit, onRefreshTools, onRemove
   return (
     <div className="space-y-2 rounded-lg border border-border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{srv.display_name}</span>
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">{srv.name}</span>
           </div>
-          <div className="text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
             {srv.endpoint_url} · {srv.effective_tool_count}/{srv.discovered_tool_count} tool(s) active ·{' '}
             <span className={srv.agents.length === 0 ? 'font-medium text-warning' : undefined}>
               {srv.agents.length === 0 ? 'no agents: no agent can use it' : `${srv.agents.length} agent(s)`}
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={busy}
@@ -97,10 +97,6 @@ function McpServerCard({ srv, busy, confirming, onEdit, onRefreshTools, onRemove
 
 export function McpServerList({ servers, busy, onEdit, onRefreshTools, onRemove }: Props) {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
-
-  if (servers.length === 0) {
-    return <p className="text-xs text-muted-foreground">No remote MCP servers registered yet.</p>
-  }
 
   const handleRemoveClick = (name: string) => {
     if (confirmRemove !== name) {

@@ -6,7 +6,7 @@
  * is text.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { Input } from '@/components/ui/input'
 import type { Site } from '@/lib/sites/types'

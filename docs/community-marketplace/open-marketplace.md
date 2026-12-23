@@ -55,8 +55,9 @@ site, and nothing on the page offers sign-up.
 
 **What you can see:**
 
-- **The page's top:** how many items are listed and how many times they were installed, the **Featured** items, and
-  a **Popular** strip (the most installed agents and Playbooks) where members see "Recommended for You".
+- **The page's top:** how many items are listed and how many times they were installed, the search and the tabs. The
+  **Featured and popular** button at the end of the tabs opens the Featured items and a **Popular** strip (the most
+  installed agents and Playbooks), where members see "Recommended for You".
 - **Themes**: the same storefront members see, with each theme's web and phone screenshots, its looks and screens,
   and its **Details**. See [Marketplace › Themes](themes-tab.md).
 - **Every other tab**, read-only: Packages, Agents, Playbooks, and Capabilities (plugins and

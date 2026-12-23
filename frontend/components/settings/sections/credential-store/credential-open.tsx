@@ -9,7 +9,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 
 import { BackLink } from './back-link'
 import { BridgeNoteView } from './bridge-note'

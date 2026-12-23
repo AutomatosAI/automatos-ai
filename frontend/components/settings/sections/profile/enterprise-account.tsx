@@ -9,7 +9,7 @@
  * It imports nothing that reaches the sign-in provider of the hosted edition (PRD-277 US-501).
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { PROFILE_MANAGED_NOTE } from '@/lib/enterprise/messages'
 import { useEnterpriseSession } from '@/lib/enterprise/session-context'
 import {

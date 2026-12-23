@@ -8,7 +8,7 @@
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { cn } from '@/lib/utils'
 
 import { BACK_TO_LIST } from './copy'

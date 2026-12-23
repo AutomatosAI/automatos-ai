@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Inline New Connection credential form for `/tools` (PRD-296 Wave 4).
+ * The "Add a connection" form for `/tools` (PRD-296 Wave 4).
  *
  * Lets workspace admins create direct-auth credentials (GitHub App, GitHub PAT,
  * Generic API key, HTTP Basic, mTLS client cert, AWS IAM workload identity)
@@ -13,6 +13,7 @@ import { KeyRound } from 'lucide-react'
 
 import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { getCredentialTypeByName } from '@/lib/api/credentials'
+import { ADD_CONNECTION } from './developer-copy'
 
 interface FieldSpec {
   readonly key: string
@@ -250,7 +251,7 @@ export function ConnectorCredentialForm({ onCreated, onCancel }: Props) {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 font-semibold text-foreground">
           <KeyRound className="h-3.5 w-3.5 text-primary" />
-          New In-Core Connection
+          {ADD_CONNECTION}
         </div>
         <span className="text-[11px] text-muted-foreground">Encrypted at rest · secrets masked on list views</span>
       </div>

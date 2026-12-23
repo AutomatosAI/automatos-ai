@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Sparkles, X } from 'lucide-react'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
@@ -15,23 +15,27 @@ import { TOP_UP_HREF } from './trial-exhausted-banner'
  * Kept strictly separate from `TrialExhaustedBanner` so the Theme SDK contract
  * for `cards.TrialExhaustedBanner` (paused/exhausted only) stays unchanged.
  * Renders only while metered platform credits are low, the workspace is NOT
- * running on its own keys, and work is NOT paused.
+ * running on its own keys, and work is NOT paused. When it has nothing to say, or
+ * was dismissed, it draws `otherwise` in its place (PRD-315 5.6: the chat shows
+ * one card at a time).
  */
 export function LowCreditsBanner({
   errorCode,
   className = '',
+  otherwise = null,
 }: {
   readonly errorCode?: string | null
   readonly className?: string
+  readonly otherwise?: ReactNode
 }) {
   const { data: summary } = useBillingSummary()
   const isManager = useIsWorkspaceManager()
   const workspaceKey = useWorkspaceOptional()?.workspace?.id ?? 'default'
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
 
-  if (dismissedFor === workspaceKey) return null
-  if (!summary?.low || summary.own_keys || !summary.metered) return null
-  if (isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE) return null
+  if (dismissedFor === workspaceKey) return <>{otherwise}</>
+  if (!summary?.low || summary.own_keys || !summary.metered) return <>{otherwise}</>
+  if (isWorkPaused(summary) || errorCode === CREDITS_EXHAUSTED_CODE) return <>{otherwise}</>
 
   const ctaLabel = summary.renewal_date ? 'Top up' : 'Upgrade'
 

@@ -179,3 +179,5 @@ export function useCustomConnectors(enabled?: boolean | null) {
     handleTestConnection, refresh, handleInstall, handleRemove, handleDryRun, ...draft,
   }
 }
+
+export type CustomConnectorsState = ReturnType<typeof useCustomConnectors>

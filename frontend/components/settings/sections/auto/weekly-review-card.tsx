@@ -6,7 +6,7 @@
  * and no schedule. A stored mode the list does not offer shows as Report only, which is how HARNESS runs it. When
  * the last review was filed, and its address, are in the side column (US-212).
  */
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { HARNESS_HELP_TEXT, HARNESS_MODE_OPTIONS, harnessModeOption } from '@/components/settings/orchestrator-settings-config'
 import { AutoCard } from './auto-card'
 import { AutoRow, useAutoForm, useShown } from './auto-form-context'

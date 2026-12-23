@@ -25,13 +25,16 @@ describe('boardStatusWord', () => {
   })
 
   it('every feed view uses it', () => {
-    // PRD-292 D1: Classic's History tab is gone; its stream is Activity (activity-feed.tsx).
+    // PRD-292 D1: Classic's History tab is gone; its stream is Activity (activity-feed-row.tsx draws its rows).
+    // PRD-315 4.1: Studio's rows are the cards, and the table through stageWord (activity-format.ts).
     for (const view of [
-      'components/command-center/activity-tab.tsx',
-      'components/activity/activity-feed.tsx',
+      'components/command-center/activity-cards.tsx',
+      'components/command-center/activity-format.ts',
+      'components/activity/activity-feed-row.tsx',
       'components/activity/widgets/activity-widget.tsx',
     ]) {
       expect(read(view), view).toContain('boardStatusWord(')
     }
+    expect(read('components/command-center/activity-table.tsx')).toContain('stageWord(item)')
   })
 })

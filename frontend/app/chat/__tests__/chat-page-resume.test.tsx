@@ -23,7 +23,6 @@ vi.mock('@/components/layout/main-layout', () => ({
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => nav.isMobile, useIsTabletOrBelow: () => nav.isMobile }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
-vi.mock('@/components/local/first-run-nudge', () => ({ FirstRunNudge: () => null }))
 // PRD-244 D5: the Auto now rail/pill read the floor through react-query hooks — not this test's concern.
 vi.mock('@/components/chatbot/auto-now-rail', () => ({ AutoNowRail: () => null }))
 vi.mock('@/components/chatbot/auto-now-pill', () => ({ AutoNowPill: () => null }))

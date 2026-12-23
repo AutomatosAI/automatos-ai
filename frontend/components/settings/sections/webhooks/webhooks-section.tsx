@@ -14,7 +14,7 @@ import { ArrowRight } from "lucide-react";
 import { SectionFrame, SideCard } from "@/components/settings/parts/section-frame";
 import type { LoadingCards } from "@/components/settings/parts/section-frame";
 import { sectionReadOf } from "@/components/settings/parts/section-read";
-import { SettingsCard } from "@/components/settings/parts/settings-card";
+import { SettingsCard } from "@/components/shared/fold/settings-card";
 import type { SectionBodyProps } from "@/components/settings/shell/section-bodies";
 import { isWorkspaceManager } from "@/components/shared/page/manager-rule";
 import { useWorkspace } from "@/components/workspace-provider";

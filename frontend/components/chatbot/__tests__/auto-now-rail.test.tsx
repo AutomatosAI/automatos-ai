@@ -3,10 +3,10 @@
  * watch and one running agent the rail shows three honest rows, each opening
  * the thing itself (PRD-252 R1: the agent's ticket, the question inside its
  * ticket); with nothing, it says so; answering sends the grant id and the
- * option or text.
+ * option or text. PRD-315 5.4: what needs the person is counted once.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 
 const data = vi.hoisted(() => ({
   stats: { data: undefined as any, isLoading: false },
@@ -44,7 +44,7 @@ describe('AutoNowRail', () => {
     expect(screen.getByText('Nothing waiting on you.')).toBeInTheDocument()
     expect(screen.getByText('Nothing being watched.')).toBeInTheDocument()
     expect(screen.getByText('Nothing needs you.')).toBeInTheDocument()
-    expect(screen.getAllByText('—')).toHaveLength(4)
+    expect(screen.getAllByText('—')).toHaveLength(3) // working, agents, queue
   })
 
   it('with one running agent, one open question, one due watch and one thing waiting, shows honest rows that open their items', () => {
@@ -67,6 +67,17 @@ describe('AutoNowRail', () => {
     expect(screen.getByText('1 waiting for you').closest('a')).toHaveAttribute('href', '/command-center')
     expect(screen.getByText('1 question')).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument() // queue stat
+  })
+
+  it('counts what needs you once, first in the panel: no tile and no heading repeats it (PRD-315 5.4)', () => {
+    data.stats.data = { working_now: 1, agents_active: 2, tasks_in_queue: 3, needs_attention: 7 }
+    data.needsYou.data = { total: 7, counts: { review: 0, question: 0, approval: 0, stuck: 7, failed: 0 } }
+    render(<AutoNowRail />)
+    const rail = screen.getByLabelText('Auto now')
+    const headings = Array.from(rail.querySelectorAll('section'), (section) => section.firstElementChild?.textContent)
+    expect(headings.map((text) => text?.replace('All →', ''))).toEqual(['Needs you', 'Working now', 'Questions', 'Watchlist'])
+    expect(within(rail).getAllByText(/waiting for you|needs you|attention/i).map((el) => el.textContent)).toEqual(['Needs you', '7 waiting for you'])
+    expect(within(rail).queryByText('7')).toBeNull()
   })
 
   it('answers inline — an option sends the option, free text sends answer_text, with the grant id', async () => {
@@ -96,5 +107,13 @@ describe('AutoNowPill', () => {
     expect(screen.getByText('6')).toBeInTheDocument()
     fireEvent.click(btn)
     expect(onToggle).toHaveBeenCalled()
+  })
+
+  it('says no number while the panel is open, for the panel says it itself (PRD-315 5.4)', () => {
+    data.needsYou.data = { total: 6, counts: { review: 1, question: 2, approval: 0, stuck: 2, failed: 1 } }
+    render(<AutoNowPill open onToggle={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Hide Auto now rail' })
+    expect(button).toHaveTextContent(/^Auto now$/)
+    expect(button).toHaveAttribute('title', 'Auto now')
   })
 })

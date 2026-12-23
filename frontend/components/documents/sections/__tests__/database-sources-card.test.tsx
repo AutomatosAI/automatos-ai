@@ -1,6 +1,9 @@
-/** PRD-315 2.10 — a database card writes when it was last read in words, never as the server's raw timestamp. */
+/**
+ * PRD-315 2.10 — a database card writes when it was last read in words, never as the server's raw timestamp.
+ * PRD-315 4.13 — the page's head has Add database; the card has a button of its own only before the first one.
+ */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { dateValue } from '@/lib/dashboards/format'
 
@@ -28,6 +31,16 @@ describe('DatabaseSourcesCard', () => {
     expect(container.textContent).toContain(`Last synced ${dateValue(LAST_SYNCED, true)}`)
     expect(container.textContent).toContain('Feb')
     expect(container.textContent).not.toMatch(/T16:02|672843/)
+  })
+
+  it('has a button that adds one only before the first', () => {
+    renderCard(LAST_SYNCED)
+    expect(screen.queryByRole('button', { name: /Add/ })).toBeNull()
+    cleanup()
+    const add = vi.fn()
+    render(<DatabaseSourcesCard sources={[]} loading={false} activeId={undefined} onSelect={vi.fn()} onSync={vi.fn()} onAdd={add} onDelete={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Your First Database' }))
+    expect(add).toHaveBeenCalledTimes(1)
   })
 
   it('leaves words that are no date as they are', () => {

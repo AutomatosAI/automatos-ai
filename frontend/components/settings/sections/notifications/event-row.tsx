@@ -13,7 +13,7 @@
  */
 import Link from 'next/link'
 
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { OFF, ON } from '@/components/settings/parts/parts-copy'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'

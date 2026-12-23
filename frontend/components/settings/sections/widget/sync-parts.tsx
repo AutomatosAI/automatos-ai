@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 
-import { OUTLINE_BUTTON, StateChip } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, StateChip } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { RETRY } from '@/components/shared/page/page-copy'
 import { Button } from '@/components/ui/button'

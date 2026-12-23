@@ -9,9 +9,9 @@
 import { useCallback, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { cn } from '@/lib/utils'
 
 import { inputNamesFor } from './case-fields'

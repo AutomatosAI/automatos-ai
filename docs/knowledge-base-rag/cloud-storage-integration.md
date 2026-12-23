@@ -7,7 +7,7 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/components/documents/delete-confirmation-modal.tsx](frontend/components/documents/delete-confirmation-modal.tsx)
 - [frontend/components/documents/document-details-modal.tsx](frontend/components/documents/document-details-modal.tsx)
-- [frontend/components/documents/local-storage-browser.tsx](frontend/components/documents/local-storage-browser.tsx)
+- [frontend/components/documents/library/document-list.tsx](frontend/components/documents/library/document-list.tsx)
 - [frontend/components/documents/provider-browser.tsx](frontend/components/documents/provider-browser.tsx)
 - [frontend/components/documents/team-multi-select.tsx](frontend/components/documents/team-multi-select.tsx)
 - [frontend/components/documents/upload-provider-modal.tsx](frontend/components/documents/upload-provider-modal.tsx)

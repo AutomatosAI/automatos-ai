@@ -7,9 +7,9 @@
  * look's colours are Studio's own (the *Studio* preset), the fields show them, and the first change starts from
  * them. Closed, the card says the tone, and how many pairs do not read while any does not: Save is off then.
  */
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Choice } from '@/components/settings/sections/auto/controls'
 import { Button } from '@/components/ui/button'
 import { STUDIO_COLOUR_FIELDS, STUDIO_TONES } from '@/lib/studio-look/contract'

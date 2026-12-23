@@ -8,7 +8,7 @@
  * same) reads as a test of the live version on its model route, with that version's passed and failed counts and
  * one answer per case. When reading a run under way kept failing, it says so, with Retry, above the last answer.
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { PromptTestRun } from '@/lib/api/system-prompts'
 
 import { CaseResult } from './case-result'

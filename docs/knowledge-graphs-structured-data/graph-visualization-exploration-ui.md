@@ -9,7 +9,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/__tests__/databases-tabs-apiclient.test.ts](frontend/components/__tests__/databases-tabs-apiclient.test.ts)
 - [frontend/components/analytics/performance-analytics.tsx](frontend/components/analytics/performance-analytics.tsx)
 - [frontend/components/context/DatabaseQueryAnalytics.tsx](frontend/components/context/DatabaseQueryAnalytics.tsx)
-- [frontend/components/documents/local-storage-browser.tsx](frontend/components/documents/local-storage-browser.tsx)
+- [frontend/components/documents/library/document-list.tsx](frontend/components/documents/library/document-list.tsx)
 - [frontend/components/documents/provider-browser.tsx](frontend/components/documents/provider-browser.tsx)
 - [frontend/components/knowledge/BusinessGraphPanel.tsx](frontend/components/knowledge/BusinessGraphPanel.tsx)
 - [frontend/components/knowledge/BusinessGraphVisualization.tsx](frontend/components/knowledge/BusinessGraphVisualization.tsx)

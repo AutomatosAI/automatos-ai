@@ -9,9 +9,9 @@
  */
 import { useMemo, useState } from 'react'
 
-import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
-import { useCardState } from '@/components/settings/parts/use-card-state'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { PreferenceRow } from '@/hooks/use-notifications-api'

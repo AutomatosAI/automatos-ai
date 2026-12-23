@@ -10,7 +10,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import type { SdkApiKey } from "@/components/settings/api-keys/api-key-types";
-import { DESTRUCTIVE_OUTLINE_BUTTON } from "@/components/settings/parts/chips";
+import { DESTRUCTIVE_OUTLINE_BUTTON } from "@/components/shared/fold/chips";
 import { ConfirmWithTick } from "@/components/settings/parts/confirm-with-tick";
 import { useInstantSave } from "@/components/settings/parts/use-instant-save";
 import { Button } from "@/components/ui/button";

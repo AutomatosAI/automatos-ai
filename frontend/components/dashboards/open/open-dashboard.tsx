@@ -51,7 +51,7 @@ const NOTHING_CHANGED: ReadonlySet<string> = new Set<string>()
 type OpenDialog = 'audience' | 'delete' | null
 /** While editing, room under the last tiles & Add-to-dashboard control so they scroll clear of the Tell Auto dock. */
 const EDITING_PAD = 'pb-44'
-/** At rest, room under the bottom tiles so the floating Ask Auto launcher never overlaps card footers. */
+/** At rest, room for the Ask Auto button where a theme's frame draws the page; ask-auto-room.css gives it elsewhere. */
 const RESTING_PAD = 'pb-24'
 
 function safeRelativeTarget(raw: unknown): Route | null {
@@ -178,8 +178,13 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
     />
   )
 
+  const editing = manager && edit.on
   return (
-    <div className={cn('flex w-full flex-col gap-4', manager && edit.on ? EDITING_PAD : RESTING_PAD)} data-testid="open-dashboard">
+    <div
+      className={cn('flex w-full flex-col gap-4', editing ? EDITING_PAD : RESTING_PAD)}
+      data-own-room={editing ? undefined : ''}
+      data-testid="open-dashboard"
+    >
       <PageHeader title={answer.dashboard.title} titleAccent="" actions={actions} />
       {investigateError && (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">

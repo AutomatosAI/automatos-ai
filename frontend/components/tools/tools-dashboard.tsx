@@ -5,9 +5,9 @@
  * ====================
  *
  * PRD-286 Wave 2: the one place apps are found, connected and disconnected (the catalogue left
- * the Marketplace). Top to bottom, in both styles: the head (with Sync for system admins), the
- * no-key card, one search box, Needs connecting (only when something is), Your apps,
- * and All apps. Clicking an app opens its details popup; `/tools?app=<slug>` opens it too.
+ * the Marketplace). PRD-315 4.3, top to bottom, in both styles: the head (with Add, and Sync for system admins), the
+ * no-key card, one search box, a row for what waits for a sign-in (only when something does), Your apps, All apps,
+ * and the folded developer blocks. Clicking an app opens its details popup; `/tools?app=<slug>` opens it too.
  *
  * PRD-244 W5c (two styles): Classic draws PageHeader; Studio draws the editorial head
  * and the cc-toolbar. State, sections and popups are shared. Each section is its own file
@@ -20,25 +20,28 @@ import { Grid3X3, List } from 'lucide-react'
 import { SearchInput } from '@/components/shared/search-input'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useIntegrationsStatus } from '@/hooks/use-tools-api'
-import { NeedsConnectingSection, YourAppsSection } from './app-sections'
+import { AddMenu, addItemsOf } from './add-menu'
+import type { AddItem } from './add-menu'
 import type { AppView } from './app-view'
-import { CatalogueSection } from './catalogue-section'
-import { CodingSandboxesSection } from './coding-sandboxes-section'
-import { CustomConnectorsSection } from './custom-connectors-section'
-import { McpConnectorsSection } from './mcp-connectors-section'
-import { TelemetryDatasourcesSection } from './telemetry-datasources-section'
+import { ALL_APPS_ID, CatalogueSection } from './catalogue-section'
 import { SEARCH_APPS } from './copy'
+import { DeveloperBlocks } from './developer-blocks'
 import { DisconnectDialog } from './disconnect-dialog'
+import { FollowHash } from './follow-hash'
 import { IntegrationsDisabledCard } from './integrations-disabled-card' // PRD-233 S2: honest no-key state
 import { LinkedAppOpener } from './linked-app-opener'
+import { NeedsConnectingSection } from './needs-connecting-section'
 import { ToolDetailsModal } from './tool-details-modal'
 import { SortControl } from './sort-control'
 import type { ToolsVariant } from './sort-control'
 import { ClassicToolsHead, StudioToolsHead } from './tools-header'
+import { useDeveloperBlocks } from './use-developer-blocks'
+import type { DeveloperBlocksState } from './use-developer-blocks'
 import { useAppDialogs, useAppLists, useToolsControls } from './use-tools-page'
 import type { AppDialogs, AppLists, ToolsControls } from './use-tools-page'
 import { useCanConnectApps, useToolsConnect } from './use-tools-connect'
 import type { ConnectPermission } from './use-tools-connect'
+import { YourAppsSection } from './your-apps-section'
 
 interface ToolsDashboardProps {
   variant?: ToolsVariant
@@ -51,6 +54,25 @@ interface ToolsPageModel {
   readonly permission: ConnectPermission
   readonly connecting: string | null
   readonly onConnect: (app: AppView) => void
+  readonly integrations: ReturnType<typeof useIntegrationsStatus>['data']
+  /** This edition connects apps: false hides the search, the row and both app lists. */
+  readonly appsShown: boolean
+  readonly catalogueShown: boolean
+  readonly developer: DeveloperBlocksState
+  readonly addItems: readonly AddItem[]
+}
+
+/** With no search and no category, the catalogue holds nothing at all. */
+function catalogueIsEmpty({ search, category }: ToolsControls, lists: AppLists): boolean {
+  const unfiltered = search.trim() === '' && category === null
+  return unfiltered && !lists.catalogueLoading && (lists.catalogueTotal ?? 0) === 0 && lists.catalogue.length === 0
+}
+
+/** "Connect an app": to All apps, and the keyboard with it. The search box is above it, out of view by then. */
+function goToAllApps() {
+  const allApps = document.getElementById(ALL_APPS_ID)
+  allApps?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  allApps?.focus({ preventScroll: true })
 }
 
 function useToolsPageModel(): ToolsPageModel {
@@ -60,37 +82,27 @@ function useToolsPageModel(): ToolsPageModel {
   const permission = useCanConnectApps()
   const { connecting, connect } = useToolsConnect()
   const onConnect = useCallback((app: AppView) => connect(app.name, app.displayName), [connect])
-  return { controls, lists, dialogs, permission, connecting, onConnect }
+  const integrationsQuery = useIntegrationsStatus()
+  const integrations = integrationsQuery.data
+  const appsShown = integrations?.edition_disabled !== true
+  const catalogueShown = appsShown && !(integrations?.available === false && catalogueIsEmpty(controls, lists))
+  const developer = useDeveloperBlocks(integrationsQuery.isLoading ? null : integrations?.partner_tools_enabled)
+  const canManage = permission === 'yes'
+  const addItems = addItemsOf({
+    canConnect: canManage && catalogueShown, canManage, developer, onConnectApp: goToAllApps,
+  })
+  return { controls, lists, dialogs, permission, connecting, onConnect, integrations, appsShown, catalogueShown, developer, addItems }
 }
 
-/** Needs connecting, Your apps and All apps: the same in both styles; the sort of Your apps in its heading. */
-function ToolsSections({
-  model,
-  variant,
-  editionDisabled,
-  composioDisabled,
-  partnerToolsEnabled,
-}: {
-  model: ToolsPageModel
-  variant: ToolsVariant
-  editionDisabled: boolean
-  composioDisabled: boolean
-  partnerToolsEnabled?: boolean | null
-}) {
-  const { controls, lists, dialogs, permission, connecting, onConnect } = model
+/** The row of what waits for a sign-in, Your apps, All apps and the developer blocks: the same in both styles. */
+function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: ToolsVariant }) {
+  const { controls, lists, dialogs, permission, connecting, onConnect, appsShown, developer } = model
   const connect = { permission, connecting, onConnect }
-  const hideEmptyCatalogue =
-    composioDisabled &&
-    !lists.catalogueLoading &&
-    controls.search.trim() === '' &&
-    controls.category === null &&
-    (lists.catalogueTotal ?? 0) === 0 &&
-    lists.catalogue.length === 0
   return (
-    <div className="space-y-8 pb-24">
-      {!editionDisabled && (
+    <div className="space-y-8">
+      {appsShown && (
         <>
-          <NeedsConnectingSection apps={lists.needed} viewMode={controls.viewMode} onOpen={dialogs.openDetails} {...connect} />
+          <NeedsConnectingSection apps={lists.needed} onOpen={dialogs.openDetails} {...connect} />
           <YourAppsSection
             apps={lists.connected}
             viewMode={controls.viewMode}
@@ -101,11 +113,7 @@ function ToolsSections({
           />
         </>
       )}
-      <CustomConnectorsSection enabled={partnerToolsEnabled} />
-      <McpConnectorsSection />
-      <TelemetryDatasourcesSection />
-      <CodingSandboxesSection />
-      {!editionDisabled && !hideEmptyCatalogue && (
+      {model.catalogueShown && (
         <CatalogueSection
           apps={lists.catalogue}
           total={lists.catalogueTotal}
@@ -121,6 +129,8 @@ function ToolsSections({
           {...connect}
         />
       )}
+      <DeveloperBlocks developer={developer} canManage={permission === 'yes'} />
+      <FollowHash ready={developer.settled && (!appsShown || (!lists.workspaceLoading && !lists.catalogueLoading))} />
     </div>
   )
 }
@@ -158,30 +168,18 @@ function ClassicToolbar({ controls, fetching }: { controls: ToolsControls; fetch
 
 export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}) {
   const model = useToolsPageModel()
-  const { controls, lists } = model
-  const integrationsQuery = useIntegrationsStatus()
-  const integrationsStatus = integrationsQuery.data
-  const editionDisabled = integrationsStatus?.edition_disabled === true
-  const composioDisabled = integrationsStatus?.available === false
-  const partnerToolsEnabled = integrationsQuery.isLoading ? null : integrationsStatus?.partner_tools_enabled
-  const body = (
-    <ToolsSections
-      model={model}
-      variant={variant}
-      editionDisabled={editionDisabled}
-      composioDisabled={composioDisabled}
-      partnerToolsEnabled={partnerToolsEnabled}
-    />
-  )
+  const { controls, lists, integrations, appsShown } = model
+  const add = <AddMenu items={model.addItems} />
+  const body = <ToolsSections model={model} variant={variant} />
   const modals = <ToolsModals model={model} />
 
   if (variant === 'studio') {
     return (
       <div className="cc-page">
-        <StudioToolsHead />
+        <StudioToolsHead add={add} />
         {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
-        <IntegrationsDisabledCard status={integrationsStatus} />
-        {!editionDisabled && (
+        <IntegrationsDisabledCard status={integrations} />
+        {appsShown && (
           <div className="cc-toolbar">
             <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
             <div className="cc-seg" role="group" aria-label="View">
@@ -202,11 +200,11 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
 
   return (
     <div className="space-y-6">
-      <ClassicToolsHead />
+      <ClassicToolsHead add={add} />
       {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
-      <IntegrationsDisabledCard status={integrationsStatus} />
+      <IntegrationsDisabledCard status={integrations} />
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.2 }} className="space-y-6">
-        {!editionDisabled && <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />}
+        {appsShown && <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />}
         {body}
       </motion.div>
       {modals}

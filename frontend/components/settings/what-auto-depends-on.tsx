@@ -22,8 +22,8 @@
  */
 import { useMemo, useRef } from 'react'
 import { CHECKING, READINESS_TITLE, ReadinessList } from '@/components/proactive/readiness-list'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening, CardsStart } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening, CardsStart } from '@/components/shared/fold/use-card-state'
 import { useReadiness } from '@/hooks/use-readiness'
 import type { Readiness, ReadinessItem, ReadinessState } from '@/lib/proactive/types'
 import { type BrowserVoiceSupport, useBrowserVoiceSupport } from '@/lib/voice/host/use-voice-availability'

@@ -9,10 +9,10 @@
  */
 import { useState } from 'react'
 
-import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { useCardState } from '@/components/settings/parts/use-card-state'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { IconSelector } from '@/components/shared/icon-selector'
 import { PremiumIcon } from '@/components/shared/premium-icon'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'

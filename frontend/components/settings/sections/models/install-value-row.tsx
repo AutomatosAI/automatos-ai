@@ -11,7 +11,7 @@
  */
 import type { ReactNode } from 'react'
 
-import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { LOCKED_BY_ENVIRONMENT, setWhenLine } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'

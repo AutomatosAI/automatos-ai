@@ -1,6 +1,7 @@
 /**
  * PRD-315 3.8, 2.35 — the Marketplace's lists open with as many cards as before, say how much of the list that is, and
  * bring more on asking. The Skills tab is searched from the page's one search box.
+ * PRD-315 4.6, 4.7: a search filters everything a tab shows, and Plugins has no title or featured row of its own.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -26,6 +27,7 @@ import { MarketplaceAgentsTab } from '../marketplace-agents-tab'
 import { MarketplacePlaybooksTab } from '../marketplace-playbooks-tab'
 import { MarketplacePluginsTab } from '../marketplace-plugins-tab'
 import { MarketplaceSkillsTab } from '../marketplace-skills-tab'
+import { NO_ITEM_MATCHES, NO_ITEMS } from '../public/copy'
 
 const items = (count: number, category = 'custom') => Array.from({ length: count }, (_, index) => ({
   id: index + 1, name: `Item ${index + 1}`, description: '', creator_name: null, category, install_count: 0, metadata: {}, steps: [],
@@ -126,6 +128,16 @@ describe('agents and Playbooks', () => {
   })
 })
 
+describe('a search that finds nothing (PRD-315 4.6)', () => {
+  it('says so in Playbooks, and not that there are none', async () => {
+    serverLists([])
+    const { rerenderTab } = renderTab(<MarketplacePlaybooksTab searchQuery="payroll" />)
+    expect(await screen.findByText(NO_ITEM_MATCHES)).toBeInTheDocument()
+    rerenderTab(<MarketplacePlaybooksTab searchQuery="" />)
+    expect(await screen.findByText(NO_ITEMS)).toBeInTheDocument()
+  })
+})
+
 describe('plugins', () => {
   const ALL = Array.from({ length: 130 }, (_, index) => plugin(index + 1))
 
@@ -155,6 +167,26 @@ describe('plugins', () => {
     renderTab(<MarketplacePluginsTab searchQuery="" workspaceId="ws-1" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Writing' }))
     await waitFor(() => expect(api.listPlugins).toHaveBeenLastCalledWith({ category: 'writing', sort: 'popular', page: 1, limit: 100 }))
+  })
+
+  it('has no title and no featured row of its own: a featured plugin leads the list, marked (PRD-315 4.7)', async () => {
+    serverHolds([...ALL.slice(0, 60), plugin(500, { is_featured: true }), ...ALL.slice(60)])
+    renderTab(<MarketplacePluginsTab searchQuery="" workspaceId="ws-1" />)
+    await waitFor(() => expect(plugins()).toBe(20))
+    expect(screen.queryByText('Capabilities Marketplace')).toBeNull()
+    expect(screen.queryByText('Featured Capabilities')).toBeNull()
+    expect(screen.getAllByText(/^Plugin \d+$/).slice(0, 3).map((name) => name.textContent)).toEqual(['Plugin 500', 'Plugin 1', 'Plugin 2'])
+    expect(screen.getAllByRole('img', { name: 'Featured' })).toHaveLength(1)
+  })
+
+  it('leaves a chosen category in the order the server gave', async () => {
+    serverHolds([plugin(1), plugin(2, { is_featured: true })])
+    serverReads({ '/categories': [{ id: 'c-1', slug: 'writing', name: 'Writing', icon: null }] })
+    renderTab(<MarketplacePluginsTab searchQuery="" workspaceId="ws-1" />)
+    const names = () => screen.queryAllByText(/^Plugin \d+$/).map((name) => name.textContent)
+    await waitFor(() => expect(names()).toEqual(['Plugin 2', 'Plugin 1']))
+    fireEvent.click(await screen.findByRole('button', { name: 'Writing' }))
+    await waitFor(() => expect(names()).toEqual(['Plugin 1', 'Plugin 2']))
   })
 
   it('a search looks through what is loaded and says how much that is', async () => {
@@ -196,5 +228,22 @@ describe('skills (PRD-315 2.35)', () => {
     rerenderTab(<MarketplaceSkillsTab searchQuery="slid" workspaceId="ws-1" />)
     expect(screen.queryByText('PDF')).toBeNull()
     expect(screen.getByText('Slides')).toBeInTheDocument()
+  })
+
+  it('the search filters the enabled skills too (PRD-315 4.6)', async () => {
+    const enabled = (id: number, name: string) => ({ ...skill(id, name), skill_id: id, is_enabled: true, enabled_at: null })
+    serverReads({ '/available': { items: [skill(1, 'PDF')] }, '/skills': { items: [enabled(3, 'Invoices'), enabled(4, 'Contracts')] } })
+    const { rerenderTab } = renderTab(<MarketplaceSkillsTab searchQuery="" workspaceId="ws-1" />)
+    for (const name of ['PDF', 'Invoices', 'Contracts']) expect(await screen.findByText(name)).toBeInTheDocument()
+
+    rerenderTab(<MarketplaceSkillsTab searchQuery="invoice" workspaceId="ws-1" />)
+    expect(screen.getByText('Invoices')).toBeInTheDocument()
+    expect(screen.queryByText('Contracts')).toBeNull()
+    expect(screen.queryByText('PDF')).toBeNull()
+    expect(screen.queryByText('No skills found')).toBeNull()
+
+    rerenderTab(<MarketplaceSkillsTab searchQuery="payroll" workspaceId="ws-1" />)
+    expect(screen.getByText('No skills match "payroll"')).toBeInTheDocument()
+    expect(screen.queryByText('Enabled for Workspace')).toBeNull()
   })
 })

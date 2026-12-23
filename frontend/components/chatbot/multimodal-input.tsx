@@ -9,10 +9,11 @@ import { useState, useRef, useEffect, type ChangeEvent, type RefObject } from 'r
 import { Textarea } from '@/components/ui/textarea'
 import { useKeptChatDraft } from '@/lib/enterprise/kept-chat-draft'
 import { useChatSessionStore } from '@/stores/chat-session-store'
-import type { Agent } from './agent-selector'
 import type { VisibilityType, AppUsage } from '@/types'
 
 import { ComposerActions } from './composer-actions'
+import { ModeChips } from './composer-mode-chips'
+import type { ChatModes } from './composer-modes'
 import { AttachmentPicker, AttachmentStrip, type ComposerAttachment, useComposerAttachments } from './composer-attachments'
 
 /** The box grows with its text up to this height (its max-h-[200px] class), then scrolls. */
@@ -37,6 +38,8 @@ export interface MultimodalInputProps {
   usage?: AppUsage
   // PRD-40: Tool icon click handler
   onToolIconClick?: (appName: string) => void
+  /** PRD-315 5.2: Live, Code, Plan and Mission, in the "+" menu; those that are on show as chips above the box. */
+  modes?: ChatModes
 }
 
 /**
@@ -86,6 +89,7 @@ export function MultimodalInput({
   onAgentChange,
   usage,
   onToolIconClick,
+  modes,
 }: MultimodalInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   // PRD-127: ephemeral attachments
@@ -93,7 +97,6 @@ export function MultimodalInput({
   const [input, setInput] = useState('')
   // PRD-277 US-502: enterprise keeps the unsent text across a sign-in (does nothing elsewhere).
   useKeptChatDraft(input, setInput)
-  const [activeAgent, setActiveAgent] = useState<Agent | null>(null)
 
   // Safe input with default
   const safeInput = input || ''
@@ -137,6 +140,7 @@ export function MultimodalInput({
       {/* PRD-127: Ephemeral attachment upload, and the uploaded attachments */}
       <AttachmentPicker attachments={attachments} />
       <AttachmentStrip attachments={attachments} />
+      <ModeChips modes={modes} onTurnedOff={() => textareaRef.current?.focus()} />
 
       <div className={BOX_CLASS}>
         <Textarea
@@ -145,7 +149,7 @@ export function MultimodalInput({
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           placeholder="Send a message..."
-          className="min-h-[60px] max-h-[200px] w-full resize-none rounded-3xl bg-transparent border-0 px-4 pt-4 pb-14 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
+          className="min-h-[60px] max-h-[200px] w-full resize-none rounded-3xl bg-transparent border-0 px-4 pt-4 pb-14 [@media(pointer:coarse)]:pb-16 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
           rows={1}
         />
 
@@ -154,10 +158,9 @@ export function MultimodalInput({
           isStreaming={isStreaming}
           uploading={attachments.uploadQueue.length > 0}
           onAttach={() => attachments.fileInputRef.current?.click()}
+          modes={modes}
           selectedAgentId={selectedAgentId}
           onAgentChange={onAgentChange}
-          onAgentData={setActiveAgent}
-          activeAgent={activeAgent}
           onToolIconClick={onToolIconClick}
           canSend={Boolean(safeInput.trim())}
           stop={stop}

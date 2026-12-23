@@ -27,7 +27,6 @@ vi.mock('@/components/layout/main-layout', () => ({
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
-vi.mock('@/components/local/first-run-nudge', () => ({ FirstRunNudge: () => null }))
 vi.mock('@/components/chatbot/auto-now-rail', () => ({ AutoNowRail: () => null }))
 vi.mock('@/components/chatbot/auto-now-pill', () => ({ AutoNowPill: () => null }))
 vi.mock('@/hooks/use-auto-now', () => ({ useAutoNowOpen: () => [false, () => {}] }))

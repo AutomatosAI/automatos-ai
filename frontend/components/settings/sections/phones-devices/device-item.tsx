@@ -9,7 +9,7 @@
 import { Monitor, Smartphone } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import type { MobileDevice } from '@/hooks/use-mobile-devices'
 
 import { REVOKE, revokeLabel } from './copy'

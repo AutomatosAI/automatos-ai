@@ -10,7 +10,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { useRollbackTheme, useSetDefaultTheme, useUninstallTheme } from '@/hooks/use-installed-themes'
 import type { InstalledTheme } from '@/lib/api-client'
 import { UNREVIEWED_NOT_DEFAULT, canBeDefault } from '@/components/settings/themes/theme-labels'

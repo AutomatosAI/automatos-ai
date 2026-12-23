@@ -6,7 +6,7 @@
  * so; when it failed the card says so, with Retry, and the workspace's card above stays as it is; when the
  * install's row has not been seeded the card says how to add it.
  */
-import { InstallCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { LoadFailed } from '@/components/shared/page/page-parts'

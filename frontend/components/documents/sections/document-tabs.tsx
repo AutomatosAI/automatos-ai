@@ -1,40 +1,38 @@
 'use client'
 
 import { useMemo } from 'react'
-import { Brain, Database, FileText, Image, Search, Upload } from 'lucide-react'
+import { Database, FileText, Search } from 'lucide-react'
 
-import { RAGContextBuilder } from '@/components/context/rag-context-builder'
-import { MultimodalKnowledgePanel } from '@/components/knowledge/MultimodalKnowledgePanel'
 import { FilterTabs, TabsContent, type FilterTab } from '@/components/shared/filter-tabs'
 import { useDocumentTotals } from '@/hooks/use-document-lists'
 import type { SearchResult } from '@/hooks/use-semantic-search-api'
 
 import { DocumentProcessing } from '../document-processing'
+import type { StorageChoice } from '../library/storage-sources'
 import { failedLabel } from '../processing/processing-copy'
 
-import type { OpenedProvider } from './document-provider-view'
 import { documentCounts, type DocumentCounts } from './document-status'
 import { DocumentsLibraryTab } from './documents-library-tab'
 import { DocumentsSearchTab } from './documents-search-tab'
-import { DocumentsUploadTab } from './documents-upload-tab'
+import type { BackendDocument } from './types'
 import type { DocumentActions } from './use-document-actions'
 
 /** The tab whose label carries the count of unfinished documents (PRD-291 §4.11). */
 const PROCESSING_TAB = 'processing'
 
-/** The Documents section's own six tabs (PRD-244: one shared, style-aware strip). Not addresses (PRD-291 §4.10). */
+/**
+ * The Documents section's own three tabs (PRD-244: one shared, style-aware strip; PRD-315 4.12: the page's only row
+ * of tabs). Not addresses (PRD-291 §4.10). Upload is the button in the page's head.
+ */
 const DOCUMENT_TABS: readonly FilterTab[] = [
   { value: 'library', label: 'Library', icon: FileText },
-  { value: PROCESSING_TAB, label: 'Processing', icon: Database },
-  { value: 'multimodal', label: 'Multimodal', icon: Image },
   { value: 'search', label: 'Search', icon: Search },
-  { value: 'rag', label: 'RAG Test', icon: Brain },
-  { value: 'upload', label: 'Upload', icon: Upload },
+  { value: PROCESSING_TAB, label: 'Processing', icon: Database },
 ]
 
 export const DEFAULT_DOCUMENT_TAB = 'library'
 
-/** The six tabs' ids, which a kept tab is checked against (use-kept-choice.ts). */
+/** The three tabs' ids, which a kept tab is checked against (use-kept-choice.ts). */
 export const DOCUMENT_TAB_IDS: readonly string[] = DOCUMENT_TABS.map((tab) => tab.value)
 
 /**
@@ -51,20 +49,22 @@ function processingTab(tab: FilterTab, counts: DocumentCounts | null): FilterTab
 interface DocumentTabsProps {
   readonly tab: string
   readonly onTabChange: (tab: string) => void
+  /** The first page of the documents under the page's team filter. */
+  readonly documents: readonly BackendDocument[]
   /** The page's team filter, or null for all teams. */
   readonly team: string | null
   readonly actions: DocumentActions
   readonly searchResult: SearchResult | null
   readonly onSearchResult: (result: SearchResult) => void
-  readonly onOpenProvider: (provider: OpenedProvider) => void
-  readonly uploading: boolean
-  readonly onDropFiles: (files: FileList) => void
+  /** Where the documents the Library shows are stored. */
+  readonly storage: StorageChoice
+  readonly onStorageChange: (storage: StorageChoice) => void
   readonly onOpenUpload: () => void
   readonly canEdit: boolean
   readonly onRefreshDocuments?: () => Promise<unknown>
 }
 
-/** Library, Processing (with its count), Multimodal, Search, RAG Test and Upload, held in the section's state as before. */
+/** Library, Search and Processing (with its count), held in the section's state. */
 export function DocumentTabs(props: DocumentTabsProps) {
   const { team, actions } = props
   const { data: totals } = useDocumentTotals(team)
@@ -75,7 +75,19 @@ export function DocumentTabs(props: DocumentTabsProps) {
   return (
     <FilterTabs tabs={tabs} value={props.tab} onValueChange={props.onTabChange}>
       <TabsContent value="library" className="space-y-6">
-        <DocumentsLibraryTab team={team} onOpenProvider={props.onOpenProvider} />
+        <DocumentsLibraryTab
+          documents={props.documents}
+          team={team}
+          storage={props.storage}
+          onStorageChange={props.onStorageChange}
+          actions={actions}
+          onOpenUpload={props.onOpenUpload}
+          canEdit={props.canEdit}
+        />
+      </TabsContent>
+
+      <TabsContent value="search" className="space-y-6">
+        <DocumentsSearchTab selected={props.searchResult} onSelect={props.onSearchResult} onOpenDocument={actions.showDetails} />
       </TabsContent>
 
       <TabsContent value="processing" className="space-y-6">
@@ -86,22 +98,6 @@ export function DocumentTabs(props: DocumentTabsProps) {
           onOpenUpload={props.onOpenUpload}
           canEdit={props.canEdit}
         />
-      </TabsContent>
-
-      <TabsContent value="multimodal" className="space-y-6">
-        <MultimodalKnowledgePanel />
-      </TabsContent>
-
-      <TabsContent value="search" className="space-y-6">
-        <DocumentsSearchTab selected={props.searchResult} onSelect={props.onSearchResult} onOpenDocument={actions.showDetails} />
-      </TabsContent>
-
-      <TabsContent value="rag" className="space-y-6">
-        <RAGContextBuilder />
-      </TabsContent>
-
-      <TabsContent value="upload" className="space-y-6">
-        <DocumentsUploadTab uploading={props.uploading} onDropFiles={props.onDropFiles} onOpenUpload={props.onOpenUpload} canEdit={props.canEdit} />
       </TabsContent>
     </FilterTabs>
   )

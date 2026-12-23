@@ -5,7 +5,7 @@
  * (the word says it, the dot's colour only supports it), and "Not reviewed" for a package no signing key
  * verified.
  */
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { NOT_REVIEWED, STATE_LABELS } from '@/lib/modules/labels'
 import type { ModuleRow, ModuleState } from '@/lib/modules/types'
 import { cn } from '@/lib/utils'

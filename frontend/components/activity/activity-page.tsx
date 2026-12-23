@@ -124,7 +124,7 @@ export function ActivityPage() {
         <ViewerNotice />
       </div>
 
-      <ClassicNumbers workforce={workforceStats(liveStats)} vitals={vitals} />
+      <ClassicNumbers workforce={workforceStats(liveStats)} vitals={vitals} period={period} />
 
       <div className="space-y-6">
         {rowShown && <ClassicSectionRow current={section} period={period} />}

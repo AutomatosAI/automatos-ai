@@ -15,7 +15,7 @@
 import { useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from './chips'
+import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { REMOVE, REPLACE, SAVE_KEY, setWhenLine } from './parts-copy'
 import { RefusedLine, SavedWord } from './save-status'
 import { NewSecretForm, RemoveSecretConfirm, SecretState } from './secret-parts'

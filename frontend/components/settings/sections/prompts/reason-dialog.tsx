@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { REASON_MAX_CHARS, makeLive, resetToDefault, rollBack, type PromptVersion } from '@/lib/api/system-prompts'
 

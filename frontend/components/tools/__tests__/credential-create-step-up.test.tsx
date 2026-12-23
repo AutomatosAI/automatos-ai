@@ -1,6 +1,6 @@
 /**
  * The Tools page's two other ways to create a credential, under step-up (orchestrator/api/credentials.py
- * `MANAGERS_STEP_UP`): the New In-Core Connection form (`ConnectorCredentialForm`) and a telemetry datasource's
+ * `MANAGERS_STEP_UP`): the Add a connection form (`ConnectorCredentialForm`) and a telemetry datasource's
  * inline "Create credential" (`InlineCreateCredential`). In SaaS a sign-in older than the limit is refused with
  * HTTP 403 and Clerk's reverification hint; both forms send the create through `useCredentialRequests`, so the
  * person confirms it's them and the create is sent once more, instead of showing the refusal with no way out.
@@ -119,7 +119,7 @@ afterEach(() => {
   vi.resetModules()
 })
 
-describe('Tools → New In-Core Connection under step-up (saas)', () => {
+describe('Tools → Add a connection under step-up (saas)', () => {
   it("a step-up 403 asks the person to confirm it's them, then saves the connection once more", async () => {
     const posts = stubCredentials([json(STEP_UP_BODY, 403), json(CREATED, 201)])
     const onCreated = await saveConnection()

@@ -7,7 +7,7 @@
  * Save stores it. A reader gets no reset. You › Look also has *Save as…*, which names the look as it is now and
  * adds it to the person's saved looks (US-304).
  */
-import { StateChip, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { StateChip, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { findPreset, isEdited, resetMine, resetToPreset } from '@/lib/studio-look/draft'
 import { sameLook } from '@/lib/studio-look/draft-compare'

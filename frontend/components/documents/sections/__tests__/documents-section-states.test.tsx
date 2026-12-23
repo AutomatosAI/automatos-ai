@@ -39,6 +39,10 @@ vi.mock('@/hooks/use-document-api', () => ({
   useDocuments: () => documentsQuery,
 }))
 
+vi.mock('@/hooks/use-document-lists', () => ({
+  useRefreshDocumentLists: () => vi.fn(),
+}))
+
 vi.mock('../use-knowledge-section', () => ({
   useKnowledgeSection: () => 'documents',
 }))
@@ -49,11 +53,8 @@ vi.mock('../use-kept-team-filter', () => ({
 
 vi.mock('../use-document-upload', () => ({
   useDocumentUpload: () => ({
-    fileInputRef: { current: null },
     uploading: false,
-    onFileInputChange: vi.fn(),
     uploadFiles: vi.fn(),
-    uploadFromProvider: vi.fn(),
   }),
 }))
 

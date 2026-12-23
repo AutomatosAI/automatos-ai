@@ -61,21 +61,21 @@ flowchart LR
         CE_Capabilities["CapabilitiesTab"]
         CE_PluginTab["tabs.Plugins"]
         CE_SkillTab["tabs.Skills"]
-        CE_FeaturedBanner["FeaturedBanner"]
+        CE_Shelf["shelf/marketplace-shelf.tsx"]
     end
 
     CE_Homepage --> CE_CategoryTabs
     CE_Homepage --> CE_AgentTab
     CE_Homepage --> CE_PlaybookTab
     CE_Homepage --> CE_Capabilities
-    CE_Homepage --> CE_FeaturedBanner
+    CE_Homepage --> CE_Shelf
 
     NL_Agents --> CE_AgentTab
     NL_Playbooks --> CE_PlaybookTab
     NL_Capabilities --> CE_Capabilities
     NL_Plugins --> CE_PluginTab
     NL_Skills --> CE_SkillTab
-    NL_Featured --> CE_FeaturedBanner
+    NL_Featured --> CE_Shelf
 
     CE_Capabilities --> CE_PluginTab
     CE_Capabilities --> CE_SkillTab
@@ -176,11 +176,11 @@ Frontend role checks use `useSystemRole()` in the agents, playbooks, plugins, an
 
 Visible admin-specific paths include:
 
-- The homepage passes `isAdmin` to `FeaturedShowcaseCard` and displays admin-only featured controls in the featured side rail. The `FeaturedBanner` mutation uses `useToggleFeatured`. [frontend/components/marketplace/marketplace-homepage.tsx:88-90](), [frontend/components/marketplace/marketplace-homepage.tsx:117-148]()
+- The homepage passes `isAdmin` to `FeaturedShowcaseCard` and displays admin-only featured controls in the featured side rail; both are in the shelf that the button at the end of the tabs opens. Its mutation is `useToggleFeatured`. [frontend/components/marketplace/shelf/marketplace-shelf.tsx]()
 - The plugins tab conditionally fetches `/api/admin/plugins/pending` and merges pending plugin summaries into the listed items when `isAdmin` is true. [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-189]()
 - The plugin detail modal posts approval or rejection actions to admin endpoints. [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx:159-187]()
 - `GitHubImportModal` submits the repository URL to `/api/admin/plugins/import-github` and reports import results. The supplied modal excerpt does not show the parent-side role gate, so this endpoint should not be treated as protected solely by the modal UI. [frontend/components/marketplace/github-import-modal.tsx:21-48]()
 
-Sources: [frontend/components/marketplace/marketplace-homepage.tsx:88-90](), [frontend/components/marketplace/marketplace-homepage.tsx:117-148](), [frontend/components/marketplace/marketplace-agents-tab.tsx:88-92](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:69-72](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-189](), [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx:159-187](), [frontend/components/marketplace/github-import-modal.tsx:21-48]()
+Sources: [frontend/components/marketplace/shelf/marketplace-shelf.tsx](), [frontend/components/marketplace/marketplace-agents-tab.tsx:88-92](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:69-72](), [frontend/components/marketplace/marketplace-plugins-tab.tsx:128-189](), [frontend/components/marketplace/marketplace-plugin-detail-modal.tsx:159-187](), [frontend/components/marketplace/github-import-modal.tsx:21-48]()
 
 ---

@@ -84,7 +84,7 @@ flowchart LR
         UserSees["User sees phase, mic status, and call controls"]
     end
     subgraph CodeEntitySpace["Code Entity Space"]
-        ChatModeBar["chat-mode-bar.tsx"]
+        ComposerMenu["composer-menu.tsx"]
         Chat["Chat in chatbot/chat.tsx"]
         LiveVoiceMode["LiveVoiceMode"]
         HostVoice["useHostVoice"]
@@ -92,8 +92,8 @@ flowchart LR
         Controls["LiveCallControls"]
         VoiceTurns["live-voice-turns.ts"]
     end
-    User --> ChatModeBar
-    ChatModeBar --> Chat
+    User --> ComposerMenu
+    ComposerMenu --> Chat
     Chat --> LiveVoiceMode
     LiveVoiceMode --> HostVoice
     HostVoice --> LiveStrip

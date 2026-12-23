@@ -12,8 +12,8 @@
  */
 import { useEffect, useMemo, useRef } from 'react'
 
-import { useCardState } from '@/components/settings/parts/use-card-state'
-import type { CardOpening, CardState, CardsStart } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import type { CardOpening, CardState, CardsStart } from '@/components/shared/fold/use-card-state'
 import type { BillingPlans } from '@/hooks/use-billing-plans'
 import { isPastDue } from './billing-format'
 

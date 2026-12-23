@@ -174,7 +174,7 @@ Sources: [orchestrator/api/documents.py:30-30](), [orchestrator/api/documents.py
 
 ## Child Pages
 
-- [Document Management](#7.1) — DocumentManagement component, upload flow, provider cards, document details, pinning, team scoping
+- [Document Management](#7.1) — DocumentManagement component, upload flow, the storage filter, document details, pinning, team scoping
 - [Document Ingestion Pipeline](#7.2) — Text extraction, chunking, contextual annotation, embedding generation, storage to vector database
 - [Semantic Chunking Strategies](#7.3) — Chunk size, overlap, topic-coherence/adaptive/hierarchical strategies, parent-child expansion
 - [RAG Retrieval System](#7.4) — Hybrid/dense/sparse retrieval, RRF fusion, reranking, retrieval filters, recall evals, context optimizer

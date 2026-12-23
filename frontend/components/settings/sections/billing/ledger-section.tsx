@@ -9,8 +9,8 @@
  */
 import { useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Button } from '@/components/ui/button'
 import { isForbidden, useBillingLedger, type BillingLedger } from '@/hooks/use-billing-ledger'
 import { CREDIT_UNIT } from './billing-format'

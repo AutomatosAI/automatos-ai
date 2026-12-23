@@ -11,8 +11,8 @@
 import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 
 import { GETTING_CODE, GET_CODE, GET_NEW_CODE, PAIR_PHONE_LINE, PAIR_PHONE_TITLE } from './copy'
 import { LiveCode } from './pair-phone-code'

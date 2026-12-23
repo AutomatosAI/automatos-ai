@@ -8,8 +8,8 @@
 import Link from 'next/link'
 import { Code2, Globe, ShoppingBag } from 'lucide-react'
 
-import { OUTLINE_BUTTON, FOCUS_RING } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { OUTLINE_BUTTON, FOCUS_RING } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { cn } from '@/lib/utils'
 import type { Site, SiteType } from '@/lib/sites/types'
 import { NO_SITES, NO_SITES_NEXT, OPEN, SITES_LINE, SITES_TITLE, TYPE_LABEL } from './copy'
