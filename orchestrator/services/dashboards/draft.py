@@ -12,9 +12,10 @@
    workspace's work, as a tick's share of one workspace is), started in the document's order so the hour's trials
    go to the first feeds, and the states are kept in that order. The pieces of database work run one at a time
    (``one_at_a_time``): the request's session is one session, never used by two threads at once. A tool feed
-   goes through the trial path: it counts as a trial (``trial.trial_left``, ``trial.record_trial``: the "feed
+   goes through the trial path: it counts as a trial (``trial.tries_refused``, ``trial.record_trial``: the "feed
    tried" audit row, committed before the app is called) and runs through ``feed_run.run_tool_feed``; past
-   ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` its state is ``unavailable`` with the trial's sentence, and the draft still answers. An automatos or a module feed is
+   the hour's trials (``config.DASHBOARD_FEED_TRIES_PER_HOUR``, and for a server key or an agent its share) its state
+   is ``unavailable`` with the refusal's sentence, and the draft still answers. An automatos or a module feed is
    read now as the caller (``view_reads``).
 
 The answer is ``{"document", "messages"}``: the checked document, and one message, the document with the data
@@ -47,7 +48,7 @@ from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.makers import maker_of
 from services.dashboards.shown import shown_digests
 from services.dashboards.telemetry.runner import run_datasource_feed
-from services.dashboards.trial import note_for, record_trial, too_many_tries, trial_left
+from services.dashboards.trial import note_for, record_trial, tries_refused
 from services.dashboards.view_reads import automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
 from services.page_documents import store
@@ -82,13 +83,13 @@ def draft_base_version(db: Session, caller: PageCaller, dashboard_id: Any) -> Op
     return str(shown.id) if shown is not None else None
 
 
-def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> bool:
-    """Count one tool feed of a draft as a trial: True with its audit row added, False when the workspace has
-    no trial left this hour (nothing written). Does not commit."""
-    if not trial_left(db, caller):
-        return False
-    record_trial(db, caller, feed)
-    return True
+def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> Optional[str]:
+    """Count one tool feed of a draft as a trial: None with its audit row added, or the sentence that refuses the
+    caller one more trial this hour (``trial.tries_refused``; nothing written). Does not commit."""
+    refused = tries_refused(db, caller)
+    if refused is None:
+        record_trial(db, caller, feed)
+    return refused
 
 
 def draft_sources(db: Session, workspace_id: Any, checked: CheckedVersion) -> Dict[str, Dict[str, Any]]:
@@ -109,8 +110,9 @@ def tool_draft_state(feed: Feed, source: Dict[str, Any], outcome: FeedOutcome, n
 async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db_work: DbWork,
                       executor: Optional[Any], now: datetime) -> StateAndNote:
     """One tool or datasource feed of a draft: counted as a trial and run, or ``unavailable`` past the hour's trials."""
-    if not await db_work(admit_draft_feed, caller, feed):
-        return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=too_many_tries(), every=feed.every,
+    refused = await db_work(admit_draft_feed, caller, feed)
+    if refused is not None:
+        return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=refused, every=feed.every,
                         thresholds=feed.thresholds), None
     if feed.kind == KIND_DATASOURCE:
         outcome = await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now)

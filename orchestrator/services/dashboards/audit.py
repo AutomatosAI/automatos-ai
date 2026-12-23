@@ -8,7 +8,8 @@ The acts of this wave: made, version saved, version waiting, approved, refused, 
 deleted, refresh asked (on the dashboard) and feed tried (on no dashboard: its details name the source, the app
 and the action, never a parameter's value or the answer). ``acts_since`` counts an act's rows in the last seconds,
 by the database's clock: the once-a-minute refresh and the hourly limit of trials are read from them.
-``seconds_since_last`` says how long ago the newest of them was, so a refused refresh can say when to ask again.
+``maker_acts_since`` counts those server keys and agents made, all of them or one (the trials' shares, 23 Dec
+2026). ``seconds_since_last`` says how long ago the newest of them was, so a refused refresh can say when to ask again.
 
 Wave 2 (US-204, US-205): a version saved by going back names the version it came from (``restored_from``), and a
 person's read of a dashboard writes "opened" at most once a UTC day (``opened_today``, one query on the index
@@ -28,7 +29,7 @@ from sqlalchemy.orm import Session
 from core.models.dashboards import Dashboard
 from core.models.module_host import PageDocument
 from core.workspaces.audit import AuditLog
-from services.dashboards.makers import maker_details, maker_of
+from services.dashboards.makers import MAKER_KEY_IN_DETAILS, MAKER_KINDS, Maker, maker_details, maker_of
 from services.module_host.module_pages import PageCaller
 
 AUDIT_RESOURCE = "dashboard"
@@ -91,6 +92,18 @@ def acts_since(db: Session, workspace_id: Any, action: str, seconds: int, resour
     return int(rows.scalar() or 0)
 
 
+def maker_acts_since(db: Session, workspace_id: Any, action: str, seconds: int, maker: Optional[Maker] = None) -> int:
+    """How many audit rows of ``action`` server keys and agents made in the workspace in the last ``seconds``, by
+    the database's clock; with ``maker``, that key's or agent's alone (its kind, and its id in the details)."""
+    rows = db.query(func.count(AuditLog.id)).filter(
+        AuditLog.workspace_id == workspace_id, AuditLog.action == action, AuditLog.actor_type.in_(MAKER_KINDS),
+        AuditLog.created_at >= func.now() - timedelta(seconds=seconds))
+    if maker is not None:
+        rows = rows.filter(AuditLog.actor_type == maker.kind,
+                           AuditLog.details[MAKER_KEY_IN_DETAILS]["id"].astext == str(maker.id))
+    return int(rows.scalar() or 0)
+
+
 def seconds_since_last(db: Session, workspace_id: Any, action: str, resource_id: str) -> Optional[float]:
     """How many seconds ago the newest audit row of ``action`` on ``resource_id`` was written, by the database's
     clock, or None when there is none."""
@@ -118,6 +131,6 @@ def opened_today(db: Session, caller: PageCaller, dashboard: Dashboard) -> bool:
 __all__ = [
     "AUDIT_RESOURCE", "DASHBOARD_ACTIONS", "DASHBOARD_CHANGED", "DASHBOARD_DELETED", "DASHBOARD_MADE",
     "DASHBOARD_OPENED", "FEED_TRIED", "REFRESH_ASKED", "RESTORED_FROM", "VERSION_APPROVED", "VERSION_REFUSED",
-    "VERSION_SAVED", "VERSION_WAITING", "acts_since", "audit", "audit_workspace", "opened_today",
+    "VERSION_SAVED", "VERSION_WAITING", "acts_since", "audit", "audit_workspace", "maker_acts_since", "opened_today",
     "seconds_since_last", "versions_named",
 ]
