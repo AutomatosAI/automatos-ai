@@ -157,6 +157,73 @@ function PackSubtitle({
   )
 }
 
+function InstalledPackRow({
+  pack,
+  connections,
+  busy,
+  onDryRun,
+  onEdit,
+  onAttachCredential,
+  onRequestRemove,
+}: {
+  readonly pack: InstalledPackView
+  readonly connections: ConnectorConnectionView[]
+  readonly busy: boolean
+  readonly onDryRun: (pack: InstalledPackView) => void
+  readonly onEdit?: (pack: InstalledPackView) => void
+  readonly onAttachCredential?: (packName: string, credentialId: number) => Promise<boolean>
+  readonly onRequestRemove: (pack: InstalledPackView) => void
+}) {
+  const isModule = Boolean(pack.module_id)
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">{pack.title}</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+            {pack.schema?.endsWith('/v2') ? 'v2' : 'v1'} · {pack.auth_driver || 'generic_api'}
+          </span>
+        </div>
+        <PackSubtitle pack={pack} connections={connections} busy={busy} onAttachCredential={onAttachCredential} />
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onDryRun(pack)}
+          className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
+        >
+          <Play className="h-3 w-3" />
+          Dry-run Read
+        </button>
+        {!isModule && onEdit && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onEdit(pack)}
+            aria-label={`Edit ${pack.name}`}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
+          >
+            <Pencil className="h-3 w-3" />
+            Edit
+          </button>
+        )}
+        {!isModule && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onRequestRemove(pack)}
+            aria-label={`Remove ${pack.name}`}
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ConnectorInstalledPacks({
   packs,
   connections = [],
@@ -192,64 +259,18 @@ export function ConnectorInstalledPacks({
         <NoneYet text={NO_CONNECTORS} action={ADD_CONNECTOR} onAdd={onAdd} />
       ) : (
         <div className="space-y-2">
-          {packs.map((pack) => {
-            const isModule = Boolean(pack.module_id)
-            return (
-              <div
-                key={pack.name}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">{pack.title}</span>
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                      {pack.schema?.endsWith('/v2') ? 'v2' : 'v1'} · {pack.auth_driver || 'generic_api'}
-                    </span>
-                  </div>
-                  <PackSubtitle
-                    pack={pack}
-                    connections={connections}
-                    busy={busy}
-                    onAttachCredential={onAttachCredential}
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onDryRun(pack)}
-                    className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
-                  >
-                    <Play className="h-3 w-3" />
-                    Dry-run Read
-                  </button>
-                  {!isModule && onEdit && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onEdit(pack)}
-                      aria-label={`Edit ${pack.name}`}
-                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      Edit
-                    </button>
-                  )}
-                  {!isModule && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setRemoving(pack)}
-                      aria-label={`Remove ${pack.name}`}
-                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )
-          })}
+          {packs.map((pack) => (
+            <InstalledPackRow
+              key={pack.name}
+              pack={pack}
+              connections={connections}
+              busy={busy}
+              onDryRun={onDryRun}
+              onEdit={onEdit}
+              onAttachCredential={onAttachCredential}
+              onRequestRemove={setRemoving}
+            />
+          ))}
         </div>
       )}
       {removing && (
