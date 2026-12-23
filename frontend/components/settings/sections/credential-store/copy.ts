@@ -104,8 +104,13 @@ export function usedByChange(names: readonly string[]): string {
 
 // ===== Add =====
 export const ADD_TITLE = 'Add a credential'
-export const ADD_LINE = 'Choose the type of service, then fill in its fields. Values are encrypted when saved.'
+export const ADD_LINE = 'Only credential types used by Automatos features are offered here. Existing saved credentials of any type can still be opened and edited.'
 export const TYPE_PLACEHOLDER = 'Choose a type'
+export const TYPE_FILTER_PLACEHOLDER = 'Filter types (e.g. postgres, telemetry, ssh)…'
+export const MODEL_KEYS_HINT = 'AI model keys (OpenAI, Anthropic, Gemini, Bedrock) are managed in'
+export const MODEL_KEYS_LINK_LABEL = 'Settings → Models'
+export const TOOLS_LINK_LABEL = 'Tools & Integrations'
+export const CHANNELS_LINK_LABEL = 'Settings → Channels'
 export const TYPES_FAILED = 'The credential types could not be read. Try again in a moment.'
 export const NO_TYPES = 'This install offers no credential type.'
 export const CREATE = 'Create credential'

@@ -22,6 +22,10 @@ export interface CredentialType {
   is_active: boolean
   created_at: string
   updated_at: string
+  /** PRD-318 US-303 (D3): server-computed use group for the Add list. */
+  use_group?: string | null
+  use_group_label?: string | null
+  offer_in_add?: boolean
 }
 
 export interface CredentialFieldDefinition {

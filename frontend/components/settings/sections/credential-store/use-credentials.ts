@@ -26,7 +26,7 @@ const ROOT = ['credential-store'] as const
 
 const listKey = (workspaceId: string | null) => [...ROOT, 'list', workspaceId] as const
 const detailKey = (workspaceId: string | null, id: number) => [...ROOT, 'detail', workspaceId, id] as const
-const TYPES_KEY = [...ROOT, 'types'] as const
+const typesKey = (workspaceId: string | null) => [...ROOT, 'types', workspaceId] as const
 
 async function readAll(): Promise<CredentialRow[]> {
   return (await listAllCredentials({ active_only: true })) as CredentialRow[]
@@ -38,8 +38,9 @@ export function useCredentialList() {
 }
 
 export function useCredentialTypes() {
+  const { workspaceId } = useWorkspace()
   return useQuery<CredentialType[], ApiHttpError>({
-    queryKey: TYPES_KEY,
+    queryKey: typesKey(workspaceId),
     queryFn: async () => {
       const types = await listCredentialTypes({ active_only: true })
       if (!Array.isArray(types)) throw new Error('Unexpected answer from the credential types')

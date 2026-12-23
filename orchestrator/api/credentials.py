@@ -125,22 +125,40 @@ def _check_credential_workspace(cred, ctx: RequestContext) -> None:
 async def list_credential_types(
     category: Optional[str] = Query(None, description="Filter by category"),
     active_only: bool = Query(True, description="Only active types"),
+    addable_only: bool = Query(False, description="Only types offered in the Add list"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     store: CredentialStore = Depends(get_credential_store)
 ):
     """
     List all available credential types.
-    Returns all 400+ credential type definitions for dynamic form generation.
+    Returns credential type definitions annotated with their PRD-318 US-303 use group.
     """
     set_request_id(str(uuid.uuid4()))
-    
+
     try:
+        from core.credentials.type_uses import use_group_for_type, workspace_reads_model_keys
+
+        include_models = workspace_reads_model_keys(ctx.workspace_id)
         types = store.list_credential_types(category=category, active_only=active_only)
-        return [CredentialTypeResponse.model_validate(t) for t in types]
-    
+        responses: List[CredentialTypeResponse] = []
+        for cred_type in types:
+            item = CredentialTypeResponse.model_validate(cred_type)
+            group = use_group_for_type(
+                cred_type.name,
+                cred_type.schema_definition,
+                include_model_keys=include_models,
+            )
+            if group is not None:
+                item.use_group, item.use_group_label = group
+                item.offer_in_add = True
+            if addable_only and not item.offer_in_add:
+                continue
+            responses.append(item)
+        return responses
+
     except Exception as e:
         logger.error(f"Failed to list credential types: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from e
 
 
 @router.get("/types/categories", response_model=List[str])

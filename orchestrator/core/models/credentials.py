@@ -215,6 +215,10 @@ class CredentialTypeResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # PRD-318 US-303 (D3): server-computed use group for the Add list (all 425 remain active/editable).
+    use_group: Optional[str] = None
+    use_group_label: Optional[str] = None
+    offer_in_add: bool = False
     
     @field_validator('schema_definition', mode='before')
     @classmethod

@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * The "Add a connection" form for `/tools` (PRD-296 Wave 4).
+ * The "Add a connection" form for `/tools` (PRD-296 Wave 4 & PRD-318 US-303.4).
  *
- * Lets workspace admins create direct-auth credentials (GitHub App, GitHub PAT,
- * Generic API key, HTTP Basic, mTLS client cert, AWS IAM workload identity)
+ * Lets workspace admins create direct-auth credentials that custom connectors and coding
+ * sandboxes actually accept (GitHub App, Generic API Key / Bearer Token, HTTP Basic Auth)
  * directly inside Tools & Integrations without leaving the page. Saving goes through step-up
  * (`useCredentialRequests`): a hosted person whose sign-in is old confirms it's them.
  */
@@ -37,8 +37,8 @@ interface DriverSpec {
 export const DIRECT_AUTH_DRIVERS: readonly DriverSpec[] = [
   {
     typeName: 'github_app',
-    label: 'GitHub App (Recommended for Repos & Sandboxes)',
-    hint: 'Mints 1-hour installation tokens inside your boundary for both API packs and Git Proxy pushes.',
+    label: 'GitHub App (Custom Connectors & Coding Sandboxes)',
+    hint: 'For GitHub custom connectors and coding sandboxes: mints 1-hour installation tokens inside your boundary.',
     fields: [
       { key: 'app_id', label: 'App ID', kind: 'text', required: true, placeholder: '123456' },
       { key: 'installation_id', label: 'Installation ID', kind: 'text', required: true, placeholder: '98765432' },
@@ -48,17 +48,9 @@ export const DIRECT_AUTH_DRIVERS: readonly DriverSpec[] = [
     ],
   },
   {
-    typeName: 'github_api',
-    label: 'GitHub Personal Access Token',
-    hint: 'Direct bearer token for GitHub API or sandbox repository access.',
-    fields: [
-      { key: 'access_token', label: 'Personal Access Token', kind: 'password', required: true, placeholder: 'github_pat_... or ghp_...' },
-    ],
-  },
-  {
     typeName: 'generic_api',
-    label: 'Generic API Key / Bearer Token',
-    hint: 'Works with custom declarative HTTP packs (v1/v2) over HTTPS.',
+    label: 'Generic API Key / Bearer Token (Custom Connectors)',
+    hint: 'For custom connectors calling an HTTPS API with a Bearer token or custom header.',
     fields: [
       { key: 'base_url', label: 'Base URL (HTTPS)', kind: 'text', required: true, placeholder: 'https://api.example.com' },
       { key: 'api_key', label: 'API Key or Bearer Token', kind: 'password', required: true, placeholder: 'sk-...' },
@@ -68,34 +60,12 @@ export const DIRECT_AUTH_DRIVERS: readonly DriverSpec[] = [
   },
   {
     typeName: 'http_basic_auth',
-    label: 'HTTP Basic Auth',
-    hint: 'Username & password or API token over HTTPS (e.g. Jira Cloud, internal APIs).',
+    label: 'HTTP Basic Auth (Custom Connectors)',
+    hint: 'For custom connectors calling an HTTPS API with username and password or API token (e.g. Jira Cloud, internal APIs).',
     fields: [
       { key: 'base_url', label: 'Base URL (HTTPS)', kind: 'text', required: true, placeholder: 'https://your-org.atlassian.net' },
       { key: 'username', label: 'Username / Email', kind: 'text', required: true, placeholder: 'bot@example.com' },
       { key: 'password', label: 'Password / API Token', kind: 'password', required: true },
-    ],
-  },
-  {
-    typeName: 'mtls_client_cert',
-    label: 'Mutual TLS (mTLS) Client Certificate',
-    hint: 'Client certificate & private key for internal zero-trust endpoints.',
-    fields: [
-      { key: 'client_cert_pem', label: 'Client Certificate (PEM)', kind: 'textarea', required: true, placeholder: 'Paste PEM-encoded client certificate' },
-      { key: 'client_key_pem', label: 'Client Private Key (PEM)', kind: 'textarea', required: true, secret: true, placeholder: 'Paste PEM-encoded client private key' },
-      { key: 'ca_bundle_pem', label: 'CA Bundle (PEM, optional)', kind: 'textarea', placeholder: 'Paste PEM-encoded CA bundle (optional)' },
-      { key: 'allowed_host', label: 'Allowed Host (optional)', kind: 'text', placeholder: 'internal.corp.example' },
-    ],
-  },
-  {
-    typeName: 'aws_iam_workload_identity',
-    label: 'AWS IAM Workload Identity (SigV4)',
-    hint: 'Short-lived STS role assumption for AWS services without static access keys.',
-    fields: [
-      { key: 'service', label: 'AWS Service', kind: 'text', required: true, placeholder: 's3' },
-      { key: 'region', label: 'AWS Region', kind: 'text', required: true, placeholder: 'eu-west-2' },
-      { key: 'role_arn', label: 'IAM Role ARN', kind: 'text', required: true, placeholder: 'arn:aws:iam::123456789012:role/automatos' },
-      { key: 'allowed_host', label: 'Allowed Host (optional)', kind: 'text', placeholder: 's3.eu-west-2.amazonaws.com' },
     ],
   },
 ]

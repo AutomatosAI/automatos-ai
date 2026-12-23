@@ -22,7 +22,7 @@ import { BackLink } from './back-link'
 import { BridgeNoteView } from './bridge-note'
 import { ADD_LINE, ADD_TITLE, CREATE, CREATING, DONE, NO_TYPES, RETRY, TYPES_FAILED } from './copy'
 import { bridgeNoteOf, type BridgeNote } from './credential-commands'
-import { AddMeta } from './add-meta'
+import { AddMeta, addableTypesOf } from './add-meta'
 import { openCredentialHref } from './credential-list-row'
 import { ExternalSourceFields, SourceKindSelector } from './external-source-fields'
 import { useAddForm } from './use-add-form'
@@ -78,10 +78,11 @@ function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
 
 export function CredentialAdd() {
   const types = useCredentialTypes()
+  const addable = types.data ? addableTypesOf(types.data) : null
   return (
     <div className="flex flex-col gap-4" data-testid="credential-add-open">
       <BackLink />
-      {types.data && (types.data.length === 0
+      {types.data && addable && (addable.length === 0
         ? <p role="status" className="m-0 text-[13px] text-muted-foreground">{NO_TYPES}</p>
         : <AddForm types={types.data} />)}
       {types.isError && !types.data && (
