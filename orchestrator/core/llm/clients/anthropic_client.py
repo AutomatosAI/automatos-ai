@@ -611,7 +611,7 @@ class AnthropicProvider(BaseLLMProvider):
             model=response.model,
             provider="anthropic",
             tool_calls=tool_calls or None,
-            finish_reason=response.stop_reason,
+            finish_reason="length" if response.stop_reason == "max_tokens" else response.stop_reason,
             reasoning_blocks=answer_blocks(response.content) if keep_thinking else None,
         )
 
