@@ -16,14 +16,13 @@ from core.credentials.encryption import EncryptionKeyError, get_encryption_servi
 from core.models.dashboards import (
     DATASOURCE_NAME_MAX,
     Dashboard,
-    DashboardFeedValue,
     TelemetryDatasource,
 )
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PAGE_SHOWN, PAGE_WAITING, PageDocument
 from services.a2ui_pages.document import feeds_of
 from services.dashboards.access import DASHBOARD_PAGE, check_manager
 from services.dashboards.audit import audit_workspace
-from services.dashboards.feed_rows import STATUS_PENDING, utc_now
+from services.dashboards.feed_rows import STATUS_PENDING, locked_rows, utc_now
 from services.dashboards.feeds.definition import EVERY_MAX_SECONDS, KIND_DATASOURCE, Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_NOT_CONNECTED, STATUS_UNAVAILABLE, FeedProblem
 from services.dashboards.telemetry.adapters import (
@@ -450,42 +449,33 @@ def _purge_dependent_cache(
     error_msg: Optional[str] = None,
     clear_next_run: bool = False,
 ) -> int:
-    """Lock and clear cached ``dashboard_feed_values`` for feeds pointing at ``datasource_id``."""
+    """Lock and clear cached ``dashboard_feed_values`` for feeds pointing at ``datasource_id``. The rows are
+    locked in one query in ``(dashboard_id, feed_key)`` order (``feed_rows.locked_rows``), the order a save takes
+    them in."""
+    from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
+
     _, pairs = _dependent_feeds(db, workspace_id, datasource_id, include_waiting=False)
     if not pairs:
         return 0
     purged = 0
-    for dash_id, feed_key in sorted(set(pairs), key=lambda p: (str(p[0]), p[1])):
-        row = (
-            db.query(DashboardFeedValue)
-            .filter(
-                DashboardFeedValue.workspace_id == workspace_id,
-                DashboardFeedValue.dashboard_id == dash_id,
-                DashboardFeedValue.feed_key == feed_key,
-            )
-            .with_for_update()
-            .first()
-        )
-        if row is not None:
-            from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
-
-            resolve_firing_alert_row(db, row, now, reason=error_msg or "Datasource configuration changed.")
-            row.data = None
-            row.status = status_to
-            row.fetched_at = None
-            row.duration_ms = None
-            row.tried_at = None
-            row.error = error_msg
-            row.failures = 0
-            row.next_run_at = None if clear_next_run else now
-            row.alert_status = None
-            row.alert_pending_since = None
-            row.alert_active_fired_at = None
-            row.alert_cooldown_until = None
-            row.alert_clean_ticks = 0
-            row.alert_active_task_id = None
-            row.alert_active_room_id = None
-            purged += 1
+    for row in locked_rows(db, workspace_id, pairs).values():
+        resolve_firing_alert_row(db, row, now, reason=error_msg or "Datasource configuration changed.")
+        row.data = None
+        row.status = status_to
+        row.fetched_at = None
+        row.duration_ms = None
+        row.tried_at = None
+        row.error = error_msg
+        row.failures = 0
+        row.next_run_at = None if clear_next_run else now
+        row.alert_status = None
+        row.alert_pending_since = None
+        row.alert_active_fired_at = None
+        row.alert_cooldown_until = None
+        row.alert_clean_ticks = 0
+        row.alert_active_task_id = None
+        row.alert_active_room_id = None
+        purged += 1
     db.flush()
     return purged
 

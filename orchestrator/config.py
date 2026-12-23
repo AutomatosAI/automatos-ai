@@ -136,6 +136,13 @@ def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) 
     return default
 
 
+def _worker_count() -> int:
+    """``WEB_CONCURRENCY``, uvicorn's worker processes, as a whole number of at least 1: unset, 0 or anything but
+    digits is one process (the entrypoint resolves 0 and ``auto`` before the server starts). Never raises."""
+    raw = (os.getenv("WEB_CONCURRENCY") or "").strip()
+    return max(1, int(raw)) if raw.isascii() and raw.isdigit() else 1
+
+
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
@@ -2691,8 +2698,20 @@ class Config:
     DASHBOARD_FEED_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_FEED_TIMEOUT_SECONDS", "30"))
     # The most tool feeds the shown dashboards of one workspace may hold; a save past it is refused.
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
+    # The largest answer from an app a tool feed shapes, in bytes as JSON (default 5 MiB, as a telemetry
+    # response's cap); past it the run has failed with a sentence, and the shape is never applied.
+    DASHBOARD_FEED_MAX_ANSWER_BYTES: int = int(os.getenv("DASHBOARD_FEED_MAX_ANSWER_BYTES", str(5 * 1024 * 1024)))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # How many tool feeds the feeds job runs at once in one tick, across workspaces, and of one workspace. Each run
+    # holds a database session of its own while it waits on the app (pool: 10, overflow 20 per process), so 10 at
+    # once leaves most of the pool to requests; 5 of one workspace lets its 10 claimed feeds run in two waves.
+    DASHBOARD_FEEDS_AT_ONCE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE", "10"))
+    DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", "5"))
+    # After this many failed runs in a row a tool feed is no longer run on its timer: its data is kept, its tile says
+    # so, and the dashboard's managers are told once; a refresh of the dashboard runs it again. Before it, each
+    # failure waits twice as long as the one before (feed_claims.backoff_seconds).
+    DASHBOARD_FEED_STOP_AFTER_FAILURES: int = int(os.getenv("DASHBOARD_FEED_STOP_AFTER_FAILURES", "8"))
     # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
     # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
     DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"
@@ -2710,10 +2729,18 @@ class Config:
     DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
     # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
     DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # The longest one run of a live (datasource) feed may take in the telemetry ticker, its reads included, in
+    # seconds; past it the run has failed and the tick goes on. Longer than DASHBOARD_TELEMETRY_TIMEOUT_SECONDS, so
+    # the query's own timeout comes first.
+    DASHBOARD_LIVE_FEED_DEADLINE_SECONDS: int = int(os.getenv("DASHBOARD_LIVE_FEED_DEADLINE_SECONDS", "15"))
     # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
     DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
     # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
     DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # uvicorn's worker processes in this server (PRD-262 US-029: the image's ENV, envs/api.defaults, resolved by
+    # docker-entrypoint.sh). Read here so the code can tell one process from several: a dashboard's live stream
+    # needs Redis to reach every worker's viewers, and is refused with several workers and no Redis.
+    WEB_CONCURRENCY: int = _worker_count()
     # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
     DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
     # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).

@@ -98,7 +98,7 @@ Sources:
 
 The default `DocumentProcessor` configuration sets both the recursive text splitter and the Python code splitter to `chunk_size=1000` and `chunk_overlap=200` [orchestrator/modules/rag/ingestion/manager.py:159-166](). For the recursive splitter, the length function is `len`, so these values are character-based in that configuration [orchestrator/modules/rag/ingestion/manager.py:159-162]().
 
-Separately, the RAG configuration model defines `chunk_size`, `min_chunk_size`, and `max_chunk_size` fields [orchestrator/modules/rag/service.py:162-168](). The context API’s `RAGConfigCreate` request model defaults to `chunk_size=1000` and `chunk_overlap=200`; the update model makes both fields optional [orchestrator/api/context.py:29-45](). These settings are distinct configuration surfaces: the shown `DocumentProcessor` constructor establishes its own splitter defaults, while the API models describe configurable RAG settings.
+Separately, the RAG configuration model defines `chunk_size`, `min_chunk_size`, and `max_chunk_size` fields [orchestrator/modules/rag/service.py:162-168](). These settings are distinct configuration surfaces: the shown `DocumentProcessor` constructor establishes its own splitter defaults.
 
 | Setting | Shown default or behavior | Code location |
 |---|---|---|
@@ -107,12 +107,10 @@ Separately, the RAG configuration model defines `chunk_size`, `min_chunk_size`, 
 | Python code splitter size | 1,000 | [orchestrator/modules/rag/ingestion/manager.py:163-166]() |
 | Python code splitter overlap | 200 | [orchestrator/modules/rag/ingestion/manager.py:163-166]() |
 | RAG configuration size fields | `chunk_size`, `min_chunk_size`, `max_chunk_size` | [orchestrator/modules/rag/service.py:162-168]() |
-| Context API create defaults | `chunk_size=1000`, `chunk_overlap=200` | [orchestrator/api/context.py:29-34]() |
 
 Sources:
 - [orchestrator/modules/rag/ingestion/manager.py:159-166]()
 - [orchestrator/modules/rag/service.py:162-168]()
-- [orchestrator/api/context.py:29-45]()
 
 ---
 

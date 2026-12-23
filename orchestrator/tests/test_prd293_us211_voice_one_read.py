@@ -57,6 +57,7 @@ ALL_SET = [
 def _gates(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(live_billing, "has_credits", lambda db, workspace_id: True)
+    monkeypatch.setattr(live_billing, "under_month_cap", lambda db, workspace_id: True)
     monkeypatch.setattr(live_settings, "voice_live_enabled", lambda: True)
     monkeypatch.setattr(live_settings, "retell_credentials", lambda: RetellCredentials(API_KEY, SIGNING_KEY, AGENT_ID))
     monkeypatch.setattr(voice_meter, "monthly_meter", lambda db, workspace_id: MeterReading(0, 0, 10))

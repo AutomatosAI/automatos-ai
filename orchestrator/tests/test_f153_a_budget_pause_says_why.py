@@ -128,6 +128,35 @@ def test_session_lane_rows_are_not_spend(mission):
     assert mission.run.state == "running"
 
 
+def _book_planning(mission, dollars, tokens, lane="planner"):
+    """A planner's call: booked to the Mission, and never on ``run.tokens_used``, which counts its steps."""
+    counted = mission.run.tokens_used
+    _book(mission, dollars, tokens, lane=lane)
+    mission.run.tokens_used = counted
+
+
+def test_planning_counts_against_the_missions_own_budget(mission):
+    """PRD-307 (the owner's decision, 22 Dec 2026): what it cost to plan the Mission is part of its spend."""
+    mission.run.config = {"cost_ceiling": 2.5}
+    _book(mission, 1.0, 20_000)
+    _dispatch(mission)
+    assert mission.run.state == "running"
+    _book_planning(mission, 1.6, 9_000)
+    _dispatch(mission)
+    assert (mission.run.state, mission.run.stop_reason) == ("paused", "budget_exhausted")
+    assert mission.run.stop_detail == "Paused: spent $2.60 of the $2.50 budget — raise the budget or resume"
+
+
+@pytest.mark.parametrize("lane", ["planner", "heartbeat"])
+def test_plannings_tokens_never_hide_a_steps_call_that_is_not_booked_yet(mission, lane):
+    from modules.coordination.dispatcher import MissionDispatcher
+
+    _book_planning(mission, 0.01, NEWSROOM_TOKENS, lane=lane)
+    _record(mission, 40_000)  # a step's tokens, before ``llm_usage`` holds its calls
+    spent = MissionDispatcher._cost_used_usd(mission.run, mission.db)
+    assert spent == pytest.approx(0.01 + price_total_tokens_usd(None, None, 40_000))
+
+
 def test_resuming_clears_the_pause_and_raises_the_budget_to_twice_the_spend(mission):
     from modules.tools.discovery.handlers_missions import resume_mission
 

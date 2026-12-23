@@ -57,6 +57,7 @@ def local(monkeypatch):
 
 def _gates(monkeypatch, *, platform=True, creds=ARMED, reading=NOTHING_USED, credits=True):
     monkeypatch.setattr(live_billing, "has_credits", lambda db, workspace_id: credits)
+    monkeypatch.setattr(live_billing, "under_month_cap", lambda db, workspace_id: True)
     monkeypatch.setattr(live_settings, "voice_live_enabled", lambda: platform)
     monkeypatch.setattr(live_settings, "retell_credentials", lambda: creds)
     monkeypatch.setattr(voice_meter, "monthly_meter", lambda db, workspace_id: reading)
@@ -182,7 +183,7 @@ def test_the_route_is_a_plain_def_off_the_event_loop():
 
 
 def test_live_unavailable_reason_follows_the_mints_order():
-    every = dict(plan_allows=True, credits_allow=True, platform_enabled=True, armed=True,
+    every = dict(plan_allows=True, credits_allow=True, month_cap_allows=True, platform_enabled=True, armed=True,
                  workspace_enabled=True, cap_allows=True)
     assert availability.live_unavailable_reason(availability.LiveGates(**every)) is None
     assert availability.live_unavailable_reason(availability.LiveGates(**{**every, "cap_allows": False})) == (
@@ -192,6 +193,8 @@ def test_live_unavailable_reason_follows_the_mints_order():
     assert availability.live_unavailable_reason(availability.LiveGates(**no_credits_or_platform)) == (
         availability.LIVE_REASON_NO_CREDITS
     )
+    at_its_month_cap = {**every, "month_cap_allows": False, "platform_enabled": False}
+    assert availability.live_unavailable_reason(availability.LiveGates(**at_its_month_cap)) == "workspace_cap_reached"
     nothing = {name: False for name in every}
     assert availability.live_unavailable_reason(availability.LiveGates(**nothing)) == availability.LIVE_REASON_PLAN
 

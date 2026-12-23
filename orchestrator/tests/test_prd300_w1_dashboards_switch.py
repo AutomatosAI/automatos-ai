@@ -41,7 +41,9 @@ TRY = "/api/dashboards/feeds/try"
 # back to it.
 DRAFT = "/api/dashboards/draft"
 STARTERS = "/api/dashboards/starters"
-AWAITING = {("POST", TRY), ("POST", DRAFT)}
+# The routes that await: the trial and the draft, and the data read, which reads off the event loop and then notes
+# on this worker's live hub that a page reads it on its timer (``api.dashboards.get_dashboard_data``).
+AWAITING = {("POST", TRY), ("POST", DRAFT), ("GET", "/api/dashboards/{dashboard_id}/data")}
 STATIC_PATHS = ("/api/dashboards/catalogue", "/api/dashboards/sources", TRY, DRAFT, STARTERS)
 ROUTES = (
     ("GET", "/api/dashboards", MEMBER),

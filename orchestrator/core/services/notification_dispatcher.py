@@ -157,6 +157,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "agent_error",
         # PRD-308 Wave 4: a live dashboard threshold alert fired (links to /dashboards/{id}).
         "dashboard_alert_fired",
+        # PRD-300: a dashboard's tool feed failed so many times in a row that its timer stopped running it; once
+        # per stop, to the workspace's managers (links to /dashboards/{id}; services/dashboards/feed_stopped.py).
+        "dashboard_feed_stopped",
     }
 )
 
@@ -245,6 +248,12 @@ def _live_destination(pref: dict[str, Any]) -> Optional[str]:
     return None if destination == "silent" else destination
 
 
+def _undelivered(prefs: list[dict[str, Any]], user_id: Optional[int]) -> bool:
+    """Whether a notice that went nowhere should have: a row is on, and its reader hasn't been told already."""
+    return any(destination is not None and not already_told(target_of(pref, destination, user_id))
+               for pref, destination in ((pref, _live_destination(pref)) for pref in prefs))
+
+
 def _returned_id(result: Any) -> Optional[str]:
     """The id an ``INSERT … RETURNING id`` gave back, as a string; None when it gave none."""
     scalar = getattr(result, "scalar", None)
@@ -297,7 +306,7 @@ class NotificationDispatcher:
         destination that was actually fired (``in_app``, ``telegram``,
         ``slack``, ``webhook``, ``channel:<uuid>``, ``push``). Silent and failed
         destinations are not included; a failed outside send's bell row is (``in_app``). An event a ``holding`` block keeps back
-        goes nowhere and says so (``held_back``).
+        goes nowhere and says so (``held_back``), and so does one that every destination failed (``undelivered``).
 
         PRD-289 Wave 4: a ``room_mention`` goes nowhere (``ROOM_MENTION_EVENT``): no bell row, no
         channel, no push; its own announcer is the one path for a mention.
@@ -328,6 +337,8 @@ class NotificationDispatcher:
         dispatched, notification_id = await self._deliver(notice, prefs)
         if self._push(notice, notification_id, quiet):
             dispatched = [*dispatched, _PUSH]
+        if not dispatched and _undelivered(prefs, notice.user_id):
+            return {"dispatched_to": [], "undelivered": True}
         return {"dispatched_to": dispatched}
 
     # ------------------------------------------------------- dispatch steps

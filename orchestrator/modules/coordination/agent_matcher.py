@@ -30,6 +30,8 @@ edit names one agent; F142 (c)) ALWAYS wins, regardless of score and threshold.
 A role string never pins: a role word or a shared name is routed by capability.
 
 Threshold: 0.4 minimum score to be considered a match (overrides bypass it).
+It is read as if the agent were free: being busy lowers an agent's rank, never
+whether it fits (#2102: a step no agent fits fails, and busy passes).
 
 Source: PRD-82A Section 12 (US-010), PRD-102 Section 6.2, PRD-164 S2 (Q21)
 """
@@ -135,6 +137,8 @@ class MatchResult:
     # PRD-164 S2 — human-readable reason + explicit-override flag (PRD-163 S4)
     reason: str = ""
     is_override: bool = False
+    # #2102: the score had the agent nothing else running (None: it is total_score)
+    free_score: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -202,8 +206,8 @@ class AgentMatcher:
             candidates_str,
         )
 
-        best = ranked[0]
-        if not best.is_override and best.total_score < MATCH_THRESHOLD:
+        best = next((r for r in ranked if r.is_override or _score_when_free(r) >= MATCH_THRESHOLD), None)
+        if best is None:
             logger.warning(
                 "AgentMatcher: no agent met threshold %.2f for task %s (role=%s, tools=%s)",
                 MATCH_THRESHOLD,
@@ -604,6 +608,11 @@ def _build_history_map(
     return result
 
 
+def _score_when_free(result: MatchResult) -> float:
+    """``result``'s score had its agent nothing else running."""
+    return result.total_score if result.free_score is None else result.free_score
+
+
 def _score_agent(
     *,
     agent: Agent,
@@ -671,6 +680,8 @@ def _score_agent(
     if field_score is not None:
         total += WEIGHT_FIELD_SIGNAL * field_score
         weight_sum += WEIGHT_FIELD_SIGNAL
+    # From the unrounded total, and rounded as total_score is: an agent that fits when free fits while busy.
+    free_total = (total + WEIGHT_AVAILABILITY * (1.0 - availability_score)) / weight_sum
     total /= weight_sum
 
     reason = _compose_reason(
@@ -699,6 +710,7 @@ def _score_agent(
         field_signal=round(field_score, 4) if field_score is not None else None,
         reason=reason,
         is_override=is_override,
+        free_score=round(free_total, 4),
     )
 
 

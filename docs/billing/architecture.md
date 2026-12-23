@@ -43,6 +43,7 @@ Migrations: `prd265_credit_ledger` (W1), `prd265_billing` (W2, already applied i
 2. **The gate** (`credits/gate.py`, called by `LLMManager` before every model call):
    - Waved through: own-key calls (`is_byok`), the local edition, overhead, allowance plans (enterprise), and free owners' workspaces.
    - Otherwise the workspace needs spendable credits, or the call raises `CreditsExhaustedError` (`error_code = "credits_exhausted"`, which the chat renders as the paused banner).
+   - A product's workspace also has a monthly cap (`credits/caps.py`, PRD-274): the smaller of the owner's credits and the cap left is the budget, and at the cap the call raises `WorkspaceCapReachedError` (`workspace_cap_reached`). It is a budget, not a hard ceiling: asks running at once can each spend what was left when they started. A workspace reset keeps the month's spend.
    - Inside an **ask** (`credits/asks.py`: a chat turn, or a run of a mission, Task, heartbeat or playbook), the balance read at the first call is the ask's budget. Once the ask's running cost reaches it, the next call stops.
 3. **Recording:** `LLMManager._record_usage` writes the `llm_usage` row under `usage_scope(charge_class=…)`, and the listener stamps `charge_class` and `ask_id`.
 4. **The meter** (`credits/meter.py`) runs every `CREDITS_METER_INTERVAL_SECONDS` (60) on the unified scheduler (`credits/jobs.py`). For each `customer` row:

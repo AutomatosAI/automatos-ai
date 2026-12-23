@@ -8,7 +8,7 @@ execute_with_prompt(). Dispatches up to max_concurrent tasks simultaneously.
 Key patterns:
 - Optimistic claim: raw SQL UPDATE with version_id check prevents double-dispatch
 - Parallel dispatch: dispatch_ready() sends up to max_concurrent tasks per tick
-- AgentMatcher selects best agent; no match → immediate fail with NO_AGENT_AVAILABLE
+- AgentMatcher selects best agent; no match → fail with NO_AGENT_AVAILABLE (match_wait: once scores are complete)
 - Board task created before dispatch for kanban visibility
 - Agent output stored on task.output; tokens tracked per task and per run
 
@@ -45,9 +45,11 @@ from core.models.orchestration_enums import (
 from modules.coordination.step_inputs import with_its_inputs
 from modules.coordination.owner_note import a_steps_prompt_carries_the_owners_note
 from modules.coordination.agent_matcher import AgentMatcher, MatchResult
+from modules.coordination.match_wait import WAITING_FOR_SCORES, stop_waiting, waits_for_scores  # #2102
 from modules.coordination.credit_pause import pauses_when_credit_runs_out
 from modules.coordination.step_card_agent import runs_on_the_cards_agent
 from services.cli_ticket_lane import note_open_step_cards, stopped_waiting_note
+from services.mission_cost import PLANNING_LANES
 from services.orchestration_board_bridge import create_task_board_task, sync_board_status
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
@@ -77,10 +79,9 @@ def session_tokens(run: Any) -> int:
 
 
 def _booked_spend(db: Optional[Session], run: Any) -> tuple:
-    """The run's API calls as ``llm_usage`` booked them: ``(dollars, tokens)``.
-    Every call in a mission's scope books ``execution_id = mission:<run id>``;
-    a ``session``-lane row is the owner's subscription, not spend. Unreadable
-    (or no db) is (0, 0), and the caller prices the tokens instead."""
+    """The run's API calls as ``llm_usage`` booked them: ``(dollars, tokens)``, (0, 0) when it cannot be read. A
+    ``session`` row is the owner's subscription, not spend. Planning is spend (PRD-307), but its tokens are left out:
+    ``run.tokens_used`` never counts them, so they would hide a step's tokens that are not booked yet."""
     from numbers import Number
 
     run_id, workspace_id = getattr(run, "id", None), getattr(run, "workspace_id", None)
@@ -89,10 +90,10 @@ def _booked_spend(db: Optional[Session], run: Any) -> tuple:
     try:
         with db.begin_nested():
             row = db.execute(
-                text("SELECT COALESCE(SUM(total_cost), 0), COALESCE(SUM(total_tokens), 0) FROM llm_usage "
-                     "WHERE workspace_id = CAST(:ws AS uuid) AND execution_id = :ref "
-                     "AND COALESCE(request_type, '') <> 'session'"),
-                {"ws": str(workspace_id), "ref": f"mission:{run_id}"},
+                text("SELECT COALESCE(SUM(total_cost), 0), COALESCE(SUM(total_tokens) FILTER (WHERE "
+                     "COALESCE(request_type, '') <> ALL(:planning)), 0) FROM llm_usage WHERE workspace_id = "
+                     "CAST(:ws AS uuid) AND execution_id = :ref AND COALESCE(request_type, '') <> 'session'"),
+                {"ws": str(workspace_id), "ref": f"mission:{run_id}", "planning": list(PLANNING_LANES)},
             ).first()
     except Exception:  # noqa: BLE001 — the budget prices the tokens instead
         logger.warning("F153: llm_usage unreadable for run %s — pricing its tokens", run_id, exc_info=True)
@@ -297,6 +298,75 @@ class MissionDispatcher:
         return MissionDispatcher._dispatch_single(db, run, task, agents)
 
     @staticmethod
+    def _no_agent_fits(
+        db: Session, task: OrchestrationTask, agents: Sequence[Agent], signals: Any,
+    ) -> DispatchResult:
+        """No agent matched the step: it fails with the reason, or waits while the scores are incomplete."""
+        if waits_for_scores(task, agents, signals):
+            db.flush()
+            logger.warning("Task %s: no agent matched without their capability cards; trying again", task.id)
+            return DispatchResult(dispatched=False, task_id=task.id, skipped_reason=WAITING_FOR_SCORES)
+        stop_waiting(task)
+        task.failure_reason_code = FailureReasonCode.NO_AGENT_AVAILABLE.value
+        task.failure_detail = (
+            f"No roster agent matched for role '{task.agent_role}'. "
+            "Create an agent with the required tools/skills or remove the requirement."
+        )
+        transition_task(
+            db=db,
+            task=task,
+            new_state=TaskState.FAILED,
+            actor_type=ActorType.COORDINATOR,
+            actor_id="dispatcher",
+            reason="No agent available",
+        )
+        sync_board_status(db, task)
+        logger.warning(
+            "Task %s failed: no agent available for role '%s'",
+            task.id,
+            task.agent_role,
+        )
+        return DispatchResult(
+            dispatched=False,
+            error=f"no_agent_available for role '{task.agent_role}'",
+        )
+
+    @staticmethod
+    def _refused_by_blueprint(
+        db: Session, run: OrchestrationRun, task: OrchestrationTask, agent_id: int,
+    ) -> Optional[DispatchResult]:
+        """The step failed and its result when a strict blueprint refuses ``agent_id``; None when it may run.
+
+        Only a check that could not be made lets the step run. The refusal itself is outside that ``try``
+        (#2102): an error while recording it must never turn into permission."""
+        try:
+            from services.blueprint_validator import check_authority
+
+            allowed, violations = check_authority(db, run.workspace_id, agent_id)
+        except Exception as e:
+            # Non-fatal: a check that can't be made doesn't block dispatch
+            logger.warning("Authority check failed (non-fatal): %s", e, exc_info=True)
+            return None
+        if allowed:
+            if violations:
+                logger.info("Task %s advisory warnings for agent %s: %s", task.id, agent_id, violations)
+            return None
+        reasons = "; ".join(violations)
+        task.failure_reason_code = "authority_denied"
+        task.failure_detail = f"Blueprint violation: {reasons}"
+        transition_task(
+            db=db,
+            task=task,
+            new_state=TaskState.FAILED,
+            actor_type=ActorType.COORDINATOR,
+            actor_id="dispatcher",
+            reason="Authority denied by blueprint",
+        )
+        sync_board_status(db, task)
+        logger.warning("Task %s failed authority check for agent %s: %s", task.id, agent_id, violations)
+        return DispatchResult(dispatched=False, error=f"authority_denied: {reasons}")
+
+    @staticmethod
     @waits_its_turn  # F267 (night 8): while a step is redone or waits for the owner, no other starts
     @runs_on_the_cards_agent  # F287 (night 8): a step goes to the agent its card was given to
     def _dispatch_single(
@@ -363,67 +433,14 @@ class MissionDispatcher:
         )
 
         if match_result is None:
-            task.failure_reason_code = FailureReasonCode.NO_AGENT_AVAILABLE.value
-            task.failure_detail = (
-                f"No roster agent matched for role '{task.agent_role}'. "
-                "Create an agent with the required tools/skills or remove the requirement."
-            )
-            transition_task(
-                db=db,
-                task=task,
-                new_state=TaskState.FAILED,
-                actor_type=ActorType.COORDINATOR,
-                actor_id="dispatcher",
-                reason="No agent available",
-            )
-            sync_board_status(db, task)
-            logger.warning(
-                "Task %s failed: no agent available for role '%s'",
-                task.id,
-                task.agent_role,
-            )
-            return DispatchResult(
-                dispatched=False,
-                error=f"no_agent_available for role '{task.agent_role}'",
-            )
+            return MissionDispatcher._no_agent_fits(db, task, agents, semantic_signals)
+        stop_waiting(task)
+        db.flush()  # the claim below expires the step, and the app's sessions don't autoflush
 
         # --- Authority check (blueprint enforcement) ---
-        try:
-            from services.blueprint_validator import check_authority
-
-            allowed, violations = check_authority(db, run.workspace_id, match_result.agent_id)
-            if not allowed:
-                task.failure_reason_code = "authority_denied"
-                task.failure_detail = f"Blueprint violation: {'; '.join(violations)}"
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.FAILED,
-                    actor_type=ActorType.COORDINATOR,
-                    actor_id="dispatcher",
-                    reason="Authority denied by blueprint",
-                )
-                sync_board_status(db, task)
-                logger.warning(
-                    "Task %s failed authority check for agent %s: %s",
-                    task.id,
-                    match_result.agent_id,
-                    violations,
-                )
-                return DispatchResult(
-                    dispatched=False,
-                    error=f"authority_denied: {'; '.join(violations)}",
-                )
-            if violations:
-                logger.info(
-                    "Task %s advisory warnings for agent %s: %s",
-                    task.id,
-                    match_result.agent_id,
-                    violations,
-                )
-        except Exception as e:
-            # Non-fatal: authority check failure shouldn't block dispatch
-            logger.warning("Authority check failed (non-fatal): %s", e)
+        refused = MissionDispatcher._refused_by_blueprint(db, run, task, match_result.agent_id)
+        if refused is not None:
+            return refused
 
         # --- Optimistic claim (queued → assigned) ---
         claimed = MissionDispatcher.claim_task(db, task, match_result.agent_id)
@@ -770,6 +787,8 @@ class MissionDispatcher:
             results.append(result)
             if result.dispatched:
                 dispatched_count += 1
+            elif (task.state, task.failure_reason_code) == (TaskState.FAILED.value, FailureReasonCode.NO_AGENT_AVAILABLE.value):
+                break  # #2102: this ends the mission when it is reconciled, so nothing more starts
 
         # If every candidate was deferred (budget critical, none dispatched),
         # pause the run so the user can resume with extended budget.

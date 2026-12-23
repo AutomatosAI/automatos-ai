@@ -1,6 +1,5 @@
 {
   "reasons": {
-    "stores_nothing": "It answers and stores nothing.",
     "reads": "It reads, searches, previews or drafts, and changes nothing.",
     "starts_a_run": "It starts or steers a run. What the agents then do leaves rows of its own (tool:started, tool:finished), and the run itself is kept as a run.",
     "chat": "A conversation is its own record. What an agent does in it leaves rows (tool:started, tool:finished).",
@@ -57,9 +56,6 @@
     ],
     "DELETE /api/composio/triggers/{subscription_id}": [
       "app_trigger:updated"
-    ],
-    "DELETE /api/context/rag/config/{config_id}": [
-      "search_settings:deleted"
     ],
     "DELETE /api/credentials/{credential_id}": [
       "credential:deleted"
@@ -163,9 +159,6 @@
     ],
     "DELETE /api/partner-packs/{name}": [
       "tool_config:deleted"
-    ],
-    "DELETE /api/patterns/{pattern_id}": [
-      "pattern:deleted"
     ],
     "DELETE /api/product-rooms/{room_id}": [
       "room:deleted"
@@ -338,6 +331,9 @@
     ],
     "PATCH /api/product-rooms/{room_id}/members": [
       "room:renamed"
+    ],
+    "PATCH /api/products/{product_id}/workspaces/{workspace_id}": [
+      "product.workspace_cap_set"
     ],
     "PATCH /api/reports/{report_id}/grade": [
       "report:updated"
@@ -594,12 +590,6 @@
     ],
     "POST /api/connectors/oauth/start": "first_step",
     "POST /api/connectors/webhook": "machine",
-    "POST /api/context/add": "stores_nothing",
-    "POST /api/context/initialize": "stores_nothing",
-    "POST /api/context/rag/config": [
-      "search_settings:created"
-    ],
-    "POST /api/context/rag/{config_id}/test": "reads",
     "POST /api/context/summarize": "reads",
     "POST /api/credentials/": [
       "credential:created"
@@ -712,7 +702,6 @@
       "knowledge_item:created"
     ],
     "POST /api/knowledge/search": "reads",
-    "POST /api/knowledge/share": "stores_nothing",
     "POST /api/knowledge/sources/database/": [
       "database_source:created"
     ],
@@ -743,8 +732,6 @@
     "POST /api/knowledge/upload": [
       "knowledge_item:created"
     ],
-    "POST /api/learning/feedback": "stores_nothing",
-    "POST /api/learning/feedback/process": "stores_nothing",
     "POST /api/marketplace/cloud-sync": [
       "marketplace:cloud_sync"
     ],
@@ -874,9 +861,6 @@
     "POST /api/notifications/{notification_id}/dismiss": "own_choice",
     "POST /api/notifications/{notification_id}/read": "own_choice",
     "POST /api/partner-packs/{name}/dry-run": "reads",
-    "POST /api/patterns/": [
-      "pattern:created"
-    ],
     "POST /api/policy/abtest/set": [
       "context_policy:variant_chosen"
     ],
@@ -1033,12 +1017,9 @@
       "system_config:created",
       "system_config:updated"
     ],
-    "POST /api/system/learning-state/update": "stores_nothing",
-    "POST /api/system/performance-test": "stores_nothing",
     "POST /api/system/rag": [
       "search_settings:created"
     ],
-    "POST /api/system/rag/{config_id}/test": "reads",
     "POST /api/team/accept-invitation": [
       "invitation:accepted"
     ],
@@ -1418,9 +1399,6 @@
     "PUT /api/composio/agents/{agent_id}/apps/{app_name}/features": [
       "agent:app_action_added",
       "agent:app_action_changed"
-    ],
-    "PUT /api/context/rag/config/{config_id}": [
-      "search_settings:updated"
     ],
     "PUT /api/credentials/{credential_id}": [
       "credential:updated"

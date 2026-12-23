@@ -59,7 +59,7 @@ def test_the_chats_settings_loader_defaults_to_off():
     assert personality._ORCHESTRATOR_DEFAULTS["thinking_level"] == OFF
 
 
-def test_a_newly_seeded_auto_is_off_and_activation_sends_it_nothing(monkeypatch):
+def test_a_newly_seeded_auto_is_off_and_activation_keeps_off_without_enlarging_budget(monkeypatch):
     monkeypatch.setattr(auto_seed, "ensure_builtin_skill", lambda db, name: None)
     monkeypatch.setattr(auto_seed, "seed_brand_designer", lambda db, workspace: None)
     monkeypatch.setattr(auto_seed, "_get_default_model_config", dict)
@@ -71,7 +71,9 @@ def test_a_newly_seeded_auto_is_off_and_activation_sends_it_nothing(monkeypatch)
     assert agent.configuration["thinking_level"] == OFF
     assert stored_thinking_level(agent) == OFF
     config = LLMConfig(provider=LLMProvider.OPENROUTER, model="m", max_tokens=4000)
-    assert with_thinking_level(config, stored_thinking_level(agent)) == config
+    activated = with_thinking_level(config, stored_thinking_level(agent))
+    assert activated.reasoning_effort == OFF
+    assert activated.max_tokens == 4000 and activated.max_tokens_level_off is None
 
 
 def test_the_route_takes_the_dials_four_levels_and_no_other():

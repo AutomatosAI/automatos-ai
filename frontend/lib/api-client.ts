@@ -123,19 +123,6 @@ interface ApiError {
   code?: string
 }
 
-export interface RAGConfig {
-  id?: number
-  name: string
-  embedding_model: string
-  chunk_size: number
-  chunk_overlap: number
-  retrieval_strategy: string
-  top_k: number
-  similarity_threshold: number
-  configuration?: any
-  is_active?: boolean
-}
-
 // PRD-142 Wave 0 — "Is it working?" dashboard tiles. Shapes mirror the
 // analytics_real.py endpoints exactly; the request() helper returns the
 // parsed JSON body directly (no ApiResponse envelope on these routes).
@@ -1814,12 +1801,6 @@ class ApiClient {
     return this.request(`/api/system/rag/${id}`)
   }
 
-  async testSystemRAG(id: string) {
-    return this.request(`/api/system/rag/${id}/test`, {
-      method: 'POST'
-    })
-  }
-
   async testSystemRoute() {
     return this.request('/api/system/test-route')
   }
@@ -1830,31 +1811,6 @@ class ApiClient {
 
   async getSystemAgentStatistics() {
     return this.request('/api/system/agent-statistics')
-  }
-
-  async getSystemPerformanceBaseline() {
-    return this.request('/api/system/performance-baseline')
-  }
-
-  async updateSystemLearningState(data: any) {
-    return this.request('/api/system/learning-state/update', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async runSystemPerformanceTest(data: any) {
-    return this.request('/api/system/performance-test', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async getSystemPerformanceComparison(data: any) {
-    return this.request('/api/system/performance-comparison', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
   }
 
   // ===== AGENT ENDPOINTS =====
@@ -2753,31 +2709,6 @@ class ApiClient {
     })
   }
 
-  // ===== CONTEXT ENGINEERING ENDPOINTS =====
-  async getContextStats() {
-    return this.request('/api/context/stats')
-  }
-
-  async getContextSources() {
-    return this.request('/api/context/sources')
-  }
-
-  async getContextPatterns() {
-    return this.request('/api/context/patterns')
-  }
-
-  async getContextPerformance(timeRange: string = '24h') {
-    return this.request(`/api/context/performance?time_range=${timeRange}`)
-  }
-
-  async getRecentContextQueries() {
-    return this.request('/api/context/queries/recent')
-  }
-
-  async getOptimizationRecommendations() {
-    return this.request('/api/context/optimize')
-  }
-
   // ===== ANALYTICS ENDPOINTS =====
   async getPerformanceEnhancements() {
     return this.request('/api/analytics/performance/all-enhancements')
@@ -3211,18 +3142,6 @@ class ApiClient {
     return this.request('/api/v1/memory/stats/real')  // REAL data from database!
   }
 
-  // ===== CONTEXT ENDPOINTS (All Working ✅) =====
-  async getContextSystemHealth() {
-    return this.request('/api/context/system/health')
-  }
-
-  async initializeContext(data?: any) {
-    return this.request('/api/context/initialize', {
-      method: 'POST',
-      body: JSON.stringify(data || {})
-    })
-  }
-
   // PRD-192 S6: the PRD-56 workspace-task client methods (submit/list/get/
   // cancel against the deleted tasks router) were removed with the backend —
   // zero component/hook callers existed (grep-proven).
@@ -3287,36 +3206,6 @@ class ApiClient {
 
   async getRecommendedAssignments(limit: number = 8) {
     return this.request(`/api/assignments/recommended?limit=${limit}`)
-  }
-
-  // ===== RAG CONFIGURATION ENDPOINTS =====
-  async createRAGConfig(config: Omit<RAGConfig, 'id'>): Promise<RAGConfig> {
-    return this.request('/api/context/rag/config', {
-      method: 'POST',
-      body: JSON.stringify(config)
-    })
-  }
-
-  async updateRAGConfig(id: number, config: Partial<RAGConfig>): Promise<RAGConfig> {
-    return this.request(`/api/context/rag/config/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(config)
-    })
-  }
-
-  async deleteRAGConfig(id: number): Promise<void> {
-    return this.request(`/api/context/rag/config/${id}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async testRAGConfig(id: number, query: string): Promise<any> {
-    console.log('[API] testRAGConfig called:', { id, query })
-    const result = await this.request(`/api/context/rag/${id}/test?query=${encodeURIComponent(query)}`, {
-      method: 'POST'
-    })
-    console.log('[API] testRAGConfig result:', result)
-    return result
   }
 
   // ===== PRD-196 S1/S2 governance: approval grants (ws-admin gated) =====
