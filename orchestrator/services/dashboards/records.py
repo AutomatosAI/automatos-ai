@@ -20,7 +20,9 @@ from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.models.dashboards import AUDIENCE_MANAGERS, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue
+from core.models.dashboards import (
+    AUDIENCE_MANAGERS, AUDIENCE_WORKSPACE, AUDIENCES, DASHBOARD_TITLE_MAX, Dashboard, DashboardFeedValue,
+)
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PageDocument
 from services.dashboards.access import check_author_known, check_manager, dashboard_to_change, now, touch
 from services.dashboards.answers import dashboard_answer
@@ -83,11 +85,13 @@ def checked_described_as(value: Any) -> Optional[str]:
 
 
 def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[str, Any]:
-    """Make a dashboard and its first version, a manager's act (403 otherwise). Answers it as
-    ``reading.read_dashboard`` does."""
+    """Make a dashboard and its first version, a manager's act (403 otherwise; a server key's for the whole workspace
+    too, ``widening.check_may_widen``). Answers it as ``reading.read_dashboard`` does."""
     check_manager(caller)
     check_author_known(caller)
     title, audience = checked_title(new.title), checked_audience(new.audience)
+    if audience == AUDIENCE_WORKSPACE:
+        check_may_widen(caller)  # 23 Dec 2026: a server key makes a dashboard for its managers only
     described_as = checked_described_as(new.described_as)
     dashboard_id = uuid.uuid4()
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of

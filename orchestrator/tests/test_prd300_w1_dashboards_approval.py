@@ -242,7 +242,7 @@ def test_a_server_keys_version_waits_and_a_manager_other_than_its_maker_approves
                                                                                    client_for):
     # Since 23 Dec 2026 the person who made the key is answerable for its version, so another manager approves it.
     key = client_for(d.key_made_by(db, ws, author[1]), ("dashboards:read", "dashboards:write"))
-    made = d.make_one(key, audience="workspace")
+    made = d.make_one(key)  # since 23 Dec 2026 a key makes a dashboard for managers only
     dashboard_id, version = made["dashboard"]["id"], made["waiting"]["version"]
     assert (made["document"], made["can_approve"], made["waiting"]["by_you"]) == (None, False, False)
     assert made["waiting"]["saved_by_name"] == "Reports key (server key)"
