@@ -3,7 +3,7 @@
 /** PRD-316 §4.2 — add an approval key: name it, make it, use it once, then the lines the Executor needs. */
 import { useId, useState } from 'react'
 
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { CANCEL } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { CopyLine } from '@/components/settings/sections/session-mode/copy-line'

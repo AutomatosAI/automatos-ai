@@ -1,7 +1,7 @@
 'use client'
 
 /** PRD-316 §4.2 — removing an approval key asks first, and says what is left to do outside Automatos. */
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { CANCEL } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
