@@ -91,6 +91,10 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.scheduled_tasks"),
     # PRD-181 W11 governance + compliance surfaces.
     RouterSpec("api.approval_grants"),  # S2 — grant / revoke approvals (F060)
+    # PRD-316: changes a person signs. The Executor's routes come first: /work and /hello are not change ids.
+    RouterSpec("api.changes_executor"),
+    RouterSpec("api.changes"),
+    RouterSpec("api.approver_keys"),
     RouterSpec("api.gdpr"),             # S3/S4 — GDPR export + erasure cascade
     RouterSpec("api.workspace_move"),   # PRD-273 W1 — export a workspace to one file (job, status, one download)
     # PRD-196 (P2-15) — governance operator surface: audit-log + status (S3),

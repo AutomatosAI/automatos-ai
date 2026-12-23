@@ -52,6 +52,9 @@ type Client = import('@tanstack/react-query').QueryClient
 type Edition = 'local' | 'saas'
 
 const ok = (body: unknown): Answer => ({ status: 200, body })
+/** An install that does not sign changes (PRD-316): the approval keys card is not drawn. */
+const APPROVER_KEYS = 'GET /api/v1/approver-keys'
+const NO_APPROVER_KEYS = ok({ keys: [], executors: [], site: '', now: 0, workspace: 'ws', subject: 'user:1' })
 const discovery = (enabled: boolean): Answer =>
   ok({ schema: 'automatos-discovery/v1', edition: 'local', web_url: WEB_URL, pairing: { enabled } })
 const mintAnswer = (expiresInMs: number): Answer =>
@@ -63,7 +66,7 @@ function stubApi(answers: Readonly<Record<string, Answer>>): string[] {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const route = `${init.method ?? 'GET'} ${new URL(String(url), 'http://app.test').pathname}`
     calls.push(route)
-    const answer = answers[route] ?? ok({})
+    const answer = answers[route] ?? (route === APPROVER_KEYS ? NO_APPROVER_KEYS : ok({}))
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
@@ -161,6 +164,16 @@ describe('Settings → Phones & devices: the list (PRD-266 US-005c)', () => {
     await renderSection('saas')
 
     expect(await screen.findByTestId('devices-empty')).toHaveTextContent('No phones or paired browsers yet.')
+  })
+})
+
+describe('Settings → Phones & devices: approval keys (PRD-316)', () => {
+  it('are drawn under the devices where an Executor is connected, at the address a change links to', async () => {
+    stubApi({ [DEVICES]: ok({ devices: [PHONE] }), [DISCOVERY]: discovery(false), [APPROVER_KEYS]: ok({ ...(NO_APPROVER_KEYS.body as object), executors: ['prod-eu-1'] }) })
+    await renderSection('local')
+    const card = await screen.findByTestId('approval-keys')
+    expect(card).toHaveTextContent('You have no approval key yet.')
+    expect(card.parentElement).toHaveAttribute('id', 'approval-keys')
   })
 })
 

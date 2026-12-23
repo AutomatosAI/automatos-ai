@@ -206,6 +206,10 @@
     "DELETE /api/themes/installs/{install_id}": [
       "theme:deleted"
     ],
+    "DELETE /api/v1/approver-keys/{key_id}": [
+      "approver_key:removed",
+      "change:key_removed"
+    ],
     "DELETE /api/v1/jobs/{job_id}": [
       "job:cleared"
     ],
@@ -1062,6 +1066,9 @@
     "POST /api/v1/approval-grants/{grant_id}/revoke": [
       "approval_grant:revoked"
     ],
+    "POST /api/v1/approver-keys": [
+      "approver_key:added"
+    ],
     "POST /api/v1/auth/cli/authorize": "first_step",
     "POST /api/v1/auth/cli/exchange": [
       "auth:sign_in",
@@ -1110,6 +1117,32 @@
     "POST /api/v1/billing/webhooks/stripe": "machine",
     "POST /api/v1/callbacks/signing-secret/rotate": [
       "callbacks:signing_secret_replaced"
+    ],
+    "POST /api/v1/changes": [
+      "change:asked"
+    ],
+    "POST /api/v1/changes/hello": [
+      "change:executor_hello"
+    ],
+    "POST /api/v1/changes/{change_id}/decline": [
+      "change:declined"
+    ],
+    "POST /api/v1/changes/{change_id}/draft": [
+      "change:drafted",
+      "change:not_drafted"
+    ],
+    "POST /api/v1/changes/{change_id}/report": [
+      "change:applied",
+      "change:applying",
+      "change:held",
+      "change:refused",
+      "change:rollback_blocked",
+      "change:rolled_back",
+      "change:rolling_back",
+      "change:verified"
+    ],
+    "POST /api/v1/changes/{change_id}/sign": [
+      "change:signed"
     ],
     "POST /api/v1/cli-hosts/pair": [
       "cli_host:updated"

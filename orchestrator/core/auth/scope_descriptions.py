@@ -27,6 +27,7 @@ from core.auth.scopes import (
     AUDIT_READ,
     BLOG_READ,
     BLOG_WRITE,
+    CHANGES_EXECUTE,
     CHANNELS_READ,
     CODEGRAPH_READ,
     CODEGRAPH_WRITE,
@@ -93,9 +94,10 @@ from core.auth.scopes import (
 
 # Scopes core accepts on a key that the key screen does not offer: records:read and records:write
 # reach only the records of the module a key was minted for (PRD-288 D44), so only a module's own
-# key holds them; "blog" is accepted, and no route or action checks it for a key.
+# key holds them; changes:execute is the Executor's own (PRD-316), given to its module's key when it is switched
+# on; "blog" is accepted, and no route or action checks it for a key.
 BLOG = "blog"
-NOT_ON_THE_KEY_SCREEN: FrozenSet[str] = frozenset({RECORDS_READ, RECORDS_WRITE, BLOG})
+NOT_ON_THE_KEY_SCREEN: FrozenSet[str] = frozenset({RECORDS_READ, RECORDS_WRITE, CHANGES_EXECUTE, BLOG})
 
 NOT_CHECKED_FOR_A_KEY = "Accepted on a key; no route checks it for a key today."
 EVERY_CALL_WAITS = "Every call waits for a person's approval."

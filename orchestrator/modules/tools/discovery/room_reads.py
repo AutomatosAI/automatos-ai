@@ -135,6 +135,8 @@ ALLOWED_IN_A_ROOM = frozenset({
     # ``room_task_work_refusal``; refused in a later run)
     "platform_list_tasks", "platform_board_snapshot", "platform_board_summary", "platform_wait_for_task",
     "platform_create_task", "platform_update_task",
+    # a change asked for on a ticket (PRD-316): it waits there for a signature no room and no tool can give
+    "platform_propose_change",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
     "platform_get_watch",
     # governance reads
@@ -544,6 +546,7 @@ def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
 ROOM_WORKSPACE_PERMISSIONS: Dict[str, str] = {
     "platform_create_task": "missions:create",
     "platform_update_task": "missions:update",
+    "platform_propose_change": "missions:create",  # PRD-316: as POST /api/v1/changes
 }
 
 

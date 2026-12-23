@@ -43,7 +43,7 @@ def a_module_is_on(db: Any, workspace_id: Any) -> bool:
 def module_categories_hidden(workspace: Any, db: Any = None) -> Tuple[str, ...]:
     """``("modules",)`` while no module is on in ``workspace`` (a ``Workspace`` row, or None), else ``()``; read
     through ``db``, else the row's own session. No workspace, no session or a failed read hides it."""
-    session = db if db is not None else _session_of(workspace)
+    session = db if db is not None else session_of(workspace)
     if workspace is None or session is None:
         return HIDDEN
     try:
@@ -55,7 +55,8 @@ def module_categories_hidden(workspace: Any, db: Any = None) -> Tuple[str, ...]:
     return SHOWN if on else HIDDEN
 
 
-def _session_of(workspace: Any) -> Any:
+def session_of(workspace: Any) -> Any:
+    """The session a ``Workspace`` row belongs to, or None."""
     if workspace is None:
         return None
     from sqlalchemy.orm import object_session
@@ -67,4 +68,4 @@ def _session_of(workspace: Any) -> Any:
         return None
 
 
-__all__ = ["MODULES_ACTION_CATEGORY", "a_module_is_on", "all_module_categories", "module_categories_hidden"]
+__all__ = ["MODULES_ACTION_CATEGORY", "a_module_is_on", "all_module_categories", "module_categories_hidden", "session_of"]

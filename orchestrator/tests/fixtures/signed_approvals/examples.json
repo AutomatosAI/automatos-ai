@@ -1,0 +1,302 @@
+{
+  "about": "Examples every half of PRD-316 is tested against: the Executor (Python), core (Python) and the browser (TypeScript). The Executor's repository holds a copy. Change both together. The key below was made for this file and its private half was thrown away.",
+  "canonical": {
+    "domain": "automatos.example.v1",
+    "accepted": [
+      {
+        "name": "sorted keys, no spaces",
+        "value": {
+          "b": 1,
+          "a": {
+            "d": [],
+            "c": {}
+          },
+          "B": 2,
+          "_": 3,
+          "a1": 4
+        },
+        "text": "{\"B\":2,\"_\":3,\"a\":{\"c\":{},\"d\":[]},\"a1\":4,\"b\":1}",
+        "hash": "sha256:8d603f9f0604014d8507826d479f5b42c4c7f5446a2c0d9929791f840b26b917"
+      },
+      {
+        "name": "numbers",
+        "value": {
+          "zero": 0,
+          "negative": -7,
+          "largest": 9007199254740991,
+          "smallest": -9007199254740991
+        },
+        "text": "{\"largest\":9007199254740991,\"negative\":-7,\"smallest\":-9007199254740991,\"zero\":0}",
+        "hash": "sha256:9af0679d4991cc1c44a59a06a4d39e7e1c21d82ecec16b2f988e6c21c0c07c02"
+      },
+      {
+        "name": "true, false and null",
+        "value": [
+          true,
+          false,
+          null
+        ],
+        "text": "[true,false,null]",
+        "hash": "sha256:d2a35d685605f148ca3854adb770c22a93c42e193e512c03d28239259c1b4adb"
+      },
+      {
+        "name": "quotes, slashes and line ends",
+        "value": {
+          "text": "a \"b\" \\ / c\n\r\t\b\f"
+        },
+        "text": "{\"text\":\"a \\\"b\\\" \\\\ / c\\n\\r\\t\\b\\f\"}",
+        "hash": "sha256:fe98f7f526fd975984d01821fcc6e4dfdee7e33c90381f0d95bf0cb96f519871"
+      },
+      {
+        "name": "other control characters",
+        "value": "\u0000\u0001\u001f\u007f\u0080",
+        "text": "\"\\u0000\\u0001\\u001f\u007f\u0080\"",
+        "hash": "sha256:c7b68c65653730c60227ae7d352a999e26c89d281ce58be7a293e8c9da0fdd5c"
+      },
+      {
+        "name": "text that is not English",
+        "value": {
+          "text": "caf\u00e9 \u00fcber \u4f60\u597d \u0645\u0631\u062d\u0628\u0627"
+        },
+        "text": "{\"text\":\"caf\u00e9 \u00fcber \u4f60\u597d \u0645\u0631\u062d\u0628\u0627\"}",
+        "hash": "sha256:a62b3ba80dbd396f73b0f652aab6873b10ea641079e2673ad3f2a61c6aaee562"
+      },
+      {
+        "name": "composed and decomposed stay apart",
+        "value": [
+          "\u00e9",
+          "e\u0301"
+        ],
+        "text": "[\"\u00e9\",\"e\u0301\"]",
+        "hash": "sha256:00df5f8203dc0d299dc9867109bc82cb16c17baa5ac47708037bb4c2f5a4a65e"
+      },
+      {
+        "name": "line separators are not escaped",
+        "value": "\u2028\u2029",
+        "text": "\"\u2028\u2029\"",
+        "hash": "sha256:f84824a783180a47d69c0d4eec3a43f301e29a06d042b47b9aa630b8dfabfcb5"
+      },
+      {
+        "name": "outside the basic plane",
+        "value": "\ud83d\ude80 \ud834\udd1e",
+        "text": "\"\ud83d\ude80 \ud834\udd1e\"",
+        "hash": "sha256:e8c5de874c945bd23d18f565e8b47af7c5512d7722af533a343fbcb636e9526c"
+      },
+      {
+        "name": "a patch",
+        "value": {
+          "patch": "--- a/values.yaml\n+++ b/values.yaml\n@@ -1 +1 @@\n-replicas: 4\n+replicas: 12\n"
+        },
+        "text": "{\"patch\":\"--- a/values.yaml\\n+++ b/values.yaml\\n@@ -1 +1 @@\\n-replicas: 4\\n+replicas: 12\\n\"}",
+        "hash": "sha256:ae059872c501c0ab28d339d5fb88d565d2bf0c47c33578c0ff41d540364e3c76"
+      },
+      {
+        "name": "numeric-looking keys sort as text",
+        "value": {
+          "10": 1,
+          "9": 2,
+          "2": 3
+        },
+        "text": "{\"10\":1,\"2\":3,\"9\":2}",
+        "hash": "sha256:89043a1eda2682dcc8072612f3e435a953665f0482fb7eeec0599e5650b81edf"
+      },
+      {
+        "name": "empty",
+        "value": {},
+        "text": "{}",
+        "hash": "sha256:2869803c4328bcedda2313c1c0004b413b0d2b08eb7bfe93ae07752228297ee3"
+      }
+    ],
+    "refused": [
+      {
+        "name": "a decimal",
+        "text": "{\"a\": 1.5}"
+      },
+      {
+        "name": "an exponent",
+        "text": "{\"a\": 1e3}"
+      },
+      {
+        "name": "a repeated key",
+        "text": "{\"a\": 1, \"a\": 2}"
+      },
+      {
+        "name": "not a number",
+        "text": "{\"a\": NaN}"
+      },
+      {
+        "name": "a whole number past 2^53 - 1",
+        "text": "{\"a\": 9007199254740992}"
+      },
+      {
+        "name": "a field name that is not ASCII",
+        "text": "{\"caf\u00e9\": 1}"
+      },
+      {
+        "name": "half of a surrogate pair",
+        "text": "{\"a\": \"\\ud800\"}"
+      },
+      {
+        "name": "nested past 16 levels",
+        "text": "[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]"
+      }
+    ]
+  },
+  "proposal": {
+    "document": {
+      "schema": "automatos.fix-proposal.v1",
+      "ticket": "#142",
+      "option": "A",
+      "proposed_by": "agent:12",
+      "template": "scale-service",
+      "params": {
+        "service": "payments-api",
+        "replicas": 12
+      },
+      "target": {
+        "adapter": "gitops",
+        "resource": "acme/payments",
+        "paths": [
+          "deploy/values.yaml"
+        ],
+        "expects": "4f1c0f5b8d1f7a2c3e4d5b6a798081920a1b2c3d"
+      },
+      "change": {
+        "patch": "deploy/values.yaml: replicas = 12",
+        "rendered": "--- a/deploy/values.yaml\n+++ b/deploy/values.yaml\n@@ -3 +3 @@\n-replicas: 4\n+replicas: 12\n"
+      },
+      "rollback": {
+        "patch": "deploy/values.yaml: replicas = 4",
+        "rendered": "--- a/deploy/values.yaml\n+++ b/deploy/values.yaml\n@@ -3 +3 @@\n-replicas: 12\n+replicas: 4\n"
+      },
+      "verify": {
+        "query": "sum(rate(errors{service=\"payments-api\"}[5m]))",
+        "pass_if": "< 0.01",
+        "window_seconds": 600
+      },
+      "risk": "low",
+      "blast_radius": "payments-api only \u2014 caf\u00e9 \ud83d\ude80"
+    },
+    "text": "{\"blast_radius\":\"payments-api only \u2014 caf\u00e9 \ud83d\ude80\",\"change\":{\"patch\":\"deploy/values.yaml: replicas = 12\",\"rendered\":\"--- a/deploy/values.yaml\\n+++ b/deploy/values.yaml\\n@@ -3 +3 @@\\n-replicas: 4\\n+replicas: 12\\n\"},\"option\":\"A\",\"params\":{\"replicas\":12,\"service\":\"payments-api\"},\"proposed_by\":\"agent:12\",\"risk\":\"low\",\"rollback\":{\"patch\":\"deploy/values.yaml: replicas = 4\",\"rendered\":\"--- a/deploy/values.yaml\\n+++ b/deploy/values.yaml\\n@@ -3 +3 @@\\n-replicas: 12\\n+replicas: 4\\n\"},\"schema\":\"automatos.fix-proposal.v1\",\"target\":{\"adapter\":\"gitops\",\"expects\":\"4f1c0f5b8d1f7a2c3e4d5b6a798081920a1b2c3d\",\"paths\":[\"deploy/values.yaml\"],\"resource\":\"acme/payments\"},\"template\":\"scale-service\",\"ticket\":\"#142\",\"verify\":{\"pass_if\":\"< 0.01\",\"query\":\"sum(rate(errors{service=\\\"payments-api\\\"}[5m]))\",\"window_seconds\":600}}",
+    "hash": "sha256:1810519311017a7230c4216a7d5d4ad56b2c1e25e89061ad69e3f764852a8a35"
+  },
+  "grant": {
+    "fields": {
+      "grant_id": "chg-5f0c2a4e-8b1d-4c7a-9e3f-2d6b7a8c9e10",
+      "proposal_hash": "sha256:1810519311017a7230c4216a7d5d4ad56b2c1e25e89061ad69e3f764852a8a35",
+      "audience": "prod-eu-1",
+      "kind": "standard",
+      "approver": "user:12",
+      "issued_at": 1797940000,
+      "expires_at": 1797943600
+    },
+    "payload_type": "application/vnd.automatos.grant+json",
+    "payload": "{\"approver\":\"user:12\",\"audience\":\"prod-eu-1\",\"expires_at\":1797943600,\"grant_id\":\"chg-5f0c2a4e-8b1d-4c7a-9e3f-2d6b7a8c9e10\",\"issued_at\":1797940000,\"kind\":\"standard\",\"proposal_hash\":\"sha256:1810519311017a7230c4216a7d5d4ad56b2c1e25e89061ad69e3f764852a8a35\",\"schema\":\"automatos.grant.v1\"}",
+    "signed_bytes_sha256": "8e521ce7ecb769969951184cbb1903115e593a15f70fca89444e752f4c5bef51",
+    "challenge": "jlIc5-y3aZaZURhMuxkDEV5ZOhX3D8qJRE51L0xb71E"
+  },
+  "passkey": {
+    "site": "https://app.example.com",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPHQMINYoEMegV+AbJj5IQwMuMmclf8Nd+Q7r6lhllQioFJScOiBHgHHWOkgocSBghd9bLzY75xwWuVzOVeYaeg==",
+    "keyid": "pk-65ab29adb7415487790dc1638f2ca973",
+    "signature": {
+      "keyid": "pk-65ab29adb7415487790dc1638f2ca973",
+      "sig": "MEUCIDhqiIi7hL5T7e1dMfi9kb+hr2PC59Xkathqw68mQh6YAiEAuUC8t5UKO0O7k+Go5ewFdvldreglfnq1GWGHEvOyXTM=",
+      "authenticator_data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABw==",
+      "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiamxJYzUteTNhWmFaVVJoTXV4a0RFVjVaT2hYM0Q4cUpSRTUxTDB4YjcxRSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ=="
+    }
+  },
+  "envelope": {
+    "payloadType": "application/vnd.automatos.grant+json",
+    "payload": "eyJhcHByb3ZlciI6InVzZXI6MTIiLCJhdWRpZW5jZSI6InByb2QtZXUtMSIsImV4cGlyZXNfYXQiOjE3OTc5NDM2MDAsImdyYW50X2lkIjoiY2hnLTVmMGMyYTRlLThiMWQtNGM3YS05ZTNmLTJkNmI3YThjOWUxMCIsImlzc3VlZF9hdCI6MTc5Nzk0MDAwMCwia2luZCI6InN0YW5kYXJkIiwicHJvcG9zYWxfaGFzaCI6InNoYTI1NjoxODEwNTE5MzExMDE3YTcyMzBjNDIxNmE3ZDVkNGFkNTZiMmMxZTI1ZTg5MDYxYWQ2OWUzZjc2NDg1MmE4YTM1Iiwic2NoZW1hIjoiYXV0b21hdG9zLmdyYW50LnYxIn0=",
+    "signatures": [
+      {
+        "keyid": "pk-65ab29adb7415487790dc1638f2ca973",
+        "sig": "MEUCIQDoVLCN0MDGSh6+wzrAipdhpXkZRq7c/sumQf3PAfigTwIgdR1NOIFQ7NKBcsvsmq/J+pFTWKShZ+XC0t/Xxlqzmkk=",
+        "authenticator_data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABw==",
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiamxJYzUteTNhWmFaVVJoTXV4a0RFVjVaT2hYM0Q4cUpSRTUxTDB4YjcxRSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ=="
+      }
+    ]
+  },
+  "approver_key": {
+    "statement": {
+      "schema": "automatos.approver-key.v1",
+      "workspace": "00000000-0000-4000-8000-000000000001",
+      "subject": "user:12",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPHQMINYoEMegV+AbJj5IQwMuMmclf8Nd+Q7r6lhllQioFJScOiBHgHHWOkgocSBghd9bLzY75xwWuVzOVeYaeg==",
+      "name": "Work laptop \u2014 caf\u00e9",
+      "issued_at": 1797940000
+    },
+    "challenge": "evrwnZQGkLmGRa8_yzYwN6p-dVqbCUCXOlobDQRX394",
+    "assertion": {
+      "sig": "MEUCIQCL0hFIRSvbHiv6edQ2EpX9gkP+86IjdOi94vP0ix3wAwIgDp0yq9543wXTH4r3XO48cgqkapLuZelxkeRgSoG7fR0=",
+      "authenticator_data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABw==",
+      "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZXZyd25aUUdrTG1HUmE4X3l6WXdONnAtZFZxYkNVQ1hPbG9iRFFSWDM5NCIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ=="
+    }
+  },
+  "hello": {
+    "body": {
+      "schema": "automatos.executor-hello.v1",
+      "executor_id": "prod-eu-1",
+      "paused": false,
+      "max_grant_ttl_seconds": 3600,
+      "high_risk_approvers": 2,
+      "approver_keys": [
+        {
+          "keyid": "pk-65ab29adb7415487790dc1638f2ca973",
+          "subject": "user:12",
+          "max_risk": "medium",
+          "templates": [
+            "*"
+          ]
+        }
+      ],
+      "templates": [
+        {
+          "name": "scale-service",
+          "adapter": "gitops",
+          "risk": "low",
+          "resources": [
+            "acme/payments"
+          ],
+          "path_globs": [
+            "deploy/*.yaml"
+          ],
+          "params": [
+            {
+              "name": "replicas",
+              "type": "int",
+              "min": 2,
+              "max": 20
+            },
+            {
+              "name": "service",
+              "type": "enum",
+              "values": [
+                "payments-api"
+              ]
+            },
+            {
+              "name": "tag",
+              "type": "string",
+              "pattern": "v[0-9.]+",
+              "max_length": 32
+            }
+          ],
+          "pass_if": {
+            "ops": [
+              "<"
+            ],
+            "threshold_min": "0.001",
+            "threshold_max": "0.05"
+          },
+          "window_seconds": {
+            "min": 300,
+            "max": 3600
+          }
+        }
+      ]
+    },
+    "digest": "sha256:5af31a0da14141b989d4723de66c00b651b5d559fc0b41024cacad05384309ff"
+  }
+}

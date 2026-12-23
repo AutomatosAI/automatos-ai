@@ -44,6 +44,9 @@ type Answer = { readonly status: number; readonly body: unknown }
 type Client = import('@tanstack/react-query').QueryClient
 
 const ok = (body: unknown): Answer => ({ status: 200, body })
+/** An install that does not sign changes (PRD-316): the approval keys card is not drawn. */
+const APPROVER_KEYS = 'GET /api/v1/approver-keys'
+const NO_APPROVER_KEYS = ok({ keys: [], executors: [], site: '', now: 0, workspace: 'ws', subject: 'user:1' })
 const discovery = (enabled: boolean): Answer => ok({
   schema: 'automatos-discovery/v1', edition: 'enterprise', web_url: WEB_URL,
   auth: { modes: enabled ? ['oidc', 'device'] : ['oidc'], clerk: null, oidc: { start_url: `${WEB_URL}/api/v1/auth/oidc/start` } },
@@ -63,7 +66,7 @@ function stubApi(answers: Readonly<Record<string, Answer>>): string[] {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const route = `${init.method ?? 'GET'} ${new URL(String(url), 'http://app.test').pathname}`
     calls.push(route)
-    const answer = answers[route] ?? ok({})
+    const answer = answers[route] ?? (route === APPROVER_KEYS ? NO_APPROVER_KEYS : ok({}))
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls

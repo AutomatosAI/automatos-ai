@@ -83,6 +83,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_my_actions": A_PERSON_ONLY,  # what Auto did in the asking person's chats; with no person it reads nothing
     "platform_ask_interview": A_PERSON_ONLY,  # PRD-306: an interview card a person answers in their chat or room
     "platform_offer_replies": A_PERSON_ONLY,  # reply chips under Auto's question in a person's chat; chat only
+    "platform_propose_change": A_PERSON_ONLY,  # PRD-316: nobody approves a risky change they asked for; a key names no one to hold to that
     "platform_propose_brand_kit": A_PERSON_ONLY,  # files an approval card on the calling agent's own ticket (server-set); a key has no ticket
     "platform_reject_mission": A_PERSON_ONLY,  # declines a Mission plan's approval; a key never decides one (D3)
     "platform_reply_to_ask": A_PERSON_ONLY,  # only in a room's live turn (its mark), answering an ask addressed to the calling agent

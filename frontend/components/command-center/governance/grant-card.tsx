@@ -12,9 +12,11 @@ import { useId } from 'react'
 import { Ban, Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { ReadAndSign } from '@/components/changes/read-and-sign'
 import { Button } from '@/components/ui/button'
 import { OversightNote } from '@/components/widgets/oversight-note'
 import { useDenyApproval, useGrantApproval, useRevokeApproval } from '@/hooks/use-approval-grants'
+import { isChangeGrant } from '@/lib/changes/grant'
 import type { ListedGrant } from '@/lib/governance/approval-groups'
 import { APPROVE, REJECT, knownRisk, statusWord } from '@/lib/governance/approval-words'
 import { executedOutcomeLine, executedResultOf, refusedClickLine } from '@/lib/grant-outcome'
@@ -88,9 +90,12 @@ function GrantActions({ grant, leadId }: { readonly grant: ListedGrant; readonly
         <Button {...shared} variant="outline" onClick={() => act(reject, 'denied')}>
           <X className={CARD_ACTION_ICON} /> {REJECT}
         </Button>
-        <Button {...shared} onClick={() => act(approve, 'granted')}>
-          <Check className={CARD_ACTION_ICON} /> {APPROVE}
-        </Button>
+        {/* PRD-316: a change is approved by a signature over what it does, never by this click. */}
+        {isChangeGrant(grant) ? <ReadAndSign changeId={grant.subject_id} reason={grant.reason} describedBy={leadId} /> : (
+          <Button {...shared} onClick={() => act(approve, 'granted')}>
+            <Check className={CARD_ACTION_ICON} /> {APPROVE}
+          </Button>
+        )}
       </CardActions>
     )
   }

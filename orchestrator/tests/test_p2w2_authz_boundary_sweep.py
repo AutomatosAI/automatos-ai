@@ -201,6 +201,12 @@ OWN_AUTH_ROUTES = {
     ("PATCH", "/api/product-rooms/{room_id}/members"),
     ("POST", "/api/product-rooms/{room_id}/messages"),
     ("POST", "/api/product-rooms/{room_id}/agent-posts"),
+    # PRD-316 §11: what the Executor sends (api/changes_executor.py). Its own credential: a server key holding
+    # changes:execute (core/auth/server_key_gate.server_key_only), never a person and never the shared hybrid
+    # dependency. None of them can approve a change.
+    ("POST", "/api/v1/changes/hello"),
+    ("POST", "/api/v1/changes/{change_id}/draft"),
+    ("POST", "/api/v1/changes/{change_id}/report"),
 }
 
 # PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,

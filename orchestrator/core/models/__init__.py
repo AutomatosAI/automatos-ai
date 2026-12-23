@@ -135,6 +135,7 @@ from .module_host import ModulePackage, WorkspaceModule  # noqa: F401  # PRD-288
 from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3: module records, page versions
 from .dashboards import Dashboard, DashboardFeedValue, TelemetryDatasource  # noqa: F401  # PRD-300/308: dashboards, feed values, telemetry datasources
 from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, WorkspaceBudgetSpend  # noqa: F401  # PRD-307 W1: spending limits
+from .change_proposals import ApproverKey, ChangeExecutor, ChangeProposal  # noqa: F401  # PRD-316: signed changes
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)
 try:

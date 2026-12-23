@@ -308,7 +308,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto
 # prd313_w4_feed_readers_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
 # product_workspace_spend (a new table): what a product's workspace spent this month.
-EXPECTED_HEAD = "product_spend_cap_20261113"
+# 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto product_spend_cap_20261113 —
+# change_proposals, approver_keys and change_executors: a change a person signs before the Executor applies it.
+EXPECTED_HEAD = "prd316_w1_signed_changes_20261222"
 
 
 def _literal(node: ast.AST):

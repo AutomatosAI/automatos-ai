@@ -5,6 +5,7 @@
  * (`approvalFacts`), which start closed.
  */
 import type { ApprovalGrant } from '@/lib/api-client'
+import { isChangeGrant } from '@/lib/changes/grant'
 import type { ListedGrant } from '@/lib/governance/approval-groups'
 import { approvalToolWords, knownRisk } from '@/lib/governance/approval-words'
 import { ticketLabel } from '@/lib/grant-owner'
@@ -51,6 +52,7 @@ function watchLead(grant: ListedGrant): string {
 /** What the approval is about, said first: "Update a ticket", "#0042 Cafe questions", "Run a Playbook again: Digest". */
 export function approvalLead(grant: ListedGrant): string {
   if (grant.kind === QUESTION) return ticketLead(grant) ?? 'A question'
+  if (isChangeGrant(grant)) return 'A change to your systems'
   if (grant.subject_type === PLAYBOOK_RUN) return watchLead(grant)
   // `params` is the call itself: a tool that only carries another ("composio_execute") names the real one there.
   if (grant.tool_name) return approvalToolWords(grant.tool_name, grant.details?.params)
@@ -80,6 +82,8 @@ export function askedByLine(grant: ListedGrant): string | null {
 
 /** What each answer does, for an approval still to be decided. */
 export function answersDo(grant: ListedGrant): string {
+  // PRD-316: a signature approves a change, and a high-risk one can need a second person's.
+  if (isChangeGrant(grant)) return 'Read and sign it to approve exactly that change. Reject and it is not made.'
   if (grant.subject_type === BOARD_TASK) {
     return `Approve and ${grant.owner?.agent?.name || 'its agent'} starts work on it. Reject and the ticket ends as failed.`
   }
