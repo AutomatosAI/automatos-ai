@@ -157,6 +157,10 @@ spec:
           args: ["start-dev", "--import-realm", "--http-enabled=true", "--proxy-headers=xforwarded", "--health-enabled=true"]
           envFrom:
             - secretRef: {name: keycloak}  # KC_HOSTNAME, KC_BOOTSTRAP_ADMIN_USERNAME and _PASSWORD
+          env:
+            # Its own default is 70% of the limit for the heap alone; with the rest of the JVM on top,
+            # the container was killed for its memory within a day.
+            - {name: JAVA_OPTS_KC_HEAP, value: -Xms64m -Xmx512m}
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -166,7 +170,7 @@ spec:
             failureThreshold: 60
           resources:
             requests: {cpu: 100m, memory: 512Mi}
-            limits: {memory: 1Gi}
+            limits: {memory: 1536Mi}
           volumeMounts:
             - {name: data, mountPath: /opt/keycloak/data/h2}
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}

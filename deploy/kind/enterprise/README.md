@@ -23,15 +23,17 @@ deploy/kind/enterprise/enterprise.sh expose
 
 No model key is set. Add one in **Settings → Models** before you talk to an agent. Model calls cost what they always cost.
 
+These features are off by default in Automatos and on here, to be tested: dashboards and their live telemetry, rooms, interview cards, the MCP server, partner tools and products. `values.yaml` lists them.
+
 ## Day to day
 
 | Command | |
 |---|---|
-| `upgrade VERSION` | Moves the install to a release, or to an image tag such as `edge` or `sha-1a2b3c4` with this checkout's chart. The migrations run first. |
+| `upgrade VERSION` | Moves the install to a release, or to an image tag such as `edge` or `sha-1a2b3c4` with this checkout's chart. The migrations run first. For an install you keep, use `sha-`: a pod that restarts downloads what `edge` names by then, without its migrations. |
 | `test` | Signs in as the first admin through Keycloak, and checks what is installed. |
 | `stop`, `start` | Stops the cluster to free its memory, and starts it again. The data is kept. |
 | `status` | The pods, and what the cluster uses. |
-| `down` | Deletes the cluster, its data and its passwords. |
+| `down` | Deletes the cluster, its data and its passwords. Only from the state folder the cluster was made from. |
 
 The cluster may use 4 CPUs and 10 GB of memory at most. `KIND_CPUS` and `KIND_MEMORY` change that on the next `up`.
 

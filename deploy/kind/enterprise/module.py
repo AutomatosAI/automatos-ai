@@ -6,10 +6,11 @@ then the same calls the Settings page makes, with the session cookie and its CSR
 also the test that sign-in works.
 
 The one argument is the certificate authority to trust. Input, one JSON object on stdin: ``app``
-(the public address), ``username``, ``password``, and ``package`` (the module's published package
-file) or null to only sign in. Output, one JSON object on stdout: ``{"signed_in": true}``, and for a
-module its ``id``, ``version`` and ``key`` (the module's key, shown this once). Everything else goes
-to stderr. TEST ONLY.
+(the public address), ``username``, ``password``, ``package`` (the module's published package file)
+or null to only sign in, and ``key`` (the module's key as last kept) or null. Output, one JSON
+object on stdout: ``{"signed_in": true}``, and for a module its ``id``, ``version`` and ``key`` (the
+kept one while it is current, or a new one, shown this once). Everything else goes to stderr.
+TEST ONLY.
 """
 from __future__ import annotations
 
@@ -54,10 +55,16 @@ def sign_in(browser: httpx.Client, given: Dict[str, Any]) -> None:
         raise Refused(f"Automatos refused the sign-in: {back.headers['location']}")
 
 
-def switch_on(browser: httpx.Client, app: str, package: Dict[str, Any]) -> Dict[str, Any]:
+def is_current(shown: Optional[Dict[str, Any]], kept: Optional[str]) -> bool:
+    """Whether ``kept`` is the module's newest key, by the start the API shows, with the scopes it needs."""
+    return bool(shown and kept and kept.startswith(shown["prefix"]) and shown["scopes_match"])
+
+
+def switch_on(browser: httpx.Client, app: str, package: Dict[str, Any], kept: Optional[str] = None) -> Dict[str, Any]:
     """Add the package, switch the module on, and return its id, version and key.
 
-    A module already on mints no key when it is switched on again, so its key is rotated.
+    A module already on mints no key when it is switched on again. The kept key stays while it is the
+    current one: a second rotation revokes the first one's key, and the running reader may hold that.
     """
     module_id = package["manifest"]["module"]["id"]
     address = f"{app}/api/modules/{module_id}"
@@ -65,13 +72,17 @@ def switch_on(browser: httpx.Client, app: str, package: Dict[str, Any]) -> Dict[
                  200, "add the package").json()
     scopes = package["manifest"]["module"].get("scopes", [])
     switched = expect(browser.post(f"{address}/on", json={"scopes": scopes}), 200, "switch it on").json()
-    key: Optional[Dict[str, Any]] = switched["key"]
-    if key is None:
-        key = expect(browser.post(f"{address}/key/rotate"), 200, "rotate its key").json()["key"]
-    return {"id": module_id, "version": row.get("version"), "key": key["secret"]}
+    if switched["key"] is not None:
+        key = switched["key"]["secret"]
+    elif is_current(switched["module"].get("key"), kept):
+        key = kept
+    else:
+        key = expect(browser.post(f"{address}/key/rotate"), 200, "rotate its key").json()["key"]["secret"]
+    return {"id": module_id, "version": row.get("version"), "key": key}
 
 
 def main() -> int:
+    """Do what stdin asks and write the answer to stdout: 0, or 1 with the refused step on stderr."""
     given = json.load(sys.stdin)
     trust = ssl.create_default_context(cafile=sys.argv[1])
     headers = {"Origin": given["app"], CSRF_HEADER: "1"}
@@ -79,7 +90,8 @@ def main() -> int:
         with httpx.Client(verify=trust, timeout=TIMEOUT_SECONDS, trust_env=False) as browser:
             sign_in(browser, given)
             browser.headers.update(headers)
-            done = switch_on(browser, given["app"], given["package"]) if given.get("package") else {}
+            package = given.get("package")
+            done = switch_on(browser, given["app"], package, given.get("key")) if package else {}
     except (Refused, httpx.HTTPError) as error:
         sys.stderr.write(f"{type(error).__name__}: {error}\n")
         return 1

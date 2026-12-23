@@ -3,8 +3,8 @@
 #
 # As an enterprise install in a cloud: ENVIRONMENT=production (the chart's default), the
 # worker in a namespace of its own, the database's certificate checked, a proxy in front
-# in place of the chart's Ingress. Dashboards, rooms, the MCP server and the module are off by
-# default and switched on here; other switches in orchestrator/config.py go under config too.
+# in place of the chart's Ingress. The features and the module under config are off by default,
+# and switched on here to be tested; other switches in orchestrator/config.py go there too.
 # Not as one: object storage is MinIO reached with a key pair, and documents are searched
 # in PostgreSQL (pgvector), not in a cloud's search index.
 existingSecret: automatos-secrets
@@ -25,7 +25,11 @@ database:
 
 config:
   DASHBOARDS_ENABLED: "true"
+  DASHBOARD_TELEMETRY_ENABLED: "true"
+  GRILL_ME_CARDS_ENABLED: "true"
   MCP_SERVER_ENABLED: "true"
+  PARTNER_TOOLS_ENABLED: "true"
+  PRODUCTS_ENABLED: "true"
   ROOMS_ENABLED: "true"
   MODULES_ALLOWED: automatos.war-room
   S3_ENDPOINT_URL: http://minio.automatos-stores.svc.cluster.local:9000

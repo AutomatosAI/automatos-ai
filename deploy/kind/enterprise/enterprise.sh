@@ -57,7 +57,14 @@ log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'enterprise.sh: %s\n' "$*" >&2; exit 1; }
 
 cluster_exists() { grep -qx "$CLUSTER" <<<"$(kind get clusters 2>/dev/null)"; }
-need_cluster() { cluster_exists || die "there is no install here: run '$0 up' first"; }
+need_cluster() { cluster_exists || die "there is no install here: run '$0 up' first"; need_own_cluster; }
+# The cluster's name is fixed, so a second folder would put its own passwords on the first one's
+# cluster, or delete it. $STATE/node says which cluster this folder made.
+node_id() { docker inspect -f '{{.Id}}' "$NODE"; }
+need_own_cluster() {
+    [ -s "$STATE/node" ] && [ "$(cat "$STATE/node")" = "$(node_id)" ] ||
+        die "the cluster $CLUSTER was not made from $STATE: set ENTERPRISE_STATE to the folder it was made from"
+}
 host() { cat "$STATE/host"; }
 
 # ---- what one install alone has, kept in $STATE -----------------------------
@@ -198,6 +205,7 @@ create_cluster() {
     else
         log "Creating kind cluster $CLUSTER"
         make_node || die "no cluster: see kind's own message above"
+        node_id > "$STATE/node"
     fi
     log "The cluster may use $CPUS CPUs and $MEMORY of memory, no more"
     docker update --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" "$NODE" >/dev/null
@@ -336,12 +344,17 @@ image_digest() {  # REPOSITORY TAG
         "https://$REGISTRY/v2/$OWNER/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}'
 }
 
-# module.py in the API's pod, given the first admin's sign-in and, optionally, a package file.
-as_admin() {  # [PACKAGE-FILE]
+# module.py in the API's pod, given the first admin's sign-in and, optionally, a package file and
+# the file the module's key is kept in.
+as_admin() {  # [PACKAGE-FILE KEY-FILE]
     APP="$(app_address)" PASSWORD="$(kept people admin password)" python3 -c '
 import json, os, sys
-package = json.load(open(sys.argv[1], encoding="utf-8")) if len(sys.argv) > 1 else None
-json.dump({"app": os.environ["APP"], "username": "admin", "password": os.environ["PASSWORD"], "package": package}, sys.stdout)
+package = key = None
+if len(sys.argv) > 1:
+    package = json.load(open(sys.argv[1], encoding="utf-8"))
+    key = open(sys.argv[2], encoding="utf-8").read() if os.path.exists(sys.argv[2]) else None
+json.dump({"app": os.environ["APP"], "username": "admin", "password": os.environ["PASSWORD"],
+           "package": package, "key": key}, sys.stdout)
 ' "$@" | kubectl -n "$NS" exec -i "deploy/$RELEASE-api" -- \
         sh -c 'exec python3 -c "$1" "$OIDC_CA_BUNDLE_FILE"' sh "$(cat "$HERE/module.py")"
 }
@@ -372,6 +385,7 @@ YAML
 # ---- the commands -----------------------------------------------------------
 
 cmd_up() {
+    ! cluster_exists || need_own_cluster
     make_state
     make_certificate
     make_passwords
@@ -395,9 +409,10 @@ cmd_module() {
     log "$MODULE_ID $MODULE_VERSION: its package, added and switched on by the first admin"
     fetch_package
     umask 077
-    mkdir -p "$SECRETS/$MODULE_NS/module-key"
-    as_admin "$STATE/package.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["key"], end="")' > "$STATE/key.new"
-    mv "$STATE/key.new" "$SECRETS/$MODULE_NS/module-key/key"
+    local key="$SECRETS/$MODULE_NS/module-key/key"
+    mkdir -p "$(dirname "$key")"
+    as_admin "$STATE/package.json" "$key" | python3 -c 'import json, sys; print(json.load(sys.stdin)["key"], end="")' > "$STATE/key.new"
+    mv "$STATE/key.new" "$key"
     apply_secrets "$MODULE_NS"
     log "The demo app, the reader's role and the reader"
     kubectl apply -f "$HERE/war-room.yaml" >/dev/null
@@ -443,6 +458,9 @@ cmd_test() {
     [ "$FAILURES" -eq 0 ] || die "$FAILURES check(s) failed"
 }
 
+# The certificate behind it is this install's own; the one a browser sees is the tailnet's.
+TAILNET_TARGET=https+insecure://localhost
+
 cmd_expose() {
     need_cluster
     command -v tailscale >/dev/null || die "tailscale is not installed"
@@ -451,9 +469,8 @@ cmd_expose() {
     [ "$machine" = "$(host)" ] ||
         die "this install is $(host), and the tailnet knows this machine as $machine: '$0 down', then AUTOMATOS_HOST=$machine '$0 up'"
     for port in "$APP_PORT" "$SIGN_IN_PORT" "$FILES_PORT"; do
-        # The certificate behind it is this install's own; the one a browser sees is the tailnet's.
-        tailscale serve --bg --https="$port" "https+insecure://localhost:$port" >/dev/null 2>&1 ||
-            refused+=("tailscale serve --bg --https=$port https+insecure://localhost:$port")
+        tailscale serve --bg --https="$port" "$TAILNET_TARGET:$port" >/dev/null 2>&1 ||
+            refused+=("tailscale serve --bg --https=$port $TAILNET_TARGET:$port")
     done
     if [ ${#refused[@]} -gt 0 ]; then
         printf '%s\n' "Tailscale refused this user. As root, run:" "${refused[@]}" >&2
@@ -462,19 +479,26 @@ cmd_expose() {
     log "On the tailnet only: $(app_address)"
 }
 
-# The ports of ours the tailnet is sent to, one to a line.
+# The ports of ours the tailnet is sent to, one to a line. One that goes anywhere else is not ours.
 exposed() {
     command -v tailscale >/dev/null || return 0
     tailscale serve status --json 2>/dev/null | python3 -c '
 import json, sys
-served = json.loads(sys.stdin.read().strip() or "{}").get("TCP") or {}
-print("\n".join(port for port in sys.argv[1:] if port in served))
-' "$APP_PORT" "$SIGN_IN_PORT" "$FILES_PORT"
+target, ports = sys.argv[1], sys.argv[2:]
+served = json.loads(sys.stdin.read().strip() or "{}").get("Web") or {}
+sent = {(address.rsplit(":", 1)[1], handler.get("Proxy"))
+        for address, site in served.items() for handler in (site.get("Handlers") or {}).values()}
+print("\n".join(port for port in ports if (port, target + ":" + port) in sent))
+' "$TAILNET_TARGET" "$APP_PORT" "$SIGN_IN_PORT" "$FILES_PORT"
 }
 
 cmd_unexpose() {
-    local port refused=()
-    for port in $(exposed); do
+    local port ports refused=()
+    if ! ports="$(exposed)"; then
+        printf '%s\n' "Tailscale did not say what it serves. Look with: tailscale serve status" >&2
+        return 1
+    fi
+    for port in $ports; do
         tailscale serve --https="$port" off >/dev/null 2>&1 || refused+=("tailscale serve --https=$port off")
     done
     [ ${#refused[@]} -eq 0 ] && return 0
@@ -528,12 +552,13 @@ cmd_start() {
 
 cmd_down() {
     [ -s "$STATE/host" ] || die "there is no install's folder at $STATE"
+    ! cluster_exists || need_own_cluster
     log "Deleting $CLUSTER, its data and $STATE"
     kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
     local still_exposed=0
     cmd_unexpose || still_exposed=1
     rm -rf "${STATE:?}/secrets" "${STATE:?}/tls"
-    rm -f "$STATE"/{host,values.yaml,package.json,key.new,kubeconfig}
+    rm -f "$STATE"/{host,node,values.yaml,package.json,key.new,kubeconfig}
     rmdir "$STATE" 2>/dev/null || true
     return "$still_exposed"
 }
