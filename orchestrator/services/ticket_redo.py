@@ -403,15 +403,30 @@ def agent_lessons(db: Any, workspace_id: Any, agent_id: Any, *, but_not: Any = N
     (F315: "Start 'Hi Rosa,'" from #1871 turned #1849 into a letter)."""
     if not agent_id or db is None or workspace_id is None:
         return []
+    return _newest_lessons(agent_cards(db, workspace_id, agent_id), but_not, STANDING_KEPT, besides,
+                           for_text=for_text or "")
+
+
+def agent_cards(db: Any, workspace_id: Any, agent_id: Any) -> Any:
+    """The query of the cards an agent's lessons are read from: its own, but a playbook run's own card."""
     from sqlalchemy import or_
 
     from core.models.core import BoardTask
     from services.run_cancel import PLAYBOOK_CARD, PLAYBOOK_STEP_PREFIX
 
-    query = db.query(BoardTask.planning_data, BoardTask.runtime_ref, BoardTask.title, BoardTask.description).filter(
+    return db.query(BoardTask.planning_data, BoardTask.runtime_ref, BoardTask.title, BoardTask.description).filter(
         BoardTask.workspace_id == workspace_id, BoardTask.assigned_agent_id == agent_id,
         or_(BoardTask.source_type != PLAYBOOK_CARD, BoardTask.source_id.like(f"{PLAYBOOK_STEP_PREFIX}%")))
-    return _newest_lessons(query, but_not, STANDING_KEPT, besides, for_text=for_text or "")
+
+
+def playbook_cards(db: Any, workspace_id: Any, playbook_id: Any) -> Any:
+    """The query of the cards a playbook's standing notes are read from: its runs' own cards."""
+    from core.models.core import BoardTask
+    from services.run_cancel import PLAYBOOK_CARD
+
+    return db.query(BoardTask.planning_data, BoardTask.runtime_ref).filter(
+        BoardTask.workspace_id == workspace_id, BoardTask.source_type == PLAYBOOK_CARD,
+        BoardTask.planning_data["recipe_id"].astext == str(playbook_id))
 
 
 def playbook_lessons(db: Any, workspace_id: Any, playbook_id: Any, *, but_not: Any = None) -> List[str]:
@@ -421,13 +436,7 @@ def playbook_lessons(db: Any, workspace_id: Any, playbook_id: Any, *, but_not: A
     carries its playbook's id (services/board_task_bridge.create_recipe_board_task)."""
     if playbook_id is None or db is None or workspace_id is None:
         return []
-    from core.models.core import BoardTask
-    from services.run_cancel import PLAYBOOK_CARD
-
-    query = db.query(BoardTask.planning_data, BoardTask.runtime_ref).filter(
-        BoardTask.workspace_id == workspace_id, BoardTask.source_type == PLAYBOOK_CARD,
-        BoardTask.planning_data["recipe_id"].astext == str(playbook_id))
-    return _newest_lessons(query, but_not, PLAYBOOK_NOTES_KEPT)
+    return _newest_lessons(playbook_cards(db, workspace_id, playbook_id), but_not, PLAYBOOK_NOTES_KEPT)
 
 
 def playbook_block(notes: List[str]) -> Optional[str]:

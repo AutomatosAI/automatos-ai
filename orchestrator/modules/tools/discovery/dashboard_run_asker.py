@@ -7,6 +7,10 @@ does not record who asked, waits for a person's yes (``dashboard_standing.live_o
 
 Who asked is read from the row the server's mark names, in the caller's workspace, never from the call:
 
+Since 23 Dec 2026 the words a run takes from elsewhere count as well: whoever wrote a lesson the agent's run is
+given from its other cards or the Playbook's (``services.lesson_writers``), and whoever worded one of a Mission's
+step cards (a send-back, a re-brief). Each person must be an owner or admin, and each key one that saves.
+
 A server key that worded the work since counts as asking too (``services.key_work_marks``, and a Mission's record of
 whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it. Since
 23 Dec 2026 so does a person who worded a ticket or changed a Playbook's words or steps: each one must be an owner or
@@ -35,7 +39,7 @@ from core.auth import person as people
 from core.auth.scopes import DASHBOARDS_WRITE
 from core.auth.server_key_gate import API_KEY_FILER, KEY_RUN_METADATA
 from services.key_work_marks import (
-    keys_behind_playbook, keys_behind_ticket, people_behind_playbook, people_behind_ticket,
+    KEY_PREFIX, keys_behind_playbook, keys_behind_ticket, people_behind_playbook, people_behind_ticket,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,11 +142,48 @@ def _mission(db: Any, workspace_id: UUID, run_id: Any) -> bool:
            .filter(OrchestrationRun.id == UUID(str(run_id)), OrchestrationRun.workspace_id == workspace_id).first())
     if row is None or not _all_save(db, workspace_id, keys_behind_plan(row[1])):
         return False
+    if not _steps_worded_by_those_who_save(db, workspace_id, run_id):
+        return False
     principal = memory_written_by(row[1])
     if principal is not None:
         return a_key_that_saves(db, workspace_id, principal)
     # A bare number there is an agent's id, never a person's (``mission_person.person_for_mission``).
     return not str(row[0] or "").isdigit() and a_manager(db, workspace_id, row[0])
+
+
+def _steps_worded_by_those_who_save(db: Any, workspace_id: UUID, run_id: Any) -> bool:
+    """Whether everyone who worded one of the Mission's step cards (a send-back, a re-brief, an edit) is a manager,
+    and every key a key that saves."""
+    from core.models.core import BoardTask
+
+    cards = (db.query(BoardTask.planning_data, BoardTask.created_by_type, BoardTask.created_by_id)
+             .filter(BoardTask.workspace_id == workspace_id, BoardTask.orchestration_run_id == UUID(str(run_id)))
+             .all())
+    return all(_all_save(db, workspace_id, keys_behind_ticket(card))
+               and _all_managers(db, workspace_id, people_behind_ticket(card)) for card in cards)
+
+
+def _lessons_by_those_who_save(db: Any, workspace_id: UUID, context: Mapping[str, Any]) -> bool:
+    """Whether everyone whose words reach the agent's run as lessons (``services.lesson_writers``) is a manager, and
+    every key a key that saves."""
+    from modules.tools.discovery.record_tool_agent import context_agent
+    from services.lesson_writers import lesson_writers
+
+    playbook_id = _playbook_of_run(db, workspace_id, context.get("playbook_execution_id"))
+    writers = lesson_writers(db, workspace_id, context_agent(context), playbook_id)
+    keys = [name for name in writers if name.startswith(KEY_PREFIX)]
+    return _all_save(db, workspace_id, keys) and _all_managers(db, workspace_id, writers - set(keys))
+
+
+def _playbook_of_run(db: Any, workspace_id: UUID, execution_id: Any) -> Optional[int]:
+    """The id of the Playbook a run is of; None for no run."""
+    from core.models.core import RecipeExecution
+
+    if not execution_id:
+        return None
+    row = (db.query(RecipeExecution.recipe_id).filter(RecipeExecution.execution_id == str(execution_id),
+                                                       RecipeExecution.workspace_id == workspace_id).first())
+    return row[0] if row else None
 
 
 def _playbook_run(db: Any, workspace_id: UUID, execution_id: Any) -> bool:
@@ -191,7 +232,8 @@ def asked_by_a_manager(db: Any, workspace_id: Any, context: Mapping[str, Any]) -
         return False
     try:
         with db.begin_nested():  # a failed read never poisons the caller's transaction
-            return bool(ask(db, UUID(str(workspace_id)), row_id))
+            workspace = UUID(str(workspace_id))
+            return bool(ask(db, workspace, row_id)) and _lessons_by_those_who_save(db, workspace, context)
     except Exception:
         logger.exception("[dashboards] could not read who asked for the work an agent is on")
         return False
