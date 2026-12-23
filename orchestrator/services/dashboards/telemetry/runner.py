@@ -57,8 +57,10 @@ def _good_outcome(feed: Feed, data: Any, took_ms: int, outline: Any) -> FeedOutc
     """A query that answered: ``ok``, or ``partial`` with its sentence when a log count stopped at its limit."""
     limit = capped_count(feed, data)
     if limit is None:
-        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False)
-    return FeedOutcome(STATUS_PARTIAL, data, CAPPED.format(limit=limit), took_ms, outline=outline, keys_hidden=False)
+        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False,
+                           declared_outline=outline)
+    return FeedOutcome(STATUS_PARTIAL, data, CAPPED.format(limit=limit), took_ms, outline=outline, keys_hidden=False,
+                       declared_outline=outline)
 
 
 def _load_for_run(db: Session, workspace_id: Any, feed: Feed) -> Tuple[Optional[FeedProblem], Optional[DatasourceSnapshot]]:
