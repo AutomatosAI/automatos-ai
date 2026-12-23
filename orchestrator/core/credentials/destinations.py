@@ -71,7 +71,8 @@ class _NamedTLSContext(ssl.SSLContext):
 def postgres_tls(ssl_mode: str, allow_unauthorized: bool, server_name: str) -> Union[ssl.SSLContext, bool, None]:
     """asyncpg's ``ssl`` argument for ``ssl_mode``: False to disable, None to let
     asyncpg decide (``allow``, ``prefer``), else a context named for ``server_name``
-    that checks the certificate unless ``require`` or ``allow_unauthorized``."""
+    that checks the certificate unless ``require`` or ``allow_unauthorized``. ``verify-ca``
+    checks the name too: the CAs trusted here are the public ones, which sign for anybody."""
     if ssl_mode == POSTGRES_TLS_OFF:
         return False
     if ssl_mode not in POSTGRES_TLS_MODES:

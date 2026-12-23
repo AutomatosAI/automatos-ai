@@ -472,6 +472,8 @@ class CredentialResolver:
                 if k[0] == ws_str and (credential_id is None or k[1] == int(credential_id))
             ]:
                 del self._id_cache[key]
+            # A name's entry does not say whose it is, so a change in one workspace drops them all.
+            self._cache.clear()
             logger.info("Cleared credential cache for workspace %s", ws_str)
             return
 

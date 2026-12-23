@@ -73,7 +73,6 @@ TLS_METHODS = frozenset({"libpq_params", "asyncpg_kwargs", "with_libpq_params"})
 
 APP_DATABASE: Dict[str, str] = {
     "alembic/env.py": "engine_from_config for an alembic.ini address, connect_args=database_tls().libpq_params()",
-    "api/documents.py": "psycopg2.connect(**db_config); db_config = database_tls().with_libpq_params({...})",
     "core/database/load_seed_data.py": "psycopg2.connect(url, **database_tls().libpq_params())",
     "modules/rag/bm25_leg.py": "asyncpg.connect(url, **database_tls().asyncpg_kwargs())",
     "modules/rag/chunk_hydration.py": "asyncpg.connect(url, **database_tls().asyncpg_kwargs())",

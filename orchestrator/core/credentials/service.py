@@ -11,7 +11,8 @@ import json
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, cast, or_
+from sqlalchemy.dialects.postgresql import JSONB
 
 from core.models.credentials import (
     CredentialType,
@@ -38,6 +39,17 @@ from core.credentials.usage import force_detach_credential_usages, list_credenti
 from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
+
+
+def tagged(tag: str) -> Any:
+    """The filter for credentials carrying ``tag``. The column is JSON, which Postgres cannot search
+    as it is: ``.contains`` on it became a text LIKE, and every list by tag answered 500 (#2120)."""
+    return cast(Credential.tags, JSONB).contains([tag])
+
+
+def _recorded(value: Any) -> Any:
+    """``value`` as an audit row's JSON holds it: a date as its ISO text (#2120)."""
+    return value.isoformat() if isinstance(value, datetime) else value
 
 
 class CredentialNotFoundError(Exception):
@@ -341,7 +353,7 @@ class CredentialStore:
         
         if tags:
             # Match any tag
-            tag_filters = [Credential.tags.contains([tag]) for tag in tags]
+            tag_filters = [tagged(tag) for tag in tags]
             query = query.filter(or_(*tag_filters))
         
         return query.order_by(Credential.name).all()
@@ -384,7 +396,7 @@ class CredentialStore:
         for attr in ("name", "description", "tags", "is_active", "expires_at"):
             new_val = getattr(update_data, attr, None)
             if new_val is not None:
-                changes[attr] = {"old": getattr(credential, attr), "new": new_val}
+                changes[attr] = {"old": _recorded(getattr(credential, attr)), "new": _recorded(new_val)}
                 setattr(credential, attr, new_val)
         return changes
 

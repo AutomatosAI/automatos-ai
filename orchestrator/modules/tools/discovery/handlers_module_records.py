@@ -136,8 +136,9 @@ def require_on(target: Target) -> Target:
 
 
 def as_data(answer: Dict[str, Any], records: Any) -> Dict[str, Any]:
-    """``answer`` with ``records`` under ``record_data`` and the sentence that says they are data."""
-    return {**answer, RECORD_DATA_KEY: records, RECORD_DATA_NOTE_KEY: RECORD_IS_DATA}
+    """``answer`` with ``records`` under ``record_data`` and the sentence that says they are data. The sentence
+    comes first: a long answer is cut at its end before the model reads it (#2120)."""
+    return {RECORD_DATA_NOTE_KEY: RECORD_IS_DATA, **answer, RECORD_DATA_KEY: records}
 
 
 async def answered(pending: Awaitable[Dict[str, Any]], failed: str) -> Dict[str, Any]:

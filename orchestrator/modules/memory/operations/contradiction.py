@@ -16,9 +16,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.security.memory_audience import plans_each_audience_apart
+from modules.memory.injection_filter import is_standing_rule
+from modules.memory.operations.same_fact import one_value_replaced, only_negated, restates, says_all
 
 # Similarity at/above this is a near-duplicate (merge); a contradiction is high
 # subject-overlap with a conflicting value, handled separately.
@@ -62,57 +64,10 @@ def subject_overlap(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
-def _words(s: str) -> List[str]:
-    return "".join(c if c.isalnum() else " " for c in s.lower()).split()
-
-
-_ARTICLES = frozenset({"the", "a", "an"})
-
-
-def _is_subject(words: List[str], start: int, end: int) -> bool:
-    """The span is what the sentence is about: it opens it ("Acme does …", "The Midnight
-    Garden arrangement …") or owns something ("Bloom's brand voice": ``_words`` splits
-    the possessive into "bloom", "s")."""
-    opens = start == 0 or (start == 1 and words[0] in _ARTICLES)
-    owns = end < len(words) and words[end] == "s"
-    return opens or owns
-
-
-def _one_value_slot(a_text: str, b_text: str) -> bool:
-    """Word by word, the texts each say something different in exactly one place, and
-    that place is a value, not the subject (#1438).
-
-    A span added on one side only ("…now") is elaboration and does not count, so
-    "staging" → "production now" is one slot. "The owner of Bloom is Mia Chen. Mia …" →
-    "The owner of Initech is Aiko Hooli. Aiko …" is three: different subjects, both kept.
-    "Acme does not want …" → "Initech does not want …" is one slot, but the subject's.
-    """
-    wa, wb = _words(a_text), _words(b_text)
-    slots = [op for op in SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes() if op[0] == "replace"]
-    if len(slots) != 1:
-        return False
-    _, i1, i2, j1, j2 = slots[0]
-    return not (_is_subject(wa, i1, i2) or _is_subject(wb, j1, j2))
-
-
-def _mutually_divergent(a_text: str, b_text: str) -> bool:
-    """True when each text asserts a meaningful token the other lacks.
-
-    This is what separates a *contradiction* (different value for a shared slot,
-    e.g. "deploy target is staging" vs "…production") from a *near-duplicate*
-    (one restates/elaborates the other — its tokens are a subset). Minimal-pair
-    contradictions are textually near-identical, so text similarity alone cannot
-    tell them apart; mutual divergence can.
-    """
-    sa, sb = _tokens(a_text), _tokens(b_text)
-    return bool(sa - sb) and bool(sb - sa)
-
-
 def _is_near_dup(a_text: str, b_text: str, threshold: float = DEFAULT_DUP_THRESHOLD) -> bool:
-    """Near-duplicate = highly similar AND not mutually divergent (a restatement,
-    not a conflicting value). Mutually-divergent pairs are contradictions and are
-    deliberately NOT merged — they go to the contradiction stage."""
-    return similarity(a_text, b_text) >= threshold and not _mutually_divergent(a_text, b_text)
+    """Near-duplicate = highly similar AND a restatement. Any other pair is NOT merged: it goes
+    to the contradiction stage, which keeps both unless one value replaced another."""
+    return similarity(a_text, b_text) >= threshold and restates(a_text, b_text)
 
 
 @dataclass
@@ -140,8 +95,8 @@ def group_near_duplicates(
 ) -> List[List[Dict[str, Any]]]:
     """Greedy single-link grouping of near-duplicate memories.
 
-    Mutually-divergent pairs (contradictions) are never grouped here even when
-    textually similar — they are resolved in the contradiction stage instead.
+    A pair that says different things is never grouped here even when textually
+    similar — it is left to the contradiction stage instead.
     """
     groups: List[List[Dict[str, Any]]] = []
     for m in memories:
@@ -157,35 +112,34 @@ def group_near_duplicates(
 
 
 def merge_group(group: List[Dict[str, Any]]) -> MergeGroup:
-    """Pick the canonical (highest importance, then newest) and record provenance."""
-    canonical = max(group, key=lambda m: (_importance(m), _created(m)))
-    merged_from = [str(m.get("id")) for m in group if m is not canonical and m.get("id")]
+    """Pick the canonical (a standing rule, then highest importance, then newest) and record
+    provenance. Only a memory whose every word the canonical has is folded in, and a standing
+    rule never is: only its owner retires it, and then it is kept (``modules.memory.retired``)."""
+    canonical = max(group, key=lambda m: (is_standing_rule(m), _importance(m), _created(m)))
+    merged_from = [str(m.get("id")) for m in group
+                   if m is not canonical and m.get("id") and not is_standing_rule(m)
+                   and says_all(_text(canonical), _text(m))]
     return MergeGroup(canonical=canonical, merged_from=merged_from)
 
 
 def is_contradiction(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    """Same subject + mutual divergence → conflicting statements.
+    """The same sentence about the same subject, with one value replaced or the whole negated.
 
-    The pair is about the same subject (token overlap ≥ floor) AND each asserts a
-    meaningful token the other lacks (a different value for a shared slot) — so
-    they are resolved by recency+confidence rather than left as two coexisting
-    truths. Text similarity is deliberately NOT used as the upper bound: a
-    minimal-pair contradiction ("…staging" vs "…production") is near-identical
-    textually yet still a contradiction.
+    Text similarity is deliberately NOT used as the upper bound: a minimal-pair contradiction
+    ("…staging" vs "…production") is near-identical textually yet still a contradiction.
 
-    #1438: and the different value sits in ONE slot that is not the subject. Facts
-    written to one template about different subjects ("The owner of Bloom is Mia
-    Chen" / "The owner of Initech is Aiko Hooli"; "Acme does not want …" / "Initech
-    does not want …") share most words and each has words the other lacks, so they
-    passed as a contradiction and the older was deleted. Now both are kept. Where the
-    rule cannot tell (two slots changed at once; a sentence that opens with its value,
-    "Alice is on call" / "Bob is on call"), both are kept too: a stale fact stays
-    rather than a true one being deleted.
+    #1438, #2119: the value sits in ONE place, and the sentence says it is a value, not whom or
+    what it is about. Facts written to one template ("The owner of Bloom is Mia Chen" / "The owner
+    of Initech is Aiko Hooli"; "Our customer Acme prefers …" / "Our customer Globex prefers …")
+    share most words, and the older used to be deleted. Where the rule cannot tell (two places
+    changed; a sentence that opens with its value, "Alice is on call" / "Bob is on call"; a newer
+    one that is narrower, "30 kg for freight"), both are kept: a stale fact stays rather than a
+    true one being deleted.
     """
     ta, tb = _text(a), _text(b)
     if subject_overlap(ta, tb) < DEFAULT_SUBJECT_OVERLAP:
         return False
-    return _mutually_divergent(ta, tb) and _one_value_slot(ta, tb)
+    return one_value_replaced(ta, tb) or only_negated(ta, tb)
 
 
 def resolve_contradiction(a: Dict[str, Any], b: Dict[str, Any]) -> Supersession:
@@ -216,6 +170,28 @@ def select_promotions(
     return out
 
 
+def _supersessions(survivors: List[Dict[str, Any]]) -> List[Supersession]:
+    """The contradictions among ``survivors``, each pair compared once. A fact already replaced
+    replaces nothing, and a standing rule is never the one to go (#2119, as in ``merge_group``)."""
+    found: List[Supersession] = []
+    gone: Set[int] = set()
+    for i, a in enumerate(survivors):
+        for b in survivors[i + 1:]:
+            if id(a) in gone or id(b) in gone or not is_contradiction(a, b):
+                continue
+            s = resolve_contradiction(a, b)
+            if not is_standing_rule(s.loser):
+                gone.add(id(s.loser))
+                found.append(s)
+    return found
+
+
+def _whose(memory: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Whose fact it is: one person's private one, or the workspace's (#2119)."""
+    metadata = memory.get("metadata") or {}
+    return (True, metadata.get("owner")) if metadata.get("scope") == "private" else (False, None)
+
+
 @plans_each_audience_apart  # Wave 4b: facts for different agents are never merged or superseded
 def plan_consolidation(
     memories: List[Dict[str, Any]],
@@ -224,35 +200,24 @@ def plan_consolidation(
 ) -> ConsolidationPlan:
     """Turn a memory set into an actionable consolidation plan.
 
+    Each person's private facts are planned on their own, apart from every other person's and
+    the workspace's (#2119: one member's memory was deleted because of another's). For each:
+
     1. group + merge near-duplicates (provenance preserved),
     2. resolve contradictions among the surviving canonicals (recency+confidence),
     3. select stable L2 memories for L3 promotion.
     """
     plan = ConsolidationPlan()
-
-    groups = group_near_duplicates(memories, dup_threshold)
-    survivors: List[Dict[str, Any]] = []
-    for g in groups:
-        mg = merge_group(g)
-        if mg.merged_from:
-            plan.merges.append(mg)
-        survivors.append(mg.canonical)
-
-    # Contradictions among survivors — compare each pair once; archive losers.
-    archived_ids = set()
-    for i in range(len(survivors)):
-        for j in range(i + 1, len(survivors)):
-            a, b = survivors[i], survivors[j]
-            if id(a) in map(id, [m.loser for m in plan.supersessions]):
-                continue
-            if is_contradiction(a, b):
-                s = resolve_contradiction(a, b)
-                loser_id = str(s.loser.get("id"))
-                if loser_id in archived_ids:
-                    continue
-                archived_ids.add(loser_id)
-                plan.supersessions.append(s)
-
-    remaining = [m for m in survivors if str(m.get("id")) not in archived_ids]
-    plan.promotions = select_promotions(remaining)
+    by_person: Dict[Tuple[bool, Optional[str]], List[Dict[str, Any]]] = {}
+    for memory in memories:
+        by_person.setdefault(_whose(memory), []).append(memory)
+    for theirs in by_person.values():
+        merges = [merge_group(group) for group in group_near_duplicates(theirs, dup_threshold)]
+        plan.merges += [merge for merge in merges if merge.merged_from]
+        folded = {id_ for merge in merges for id_ in merge.merged_from}
+        survivors = [m for m in theirs if str(m.get("id")) not in folded]
+        replaced = _supersessions(survivors)
+        plan.supersessions += replaced
+        gone = {id(s.loser) for s in replaced}
+        plan.promotions += select_promotions([m for m in survivors if id(m) not in gone])
     return plan

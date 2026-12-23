@@ -37,6 +37,7 @@ from core.storage import FAST_FAIL, ensure_bucket, get_s3_client
 from core.workspaces.audit_capture import record_with_cursor
 from modules.rag.chunking.text_splitters import PythonCodeTextSplitter, RecursiveCharacterTextSplitter  # PRD-262 US-026
 from modules.rag.ingestion.section_chunks import sections_first  # F311 (night 9)
+from modules.rag.ingestion.table_text import docx_text, markdown_table
 
 # Use SemanticChunker from RAG module
 try:
@@ -208,13 +209,11 @@ class DocumentProcessor:
             text = ""
             with pdfplumber.open(file_path) as pdf:
                 for page in pdf.pages:
-                    page_text = page.extract_text()
+                    # A character drawn twice on one spot (some PDFs' bold) is read once; "committee 1000" stays
+                    page_text = page.dedupe_chars().extract_text()
                     if page_text:
                         # Remove null characters and other problematic characters
                         page_text = page_text.replace('\x00', '').replace('\x01', '').replace('\x02', '')
-                        # Fix double characters (common PDF extraction issue)
-                        import re
-                        page_text = re.sub(r'(.)\1+', r'\1', page_text)  # Remove duplicate characters
                         text += page_text + "\n"
             if text.strip():
                 return text.strip()
@@ -244,10 +243,7 @@ class DocumentProcessor:
         """Extract text from DOCX file"""
         try:
             doc = DocxDocument(file_path)
-            text = ""
-            for paragraph in doc.paragraphs:
-                text += paragraph.text + "\n"
-            return text.strip()
+            return docx_text(doc)
         except Exception as e:
             logger.error(f"Error extracting text from DOCX {file_path}: {e}")
             raise
@@ -271,13 +267,7 @@ class DocumentProcessor:
 
             parts.append(f"## Sheet: {sheet_name}\n")
 
-            headers = rows[0]
-            md = "| " + " | ".join(str(h or "") for h in headers) + " |\n"
-            md += "| " + " | ".join("---" for _ in headers) + " |\n"
-            for row in rows[1:]:
-                md += "| " + " | ".join(str(cell or "") for cell in row) + " |\n"
-
-            parts.append(md)
+            parts.append(markdown_table(rows))
 
         return "\n\n".join(parts)
 
@@ -294,16 +284,7 @@ class DocumentProcessor:
                 reader = csv.reader(f)
                 rows = list(reader)
 
-        if not rows:
-            return ""
-
-        headers = rows[0]
-        md = "| " + " | ".join(str(h or "") for h in headers) + " |\n"
-        md += "| " + " | ".join("---" for _ in headers) + " |\n"
-        for row in rows[1:]:
-            md += "| " + " | ".join(str(cell or "") for cell in row) + " |\n"
-
-        return md
+        return markdown_table(rows)
 
     def extract_text_from_file(self, file_path: str) -> str:
         """Extract text from any supported file type"""
@@ -577,12 +558,7 @@ class DocumentManager:
                 page_tables = page.extract_tables()
                 for table_idx, table in enumerate(page_tables):
                     if table and len(table) > 1:
-                        headers = table[0]
-                        md_table = "| " + " | ".join(str(h or "") for h in headers) + " |\n"
-                        md_table += "| " + " | ".join("---" for _ in headers) + " |\n"
-                        for row in table[1:]:
-                            md_table += "| " + " | ".join(str(cell or "") for cell in row) + " |\n"
-
+                        md_table = markdown_table(table)
                         text_parts.append(f"\n[Table {table_idx + 1}, Page {page_num}]\n{md_table}")
                         tables.append({
                             "page": page_num,
@@ -611,13 +587,7 @@ class DocumentManager:
 
             parts.append(f"## Sheet: {sheet_name}\n")
 
-            headers = rows[0]
-            md = "| " + " | ".join(str(h or "") for h in headers) + " |\n"
-            md += "| " + " | ".join("---" for _ in headers) + " |\n"
-            for row in rows[1:]:
-                md += "| " + " | ".join(str(cell or "") for cell in row) + " |\n"
-
-            parts.append(md)
+            parts.append(markdown_table(rows))
 
         return "\n\n".join(parts)
 
@@ -1313,6 +1283,10 @@ class DocumentManager:
         embeddings_for_s3: List[List[float]] = []
         documents_for_s3: List[Dict[str, Any]] = []
 
+        # #2120: a rebuild's old chunks go in the transaction that stores the new ones, so a rebuild
+        # that fails keeps the old text. (S3 Vectors has no transaction: a failure after the put below
+        # still drops the document's vectors, as before.)
+        cursor.execute("DELETE FROM document_chunks WHERE document_id = %s", (document_id,))
         for chunk in filtered_chunks:
             embedding = chunk.embedding
             chunk_headers = chunk.headers if getattr(chunk, "headers", None) else None
