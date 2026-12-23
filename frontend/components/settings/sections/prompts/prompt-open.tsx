@@ -93,7 +93,8 @@ interface ReadyProps {
 
 function OpenReady({ prompt, versions, reread, hidden, readOnly, startWith }: ReadyProps) {
   const draft = newestDraft(versions)
-  const from = draft ?? liveVersion(versions)
+  const live = liveVersion(versions)
+  const from = draft ?? live
   const text = usePromptText(prompt.id, from?.content ?? prompt.active_content ?? '', versions, startWith)
   const current = text.behind ? undefined : draft
   const runs = usePromptRuns(prompt.id)
@@ -116,6 +117,7 @@ function OpenReady({ prompt, versions, reread, hidden, readOnly, startWith }: Re
     <div hidden={hidden} className={cn('flex-col gap-4', hidden ? 'hidden' : 'flex')} data-testid="prompt-editor">
       <PromptTextCard
         names={prompt.placeholders} from={text.behind ? undefined : from} noVersionYet={versions.length === 0 && !text.behind}
+        newerLive={draft && live && live.version_number > draft.version_number ? live.version_number : undefined}
         text={text} readOnly={readOnly} actions={actions}
       />
       {text.behind && reread.failed && (

@@ -8,9 +8,11 @@ which. On, for the whole install, a version goes live only when its latest finis
   changes words that are in use, or that have a history: the change belongs in a draft that is tested first.
 
 What stays allowed with it on: Roll back and Reset to default, which bring back words that were live before or that
-Automatos ships; an agent's first words and a new step's; taking a persona away; a personality of Auto's that
-Automatos ships; and what nobody asked for by name (:func:`ungated`): the install's own updates and a workspace
-import. ``words_changed`` records all of them.
+Automatos ships; the first words of an agent that has no history yet, and a new step's (a step is known by its id, so
+one taken out and added again is new); taking a persona away; a personality of Auto's that Automatos ships; and what
+brings words in from outside (:func:`ungated`): the install's own updates, a module's newer default and a workspace
+import. ``words_changed`` records all of them. It guards against a slip, not against a person who may edit the agent
+or the Playbook and means to go round it.
 """
 from __future__ import annotations
 

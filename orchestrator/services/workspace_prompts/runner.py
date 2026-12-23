@@ -53,8 +53,8 @@ def _render_of(target: Target, speaker: Speaker) -> Render:
     workspace_id = str(target.workspace_id)
     if target.step is None:
         return functools.partial(render_persona, speaker.agent_id, workspace_id)
-    call = StepCall(agent_id=speaker.agent_id, playbook_name=target.playbook_name, steps=target.steps,
-                    place=target.place, output_keys=earlier_output_keys(target))
+    call = StepCall(agent_id=speaker.agent_id, playbook_id=target.playbook_id, playbook_name=target.playbook_name,
+                    steps=target.steps, place=target.place, output_keys=earlier_output_keys(target))
     return functools.partial(render_step, call, workspace_id)
 
 

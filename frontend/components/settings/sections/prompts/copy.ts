@@ -69,6 +69,10 @@ export function versionWords(number: number): string {
 export function editingFrom(number: number, state: string): string {
   return `From version ${number} (${state}). Saving makes a new draft; it never goes live on its own.`
 }
+/** Under a draft that is older than the words in use: they changed after it was saved. */
+export function liveSince(number: number): string {
+  return `Version ${number} went live after this draft was saved. Making the draft live takes its place.`
+}
 
 // ===== Versions =====
 export const VERSIONS_TITLE = 'Versions'

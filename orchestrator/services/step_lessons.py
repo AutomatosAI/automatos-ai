@@ -156,15 +156,16 @@ def _card_of(db: Any, run: Any) -> Optional[int]:
 
 
 def _standing_notes(db: Any, workspace_id: Any, agent_id: Any, run: Any, *,
-                    in_a_session: bool, for_text: str = "") -> List[Optional[str]]:
+                    in_a_session: bool, for_text: str = "", playbook_id: Any = None) -> List[Optional[str]]:
     """The agent's lessons, then the playbook's own standing notes (F249, night 8), each
-    note once. The run's own card is in neither: a redo carries its notes already. A
+    note once. ``playbook_id`` names the playbook where there is no run (a test of a
+    step's words). The run's own card is in neither: a redo carries its notes already. A
     session agent's ticket brings its own lessons (the CLI host's ``_ticket_prompt``),
     so its step gets the playbook's notes only."""
     from services.ticket_redo import lessons_block, playbook_block, playbook_lessons
 
     card = _card_of(db, run)
-    notes = playbook_lessons(db, workspace_id, getattr(run, "recipe_id", None), but_not=card)
+    notes = playbook_lessons(db, workspace_id, getattr(run, "recipe_id", playbook_id), but_not=card)
     if in_a_session:
         return [playbook_block(notes)]
     return [lessons_block(db, workspace_id, agent_id, but_not=card, besides=notes, for_text=for_text),
@@ -185,7 +186,7 @@ def playbook_step_prompt(step: Dict[str, Any]) -> str:
     run = _run_of(db, workspace_id, step.get("recipe_execution_id"))
     prompt = _with(step["clean_prompt"], given_for_run(db, run, step.get("input_data")),
                    *_standing_notes(db, workspace_id, agent_id, run, in_a_session=in_a_session,
-                                    for_text=step["clean_prompt"]),
+                                    for_text=step["clean_prompt"], playbook_id=step.get("playbook_id")),
                    last_step_rule(db, run, step))     # F321 (night 9b): the last step's answer is the run's
     return prompt if in_a_session else _with(prompt, ON_THE_CARD)
 

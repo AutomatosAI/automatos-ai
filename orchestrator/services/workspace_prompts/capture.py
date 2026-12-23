@@ -35,8 +35,6 @@ from services.workspace_prompts.words import persona_words, same_words, step_tar
 
 BEFORE_HISTORY = "The words in use before their history began."
 OUTSIDE_HISTORY = "Changed outside the history: recorded at the next change."
-CUSTOM_MODE = "custom"
-MODE_KEY = "personality_mode"
 _APPLYING = "prd307_applying_words"
 _VERSIONS = WorkspacePromptVersion.__table__
 
@@ -55,7 +53,7 @@ class WordsChange:
     after: str
     agent_id: Optional[int] = None
     playbook_id: Optional[int] = None
-    ships_with_automatos: bool = False  # Auto speaks with a personality of ours, not with words of the workspace's
+    ships_with_automatos: bool = False  # Auto's new words are a personality of ours, not words of the workspace's
 
 
 @contextmanager
@@ -89,7 +87,7 @@ def _agent_change(db: Any, before: Values, after: Values) -> List[WordsChange]:
 
     agents = Agent.__table__
     row = db.connection().execute(select(
-        agents.c.id, agents.c.workspace_id, agents.c.configuration, agents.c.is_system_agent, agents.c.persona_id,
+        agents.c.id, agents.c.workspace_id, agents.c.is_system_agent, agents.c.persona_id,
         agents.c.custom_persona_prompt, agents.c.use_custom_persona).where(agents.c.id == after["id"])).mappings().first()
     if row is None or row["workspace_id"] is None:
         return []
@@ -110,9 +108,12 @@ def _persona_of(db: Any, agent: Values) -> str:
 
 
 def _of_agent(row: Values, old: str, new: str) -> WordsChange:
-    mode = (row["configuration"] or {}).get(MODE_KEY) if isinstance(row["configuration"], Mapping) else None
+    """The change of one agent's words. Auto's count as ours by what they say, never by the mode its row names: a
+    persona given to Auto beside a preset's name is the workspace's own words."""
+    from core.seeds.seed_auto_agent import is_shipped_persona
+
     return WordsChange(AGENT_PERSONA, str(row["id"]), row["workspace_id"], old, new, agent_id=row["id"],
-                       ships_with_automatos=bool(row["is_system_agent"] and mode and mode != CUSTOM_MODE))
+                       ships_with_automatos=bool(row["is_system_agent"]) and is_shipped_persona(new))
 
 
 def _persona_changes(db: Any, before: Values, after: Values) -> List[WordsChange]:
@@ -128,7 +129,7 @@ def _persona_changes(db: Any, before: Values, after: Values) -> List[WordsChange
     own_words = and_(agents.c.use_custom_persona.is_(True),
                      func.coalesce(agents.c.custom_persona_prompt, "").regexp_match(r"\S"))
     rows = db.connection().execute(
-        select(agents.c.id, agents.c.workspace_id, agents.c.configuration, agents.c.is_system_agent)
+        select(agents.c.id, agents.c.workspace_id, agents.c.is_system_agent)
         .where(agents.c.persona_id == after["id"], agents.c.workspace_id == workspace_id, not_(own_words))
         .order_by(agents.c.id).with_for_update(key_share=True)).mappings().all()
     old, new = persona_words(False, None, before["system_prompt"]), persona_words(False, None, after["system_prompt"])

@@ -43,21 +43,27 @@ def persona_words(use_custom: Any, custom_prompt: Optional[str], persona_prompt:
     return str(persona_prompt) if (persona_prompt or "").strip() else ""
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:DIGEST_CHARS]
+
+
 def step_key(step: Mapping[str, Any], index: int) -> str:
     """The step's name in its history. A step stored without an id takes the one the runner gives it."""
     said = str(step.get(STEP_ID) or f"step-{index + 1}")
     if _PLAIN_KEY.fullmatch(said):
         return said
-    return hashlib.sha256(said.encode()).hexdigest()[:DIGEST_CHARS]
+    return _digest(said)
 
 
 def steps_with_words(steps: Any) -> List[StepWords]:
-    """The steps that have a prompt, in order. Of two steps with one id, the first: the id cannot tell them apart."""
+    """The steps that have a prompt, in order. Of two steps with one id, the first is named by it and the second by
+    its place besides, so a change of either is seen."""
     found: Dict[str, StepWords] = {}
     for index, step in enumerate(steps if isinstance(steps, list) else ()):
         if isinstance(step, Mapping) and isinstance(step.get(STEP_PROMPT), str):
-            key = step_key(step, index)
-            found.setdefault(key, StepWords(key, index, step[STEP_PROMPT], str(step.get(STEP_ID) or "")))
+            said = step_key(step, index)
+            key = said if said not in found else _digest(f"{said}#{index}")
+            found[key] = StepWords(key, index, step[STEP_PROMPT], str(step.get(STEP_ID) or ""))
     return list(found.values())
 
 

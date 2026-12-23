@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.services.playbook_placeholders import placeholder_names, step_prompt, unresolved_input_placeholders
@@ -37,6 +37,7 @@ class StepCall:
     """A Playbook's step as its run would send it, less its words: plain values, read when the run is claimed."""
 
     agent_id: int
+    playbook_id: Optional[int]
     playbook_name: str
     steps: Tuple[Mapping[str, Any], ...]  # in run order
     place: int
@@ -105,36 +106,51 @@ def _filled(call: StepCall, text: str, case: Mapping[str, str]) -> Tuple[str, Di
 
 
 async def _whole_prompt(call: StepCall, prompt: str, db: Any, row: Any, workspace_id: str) -> str:
-    """The step's prompt with what its agent is told besides: its lessons, where the answer goes, the brand."""
+    """The step's prompt with what its agent is told besides: its lessons, the Playbook's standing notes, where the
+    answer goes, the brand."""
     from services.brand_rules import with_brand_rules_off_loop
     from services.step_lessons import playbook_step_prompt
 
     told = await asyncio.to_thread(playbook_step_prompt, {
         "db": db, "workspace_id": workspace_id, "agent": row, "clean_prompt": prompt, "recipe_execution_id": None,
-        "step_order": call.order, "total_steps": len(call.steps)})
+        "playbook_id": call.playbook_id, "step_order": call.order, "total_steps": len(call.steps)})
     return await with_brand_rules_off_loop(told, db, workspace_id)
 
 
-async def _connected_apps(call: StepCall, prompt: str, workspace_id: str) -> Optional[Any]:
-    """The actions of the agent's connected apps that fit the step, as a run finds them; None when there are none
-    or they cannot be looked up now (the step then goes on without, as a run does)."""
-    from core.composio.gate import composio_allowed
+async def _looked_up(call: StepCall, what: str, look: Callable[[Any], Any]) -> Tuple[Any, bool]:
+    """(what ``look`` finds of the agent's connected apps, whether it answered in time). One that broke found nothing:
+    the step goes on without, as a run does."""
     from core.composio.off_loop import ComposioLookupTimeout, composio_lookup
+
+    try:
+        return await composio_lookup(look, step=f"test of a playbook step (agent {call.agent_id}): {what}"), True
+    except ComposioLookupTimeout:
+        return None, False
+    except Exception:
+        logger.exception("[prompt-test] the connected apps of agent %s could not be looked up", call.agent_id)
+        return None, True
+
+
+async def _connected_apps(call: StepCall, text: str, workspace_id: str) -> Tuple[Optional[Any], str]:
+    """(the actions of the agent's connected apps that fit the step's words, what the agent is told of its apps), found
+    as a run finds them (``api.recipe_executor``): with no action found, it is told the hints a run falls back to."""
+    from api.recipe_executor import _composio_scope_message
+    from core.composio.gate import composio_allowed
+    from modules.tools.services.composio_hint_service import ComposioHintService
     from modules.tools.services.composio_tool_service import ComposioToolService
 
     if not composio_allowed():
-        return None
-    try:
-        found = await composio_lookup(
-            lambda session: ComposioToolService(session).get_tools_for_step(
-                agent_id=call.agent_id, workspace_id=UUID(workspace_id), task_prompt=prompt),
-            step=f"test of a playbook step (agent {call.agent_id}): tool search")
-    except ComposioLookupTimeout:
-        return None
-    except Exception:
-        logger.exception("[prompt-test] the connected apps of agent %s could not be looked up", call.agent_id)
-        return None
-    return found if found and found.tools else None
+        return None, ""
+    asked = {"agent_id": call.agent_id, "workspace_id": UUID(workspace_id)}
+    found, in_time = await _looked_up(call, "tool search", lambda session: ComposioToolService(
+        session).get_tools_for_step(**asked, task_prompt=text))
+    if found and found.tools:
+        return found, _composio_scope_message(found.app_names)
+    if not in_time:
+        return None, ""
+    hints, _ = await _looked_up(call, "action hints", lambda session: ComposioHintService(session).build_hints(
+        **asked, prompt=text, recipe_mode=True))
+    return None, "\n".join(hints.hint_lines) if hints else ""
 
 
 def _tools(call: StepCall, base: List[Dict[str, Any]], apps: Optional[Any]) -> Tuple[Mapping[str, Any], ...]:
@@ -148,7 +164,6 @@ def _tools(call: StepCall, base: List[Dict[str, Any]], apps: Optional[Any]) -> T
 
 async def render_step(call: StepCall, workspace_id: str, text: str, case: Mapping[str, str]) -> RenderedCall:
     """The step's first call in a run given the case's values, with ``text`` as its words."""
-    from api.recipe_executor import _composio_scope_message
     from modules.context import ContextMode, ContextService
 
     prompt, given = _filled(call, text, case)
@@ -159,8 +174,8 @@ async def render_step(call: StepCall, workspace_id: str, text: str, case: Mappin
             mode=ContextMode.RECIPE, agent=row, workspace_id=workspace_id, input_data=given, skip_memory=True,
             recipe_step={"name": call.playbook_name, "step_number": call.order, "total_steps": len(call.steps),
                          "instructions": told, "previous_output": case.get(PREVIOUS_STEPS, "")})
-        apps = await _connected_apps(call, prompt, workspace_id)
-    scope = [{"role": "system", "content": _composio_scope_message(apps.app_names)}] if apps else []
+        apps, about_apps = await _connected_apps(call, text, workspace_id)
+    scope = [{"role": "system", "content": about_apps}] if about_apps else []
     messages = ({"role": "system", "content": context.system_prompt}, *scope, {"role": "user", "content": told})
     return RenderedCall(messages=messages, tools=_tools(call, list(context.tools or []), apps))
 

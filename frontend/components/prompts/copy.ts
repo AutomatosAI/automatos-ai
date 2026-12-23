@@ -14,6 +14,8 @@ export const READ_FAILED = 'These words did not load. Nothing was changed.'
 export const CLOSE_TITLE = 'Close with unsaved changes?'
 /** Added to the question when the dialog's text started with words typed on the page behind. */
 export const TYPED_BEHIND = 'What you typed on the page behind stays there.'
+/** In its place once a version went live here: the page then shows that version. */
+export const REPLACED_BEHIND = 'The page behind will show the version that went live, in place of what you typed there.'
 
 /** Under the persona's button when the agent has a ready persona: a version of its own takes its place. */
 export const PREDEFINED_NOTE = 'A version made live becomes this agent’s own persona. The ready persona stays as it is for other agents.'

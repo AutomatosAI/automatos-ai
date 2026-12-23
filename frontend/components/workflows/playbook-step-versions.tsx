@@ -37,9 +37,10 @@ export interface StepVersionsArgs {
   readonly methods: Pick<UseFormReturn<PlaybookFormValues>, 'getValues' | 'setValue'>
 }
 
-/** The saved prompts of the Playbook's agent steps, by step. */
+/** The saved prompts of the Playbook's agent steps, by step; a step whose id another has too cannot be told from it. */
 function wordsOf(steps: readonly PlaybookFormStep[]): WordsByStep {
-  const prompts = steps.filter((step) => !step.type && step.prompt_template.trim())
+  const named = (id: string) => steps.filter((step) => step.step_id === id).length
+  const prompts = steps.filter((step) => !step.type && step.prompt_template.trim() && named(step.step_id) === 1)
   return Object.fromEntries(prompts.map((step) => [step.step_id, step.prompt_template]))
 }
 

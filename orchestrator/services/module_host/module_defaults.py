@@ -31,6 +31,7 @@ from core.models.core import Agent, WorkflowTemplate
 from services.marketplace_bundles import import_agents, import_playbooks, module_items
 from services.module_host.bring_guards import run_without_a_loop
 from services.module_host.brings import KIND_AGENT, KIND_PLAYBOOK, Brought
+from services.workspace_prompts.gate import ungated
 
 AGENT_FIELDS = ("description", "agent_type", "tags", "custom_persona_prompt", "use_custom_persona")
 PLAYBOOK_FIELDS = ("description", "steps", "inputs", "outputs", "execution_config", "required_tools", "tags")
@@ -136,11 +137,9 @@ def replace_default(db: Session, workspace_id: Any, user_id: Optional[int], modu
     newer = _newer(db, _copies(db, workspace_id, module_id), module_id, item) if item is not None else None
     if newer is None:
         raise DefaultRefused(NOTHING_NEWER.format(kind=kind))
-    if kind == KIND_AGENT:
-        added = _replace_agent(db, workspace_id, user_id, module_id, item, newer.copy)
-    else:
-        added = _replace_playbook(db, workspace_id, user_id, module_id, item, newer.copy)
-    db.flush()
+    replacing = _replace_agent if kind == KIND_AGENT else _replace_playbook
+    with ungated(db):  # PRD-307 §4.3: the module's own words, like a stored prompt's reset; it flushes
+        added = replacing(db, workspace_id, user_id, module_id, item, newer.copy)
     return replace(newer, added=added)
 
 
