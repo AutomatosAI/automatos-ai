@@ -126,6 +126,11 @@ class ComposioToolService:
             result.app_names = allowed_apps
             app_prefixes = {a.upper() for a in allowed_apps}
 
+            # PRD-318 US-101: load workspace switched-off actions (fail-closed if unreadable).
+            from core.composio.workspace_action_switches import disabled_actions_by_app
+
+            disabled_by_app = disabled_actions_by_app(self.db, workspace_id, allowed_apps)
+
             # 2. Resolve entity_id for this workspace
             entity_id = self._resolve_entity_id(workspace_id)
             if not entity_id:
@@ -149,12 +154,7 @@ class ComposioToolService:
                     entity_id=entity_id,
                     app_names=[a.lower() for a in allowed_apps],
                 )
-                for item in lookup_results:
-                    action_name = item.get("action_name", "")
-                    schema = item.get("schema")
-                    if action_name and schema and action_name not in result.action_set:
-                        result.tools.append(schema)
-                        result.action_set.add(action_name)
+                self._collect_enabled_tools(lookup_results, disabled_by_app, result)
 
                 if result.tools:
                     result.search_ms = int((time.monotonic() - t0) * 1000)
@@ -193,12 +193,7 @@ class ComposioToolService:
                 entity_id=entity_id,
                 limit=limit,
             )
-            for item in search_results:
-                action_name = item.get("action_name", "")
-                schema = item.get("schema")
-                if action_name and schema and action_name not in result.action_set:
-                    result.tools.append(schema)
-                    result.action_set.add(action_name)
+            self._collect_enabled_tools(search_results, disabled_by_app, result)
 
             if result.tools:
                 result.search_ms = int((time.monotonic() - t0) * 1000)
@@ -226,12 +221,7 @@ class ComposioToolService:
                     entity_id=entity_id,
                     limit=limit,
                 )
-                for item in search_results:
-                    action_name = item.get("action_name", "")
-                    schema = item.get("schema")
-                    if action_name and schema and action_name not in result.action_set:
-                        result.tools.append(schema)
-                        result.action_set.add(action_name)
+                self._collect_enabled_tools(search_results, disabled_by_app, result)
 
             result.search_ms = int((time.monotonic() - t0) * 1000)
 
@@ -280,6 +270,31 @@ class ComposioToolService:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _collect_enabled_tools(
+        items: List[Dict[str, Any]],
+        disabled_by_app: Dict[str, Set[str]],
+        result: ComposioToolResult,
+    ) -> None:
+        from core.composio.workspace_action_switches import is_action_disabled
+
+        for item in items:
+            action_name = item.get("action_name", "")
+            schema = item.get("schema")
+            if not action_name or not schema or action_name in result.action_set:
+                continue
+            explicit_app = str(item.get("app_name") or "").strip().upper()
+            if explicit_app and explicit_app in disabled_by_app:
+                if is_action_disabled(disabled_by_app[explicit_app], explicit_app, action_name):
+                    continue
+            elif any(
+                is_action_disabled(disabled, app_key, action_name)
+                for app_key, disabled in disabled_by_app.items()
+            ):
+                continue
+            result.tools.append(schema)
+            result.action_set.add(action_name)
 
     @classmethod
     def _extract_action_names(cls, prompt: str, app_prefixes: Set[str]) -> Set[str]:
