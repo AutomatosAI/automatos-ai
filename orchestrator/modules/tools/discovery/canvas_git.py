@@ -8,8 +8,7 @@ critical glue:
   * ``generate_commit_message`` — a generated, EDITABLE commit message derived
     from a git status/diff summary (the UI shows it pre-filled and lets the user
     change it before committing);
-  * ``redact_token`` / ``build_authenticated_remote`` — token handling. Push
-    uses a GitHub App installation token (PRD-165 ``resolve_github_token``), and
+  * ``redact_token`` / ``build_authenticated_remote`` — token handling:
     **no token material ever reaches logs, errors, or returned payloads** — the
     PRD-154 S12 discipline, re-applied here (its test class is re-run against
     this module). Author/committer identity is the platform actor (PRD-168).

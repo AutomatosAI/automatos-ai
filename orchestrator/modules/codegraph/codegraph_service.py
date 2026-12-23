@@ -6,6 +6,7 @@ Indexes code repositories (GitHub) and provides intelligent code search.
 Extracts symbols (functions, classes) and builds relationship graphs.
 """
 
+import asyncio
 import os
 import re
 import ast
@@ -14,7 +15,7 @@ import hashlib
 import logging
 import tempfile
 import shutil
-import builtins
+from array import array
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,8 @@ from pathlib import Path
 from core.security.git_sanitizer import validate_git_url, validate_branch
 from core.workspaces.audit_capture import changes_to, record_new
 from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
+from modules.codegraph.github_auth import GITHUB_HOST, resolve_github_token
+from services.native_github import inject_clone_token
 from dataclasses import dataclass
 import time
 
@@ -32,6 +35,8 @@ from openai import OpenAI
 from modules.codegraph.query_log import log_query
 
 logger = logging.getLogger(__name__)
+
+EMBEDDING_BATCH = 100  # symbols in one call to the embedding provider
 
 
 @dataclass
@@ -65,6 +70,20 @@ class ParseResult:
     file_hash: str
     lines_of_code: int
     language: str
+
+
+@dataclass(frozen=True)
+class MapChange:
+    """What one index run found in a repository, ready to be written over the project's stored map."""
+    project_id: int
+    files: List[Dict[str, Any]]
+    symbols: List[Dict[str, Any]]
+    vectors: List[array]  # one per symbol, in the same order
+    relationships: List[Dict[str, Any]]
+    gone_paths: List[str]  # indexed before, no longer in the repository
+    total_files: int
+    started_at: float
+    replace_all: bool  # a full re-index: nothing of the old map stays
 
 
 class CodeGraphService:
@@ -129,17 +148,22 @@ class CodeGraphService:
         branch: str = 'main',
         auth_token: Optional[str] = None,
         exclude_patterns: Optional[List[str]] = None,
-        workspace_id: Optional[str] = None
+        workspace_id: Optional[str] = None,
+        replace_all: bool = False
     ) -> Dict[str, Any]:
         """
         Index a GitHub repository
+
+        The stored map changes only when the whole run has succeeded (``_write_map``).
         
         Args:
             project_name: Unique project identifier
             github_url: GitHub repository URL
             branch: Branch to index (default: main)
-            auth_token: GitHub auth token for private repos
+            auth_token: GitHub auth token for private repos; blank uses the one ``workspace_id``
+                may use (``github_auth.resolve_github_token``)
             exclude_patterns: Additional patterns to exclude
+            replace_all: Parse every file again, not only the changed ones
             
         Returns:
             Indexing results with statistics
@@ -147,11 +171,8 @@ class CodeGraphService:
         start_time = time.time()
         check_repository(github_url, branch)  # before anything is stored
 
-        # PRD-165 S4 (Q36): default to the resolved GitHub token — a GitHub App
-        # installation token when the App is configured, else the PAT.
-        if auth_token is None:
-            from modules.codegraph.github_auth import resolve_github_token
-            auth_token = await resolve_github_token()
+        if not auth_token:
+            auth_token = await resolve_github_token(workspace_id, github_url)
 
         logger.info(f"Starting GitHub indexing: {project_name} from {github_url}")
         # Check if project already exists in this workspace
@@ -171,22 +192,20 @@ class CodeGraphService:
             self.db.commit()
         
         # Create or update project record
+        existing_hashes: Dict[str, str] = {}
         if existing:
             project_id = existing.id
             # PRD-62: Incremental indexing — load existing file hashes for comparison
-            self._existing_file_hashes = {}
             try:
                 rows = self.db.execute(
                     text("SELECT file_path, file_hash FROM codegraph_files WHERE project_id = :id"),
                     {"id": project_id}
                 ).fetchall()
-                self._existing_file_hashes = {r.file_path: r.file_hash for r in rows}
-                logger.info(f"Loaded {len(self._existing_file_hashes)} existing file hashes for incremental indexing")
+                existing_hashes = {r.file_path: r.file_hash for r in rows}
+                logger.info(f"Loaded {len(existing_hashes)} existing file hashes for incremental indexing")
             except Exception as e:
                 logger.warning(f"Could not load file hashes, will do full re-index: {e}")
 
-            # Only delete symbols for files that have changed (determined during parse loop)
-            # Don't do a full wipe anymore — incremental indexing handles per-file updates
             self.db.execute(
                 text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
                 {"id": project_id}
@@ -209,18 +228,8 @@ class CodeGraphService:
             project_id = result.fetchone()[0]
             record_new(self.db, "codegraph_projects", id=project_id)
 
-        # Commit project creation/update before DDL operations
         self.db.commit()
 
-        # Ensure embedding column dimension matches current embedding model
-        # (may issue ALTER TABLE DDL — must be in its own transaction)
-        try:
-            self._ensure_embedding_dimension()
-            self.db.commit()
-        except Exception as e:
-            self.db.rollback()
-            logger.warning(f"Could not ensure embedding dimension: {e}")
-        
         try:
             # Clone repository to temp directory
             repo_path = await self._clone_github_repo(github_url, branch, auth_token)
@@ -247,8 +256,7 @@ class CodeGraphService:
                     discovered_paths.add(rel_path)
 
                     # PRD-62: Incremental indexing — skip unchanged files
-                    existing_hashes = getattr(self, '_existing_file_hashes', {})
-                    if existing_hashes:
+                    if existing_hashes and not replace_all:
                         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                             content_check = f.read()
                         new_hash = hashlib.sha256(content_check.encode()).hexdigest()
@@ -256,19 +264,6 @@ class CodeGraphService:
                             skipped_files += 1
                             total_files += 1
                             continue
-                        # File changed — delete old symbols/relationships for this file
-                        self.db.execute(
-                            text("""
-                                DELETE FROM codegraph_relationships WHERE project_id = :pid
-                                AND (from_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp)
-                                  OR to_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp))
-                            """),
-                            {"pid": project_id, "fp": rel_path}
-                        )
-                        self.db.execute(
-                            text("DELETE FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp"),
-                            {"pid": project_id, "fp": rel_path}
-                        )
 
                     parse_result = await self._parse_file(file_path, repo_path)
 
@@ -320,90 +315,25 @@ class CodeGraphService:
                     logger.warning(f"Failed to parse {file_path}: {e}")
                     continue
             
-            # PRD-62: Remove symbols for files that were deleted from repo
-            if existing_hashes:
-                deleted_paths = set(existing_hashes.keys()) - discovered_paths
-                for del_path in deleted_paths:
-                    self.db.execute(
-                        text("""
-                            DELETE FROM codegraph_relationships WHERE project_id = :pid
-                            AND (from_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp)
-                              OR to_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp))
-                        """),
-                        {"pid": project_id, "fp": del_path}
-                    )
-                    self.db.execute(
-                        text("DELETE FROM codegraph_symbols WHERE project_id = :pid AND file_path = :fp"),
-                        {"pid": project_id, "fp": del_path}
-                    )
-                    self.db.execute(
-                        text("DELETE FROM codegraph_files WHERE project_id = :pid AND file_path = :fp"),
-                        {"pid": project_id, "fp": del_path}
-                    )
-                if deleted_paths:
-                    logger.info(f"Removed {len(deleted_paths)} deleted files from index")
-
             if skipped_files:
                 logger.info(f"Incremental indexing: skipped {skipped_files} unchanged files, re-parsed {total_files - skipped_files} changed files")
 
             logger.info(f"[CodeGraph] Parsing complete: {total_files} files, {len(symbols_data)} symbols, {len(relationships_data)} relationships. Storing to DB...")
 
-            # Batch insert files
-            if files_data:
-                for file_data in files_data:
-                    self.db.execute(
-                        text("""
-                            INSERT INTO codegraph_files 
-                            (project_id, file_path, file_hash, file_size, lines_of_code, language, workspace_id)
-                            VALUES (:project_id, :file_path, :file_hash, :file_size, :lines_of_code, :language, :workspace_id)
-                            ON CONFLICT (project_id, file_path) DO UPDATE
-                            SET file_hash = EXCLUDED.file_hash,
-                                indexed_at = NOW()
-                        """),
-                        file_data
-                    )
-            
-            # Batch insert symbols with embeddings
-            if symbols_data:
-                await self._store_symbols_with_embeddings(symbols_data)
-            
-            # NEW: Store relationships (after symbols are stored)
-            if relationships_data:
-                await self._store_relationships(project_id, relationships_data)
-            
-            # Update project stats — for incremental re-index, query actual DB counts
-            # (symbols_data only has NEW symbols, not the ones we skipped)
-            duration = time.time() - start_time
-            actual_symbols = self.db.execute(
-                text("SELECT COUNT(*) FROM codegraph_symbols WHERE project_id = :pid"),
-                {"pid": project_id}
-            ).scalar() or len(symbols_data)
-            actual_relationships = self.db.execute(
-                text("SELECT COUNT(*) FROM codegraph_relationships WHERE project_id = :pid"),
-                {"pid": project_id}
-            ).scalar() or len(relationships_data)
+            if replace_all and discovered_files and not files_data:
+                raise ValueError("None of the repository's code files could be read")
 
-            self.db.execute(
-                text("""
-                    UPDATE codegraph_projects
-                    SET status = 'active',
-                        total_files = :total_files,
-                        total_symbols = :total_symbols,
-                        total_relationships = :total_relationships,
-                        last_indexed = NOW(),
-                        index_duration_seconds = :duration,
-                        updated_at = NOW()
-                    WHERE id = :id
-                """),
-                {
-                    "id": project_id,
-                    "total_files": total_files,
-                    "total_symbols": actual_symbols,
-                    "total_relationships": actual_relationships,
-                    "duration": duration
-                }
+            # The slow calls come before the write, so its one transaction waits on nothing outside the
+            # database. It runs in a thread: a route waiting on the rows it locks holds up the event loop,
+            # and the write must still be able to finish.
+            change = MapChange(
+                project_id=project_id, files=files_data, symbols=symbols_data,
+                vectors=await self._embed_symbols(symbols_data), relationships=relationships_data,
+                gone_paths=sorted(set(existing_hashes) - discovered_paths), total_files=total_files,
+                started_at=start_time, replace_all=replace_all,
             )
-            self.db.commit()
+            actual_symbols, actual_relationships = await asyncio.to_thread(self._write_map, change)
+            duration = time.time() - start_time
 
             # Cleanup temp directory
             shutil.rmtree(repo_path, ignore_errors=True)
@@ -448,7 +378,6 @@ class CodeGraphService:
         PRD-70 FIX-01: Validates URL (HTTPS + domain allowlist) and branch
         name before cloning to prevent command injection and SSRF.
         """
-        import asyncio
         from git import Repo
 
         # --- PRD-70 FIX-01: Validate URL and branch ---
@@ -467,8 +396,8 @@ class CodeGraphService:
             # Use auth URL for clone but keep it out of logs
             safe_url = github_url
             clone_url = github_url
-            if auth_token and 'github.com' in github_url:
-                clone_url = github_url.replace('https://', f'https://{auth_token}@')
+            if auth_token:
+                clone_url = inject_clone_token(github_url, auth_token, allowed_host=GITHUB_HOST)
 
             logger.info(f"Cloning {safe_url} (branch: {branch}) to {temp_dir}")
 
@@ -906,7 +835,6 @@ class CodeGraphService:
                 f"Embedding dimension {current_dim} exceeds pgvector index limit (2000). "
                 f"Using sequential scan — fine for code repos."
             )
-        self.db.commit()
         logger.info(f"Updated embedding column dimension to {current_dim}")
 
     def _ensure_embedding_dimension(self):
@@ -922,124 +850,126 @@ class CodeGraphService:
         except Exception as e:  # noqa: BLE001 — as before: indexing goes on, the write reports a mismatch
             logger.warning(f"Could not verify/update embedding dimension: {e}. Continuing anyway...")
     
-    async def _store_symbols_with_embeddings(self, symbols_data: List[Dict[str, Any]]):
-        """Store symbols in database with embeddings"""
-        total_batches = (len(symbols_data) + 99) // 100
-        logger.info(f"[CodeGraph] Storing {len(symbols_data)} symbols in {total_batches} batches with embeddings...")
-        # Batch generate embeddings
-        for i in range(0, len(symbols_data), 100):  # Process in batches of 100
-            batch_num = i // 100 + 1
-            batch = symbols_data[i:i+100]
-            logger.info(f"[CodeGraph] Embedding batch {batch_num}/{total_batches} ({len(batch)} symbols)...")
-            
-            # Generate embeddings for batch
-            texts = []
-            for symbol in batch:
-                # Create rich text for embedding
-                text_parts = [
-                    f"Symbol: {symbol['name']}",
-                    f"Type: {symbol['symbol_type']}",
-                    f"Signature: {symbol['signature']}"
-                ]
-                if symbol['docstring']:
-                    text_parts.append(f"Documentation: {symbol['docstring']}")
-                text_parts.append(f"Code: {symbol['code_snippet'][:500]}")
-                
-                texts.append("\n".join(text_parts))
-            
-            try:
-                # Generate embeddings using batch API (single call per batch)
-                if not self.embedding_manager:
-                    raise ValueError("embedding_manager is None")
+    async def _embed_symbols(self, symbols: List[Dict[str, Any]]) -> List[array]:
+        """An embedding for each symbol, in order. Raises when any cannot be made: a map without its
+        embeddings would take the place of one that has them."""
+        vectors: List[array] = []
+        for start in range(0, len(symbols), EMBEDDING_BATCH):
+            batch = symbols[start:start + EMBEDDING_BATCH]
+            logger.info(f"[CodeGraph] Embedding symbols {start + 1}-{start + len(batch)} of {len(symbols)}...")
+            texts = [self._embedding_text(symbol) for symbol in batch]
+            found = await self.embedding_manager.generate_embeddings_batch(texts, max_concurrent=10)
+            if len(found) != len(batch):
+                raise ValueError(f"{len(found)} embeddings came back for {len(batch)} symbols")
+            vectors.extend(array("f", vector) for vector in found)  # pgvector keeps 4-byte floats too
+        return vectors
 
-                embeddings = await self.embedding_manager.generate_embeddings_batch(texts, max_concurrent=10)
+    @staticmethod
+    def _embedding_text(symbol: Dict[str, Any]) -> str:
+        """The text a symbol is embedded as."""
+        parts = [f"Symbol: {symbol['name']}", f"Type: {symbol['symbol_type']}", f"Signature: {symbol['signature']}"]
+        if symbol['docstring']:
+            parts.append(f"Documentation: {symbol['docstring']}")
+        parts.append(f"Code: {symbol['code_snippet'][:500]}")
+        return "\n".join(parts)
 
-                # Normalize: ensure all embeddings are lists
-                import numpy as np
-                for idx in range(len(embeddings)):
-                    emb = embeddings[idx]
-                    if isinstance(emb, np.ndarray):
-                        embeddings[idx] = emb.tolist()
-                    elif isinstance(emb, str):
-                        raise ValueError(f"Embedding {idx} returned as string")
-                
-                # Store symbols with embeddings
-                for j, symbol in enumerate(batch):
-                    try:
-                        embedding = embeddings[j]
-                        # Double-check embedding type before conversion
-                        if isinstance(embedding, str):
-                            raise ValueError(f"Embedding {j} is a string, not an array")
-                        # Convert numpy array to list if needed
-                        try:
-                            import numpy as np
-                            if isinstance(embedding, np.ndarray):
-                                embedding = embedding.tolist()
-                        except ImportError:
-                            pass  # numpy not available, assume it's already a list
-                        
-                        # Use builtin str to avoid shadowing issues from **symbol unpacking
-                        # Create embedding_str BEFORE unpacking symbol to avoid any shadowing
-                        embedding_str = '[' + ','.join([builtins.str(x) for x in embedding]) + ']'
-                        
-                        # Prepare params dict BEFORE unpacking symbol to isolate str shadowing
-                        params = {
-                            "project_id": symbol.get('project_id'),
-                            "symbol_type": symbol.get('symbol_type'),
-                            "name": symbol.get('name'),
-                            "qualified_name": symbol.get('qualified_name'),
-                            "file_path": symbol.get('file_path'),
-                            "line_number": symbol.get('line_number'),
-                            "signature": symbol.get('signature'),
-                            "docstring": symbol.get('docstring'),
-                            "code_snippet": symbol.get('code_snippet'),
-                            "embedding": embedding_str,
-                            "metadata": json.dumps(symbol.get('metadata', {})),
-                            "workspace_id": symbol.get('workspace_id')
-                        }
-                        
-                        self.db.execute(
-                            text("""
-                                INSERT INTO codegraph_symbols
-                                (project_id, symbol_type, name, qualified_name, file_path, line_number,
-                                 signature, docstring, code_snippet, embedding, metadata, workspace_id)
-                                VALUES (:project_id, :symbol_type, :name, :qualified_name, :file_path,
-                                        :line_number, :signature, :docstring, :code_snippet,
-                                        CAST(:embedding AS vector), :metadata, :workspace_id)
-                            """),
-                            params
-                        )
-                        logger.debug(f"🔍 Stored symbol {j+1}/{len(batch)}")
-                    except Exception as e:
-                        import traceback
-                        logger.debug(f"🔍 Failed to store symbol {j}: {e}")
-                        logger.debug(f"🔍 Traceback: {traceback.format_exc()}")
-                        logger.debug(f"🔍 Symbol keys: {list(symbol.keys()) if isinstance(symbol, dict) else 'N/A'}")
-                        raise
-                
-                self.db.commit()
-                logger.debug(f"🔍 Successfully committed batch of {len(batch)} symbols")
-                
-            except Exception as e:
-                logger.error(f"Failed to generate embeddings for batch: {e}", exc_info=True)
-                # Store without embeddings as fallback
-                for symbol in batch:
-                    self.db.execute(
-                        text("""
-                            INSERT INTO codegraph_symbols
-                            (project_id, symbol_type, name, qualified_name, file_path, line_number,
-                             signature, docstring, code_snippet, metadata)
-                            VALUES (:project_id, :symbol_type, :name, :qualified_name, :file_path,
-                                    :line_number, :signature, :docstring, :code_snippet, :metadata)
-                        """),
-                        {
-                            **symbol,
-                            "metadata": str(symbol.get('metadata', {}))
-                        }
-                    )
-                self.db.commit()
-    
-    async def _store_relationships(self, project_id: int, relationships_data: List[Dict[str, Any]]):
+    def _write_map(self, change: MapChange) -> Tuple[int, int]:
+        """Write one index run over the project's stored map, in one transaction; its symbol and link counts.
+
+        Readers see the old map until the commit, and any failure leaves it as it was.
+        """
+        project = {"pid": change.project_id}
+        # One run writes a project at a time: a second one must see, and replace, the first one's rows.
+        locked = self.db.execute(text("SELECT id FROM codegraph_projects WHERE id = :pid FOR UPDATE"), project)
+        if locked.fetchone() is None:
+            raise ValueError("The project was deleted while it was being indexed")
+        had_map = self._delete_old_rows(change)
+        # After the old rows go, as a column with vectors of another size in it cannot be resized
+        try:
+            with self.db.begin_nested():
+                self._ensure_embedding_dimension()
+        except Exception:  # noqa: BLE001 — as before: a vector that does not fit fails the insert below
+            logger.exception("Could not make the embedding column fit the embeddings")
+        for file_data in change.files:
+            self.db.execute(
+                text("""
+                    INSERT INTO codegraph_files
+                    (project_id, file_path, file_hash, file_size, lines_of_code, language, workspace_id)
+                    VALUES (:project_id, :file_path, :file_hash, :file_size, :lines_of_code, :language, :workspace_id)
+                """),
+                file_data
+            )
+        self._store_symbols(change)
+        self._store_links(change, must_succeed=had_map)
+        symbols = self.db.execute(
+            text("SELECT COUNT(*) FROM codegraph_symbols WHERE project_id = :pid"), project).scalar()
+        relationships = self.db.execute(
+            text("SELECT COUNT(*) FROM codegraph_relationships WHERE project_id = :pid"), project).scalar()
+        self.db.execute(
+            text("""
+                UPDATE codegraph_projects
+                SET status = 'active', total_files = :files, total_symbols = :symbols,
+                    total_relationships = :relationships, last_indexed = NOW(),
+                    index_duration_seconds = :duration, updated_at = NOW()
+                WHERE id = :pid
+            """),
+            {**project, "files": change.total_files, "symbols": symbols, "relationships": relationships,
+             "duration": time.time() - change.started_at}
+        )
+        self.db.commit()
+        return symbols, relationships
+
+    def _delete_old_rows(self, change: MapChange) -> bool:
+        """Delete what this run replaces: the whole map, or the rows of the files that changed or went.
+        Whether any symbol was there to delete."""
+        paths = [f["file_path"] for f in change.files] + change.gone_paths
+        scope = {"pid": change.project_id, "every": change.replace_all, "paths": paths}
+        self.db.execute(
+            text("""
+                DELETE FROM codegraph_relationships WHERE project_id = :pid
+                AND (:every OR from_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = ANY(:paths))
+                  OR to_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = ANY(:paths)))
+            """),
+            scope
+        )
+        symbols = self.db.execute(
+            text("DELETE FROM codegraph_symbols WHERE project_id = :pid AND (:every OR file_path = ANY(:paths))"),
+            scope
+        )
+        self.db.execute(
+            text("DELETE FROM codegraph_files WHERE project_id = :pid AND (:every OR file_path = ANY(:paths))"),
+            scope
+        )
+        return symbols.rowcount > 0
+
+    def _store_symbols(self, change: MapChange) -> None:
+        """Insert the run's symbols with their embeddings."""
+        for symbol, vector in zip(change.symbols, change.vectors):
+            self.db.execute(
+                text("""
+                    INSERT INTO codegraph_symbols
+                    (project_id, symbol_type, name, qualified_name, file_path, line_number,
+                     signature, docstring, code_snippet, embedding, metadata, workspace_id)
+                    VALUES (:project_id, :symbol_type, :name, :qualified_name, :file_path,
+                            :line_number, :signature, :docstring, :code_snippet,
+                            CAST(:embedding AS vector), :metadata, :workspace_id)
+                """),
+                {**symbol, "embedding": "[" + ",".join(map(str, vector)) + "]",
+                 "metadata": json.dumps(symbol["metadata"])}
+            )
+
+    def _store_links(self, change: MapChange, must_succeed: bool) -> None:
+        """Insert the run's links. When they cannot be stored, a first index keeps its symbols without
+        them, as before; one that replaces part of a map fails, so the old map keeps its own links."""
+        try:
+            with self.db.begin_nested():
+                self._store_relationships(change.project_id, change.relationships)
+        except Exception:
+            logger.exception("Could not store the links of project %s", change.project_id)
+            if must_succeed:
+                raise
+
+    def _store_relationships(self, project_id: int, relationships_data: List[Dict[str, Any]]):  # noqa: C901 — as before
         """
         Store code relationships in database
         
@@ -1151,7 +1081,6 @@ class CodeGraphService:
                 else:
                     skipped_notfound += 1
 
-            self.db.commit()
             logger.info(f"Stored {relationships_inserted} relationships (from {len(relationships_data)} extracted, {matched_fuzzy} fuzzy-matched, {skipped_external} external refs, {skipped_notfound} unresolved)")
             
         except Exception as e:

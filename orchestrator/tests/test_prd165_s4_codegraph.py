@@ -120,10 +120,10 @@ def test_call_graph_clamps_depth(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# GitHub-App token seam — PAT fallback when no App is configured
+# The install's GitHub token — PAT when no App is configured
 # ---------------------------------------------------------------------------
 
-def test_resolve_github_token_falls_back_to_pat(monkeypatch):
+def test_the_installs_token_falls_back_to_pat(monkeypatch):
     class _Cfg:
         GITHUB_PAT = "pat_abc"
         GITHUB_APP_ID = ""
@@ -131,10 +131,10 @@ def test_resolve_github_token_falls_back_to_pat(monkeypatch):
         GITHUB_APP_INSTALLATION_ID = ""
 
     monkeypatch.setattr("config.Config", _Cfg)
-    assert asyncio.run(github_auth.resolve_github_token()) == "pat_abc"
+    assert asyncio.run(github_auth._install_token()) == "pat_abc"
 
 
-def test_resolve_github_token_none_when_nothing_configured(monkeypatch):
+def test_the_installs_token_is_none_when_nothing_configured(monkeypatch):
     class _Cfg:
         GITHUB_PAT = ""
         GITHUB_APP_ID = ""
@@ -142,4 +142,4 @@ def test_resolve_github_token_none_when_nothing_configured(monkeypatch):
         GITHUB_APP_INSTALLATION_ID = ""
 
     monkeypatch.setattr("config.Config", _Cfg)
-    assert asyncio.run(github_auth.resolve_github_token()) is None
+    assert asyncio.run(github_auth._install_token()) is None

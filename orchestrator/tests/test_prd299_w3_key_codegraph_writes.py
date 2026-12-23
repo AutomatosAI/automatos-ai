@@ -3,12 +3,11 @@ project again, or index it on every push, over MCP. Each waits for a person on e
 
 Through POST /api/v1/mcp with real keys and two workspaces, the code graph's service built as
 tests/test_prd299_w3_key_reads_codegraph.py builds it, with its index run (the clone, the parse and the embedding
-calls: ``CodeGraphService.index_github_project``) and the install's git connection (``_github_token``) stood in
-and recorded:
+calls: ``CodeGraphService.index_github_project``, which also chooses the GitHub token) stood in and recorded:
 
 - each call the key's rule passes waits for a person: one approval row naming the key, a card naming the
-  repository or the project, and nothing else (no project row made or changed, the index run and the git
-  connection never reached);
+  repository or the project, and nothing else (no project row made or changed, the index run never
+  reached);
 - a call the rule refuses is answered with its sentence and nobody is asked: an address off the code graph's
   allowlist or not https, a project name the workspace already has, another workspace's project (answered as one
   that does not exist), a project being indexed, ``enabled`` given as text;
@@ -75,11 +74,11 @@ def _project(new_session, ws, name, address, status="active"):
 
 
 def _stand_in_for_the_index_run(monkeypatch, outcome=None):
-    """The code graph's service with its index run stood in, and the install's git connection; both recorded."""
+    """The code graph's service with its index run stood in and recorded."""
     from modules.codegraph.codegraph_service import CodeGraphService
     from modules.tools.discovery import handlers_codegraph
 
-    seen = NS(indexed=[], tokens=[])
+    seen = NS(indexed=[])
 
     async def index_github_project(self, **kwargs):
         seen.indexed.append(kwargs)
@@ -88,10 +87,6 @@ def _stand_in_for_the_index_run(monkeypatch, outcome=None):
         return {"project_id": 1, "project_name": kwargs["project_name"], "total_files": 3, "total_symbols": 9,
                 "duration_seconds": 0.1, "status": "success", "source_url": kwargs["github_url"]}
 
-    async def github_token():
-        seen.tokens.append(True)
-        return None
-
     def service(db):
         built = CodeGraphService.__new__(CodeGraphService)
         built.db = db
@@ -99,7 +94,6 @@ def _stand_in_for_the_index_run(monkeypatch, outcome=None):
 
     monkeypatch.setattr(CodeGraphService, "index_github_project", index_github_project)
     monkeypatch.setattr(handlers_codegraph, "_service", service)
-    monkeypatch.setattr(handlers_codegraph, "_github_token", github_token)
     return seen
 
 
@@ -120,7 +114,7 @@ def repo(new_session, monkeypatch):
 
 
 def _nothing_ran(repo, projects=2):
-    assert repo.seen.indexed == [] and repo.seen.tokens == []
+    assert repo.seen.indexed == []
     assert scalar(repo.new_session, PROJECTS, w=repo.ws) == projects
     assert scalar(repo.new_session, AUTO_OF, n="shop", w=repo.ws) is False
 
@@ -242,4 +236,5 @@ def test_off_a_keys_turn_the_handlers_run_as_before(repo):
     finally:
         s.close()
     assert indexed["success"] is True and indexed["source_url"] == NEW_ADDRESS
-    assert repo.seen.indexed[0]["project_name"] == "shop" and repo.seen.tokens == [True]
+    ran = repo.seen.indexed[0]
+    assert (ran["project_name"], ran["workspace_id"]) == ("shop", repo.ws) and "auth_token" not in ran

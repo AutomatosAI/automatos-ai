@@ -28,6 +28,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
+from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
@@ -519,8 +520,8 @@ async def commit_canvas_session(
 ):
     """Commit the session's work on ``canvas/<session-id>`` and push it.
 
-    Reuses the existing ``workspace_git`` verbs (no new git surface). Push auth
-    is a GitHub App installation token (PRD-165) injected server-side; NO token
+    Reuses the existing ``workspace_git`` verbs (no new git surface). The push uses
+    whatever access the checkout has; NO token
     material is ever logged or returned — every git result is passed through
     ``redact_token`` first (PRD-154 S12 discipline).
     """
@@ -532,7 +533,6 @@ async def commit_canvas_session(
         plan_commit_push,
         redact_token,
     )
-    from modules.codegraph.github_auth import resolve_github_token
 
     client = WorkspaceClient(workspace_id)
 
@@ -546,8 +546,6 @@ async def commit_canvas_session(
 
     branch = canvas_branch_name(session_id)
 
-    token = await resolve_github_token()  # may be None; push then relies on ambient auth
-
     try:
         steps = plan_commit_push(session_id, body.message, remote=body.remote)
     except ValueError as exc:
@@ -560,7 +558,7 @@ async def commit_canvas_session(
         if isinstance(result, dict):
             for key in ("error", "stdout", "stderr", "output"):
                 if isinstance(result.get(key), str):
-                    result[key] = redact_token(result[key], token)
+                    result[key] = redact_token(result[key], config.GITHUB_PAT)
         results.append({"operation": step.operation, "result": result})
         if isinstance(result, dict) and result.get("success") is False:
             # Stop on first failure; the (redacted) error is returned.
