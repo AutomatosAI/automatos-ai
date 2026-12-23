@@ -26,7 +26,7 @@ from core.services.prompt_answers import CUT, NO_VERDICT, arm_counts, compare_ru
 
 CASES_SHOWN = 10
 DIFF_LINES_SHOWN = 60
-EVIDENCE_KEY, TEST_KEY, DIFF_KEY, DIFF_HIDDEN_KEY = "evidence", "test", "diff", "diff_hidden"
+EVIDENCE_KEY, TEST_KEY, NOTE_KEY, DIFF_KEY, DIFF_HIDDEN_KEY = "evidence", "test", "note", "diff", "diff_hidden"
 
 EVIDENCE = ("Evidence: {failed} of {cases} cases failed on version {version}, on {route}, in {what}. "
             "Its result: {link}")
@@ -38,6 +38,7 @@ CASE_LINE = "- {name}: {why}"
 MORE_CASES = "- and {count} more"
 TEST = ("HARNESS's test of version {draft} against version {live}, on {route}: {cases} cases; {draft_counts}; "
         "{live_counts}; {changed} answers changed; it cost ${cost:.4f}. Its result: {link}")
+NOTE_LINE = "HARNESS's note: {problem}: {what}. It expected to fix: {predicted}."
 ALL_CUT_OFF = ("In one test run, none of version {draft}'s answers could be judged "
                "(all {count} were cut off at the model's output limit).")
 COMPARISON = ("In one test run, version {draft} passed where version {live} failed: {fixed}. "
@@ -101,9 +102,9 @@ def _arm_summary(version: Any, passed: int, failed: int, unjudged: int) -> str:
 
 
 def card_evidence(evidence: Mapping[str, Any], run: Any, diff: Sequence[Tuple[str, str]],
-                  draft_version: int) -> Dict[str, Any]:
+                  draft_version: int, *, note: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """The prescription's ``evidence`` for the card: evidence summary, counted test results, per-case
-    comparison, gate warning and diff, as JSON."""
+    comparison, HARNESS's note (when written), gate warning and diff, as JSON."""
     from core.services.prompt_retest_ticket import result_link
     from core.services.prompt_route_check import run_route
     from services.workspace_prompts.gate import refusal_to_go_live
@@ -138,8 +139,11 @@ def card_evidence(evidence: Mapping[str, Any], run: Any, diff: Sequence[Tuple[st
     if refusal_to_go_live(run) is not None:
         test["gate_refused"] = True
     summary = {**evidence, "link": result_link(slug, evidence.get("run_id"))}
-    return {EVIDENCE_KEY: summary, TEST_KEY: test, DIFF_KEY: changed[:DIFF_LINES_SHOWN],
-            DIFF_HIDDEN_KEY: max(0, len(changed) - DIFF_LINES_SHOWN)}
+    out: Dict[str, Any] = {EVIDENCE_KEY: summary, TEST_KEY: test, DIFF_KEY: changed[:DIFF_LINES_SHOWN],
+                           DIFF_HIDDEN_KEY: max(0, len(changed) - DIFF_LINES_SHOWN)}
+    if isinstance(note, Mapping):
+        out[NOTE_KEY] = dict(note)
+    return out
 
 
 def evidence_lines(summary: Mapping[str, Any]) -> List[str]:
@@ -225,14 +229,35 @@ def diff_lines(evidence: Mapping[str, Any]) -> List[str]:
     return [head, *(lines or [NO_DIFF]), *([MORE_DIFF.format(count=hidden)] if hidden > 0 else [])]
 
 
+def note_line(note: Any) -> Optional[str]:
+    """One line holding HARNESS's note before the comparison lines (PRD-317 §5.5)."""
+    if not isinstance(note, Mapping):
+        return None
+    problem = one_line(note.get("problem"))
+    what = one_line(note.get("what")).rstrip(".")
+    if not problem or not what:
+        return None
+    raw_predicted = note.get("predicted")
+    predicted = _name_list(raw_predicted if isinstance(raw_predicted, (list, tuple)) else ())
+    return NOTE_LINE.format(problem=problem, what=what, predicted=predicted)
+
+
 def card_lines(evidence: Any) -> Tuple[str, ...]:
-    """The card's blocks for a prompt change: evidence, draft test, case comparison and diff."""
+    """The card's blocks for a prompt change: evidence, draft test, HARNESS note, case comparison and diff."""
     if not isinstance(evidence, Mapping) or not isinstance(evidence.get(TEST_KEY), Mapping):
         return ()
     summary = evidence.get(EVIDENCE_KEY) if isinstance(evidence.get(EVIDENCE_KEY), Mapping) else {}
     test = evidence[TEST_KEY]
-    return (*evidence_lines(summary), draft_test_line(test), *comparison_lines(test), *diff_lines(evidence))
+    note = note_line(evidence.get(NOTE_KEY))
+    return (
+        *evidence_lines(summary),
+        draft_test_line(test),
+        *([note] if note else []),
+        *comparison_lines(test),
+        *diff_lines(evidence),
+    )
 
 
-__all__ = ["ALL_CUT_OFF", "CASES_SHOWN", "DIFF_LINES_SHOWN", "GATE_REFUSED_LINE", "RETEST", "card_evidence",
-           "card_lines", "comparison_lines", "diff_lines", "draft_test_line", "evidence_lines"]
+__all__ = ["ALL_CUT_OFF", "CASES_SHOWN", "DIFF_LINES_SHOWN", "GATE_REFUSED_LINE", "NOTE_KEY", "NOTE_LINE",
+           "RETEST", "card_evidence", "card_lines", "comparison_lines", "diff_lines", "draft_test_line",
+           "evidence_lines", "note_line"]

@@ -94,6 +94,10 @@ export const STATE_WORDS: Readonly<Record<PromptVersion['status'], string>> = {
 export const ROLL_BACK = 'Roll back to this'
 export const ROLL_BACK_CONFIRM = 'Roll back'
 export const DELETE_DRAFT = 'Delete draft'
+export const CLEAR_HARNESS_NOTE = 'Clear this note'
+export const CLEAR_NOTE_CARD_COPY =
+  'Any Approvals card already raised keeps its own copy, and more people can read Approvals than Settings, Prompts.'
+export const HARNESS_AUTHOR = 'system:harness'
 export const WITHOUT_TEST_MARK = 'Made live without a test'
 /** Who did something when no person did: a seed, a re-test after a model change, HARNESS, a reset on upgrade. */
 export const THE_SYSTEM = 'the system'
@@ -106,7 +110,7 @@ const SYSTEM_ID = 'system'
  */
 export function whoDid(name: string | null | undefined, id: string | number | null): string | null {
   if (name) return name
-  return id === null || id === '' || id === SYSTEM_ID ? THE_SYSTEM : null
+  return id === null || id === '' || id === SYSTEM_ID || id === HARNESS_AUTHOR ? THE_SYSTEM : null
 }
 export function byLine(who: string): string {
   return `by ${who}`
@@ -124,6 +128,20 @@ export function deleteDraftWords(number: number) {
     changes: [`Version ${number} and its text are deleted.`, 'Live and older versions stay as they are.'],
     tickLabel: 'I understand that this draft is deleted.',
     confirmLabel: DELETE_DRAFT,
+  }
+}
+
+export function clearHarnessNoteWords(number: number) {
+  return {
+    title: `Clear HARNESS’s note on version ${number}?`,
+    intro: 'This clears HARNESS’s stored note and aim from this version:',
+    changes: [
+      `The note and aim on version ${number} are cleared.`,
+      'The prompt text and version history stay as they are.',
+      'Any Approvals card already raised keeps its own copy, and more people can read Approvals than Settings, Prompts.',
+    ],
+    tickLabel: 'I understand that the Approvals card keeps its own copy.',
+    confirmLabel: CLEAR_HARNESS_NOTE,
   }
 }
 

@@ -18,7 +18,7 @@ Reads only: no write, no platform action, no model call (FR-12).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
@@ -37,11 +37,12 @@ HARNESS_AUTHOR = "system:harness"
 
 @dataclass(frozen=True)
 class FailingCase:
-    """One case the live version fails: its name, its input and the first reason it failed."""
+    """One case the live version fails: its name, its input, the first reason it failed, and its id."""
 
     name: str
     input: Mapping[str, Any]
     why: str
+    case_id: Optional[str] = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -84,8 +85,12 @@ def failing_cases(run: SystemPromptTestRun, version_id: UUID) -> Tuple[FailingCa
     from_person = run.started_by is not None
     found = ((entry, entry.get(arm)) for entry in run.results or () if isinstance(entry, Mapping))
     return tuple(
-        FailingCase(name=one_line(entry.get("name") or ""), input=dict(entry.get("input") or {}),
-                    why=why_for_harness(answer, from_person=from_person))
+        FailingCase(
+            name=one_line(entry.get("name") or ""),
+            input=dict(entry.get("input") or {}),
+            why=why_for_harness(answer, from_person=from_person),
+            case_id=str(entry.get("case_id")).strip() if entry.get("case_id") else None,
+        )
         for entry, answer in found if isinstance(answer, Mapping) and answer_failed(answer)
     )
 

@@ -439,7 +439,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     ),
     "system_prompt_versions": Watched(
         "system_prompt", name=None, item=Ref("system_prompts", "prompt_id", name="slug"),
-        values=frozenset({"version_number", "status"}), sizes=frozenset({"content", "change_note"}),
+        values=frozenset({"version_number", "status"}), sizes=frozenset({"content", "change_note", "aim"}),
     ),
     "workspace_prompt_versions": Watched(  # PRD-307: an agent's persona or a Playbook step's prompt; what, not its words
         "prompt_version", name="target_id",

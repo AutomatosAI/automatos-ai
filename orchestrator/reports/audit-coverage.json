@@ -24,6 +24,9 @@
     "DELETE /api/admin/prompts/{prompt_id}/versions/{version_id}": [
       "system_prompt:deleted"
     ],
+    "DELETE /api/admin/prompts/{prompt_id}/versions/{version_id}/note": [
+      "prompts:clear_note"
+    ],
     "DELETE /api/admin/workspaces/{workspace_id}": [
       "workspace:updated"
     ],

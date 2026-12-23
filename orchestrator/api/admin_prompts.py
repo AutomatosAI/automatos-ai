@@ -12,6 +12,7 @@ Routes (prefix ``/api/admin/prompts``):
 ``POST   /{prompt_id}/rollback``                             Roll back to any archived version, with a reason
 ``POST   /{prompt_id}/reset``                                Reset to default, with a reason
 ``DELETE /{prompt_id}/versions/{version_id}``                delete a draft; 204
+``DELETE /{prompt_id}/versions/{version_id}/note``           clear HARNESS's note and aim on a version; 200
 ``GET    /{prompt_id}/compare``                              two versions and a line diff
 ``GET    /{prompt_id}/changes``                              the prompt's record of changes, newest first
 ==========================================================  ===============================================
@@ -155,6 +156,7 @@ def _version_to_response(v: SystemPromptVersion, latest_run: Optional[PromptRunS
         version_number=v.version_number,
         content=v.content,
         change_note=v.change_note,
+        aim=v.aim,
         status=v.status,
         created_by=v.created_by,
         created_by_name=name_of(names, v.created_by),
@@ -366,3 +368,18 @@ def delete_draft(
     _require_admin(ctx)
     _run(lambda: prompt_versions.delete_draft(db, prompt_id, version_id))
     return Response(status_code=NO_CONTENT)
+
+
+@router.delete("/{prompt_id}/versions/{version_id}/note", response_model=PromptVersionResponse)
+def clear_harness_note(
+    prompt_id: UUID,
+    version_id: UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+):
+    """Clear a HARNESS-authored note and aim (draft, live, or archived); refuses non-HARNESS versions (409)."""
+    _require_admin(ctx)
+    who = _person(db, ctx, request)
+    version = _run(lambda: prompt_versions.clear_harness_note(db, prompt_id, version_id, who))
+    return _with_latest_runs(db, prompt_id, [version])[0]

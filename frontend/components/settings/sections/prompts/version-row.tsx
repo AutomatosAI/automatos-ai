@@ -15,12 +15,13 @@ import {
 } from '@/components/shared/fold/chips'
 import { ConfirmWithTick } from '@/components/settings/parts/confirm-with-tick'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
-import { deleteDraft, type PromptChange, type PromptTestRunSummary, type PromptVersion } from '@/lib/api/system-prompts'
+import { clearHarnessNote, deleteDraft, type PromptChange, type PromptTestRunSummary, type PromptVersion } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 
 import {
-  DELETE_DRAFT, LIVE_RETEST_WORD, NOT_CHANGED, ROLL_BACK, STATE_WORDS, WITHOUT_TEST_MARK, byLine, changeLine,
-  deleteDraftWords, noteLine, reasonLine, runResultWords, versionWords, whoDid,
+  CLEAR_HARNESS_NOTE, CLEAR_NOTE_CARD_COPY, DELETE_DRAFT, HARNESS_AUTHOR, LIVE_RETEST_WORD, NOT_CHANGED, ROLL_BACK,
+  STATE_WORDS, WITHOUT_TEST_MARK, byLine, changeLine, clearHarnessNoteWords, deleteDraftWords, noteLine, reasonLine,
+  runResultWords, versionWords, whoDid,
 } from './copy'
 import { dayOf, isLiveRetest, startedBy } from './prompt-model'
 import { RunLink } from './prompt-place'
@@ -71,6 +72,31 @@ function DeleteDraftButton({ promptId, version }: { readonly promptId: string; r
   )
 }
 
+function ClearHarnessNoteButton({ promptId, version }: { readonly promptId: string; readonly version: PromptVersion }) {
+  const [open, setOpen] = useState(false)
+  const save = useInstantSave()
+  const refresh = useRefreshPrompts()
+  const confirmed = async () => {
+    const done = await save.run(async () => {
+      await clearHarnessNote(promptId, version.id)
+      await refresh()
+    }, NOT_CHANGED)
+    if (done) setOpen(false)
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={() => { save.reset(); setOpen(true) }}>
+        {CLEAR_HARNESS_NOTE}
+      </Button>
+      <span className="text-[11.5px] text-muted-foreground">{CLEAR_NOTE_CARD_COPY}</span>
+      <ConfirmWithTick
+        open={open} words={clearHarnessNoteWords(version.version_number)} busy={save.phase === 'saving'} refused={save.refused}
+        onConfirm={() => { void confirmed() }} onCancel={() => setOpen(false)}
+      />
+    </div>
+  )
+}
+
 export interface VersionRowProps {
   readonly promptId: string
   /** The prompt's slug, for the address of a test run's result. */
@@ -83,6 +109,8 @@ export interface VersionRowProps {
 }
 
 export function VersionRow({ promptId, slug, version, change, readOnly, onRollBack }: VersionRowProps) {
+  const canClearNote = !readOnly && !promptId.startsWith('/') && version.created_by === HARNESS_AUTHOR
+    && (Boolean(version.change_note) || Boolean(version.aim))
   return (
     <li className="flex flex-wrap items-start gap-3 py-3" data-testid={`version-${version.version_number}`}>
       <div className="flex min-w-[12rem] flex-1 flex-col gap-1">
@@ -95,6 +123,7 @@ export function VersionRow({ promptId, slug, version, change, readOnly, onRollBa
         {change && <span className="text-[12.5px] text-muted-foreground">{changeLine(change, dayOf(change.made_at))}</span>}
         {change?.reason && <span className="text-[12.5px] text-foreground" data-testid="version-reason">{reasonLine(change.reason)}</span>}
         {version.change_note && <span className="text-[12.5px] text-muted-foreground">{noteLine(version.change_note)}</span>}
+        {canClearNote && <ClearHarnessNoteButton promptId={promptId} version={version} />}
         {version.latest_run && <LatestRunLink slug={slug} run={version.latest_run} />}
       </div>
       {!readOnly && version.status === 'archived' && (
