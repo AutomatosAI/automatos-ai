@@ -4430,16 +4430,19 @@ class ApiClient {
     return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
   }
 
-  /** GET /api/workspaces/current/alerts: workspace-scoped threshold & infrastructure alert history (manager). */
+  /** GET /api/workspaces/current/alerts: workspace-scoped threshold & infrastructure alert history (manager), a page
+   * at a time (`limit` from `offset`), with the whole's `total` and `firing` counts. */
   async listWorkspaceAlerts(params?: {
     readonly status?: 'firing' | 'resolved'
     readonly severity?: string
     readonly limit?: number
+    readonly offset?: number
   }): Promise<WorkspaceAlertsAnswer> {
     const query = new URLSearchParams()
     if (params?.status) query.set('status', params.status)
     if (params?.severity) query.set('severity', params.severity)
     if (params?.limit !== undefined) query.set('limit', String(params.limit))
+    if (params?.offset !== undefined) query.set('offset', String(params.offset))
     const qs = query.toString()
     const answer = await this.request<unknown>(`/api/workspaces/current/alerts${qs ? `?${qs}` : ''}`)
     return readAnswer(answer, dashboardAnswers.parseWorkspaceAlerts, dashboardWords.UNREADABLE_ALERTS)

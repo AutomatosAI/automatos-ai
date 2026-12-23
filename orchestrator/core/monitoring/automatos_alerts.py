@@ -186,7 +186,7 @@ VALUES
 ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
     status = EXCLUDED.status,
     ends_at = EXCLUDED.ends_at,
-    annotations = EXCLUDED.annotations,
+    annotations = COALESCE(infrastructure_alerts.annotations, CAST('{}' AS jsonb)) || EXCLUDED.annotations,
     raw_payload = EXCLUDED.raw_payload,
     updated_at = NOW(),
     resolved_at = CASE
@@ -220,6 +220,9 @@ def upsert_workspace_alert(
 
     Requires a non-null ``starts_at`` so PostgreSQL ``UNIQUE(fingerprint, starts_at)`` updates the
     exact firing row in place on resolve (``COUNT(*) == 1``) and never leaks across workspaces.
+    An update merges ``annotations`` into the row's (a key given wins), so what was written on the
+    row while it fired, such as its handoff's board task and room (``telemetry.alert_owed``), stays
+    on it once it resolves.
     """
     if workspace_id is None:
         raise ValueError("workspace_id is required for workspace-scoped alert upsert")

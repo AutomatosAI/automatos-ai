@@ -42,7 +42,7 @@ from modules.tools.formatting.card_digest import QUESTION, params_digest, shown_
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "ANSWERS", "ApprovalView", "ViewParts", "build_view", "carries_the_approval_view", "mission_card_view",
+    "ANSWERS", "REFUSE", "ApprovalView", "ViewParts", "build_view", "carries_the_approval_view", "mission_card_view",
     "mission_plan_parts", "ViewTarget", "one_line", "shown", "target_of", "tool_card_view", "verb_for",
 ]
 
@@ -50,7 +50,8 @@ VIEW = "approval_view"
 TOOL_CARD = "tool_approval"
 MISSION_CARD = "mission_approval"
 # What a person may answer today (K10): Always allow is gated on §12-Q17.
-ANSWERS = ("refuse", "allow_once")
+REFUSE = "refuse"
+ANSWERS = (REFUSE, "allow_once")
 AUTO = "auto"
 AGENT = "agent"
 AUTO_NAME = "Auto"

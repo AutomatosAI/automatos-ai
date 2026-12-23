@@ -3,6 +3,9 @@
 /**
  * PRD-309 Wave 3 — Dedicated `/dashboards/alerts` workspace alerts history panel.
  * Visible to `workspace:manage` users, filtering `all` | `firing` | `resolved` and severity.
+ *
+ * Since the dashboards review (package 5, FE-18) the list asks the server again every 30 seconds, loads past its
+ * first 100 rows with "Load more", and the lede's firing count is the server's, not a count of the loaded rows.
  */
 import Link from 'next/link'
 import { useState } from 'react'
@@ -19,6 +22,7 @@ import {
   useWorkspaceAlerts,
   type AlertSeverityFilter,
   type AlertStatusFilter,
+  type WorkspaceAlertsView,
 } from './use-workspace-alerts'
 import { WorkspaceAlertCard } from './workspace-alert-card'
 
@@ -75,6 +79,40 @@ function FilterBar({
         </select>
       </label>
     </div>
+  )
+}
+
+function LoadMore({ alerts }: { readonly alerts: WorkspaceAlertsView }) {
+  if (alerts.refreshFailed) {
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        Could not refresh the alerts; these are the last ones loaded.{' '}
+        <button type="button" onClick={alerts.refetch} className="font-medium underline underline-offset-2">
+          Try again
+        </button>
+      </p>
+    )
+  }
+  if (alerts.moreFailed) {
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        Could not load more alerts.{' '}
+        <button type="button" onClick={alerts.loadMore} className="font-medium underline underline-offset-2">
+          Try again
+        </button>
+      </p>
+    )
+  }
+  if (!alerts.hasMore) return null
+  return (
+    <button
+      type="button"
+      disabled={alerts.loadingMore}
+      onClick={alerts.loadMore}
+      className="self-center rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+    >
+      {alerts.loadingMore ? 'Loading…' : 'Load more'}
+    </button>
   )
 }
 
@@ -136,10 +174,9 @@ export function WorkspaceAlertsPanel() {
     )
   }
 
-  const alerts = query.data?.alerts ?? []
-  const firingCount = alerts.filter((a) => a.status === 'firing').length
+  const alerts = query.alerts
   const handleRefresh = () => {
-    void query.refetch()
+    query.refetch()
     void datasourcesQuery.refetch()
     void queryClient.invalidateQueries({ queryKey: [...dashboardKeys.all(ws), 'alerts-firing-count'] })
   }
@@ -150,7 +187,7 @@ export function WorkspaceAlertsPanel() {
         title="Dashboard"
         titleAccent="Alerts"
         eyebrow="Dashboards"
-        lede={`Workspace-scoped threshold and infrastructure alerts (${firingCount} firing in current view).`}
+        lede={`Workspace-scoped threshold and infrastructure alerts (${query.firing} firing).`}
         actions={
           <div className="flex items-center gap-2">
             <Link
@@ -204,11 +241,14 @@ export function WorkspaceAlertsPanel() {
           </p>
         </div>
       ) : (
-        <ul className="m-0 flex list-none flex-col gap-3 p-0">
-          {alerts.map((alert) => (
-            <WorkspaceAlertCard key={alert.id} alert={alert} />
-          ))}
-        </ul>
+        <>
+          <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            {alerts.map((alert) => (
+              <WorkspaceAlertCard key={alert.id} alert={alert} />
+            ))}
+          </ul>
+          <LoadMore alerts={query} />
+        </>
       )}
     </div>
   )

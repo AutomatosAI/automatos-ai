@@ -18,7 +18,9 @@ table      a log query (LogQL that starts with a stream selector, ``{``, past an
            ``{"rows": [{"metric", "label", "value"}], "total"}`` (``METRIC_COLUMNS``)
 =========  ===========================================================================================
 
-Every key above is core's own, never the answer's, so the outline of a telemetry feed's shaped data shows them
+A value or series shape may also carry two marks for its alert rule, never drawn and never in an outline
+(``adapters.EMPTY_KEY``: the query answered no series at all; ``adapters.INFINITE_KEY``: a sample was +Inf or
+-Inf, which JSON cannot hold as a number). Every key above is core's own, never the answer's, so the outline of a telemetry feed's shaped data shows them
 (``feed_data_keys``); a series' label, a metric's name and a log line are values, and an outline never shows a value.
 x is always a time, so a telemetry series is drawn as one of ``TELEMETRY_CHART_KINDS``, the first when none is named.
 The tests hold these keys to what the adapters write.

@@ -149,8 +149,7 @@ def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict
                             PageDocument.owner_id == str(dashboard.id)))
     its_versions.order_by(PageDocument.id).with_for_update().all()
     for fv in rows_of(db, dashboard.workspace_id, dashboard.id, for_update=True).values():
-        if fv.alert_status == "firing":
-            resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
+        resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")  # a firing alert, and a "no data" one
     versions = its_versions.delete(synchronize_session=False)
     (db.query(DashboardFeedValue)
      .filter(DashboardFeedValue.workspace_id == dashboard.workspace_id,

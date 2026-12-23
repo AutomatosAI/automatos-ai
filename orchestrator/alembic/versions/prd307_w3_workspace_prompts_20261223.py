@@ -5,14 +5,14 @@ change after this. A database the models built already (``create_all``) keeps it
 is missing.
 
 Revision ID: prd307_w3_workspace_prompts_20261223
-Revises: product_spend_cap_20261113
+Revises: prd316_w1_signed_changes_20261222
 """
 from __future__ import annotations
 
 from alembic import op
 
 revision = "prd307_w3_workspace_prompts_20261223"
-down_revision = "product_spend_cap_20261113"
+down_revision = "prd316_w1_signed_changes_20261222"
 branch_labels = None
 depends_on = None
 

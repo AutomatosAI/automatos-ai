@@ -28,6 +28,7 @@ vi.mock('@/components/ui/dialog', () => ({
 }))
 vi.mock('../ticket-questions', () => ({ TicketQuestions: () => null }))
 vi.mock('../ticket-approvals', () => ({ TicketApprovals: () => null }))
+vi.mock('@/components/changes/ticket-changes', () => ({ TicketChanges: () => null }))
 vi.mock('../task-deliverables-panel', () => ({ TaskDeliverablesPanel: () => null }))
 vi.mock('../session-plan', () => ({ SessionPlanPanel: () => null }))
 vi.mock('../review-verdict', () => ({ ReviewVerdict: () => <div data-testid="review-verdict" /> }))

@@ -17,9 +17,22 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from uuid import UUID
 
-from core.models.approval_grants import ApprovalGrant, GrantStatus, KIND_APPROVAL, SUBJECT_BOARD_TASK
+from core.models.approval_grants import (
+    ApprovalGrant, GrantStatus, KIND_APPROVAL, SUBJECT_BOARD_TASK, SUBJECT_CHANGE_PROPOSAL,
+)
 
 logger = logging.getLogger(__name__)
+
+# PRD-316: what every way of saying yes, except the signing route, answers for a change.
+SIGN_IT = "This change needs your signature. Open it in Automatos on the web to read it and sign it."
+
+
+class NeedsASignature(ValueError):
+    """A click tried to approve a change that only a person's signature can approve (PRD-316 §5)."""
+
+    def __init__(self) -> None:
+        super().__init__(SIGN_IT)
+
 
 # Default grant TTL — a pending approval that no human touches lapses so it can't
 # authorise indefinitely once granted. Sourced from config (no hardcoded values);
@@ -192,7 +205,7 @@ def find_pending_grant(
         return None
 
 
-def approval_values(grant: Any, *, granted_by: str, now: datetime) -> Dict[str, Any]:
+def approval_values(grant: Any, *, granted_by: str, now: datetime, signed: bool = False) -> Dict[str, Any]:
     """The columns a yes given at ``now`` writes on a pending approval, by attribute name.
 
     ``grant_grant`` and the approvals API's compare-and-set both write these, so every path
@@ -201,7 +214,12 @@ def approval_values(grant: Any, *, granted_by: str, now: datetime) -> Dict[str, 
     so a yes given after that (grant #87, approved two days after it was asked) authorised
     nothing, and the gate asked again five seconds later. A tool call's card keeps its expiry:
     one past it is closed, never approved (P256-FIX-N17-3, ``is_lapsed``).
+
+    PRD-316: a change is approved by a signature alone, so its approval raises ``NeedsASignature``
+    unless the signing service, which has just checked one, says ``signed``.
     """
+    if getattr(grant, "subject_type", None) == SUBJECT_CHANGE_PROPOSAL and not signed:
+        raise NeedsASignature()
     values: Dict[str, Any] = {
         "status": GrantStatus.GRANTED.value, "granted_at": now, "granted_by": granted_by,
     }
@@ -234,6 +252,12 @@ def revoke_grant(grant: ApprovalGrant, *, revoked_by: str, now: Optional[datetim
     return grant
 
 
+def _is_a_changes_card(db: Any, grant_id: int) -> bool:
+    """Whether the grant is a change's approval card (PRD-316). What a card is about never changes."""
+    return db.query(ApprovalGrant).filter(
+        ApprovalGrant.id == grant_id, ApprovalGrant.subject_type == SUBJECT_CHANGE_PROPOSAL).first() is not None
+
+
 def answer_pending_grant(
     db: Any, grant_id: int, *, answer_text: str, answered_by: str, now: Optional[datetime] = None,
 ) -> bool:
@@ -242,8 +266,11 @@ def answer_pending_grant(
     ``UPDATE … WHERE id = :id AND status = 'pending'`` is the compare-and-swap
     that lets two concurrent answers apply exactly once (P225-RVW-14): the loser
     matches 0 rows and this returns ``False``. ``synchronize_session=False`` —
-    the caller syncs its in-memory row when it won. Caller owns the txn.
+    the caller syncs its in-memory row when it won. Caller owns the txn. No words
+    approve a change either (PRD-316): its card is left as it is, and this returns ``False``.
     """
+    if _is_a_changes_card(db, grant_id):
+        return False
     flipped = (
         db.query(ApprovalGrant)
         .filter(

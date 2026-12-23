@@ -176,8 +176,9 @@ function parseWorkspaceAlert(value: unknown): WorkspaceAlert | null {
 /** `GET /api/workspaces/current/alerts`: workspace-scoped threshold and infrastructure alerts (PRD-308/309). */
 export function parseWorkspaceAlerts(value: unknown): WorkspaceAlertsAnswer | null {
   if (!isRecord(value) || !isFiniteNumber(value.count)) return null
+  if (!isFiniteNumber(value.total) || !isFiniteNumber(value.firing)) return null
   const alerts = parseAll(value.alerts, parseWorkspaceAlert)
-  return alerts === null ? null : Object.freeze({ alerts, count: value.count })
+  return alerts === null ? null : Object.freeze({ alerts, count: value.count, total: value.total, firing: value.firing })
 }
 
 /** `POST /api/dashboards/feeds/try`: one run of a feed, nothing stored. */

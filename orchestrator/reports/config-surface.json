@@ -1,5 +1,5 @@
 {
-  "_comment": "Config deletion guard (tests/test_config_surface_guard.py). NAMES ONLY — never values. Regenerate: python3 scripts/regen_config_surface.py",
+  "_comment": "Config deletion guard (tests/test_config_surface_guard.py). NAMES ONLY \u2014 never values. Regenerate: python3 scripts/regen_config_surface.py",
   "settings": [
     "AGENT_ASK_BODY_MAX_CHARS",
     "AGENT_ASK_EXPIRES_SECONDS",
@@ -178,6 +178,7 @@
     "CREDITS_MARKUP",
     "CREDITS_METER_INTERVAL_SECONDS",
     "DASHBOARDS_ENABLED",
+    "DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES",
     "DASHBOARD_FEEDS_AT_ONCE",
     "DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE",
     "DASHBOARD_FEEDS_TICK_SECONDS",

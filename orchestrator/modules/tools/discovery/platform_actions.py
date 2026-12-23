@@ -76,6 +76,7 @@ from .actions_proactive import register_proactive_actions  # PRD-268 US-C03b: a 
 from .actions_brief import register_brief_actions  # PRD-268 US-C19d: the person's brief, in any chat
 from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: Auto's follow-ups, chat only
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
+from .actions_changes import register_change_actions  # PRD-316: a change a person signs
 from .actions_interview import register_interview_actions  # PRD-306: several decisions at once, as a card
 from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
 from .actions_rooms import register_room_actions  # PRD-312 US-312-02: open a room from /chat
@@ -132,6 +133,7 @@ def _register_asking_actions(registry: ActionRegistry) -> None:
     register_interview_actions(registry)
     register_room_ask_actions(registry)
     register_room_actions(registry)
+    register_change_actions(registry)  # PRD-316: asks for a change a person signs
 
 
 def _register_field_actions(registry: ActionRegistry) -> None:

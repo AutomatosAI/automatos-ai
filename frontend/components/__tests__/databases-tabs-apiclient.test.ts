@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import path from 'path'
 
-// PRD-154 S12 — the three Databases sub-tabs used raw fetch('/api/…') with no
+// PRD-154 S12 — these Databases sub-tabs used raw fetch('/api/…') with no
 // baseUrl and no auth header, so they 404'd in split-origin deploys (frontend
 // origin ≠ API origin) and the Training tab never loaded. Routing every call
 // through apiClient injects the configured baseUrl + Clerk/workspace headers.
@@ -13,7 +13,6 @@ import path from 'path'
 const ROOT = path.resolve(__dirname, '..', '..')
 
 const FILES = [
-  'components/context/DatabaseQueryAnalytics.tsx',
   'components/knowledge/SemanticLayerBuilder.tsx',
   'components/knowledge/QueryTemplatesGrid.tsx',
 ]

@@ -602,10 +602,13 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # product's monthly credit cap and each of its workspaces' month; the guard follows it.
     spend_cap = (versions / "product_spend_cap_20261113.py").read_text()
     assert 'down_revision = "prd313_w4_feed_readers_20261222"' in spend_cap
-    # 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto product_spend_cap_20261113 — the versions,
+    # 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto product_spend_cap_20261113 — changes a person signs, their approval keys and the Executors; the guard follows it.
+    prd316_signed_changes = (versions / "prd316_w1_signed_changes_20261222.py").read_text()
+    assert 'down_revision = "product_spend_cap_20261113"' in prd316_signed_changes
+    # 2026-12-23 (PRD-307 Wave 3): prd307_w3_workspace_prompts_20261223 chains onto prd316_w1_signed_changes_20261222 — the versions,
     # test cases and test runs of a workspace's own prompts; the guard follows it.
     workspace_prompts = (versions / "prd307_w3_workspace_prompts_20261223.py").read_text()
-    assert 'down_revision = "product_spend_cap_20261113"' in workspace_prompts
+    assert 'down_revision = "prd316_w1_signed_changes_20261222"' in workspace_prompts
     assert 'EXPECTED_HEAD = "prd307_w3_workspace_prompts_20261223"' in guard
 
 

@@ -911,7 +911,7 @@ Slot-based card for grid/list items. Enforces consistent card structure across a
 />
 ```
 
-The example follows the routine card (`components/activity/routine-card.tsx`). An agent itself is not edited from a card: its card opens the agent's page, `/agents/<id>`.
+An agent itself is not edited from a card: its card opens the agent's page, `/agents/<id>`.
 
 **Rule:** Use for all grid/list item cards to enforce consistent card structure. Do not hand-build card layouts with raw `Card` + `CardHeader` + `CardContent` when this component fits.
 

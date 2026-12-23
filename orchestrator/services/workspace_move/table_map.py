@@ -142,6 +142,12 @@ _NOT_MOVED = (
     not_moved("cloud_documents", "Sync state of a cloud-drive connection; the documents themselves move."),
     not_moved("cloud_sync_jobs", _TELEMETRY),
     not_moved("approval_grants", "Approvals are decisions made on this install (§5.3)."),
+    not_moved("change_proposals", "Changes to a customer's systems, with the signatures that approved them (PRD-316): "
+              "decisions made on this install, for the Executor connected to it."),
+    not_moved("approver_keys", "The public half of the passkeys people approve changes with (PRD-316). A passkey works "
+              "only at this install's address, so each person adds a new one there.", secret_columns=_CREDENTIAL_LINK),
+    not_moved("change_executors", "The Executors connected to this install (PRD-316); each is connected to the new one "
+              "with that install's own key.", secret_columns=("api_key_id",)),
     not_moved("workspace_modules", "Which modules the workspace switched on here (PRD-288). A module is this install's: "
               "the new install may not have it, and switching it on there mints that install's own key."),
     not_moved("workspace_room_kind_crews", "Which agents a workspace puts in a module's room kind (PRD-297). A crew "

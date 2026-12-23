@@ -118,6 +118,11 @@ ALLOW_LIST: Set[str] = {
     # PRD-289 W3 US-302: keeps a summary in the room's own shared field, the room the turn's mark names
     # (refused outside a room's turn); no agent, ticket or member to scope.
     "platform_room_summary",
+    # PRD-316: asks for a change to a customer's system on a ticket of the caller's workspace. It writes only the
+    # proposal: the ticket keeps its agent and status, and nothing is carried out until a person signs. The person the
+    # agent works for needs missions:create, as on POST /api/v1/changes, and open changes are capped per ticket and
+    # workspace (services/changes/asking.py).
+    "platform_propose_change",
     # PRD-268 US-C03b: writes only a proactive_suggestions row, in the check-in lane (the
     # handler refuses any call that is not a check-in's); no agent, ticket or member to scope.
     "platform_suggest_next_step",
