@@ -1,6 +1,6 @@
 # PRD-318: Connect my X
 
-**Status:** Draft, for review
+**Status:** Approved (Dave, 23 Dec 2026 `/grill-me` — all maintainer decisions D1, D2, D3, D7, D10–D13 signed off; second-pass adversarial review against `origin/main @ bd0232fe0` completed 23 Dec 2026)
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Type:** Correct, then join up. Most of the parts exist. This PRD makes them say what is true, then makes them one journey.
 **Repo:** `automatos-ai`
@@ -107,25 +107,25 @@ These are added to the five page rules of PRD-315, which still hold: no block on
 | **Ask before access changes** | Old data is shown for review. It is not enforced, and it grants nothing, until someone saves. |
 | **One name** | People read "Tools & Integrations". The supplier's name is for whoever sets its key. |
 
-## 5. Decisions
+## 5. Decisions (signed off 23 Dec 2026)
 
-Each has a recommendation. **D1, D2, D3, D7 and D10 to D13 need the maintainer's yes** before their story starts. `AGENTS.md` asks for one before permissions or a guardrail change. The rest stand unless the reviewer changes them.
+All eight maintainer decisions (**D1, D2, D3, D7, D10–D13**) and defaults (**D4–D6, D8–D9**) were approved as recommended by Dave on 23 December 2026 (`/grill-me`).
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| **D1. Needs the maintainer** | How does an agent say which apps it may use? Today no rows means every connected app, and unticking the last one means none. Both read "0 on of N", and there is no way back to every app. | A visible choice on the agent: **Every connected app**, or **Only the apps ticked here**. It writes the rows the rule in `orchestrator/core/composio/agent_apps.py` already reads: the first removes them, the second keeps at least one, switched off if need be. No agent changes until someone saves. |
-| **D2. Needs the maintainer** | Should search stay on Tools when the app catalogue is off? It is hidden today on purpose, and a test holds that (`frontend/components/tools/__tests__/tools-page.test.tsx:614`, #1813). | Yes. The empty app lists stay hidden as #1813 asked. Search stays, because it will also find connectors, MCP servers, databases and channels, which such an install does have. |
-| **D3. Needs the maintainer** | Should the 365 types nothing reads still be offered? | Hide them in the Add list only. Never switch a type off or delete it: a saved credential of a hidden type can still be opened, edited and deleted. The list comes from one map on the server. The 40 stay: `sshPassword` and `sftp` under SSH, the rest under "For an MCP server". |
+| **D1. Approved (Dave, 23 Dec 2026)** | How does an agent say which apps it may use? Today no rows means every connected app, and unticking the last one means none. Both read "0 on of N", and there is no way back to every app. | A visible choice on the agent: **Every connected app**, or **Only the apps ticked here**. It writes the rows the rule in `orchestrator/core/composio/agent_apps.py` already reads: the first removes them, the second keeps at least one, switched off if need be. No agent changes until someone saves. |
+| **D2. Approved (Dave, 23 Dec 2026)** | Should search stay on Tools when the app catalogue is off? It is hidden today on purpose, and a test holds that (`frontend/components/tools/__tests__/tools-page.test.tsx:614`, #1813). | Yes. The empty app lists stay hidden as #1813 asked. Search stays, because it will also find connectors, MCP servers, databases and channels, which such an install does have. |
+| **D3. Approved (Dave, 23 Dec 2026)** | Should the 365 types nothing reads still be offered? | Hide them in the Add list only. Never switch a type off or delete it: a saved credential of a hidden type can still be opened, edited and deleted. The list comes from one map on the server. The 40 stay: `sshPassword` and `sftp` under SSH, the rest under "For an MCP server". |
 | D4 | What happens to app switches saved before they worked? | They are never enforced. The page that saved them showed every switch as off, so a short list may be an accident. The dialog shows a review line until someone saves. |
 | D5 | Do the switches stop Automatos' own jobs, such as cloud sync, dashboards and Socials? | No. Those run as the platform, not as an agent. The words are "Agents cannot use this", so the switch does not promise more. |
 | D6 | Repair connectors that never reached their agents during the upgrade? | No. Show "Not reaching: Writer" and grant it when someone presses Save. |
-| **D7. Needs the maintainer** | Live PostgreSQL queries ignore the saved SSL mode today. Applying it can stop sources that work now: Require or Verify that the server cannot meet, and Disable on a server that insists on SSL. Apply it? | Yes. Refuse, and say why. Never change the mode that was saved. Live queries follow the rules the Test has now, where Verify-CA checks the name as well. The release note says which sources may stop. |
+| **D7. Approved (Dave, 23 Dec 2026)** | Live PostgreSQL queries ignore the saved SSL mode today. Applying it can stop sources that work now: Require or Verify that the server cannot meet, and Disable on a server that insists on SSL. Apply it? | Yes. Refuse, and say why. Never change the mode that was saved. Live queries follow the rules the Test has now, where Verify-CA checks the name as well. The release note says which sources may stop. |
 | D8 | Who sees Add database? The server lets editors add one, but only owners and admins may read or test a credential, so an editor cannot finish. | Owners and admins. Others read "Ask an owner or admin". Letting editors pick a sign-in by name is a later question. |
 | D9 | One merged list of everything connected? | Not here. It would undo the folds and order PRD-315 has just shipped. Try search first. |
-| **D10. Needs the maintainer** | US-101 adds a block that every agent call to an app must pass. May it? | Yes. It only takes away. Owners and admins set it, as now, and nothing is blocked until one saves. |
-| **D11. Needs the maintainer** | US-102 makes saving a connector write to the agents' own settings, which gives them its tools. May it? | Yes, for owners and admins only, as saving is now. MCP servers already work this way. |
-| **D12. Needs the maintainer** | US-302.5 shows editors the names of connectors and MCP servers. Both lists need `workspace:manage` today. | Yes: the name, and whether it reaches this agent. The two lists stay closed to editors. |
-| **D13. Needs the maintainer** | US-304 adds a route that turns a file into tools agents can call. It belongs to PRD-307's Wave 4, which is still a draft. Build that one route early? | Yes, for owners and admins only. US-304 waits for the answer; the rest of Wave 3 does not. |
+| **D10. Approved (Dave, 23 Dec 2026)** | US-101 adds a block that every agent call to an app must pass. May it? | Yes. It only takes away. Owners and admins set it, as now, and nothing is blocked until one saves. |
+| **D11. Approved (Dave, 23 Dec 2026)** | US-102 makes saving a connector write to the agents' own settings, which gives them its tools. May it? | Yes, for owners and admins only, as saving is now. MCP servers already work this way. |
+| **D12. Approved (Dave, 23 Dec 2026)** | US-302.5 shows editors the names of connectors and MCP servers. Both lists need `workspace:manage` today. | Yes: the name, and whether it reaches this agent. The two lists stay closed to editors. |
+| **D13. Approved (Dave, 23 Dec 2026)** | US-304 adds a route that turns a file into tools agents can call. It belongs to PRD-307's Wave 4, which is still a draft. Build that one route early? | Yes, for owners and admins only. US-304 waits for the answer; the rest of Wave 3 does not. |
 
 ## 6. Work
 
@@ -147,9 +147,9 @@ File paths start at `frontend/components/` unless they start with `frontend/`, `
 |---|---|---|---|
 | 101.1 | Saving writes `enabled_actions`, and only the dialog reads it back. | Saving writes a new `disabled_actions` list on the same workspace row. | `orchestrator/api/tools.py:456` |
 | 101.2 | The executor checks the platform's block list, the app and the agent, never this list. | It refuses a switched-off action, right after its check of the agent's access. Not inside `validate_feature_access`, which is about one agent. It holds up to three names for one action: the one asked for, the catalogue's (`original_action`) and the rebuilt `APP_...` one. A match on any of them refuses. | `orchestrator/core/composio/tool_executor.py:736` |
-| 101.3 | Agents are still offered the action. | It is left out everywhere actions are offered to a model: the per-action tools, the list inside `composio_execute`, the hints, and the names suggested after a failed call. | `orchestrator/modules/tools/services/composio_tool_service.py`, `orchestrator/modules/tools/tool_router.py:1067`, `orchestrator/modules/tools/services/composio_hint_service.py`, `orchestrator/consumers/chatbot/service.py:2181` |
+| 101.3 | Agents are still offered the action. | It is left out everywhere actions are offered to a model: the per-action tools, the list inside `composio_execute`, the hints, and the names suggested after a failed call (both in `chatbot/service.py` and `tool_executor.py`'s `composio_action_not_mapped` suggestion lookup). | `orchestrator/modules/tools/services/composio_tool_service.py`, `orchestrator/modules/tools/tool_router.py:1067`, `orchestrator/modules/tools/services/composio_hint_service.py`, `orchestrator/consumers/chatbot/service.py:2181`, `orchestrator/core/composio/tool_executor.py:622` |
 | 101.4 | A newly connected app shows every switch off. | Never saved means everything on, and it shows so. | `orchestrator/api/tools.py:416` |
-| 101.5 | An old list looks as if it works. | "These switches were saved before they had any effect. Agents can use every action. Review and save." | `tools/tool-details-modal.tsx` |
+| 101.5 | An old list looks as if it works. | "These switches were saved before they had any effect. Agents can use every action. Review and save." Expose the legacy-only review flag from `orchestrator/api/tools.py` alongside the actions list (or response header/wrapper compatible with existing callers). | `orchestrator/api/tools.py:397`, `tools/tool-details-modal.tsx` |
 
 Acceptance:
 - With Delete email off, an agent's call is refused by the single-action tool and by `composio_execute`, by each of its three names. The refusal says where to switch it on.
@@ -164,9 +164,9 @@ Acceptance:
 | 102.1 | Installing writes the connector's row only. The agent's `partner_packs` must list it too. | Install, edit and remove set both sides in one transaction. MCP servers already do this; the two share one function. | `orchestrator/modules/tools/partner/store.py:188`, `orchestrator/modules/tools/mcp_out/agent_grants.py` |
 | 102.2 | Agents are typed as numbers, and anything else is dropped. | The tick list of names that MCP servers use. | `tools/connector-pack-editor.tsx:50`, `tools/mcp-agents-field.tsx` |
 | 102.3 | Nothing says an agent was missed. | "Not reaching: Writer" on the connector, until someone saves. | `orchestrator/api/partner_packs.py:74`, `tools/connector-installed-packs.tsx` |
-| 102.4 | No Edit. | Edit opens the stored connector, filled in. The card names its connection and agents. | `tools/use-custom-connectors.ts` |
+| 102.4 | No Edit. | Edit opens the stored connector, filled in (backend exposes the stored pack definition via `_described()` or `GET /api/partner-packs/{name}`). The card names its connection and agents. | `orchestrator/api/partner_packs.py:74`, `tools/use-custom-connectors.ts` |
 | 102.5 | If its credential was deleted, a connector still looks fine. | "No connection", with Choose. The route exists. | `orchestrator/api/partner_packs.py:220` |
-| 102.6 | A module's connector looks like your own, says "0 agent(s)" and can be removed. | "From the module X", with no Remove. The server refuses it too. | `orchestrator/modules/tools/partner/store.py:237` |
+| 102.6 | A module's connector looks like your own, says "0 agent(s)" and can be removed. | "From the module X", with no Remove. The server refuses it too (`DELETE /api/partner-packs/{name}` catches `PackError` cleanly instead of 500). | `orchestrator/modules/tools/partner/store.py:237`, `orchestrator/api/partner_packs.py:238` |
 
 Acceptance:
 - A test installs a connector for Writer through the route, then reads Writer's tools and finds it. Removing it takes it away.
@@ -178,7 +178,7 @@ Acceptance:
 
 | # | Today | Done when | Start from |
 |---|---|---|---|
-| 103.1 | The PostgreSQL Test reads `ssl_mode`, then the older `ssl`. Live queries read neither, so the driver uses `prefer`: SSL if the server has it, no check of the certificate. MySQL reads its own field in both. | One function turns the saved value into a mode. The Test and the live connection both use it, each through its own driver. | `orchestrator/modules/nl2sql/connection.py:137`, `orchestrator/core/credentials/destinations.py:71` |
+| 103.1 | The PostgreSQL Test reads `ssl_mode`, then the older `ssl`. Live queries read neither, so the driver uses `prefer`: SSL if the server has it, no check of the certificate. MySQL reads its own field in both. | One function turns the saved value (including legacy boolean/free-text `ssl` values) into a mode. The Test (`asyncpg`) and the live connection (`psycopg2`) both use it, each through its own driver: for `psycopg2`, map `verify-ca` → `verify-full` (per D7), downgrade `verify-*` → `require` when `allowUnauthorizedCerts=True`, and pass `sslrootcert` pointing to the system CA bundle (e.g. `ssl.get_default_verify_paths().cafile` or `"system"` on libpq ≥ 16) so public-CA verification matches `asyncpg` on containers without `~/.postgresql/root.crt`. | `orchestrator/modules/nl2sql/connection.py:137`, `orchestrator/core/credentials/destinations.py:71` |
 | 103.2 | A second PostgreSQL type has "allow unauthorised certificates", which live queries ignore. | It means the same in both. | `orchestrator/core/credentials/tester.py:206` |
 | 103.3 | A refusal would read as a general failure. | "The server does not support SSL, and this sign-in requires it", and the like. | `orchestrator/modules/nl2sql/service.py:255` |
 
@@ -197,7 +197,7 @@ Acceptance:
 | 104.4 | "Not referenced by any integration yet", for a GitHub App, Shopify or LinkedIn credential in use. | Uses found by type are listed. For SSH, "Agents may use this". | `orchestrator/core/credentials/usage.py:128` |
 | 104.5 | A database's "Used by" link goes back to the credentials page. | It opens the database. | `orchestrator/core/credentials/usage.py:96` |
 | 104.6 | Deleting a database's sign-in also deletes the database source and all that was saved with it. The dialog says "NL2SQL artifacts" and "?force=true". | It names each loss: metrics, dimensions, saved query templates, training examples, benchmark results and query history. | `orchestrator/core/credentials/usage.py:188`, `orchestrator/api/credentials.py:632`, `settings/sections/credential-store/credential-delete.tsx` |
-| 104.7 | Force-deleting one telemetry credential blanks the figures of every datasource in the workspace. | Only the tiles that used it, and the dialog says so. | `orchestrator/core/credentials/usage.py:143` |
+| 104.7 | Force-deleting one telemetry credential blanks the figures of every datasource in the workspace. | Only the tiles that used it (resolving dependent `(dashboard_id, feed_key)` pairs from dashboard definitions, since `dashboard_feed_values` has no `datasource_id` column), and the dialog says so. | `orchestrator/core/credentials/usage.py:143`, `orchestrator/services/dashboards/telemetry/datasources.py` |
 
 Acceptance:
 - A script goes through all 425 types and finds none that can store "failed" without a check having run. A secret that cannot be read counts as a check.
@@ -215,7 +215,7 @@ Acceptance:
 | 201.2 | With the window blocked, the whole page goes to the sign-in and comes back to a silent Tools. Nothing reads `?error=connection_failed`. | Tools says connected, refused or not settled yet, by the app's name, and tidies the address. | `frontend/app/tools/callback/page.tsx:79` |
 | 201.3 | The Socials button has its own code, drops the server's reason, and is drawn for people who may not connect. | It uses the shared hook, and says "Ask an owner or admin to connect". | `deliverables/socials/connect-toolkit.tsx` |
 | 201.4 | "Connected and ready to use." | Says only what is true: "Notion is connected." Story 302 adds the agents. | `tools/composio-connection-message.ts:55` |
-| 201.5 | "Connect it in Composio", "Settings > Composio", "Workspace → Tools & Accounts". The last two do not exist. | "Connect X on Tools & Integrations", with a link. | `widgets/CodingCanvasWidget/RepoSelector.tsx:139`, `orchestrator/api/workspace_github.py:49`, `orchestrator/services/result_substance.py:111`, `orchestrator/api/socials_targets.py:139`, `deliverables/socials/plans/`, `deliverables/socials/socials-voice-picker.tsx:153`, `deliverables/brand/brand-ai-tools.tsx:135`; under `orchestrator/modules/socials/`: `plan_health.py`, `plan_draft.py`, `media_tools.py`, `channel_adapters.py`, `recipes/voice.py`, `recipes/footage_routes.py` |
+| 201.5 | "Connect it in Composio", "Settings > Composio", "Workspace → Tools & Accounts". The last two do not exist. | "Connect X on Tools & Integrations", with a link (and remove literal "Composio" from workspace-member modals such as `tools/tool-details-modal.tsx:141`). | `widgets/CodingCanvasWidget/RepoSelector.tsx:139`, `tools/tool-details-modal.tsx:141`, `orchestrator/api/workspace_github.py:49`, `orchestrator/services/result_substance.py:111`, `orchestrator/api/socials_targets.py:139`, `deliverables/socials/plans/`, `deliverables/socials/socials-voice-picker.tsx:153`, `deliverables/brand/brand-ai-tools.tsx:135`; under `orchestrator/modules/socials/`: `plan_health.py`, `plan_draft.py`, `media_tools.py`, `channel_adapters.py`, `recipes/voice.py`, `recipes/footage_routes.py` |
 
 Acceptance: one test per ending (connected, refused, blocked, closed, slow, late) for each place that has a Connect button. A search for "in Composio" finds no sentence a member of a workspace can read.
 
@@ -248,11 +248,11 @@ Acceptance: from an empty workspace, an admin adds a MySQL database without leav
 |---|---|---|---|
 | 204.1 | Three pickers ask for credentials once and get the first 20. | One shared function reads them all. | `frontend/lib/api/credentials.ts:196`, `settings/sections/credential-store/use-credentials.ts:42` |
 | 204.2 | Saving a telemetry datasource ten minutes after signing in answers "Confirm it's you" with nothing to press. | The same prompt credentials have, for save, delete and one-press connect. | `frontend/lib/api/datasources.ts`, `shared/credentials/use-credential-requests.ts` |
-| 204.3 | On enterprise that prompt leaves the page, and the form is lost. | Ask when the form opens, before anything is typed. | `frontend/lib/enterprise/step-up.ts` |
+| 204.3 | On enterprise that prompt leaves the page, and the form is lost. | Ask when the form opens, before anything is typed; expose `step_up_max_age_minutes` (or expiry timestamp) on `GET /api/v1/auth/me` so the frontend does not hardcode 10 minutes. | `orchestrator/api/auth_web.py:83`, `frontend/lib/enterprise/step-up.ts` |
 | 204.4 | Test, Edit and Delete are drawn on datasources for people who may not use them. | Only for owners and admins. | `tools/telemetry-datasource-cards.tsx`, `tools/developer-blocks.tsx:35` |
 | 204.5 | Any failed read hides a developer block, as if it were not installed. For apps it says "No apps connected yet". | Hidden only when it is off here or not yours to see. Otherwise "Could not be loaded", with Try again. | `tools/use-mcp-connectors.ts:157`, `tools/use-custom-connectors.ts:149`, `tools/use-tools-page.ts` |
 | 204.6 | Shopify's second secret says "leave blank if using shpat_", then must be filled in. | Optional for that kind of token. | `orchestrator/core/seeds/credential_type_overrides.py` |
-| 204.7 | Bedrock's two lists, sign-in method and region, are empty. | Both have their choices, and a test fails if any list in the seed has none. | `orchestrator/core/database/credential_types_seed.json:14809` |
+| 204.7 | Bedrock's two lists, sign-in method and region, are empty (the seed puts them under top-level `"options"` instead of `"typeOptions": {"options": [...]}` which `field-row.tsx:42` reads). | Both use `"typeOptions": {"options": [...]}` so the choices render, and a test fails if any `type == "options"` field in the seed lacks non-empty `typeOptions.options`. | `orchestrator/core/database/credential_types_seed.json:14809`, `settings/sections/credential-store/field-row.tsx:42` |
 
 Acceptance: a workspace with 25 credentials sees all 25 in each picker. A 500 from any of these lists shows words and Try again; a 403 or 404 hides the block.
 
@@ -277,7 +277,7 @@ Acceptance: "postgres", "telegram", "openai", "prometheus" and the name of an in
 | 302.2 | After connecting, nothing asks. | "Which agents should use it?", with those that already can shown as such. | `tools/use-tools-connect.ts` |
 | 302.3 | The app's card and popup name no agent. Disconnect says "No agent has Gmail assigned" while several use it. | All three name them. | `tools/connected-app-card.tsx`, `tools/copy.ts:84` |
 | 302.4 | An agent that may use every app reads "This agent has no app on". One tick takes the rest away. | The choice in D1, with a warning before the first tick. | `agents/tools-picker/picker-copy.ts:20`, `orchestrator/api/agents.py:489` |
-| 302.5 | An agent's Tools tab leaves out connectors and MCP servers. | A read-only card: name, and whether it reaches this agent. No addresses, no credential ids. | `agents/page/tabs/tools-tab.tsx` |
+| 302.5 | An agent's Tools tab leaves out connectors and MCP servers. | A read-only card: name, and whether it reaches this agent, fed by a read-only agent-scoped backend seam accessible to editors while keeping `/api/partner-packs` and `/api/mcp-connectors` gated on `workspace:manage`. No addresses, no credential ids. | `orchestrator/api/agents.py`, `agents/page/tabs/tools-tab.tsx` |
 | 302.6 | Auto can assign an app that is not in the catalogue, which also ends that agent's use of every app. | Refused, with the closest names. | `orchestrator/modules/tools/discovery/handlers_assignments.py` |
 
 Acceptance: the four states of an agent (no rows, all off, some on, and back to every app) are tested on the server and on the page. Needs connecting gives the same answers as before. An editor can read the card in 302.5, and is still refused both lists behind it.
