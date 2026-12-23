@@ -13,7 +13,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/settings/sections/profile/profile-section.tsx](frontend/components/settings/sections/profile/profile-section.tsx)
 - [frontend/components/agents/skills/skill-editor-modal.tsx](frontend/components/agents/skills/skill-editor-modal.tsx)
 - [frontend/components/agents/skills/workspace-skills-tab.tsx](frontend/components/agents/skills/workspace-skills-tab.tsx)
-- [frontend/components/auth/require-role.tsx](frontend/components/auth/require-role.tsx)
 - [frontend/components/knowledge/memory-tab.tsx](frontend/components/knowledge/memory-tab.tsx)
 - [frontend/components/settings/sections/api-keys/api-keys-section.tsx](frontend/components/settings/sections/api-keys/api-keys-section.tsx)
 - [frontend/components/settings/sections/notifications/notifications-section.tsx](frontend/components/settings/sections/notifications/notifications-section.tsx)

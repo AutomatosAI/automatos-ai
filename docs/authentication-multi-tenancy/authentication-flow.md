@@ -11,7 +11,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/app/reset-password/page.tsx](frontend/app/reset-password/page.tsx)
 - [frontend/app/verify/page.tsx](frontend/app/verify/page.tsx)
 - [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
-- [frontend/components/auth/sign-in-form.tsx](frontend/components/auth/sign-in-form.tsx)
+- [frontend/app/sign-in/[[...rest]]/page.tsx](frontend/app/sign-in/[[...rest]]/page.tsx)
 - [frontend/app/settings/profile/profile-section.tsx](frontend/app/settings/profile/profile-section.tsx)
 - [frontend/components/settings/sections/auto/auto-section.tsx](frontend/components/settings/sections/auto/auto-section.tsx)
 - [frontend/components/settings/sections/voice/workspace-voice-card.tsx](frontend/components/settings/sections/voice/workspace-voice-card.tsx)
@@ -50,9 +50,9 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose & Scope
 
-This page describes the authentication boundaries visible in the supplied code: SaaS browser route protection, local-edition pass-through, Clerk sign-in, backend hybrid-auth dependencies and workspace checks, invitation routing, and the internal-user membership check used for non-Clerk lanes such as mobile devices. It distinguishes authentication context from workspace access checks; the available source excerpt does not show the complete `get_request_context_hybrid` implementation or the API-key validation flow. [frontend/middleware.ts:1-49]()[frontend/components/auth/sign-in-form.tsx:17-131]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:97-190]()
+This page describes the authentication boundaries visible in the supplied code: SaaS browser route protection, local-edition pass-through, Clerk sign-in, backend hybrid-auth dependencies and workspace checks, invitation routing, and the internal-user membership check used for non-Clerk lanes such as mobile devices. It distinguishes authentication context from workspace access checks; the available source excerpt does not show the complete `get_request_context_hybrid` implementation or the API-key validation flow. [frontend/middleware.ts:1-49]()[frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:97-190]()
 
-Sources: [frontend/middleware.ts:1-49]()[frontend/components/auth/sign-in-form.tsx:17-131]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:97-190]()
+Sources: [frontend/middleware.ts:1-49]()[frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:97-190]()
 
 ---
 
@@ -62,7 +62,7 @@ Automatos AI implements a dual-mode authentication system that accepts both **Cl
 
 ### Code Entity Space: Authentication Components
 
-This diagram maps browser and workspace concepts to the code entities shown in the supplied sources. It does not imply that every credential lane shown is implemented inside `get_request_context_hybrid`: widget rate limiting, for example, is a separate middleware concern. [frontend/middleware.ts:3-9]()[frontend/components/auth/sign-in-form.tsx:17-38]()[frontend/components/workspace-provider.tsx:169-188]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:55-94]()
+This diagram maps browser and workspace concepts to the code entities shown in the supplied sources. It does not imply that every credential lane shown is implemented inside `get_request_context_hybrid`: widget rate limiting, for example, is a separate middleware concern. [frontend/middleware.ts:3-9]()[frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[frontend/components/workspace-provider.tsx:169-188]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/core/auth/hybrid.py:55-94]()
 
 **Diagram: Browser authentication concepts mapped to code entities**
 
@@ -74,11 +74,11 @@ graph TB
     end
     
     subgraph "Frontend - Next.js Runtime"
-        SignInForm["SignInForm<br/>frontend/components/auth/sign-in-form.tsx"]
+        SignInPage["Sign-in page: Clerk SignIn<br/>frontend/app/sign-in"]
         ClerkMiddleware["clerkMiddleware<br/>frontend/middleware.ts"]
         NextConfig["next.config.js<br/>(CSP & Security Headers)"]
         WorkspaceProvider["WorkspaceProvider<br/>frontend/components/workspace-provider.tsx"]
-        SignUpForm["SignUpForm<br/>frontend/components/auth/sign-up-form.tsx"]
+        SignUpPage["Sign-up page: Clerk SignUp<br/>frontend/app/sign-up"]
     end
     
     subgraph "Backend - FastAPI"
@@ -93,13 +93,13 @@ graph TB
         ReqContext["RequestContext<br/>workspace_id<br/>user_id<br/>user<br/>system_role"]
     end
     
-    Browser --> SignInForm
-    Browser --> SignUpForm
+    Browser --> SignInPage
+    Browser --> SignUpPage
     Browser --> ClerkMiddleware
     Headless -->|x-api-key| HybridAuth
     
-    SignInForm -->|JWT| HybridAuth
-    SignUpForm -->|JWT| HybridAuth
+    SignInPage -->|JWT| HybridAuth
+    SignUpPage -->|JWT| HybridAuth
     HybridAuth --> ClerkVerify
     HybridAuth --> Resolver
     Resolver --> Provisioning
@@ -108,7 +108,7 @@ graph TB
     ApiKeyService -- Validates --> HybridAuth
 ```
 
-**Sources:** [frontend/middleware.ts:1-33](), [orchestrator/core/auth/hybrid.py:200-230](), [orchestrator/core/auth/clerk.py:69-106](), [frontend/components/auth/sign-in-form.tsx:41-81](), [frontend/next.config.js:4-112](), [frontend/components/workspace-provider.tsx:91-204](), [frontend/components/auth/sign-up-form.tsx:17-81]()
+**Sources:** [frontend/middleware.ts:1-33](), [orchestrator/core/auth/hybrid.py:200-230](), [orchestrator/core/auth/clerk.py:69-106](), [frontend/app/sign-in/[[...rest]]/page.tsx:9-33](), [frontend/next.config.js:4-112](), [frontend/components/workspace-provider.tsx:91-204](), [frontend/app/sign-up/[[...rest]]/page.tsx:40-60]()
 
 ---
 
@@ -116,7 +116,7 @@ graph TB
 
 ### Clerk JWT (Interactive Users)
 
-`SignInForm` uses Clerk’s `useSignIn()` hook. Email/password submission calls `signIn.create()`; a completed result activates the returned session with `setActive()` and navigates to `/`. The form also supports Google and GitHub OAuth redirects and a second-factor attempt flow. [frontend/components/auth/sign-in-form.tsx:17-38]()[frontend/components/auth/sign-in-form.tsx:40-80]()[frontend/components/auth/sign-in-form.tsx:83-109]()
+On the hosted edition the sign-in page draws Clerk’s own `<SignIn>` component, which handles the password, OAuth and second-factor steps and sends the person to `/` when no other address was asked for. The enterprise edition draws `EnterpriseSignIn` there instead, and the local edition has no sign-in and redirects to `/`. [frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()
 
 The backend hybrid module imports `get_clerk_auth`, bearer-token helpers, and the `RequestContext` and `UserContext` types. These imports identify relevant auth entities, but the supplied excerpt does not show how `get_request_context_hybrid` branches among credentials or validates Clerk tokens. [orchestrator/core/auth/hybrid.py:13-25]()
 
@@ -126,7 +126,7 @@ The hybrid module imports `api_key`, `bearer_token`, and `resolve_registered_bea
 
 A separate, documented widget rate limiter uses a SHA-256 digest of a presented bearer key as its per-key bucket identifier; without a key it uses the client IP. This describes rate-limit bucket selection, not the platform’s general API-key authentication contract. [orchestrator/api/widgets/rate_limit.py:11-20]()
 
-Sources: [frontend/components/auth/sign-in-form.tsx:17-109]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/api/widgets/rate_limit.py:11-20]()
+Sources: [frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[orchestrator/core/auth/hybrid.py:13-25]()[orchestrator/api/widgets/rate_limit.py:11-20]()
 
 ---
 
@@ -227,13 +227,11 @@ Sources: [orchestrator/core/auth/hybrid.py:29-44]()
 
 ## 5. Sign-in, Sign-up & Password Reset Pages
 
-`SignInForm` handles email/password sign-in with `signIn.create()`. On a complete result it calls `setActive()` and routes to `/`; it also handles first-factor and second-factor status responses. OAuth sign-in calls `signIn.authenticateWithRedirect()` with `/sso-callback` as the redirect URL and `/` as the completion URL. [frontend/components/auth/sign-in-form.tsx:17-38]()[frontend/components/auth/sign-in-form.tsx:40-80]()
+The hosted sign-in and sign-up pages draw Clerk’s `<SignIn>` and `<SignUp>` components, so email and password, OAuth, second factor and forgotten passwords are Clerk’s own steps. [frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[frontend/app/sign-up/[[...rest]]/page.tsx:40-60]()
 
-The form’s second-factor handler calls `signIn.attemptSecondFactor()` and activates the session when complete. The forgot-password handler starts Clerk’s `reset_password_email_code` strategy and routes to `/reset-password`. [frontend/components/auth/sign-in-form.tsx:83-109]()[frontend/components/auth/sign-in-form.tsx:111-131]()
+The middleware marks `/sign-in`, `/sign-up`, `/reset-password`, and `/sso-callback` as public routes. [frontend/middleware.ts:11-17]()
 
-The middleware marks `/sign-in`, `/sign-up`, `/reset-password`, and `/sso-callback` as public routes. The supplied files do not show the sign-up page implementation, so this section makes no claims about its form behavior. [frontend/middleware.ts:11-17]()
-
-Sources: [frontend/components/auth/sign-in-form.tsx:17-131]()[frontend/middleware.ts:11-17]()
+Sources: [frontend/app/sign-in/[[...rest]]/page.tsx:9-33]()[frontend/middleware.ts:11-17]()
 
 ---
 
