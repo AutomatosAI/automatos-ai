@@ -29,6 +29,7 @@ import { keepMenu, keptMenuKey } from '@/lib/menu/keep'
 import { getMenuState, resetMenu, showMenu } from '@/lib/menu/store'
 import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
 import { chooseWorkspace, signInPageFor, useSessionState } from '@/lib/enterprise/use-session-state'
+import { useMissionStore } from '@/stores/mission-store'
 
 const WS_A = '00000000-0000-0000-0000-00000000000a'
 const WS_B = '00000000-0000-0000-0000-00000000000b'
@@ -168,5 +169,22 @@ describe('signing out', () => {
       void signOutOfEnterprise(navigate)
       await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sign-in'))
     }
+  })
+
+  it('resets non-query Zustand workspace stores and stays resilient when localStorage throws', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    useMissionStore.getState().setActivePlanningMissionId('mission-ent-1')
+    useMissionStore.getState().setSelectedTaskId('task-ent-2')
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+    api.post.mockResolvedValueOnce({ redirect_to: null })
+    const navigate = vi.fn()
+
+    void signOutOfEnterprise(navigate)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sign-in'))
+    expect(useMissionStore.getState().activePlanningMissionId).toBeNull()
+    expect(useMissionStore.getState().selectedTaskId).toBeNull()
+    vi.restoreAllMocks()
   })
 })

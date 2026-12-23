@@ -7,10 +7,9 @@ import { usePathname } from 'next/navigation'
 import { apiBaseUrl } from '@/lib/api-base-url'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
 import { withSession } from '@/lib/enterprise/session-transport'
-import { cancelPendingChatSessionSave } from '@/stores/chat-session-store'
-import { useDiscussionStore } from '@/stores/discussion-store'
-import { useMissionStore } from '@/stores/mission-store'
-import { useWorkspaceStore } from '@/stores/workspace-store'
+import { resetNonQueryWorkspaceStores } from '@/lib/auth/client-session-cleanup'
+
+export { resetNonQueryWorkspaceStores }
 
 const ACCEPT_INVITATION_ROUTE = /^\/accept-invitation(\/|$|\?)/
 
@@ -26,18 +25,6 @@ function queryKeyMentionsWorkspace(key: readonly unknown[], wsId: string): boole
         }
     }
     return false
-}
-
-export function resetNonQueryWorkspaceStores(): void {
-    cancelPendingChatSessionSave()
-    useDiscussionStore.getState().end()
-    const wsStore = useWorkspaceStore.getState()
-    wsStore.clearWidgets()
-    wsStore.clearContext()
-    const missionStore = useMissionStore.getState()
-    missionStore.setActivePlanningMissionId(null)
-    missionStore.setSelectedTaskId(null)
-    missionStore.clearTaskFeedback()
 }
 
 /**

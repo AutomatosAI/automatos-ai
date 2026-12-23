@@ -5,11 +5,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 const {
     useAuthMock,
+    useClerkSignOutMock,
     useUserMock,
     routerPushMock,
     apiRequestMock,
 } = vi.hoisted(() => ({
     useAuthMock: vi.fn(),
+    useClerkSignOutMock: vi.fn(),
     useUserMock: vi.fn(),
     routerPushMock: vi.fn(),
     apiRequestMock: vi.fn(),
@@ -17,7 +19,10 @@ const {
 
 vi.mock('@clerk/nextjs', () => ({
     useAuth: () => useAuthMock(),
+    useClerk: () => ({ signOut: useClerkSignOutMock }),
     useUser: () => useUserMock(),
+    useSession: () => ({ isLoaded: true, isSignedIn: false, session: null }),
+    useOrganization: () => ({ isLoaded: true, organization: null, membership: null }),
     SignIn: () => <div data-testid="clerk-sign-in" />,
     SignUp: () => <div data-testid="clerk-sign-up" />,
 }))
@@ -43,6 +48,7 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 
 import AcceptInvitationPage from '../page'
+import { useMissionStore } from '@/stores/mission-store'
 
 const INVITE_INFO = {
     email: 'alex@acme.io',
@@ -68,9 +74,12 @@ describe('AcceptInvitationPage hardening', () => {
 
     beforeEach(() => {
         useAuthMock.mockReset()
+        useClerkSignOutMock.mockReset()
         useUserMock.mockReset()
         routerPushMock.mockReset()
         apiRequestMock.mockReset()
+        window.localStorage.clear()
+        useMissionStore.getState().setActivePlanningMissionId(null)
         vi.stubEnv('NEXT_PUBLIC_API_URL', '')
         delete (window as Window & { __NEXT_PUBLIC_API_URL__?: string }).__NEXT_PUBLIC_API_URL__
     })
@@ -184,5 +193,33 @@ describe('AcceptInvitationPage hardening', () => {
         // Verify Clerk SignUp is not wrapped inside Shell's bordered p-8 card container
         expect(container.querySelector('.p-8.border')).toBeNull()
         expect(container.querySelector('.bg-card.border.border-border.rounded-md.p-8')).toBeNull()
+    })
+
+    it('uses unified sign-out teardown when switching accounts on email mismatch', async () => {
+        useAuthMock.mockReturnValue({ isLoaded: true, isSignedIn: true, signOut: vi.fn() })
+        useClerkSignOutMock.mockResolvedValueOnce(undefined)
+        useUserMock.mockReturnValue({
+            user: { primaryEmailAddress: { emailAddress: 'other@acme.io' } },
+        })
+        window.localStorage.setItem('last_active_workspace', 'ws-old')
+        useMissionStore.getState().setActivePlanningMissionId('mission-99')
+
+        vi.spyOn(global, 'fetch').mockResolvedValue(
+            new Response(JSON.stringify(INVITE_INFO), { status: 200 }),
+        )
+        apiRequestMock.mockRejectedValueOnce(new Error('Email mismatch'))
+
+        renderPage()
+
+        const switchBtn = await screen.findByTestId('accept-invite-sign-out')
+        fireEvent.click(switchBtn)
+
+        await waitFor(() => {
+            expect(useClerkSignOutMock).toHaveBeenCalledWith({
+                redirectUrl: '/accept-invitation?token=tok_abc',
+            })
+        })
+        expect(window.localStorage.getItem('last_active_workspace')).toBeNull()
+        expect(useMissionStore.getState().activePlanningMissionId).toBeNull()
     })
 })

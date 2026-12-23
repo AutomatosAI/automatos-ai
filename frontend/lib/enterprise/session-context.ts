@@ -10,11 +10,11 @@
  */
 import { createContext, useContext } from 'react'
 
-import { forgetMenus } from '@/lib/menu/forget'
+import { clearClientSessionState, WORKSPACE_STORAGE_KEYS } from '@/lib/auth/client-session-cleanup'
 
 import { signOutAtApi, type SystemRole, type WhoAmI } from './auth-api'
-import { forgetChatDraft, setDraftOwner } from './kept-chat-draft'
-import { clearStepUpPending } from './step-up-marker'
+
+export { WORKSPACE_STORAGE_KEYS }
 
 export type EnterpriseSessionStatus = 'loading' | 'signed-in' | 'signed-out'
 
@@ -42,22 +42,13 @@ export function isInstallAdmin(role: SystemRole): boolean {
   return role === 'admin' || role === 'super_admin'
 }
 
-/** The keys the web app keeps about which workspace a person last used. */
-export const WORKSPACE_STORAGE_KEYS: readonly string[] = ['last_active_workspace', 'last_active_org']
-
-function forgetWorkspace(): void {
-  try {
-    WORKSPACE_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key))
-  } catch (error) {
-    console.warn('[session] the stored workspace could not be cleared', error)
-  }
-}
-
 /**
- * Sign out: the API ends the session and clears its cookie, the stored workspace, the kept menus
- * (no query client here: the page is leaving) and any kept chat draft are removed, then the browser
- * goes to the provider's end-session address when the API gives a safe one (auth-api.ts `safeEndSessionAddress`), else to the sign-in page. The promise
- * never settles: the page is leaving. A refusal (the session had already ended) still signs out here.
+ * Sign out: the API ends the session and clears its cookie, the unified client session teardown
+ * clears stored workspace keys, non-query Zustand workspace stores, kept menus, step-up markers,
+ * and any kept chat draft, then the browser goes to the provider's end-session address when the
+ * API gives a safe one (auth-api.ts `safeEndSessionAddress`), else to the sign-in page. The
+ * promise never settles: the page is leaving. A refusal (the session had already ended) still
+ * signs out here.
  */
 export async function signOutOfEnterprise(navigate: (url: string) => void = (url) => window.location.assign(url)): Promise<void> {
   let redirectTo: string | null = null
@@ -66,11 +57,7 @@ export async function signOutOfEnterprise(navigate: (url: string) => void = (url
   } catch (error) {
     console.warn('[session] the API did not confirm the sign-out', error)
   }
-  forgetWorkspace()
-  forgetMenus()
-  forgetChatDraft()
-  clearStepUpPending()
-  setDraftOwner(null)
+  clearClientSessionState()
   navigate(redirectTo ?? '/sign-in')
   return new Promise<void>(() => {})
 }

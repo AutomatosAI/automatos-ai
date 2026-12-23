@@ -5,12 +5,14 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 
 const {
   useAuthMock,
+  useClerkSignOutMock,
   useUserMock,
   useOrganizationMock,
   routerPushMock,
   apiRequestMock,
 } = vi.hoisted(() => ({
   useAuthMock: vi.fn(),
+  useClerkSignOutMock: vi.fn(),
   useUserMock: vi.fn(),
   useOrganizationMock: vi.fn(),
   routerPushMock: vi.fn(),
@@ -21,7 +23,7 @@ vi.mock('@clerk/nextjs', () => ({
   useAuth: () => useAuthMock(),
   useUser: () => useUserMock(),
   useSession: () => ({ isLoaded: true, session: null }),
-  useClerk: () => ({ signOut: vi.fn() }),
+  useClerk: () => ({ signOut: useClerkSignOutMock }),
   useOrganization: () => useOrganizationMock(),
   SignIn: () => <div data-testid="clerk-sign-in" />,
   SignUp: () => <div data-testid="clerk-sign-up" />,
@@ -76,6 +78,7 @@ function SwitchHarness({ onLoadingObserved }: { readonly onLoadingObserved: (loa
 describe('PRD-304 Wave 1 — WorkspaceProvider.switchWorkspace & AcceptInvitationPage account switch', () => {
   beforeEach(() => {
     useAuthMock.mockReset()
+    useClerkSignOutMock.mockReset()
     useUserMock.mockReset()
     useOrganizationMock.mockReset()
     routerPushMock.mockReset()
@@ -141,7 +144,7 @@ describe('PRD-304 Wave 1 — WorkspaceProvider.switchWorkspace & AcceptInvitatio
   })
 
   it('AcceptInvitationPage clears acceptError on Clerk SPA sign-out so re-sign-in accepts cleanly', async () => {
-    const signOutMock = vi.fn().mockResolvedValue(undefined)
+    const signOutMock = useClerkSignOutMock.mockResolvedValue(undefined)
     let authState = { isLoaded: true, isSignedIn: true, signOut: signOutMock }
     let userEmail = 'wrong@example.com'
 

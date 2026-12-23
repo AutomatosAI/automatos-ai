@@ -75,4 +75,15 @@ describe('the public routes', () => {
       false, false, false, false, false, false, false,
     ])
   })
+
+  it('enforces that every emergency recovery route is stateless public while /marketplace stays session-aware', () => {
+    const emergencyRecoveryRoutes = ['/safe-mode'] as const
+    for (const route of emergencyRecoveryRoutes) {
+      expect(STATELESS_PUBLIC_ROUTES, `${route} must be in STATELESS_PUBLIC_ROUTES`).toContain(route)
+      expect(isPublicPath(route), `${route} must be public`).toBe(true)
+      expect(isStatelessPublicPath(route), `${route} must be stateless public`).toBe(true)
+    }
+    expect(isPublicPath('/marketplace')).toBe(true)
+    expect(isStatelessPublicPath('/marketplace')).toBe(false)
+  })
 })

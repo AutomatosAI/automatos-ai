@@ -32,7 +32,7 @@ export function SignInForm() {
 
         return signIn.authenticateWithRedirect({
             strategy,
-            redirectUrl: '/sso-callback',
+            redirectUrl: '/sso-callback?origin=sign-in',
             redirectUrlComplete: '/'
         })
     }
