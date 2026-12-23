@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
-from typing import List, Optional, Set, Tuple
+from typing import Iterable, List, Optional, Set, Tuple
 
 # Contractions are read as their words, so "isn't open" is "is not open".
 _CONTRACTIONS = tuple((re.compile(pattern, re.IGNORECASE), spelled) for pattern, spelled in (
@@ -30,11 +30,12 @@ _NARROWS = frozenset({
     "than", "over", "under"})
 _MONTHS = frozenset({"january", "february", "march", "april", "may", "june", "july", "august", "september",
                      "october", "november", "december"})
-_DATES = _MONTHS | {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+_DAYS = frozenset({"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"})
+_DATES = _MONTHS | _DAYS | {f"{day}s" for day in _DAYS}
 # What stands before the first of these is what the sentence is about: "the contact at Acme is …".
 _LINKING = frozenset({"is", "are", "was", "were", "has", "have", "had"})
 # What follows one of these is a value: "is Dana Ruiz", "prefers email", "uses Slack".
-_GIVES = _LINKING | {"prefers", "prefer", "likes", "like", "wants", "want", "uses", "use", "needs", "need",
+_GIVES = _LINKING | {"prefers", "prefer", "likes", "wants", "want", "uses", "use", "needs", "need",
                      "costs", "cost", "takes", "take", "called", "named"}
 # So is a number, a date or a common word after one of these: "at 4pm", "on Friday", "March 1st".
 _PLACES = _MONTHS | {"at", "on", "in", "by", "every", "until", "within", "to", "for", "of", "from", "than"}
@@ -68,6 +69,10 @@ def _added(shorter: List[str], longer: List[str]) -> Optional[Set[str]]:
     return {word for _, _, _, start, end in changes for word in longer[start:end]}
 
 
+def _has_number(words: Iterable[str]) -> bool:
+    return any(c.isdigit() for word in words for c in word)
+
+
 def says_all(text: str, other: str) -> bool:
     """``text`` holds every word ``other`` does, in order, a "now" or "please" aside: nothing goes
     when ``other`` does."""
@@ -79,8 +84,7 @@ def restates(a: str, b: str) -> bool:
     """One text is the other said again: it adds no number, no negation, and nothing that narrows it."""
     shorter, longer = sorted((_lowered(_telling(a)), _lowered(_telling(b))), key=len)
     added = _added(shorter, longer)
-    return added is not None and not added & (_NEGATIONS | _NARROWS) and not any(
-        c.isdigit() for word in added for c in word)
+    return added is not None and not added & (_NEGATIONS | _NARROWS) and not _has_number(added)
 
 
 def _stem(word: str) -> str:
@@ -97,6 +101,16 @@ def only_negated(a: str, b: str) -> bool:
     return bool(added) and bool(added & {_stem(w) for w in _NEGATIONS}) and added <= {_stem(w) for w in _WITH_A_NEGATION}
 
 
+def _gives_a_name(words: List[str], at: int) -> bool:
+    """The "in" at ``at`` gives the name after it: "is in Leeds", "keep invoicing in Xero", "answers
+    written in French"; not "the meeting in Leeds", which is about that one."""
+    if words[at] != "in" or not at:
+        return False
+    verb, before = words[at - 1], words[at - 2] if at > 1 else ""
+    return (verb in _LINKING or (verb.endswith("ing") and before in _GIVES | {"keep", "start", "stop"})
+            or (verb.endswith(("ed", "en")) and at > 2))
+
+
 def _is_value(written: List[str], start: int, end: int) -> bool:
     """The words from ``start`` are a value the sentence gives, not what or whom it is about."""
     words = _lowered(written)
@@ -110,7 +124,7 @@ def _is_value(written: List[str], start: int, end: int) -> bool:
     if words[at] in _GIVES:
         return True
     if written[start][0].isupper() and words[start] not in _DATES:  # a name: "invoicing in Xero" only
-        return words[at] == "in" and at > 0 and words[at - 1].endswith(("ing", "ed", "en"))
+        return _gives_a_name(words, at)
     return words[at] in _PLACES and at >= 2  # "Deliveries on Monday …" is about Monday's
 
 
@@ -124,8 +138,11 @@ def one_value_replaced(a: str, b: str) -> bool:
         return False
     _, i1, i2, j1, j2 = slots[0]
     beside = {word.lower() for op in changes if op[0] != "replace" for word in wa[op[1]:op[2]] + wb[op[3]:op[4]]}
-    within = {word.lower() for word in wa[i1:i2] + wb[j1:j2]}
-    if beside - _FILLERS or within & (_NARROWS | _NEGATIONS):
+    old, new = ([w for w in _lowered(side) if w not in _FILLERS] for side in (wa[i1:i2], wb[j1:j2]))
+    if beside - _FILLERS or set(old + new) & (_NARROWS | _NEGATIONS):
+        return False
+    # "is 12 kg" and "is strictly enforced", "is open" and "is a listed building" are two facts, not one value
+    if len(old) != len(new) or _has_number(old) != _has_number(new):
         return False
     return _is_value(wa, i1, i2) and _is_value(wb, j1, j2)
 

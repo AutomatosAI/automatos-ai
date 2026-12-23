@@ -63,6 +63,9 @@ def test_the_workspaces_shared_facts_are_still_tidied_together():
     ("Our customer Acme prefers invoices by email", "Our customer Globex prefers invoices by email"),
     ("Our biggest customer Acme pays by card", "Our biggest customer Globex pays by card"),
     ("The user's client Acme prefers invoices by email", "The user's client Globex prefers invoices by email"),
+    ("The meeting in Leeds starts at 9", "The meeting in York starts at 9"),
+    ("The training in Leeds costs 40 pounds", "The training in York costs 40 pounds"),
+    ("Customers like Acme pay by card", "Customers like Globex pay by card"),
     ("Customers in Leeds pay by card", "Customers in York pay by card"),
     ("Deliveries on Monday go to Leeds", "Deliveries on Friday go to Leeds"),
     ("The report is sent to our customer Acme by email", "The report is sent to our customer Globex by email"),
@@ -101,6 +104,8 @@ def test_an_agents_older_note_still_gives_way_to_the_rule():
     ("The user prefers Slack over email", "The user prefers Teams over email"),
     ("Acme has 40 employees in Leeds", "Acme has 50 employees in Leeds"),
     ("The sync is scheduled for Monday", "The sync is scheduled for Friday"),
+    ("The head office is in Leeds", "The head office is in Manchester"),
+    ("The weekly meeting is on Tuesdays", "The weekly meeting is on Thursdays"),
     ("Acme uses Slack for support", "Acme does not use Slack for support"),
     ("Acme doesn't use Slack for support", "Acme uses Slack for support"),
     ("The office is open on bank holidays", "The office is not open on bank holidays"),
@@ -130,6 +135,22 @@ def test_a_general_fact_and_a_narrower_one_are_both_kept(general, narrower, impo
     a, b = _m("a", general, 1, importance=importance), _m("b", narrower, 2)
     assert _deleted(a, b) == []
     assert _deleted({**a, "created_at": "2026-12-03"}, b) == []
+
+
+@pytest.mark.parametrize("one,other", [
+    ("The parcel weight limit is 12 kg", "The parcel weight limit is strictly enforced"),
+    ("The minimum order value is 50", "The minimum order value is negotiable"),
+    ("The office door code is 42", "The office door code is changed monthly"),
+    ("The Leeds office is open", "The Leeds office is a listed building"),
+    ("The new starter Dana needs a laptop", "The new starter Dana needs a parking permit"),
+    ("The user's wife is called Sam", "The user's wife is a doctor"),
+    ("The sales team is in Leeds", "The sales team is in York and Hull"),
+    ("The sales team is in Leeds city centre", "The sales team is in York and Hull"),
+    ("The main contact is Dana Ruiz", "The main contact is Dana or Lena"),
+])
+def test_two_facts_about_one_thing_are_both_kept(one, other):
+    assert _deleted(_m("a", one, 1, importance=0.1), _m("b", other, 2)) == []
+    assert _deleted(_m("b", other, 1, importance=0.1), _m("a", one, 2)) == []
 
 
 def test_an_exception_to_a_rule_is_kept_beside_it():
