@@ -13,7 +13,8 @@ A key and an agent build dashboards; neither sees a figure. What they read in pl
   what was or was not in the answer, which could tell how long a list is), and that one of core's own
   reads was not run: it runs as the person who opens the dashboard, and a key and an agent are nobody to run it as. A
   stored feed's state comes from its row, as a person's read has it;
-* whether an alert fires says something about a figure, so it is not in the entry.
+* whether an alert fires says something about a figure, so it is not in the entry; nor does whether a run was
+  ``partial``, or how long it took (``maker_answers``, since 23 Dec 2026).
 
 ``read_without_figures`` is the dashboard's read and ``draft_without_figures`` a draft's: the same checks and the same
 trials as a person's (``draft.draft_dashboard``), answered this way. Nothing here writes beyond a draft's trials.
@@ -30,6 +31,7 @@ from services.dashboards.answers import dashboard_answer
 from services.dashboards.draft import draft_states
 from services.dashboards.feed_run import STATUS_OK, DbWork
 from services.dashboards.feed_states import feed_states, refreshed_at
+from services.dashboards.maker_answers import told_by_a_maker
 from services.dashboards.feeds.definition import KIND_AUTOMATOS
 from services.dashboards.shapes.outline import CUT, LIST_KEY, MAP_KEY
 from services.dashboards.shown import feeds_by_key
@@ -61,9 +63,11 @@ def data_keys_said(data: Any, definition: Any) -> Optional[Dict[str, Any]]:
 
 
 def feed_said(state: Mapping[str, Any], definition: Any) -> Dict[str, Any]:
-    """One feed's state with no value in it (module docstring); a new dict."""
+    """One feed's state with no value in it (module docstring), its status as ``told_by_a_maker`` tells it; a new
+    dict."""
     data = state.get("data")
-    said = {**{key: state.get(key) for key in SAID_KEYS}, "data_outline": data_keys_said(data, definition)}
+    said = told_by_a_maker({**{key: state.get(key) for key in SAID_KEYS},
+                            "data_outline": data_keys_said(data, definition)})
     not_run = source_kind_of(definition) == KIND_AUTOMATOS and data is None and state.get("status") == STATUS_OK
     notes = [note for note in (NOT_RUN if not_run else None, state.get("note")) if note]
     return {**said, "note": " ".join(notes)} if notes else said

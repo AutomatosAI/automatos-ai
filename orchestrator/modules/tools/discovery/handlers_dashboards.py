@@ -282,7 +282,8 @@ async def save_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str,
 def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] = None,
              about: str = OUTLINES_ONLY) -> Dict[str, Any]:
     """A trial's answer as Auto may read it: its status, core's sentence, what was said of the shape's fields
-    (``note``, when anything was), how long it took and the two outlines, with ``about`` to say what they are.
+    (``note``, when anything was), how long it took (a key's or an agent's answer does not say) and the two outlines,
+    with ``about`` to say what they are.
     The shaped data itself is left out, and nothing else of the answer is passed on. The shaped data's outline
     shows only the keys its ``shape`` writes (``shaped_keys``), or, for a telemetry feed (``source_kind``
     ``datasource``), core's own keys of its data (``feed_data_keys``): never a label's value or a metric's name."""
@@ -296,7 +297,7 @@ def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] =
     return {"success": True, "status": answer.get("status"), "error": answer.get("error"),
             **({"note": answer["note"]} if answer.get("note") else {}),
             "answer_outline": answer.get("outline"), "data_outline": data_outline,
-            "took_ms": answer.get("took_ms"), "about_outlines": " ".join(said)}
+            **({"took_ms": answer["took_ms"]} if "took_ms" in answer else {}), "about_outlines": " ".join(said)}
 
 
 def fitted_trial(told: Dict[str, Any]) -> Dict[str, Any]:

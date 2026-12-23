@@ -44,6 +44,7 @@ from services.dashboards.feeds.definition import (
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
+from services.dashboards.maker_answers import told_by_a_maker
 from services.dashboards.makers import maker_of
 from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.view_reads import automatos_outcome, module_outcome, not_run_outcome
@@ -135,9 +136,11 @@ def note_for(caller: PageCaller, outcome: FeedOutcome) -> Optional[str]:
 
 
 def answer_of(caller: PageCaller, outcome: FeedOutcome) -> Dict[str, Any]:
-    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``."""
-    return {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
-            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden, "note": note_for(caller, outcome)}
+    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``; for a server
+    key or an agent, as ``maker_answers.told_by_a_maker`` tells it (no ``partial``, no ``took_ms``)."""
+    answer = {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
+              "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden, "note": note_for(caller, outcome)}
+    return answer if maker_of(caller) is None else told_by_a_maker(answer)
 
 
 async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optional[RequestContext],
