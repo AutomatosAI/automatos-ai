@@ -62,6 +62,26 @@ function useTeamRoster(workspaceId: string | null) {
     return { members, pendingInvites, loadingMembers, error, fetchMembers }
 }
 
+async function deleteTeamResource(
+    path: string,
+    failureLog: string,
+    toastTitle: string,
+    fetchMembers: () => Promise<void>,
+    onActionError?: (message: string | null) => void,
+) {
+    onActionError?.(null)
+    try {
+        await apiClient.request(path, { method: 'DELETE' })
+        fetchMembers()
+    } catch (err) {
+        console.error(failureLog, err)
+        const message = themeErrorMessage(err)
+        toast.error(toastTitle, { description: message })
+        onActionError?.(message)
+        throw err
+    }
+}
+
 /**
  * Revoke, role change and remove; each reloads the roster. Revoke and remove are asked about where their buttons are
  * (PRD-315 8.5), and reject when they were refused, after saying so, so the question can stay open.
@@ -75,19 +95,13 @@ function useMemberActions(
 
     const handleRevokeInvite = async (invitationId: number) => {
         if (!workspaceId?.trim()) return
-        onActionError?.(null)
-        try {
-            await apiClient.request(`/api/workspaces/${workspaceId}/team/invitations/${invitationId}`, {
-                method: 'DELETE',
-            })
-            fetchMembers()
-        } catch (err) {
-            console.error("Failed to revoke invitation:", err)
-            const message = themeErrorMessage(err)
-            toast.error('The invitation was not revoked', { description: message })
-            onActionError?.(message)
-            throw err
-        }
+        await deleteTeamResource(
+            `/api/workspaces/${workspaceId}/team/invitations/${invitationId}`,
+            "Failed to revoke invitation:",
+            'The invitation was not revoked',
+            fetchMembers,
+            onActionError,
+        )
     }
 
     const handleRoleChange = async (memberId: number, newRole: string) => {
@@ -107,19 +121,13 @@ function useMemberActions(
 
     const handleRemoveMember = async (memberId: number) => {
         if (!workspaceId?.trim()) return
-        onActionError?.(null)
-        try {
-            await apiClient.request(`/api/workspaces/${workspaceId}/team/members/${memberId}`, {
-                method: 'DELETE'
-            })
-            fetchMembers()
-        } catch (err) {
-            console.error("Failed to remove member:", err)
-            const message = themeErrorMessage(err)
-            toast.error('The member was not removed', { description: message })
-            onActionError?.(message)
-            throw err
-        }
+        await deleteTeamResource(
+            `/api/workspaces/${workspaceId}/team/members/${memberId}`,
+            "Failed to remove member:",
+            'The member was not removed',
+            fetchMembers,
+            onActionError,
+        )
     }
 
     return { handleRevokeInvite, handleRoleChange, handleRemoveMember }
