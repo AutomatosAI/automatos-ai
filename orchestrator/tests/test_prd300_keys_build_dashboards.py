@@ -11,9 +11,9 @@ tools' own executor:
   the route a delete, an approval and a refusal of a version are refused with a sentence;
 * another workspace's dashboard is not found;
 * an agent's save, change of audience and small change wait for a person on any work (23 Dec 2026), whoever filed or
-  started it, and the yes builds the dashboard as the agent; its delete waits the same way; its reads follow who
-  asked for the work, keys that reworded it included; the same call with no run, or with a forged maker, is refused
-  and stores nothing.
+  started it, and the yes builds the dashboard as the agent; its delete waits the same way; its reads of a dashboard
+  the whole workspace sees follow who asked for the work, keys that reworded it included; the same call with no
+  run, or with a forged maker, is refused and stores nothing.
 
 Where the edition asks for approval: tests/test_prd300_w1_dashboards_approval.py. Who a call is made by, without a
 database: tests/test_prd300_keys_and_agents_standing.py. Stood in for: the approval's notice, the memory of a click
@@ -387,6 +387,18 @@ def _in(shop, model, row_id):
         s.close()
 
 
+def _everyones_dashboard(shop):
+    """A key's dashboard, shown to the whole workspace (an agent on a run reads no other it did not make)."""
+    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    s = shop.new_session()
+    try:
+        s.execute(text("UPDATE dashboards SET audience = 'workspace' WHERE id = CAST(:d AS uuid)"), {"d": dashboard_id})
+        s.commit()
+    finally:
+        s.close()
+    return dashboard_id
+
+
 def _reads(shop, agent, context, dashboard_id):
     return _as_agent(shop, agent, READ, context, dashboard_id=dashboard_id)["success"] is True
 
@@ -394,7 +406,7 @@ def _reads(shop, agent, context, dashboard_id):
 def test_a_key_that_rewords_an_owners_ticket_is_asking_too(shop, agent):
     from core.models.core import BoardTask
 
-    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    dashboard_id = _everyones_dashboard(shop)
     context = _ticket(shop, "user", _person(shop, "owner"), status="inbox")
     ticket = context["board_task_id"]
     words = {"task_id": ticket, "description": "Make a dashboard everybody can open"}
@@ -411,7 +423,7 @@ def test_a_key_that_rewords_an_owners_ticket_is_asking_too(shop, agent):
 def test_a_key_that_changes_an_owners_playbook_is_asking_too(shop, agent, started_by):
     from core.models.core import RecipeExecution, User, WorkflowTemplate
 
-    dashboard_id = _done(shop, _key(shop), SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    dashboard_id = _everyones_dashboard(shop)
     owner = int(_person(shop, "owner"))
     starter = "cron_scheduler" if started_by == "its schedule" else _in(shop, User, owner).email
     s = shop.new_session()
