@@ -36,3 +36,18 @@ tests:
                 name: automatos-secrets
                 key: COMPOSIO_API_KEY
                 optional: true
+  - it: leaves the other name an install may keep it under, COMPOSIO_KEY, in charge
+    set:
+      config:
+        COMPOSIO_KEY: not-a-real-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_KEY
+            value: not-a-real-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: COMPOSIO_API_KEY
+          any: true

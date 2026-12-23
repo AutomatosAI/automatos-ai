@@ -27,7 +27,7 @@ Every feature this install can run is on here, to be tested, whatever its defaul
 
 - **The policy engine enforces.** An action that is destructive, publishes something or reaches an outside service waits for a person's approval, unless the workspace's own policy or autonomy level lets it through.
 - **It calls Automatos's own services,** which an enterprise install does not do by default: the list of withdrawn themes, and the catalogue when an admin starts a Sync with Automatos Cloud.
-- **Connected apps need a key.** Put it in the file `secrets/automatos/automatos-secrets/COMPOSIO_API_KEY` of the folder below, then run `up` again.
+- **Connected apps need a key.** Put it in the file `secrets/automatos/automatos-secrets/COMPOSIO_API_KEY` of the folder below, run `up` again, then restart the API to read it: `kubectl -n automatos rollout restart deploy/automatos-api`, with `KUBECONFIG` set to the `kubeconfig` in that folder.
 
 ## Day to day
 
