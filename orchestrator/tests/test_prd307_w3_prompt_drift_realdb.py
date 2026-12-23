@@ -17,7 +17,7 @@ from core.services.prompt_retest_ticket import result_link
 from core.services.prompt_route_check import route_key
 from core.services.prompt_test_runner import RUN_KIND as STORED_RUN_KIND
 from services import prompt_drift, prompt_drift_ticket
-from services.workspace_prompts import runner, runs
+from services.workspace_prompts import runner
 from tests.helpers_prd294_prompts import stored_prompt
 from tests.helpers_prd307_prompts import (  # noqa: F401 - fixtures used by name
     db_session, job_table, persona_url, queued, step_url, world,
