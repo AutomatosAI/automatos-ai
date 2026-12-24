@@ -12,10 +12,12 @@ from typing import Any, Awaitable, Callable, List, Optional
 LEFT_WAIT_SECONDS = 1.0   # how long a failed or stopped group waits for the calls it cancelled
 
 
-async def together(*calls: Callable[[], Awaitable[Any]], at_once: Optional[int] = None) -> List[Any]:
+async def together(*calls: Callable[[], Awaitable[Any]], at_once: Optional[int] = None,
+                   finish_seconds: float = 0.0) -> List[Any]:
     """Every call's answer, in the order given, at most ``at_once`` of them running (None: all).
     The first failure is raised as it is, no further call begins, and the calls still running are
-    cancelled; so are all of them when the caller is. One call alone is awaited in place."""
+    cancelled, once they had ``finish_seconds`` to end by themselves; so are all of them, at once,
+    when the caller is. One call alone is awaited in place."""
     if len(calls) < 2:
         return [await call() for call in calls]
     room, failed = asyncio.Semaphore(at_once or len(calls)), False
@@ -34,6 +36,10 @@ async def together(*calls: Callable[[], Awaitable[Any]], at_once: Optional[int] 
     tasks = [asyncio.create_task(one(call)) for call in calls]
     try:
         return list(await asyncio.gather(*tasks))
+    except Exception:
+        if finish_seconds:
+            await asyncio.wait(tasks, timeout=finish_seconds)
+        raise
     finally:
         left = [task for task in tasks if not task.done()]
         for task in left:

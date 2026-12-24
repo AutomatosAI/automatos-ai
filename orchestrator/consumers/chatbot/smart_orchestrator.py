@@ -22,7 +22,7 @@ import types
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
 
-from modules.context.remembered_figures import MEMORY_HEADINGS
+from modules.context.remembered_figures import MEMORY_HEADINGS, PAST_CONTEXT_HEADING
 
 from .intent_classifier import Intent, IntentResult, get_intent_classifier
 
@@ -53,15 +53,16 @@ def _spawn_background(coro, *, label: str) -> None:
 
 
 def _remembered_in(memory_block: str) -> List[Dict[str, Any]]:
-    """The memories listed under the memory block's "What You Know About This User" heading. The
-    block's other parts (the day's log, the session, what the documents hold) are lists too, and
-    none of their lines is a memory of the person."""
+    """The memories the memory block lists: what is known about the person, and what a question about
+    earlier times recalled. The block's other parts (the day's log, the session, what the documents
+    hold) are lists too, and none of their lines is a memory of the person."""
     remembered: List[Dict[str, Any]] = []
-    under_the_heading = False
+    headings = (*MEMORY_HEADINGS, PAST_CONTEXT_HEADING)
+    under_a_heading = False
     for line in (raw.strip() for raw in memory_block.split("\n")):
         if line.startswith("## "):
-            under_the_heading = line in MEMORY_HEADINGS
-        elif under_the_heading and line.startswith("- "):
+            under_a_heading = line in headings
+        elif under_a_heading and line.startswith("- "):
             remembered.append({"memory": line[2:]})
     return remembered
 

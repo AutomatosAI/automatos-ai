@@ -58,6 +58,21 @@ def test_a_call_still_waiting_for_room_never_begins_after_a_failure():
     assert reads.cancelled == ["long"] and reads.running == 0
 
 
+def test_a_call_under_way_when_another_fails_may_end_by_itself():
+    reads = _Reads()
+    with pytest.raises(ValueError):
+        asyncio.run(together(reads.read("short", 0.01), reads.read("broken", error=ValueError()),
+                             reads.read("waiting", 30), at_once=2, finish_seconds=20))
+    assert reads.cancelled == [] and reads.running == 0
+
+
+def test_a_call_that_takes_longer_than_that_is_ended():
+    reads = _Reads()
+    with pytest.raises(ValueError):
+        asyncio.run(together(reads.read("long", 30), reads.read("broken", error=ValueError()), finish_seconds=0.01))
+    assert reads.cancelled == ["long"] and reads.running == 0
+
+
 def test_a_caller_that_is_stopped_ends_them_all():
     reads = _Reads()
 

@@ -46,6 +46,7 @@ REMEMBERED_RULE = (
     + EARLIER_NOT_THIS_CHAT
 )
 MEMORY_HEADINGS = ("## What You Know About This User", "## What you remember about this user:")
+PAST_CONTEXT_HEADING = "## Relevant Past Context"  # what a question about earlier times recalled
 DISTILL_RULE = (
     "A figure the assistant counted or read from a database, the board or a document (a count, a total, a stock "
     "level, takings, an order's status) is not a durable fact: it changes and is counted again when asked, so "
