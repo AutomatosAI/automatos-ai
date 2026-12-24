@@ -115,6 +115,7 @@ def test_a_normal_batch_upserts_its_edges(actions, new_session, short_lock_timeo
     assert recorder.stats()["flush_errors"] == 0 and recorder.stats()["lock_drops"] == 0
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_a_batch_waiting_on_a_held_row_lock_never_stops_the_loop(
         actions, engine, new_session, short_lock_timeout, caplog):
     a, b = actions

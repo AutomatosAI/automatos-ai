@@ -78,6 +78,7 @@ def two_search_threads(monkeypatch):
         executor.shutdown(wait=True)
 
 
+@pytest.mark.usefixtures("collector_paused")
 @pytest.mark.asyncio
 async def test_the_loop_keeps_running_while_a_search_scans():
     backend = _ScanningBackend(seconds=0.6)

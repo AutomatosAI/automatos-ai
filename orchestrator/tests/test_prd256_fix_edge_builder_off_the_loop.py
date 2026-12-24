@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from itertools import count
 
 import numpy as np
+import pytest
 
 import core.services.edge_builder as edge_builder
 import core.services.edge_builder_clusters as edge_builder_clusters
@@ -180,6 +181,7 @@ async def _build_while_ticking():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_loop_keeps_serving_while_the_clustering_runs(monkeypatch):
     logs, vectors = _seeded_logs_and_vectors()
     store = _wire(monkeypatch, logs, vectors)

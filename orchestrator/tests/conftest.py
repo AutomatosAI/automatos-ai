@@ -1,4 +1,5 @@
 """Shared fixtures for plugin system tests."""
+import gc
 import os
 import sys
 from datetime import datetime
@@ -282,6 +283,23 @@ def pytest_configure(config):
     for _name, _mod in list(sys.modules.items()):
         if _name.split(".")[0] in ("modules", "consumers") and _module_is_real(_mod):
             _REAL_APP_SNAPSHOT[_name] = _mod
+
+
+# ---- Timing ----
+
+@pytest.fixture
+def collector_paused():
+    """For a test that times how long the event loop stands still.
+
+    A full garbage collection stops every thread, for up to 0.7 s in a big shard, and
+    where it lands depends on what else the shard collected, not on the code under
+    test (#2156). Collect first, then pause the collector while the test runs."""
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 # ---- Database mock ----
