@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreatePlaybook, useUpdatePlaybook } from './use-playbook-api'
 import { apiClient } from '@/lib/api-client'
 import { toast } from 'sonner'
@@ -292,13 +292,16 @@ async function saveAndSay(
 
 /**
  * The Playbook this form has saved: its webhook address's id, and, for a new one, the address a further save changes.
- * Forgotten when the form closes, so the next new Playbook starts empty.
+ * Forgotten when the form closes, so the next new Playbook starts empty. Each opening and closing is counted, so an
+ * answer to a save started before is known as old (`sinceNow`).
  */
 function useSavedPlaybook(open: boolean) {
   const [webhookId, setWebhookId] = useState<string | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
+  const opening = useRef(0)
 
   useEffect(() => {
+    opening.current += 1
     if (open) return
     setWebhookId(null)
     setCreatedId(null)
@@ -313,7 +316,13 @@ function useSavedPlaybook(open: boolean) {
     if (answer?.template_id) setCreatedId(answer.template_id)
   }, [keepWebhookId])
 
-  return { webhookId, createdId, keepWebhookId, keepCreated }
+  /** From now: whether the form has stayed as it is, neither closed nor opened again. */
+  const sinceNow = useCallback(() => {
+    const startedIn = opening.current
+    return () => opening.current === startedIn
+  }, [])
+
+  return { webhookId, createdId, keepWebhookId, keepCreated, sinceNow }
 }
 
 /**
@@ -324,7 +333,7 @@ export function usePlaybookForm(open = true): UsePlaybookFormReturn {
   const createPlaybookMutation = useCreatePlaybook()
   const updatePlaybookMutation = useUpdatePlaybook()
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const { webhookId, createdId, keepWebhookId, keepCreated } = useSavedPlaybook(open)
+  const { webhookId, createdId, keepWebhookId, keepCreated, sinceNow } = useSavedPlaybook(open)
 
   const save = useCallback(
     async (
@@ -337,13 +346,18 @@ export function usePlaybookForm(open = true): UsePlaybookFormReturn {
         return
       }
       setIsSubmitting(true)
+      const stillThisForm = sinceNow()
       try {
-        await saveAndSay(data, send, words, keep, onSuccess)
+        await saveAndSay(
+          data, send, words,
+          (answer) => { if (stillThisForm()) keep(answer) },
+          (webhookId) => { if (stillThisForm()) onSuccess?.(webhookId) },
+        )
       } finally {
         setIsSubmitting(false)
       }
     },
-    []
+    [sinceNow]
   )
 
   // F242: an edit is laid over the playbook's settings as they are stored now.

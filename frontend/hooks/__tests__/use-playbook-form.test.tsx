@@ -248,3 +248,41 @@ describe('a new webhook Playbook', () => {
     expect(calls).toContain(`PUT /api/workflow-recipes/${MADE}`)
   })
 })
+
+/** PRD-319 US-107: a save answered after the form closed belongs to a Playbook the form no longer holds. */
+describe('a save that is answered after the form closed', () => {
+  const answered = { message: 'Recipe created successfully', recipe: {
+    id: 114, template_id: 'first-abc', schedule_config: { type: 'trigger', trigger_config: {}, webhook_id: 'hook-first' } } }
+
+  it.each([
+    ['before the next one opens', false],
+    ['after the next one has opened', true],
+  ])('%s is not taken up, and the next new Playbook is made, not written over the first', async (_when, reopened) => {
+    const calls: string[] = []
+    const answers: Array<() => void> = []
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${new URL(url, 'http://app.test').pathname}`)
+      if (answers.length > 0) return Promise.resolve(answer(answered))
+      return new Promise<Response>((resolve) => answers.push(() => resolve(answer(answered))))
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children)
+    const { result, rerender } = renderHook(({ open }) => usePlaybookForm(open), { wrapper, initialProps: { open: true } })
+    const values = inTheEditor({ schedule_config: { type: 'trigger', cron_expression: '', trigger_config: {} } })
+    const done = vi.fn()
+
+    let first!: Promise<void>
+    act(() => { first = result.current.submitPlaybook(values, done) })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    rerender({ open: false })
+    if (reopened) rerender({ open: true })
+    await act(async () => { answers[0](); await first })
+    if (!reopened) rerender({ open: true })
+
+    expect(done).not.toHaveBeenCalled()
+    expect(result.current.lastSavedWebhookId).toBeNull()
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+    expect(calls.map((c) => c.split(' ')[0])).toEqual(['POST', 'POST'])
+  })
+})
