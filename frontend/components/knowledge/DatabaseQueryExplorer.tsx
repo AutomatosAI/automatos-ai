@@ -139,6 +139,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       }
 
       setQueryResult(data.data) // Backend returns 'data' not 'results'
+      setQueryError('') // an earlier question may have been refused while this one ran
       setValidationResult({ valid: true })
 
       // Add to history

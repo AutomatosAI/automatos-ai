@@ -13,6 +13,7 @@ from core.credentials.drivers import github_app
 from core.credentials.encryption import get_encryption_service
 from core.credentials.service import CredentialStore
 from core.models.credentials import Credential, CredentialType
+from modules.tools.partner import runner
 from services.native_github import find_workspace_github_app
 from tests.test_prd318_us104_credential_store import _run, isolated_db  # noqa: F401 — isolated_db is a fixture
 from core.models.workspaces import Workspace
@@ -134,3 +135,43 @@ def test_a_token_github_grants_takes_the_mark_off(expired_app, github):
     ))
     assert cred.test_status == "not_tested"
     assert find_workspace_github_app(db, cred.workspace_id) is not None
+
+
+def _pack_call(cred, workspace_id):
+    """A partner pack signing a call with this App, as the runner does; answers the headers it would send."""
+    fields = get_encryption_service().decrypt_dict(cred.encrypted_data)
+    resolved = runner.Resolved("github_pdlc", None, "github_pdlc_issues", cred.id, auth_driver="github_app")
+    operation = SimpleNamespace(headers={}, github_permissions={"issues": "read"})
+    _, headers = _run(runner._resolve_request_auth(resolved, operation, {}, fields, workspace_id))
+    return headers
+
+
+@pytest.fixture()
+def pack(expired_app, github, monkeypatch):
+    db, _ = expired_app
+    github.answer = lambda: httpx.Response(201, json={"token": "ghs_x", "permissions": {"issues": "read"}})
+    monkeypatch.setattr(runner, "render_repository_template", lambda *_a: "acme/gone")
+    monkeypatch.setattr(runner, "on_own_session", lambda work, *a: work(db, *a))
+
+
+def test_a_token_granted_to_a_partner_pack_takes_the_mark_off(expired_app, pack):
+    db, cred = expired_app
+    assert _pack_call(cred, cred.workspace_id)["Authorization"] == "Bearer ghs_x"
+    assert cred.test_status == "not_tested"
+    assert find_workspace_github_app(db, cred.workspace_id) is not None
+
+
+def test_a_partner_pack_never_changes_another_workspaces_credential(expired_app, pack):
+    _, cred = expired_app
+    _pack_call(cred, uuid.uuid4())
+    assert cred.test_status == "expired"
+
+
+def test_a_mark_that_cannot_be_cleared_does_not_stop_the_packs_call(expired_app, pack, monkeypatch):
+    _, cred = expired_app
+
+    def broken(*_a):
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(runner, "on_own_session", broken)
+    assert _pack_call(cred, cred.workspace_id)["Authorization"] == "Bearer ghs_x"

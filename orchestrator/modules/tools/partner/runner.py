@@ -48,7 +48,14 @@ from modules.tools.partner.request import (
     request_url,
 )
 from modules.tools.partner.shape import UNEXPECTED_ANSWER, shaped
-from modules.tools.partner.store import credential_fields, installed_packs, may_use, on_own_session, record_call
+from modules.tools.partner.store import (
+    credential_fields,
+    github_accepted,
+    installed_packs,
+    may_use,
+    on_own_session,
+    record_call,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +217,16 @@ def _check_enterprise_write_gate(operation: Operation) -> None:
         )
 
 
+async def _note_github_accepted(resolved: Resolved, workspace_id: Any) -> None:
+    """Take an out-of-date ``expired`` mark off the pack's App. The call goes on whether or not this works."""
+    if resolved.credential_id is None:
+        return
+    try:
+        await asyncio.to_thread(on_own_session, github_accepted, workspace_id, resolved.credential_id)
+    except Exception:  # noqa: BLE001 — the token is good; the next fresh one tries again
+        logger.warning("[partner-tools] could not clear the expired mark of pack %s", resolved.pack_name, exc_info=True)
+
+
 async def _resolve_request_auth(
     resolved: Resolved,
     operation: Operation,
@@ -239,6 +256,8 @@ async def _resolve_request_auth(
             )
         except GitHubAppError as exc:
             raise PartnerRefusal(CREDENTIAL_FAILED, str(exc)) from None
+        if not minted.cached:
+            await _note_github_accepted(resolved, workspace_id)
         headers = {**operation.headers, "Authorization": f"Bearer {minted.token}"}
         return checked_base_url(minted.api_base_url), headers
 

@@ -300,6 +300,17 @@ def credential_fields(db: Any, workspace_id: Any, credential_id: Optional[int]) 
         raise PartnerRefusal(NO_CREDENTIAL, "The pack's credential is inactive or has expired.") from None
 
 
+def github_accepted(db: Any, workspace_id: Any, credential_id: int) -> None:
+    """GitHub just granted the pack's App a token, so an ``expired`` mark on it is out of date."""
+    from core.credentials.drivers.audit import clear_credential_expired
+    from core.credentials.drivers.github_app import ACCEPTED_AGAIN_MESSAGE
+    from core.models.credentials import Credential
+
+    credential = db.get(Credential, int(credential_id))
+    if credential is not None and same_workspace(credential.workspace_id, workspace_id):
+        clear_credential_expired(db, credential=credential, message=ACCEPTED_AGAIN_MESSAGE)
+
+
 def record_call(db: Any, credential_id: int, *, tool: str, operation: str, status_code: Optional[int],
                 duration_ms: int, success: bool, agent_id: Any, error_code: Optional[str] = None) -> None:
     """The audit row for one call that read the key: which tool, the partner's status code and
@@ -318,6 +329,6 @@ def record_call(db: Any, credential_id: int, *, tool: str, operation: str, statu
 
 
 __all__ = ["AGENTS_KEY", "AUDIT_ACTION", "CREDENTIAL_TYPE", "InstalledPack", "MAX_AGENTS_PER_PACK",
-           "MODULE_ID_KEY", "NO_CREDENTIAL", "SERVICE_NAME", "TOOL_ID_PREFIX", "credential_fields", "install_pack",
-           "installed_packs", "may_use", "on_own_session", "record_call", "remove_pack", "same_workspace",
+           "MODULE_ID_KEY", "NO_CREDENTIAL", "SERVICE_NAME", "TOOL_ID_PREFIX", "credential_fields",
+           "github_accepted", "install_pack", "installed_packs", "may_use", "on_own_session", "record_call", "remove_pack", "same_workspace",
            "set_pack_credential", "tool_id_for"]

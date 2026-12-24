@@ -121,3 +121,11 @@ def test_a_switched_off_action_is_read_even_in_an_app_with_more_actions_than_the
     match = nearest_action(gmail.db, "GMAIL", "GMAIL_SEND_EMAILS", {"GMAIL_SEND_EMAIL"})
     assert match.run is None
     assert match.switched_off.name == "GMAIL_SEND_EMAIL"
+
+
+def test_many_switched_off_actions_do_not_hide_the_ones_that_are_on(gmail, monkeypatch):
+    monkeypatch.setattr("core.composio.action_match.MAX_CANDIDATES", 2)
+    off = {"GMAIL_SEND_EMAIL", "GMAIL_SEND_DRAFT", "GMAIL_DELETE_MESSAGE"}
+    match = nearest_action(gmail.db, "GMAIL", "GMAIL_FETCH_EMAIL", off)
+    assert match.switched_off is None
+    assert match.run.name == "GMAIL_FETCH_EMAILS"

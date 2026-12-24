@@ -69,6 +69,24 @@ describe('asking a database a question', () => {
     expect(toast.success).toHaveBeenCalledTimes(2)
   })
 
+  it('takes the reason away when a question asked before the refusal is answered after it', async () => {
+    open()
+    let refuse = (_: object) => {}
+    let answer = (_: object) => {}
+    request.mockReturnValueOnce(new Promise((resolve) => { refuse = resolve }))
+    request.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const box = screen.getByPlaceholderText('Ask a question about your data...')
+    fireEvent.change(box, { target: { value: 'How many orders?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    fireEvent.click(screen.getByText('Try these examples:').nextElementSibling!.firstElementChild!)
+    expect(request).toHaveBeenCalledTimes(2)
+    refuse(REFUSED)
+    expect(await screen.findByRole('alert')).toHaveTextContent(ADVICE)
+    answer(ANSWERED)
+    expect(await screen.findByText('Results (1 rows)')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('does not say the checks passed on SQL that failed', async () => {
     open()
     await ask({ ...REFUSED, sql: 'SELECT nope FROM orders', error: 'Validation failed: no column nope' })

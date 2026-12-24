@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Set
 
-from sqlalchemy import case, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from core.composio.workspace_action_switches import is_action_disabled
@@ -105,15 +105,13 @@ def _is_meant(off: Candidate, best: Optional[Candidate]) -> bool:
 
 
 def _known_actions(db: Session, app_name: str, disabled: Set[str]) -> List[Any]:
-    """A bounded read. The switched-off actions come first, so the bound never drops one."""
-    off_first = case((func.upper(ComposioActionCache.action_name).in_(sorted(disabled)), 0), else_=1)
-    return (
-        db.query(ComposioActionCache.action_name, ComposioActionCache.action_slug, ComposioActionCache.description)
-        .filter(ComposioActionCache.app_name == app_name)
-        .order_by(off_first, ComposioActionCache.action_name)
-        .limit(MAX_CANDIDATES)
-        .all()
-    )
+    """Every switched-off action, and a bounded read of the others: neither can crowd the other out."""
+    is_off = func.upper(ComposioActionCache.action_name).in_(sorted(disabled))
+    known = db.query(
+        ComposioActionCache.action_name, ComposioActionCache.action_slug, ComposioActionCache.description,
+    ).filter(ComposioActionCache.app_name == app_name)
+    others = known.filter(~is_off).order_by(ComposioActionCache.action_name).limit(MAX_CANDIDATES)
+    return [*known.filter(is_off).all(), *others.all()]
 
 
 def nearest_action(db: Session, app_name: str, requested: str, disabled: Set[str]) -> ActionMatch:
