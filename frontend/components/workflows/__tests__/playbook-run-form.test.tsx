@@ -31,7 +31,7 @@ vi.mock('@/components/workflows/playbook-dialogs', () => ({ PlaybookDialogs: () 
 vi.mock('@/components/workflows/playbook-run-dots', () => ({ PlaybookRunDots: () => null }))
 
 import { PlaybooksTab } from '@/components/workflows/playbooks-tab'
-import { declaredRunInputs, runInputData } from '../playbook-run-inputs'
+import { declaredRunInputs, missingRunInputs, runInputData } from '../playbook-run-inputs'
 
 const playbook = (inputs: unknown) => ({
   id: 10, template_id: 'welcome', name: 'Welcome', description: '', inputs,
@@ -69,6 +69,14 @@ describe('the declared inputs, read as the server reads them', () => {
 
     expect(runInputData(fields, { seats: '4', vip: false, note: '  ' })).toEqual({ seats: 4, vip: false })
   })
+
+  it('leaves out a yes/no nobody chose that has no default, and counts a required one as missing', () => {
+    const fields = declaredRunInputs({ vip: { type: 'boolean', required: true }, news: { type: 'boolean' } })
+
+    expect(runInputData(fields, {})).toEqual({})
+    expect(missingRunInputs(fields, {})).toEqual(['vip'])
+    expect(missingRunInputs(fields, { vip: false })).toEqual([])
+  })
 })
 
 describe('Run in the Classic library', () => {
@@ -85,6 +93,20 @@ describe('Run in the Classic library', () => {
 
     await waitFor(() => expect(server.runs).toEqual([{ playbookId: 'welcome', inputData: { cafe: 'Blue Door' } }]))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('shows a yes/no with no default as not chosen yet, and takes No for an answer', async () => {
+    library({ vip: { type: 'boolean', required: true } })
+
+    expect(screen.getByRole('radio', { name: 'Yes' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'No' })).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(screen.getByText('vip is required.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'No' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+
+    await waitFor(() => expect(server.runs).toEqual([{ playbookId: 'welcome', inputData: { vip: false } }]))
   })
 
   it('runs a Playbook with no inputs on the click, with no dialog', async () => {

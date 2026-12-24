@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import {
   declaredRunInputs,
@@ -40,6 +41,37 @@ export function usePlaybookRunForm(inputs: unknown) {
 
 export type PlaybookRunFormState = ReturnType<typeof usePlaybookRunForm>
 
+interface YesNoProps {
+  id: string
+  field: RunInput
+  value: string | boolean | null
+  onChange: (value: boolean) => void
+}
+
+/** A switch starts at the declared default. With none, neither answer is chosen until a person picks one. */
+function YesNo({ id, field, value, onChange }: YesNoProps) {
+  if (field.initial !== null) {
+    return (
+      <div className="flex items-center gap-2 text-sm">
+        <Switch id={id} checked={value === true} onCheckedChange={onChange} />
+        <span>{value === true ? 'Yes' : 'No'}</span>
+      </div>
+    )
+  }
+  const chosen = value === null ? '' : value === true ? 'yes' : 'no'
+  return (
+    <RadioGroup id={id} aria-label={field.name} aria-required={field.required} value={chosen}
+      onValueChange={(next) => onChange(next === 'yes')} className="flex gap-4">
+      {[['yes', 'Yes'], ['no', 'No']].map(([key, label]) => (
+        <div key={key} className="flex items-center gap-2 text-sm">
+          <RadioGroupItem id={`${id}-${key}`} value={key} />
+          <Label htmlFor={`${id}-${key}`}>{label}</Label>
+        </div>
+      ))}
+    </RadioGroup>
+  )
+}
+
 function RunField({ field, form }: { field: RunInput; form: PlaybookRunFormState }) {
   const id = `playbook-run-input-${field.name}`
   const value = form.values[field.name] ?? field.initial
@@ -51,10 +83,7 @@ function RunField({ field, form }: { field: RunInput; form: PlaybookRunFormState
       <Label htmlFor={id}>{field.required ? `${field.name} (required)` : field.name}</Label>
       {field.description && <p className="text-xs text-muted-foreground">{field.description}</p>}
       {field.kind === 'boolean' ? (
-        <div className="flex items-center gap-2 text-sm">
-          <Switch id={id} checked={value === true} onCheckedChange={(on) => form.change(field.name, on)} />
-          <span>{value === true ? 'Yes' : 'No'}</span>
-        </div>
+        <YesNo id={id} field={field} value={value} onChange={(on) => form.change(field.name, on)} />
       ) : field.kind === 'number' ? (
         <Input {...common} type="number" value={String(value)}
           onChange={(e) => form.change(field.name, e.target.value)} />

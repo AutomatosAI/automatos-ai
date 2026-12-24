@@ -11,8 +11,8 @@ export interface RunInput {
   kind: RunInputKind
   required: boolean
   description: string
-  /** What the field starts with: the declared default. */
-  initial: string | boolean
+  /** What the field starts with: the declared default. Null for a yes/no with none: nothing is chosen yet. */
+  initial: string | boolean | null
 }
 
 const YES = /^(true|yes|1)$/i
@@ -37,9 +37,10 @@ function specOf(spec: unknown): Record<string, unknown> {
   return spec ? { description: String(spec) } : {}
 }
 
-function initialOf(kind: RunInputKind, value: unknown): string | boolean {
-  if (kind === 'boolean') return value === true || YES.test(String(value ?? ''))
-  if (value === undefined || value === null) return ''
+function initialOf(kind: RunInputKind, value: unknown): string | boolean | null {
+  const none = value === undefined || value === null || value === ''
+  if (kind === 'boolean') return none ? null : value === true || YES.test(String(value))
+  if (none) return ''
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
@@ -59,9 +60,9 @@ export function declaredRunInputs(inputs: unknown): RunInput[] {
     })
 }
 
-const isBlank = (value: string | boolean) => typeof value === 'string' && !value.trim()
+const isBlank = (value: string | boolean | null) => value === null || (typeof value === 'string' && !value.trim())
 
-/** The required inputs still empty. A yes/no always has an answer. */
+/** The required inputs still empty. */
 export function missingRunInputs(fields: readonly RunInput[], values: RunInputValues): string[] {
   return fields.filter((f) => f.required && isBlank(values[f.name] ?? f.initial)).map((f) => f.name)
 }
