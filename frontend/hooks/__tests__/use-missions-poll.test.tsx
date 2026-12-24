@@ -13,14 +13,20 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { request } }))
 import { missionQueryKeys, useMission, useMissionField, type FieldScope } from '@/hooks/use-missions-api'
 
 const ID = 'm-1'
-const MINUTE = 60_000
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
 let state: string
 let client: QueryClient
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={client}>{children}</QueryClientProvider>
 )
-const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+/** Time goes by a second at a time, each in its own `act`: a page draws again as its answers come, not at the end. */
+async function pass(ms: number) {
+  for (let left = ms; left > 0; left -= SECOND) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(SECOND) })
+  }
+}
 const missionReads = () => request.mock.calls.filter(([url]) => url === `/api/missions/${ID}`).length
 const fieldReads = () => request.mock.calls.filter(([url]) => String(url).includes('/field?')).length
 
