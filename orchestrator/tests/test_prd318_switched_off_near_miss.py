@@ -77,8 +77,12 @@ def test_a_near_miss_of_a_switched_off_action_is_refused_and_nothing_runs(gmail,
     assert "GMAIL_SEND_EMAIL" in result["error"]
 
 
-def test_a_near_miss_of_a_switched_off_delete_does_not_run_its_neighbour(gmail):
-    result, ran = gmail("GMAIL_DELETE_MESSAGES", off=["GMAIL_DELETE_MESSAGE"])
+@pytest.mark.parametrize("name", [
+    "GMAIL_DELETE_MESSAGES", "GMAIL_DELET_MESSAGE", "GMAIL_DELETEMESSAGE",
+    "GOOGLE_MAIL_DELETE_MESSAGE", "GMAIL_GMAIL_DELETE_MESSAGE",
+])
+def test_a_near_miss_of_a_switched_off_delete_does_not_run_its_neighbour(gmail, name):
+    result, ran = gmail(name, off=["GMAIL_DELETE_MESSAGE"])
     assert ran is None
     assert result["error_type"] == ACTION_DISABLED_ERROR_TYPE
 

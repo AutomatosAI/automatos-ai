@@ -27,6 +27,7 @@ DANGEROUS_WORDS = (
 MAX_CANDIDATES = 600
 MAX_SUGGESTIONS = 10
 MIN_NAME_RATIO = 0.7
+SAME_WORD_RATIO = 0.8
 
 
 @dataclass(frozen=True)
@@ -59,10 +60,20 @@ def _words(text: str) -> Set[str]:
     return set(cleaned.split())
 
 
-def _verb(app_name: str, name: str) -> str:
-    """The first word of an action's name after its app: ``send`` in ``GMAIL_SEND_EMAIL``."""
-    words = re.split(r"[^a-z0-9]+", name.strip().lower().removeprefix(app_name.lower()).lstrip("_- "))
-    return words[0]
+def _asks_for_verb(app_name: str, requested: str, name: str) -> bool:
+    """Whether a word of ``requested`` is the verb of the action ``name``, give or take its spelling.
+
+    The verb is the first word after the app: ``delete`` in ``GMAIL_DELETE_MESSAGE``. Every word asked
+    for is tried, since the app's own name may be written another way (``GOOGLE_MAIL_DELETE_MESSAGE``).
+    """
+    after_app = re.findall(r"[a-z0-9]+", name.lower().removeprefix(app_name.lower()))
+    if not after_app:
+        return False
+    verb = after_app[0]
+    return any(
+        word.startswith(verb) or SequenceMatcher(None, word, verb).ratio() >= SAME_WORD_RATIO
+        for word in re.findall(r"[a-z0-9]+", requested.lower())
+    )
 
 
 def _score(app_name: str, requested: str, name: str, slug: str, description: str) -> Candidate:
@@ -73,7 +84,7 @@ def _score(app_name: str, requested: str, name: str, slug: str, description: str
         overlap=len(_words(requested) & _words(known_as)),
         ratio=SequenceMatcher(None, requested.lower(), name.lower()).ratio(),
         dangerous=any(word in known_as.lower() for word in DANGEROUS_WORDS),
-        same_verb=_verb(app_name, requested) == _verb(app_name, name),
+        same_verb=_asks_for_verb(app_name, requested, name),
     )
 
 
@@ -81,7 +92,7 @@ def _is_meant(off: Candidate, best: Optional[Candidate]) -> bool:
     """Whether the name asked for means this switched-off action, not ``best``, the nearest one that is on.
 
     It does when the call would have reached it had it been on (a dangerous one never is), or when
-    it is the same verb spelled at least as closely: ``DELETE_MESSAGES`` means ``DELETE_MESSAGE``,
+    it asks for the same verb and is spelled at least as closely: ``DELETE_MESSAGES`` means ``DELETE_MESSAGE``,
     and ``FETCH_MESSAGES`` does not.
     """
     if not off.close_enough:
