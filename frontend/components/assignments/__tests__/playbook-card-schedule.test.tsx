@@ -12,7 +12,7 @@ import { describeTrigger } from '../studio/playbook-trigger'
 const DAILY = { type: 'cron', cron_expression: '0 9 * * *', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
 
 const HELD = 'Held: the last 3 runs failed. Run it now; if it works, the timer starts again.'
-const ACTIONS = { onView: () => {}, onViewLatestRun: () => {}, onEdit: () => {}, onDelete: () => {} }
+const ACTIONS = { onDetails: () => {}, onLatestRun: () => {}, onEdit: () => {}, onDelete: () => {}, onRun: () => {} }
 
 afterEach(cleanup)
 

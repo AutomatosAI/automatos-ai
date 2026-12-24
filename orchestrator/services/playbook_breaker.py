@@ -92,7 +92,8 @@ def open_breakers(db: Session, recipe_ids: Sequence[int]) -> Set[int]:
     if threshold <= 0 or not recipe_ids:
         return set()
     try:
-        statuses = _newest_terminal_statuses(db, recipe_ids, threshold)
+        with db.begin_nested():  # a refused statement is taken back alone, and the page goes on reading
+            statuses = _newest_terminal_statuses(db, recipe_ids, threshold)
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive; never block on read error
         logger.warning("[PlaybookBreaker] Could not read execution history for %d playbooks: %s", len(recipe_ids), exc)
         return set()

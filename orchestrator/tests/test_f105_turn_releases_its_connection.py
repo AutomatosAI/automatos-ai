@@ -55,6 +55,19 @@ def test_a_read_only_turn_gives_its_connection_back_and_rereads_what_it_loaded(e
         assert release_if_read_only(turn) is True                   # and given back before the next call
 
 
+def test_a_savepoint_that_only_read_is_no_write_and_one_that_wrote_is(engine):
+    with Session(engine) as turn:
+        with turn.begin_nested():
+            assert turn.get(_Item, 1).name == "old"
+            assert release_if_read_only(turn) is False               # its owner still has to end it
+        with pytest.raises(sqlalchemy.exc.ProgrammingError), turn.begin_nested():
+            turn.execute(text("SELECT 1 FROM no_such_table"))
+        assert release_if_read_only(turn) is True and engine.pool.checkedout() == 0
+        with turn.begin_nested():
+            turn.execute(text("UPDATE f105_turn_items SET name = 'mine' WHERE id = 1"))
+        assert release_if_read_only(turn) is False and turn.in_transaction()
+
+
 def test_a_turn_that_wrote_keeps_its_transaction_exactly_as_today(engine):
     with Session(engine) as turn:
         turn.add(_Item(id=2, name="draft"))
