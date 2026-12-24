@@ -6,7 +6,7 @@ Both read the agent row's stored totals (``model_usage_stats``) and figures (``p
 - ``model_usage_of``: the agent's current model and its usage totals (zeros when none were stored);
 - ``performance_of``: its success rate, average response time and task counts, its token and cost totals, and
   the in-process runtime status the caller read (``AgentFactory.get_agent_status``). An agent with no stored
-  figures has no score (None), on the route and the action alike; the task counts follow the success rate shown.
+  figures has no score (None), on the route and the action alike; the task counts are the stored ones.
 
 Pure: new dicts from the row and the status it is given. Also holds ``record_task_metrics``, the shared
 writer helper that keeps rolling ``avg_execution_time_ms`` and ``avg_tokens_per_task`` across task runners.
@@ -147,9 +147,18 @@ def _average_tokens(perf: Mapping[str, Any], stats: Mapping[str, Any], total_tas
     return 0
 
 
+def _task_counts(perf: Mapping[str, Any], total: int, rate: float) -> Dict[str, int]:
+    """How many tasks completed and how many failed, as stored; a row from before the two counts were kept splits
+    its total by its success rate."""
+    if "success_count" in perf and "failure_count" in perf:
+        return {"completed_tasks": _non_negative_int(perf["success_count"]),
+                "failed_tasks": _non_negative_int(perf["failure_count"])}
+    completed = min(total, round(total * rate))
+    return {"completed_tasks": completed, "failed_tasks": total - completed}
+
+
 def _figures(perf: Mapping[str, Any]) -> Dict[str, Any]:
-    """The stored figures, rounded for display; zeros and no score when none were stored. The completed and
-    failed counts split the total by the success rate shown (0 when none was stored)."""
+    """The stored figures, rounded for display; zeros and no score when none were stored."""
     if not isinstance(perf, Mapping) or not perf:
         return {"overall_score": None, "success_rate": 0, "average_response_time": 0,
                 "total_tasks": 0, "completed_tasks": 0, "failed_tasks": 0}
@@ -161,8 +170,7 @@ def _figures(perf: Mapping[str, Any]) -> Dict[str, Any]:
         "success_rate": round(rate * PERCENT, 2),
         "average_response_time": round(avg_ms / MS_PER_SECOND, 2) if avg_ms is not None else 0,
         "total_tasks": total,
-        "completed_tasks": int(total * rate),
-        "failed_tasks": int(total * (1 - rate)),
+        **_task_counts(perf, total, rate),
     }
 
 

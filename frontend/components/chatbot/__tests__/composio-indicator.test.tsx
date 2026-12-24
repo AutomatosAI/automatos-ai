@@ -38,7 +38,6 @@ function renderMessage(message: any) {
       isLoading={false}
       setMessages={noop as any}
       regenerate={noop}
-      isReadonly={false}
     />,
   )
 }

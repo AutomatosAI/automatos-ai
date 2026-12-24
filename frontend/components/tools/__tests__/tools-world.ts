@@ -133,6 +133,7 @@ export function answerOf(world: ToolsWorld, path: string): unknown {
   switch (url.pathname) {
     case '/api/tools/connected':
       return { apps: world.connected, total: world.connected.length, needs_connecting: world.waiting }
+    case '/api/tools/stats': return { total_apps: 900, last_synced: null, categories: {} }
     case '/api/tools/marketplace': return cataloguePage(world, url)
     case PACKS_PATH: return { packs: world.packs }
     case CONNECTIONS_PATH: return { connections: world.connections }

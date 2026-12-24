@@ -12,6 +12,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Hash } from 'lucide-react'
 import { EmptyState } from '@/components/shared'
 import { useWorkspace } from '@/components/workspace-provider'
+import { STREAM_RESUMED_EVENT } from '@/hooks/board-changes'
 import { useBoardEventStream } from '@/hooks/use-board-event-stream'
 import { useProfile } from '@/hooks/use-profile'
 import { useRoomEvents } from '@/hooks/use-room-events'
@@ -45,6 +46,14 @@ export function RoomsScreen() {
     setUnread((held) => withUnread(held, route))
     if (route.target === 'other-room') void queryClient.invalidateQueries({ queryKey: roomsQueryKeys.list })
   })
+
+  // Changes to the rooms while the stream was down were not told. An open room asks for the list itself.
+  useEffect(() => {
+    if (openRoomId) return
+    const onStreamResumed = () => void queryClient.invalidateQueries({ queryKey: roomsQueryKeys.list })
+    window.addEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+    return () => window.removeEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+  }, [openRoomId, queryClient])
 
   // However the room was opened (the list, a link, back and forward), it is read now.
   useEffect(() => {

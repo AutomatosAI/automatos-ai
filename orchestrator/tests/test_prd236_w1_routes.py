@@ -622,7 +622,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # HARNESS's aim JSONB column on system_prompt_versions; the guard follows it.
     prompt_aim = (versions / "prd317_prompt_version_aim_20261223.py").read_text()
     assert 'down_revision = "prd300_key_minted_by_20261223"' in prompt_aim
-    assert 'EXPECTED_HEAD = "prd317_prompt_version_aim_20261223"' in guard
+    # 2026-12-24: hot_reads_indexes_20261224 chains onto prd317_prompt_version_aim_20261223 — indexes for frequent reads
+    # of four tables; the guard follows it.
+    hot_reads = (versions / "hot_reads_indexes_20261224.py").read_text()
+    assert 'down_revision = "prd317_prompt_version_aim_20261223"' in hot_reads
+    assert 'EXPECTED_HEAD = "hot_reads_indexes_20261224"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

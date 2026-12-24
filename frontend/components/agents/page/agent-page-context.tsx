@@ -14,7 +14,10 @@ import { useLeaveNavigate } from '@/components/shared/page/draft/leave-guard'
 
 export interface AgentPageContextValue {
   readonly agentId: number
-  /** The agent as `GET /api/agents/{id}` answered it (polled every 10 s), with the list's `unavailable`. */
+  /**
+   * The agent as `GET /api/agents/{id}` answered it (read when the page opens and when the agents are invalidated,
+   * not polled), with the list's `unavailable`.
+   */
   readonly agent: PageAgent
   /**
    * Whether the person may change this agent: false for a workspace viewer (the workspace's `canEdit`,

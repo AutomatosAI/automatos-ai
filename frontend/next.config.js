@@ -88,6 +88,14 @@ const SECURITY_HEADERS_RULE = {
   ],
 }
 
+// The icon files a workspace can choose (components/shared/premium-icon.tsx). Next serves public/ with max-age=0, so
+// without this a full page load asks again for each one it draws. Their names carry no hash, so a changed icon may
+// show its old drawing for up to a day.
+const ICON_CACHE_RULE = {
+  source: '/assets/icons/:path*',
+  headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
+}
+
 // PRD-262 US-046: what the standalone server never loads stays out of its trace, and so out of
 // the image: sharp and its libvips builds (image optimisation is off, below), TypeScript (this
 // config is .js and only `next build` reads TypeScript) and Next's AMP validator (no page is AMP).
@@ -195,11 +203,12 @@ const nextConfig = {
     ]
   },
 
-  // SECURITY_HEADERS_RULE for every route. PRD-261 A-19f1: Auto's clips left public/ with builtin
-  // Play (they ship in Play's package, served by the theme files route), and their cache rule with them.
+  // SECURITY_HEADERS_RULE for every route, then the icons' cache rule. PRD-261 A-19f1: Auto's clips left public/
+  // with builtin Play (they ship in Play's package, served by the theme files route), and their cache rule with them.
   // PRD-279 US-402: in enterprise the middleware sets the policy on the paths it runs for (enterprise-build.js).
   async headers() {
-    return enterprise ? enterpriseHeaderRules(SECURITY_HEADERS_RULE) : [SECURITY_HEADERS_RULE]
+    const security = enterprise ? enterpriseHeaderRules(SECURITY_HEADERS_RULE) : [SECURITY_HEADERS_RULE]
+    return [...security, ICON_CACHE_RULE]
   },
 }
 

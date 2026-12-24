@@ -354,10 +354,13 @@ def record_correction(
 
 
 @router.get("/cache/stats")
-async def get_cache_stats(
+def get_cache_stats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return the workspace's routing cache statistics: size, hits, misses, hit rate, top routes."""
+    """Return the workspace's routing cache statistics: size, hits, misses, hit rate, top routes.
+
+    A plain ``def``: the cache is a synchronous Redis client, so the scan runs in the threadpool.
+    """
     try:
         return get_routing_cache().stats(ctx.workspace_id)
     except Exception as e:

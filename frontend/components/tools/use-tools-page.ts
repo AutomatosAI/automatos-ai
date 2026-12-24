@@ -75,7 +75,7 @@ export interface AppLists {
   readonly find: (name: string) => AppView | undefined
 }
 
-/** The category pills: the top 15 by count, as `apiClient.getToolCategories` already cuts them. */
+/** The category pills: the top 15 by count, as `useToolCategories` already cuts them. */
 function categoryOptions(data: readonly Partial<CategoryOption>[] | undefined): CategoryOption[] {
   return (data ?? [])
     .filter((c) => typeof c?.name === 'string' && c.name !== '')

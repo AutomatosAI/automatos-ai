@@ -4,7 +4,7 @@
  * there is a search. Everything they offered is still one click away. The tabs' contents are doubles.
  */
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const nav = vi.hoisted(() => ({ params: new URLSearchParams(), replace: vi.fn() }))
@@ -12,7 +12,7 @@ const role = vi.hoisted(() => ({ isAdmin: false, isSuperAdmin: false }))
 const api = vi.hoisted(() => ({ setCurrentPage: vi.fn(), get: vi.fn() }))
 const toggleFeatured = vi.hoisted(() => vi.fn())
 /** One answer for every render, as react-query's is; a test changes `current.answer` before it draws the page. */
-const current = vi.hoisted(() => ({ answer: { data: [] as unknown[], isLoading: false } }))
+const current = vi.hoisted(() => ({ answer: { data: [] as unknown[] | undefined, isLoading: false } }))
 
 vi.mock('framer-motion', () => ({ motion: { div: ({ children }: { children?: ReactNode }) => <div>{children}</div> } }))
 vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params, useRouter: () => ({ replace: nav.replace }) }))
@@ -61,6 +61,7 @@ vi.mock('@/components/marketplace/themes/tab', async () => {
 
 import { MarketplaceHomepage } from '../../marketplace-homepage'
 import { FEATURED_AND_RECOMMENDED, FEATURED_TITLE, RECOMMENDED_TITLE } from '../../public/copy'
+import { useMarketplaceShelf } from '../use-marketplace-shelf'
 
 const item = (id: number, name: string) => ({
   id, type: 'agent', name, description: '', creator_name: null, tags: [], install_count: 100 - id, is_featured: false,
@@ -173,5 +174,41 @@ describe('Featured and Recommended on the Marketplace', () => {
     render(<MarketplaceHomepage />)
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/api/marketplace/items?limit=')))
     expect(screen.queryByTestId('marketplace-shelf-toggle')).toBeNull()
+  })
+})
+
+describe('the recommendations', () => {
+  const listed = () => api.get.mock.calls.filter(([url]) => String(url).includes('/items?limit=')).length
+  const names = (items: readonly { name: string }[]) => items.map(({ name }) => name)
+
+  it('are asked for once, when the featured items are known', async () => {
+    current.answer = { data: undefined, isLoading: true }
+    const { result, rerender } = renderHook(() => useMarketplaceShelf(''))
+    expect(listed()).toBe(0)
+
+    current.answer = { data: FEATURED, isLoading: false }
+    rerender()
+    await waitFor(() => expect(names(result.current.recommended)).toEqual(names(OTHERS)))
+    expect(listed()).toBe(1)
+  })
+
+  it('are still read when the featured items could not be', async () => {
+    current.answer = { data: undefined, isLoading: false }
+    const { result } = renderHook(() => useMarketplaceShelf(''))
+    await waitFor(() => expect(result.current.recommended.length).toBeGreaterThan(0))
+  })
+
+  it('keep the newest answer when an earlier one arrives after it', async () => {
+    const answers: ((items: unknown[]) => void)[] = []
+    api.get.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+    current.answer = { data: [], isLoading: false }
+    const { result, rerender } = renderHook(() => useMarketplaceShelf(''))
+    current.answer = { data: FEATURED, isLoading: false }
+    rerender()
+    expect(answers).toHaveLength(2)
+
+    await act(async () => answers[1]([...FEATURED, ...OTHERS]))
+    await act(async () => answers[0]([...FEATURED, ...OTHERS]))
+    expect(names(result.current.recommended)).toEqual(names(OTHERS))
   })
 })

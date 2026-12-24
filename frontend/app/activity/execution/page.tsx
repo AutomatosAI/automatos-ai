@@ -33,9 +33,7 @@ export default function ExecutionPage() {
   return (
     <MainLayout>
       <ExecutionKitchen
-        workflowId={0}
         onBack={goBack}
-        executionType="recipe"
         recipeExecutionId={executionId}
         recipeId={recipeId}
         recipeSteps={[]}

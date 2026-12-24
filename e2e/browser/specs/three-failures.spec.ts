@@ -150,7 +150,7 @@ function studioComposer(page: Page): Locator {
 
 /** The app's first GET of its workspace: the client has mounted, so the host's effect has run. */
 function waitForWorkspace(page: Page): Promise<unknown> {
-  return page.waitForResponse((response) => response.url().endsWith(WORKSPACE_PATH) && response.request().method() === 'GET')
+  return page.waitForResponse((response) => new URL(response.url()).pathname === WORKSPACE_PATH && response.request().method() === 'GET')
 }
 
 test.describe('PRD-261 A-04c — three failures in ten minutes, and safe mode', () => {

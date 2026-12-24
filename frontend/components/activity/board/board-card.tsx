@@ -1,5 +1,6 @@
 'use client'
 
+import { memo } from 'react'
 import { Draggable, type DraggableProvided } from '@hello-pangea/dnd'
 import { Bot, AlertCircle, Workflow, ClipboardList, Trash2, RefreshCw, Target, Clock, ShieldAlert, Layers } from 'lucide-react'
 import { PremiumIcon } from '@/components/shared'
@@ -19,6 +20,8 @@ interface BoardCardProps {
   index: number
   onOpen: (task: BoardTask) => void
   onDelete?: (taskId: string) => void
+  /** The minute now (./use-minute.ts): a new one draws the card again, so its times stay true. */
+  minute?: number
 }
 
 function SlaIndicator({ deadline }: { deadline: string }) {
@@ -57,8 +60,9 @@ function SlaIndicator({ deadline }: { deadline: string }) {
   return null
 }
 
-/** PRD-292 §4.10 (D11): a workspace viewer's card does not drag (the drag library's `isDragDisabled`) and offers no delete. */
-export function BoardCard({ task, index, onOpen, onDelete }: BoardCardProps) {
+/** PRD-292 §4.10 (D11): a workspace viewer's card does not drag (the drag library's `isDragDisabled`) and offers no delete.
+ * Drawn again only when what it is handed changes, so one changed ticket does not redraw the board. */
+export const BoardCard = memo(function BoardCard({ task, index, onOpen, onDelete }: BoardCardProps) {
   const canAct = useCanAct()
   return (
     <Draggable draggableId={task.id} index={index} isDragDisabled={!canAct}>
@@ -68,9 +72,9 @@ export function BoardCard({ task, index, onOpen, onDelete }: BoardCardProps) {
       )}
     </Draggable>
   )
-}
+})
 
-interface BoardCardFaceProps extends Omit<BoardCardProps, 'index'> {
+interface BoardCardFaceProps extends Omit<BoardCardProps, 'index' | 'minute'> {
   provided: DraggableProvided
   isDragging: boolean
   /** False for a workspace viewer: no grab cursor, no Try again. */

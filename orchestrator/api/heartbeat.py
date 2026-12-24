@@ -25,6 +25,7 @@ from core.auth.super_admin import require_super_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.security.web_access import resolve_outbound_async
 from core.models import Agent
+from core.utils.timestamps import utc_iso
 from core.workspaces.audit_capture import changes_to
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
 from services.heartbeat_history import RUN_NOW_LIMIT, RUN_NOW_LIMITER_LABEL  # noqa: F401 (the route's names)
@@ -284,7 +285,7 @@ def get_orchestrator_heartbeat_history(
             "actions_taken": r.actions_taken,
             "tokens_used": r.tokens_used,
             "cost": r.cost,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "created_at": utc_iso(r.created_at),
         }
         for r in rows
     ]
@@ -417,7 +418,7 @@ def get_heartbeat_analytics(
                     "source_name": r.source_name or (DELETED_AGENT if r.source_type == "agent" else None),
                     "status": r.status,
                     "tokens_used": r.tokens_used,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "created_at": utc_iso(r.created_at),
                 }
                 for r in recent
             ],

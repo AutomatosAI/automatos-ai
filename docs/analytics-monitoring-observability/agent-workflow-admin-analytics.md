@@ -204,7 +204,7 @@ The Activity Command Center frontend uses React Query hooks for activity feed an
 
 `ActivityPage` presents period options and tabs for summary, board, calendar, feed, history, watchlist, questions, and governance. It uses `useActivityStats(period)` for hero metrics and invokes analytics hooks for activation metrics, mission success rate, subsystem errors, and widget engagement. [frontend/components/activity/activity-page.tsx:92-109](), [frontend/components/activity/activity-page.tsx:111-170]()
 
-`ActivityFeed` maintains type and status filters, requests the feed through `useActivityFeed()`, supports loading more items by increasing the limit, and routes selected items to their associated detail surfaces. Recipe items can open the lazily loaded `ExecutionKitchen`. [frontend/components/activity/activity-feed.tsx:131-205]()
+`ActivityFeed` maintains type and status filters, requests the feed through `useActivityFeed()`, supports loading more items by increasing the limit, and routes selected items to their associated detail surfaces. A Playbook run opens in `ExecutionDetail`, whose View Logs button opens the run's own page (`ExecutionKitchen`). [frontend/components/activity/activity-feed.tsx:131-205]()
 
 `AgentReportsWidget` uses `useAgentReports()` and stores pinned agent IDs in local storage under a key derived from the workspace ID. It limits pins to 12 and filters stored pins against the current workspace’s available agent IDs. [frontend/components/activity/widgets/agent-reports-widget.tsx:23-61](), [frontend/components/activity/widgets/agent-reports-widget.tsx:142-173]()
 

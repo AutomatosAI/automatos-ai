@@ -29,6 +29,9 @@ the scheduler starts.
   whose run died with its process or never ended it: no run can still hold it
   (:func:`end_lost_publishes`, ``publish_records.end_lost``). The boot reaper does
   the same for the posts it finds at boot.
+* **A lost render.** The same pass ends a post still rendering past the boot reaper's stale
+  cutoff (``core.boot.reaper.end_lost_renders``): a restart inside that cutoff left it. Never one
+  another worker may still be rendering, however short that cutoff is set (:func:`_renders_as_of`).
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ from uuid import UUID
 from sqlalchemy import update
 
 from config import config
+from core.boot.reaper import end_lost_renders
 from core.models.socials import SocialPost
 from core.models.workspaces import Workspace
 from modules.socials import ai_media, notify, plan_late, publish_lifecycle, publisher, service
@@ -59,7 +63,7 @@ MISSED_LATE = (
     "nothing was published. Reschedule it or publish it now."
 )
 MISSED_OFF = "Socials was off for this workspace at its slot ({why}): nothing was published."
-# Past a run's own limit, before a publishing post counts as lost: its end is written.
+# Past a run's own limit, before a publishing or rendering post counts as lost: its end is written.
 LOST_MARGIN_SECONDS = 300
 MISSED_STALE = "Its approval no longer matched its content at its slot ({why}): nothing was published."
 # PRD-264 EUAI-08a: the video shows the AI-generated label other than the post sets it (ai_media.label_mismatch).
@@ -152,7 +156,7 @@ def _run_date(job: Any) -> Optional[datetime]:
 
 def reconcile(scheduler: Any, db: Any) -> Dict[str, Any]:
     """The leader's pass: a job for every scheduled post at its slot, and none for a
-    post that is not scheduled. Idempotent."""
+    post that is not scheduled. ``ended`` counts lost publishes and lost renders. Idempotent."""
     if scheduler is None or not getattr(scheduler, "running", False):
         return {"added": 0, "moved": 0, "removed": 0, "skipped": True}
     rows = (
@@ -172,10 +176,18 @@ def reconcile(scheduler: Any, db: Any) -> Dict[str, Any]:
         scheduler.remove_job(key)
         removed += 1
     now = datetime.now(timezone.utc)
-    ended = end_lost_publishes(db, now)
+    ended = end_lost_publishes(db, now) + end_lost_renders(db, _renders_as_of(now))
     passed = pass_planned_slots(db, now)
     late = plan_late.schedule_late_approvals(db, now)  # PRD-251B (US-B206): approved after the slot passed
     return {"added": added, "moved": moved, "removed": removed, "ended": ended, "passed": passed, "late": late}
+
+
+def _renders_as_of(now: datetime) -> datetime:
+    """The time the lost-render sweep counts its stale cutoff back from: ``now``, or earlier by as
+    much as that cutoff is shorter than a render's own limit plus the margin. Boot runs once, but
+    this pass runs while other workers render, so a render inside its limit is never ended."""
+    longest = config.SOCIALS_RENDER_MAX_WAIT_SECONDS + LOST_MARGIN_SECONDS
+    return now - timedelta(seconds=max(0, longest - config.BOOT_REAPER_STALE_MINUTES * 60))
 
 
 def _never_published(post: SocialPost) -> bool:

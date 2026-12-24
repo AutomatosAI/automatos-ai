@@ -327,6 +327,9 @@ class _CountingQuery:
         self._session = session
         self._is_agent = is_agent
 
+    def options(self, *a, **k):
+        return self
+
     def filter(self, *a, **k):
         return self
 

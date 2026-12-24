@@ -43,6 +43,8 @@ vi.mock('@/lib/theme-host/api', () => ({
   themeErrorMessage: () => 'Nothing was changed: the confirmation was closed.',
 }))
 
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
+
 vi.mock('@/lib/enterprise/session-context', () => ({
   useEnterpriseSession: () => enterpriseSessionMock(),
 }))
@@ -64,6 +66,7 @@ import { useCustomConnectors } from '../use-custom-connectors'
 import { useMcpConnectors } from '../use-mcp-connectors'
 import { useTelemetryDatasources } from '../use-telemetry-datasources'
 import { useCodingSandboxes } from '../use-coding-sandboxes'
+import { drawWithQueries } from './draw-with-queries'
 
 const OPEN = { open: true, onOpenChange: () => {} }
 
@@ -152,7 +155,7 @@ describe('PRD-318 US-204', () => {
     apiRequestMock.mockResolvedValue({ items: [], total: 0 })
     apiPostMock.mockRejectedValueOnce(Object.assign(new Error('cancelled'), { code: 'reverification_cancelled' }))
 
-    render(<DatasourceHarness canManage />)
+    drawWithQueries(<DatasourceHarness canManage />)
     const connectBtn = await screen.findByRole('button', { name: /Connect Cluster Prometheus/i })
     fireEvent.click(connectBtn)
 
@@ -256,7 +259,7 @@ describe('PRD-318 US-204', () => {
     })
     apiRequestMock.mockResolvedValue({ items: [], total: 0 })
 
-    render(<DatasourceHarness canManage={false} />)
+    drawWithQueries(<DatasourceHarness canManage={false} />)
     await screen.findByText('Prod Prom')
     expect(screen.queryByRole('button', { name: /Test Connection/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Edit Prod Prom/i })).toBeNull()
@@ -271,7 +274,7 @@ describe('PRD-318 US-204', () => {
       .mockResolvedValueOnce({ packs: [] })
       .mockResolvedValueOnce({ connections: [] })
       .mockResolvedValueOnce({ starters: [] })
-    const custom = render(<CustomHarness />)
+    const custom = drawWithQueries(<CustomHarness />)
     expect(await screen.findByTestId('custom-connectors-load-error')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByTestId('custom-connectors-load-error')).toBeNull())
@@ -279,31 +282,31 @@ describe('PRD-318 US-204', () => {
 
     // 2. MCP servers: 403 hides, 500 shows load error
     apiGetMock.mockRejectedValueOnce(httpErr(403))
-    const mcpHidden = render(<McpHarness />)
+    const mcpHidden = drawWithQueries(<McpHarness />)
     await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith('/api/mcp-connectors'))
     expect(mcpHidden.container.firstChild).toBeNull()
     mcpHidden.unmount()
 
     apiGetMock.mockRejectedValueOnce(httpErr(500))
-    const mcpErr = render(<McpHarness />)
+    const mcpErr = drawWithQueries(<McpHarness />)
     expect(await screen.findByTestId('mcp-servers-load-error')).toBeTruthy()
     mcpErr.unmount()
 
     // 3. Telemetry datasources: 404 hides, 500 shows load error
     apiGetMock.mockRejectedValueOnce(httpErr(404))
-    const dsHidden = render(<DatasourceHarness canManage />)
+    const dsHidden = drawWithQueries(<DatasourceHarness canManage />)
     await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith('/api/dashboards/datasources'))
     expect(dsHidden.container.firstChild).toBeNull()
     dsHidden.unmount()
 
     apiGetMock.mockRejectedValueOnce(httpErr(500))
-    const dsErr = render(<DatasourceHarness canManage />)
+    const dsErr = drawWithQueries(<DatasourceHarness canManage />)
     expect(await screen.findByTestId('telemetry-datasources-load-error')).toBeTruthy()
     dsErr.unmount()
 
     // 4. Sandboxes: 500 shows load error
     apiGetMock.mockRejectedValueOnce(httpErr(500))
-    const sbErr = render(<SandboxesHarness />)
+    const sbErr = drawWithQueries(<SandboxesHarness />)
     expect(await screen.findByTestId('coding-sandboxes-load-error')).toBeTruthy()
     sbErr.unmount()
 

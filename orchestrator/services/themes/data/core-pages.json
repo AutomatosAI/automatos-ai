@@ -3,7 +3,7 @@
   "files": {
     "app/agents/page.tsx": "be1507c267aef413c7548e36bc6f2992b4ce48cfc39a613637d3eff6dd08ef2d",
     "app/assignments/page.tsx": "b60e8d030a3772855c7a921052f6547cb904e4920c49fcacb5ad191d416800d2",
-    "app/chat/page.tsx": "47d6cdfd4e5fb1ca523d520871d708e7803d5a16a3b66efe7475ab51cc8e36f8",
+    "app/chat/page.tsx": "35f522cac1b00d305d332d64dc239d8cba0a9c0b71420416c4fa0ef19ca64942",
     "app/command-center/page.tsx": "20dbb683b75d710843ca454b79d75eaced31cd5a6f91115261a4920ec9e2f419",
     "app/deliverables/page.tsx": "14626a44b468aa098d9990a0d1f7a18e3f1150c4eb293155c3368c65547bf713",
     "app/documents/page.tsx": "c9f4e8544bcee335de2a26132cb6d7f1945e1ec0dd1c467e19116702beadf808",
@@ -12,7 +12,7 @@
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
     "components/agents/studio/agent-management-studio.tsx": "e5ac8a858c6520369910172a6e6281f79476efd70c9af28e32d599763241a17e",
     "components/chatbot/studio-chat-shell.tsx": "76a9957b33cb8256960ea16dcac49e082aed33ee8a87729ec9784c42d5161445",
-    "components/command-center/command-center-shell.tsx": "6dcffe45690ddd1391386938e16c77a6410ee1c8aa423e1812ad687b6deba1e0",
+    "components/command-center/command-center-shell.tsx": "00c81731985569b70d898bd2c2946254ed185fefcbc7ca90f1dc7917b3e282e4",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",
     "components/documents/document-management.tsx": "7b0e3e6de1440eb00e71a8546ac7c70acbd9937910e1ba787c083f80f5cf5aba",
     "components/playbooks/PlaybooksPanel.tsx": "1bb444d4ca5f96a7f855503f16c66ef1b69877261063a27ada75cd4242d41caa"

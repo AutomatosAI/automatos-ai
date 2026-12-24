@@ -1,15 +1,27 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 
+import { LoadingState } from '@/components/shared/loading-state'
 import type { KbSection } from '@/lib/documents/sections'
 
-import { CodeGraphSection } from './codegraph-section'
-import { DatabaseSection } from './database-section'
 import { DocumentsSection } from './documents-section'
-import { KnowledgeGraphSection } from './knowledge-graph-section'
-import { MemorySection } from './memory-section'
 import type { BackendDocument } from './types'
+
+/** While a section's code is on the way: the list shape Documents shows while its own read is out. */
+function SectionLoading() {
+  return <LoadingState variant="list" />
+}
+
+// Documents is what the page opens on, so it comes with the page. The other four are each fetched when opened:
+// CodeGraph alone brings a whole graph-drawing library.
+const CodeGraphSection = dynamic(() => import('./codegraph-section').then((m) => m.CodeGraphSection), { loading: SectionLoading })
+const DatabaseSection = dynamic(() => import('./database-section').then((m) => m.DatabaseSection), { loading: SectionLoading })
+const KnowledgeGraphSection = dynamic(() => import('./knowledge-graph-section').then((m) => m.KnowledgeGraphSection), {
+  loading: SectionLoading,
+})
+const MemorySection = dynamic(() => import('./memory-section').then((m) => m.MemorySection), { loading: SectionLoading })
 
 interface KnowledgeSectionBodyProps {
   /** The section the address names. */

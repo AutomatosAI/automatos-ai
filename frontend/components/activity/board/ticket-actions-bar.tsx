@@ -55,7 +55,7 @@ export function TicketActionsBar({ task }: { task: BoardTask }) {
           disabled={actions.busy}
           onChange={(e) => {
             const agent = agents.find((a) => String(a.id) === e.target.value)
-            if (agent) actions.assignTo(agent)
+            if (agent) void actions.assignTo(agent)
           }}
         >
           <option value="">{task.assignee ? 'Reassign to…' : 'Assign to…'}</option>

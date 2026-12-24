@@ -13,16 +13,16 @@ import { useAiLabelCheck } from './use-ai-label-check'
  *
  * MainLayout draws Auto's widget (components/chatbot/chat-widget.tsx) on every page but /chat,
  * pages a theme draws among them, so the page's label (AiLabelGate) is not beside it. The widget's
- * conversation sits in this frame instead: the host's label, "Auto is an AI" (the widget always
- * talks to Auto), a tiny caption in the theme's muted-foreground token (never a pill), first, then
- * the conversation. The label is checked the way the page's is
- * (use-ai-label-check.ts); while a theme keeps it from being seen, the same words are drawn again
- * at the label's spot, the top of the frame, in the host's own layer (protected-caption.tsx), and
- * the widget keeps working: its input and starter chips are never disabled.
+ * conversation (components/chatbot/widget-conversation.tsx) sits in this frame instead: the host's
+ * label, "Auto is an AI" (the widget always talks to Auto), a tiny caption in the theme's
+ * muted-foreground token (never a pill), first, then the conversation. The label is checked the way
+ * the page's is (use-ai-label-check.ts); while a theme keeps it from being seen, the same words are
+ * drawn again at the label's spot, the top of the frame, in the host's own layer
+ * (protected-caption.tsx), and the widget keeps working: its input and starter chips are never
+ * disabled.
  *
  * The panel springs in from opacity 0, so the first check waits WIDGET_LABEL_SETTLE_MS (checked at
- * once, the fade would read as hidden). chat-widget.tsx is over the file-size limit, so it only
- * swaps its conversation's outer element for this frame.
+ * once, the fade would read as hidden).
  */
 
 /** Long enough for the panel's spring (framer-motion, stiffness 400, damping 25) to settle. */

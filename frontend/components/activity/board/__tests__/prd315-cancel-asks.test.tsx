@@ -41,6 +41,8 @@ vi.mock('@/hooks/use-board-tasks-api', () => ({
 }))
 vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: [] }) }))
 vi.mock('@/hooks/use-ticket-deep-link', () => ({ useTicketDeepLink: () => () => {} }))
+// Classic's board follows the live stream (classic-board.test.tsx).
+vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => undefined }))
 vi.mock('../host-offline-banner', () => ({ HostOfflineBanner: () => null }))
 vi.mock('../board-filters', () => ({ BoardFiltersBar: () => null }))
 vi.mock('../board-task-viewer', () => ({ BoardTaskViewer: () => null }))

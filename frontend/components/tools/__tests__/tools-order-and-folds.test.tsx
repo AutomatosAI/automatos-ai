@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), request: vi.fn(), getAgents: vi.fn(),
-  getToolCategories: vi.fn(), getToolsStats: vi.fn(), syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
+  syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
 }))
 const ws = vi.hoisted(() => ({ role: 'owner' }))
 
@@ -16,6 +16,7 @@ vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { role: ws.role }, isLoading: false }) }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
 vi.mock('@/contexts/role-context', () => {
   const role = () => ({ systemRole: 'user', isAdmin: false, isLoading: false })
   return { useSystemRoleOptional: role, useSystemRole: role }
@@ -71,8 +72,6 @@ beforeEach(() => {
   api.get.mockImplementation(async (path: string) => answerOf(world, path))
   api.request.mockResolvedValue([])
   api.getAgents.mockResolvedValue([])
-  api.getToolCategories.mockResolvedValue([])
-  api.getToolsStats.mockResolvedValue({ total_tools: 900, last_synced: null })
   api.getIntegrationsStatus.mockResolvedValue(INTEGRATIONS_ON)
   vi.stubGlobal('IntersectionObserver', NoObserver)
   vi.stubGlobal('ResizeObserver', NoObserver)

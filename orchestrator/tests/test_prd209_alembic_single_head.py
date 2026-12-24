@@ -320,7 +320,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # sdk_api_keys.minted_by_user_id (a new nullable column): the person who made each server key.
 # 2026-12-23 (PRD-317 §5.3): prd317_prompt_version_aim_20261223 chains onto prd300_key_minted_by_20261223 —
 # system_prompt_versions.aim (a new nullable JSONB column): HARNESS's problem and predicted cases.
-EXPECTED_HEAD = "prd317_prompt_version_aim_20261223"
+# 2026-12-24: hot_reads_indexes_20261224 chains onto prd317_prompt_version_aim_20261223 — indexes for frequent reads of
+# board_tasks, orchestration_runs, llm_usage and heartbeat_results that had none, built CONCURRENTLY.
+EXPECTED_HEAD = "hot_reads_indexes_20261224"
 
 
 def _literal(node: ast.AST):

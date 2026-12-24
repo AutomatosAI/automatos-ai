@@ -9,7 +9,11 @@ import { useState, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ codegraphListProjects: vi.fn(), codegraphIndexGithub: vi.fn(), codegraphDeleteProject: vi.fn() }))
+const api = vi.hoisted(() => ({
+  codegraphListProjects: vi.fn(), codegraphIndexGithub: vi.fn(), codegraphDeleteProject: vi.fn(),
+}))
+const current = vi.hoisted(() => ({ workspaceId: null as string | null, loading: false }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ ...current, error: null }) }))
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
@@ -49,6 +53,7 @@ async function openDialogFromEmptyCard() {
 }
 
 beforeEach(() => {
+  Object.assign(current, { workspaceId: 'ws-1', loading: false })
   api.codegraphListProjects.mockReset().mockResolvedValue([])
   api.codegraphIndexGithub.mockReset().mockResolvedValue({})
   api.codegraphDeleteProject.mockReset().mockResolvedValue({})
@@ -174,5 +179,81 @@ describe('CodeGraph with no projects', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await act(async () => { refuse(new Error('Repository not found')) })
     expect(toastError).toHaveBeenCalledWith('Could not index the repository', { description: 'Repository not found' })
+  })
+})
+
+describe('the workspace on screen', () => {
+  const OTHER = { ...PROJECT, id: 2, name: 'other-project' }
+
+  /** A read whose answer the test gives. */
+  function answeredLater() {
+    let answer: (projects: unknown[]) => void = () => undefined
+    api.codegraphListProjects.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    return (projects: unknown[]) => act(async () => { answer(projects) })
+  }
+
+  function switchTo(workspaceId: string, rerender: (ui: JSX.Element) => void) {
+    current.workspaceId = workspaceId
+    rerender(<Panel />)
+  }
+
+  it('is waited for: the projects are read once, when it is known', async () => {
+    Object.assign(current, { workspaceId: null, loading: true })
+    api.codegraphListProjects.mockResolvedValue([PROJECT])
+    const { rerender } = render(<Panel />)
+    expect(screen.getByText('Loading projects...')).toBeInTheDocument()
+    expect(api.codegraphListProjects).not.toHaveBeenCalled()
+
+    current.loading = false
+    switchTo('ws-1', rerender)
+    expect(await screen.findByText('sample-project')).toBeInTheDocument()
+    expect(api.codegraphListProjects).toHaveBeenCalledTimes(1)
+  })
+
+  it('when switched, the last one\'s projects go at once, and the new one\'s are read', async () => {
+    api.codegraphListProjects.mockResolvedValueOnce([PROJECT])
+    const { rerender } = render(<Panel />)
+    await screen.findByText('sample-project')
+
+    const answer = answeredLater()
+    switchTo('ws-2', rerender)
+    expect(screen.queryByText('sample-project')).toBeNull()
+    expect(screen.getByText('Loading projects...')).toBeInTheDocument()
+    await answer([OTHER])
+    expect(screen.getByText('other-project')).toBeInTheDocument()
+  })
+
+  it('when switched, a late answer for the last one changes nothing', async () => {
+    const answerFirst = answeredLater()
+    const { rerender } = render(<Panel />)
+    const answerSecond = answeredLater()
+    switchTo('ws-2', rerender)
+    await answerFirst([PROJECT])
+    expect(screen.queryByText('sample-project')).toBeNull()
+    expect(screen.getByText('Loading projects...')).toBeInTheDocument()
+
+    await answerSecond([OTHER])
+    expect(screen.getByText('other-project')).toBeInTheDocument()
+  })
+
+  it('when switched, a late answer of the indexing poll changes nothing', async () => {
+    vi.useFakeTimers()
+    try {
+      api.codegraphListProjects.mockResolvedValueOnce([{ ...PROJECT, status: 'indexing' }])
+      const { rerender } = render(<Panel />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      const answerPoll = answeredLater()
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(api.codegraphListProjects).toHaveBeenCalledTimes(2)
+
+      api.codegraphListProjects.mockResolvedValueOnce([OTHER])
+      switchTo('ws-2', rerender)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await answerPoll([PROJECT])
+      expect(screen.getByText('other-project')).toBeInTheDocument()
+      expect(screen.queryByText('sample-project')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

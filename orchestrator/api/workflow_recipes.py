@@ -35,6 +35,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.playbook_address import edits_it_by_number_too, playbook_at, run_of
 from api.playbook_run_start import run_started, runnable_playbook, start_run_row, wait_request
+from core.utils.timestamps import utc_iso
 from services import webhook_dedup
 from config import config
 
@@ -964,14 +965,11 @@ def get_recipe_execution_detail(
             "input_data": execution.input_data,
             "output_data": execution.output_data,
             "error_message": execution.error_message,
-            "started_at": execution.started_at.isoformat() if execution.started_at else None,
-            "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
+            "started_at": utc_iso(execution.started_at),
+            "completed_at": utc_iso(execution.completed_at),
             "triggered_by": execution.triggered_by,
             "execution_metadata": execution.execution_metadata,
-            "total_duration_ms": (
-                execution.output_data.get("total_duration_ms")
-                if execution.output_data else None
-            ),
+            "total_duration_ms": (execution.output_data or {}).get("total_duration_ms"),
         }
 
     except HTTPException:

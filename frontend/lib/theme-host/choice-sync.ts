@@ -10,7 +10,7 @@
  *   not opted in to is never stored here: it goes to the chooser Settings shares
  *   (components/settings/themes/choose-install.tsx), which opens the opt-in dialog and stores the
  *   choice only once the server recorded the opt-in; cancelling it leaves the style as it was.
- * - Checking (`ThemeChoiceSync`, mounted once inside the workspace and query providers): once per
+ * - Checking (`ThemeChoiceSync`, mounted inside the workspace and query providers): once per
  *   workspace and tab, `GET /api/themes/active`. A server choice that differs from this tab's
  *   style rewrites the cookie; an installed one reloads the page, at most once per tab (R16: the
  *   guard is in sessionStorage, and with no sessionStorage the tab never reloads). Safe mode asks
@@ -331,7 +331,7 @@ function ThemeChoiceSyncInWorkspace({ workspaceId }: { workspaceId: string }): n
 }
 
 /**
- * Mount once, inside the workspace and query providers (components/shared/global-search.tsx).
+ * Mounted for the whole session by components/global-search-host.tsx, inside the workspace and query providers.
  * Renders nothing; outside a workspace, or with no query client (isolated mounts), it does nothing.
  */
 export function ThemeChoiceSync() {

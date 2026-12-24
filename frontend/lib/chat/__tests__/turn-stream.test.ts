@@ -91,11 +91,10 @@ describe('parseChatLine', () => {
       message: 'The model stopped answering.',
       code: 'turn_failed',
     })
-    expect(parseChatLine('data: {"type":"text-delta","delta":"Hi"}')).toEqual({ kind: 'text', text: 'Hi' })
   })
 
   it('skips what a spoken turn does not need, and lines that are not JSON', () => {
-    for (const line of ['', 'd:{"type":"tool-start","data":{}}', 'd:{"type":"finish"}', '0:{oops', 'x:1']) {
+    for (const line of ['', 'd:{"type":"tool-start","data":{}}', 'd:{"type":"finish"}', '0:{oops', 'x:1', 'data: {"type":"text-delta","delta":"Hi"}']) {
       expect(parseChatLine(line), line).toBeNull()
     }
   })

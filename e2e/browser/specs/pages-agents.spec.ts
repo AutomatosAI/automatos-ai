@@ -10,9 +10,9 @@ import { watchPage } from '../support/watch'
 // and useAgentStats() alone. This spec answers the two reads the core page makes, GET /api/agents/
 // (the roster) and GET /api/system/agent-statistics (the counts), from fixtures/hello-a12d/responses.json
 // (test data), so what the theme draws can only have come through the SDK's hooks, the core hooks
-// they wrap and the host's backend client. The icon-mapping read useAgents makes first
-// (GET /api/system/config/system_icon_mappings) is answered empty too, so the roster's query key
-// never changes under the spec and every roster read it counts is one the page asked for:
+// they wrap and the host's backend client. The icon-mapping read useAgents makes beside it
+// (GET /api/system/config/system_icon_mappings) is answered empty too; it lays icons over the
+// roster and is no part of its query key, so every roster read counted is one the page asked for:
 //
 // 1. /agents renders the theme's page inside its frame, with the intercepted roster (names and
 //    statuses) and the counts (seven agents, three active: the stats read, not the roster's two),

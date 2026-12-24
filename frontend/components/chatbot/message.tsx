@@ -5,10 +5,7 @@ import { motion } from 'framer-motion'
 import { User, Code, FileText, Database, ChevronRight, Zap, AlertCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import type { ChatMessage, Artifact, CodeSnippet, DocumentReference, DatabaseResult, ToolCall, UseChatHelpers } from '@/types'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { chatMarkdownComponents } from './markdown-components'
-import { ImageGallery, type ChatImage } from './image-gallery'
+import { ReplyText } from './reply-text'
 import { MessageActions } from './message-actions'
 import { ActivityTrail, LimitReachedNote } from './activity-trail'
 import { WithdrawOfferCard } from './withdraw-offer-card'
@@ -22,32 +19,14 @@ export interface MessageProps {
   message: ChatMessage
   isLoading?: boolean
   setMessages: UseChatHelpers<ChatMessage>['setMessages']
-  regenerate: () => void
-  isReadonly: boolean
+  /** Asks the newest question again; only the reply that answers it gets this. */
+  regenerate?: () => void
   onArtifactSelect?: (artifact: Artifact) => void
   onCodeSelect?: (code: CodeSnippet) => void
   onDocumentSelect?: (doc: DocumentReference) => void
   onDatabaseSelect?: (db: DatabaseResult) => void
   onLaunchAsMission?: (content: string) => void
 }
-
-// Extract images from markdown content
-const IMAGE_RE = /!\[([^\]]*)\]\(([^)]+)\)/g
-
-function extractImages(content: string): { text: string; images: ChatImage[] } {
-  const images: ChatImage[] = []
-  const text = content.replace(IMAGE_RE, (_, alt, src) => {
-    images.push({ src, alt: alt || 'Generated image' })
-    return ''
-  })
-  return { text: text.trim(), images }
-}
-
-// The answer body's classes, at module scope so `Message` (over the function limit)
-// shrinks rather than changes. Its dark-tone prose variants were dropped (PRD-259 S-010a):
-// @tailwindcss/typography is not installed, so they never generated a rule.
-const proseClass = "prose prose-sm md:prose-base max-w-none space-y-3 break-words [overflow-wrap:anywhere] prose-headings:text-foreground prose-p:text-foreground prose-a:text-primary"
-const REMARK_PLUGINS = [remarkGfm]
 
 // The colour of the label that says where a reply came from; any other source keeps the outline's own.
 const SOURCE_TONES: Readonly<Record<string, string>> = {
@@ -64,7 +43,6 @@ export const Message = memo(function Message({
   isLoading,
   setMessages,
   regenerate,
-  isReadonly,
   onArtifactSelect,
   onCodeSelect,
   onDocumentSelect,
@@ -87,30 +65,10 @@ export const Message = memo(function Message({
   }, [message.reasoning, message.parts])
   const answerStarted = plainContent.trim().length > 0
 
-
-  const renderMarkdownWithImages = (text: string, keyPrefix = '') => {
-    const { text: cleanText, images } = extractImages(text)
-    return (
-      <>
-        {cleanText && (
-          <ReactMarkdown
-            key={`${keyPrefix}md`}
-            remarkPlugins={REMARK_PLUGINS}
-            className={proseClass}
-            components={chatMarkdownComponents}
-          >
-            {cleanText}
-          </ReactMarkdown>
-        )}
-        {images.length > 0 && <ImageGallery images={images} />}
-      </>
-    )
-  }
-
   const renderMessageContent = () => {
     // Handle AI SDK format (content field)
     if ('content' in message && message.content && (!message.parts || message.parts.length === 0)) {
-      return renderMarkdownWithImages(message.content)
+      return <ReplyText text={message.content} streaming={Boolean(isLoading)} />
     }
 
     // Handle custom format (parts array)
@@ -122,7 +80,7 @@ export const Message = memo(function Message({
       <div className="space-y-3">
         {message.parts.map((part, index) => {
           if (part.type === 'text' && 'text' in part) {
-            return <div key={index}>{renderMarkdownWithImages(part.text, `p${index}`)}</div>
+            return <div key={index}><ReplyText text={part.text} streaming={Boolean(isLoading)} /></div>
           }
 
           // PRD-238 S1: the stored reasoning part renders above the answer (ReasoningBlock), never here.
@@ -479,7 +437,6 @@ export const Message = memo(function Message({
             messageId={message.id}
             role={message.role as 'user' | 'assistant'}
             content={plainContent}
-            isReadonly={isReadonly}
             regenerate={regenerate}
             createdAt={message.createdAt}
             onLaunchAsMission={onLaunchAsMission}

@@ -62,7 +62,7 @@ const NO_SUGGESTIONS: readonly Suggestion[] = Object.freeze([])
 export interface ThreadCardsProps {
   readonly brief: Brief | null
   readonly suggestionIds: readonly string[]
-  /** US-W03a: the reply chips the message offers, with its chat and its id; none on a read-only chat. */
+  /** US-W03a: the reply chips the message offers, with its chat and its id. */
   readonly replyChips?: ThreadReplyChipsProps
   /** US-W03b: the follow-ups the message's turn scheduled, with its chat; none when it scheduled none. */
   readonly followUps?: FollowUpLinesProps

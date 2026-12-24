@@ -12,14 +12,16 @@ import { AlertCircle, CheckCircle2, FileText, RotateCcw } from 'lucide-react'
 
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { Button } from '@/components/ui/button'
+import { hasResult } from '@/hooks/card-result'
 import { cn } from '@/lib/utils'
 import type { BoardTask } from '@/types/board'
+import { AwaitedResult } from './awaited-result'
 import { SectionLabel, TicketTimes } from './ticket-parts'
 import { NotesSection } from './ticket-session'
 
 /** F243: a redo that failed keeps the draft it was correcting on the card's face (#0171, #0174). */
 export function KeptDraft({ task }: { task: BoardTask }) {
-  if (!task.kept_draft || task.result) return null
+  if (!task.kept_draft || hasResult(task)) return null
   return (
     <div>
       <SectionLabel icon={<FileText className="w-3 h-3" />}>Your last draft (this run failed; the draft is kept)</SectionLabel>
@@ -69,7 +71,7 @@ export function FinishedContent({ task, onStatusChange }: { task: BoardTask; onS
   const canAct = useCanAct()  // PRD-292 §4.10: no Re-run for a viewer
   const inFailed = task.status === 'failed'
   // A done ticket's result says what the work was; a failed one is read by what it was asked to do.
-  const asked = task.description && (inFailed || !task.result) ? task.description : null
+  const asked = task.description && (inFailed || !hasResult(task)) ? task.description : null
 
   return (
     <div className="space-y-6">
@@ -94,6 +96,8 @@ export function FinishedContent({ task, onStatusChange }: { task: BoardTask; onS
           </div>
         </div>
       )}
+
+      <AwaitedResult task={task} />
 
       <KeptDraft task={task} />
 

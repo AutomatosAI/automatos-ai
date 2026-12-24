@@ -3,8 +3,8 @@
  *
  * The stream carries `e:` lines as `{"message": "...", "code": "..."}` (the
  * streaming handler and the detached-turn producer both emit that) and, on older
- * paths, a bare JSON string. Data frames may also carry `{type: 'error', ...}`.
- * Either way the surfaces need a sentence to show and a code to branch on.
+ * paths, a bare JSON string. Either way the surfaces need a sentence to show and a
+ * code to branch on.
  */
 import type { TurnError } from '@/types'
 
@@ -28,13 +28,4 @@ export function parseErrorFrame(raw: string): TurnError {
     // not JSON — the raw text is the message
   }
   return { message: text, code: null }
-}
-
-export function errorFromDataPayload(payload: Record<string, unknown> | null | undefined): TurnError {
-  const message = payload?.error ?? payload?.message
-  const code = payload?.code ?? payload?.error_code ?? null
-  return {
-    message: typeof message === 'string' && message ? message : FALLBACK_TURN_ERROR,
-    code: typeof code === 'string' ? code : null,
-  }
 }

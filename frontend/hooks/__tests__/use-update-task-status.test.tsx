@@ -17,7 +17,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
 
-import { useUpdateTaskStatus } from '@/hooks/use-board-tasks'
+import { boardQueryKeys, useUpdateTaskStatus } from '@/hooks/use-board-tasks'
 
 const REFUSAL = 'Assign an agent first: a ticket with no agent cannot be in progress.'
 
@@ -38,5 +38,31 @@ describe('useUpdateTaskStatus', () => {
     })
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(REFUSAL))
+  })
+
+  it('moves the ticket in the lists and sends the change when a single ticket is cached too', async () => {
+    toastError.mockReset()
+    requestMock.mockReset()
+    let answer: (value: unknown) => void = () => undefined
+    requestMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const list = boardQueryKeys.tasks({ search: null })
+    const single = { id: '1094', name: 'Price list', status: 'assigned' }
+    client.setQueryData(list, { tasks: [single, { id: '7', name: 'Menu', status: 'inbox' }], total: 2 })
+    client.setQueryData(boardQueryKeys.task('1094'), single)
+    client.setQueryData(boardQueryKeys.opened('1094'), single)
+    const { result } = renderHook(() => useUpdateTaskStatus(), { wrapper: wrapper(client) })
+
+    act(() => {
+      result.current.mutate({ taskId: '1094', status: 'review' })
+    })
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/v1/tasks/1094/status', expect.objectContaining({ method: 'PATCH' })))
+    const moved = client.getQueryData<{ tasks: { id: string; status: string }[] }>(list)
+    expect(moved?.tasks.map((t) => t.status)).toEqual(['review', 'inbox'])
+    expect(client.getQueryData(boardQueryKeys.task('1094'))).toBe(single)
+    expect(client.getQueryData(boardQueryKeys.opened('1094'))).toBe(single)
+    await act(async () => answer({}))
+    expect(toastError).not.toHaveBeenCalled()
   })
 })

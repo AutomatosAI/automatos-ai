@@ -93,7 +93,7 @@ All three are in `orchestrator/core/models/core.py`.
 
 **`AgentUpdate`**: the same fields, all optional, plus `status` (`active`, `inactive`, `training`, or `paused`, which the route accepts only for an agent of a module that is off). An empty `team` clears it, and `reports_to_id: 0` clears the manager.
 
-**`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (a session agent's skills that name tools its sessions cannot call) and `unavailable` (why the agent cannot run now, or null).
+**`AgentResponse`**: `id`, `public_id`, `name`, `description`, `job_title`, `team`, `reports_to_id`, `agent_type`, `status`, `configuration`, `performance_metrics`, `tags`, `created_at`, `updated_at`, `created_by`, `skills`, `tools`, `plugins`, `agent_model_config`, `model_usage_stats`, `is_system_agent`, `slug`, `required_role`, `marketplace_category`, `session_tool_gaps` (the tools an agent's skills name that its sessions cannot call) and `unavailable` (why the agent cannot run now, or null). The list (`GET /api/agents/`) always answers `session_tool_gaps` as null, which does not mean that nothing is missing; `GET /api/agents/{agent_id}` and the create and update answers work it out.
 
 The list takes no priority filter: a request that still sends `?priority_level=` is answered as if it had not, since FastAPI ignores a query parameter the route does not declare. An agent has no priority, start-on-boot or task-limit setting.
 

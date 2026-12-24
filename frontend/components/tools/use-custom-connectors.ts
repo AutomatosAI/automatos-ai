@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
@@ -11,7 +11,9 @@ import type {
   StarterPackView,
 } from './connector-types'
 import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
-import { formatAgentIdsError, parseAgentIdsInput, type McpWorkspaceAgent } from './mcp-connector-types'
+import { formatAgentIdsError, parseAgentIdsInput } from './mcp-connector-types'
+import { useBlockReads } from './use-block-reads'
+import { useFormAgents } from './use-form-lookups'
 
 function parseJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim()
@@ -26,37 +28,12 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-function normalizeWorkspaceAgents(raw: unknown): McpWorkspaceAgent[] {
-  const rows = Array.isArray(raw)
-    ? raw
-    : Array.isArray((raw as { items?: unknown } | null)?.items)
-      ? (raw as { items: unknown[] }).items
-      : []
-  const agents: McpWorkspaceAgent[] = []
-  for (const row of rows as Array<{ id?: number | string; name?: string | null }>) {
-    const id = typeof row?.id === 'number' ? row.id : Number(row?.id)
-    if (!Number.isInteger(id) || id <= 0) continue
-    agents.push({ id, name: row?.name?.trim() || `Agent #${id}` })
-  }
-  return agents
-}
-
-async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
-  try {
-    if (typeof apiClient.getAgents !== 'function') return []
-    return normalizeWorkspaceAgents(await apiClient.getAgents())
-  } catch {
-    return []
-  }
-}
-
 type ConnectorBundleResult =
   | {
       readonly kind: 'ok'
       readonly packs: InstalledPackView[]
       readonly connections: ConnectorConnectionView[]
       readonly starters: StarterPackView[]
-      readonly agents: McpWorkspaceAgent[]
     }
   | { readonly kind: 'hidden' }
   | { readonly kind: 'error' }
@@ -65,14 +42,13 @@ async function fetchConnectorBundle(knownEnabled: boolean): Promise<ConnectorBun
   if (knownEnabled) {
     let packsRes: { packs?: InstalledPackView[] } | null = null
     let packsErr: unknown = null
-    const [, connRes, catRes, agents] = await Promise.all([
+    const [, connRes, catRes] = await Promise.all([
       apiClient.get<{ packs: InstalledPackView[] }>('/api/partner-packs').then(
         (res) => { packsRes = res },
         (err) => { packsErr = err },
       ),
       apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
       apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog').catch(() => null),
-      fetchWorkspaceAgents(),
     ])
     if (packsErr !== null || packsRes === null) {
       return isHiddenStatus(packsErr) ? { kind: 'hidden' } : { kind: 'error' }
@@ -82,7 +58,6 @@ async function fetchConnectorBundle(knownEnabled: boolean): Promise<ConnectorBun
       packs: (packsRes as { packs?: InstalledPackView[] }).packs ?? [],
       connections: connRes?.connections ?? [],
       starters: catRes?.starters ?? [],
-      agents,
     }
   }
   let packsRes: { packs?: InstalledPackView[] }
@@ -91,17 +66,15 @@ async function fetchConnectorBundle(knownEnabled: boolean): Promise<ConnectorBun
   } catch (err) {
     return isHiddenStatus(err) ? { kind: 'hidden' } : { kind: 'error' }
   }
-  const [connRes, catRes, agents] = await Promise.all([
+  const [connRes, catRes] = await Promise.all([
     apiClient.get<{ connections: ConnectorConnectionView[] }>('/api/partner-packs/connections').catch(() => null),
     apiClient.get<{ starters: StarterPackView[] }>('/api/partner-packs/catalog').catch(() => null),
-    fetchWorkspaceAgents(),
   ])
   return {
     kind: 'ok',
     packs: packsRes?.packs ?? [],
     connections: connRes?.connections ?? [],
     starters: catRes?.starters ?? [],
-    agents,
   }
 }
 
@@ -199,11 +172,20 @@ function useConnectorDraftState() {
     setSelectedCredId('')
     setAgentIdsInput('')
   }
+  /** Both forms closed and nothing left of them, nor of what the last action said. */
+  const close = () => {
+    resetDraft()
+    setShowEditor(false)
+    setShowNewConnection(false)
+    setDryRunArgs('')
+    setStatusMsg(null)
+    setDryRunOutput(null)
+  }
   return {
     showEditor, setShowEditor, editingPack, setEditingPack, showNewConnection, setShowNewConnection,
     packJson, setPackJson, selectedCredId, setSelectedCredId,
     agentIdsInput, setAgentIdsInput, dryRunArgs, setDryRunArgs,
-    statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput, resetDraft,
+    statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput, resetDraft, close,
   }
 }
 
@@ -335,22 +317,26 @@ export function useCustomConnectors(enabled?: boolean | null) {
   const [packs, setPacks] = useState<InstalledPackView[]>([])
   const [connections, setConnections] = useState<ConnectorConnectionView[]>([])
   const [starters, setStarters] = useState<StarterPackView[]>([])
-  const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
   const [busy, setBusy] = useState(false)
   const draft = useConnectorDraftState()
   const withBusy = useBusyRunner(setBusy)
 
-  const refresh = useCallback(async () => {
+  const agents = useFormAgents(draft.showEditor)
+
+  const read = useCallback(async (isShown: () => boolean) => {
     if (enabled === null) return
     if (enabled === false) { setLoadError(null); setAvailable(false); return }
     const bundle = await fetchConnectorBundle(enabled === true)
+    if (!isShown()) return
     if (bundle.kind === 'hidden') { setLoadError(null); setAvailable(false); return }
     if (bundle.kind === 'error') { setLoadError(LOAD_FAILED_LINE); setAvailable(true); return }
     setPacks(bundle.packs); setConnections(bundle.connections); setStarters(bundle.starters)
-    setAgents(bundle.agents); setLoadError(null); setAvailable(true)
+    setLoadError(null); setAvailable(true)
   }, [enabled])
-
-  useEffect(() => { void refresh() }, [refresh])
+  const refresh = useBlockReads(read, () => {
+    setAvailable(null); setLoadError(null); setPacks([]); setConnections([]); setStarters([])
+    draft.close()
+  })
   const { testingCredId, handleTestConnection } = useConnectionTester(refresh, draft.setStatusMsg)
   const installedNames = new Set(packs.map((p) => p.name.toLowerCase()))
   const editorActions = useConnectorEditorActions(draft, withBusy, refresh, installedNames)

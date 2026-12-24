@@ -491,6 +491,9 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
 
         ws.settings = settings
         db.commit()
+        from services.readiness import service as readiness
+
+        readiness.forget(workspace_id)
 
         result = {"success": True, "key": key, "value": applied}
         if ignored:

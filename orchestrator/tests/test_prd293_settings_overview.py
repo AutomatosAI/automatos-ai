@@ -342,9 +342,14 @@ def _item(item_id: str):
     return next(item for item in readiness_probes.ITEMS if item.id == item_id)
 
 
+def _always_held(check) -> SimpleNamespace:
+    """Held checks that answer this one, whatever is forgotten (a saved setting drops the held checks)."""
+    return SimpleNamespace(get=lambda workspace_id: check, forget=lambda workspace_id: None)
+
+
 def test_the_held_check_is_read_while_it_is_held(monkeypatch):
     held = _checked((_item(readiness.CORE), MODEL_READY), (_item(readiness.MODEL_ROUTE), NO_KEY))
-    monkeypatch.setattr(readiness_service, "held", SimpleNamespace(get=lambda workspace_id: held))
+    monkeypatch.setattr(readiness_service, "held", _always_held(held))
     monkeypatch.setattr(readiness_service, "check", lambda *a, **k: pytest.fail("a held check is not run again"))
 
     assert overview.readiness_findings(WS) == (NO_KEY,)
@@ -414,7 +419,7 @@ def test_reads_at_the_same_time_start_one_check(monkeypatch):
                          ids=["timed-out", "unreadable"])
 def test_an_item_that_could_not_be_checked_marks_nothing_and_logs_its_name(monkeypatch, caplog, finding):
     held = _checked((_item(readiness.WEB_SEARCH), finding), (_item(readiness.MODEL_ROUTE), NO_KEY))
-    monkeypatch.setattr(readiness_service, "held", SimpleNamespace(get=lambda workspace_id: held))
+    monkeypatch.setattr(readiness_service, "held", _always_held(held))
 
     with caplog.at_level(logging.WARNING, logger=overview.logger.name):
         assert overview.readiness_findings(WS) == (NO_KEY,)

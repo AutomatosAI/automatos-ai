@@ -3,13 +3,11 @@
 /**
  * PRD-309 Wave 2 — State & API orchestration hook for Telemetry Datasources on `/tools`.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import { useDatasourceRequests } from '@/components/shared/credentials/use-credential-requests'
 import type { ApiHttpError } from '@/lib/api-client'
-import type { Credential } from '@/lib/api/credentials'
-import { listAllCredentials } from '@/lib/api/list-all-credentials'
 import {
   getClusterProxyDefaults,
   listTelemetryDatasources,
@@ -20,6 +18,8 @@ import {
 } from '@/lib/api/datasources'
 import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import { initialFormValues, type DatasourceFormValues } from './telemetry-datasource-form'
+import { useBlockReads } from './use-block-reads'
+import { useFormCredentials } from './use-form-lookups'
 
 /** What a delete is asked about: enough to ask again once the list no longer holds the datasource. */
 type DeleteTarget = Pick<TelemetryDatasource, 'id' | 'name'>
@@ -88,16 +88,6 @@ async function connectClusterDefault(defaults: ClusterProxyDefaults, requests: D
   return 'Connected Cluster Prometheus via the platform telemetry proxy.'
 }
 
-async function loadExtras(): Promise<{ defaults: ClusterProxyDefaults | null; creds: Credential[] }> {
-  const [defaultsRes, credsRes] = await Promise.allSettled([
-    getClusterProxyDefaults(),
-    listAllCredentials({ active_only: true }),
-  ])
-  const defaults = defaultsRes.status === 'fulfilled' ? defaultsRes.value : null
-  const creds = credsRes.status === 'fulfilled' ? credsRes.value : []
-  return { defaults, creds }
-}
-
 function formatTestStatus(name: string, res: TelemetryDatasourceTestResult): string {
   return res.ok
     ? `"${name}" reachable (${res.metric_count} metrics, ${res.label_count} labels, ${res.took_ms}ms).`
@@ -159,13 +149,38 @@ function useDatasourceActions(args: {
   return { handleOneClickClusterConnect, handleSave, handleTest, handleDelete }
 }
 
-export function useTelemetryDatasources() {
-  const requests = useDatasourceRequests()
+/** The datasources and the cluster's own proxy; `closeForm` runs when the person switched to another workspace. */
+function useDatasourceRows(closeForm: () => void) {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [datasources, setDatasources] = useState<TelemetryDatasource[]>([])
   const [clusterDefaults, setClusterDefaults] = useState<ClusterProxyDefaults | null>(null)
-  const [credentials, setCredentials] = useState<Credential[]>([])
+
+  const read = useCallback(async (isShown: () => boolean) => {
+    try {
+      const rows = await listTelemetryDatasources()
+      if (!isShown()) return
+      setDatasources(rows); setLoadError(null); setAvailable(true)
+    } catch (err) {
+      if (!isShown()) return
+      const hidden = isHiddenStatus(err)
+      setLoadError(hidden ? null : LOAD_FAILED_LINE); setAvailable(!hidden)
+      return
+    }
+    // Without an answer the block goes on as it was: the quick connect is an extra.
+    const defaults = await getClusterProxyDefaults().catch(() => null)
+    if (defaults && isShown()) setClusterDefaults(defaults)
+  }, [])
+  const refresh = useBlockReads(read, () => {
+    setAvailable(null); setLoadError(null); setDatasources([]); setClusterDefaults(null)
+    closeForm()
+  })
+
+  return { available, loadError, datasources, clusterDefaults, refresh }
+}
+
+export function useTelemetryDatasources() {
+  const requests = useDatasourceRequests()
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<TelemetryDatasource | null>(null)
   const [form, setForm] = useState<DatasourceFormValues>(() => initialFormValues(null, null))
@@ -176,19 +191,12 @@ export function useTelemetryDatasources() {
   /** The datasource whose Delete waits for a yes. */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
-  const refresh = useCallback(async () => {
-    try { setDatasources(await listTelemetryDatasources()); setLoadError(null); setAvailable(true) }
-    catch (err) {
-      if (isHiddenStatus(err)) { setLoadError(null); setAvailable(false) }
-      else { setLoadError(LOAD_FAILED_LINE); setAvailable(true) }
-      return
-    }
-    const { defaults, creds } = await loadExtras()
-    if (defaults) setClusterDefaults(defaults)
-    setCredentials(creds)
-  }, [])
+  const { credentials, setCredentials } = useFormCredentials(showForm)
 
-  useEffect(() => { void refresh() }, [refresh])
+  const { available, loadError, datasources, clusterDefaults, refresh } = useDatasourceRows(() => {
+    setShowForm(false); setEditing(null); setStatusMsg(null)
+    setTestResults({}); setDeleteConflict(null); setPendingDeleteId(null)
+  })
 
   const openForm = (ds: TelemetryDatasource | null) => {
     setPendingDeleteId(null); setEditing(ds); setForm(initialFormValues(ds, clusterDefaults)); setShowForm(true); setStatusMsg(null)

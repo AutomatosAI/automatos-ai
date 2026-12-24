@@ -34,6 +34,12 @@ from core.auth.dependencies import RequestContext
 from core.auth.super_admin import require_super_admin
 from core.auth.workspace_admin import require_workspace_admin
 from api.dashboard_efficiency import agent_utilisation, completion_rate, efficiency_report
+from modules.tools.discovery.handlers_analytics_enhanced import (
+    NO_RUNS, RANKING_LIMIT_DEFAULT, _completion_sla, _overall_sla, _ranked, _ranking_rows, _response_sla,
+    error_rate_entry,
+)
+from modules.tools.discovery.workspace_runs import FAILED, run_figures, runs_of
+from services.llm_usage.reads import is_a_call, period_start
 
 logger = logging.getLogger(__name__)
 # PRD-143 S6: observability tier — router-wide super-admin lock (fail-closed).
@@ -381,10 +387,8 @@ def get_primitive_health(
     are ALWAYS returned — the closed set comes from
     ``heartbeat_service.PRIMITIVE_NAMES`` (single source of truth).
 
-    Index path: ``ix_heartbeat_results_workspace_id`` +
-    ``ix_heartbeat_results_created_at`` cover the workspace filter +
-    ``ORDER BY created_at DESC`` — no full-table scan. The ``findings->0``
-    JSONB extraction runs only on the workspace-narrowed slice.
+    Every chat turn adds a check, so each primitive's latest is looked up on its
+    own, through ``ix_heartbeat_results_primitive``: one row read per primitive.
 
     Returns ``{primitives: [{name, status, last_checked}], generated_at}``;
     ``status`` is one of ``{green, degraded, down, unknown}``.
@@ -394,24 +398,26 @@ def get_primitive_health(
     rows = db.execute(
         text(
             """
-            SELECT
-                findings->0->>'primitive' AS primitive,
-                findings->0->>'status'    AS status,
-                findings->0->>'detail'    AS detail,
-                created_at
-            FROM heartbeat_results
-            WHERE workspace_id = :ws_id
-              AND findings->0->>'finding_type' = 'primitive_check'
-            ORDER BY created_at DESC
+            SELECT newest.primitive, newest.status, newest.created_at
+            FROM unnest(CAST(:names AS text[])) AS wanted(name)
+            CROSS JOIN LATERAL (
+                SELECT findings->0->>'primitive' AS primitive,
+                       findings->0->>'status' AS status,
+                       created_at
+                FROM heartbeat_results
+                WHERE workspace_id = :ws_id
+                  AND findings->0->>'finding_type' = 'primitive_check'
+                  AND findings->0->>'primitive' = wanted.name
+                ORDER BY created_at DESC
+                LIMIT 1
+            ) AS newest
             """
         ),
-        {"ws_id": str(ctx.workspace_id)},
+        {"ws_id": str(ctx.workspace_id), "names": sorted(PRIMITIVE_NAMES)},
     ).fetchall()
 
-    # Latest-wins: rows arrive DESC, so the FIRST row per primitive is the
-    # latest finding. Ignore primitive names outside the canonical closed set
-    # (the writer rejects them, but a defence-in-depth filter keeps drift out
-    # of the tile if a row ever leaks in via direct SQL).
+    # The first row of a primitive is its latest. A name outside the closed set
+    # (the writer rejects one) never reaches the tile.
     latest: Dict[str, Dict[str, Any]] = {}
     for r in rows:
         primitive = r.primitive
@@ -852,63 +858,22 @@ def get_system_load_trend(ctx: RequestContext = Depends(get_request_context_hybr
         }
 
 def _get_error_rate_by_agent_type_executed(db, ws):
-    """Per-agent-type totals, failures, error rate and status from workflow and mission executions."""
-    # --- Legacy: Join WorkflowExecution with Agent ---
-    wf_rows = (
-        db.query(
-            Agent.agent_type,
-            func.count(WorkflowExecution.id).label('total'),
-            func.count(WorkflowExecution.id).filter(
-                WorkflowExecution.status == 'failed'
-            ).label('failed'),
-        )
-        .join(Agent, WorkflowExecution.agent_id == Agent.id)
-        .filter(WorkflowExecution.workspace_id == ws)
+    """Per agent type: the runs that started, how many failed, the error rate and its status. The runs are the ones
+    ``platform_get_error_rates`` counts, of every day so far."""
+    runs = runs_of(ws)
+    rows = (
+        db.query(Agent.agent_type, func.count(), func.count().filter(runs.c.status == FAILED))
+        .select_from(runs)
+        .join(Agent, runs.c.agent_id == Agent.id)
+        .filter(runs.c.started_at.isnot(None))
         .group_by(Agent.agent_type)
         .all()
     )
-
-    error_rates: Dict[str, Any] = {}
-    for agent_type, total, failed in wf_rows:
-        key = agent_type or "unknown"
-        error_rates[key] = {"total_executions": total, "failed_executions": failed}
-
-    # --- PRD-125 Phase 2: Mission tasks by assigned agent type ---
-    m_rows = (
-        db.query(
-            Agent.agent_type,
-            func.count(OrchestrationTask.id).label('total'),
-            func.count(OrchestrationTask.id).filter(
-                OrchestrationTask.state == TaskState.FAILED.value
-            ).label('failed'),
-        )
-        .join(Agent, OrchestrationTask.assigned_agent_id == Agent.id)
-        .join(OrchestrationRun, OrchestrationTask.run_id == OrchestrationRun.id)
-        .filter(OrchestrationRun.workspace_id == ws)
-        .group_by(Agent.agent_type)
-        .all()
-    )
-
-    for agent_type, total, failed in m_rows:
-        key = agent_type or "unknown"
-        if key in error_rates:
-            error_rates[key]["total_executions"] += total
-            error_rates[key]["failed_executions"] += failed
-        else:
-            error_rates[key] = {"total_executions": total, "failed_executions": failed}
-
-    # Compute rates
-    for data in error_rates.values():
-        total = data["total_executions"]
-        failed = data["failed_executions"]
-        rate = round((failed / total * 100) if total > 0 else 0, 1)
-        data["error_rate"] = rate
-        data["status"] = "good" if rate < 5 else "warning" if rate < 10 else "critical"
-    return error_rates
+    return {agent_type or "unknown": error_rate_entry(total, failed) for agent_type, total, failed in rows}
 
 
 def _get_error_rate_by_agent_type_idle(db, ws, error_rates):
-    """Add the workspace's agent counts, including agent types with no executions."""
+    """Add the workspace's agent counts, including agent types with no executions: those have no error rate."""
     # Include agent types with no executions
     agent_types = db.query(Agent.agent_type, func.count().label('total')).filter(
         Agent.workspace_id == ws
@@ -918,11 +883,11 @@ def _get_error_rate_by_agent_type_idle(db, ws, error_rates):
         key = agent_type or "unknown"
         if key not in error_rates:
             error_rates[key] = {
-                "error_rate": 0,
+                "error_rate": None,
                 "total_executions": 0,
                 "failed_executions": 0,
                 "total_agents": agent_count,
-                "status": "good"
+                "status": NO_RUNS
             }
         else:
             error_rates[key]["total_agents"] = agent_count
@@ -931,7 +896,7 @@ def _get_error_rate_by_agent_type_idle(db, ws, error_rates):
 
 @router.get("/dashboard/error-rate-by-type")
 def get_error_rate_by_agent_type(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get error rate breakdown by agent type (UNION: workflows + missions)"""
+    """Error rate by agent type, over Playbook runs, tickets and legacy workflow runs."""
     try:
         ws = ctx.workspace_id
 
@@ -1065,7 +1030,6 @@ def get_cost_per_execution(ctx: RequestContext = Depends(get_request_context_hyb
         from sqlalchemy import cast, Date
 
         # Last 30 days: SUM(total_cost) and COUNT(DISTINCT execution_id) grouped by date
-        thirty_days_ago = datetime.now() - timedelta(days=30)
         rows = (
             db.query(
                 cast(LLMUsage.created_at, Date).label('date'),
@@ -1075,7 +1039,8 @@ def get_cost_per_execution(ctx: RequestContext = Depends(get_request_context_hyb
             )
             .filter(
                 LLMUsage.workspace_id == ctx.workspace_id,
-                LLMUsage.created_at >= thirty_days_ago,
+                LLMUsage.created_at >= period_start("30d"),
+                is_a_call(),
             )
             .group_by(cast(LLMUsage.created_at, Date))
             .order_by(cast(LLMUsage.created_at, Date))
@@ -1121,7 +1086,6 @@ def get_peak_usage_hours(ctx: RequestContext = Depends(get_request_context_hybri
         from sqlalchemy import extract
 
         # Count LLM requests grouped by hour of day (last 30 days)
-        thirty_days_ago = datetime.now() - timedelta(days=30)
         rows = (
             db.query(
                 extract('hour', LLMUsage.created_at).label('hour'),
@@ -1130,7 +1094,8 @@ def get_peak_usage_hours(ctx: RequestContext = Depends(get_request_context_hybri
             )
             .filter(
                 LLMUsage.workspace_id == ctx.workspace_id,
-                LLMUsage.created_at >= thirty_days_ago,
+                LLMUsage.created_at >= period_start("30d"),
+                is_a_call(),
             )
             .group_by(extract('hour', LLMUsage.created_at))
             .all()
@@ -1261,10 +1226,10 @@ def get_predictive_alerts(ctx: RequestContext = Depends(get_request_context_hybr
             })
         
         # Predict API rate limits — use real request count from last hour
-        last_hour = datetime.now() - timedelta(hours=1)
         current_api_rate = db.query(func.count(LLMUsage.id)).filter(
             LLMUsage.workspace_id == ctx.workspace_id,
-            LLMUsage.created_at >= last_hour,
+            LLMUsage.created_at >= period_start("1h"),
+            is_a_call(),
         ).scalar() or 0
         if current_api_rate > 1000:
             alerts.append({
@@ -1287,185 +1252,44 @@ def get_predictive_alerts(ctx: RequestContext = Depends(get_request_context_hybr
         logger.error(f"Error generating predictive alerts: {e}")
         return {"predictive_alerts": [], "alerts_count": 0}
 
-def _get_agent_ranking_entry(db, ctx, agent):
-    """One agent's ranking entry from its real execution stats."""
-    from sqlalchemy import extract
-    
-    # Real execution stats for this agent
-    total = db.query(func.count(WorkflowExecution.id)).filter(
-        WorkflowExecution.agent_id == agent.id,
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-    ).scalar() or 0
-
-    successful = db.query(func.count(WorkflowExecution.id)).filter(
-        WorkflowExecution.agent_id == agent.id,
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.status == 'completed',
-    ).scalar() or 0
-
-    success_rate = round((successful / total * 100) if total > 0 else 0, 1)
-
-    # Average duration in seconds
-    avg_duration_sec = db.query(
-        func.avg(
-            extract('epoch', WorkflowExecution.completed_at) -
-            extract('epoch', WorkflowExecution.started_at)
-        )
-    ).filter(
-        WorkflowExecution.agent_id == agent.id,
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.status == 'completed',
-        WorkflowExecution.completed_at.isnot(None),
-        WorkflowExecution.started_at.isnot(None),
-    ).scalar() or 0
-
-    avg_response_time = round(float(avg_duration_sec), 2)
-
-    # Composite score: success_rate weighted most, then speed, then volume
-    speed_score = max(0, 100 - avg_response_time * 10)
-    volume_score = min(100, total / 5) if total > 0 else 0
-    score = round(success_rate * 0.5 + speed_score * 0.3 + volume_score * 0.2, 1)
-
-    return {
-        "agent_id": agent.id,
-        "name": agent.name,
-        "agent_type": agent.agent_type,
-        "performance_score": score,
-        "success_rate": success_rate,
-        "avg_response_time": avg_response_time,
-        "tasks_completed": total,
-        "rank": 0,
-    }
-
-
 @router.get("/performance/agent-ranking")
 def get_agent_ranking(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get agent performance ranking from real execution data"""
+    """The active agents ranked by their score, over the runs ``platform_get_agent_ranking`` counts.
+
+    An agent with no finished run has a null success rate. With no finished run at all, no one is scored or named best.
+    """
     try:
-        agents = db.query(Agent).filter(
-            Agent.workspace_id == ctx.workspace_id,
-            Agent.status == 'active',
-        ).all()
-
-        agent_rankings = []
-        for agent in agents:
-            agent_rankings.append(_get_agent_ranking_entry(db, ctx, agent))
-
-        agent_rankings.sort(key=lambda x: x["performance_score"], reverse=True)
-        for i, entry in enumerate(agent_rankings):
-            entry["rank"] = i + 1
-
+        rankings = _ranked(_ranking_rows(db, ctx.workspace_id), "performance_score")
+        measured = any(entry["success_rate"] is not None for entry in rankings)
+        if not measured:
+            rankings = [{**entry, "performance_score": None} for entry in rankings]
         return {
-            "agent_rankings": agent_rankings[:20],
-            "total_agents": len(agents),
-            "top_performer": agent_rankings[0] if agent_rankings else None,
+            "agent_rankings": rankings[:RANKING_LIMIT_DEFAULT],
+            "total_agents": len(rankings),
+            "top_performer": rankings[0] if measured else None,
             "average_score": round(
-                sum(a["performance_score"] for a in agent_rankings) / len(agent_rankings), 1
-            ) if agent_rankings else 0,
+                sum(entry["performance_score"] for entry in rankings) / len(rankings), 1
+            ) if measured else None,
         }
 
-    except Exception as e:
-        logger.error(f"Error generating agent ranking: {e}")
+    except Exception:
+        logger.exception("Error generating agent ranking")
         return {"agent_rankings": [], "total_agents": 0}
-
-def _get_sla_compliance_measures(db, ctx):
-    """Completion rate, failed count and average execution seconds over the last 30 days."""
-    from sqlalchemy import extract
-
-    thirty_days_ago = datetime.now() - timedelta(days=30)
-    
-    # --- Task completion rate ---
-    total_executions = db.query(func.count(WorkflowExecution.id)).filter(
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.started_at >= thirty_days_ago,
-    ).scalar() or 0
-
-    completed = db.query(func.count(WorkflowExecution.id)).filter(
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.status == 'completed',
-        WorkflowExecution.started_at >= thirty_days_ago,
-    ).scalar() or 0
-
-    failed = db.query(func.count(WorkflowExecution.id)).filter(
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.status == 'failed',
-        WorkflowExecution.started_at >= thirty_days_ago,
-    ).scalar() or 0
-
-    completion_rate = round((completed / total_executions * 100) if total_executions > 0 else 0, 1)
-
-    # --- Average execution time (seconds) ---
-    avg_exec_sec = db.query(
-        func.avg(
-            extract('epoch', WorkflowExecution.completed_at) -
-            extract('epoch', WorkflowExecution.started_at)
-        )
-    ).filter(
-        WorkflowExecution.workspace_id == ctx.workspace_id,
-        WorkflowExecution.status == 'completed',
-        WorkflowExecution.completed_at.isnot(None),
-        WorkflowExecution.started_at.isnot(None),
-        WorkflowExecution.started_at >= thirty_days_ago,
-    ).scalar() or 0
-
-    avg_exec_sec = round(float(avg_exec_sec), 2)
-    return completion_rate, failed, avg_exec_sec
-
-
-def _get_sla_compliance_overall(sla_metrics):
-    """Overall compliance, status and colour from the metrics that have real data."""
-    # Overall compliance from metrics that have real data
-    real_rates = [
-        m["compliance_rate"] for m in sla_metrics.values()
-        if isinstance(m.get("compliance_rate"), (int, float))
-    ]
-    overall_compliance = round(sum(real_rates) / len(real_rates), 1) if real_rates else 0
-
-    if overall_compliance >= 95:
-        overall_status, status_color = "excellent", "green"
-    elif overall_compliance >= 85:
-        overall_status, status_color = "good", "blue"
-    elif overall_compliance >= 75:
-        overall_status, status_color = "warning", "yellow"
-    else:
-        overall_status, status_color = "critical", "red"
-    return overall_compliance, overall_status, status_color
 
 
 @router.get("/performance/sla-compliance")
 def get_sla_compliance(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get SLA compliance from real execution and usage data"""
+    """SLA compliance of the last 30 days' runs, as ``platform_get_sla_compliance`` works it out.
+
+    What no finished run could show is null, with the status ``no_runs``: it is not a poor result.
+    """
     try:
-        completion_rate, failed, avg_exec_sec = _get_sla_compliance_measures(db, ctx)
+        runs = run_figures(db, ctx.workspace_id, period_start("30d"))
+        sla_metrics = {"task_completion": _completion_sla(runs), "response_time": _response_sla(runs)}
+        return {**_overall_sla(sla_metrics), "sla_metrics": sla_metrics, "reporting_period": "Last 30 days"}
 
-        sla_metrics = {
-            "task_completion": {
-                "sla_target": 95.0,
-                "current_rate": completion_rate,
-                "compliance_rate": round(min(completion_rate / 95.0 * 100, 100), 1) if completion_rate > 0 else 0,
-                "status": "excellent" if completion_rate >= 95 else "good" if completion_rate >= 85 else "warning",
-                "failed_tasks": failed,
-            },
-            "response_time": {
-                "sla_target": 120.0,
-                "current_average": avg_exec_sec,
-                "compliance_rate": round(min(120.0 / max(avg_exec_sec, 0.01) * 100, 100), 1) if avg_exec_sec > 0 else 100,
-                "status": "good" if avg_exec_sec <= 120 else "warning",
-            },
-        }
-
-        overall_compliance, overall_status, status_color = _get_sla_compliance_overall(sla_metrics)
-
-        return {
-            "overall_compliance": overall_compliance,
-            "overall_status": overall_status,
-            "status_color": status_color,
-            "sla_metrics": sla_metrics,
-            "reporting_period": "Last 30 days",
-        }
-
-    except Exception as e:
-        logger.error(f"Error getting SLA compliance: {e}")
+    except Exception:
+        logger.exception("Error getting SLA compliance")
         return {"overall_compliance": 0, "overall_status": "unknown", "sla_metrics": {}}
 
 # ==== COMBINED DASHBOARD METRICS ENDPOINT ====

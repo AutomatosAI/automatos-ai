@@ -59,7 +59,7 @@ function watchGets(page: Page): string[] {
 /** Opens the page once the app has run, and checks it met none of the theme host under `core`'s style. */
 async function expectNoThemeHost(page: Page, core: CoreStyle): Promise<void> {
   // The app's first GET of its workspace: the client has mounted, so the host's effect has run.
-  const appRan = page.waitForResponse((response) => response.url().endsWith(WORKSPACE_PATH) && response.request().method() === 'GET')
+  const appRan = page.waitForResponse((response) => new URL(response.url()).pathname === WORKSPACE_PATH && response.request().method() === 'GET')
   const gets = watchGets(page)
   const choiceChecked = page.waitForResponse((response) => new URL(response.url()).pathname === ACTIVE_PATH && response.request().method() === 'GET')
   await page.goto(THEME_E2E_PATH)

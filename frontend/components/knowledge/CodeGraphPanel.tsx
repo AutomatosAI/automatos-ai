@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { FigureLine } from '@/components/shared/figure-line'
+import { useWorkspace } from '@/hooks/use-workspace'
 import { apiClient } from "@/lib/api-client"
 import { AddProjectDialog } from './add-project-dialog'
 import { DeleteProjectQuestion } from './delete-questions'
@@ -55,7 +56,14 @@ interface CodeGraphPanelProps {
   readonly onIndexOpenChange: (open: boolean) => void
 }
 
+/**
+ * The workspace's indexed repositories, and the search and questions over them. They are read once the workspace is
+ * known. When the person switches workspace with the panel open, everything of the last one goes at once and the new
+ * one's projects are read; an answer for the last one that comes late is dropped.
+ */
 export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelProps) {
+  const { workspaceId, loading: workspaceLoading } = useWorkspace()
+  const shownWorkspace = useRef(workspaceId)
   const [activeTab, setActiveTab] = useState('projects')
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(false)
@@ -77,10 +85,32 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
   const [nlAnswer, setNlAnswer] = useState<{ answer: string; query_type: string; results: any[] } | null>(null)
   const [nlLoading, setNlLoading] = useState(false)
 
-  // Load projects on mount
+  /** Called when something is asked: the check it returns says whether that workspace is still the one on screen. */
+  const askingForShown = () => {
+    const askedFor = shownWorkspace.current
+    return () => shownWorkspace.current === askedFor
+  }
+
+  const forgetWorkspace = () => {
+    setProjects([])
+    setSelectedProject('')
+    setDeleting(null)
+    setSearchQuery('')
+    setSearchResults([])
+    setSearching(false)
+    setNlQuestion('')
+    setNlAnswer(null)
+    setNlLoading(false)
+  }
+
   useEffect(() => {
+    if (workspaceLoading) return
+    if (shownWorkspace.current !== workspaceId) {
+      shownWorkspace.current = workspaceId
+      forgetWorkspace()
+    }
     loadProjects()
-  }, [])
+  }, [workspaceId, workspaceLoading])
 
   // Poll for indexing progress — reload projects every 5s while any project is indexing
   useEffect(() => {
@@ -88,9 +118,10 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
     if (!hasIndexing) return
 
     const interval = setInterval(async () => {
+      const stillShown = askingForShown()
       try {
         const data = await apiClient.codegraphListProjects()
-        if (data) setProjects(data)
+        if (data && stillShown()) setProjects(data)
       } catch {
         // Silently ignore polling errors
       }
@@ -100,24 +131,25 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
   }, [projects])
 
   const loadProjects = async () => {
+    const stillShown = askingForShown()
     try {
       setLoading(true)
       setProjectsRead('reading')
       setError(null)
       const data = await apiClient.codegraphListProjects()
+      if (!stillShown()) return
       setProjects(data || [])
       setProjectsRead('read')
-      
+
       // Auto-select first project
-      if (data && data.length > 0 && !selectedProject) {
-        setSelectedProject(data[0].name)
-      }
+      if (data && data.length > 0) setSelectedProject((selected) => selected || data[0].name)
     } catch (e: any) {
+      if (!stillShown()) return
       setProjectsRead('failed')
       setError(e?.message || 'Failed to load projects')
       console.error('Error loading projects:', e)
     } finally {
-      setLoading(false)
+      if (stillShown()) setLoading(false)
     }
   }
 
@@ -127,6 +159,7 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
       return
     }
 
+    const stillShown = askingForShown()
     try {
       setSearching(true)
       setError(null)
@@ -147,14 +180,16 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
         })
       }
       
+      if (!stillShown()) return
       setSearchResults(data.results || [])
       setSearchTime(data.execution_time_ms || 0)
       
     } catch (e: any) {
+      if (!stillShown()) return
       setError(e?.message || 'Search failed')
       console.error('Error searching:', e)
     } finally {
-      setSearching(false)
+      if (stillShown()) setSearching(false)
     }
   }
 
@@ -164,15 +199,16 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
     const proj = projects.find(p => p.name === selectedProject)
     if (!proj) return
 
+    const stillShown = askingForShown()
     setNlLoading(true)
     setNlAnswer(null)
     try {
       const data = await apiClient.codegraphAskQuestion(proj.id, nlQuestion)
-      setNlAnswer(data)
+      if (stillShown()) setNlAnswer(data)
     } catch (e: any) {
-      setError(e?.message || 'Code question failed')
+      if (stillShown()) setError(e?.message || 'Code question failed')
     } finally {
-      setNlLoading(false)
+      if (stillShown()) setNlLoading(false)
     }
   }
 
@@ -188,6 +224,7 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
   }
 
   const handleReindex = async (projectId: number) => {
+    const stillShown = askingForShown()
     try {
       setError(null)
       // Optimistically show indexing status immediately
@@ -195,6 +232,7 @@ export function CodeGraphPanel({ indexOpen, onIndexOpenChange }: CodeGraphPanelP
       await apiClient.codegraphReindexProject(projectId)
       // Polling useEffect will auto-refresh while status === 'indexing'
     } catch (e: any) {
+      if (!stillShown()) return
       setError(e?.message || 'Failed to re-index project')
       console.error('Error re-indexing:', e)
       await loadProjects() // Reload to get real status on error

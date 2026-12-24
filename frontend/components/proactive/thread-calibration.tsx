@@ -9,7 +9,7 @@
  * post through useAnswerCalibration, and only while the view's own calibration is this one (it is the person's) and
  * the server offers calibration; otherwise the card shows its lines without them. Something's off sends "Something's
  * off" as the person's own message through the reply-chip path (reply-chip-event.ts), as a chip does, and the lines
- * stay rejectable; a read-only chat has no composer, so there it is disabled. An answer's note (a line kept out of
+ * stay rejectable; it is disabled on a theme's page that has nowhere to send it. An answer's note (a line kept out of
  * memory) shows under the card. No percentage anywhere: each line says where it came from as a count.
  */
 import { useAnswerCalibration, useCalibrationView } from '@/hooks/use-calibration'
@@ -25,7 +25,7 @@ const LOG_PREFIX = '[proactive]'
 export interface ThreadCalibrationProps {
   readonly chatId: string
   readonly calibration: Calibration
-  /** A read-only chat has no composer to send "Something's off" through. */
+  /** The page has nowhere to send "Something's off" (a theme's ReplyExtras without `onReply`). */
   readonly isReadonly?: boolean
   /**
    * Sends "Something's off" as the person's message; false when it was not sent. By default Studio's composer takes it

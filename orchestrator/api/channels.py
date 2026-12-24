@@ -52,6 +52,7 @@ from channels.drivers import (
     get_driver,
     list_platforms,
 )
+from services.readiness import service as readiness
 from services.workspace_webhook_address import channel_webhook_address
 from services.ingress_gate import (  # PRD-225 US-006: per-channel trust gate
     TRIGGER_MODES,
@@ -405,6 +406,7 @@ async def connect_channel_for_workspace(
     # If verify failed, persist the error and bail — no point installing
     # webhooks or starting polling against creds we know don't work.
     _save_verify_outcome(db, str(conn_id), verify_result)
+    readiness.forget(workspace_id)
     if not verify_result.ok:
         return {
             "id": str(conn_id),
@@ -421,6 +423,7 @@ async def connect_channel_for_workspace(
         webhook_url, install_result = await _install_connect_webhook(
             db, driver, conn_id, workspace_id, platform, config,
         )
+        readiness.forget(workspace_id)  # a webhook that could not be set changed the row's status again
     elif requested_mode == "polling":
         await apply_polling_change(str(conn_id))
 
@@ -522,6 +525,7 @@ def update_channel(
                 params,
             )
         db.commit()
+        readiness.forget(ctx.workspace_id)
 
     return {"status": "updated"}
 
@@ -583,6 +587,7 @@ async def delete_channel(
     if is_shared_app(config):  # PRD-314: recorded in the transaction that removes the row
         record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
     db.commit()
+    readiness.forget(ctx.workspace_id)
     await apply_polling_change(channel_id)
 
     logger.info("Deleted channel connection %s", channel_id)
@@ -670,6 +675,7 @@ async def test_channel(
         verify_result = VerifyResult(ok=False, error=f"driver raised: {exc}")
 
     _save_verify_outcome(db, channel_id, verify_result, tested=True)
+    readiness.forget(ctx.workspace_id)
     return _verify_result_dict(verify_result, config)
 
 
@@ -703,6 +709,7 @@ async def start_channel(
         logger.exception("Failed to start channel %s", channel_id)
         raise HTTPException(500, "Internal server error") from e
 
+    readiness.forget(ctx.workspace_id)
     await apply_polling_change(channel_id)
     return {"status": "started"}
 
@@ -735,6 +742,7 @@ async def stop_channel(
         logger.exception("Failed to stop channel %s", channel_id)
         raise HTTPException(500, "Internal server error") from e
 
+    readiness.forget(ctx.workspace_id)
     await apply_polling_change(channel_id)
     return {"status": "stopped"}
 

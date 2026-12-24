@@ -231,7 +231,7 @@ The `AnalyticsRecommendations` system analyzes usage patterns to suggest cost-sa
 - **Recommendation Types**: Includes `cost`, `performance`, `document`, and `quota` optimizations [frontend/components/analytics/analytics-recommendations.tsx:20-20]().
 - **Impact Assessment**: Quantifies the potential benefit of an action (e.g., "Switch Agent X to a cheaper LLM") [frontend/components/analytics/analytics-recommendations.tsx:23-23]().
 - **Potential Savings**: The backend `Recommendation` model specifically tracks `potential_savings` to prioritize optimizations [orchestrator/api/llm_analytics.py:91-91]().
-- **Frontend Display**: The `AnalyticsRecommendations` component [frontend/components/analytics/analytics-recommendations.tsx:73-167]() displays these recommendations with relevant icons, descriptions, and calls to action. It also allows users to dismiss recommendations [frontend/components/analytics/analytics-recommendations.tsx:75-76]().
+- **Frontend Display**: The `AnalyticsRecommendations` component [frontend/components/analytics/analytics-recommendations.tsx:73-167]() displays these recommendations with relevant icons, descriptions, and their impact. It also allows users to dismiss recommendations [frontend/components/analytics/analytics-recommendations.tsx:75-76]().
 
 Sources: [orchestrator/api/llm_analytics.py:87-94](), [frontend/components/analytics/analytics-recommendations.tsx:18-124](), [frontend/components/analytics/analytics-recommendations.tsx:73-167](), [frontend/components/analytics/analytics-recommendations.tsx:75-76]()
 

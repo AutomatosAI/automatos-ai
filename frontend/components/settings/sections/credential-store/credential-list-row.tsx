@@ -76,8 +76,7 @@ export function CredentialListRow({ row, type, readOnly }: CredentialListRowProp
   return (
     <li className="flex min-h-[68px] flex-wrap items-center gap-3.5 py-3" data-testid={`credential-${row.id}`}>
       <ToolLogo
-        logo={type?.logo || undefined} name={row.credential_type_display_name} size={MARK_SIZE}
-        fallbackIcon={type?.icon || undefined} showBackground
+        logo={type?.logo || undefined} name={row.credential_type_display_name} size={MARK_SIZE} showBackground
       />
       <div className="flex min-w-[10rem] flex-1 flex-col gap-0.5">
         <Link href={openCredentialHref(row.id)} className={cn('w-fit rounded-sm text-sm font-medium text-foreground hover:text-muted-foreground', FOCUS_RING)}>

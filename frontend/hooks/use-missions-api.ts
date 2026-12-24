@@ -5,8 +5,10 @@
  * use-reports-api.ts and use-board-tasks-api.ts.
  */
 
+import { useCallback, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
+import { TERMINAL_RUN_STATES } from '@/types/missions'
 import type {
   MissionListResponse,
   MissionDetailResponse,
@@ -61,13 +63,42 @@ export function useMissions(filters: MissionFilters = {}) {
 
 // ── Mission Detail ────────────────────────────────────────────
 
+const MISSION_POLL_MS = 10_000
+const FIELD_POLL_MS = 8_000
+
+/** When a query last got an answer, as react-query keeps it. */
+interface ReadAt {
+  readonly state: { readonly dataUpdatedAt: number }
+}
+
+function isFinished(mission: MissionDetailResponse | undefined): boolean {
+  return mission !== undefined && TERMINAL_RUN_STATES.includes(mission.state)
+}
+
+/**
+ * How often a Mission is read again: every ten seconds while it can still change. Its last events and its cost are
+ * written just after it finishes, so it is read once more after that, then left alone.
+ */
+function useMissionPoll() {
+  const finished = useRef<{ readonly id: string; readonly seenAt: number } | null>(null)
+  return useCallback((mission: MissionDetailResponse | undefined, { state }: ReadAt): number | false => {
+    if (mission === undefined || !isFinished(mission)) {
+      finished.current = null
+      return MISSION_POLL_MS
+    }
+    if (finished.current?.id !== mission.id) finished.current = { id: mission.id, seenAt: state.dataUpdatedAt }
+    return state.dataUpdatedAt > finished.current.seenAt ? false : MISSION_POLL_MS
+  }, [])
+}
+
 export function useMission(id: string | null) {
+  const poll = useMissionPoll()
   return useQuery<MissionDetailResponse>({
     queryKey: missionQueryKeys.detail(id!),
     queryFn: () => apiClient.request<MissionDetailResponse>(`/api/missions/${id}`),
     enabled: !!id,
     staleTime: 5_000,
-    refetchInterval: 10_000,
+    refetchInterval: poll,
   })
 }
 
@@ -143,14 +174,25 @@ export interface MissionFieldResponse {
 
 export type FieldScope = 'mission' | 'workspace'
 
+/**
+ * A Mission's field, read again while its Mission runs. Once the Mission (as `useMission` last read it) has finished,
+ * the field is read one last time and left alone. The workspace's field holds other Missions' work, so it is always
+ * read again.
+ */
 export function useMissionField(id: string | null, enabled = true, scope: FieldScope = 'mission') {
+  const queryClient = useQueryClient()
+  const poll = (_field: MissionFieldResponse | undefined, { state }: ReadAt): number | false => {
+    const mission = queryClient.getQueryState<MissionDetailResponse>(missionQueryKeys.detail(id!))
+    const settled = scope === 'mission' && mission !== undefined && isFinished(mission.data)
+    return settled && state.dataUpdatedAt > mission.dataUpdatedAt ? false : FIELD_POLL_MS
+  }
   return useQuery<MissionFieldResponse>({
     queryKey: [...missionQueryKeys.field(id!), scope],
     queryFn: () =>
       apiClient.request<MissionFieldResponse>(`/api/missions/${id}/field?scope=${scope}`),
     enabled: !!id && enabled,
     staleTime: 5_000,
-    refetchInterval: 8_000,
+    refetchInterval: poll,
   })
 }
 

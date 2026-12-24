@@ -109,3 +109,28 @@ describe('replyPreview', () => {
     expect(replyPreview(long).endsWith('…')).toBe(true)
   })
 })
+
+describe('toMessageViews, called again on every chunk of a reply', () => {
+  const answer = (parts: ShownMessage['parts']) =>
+    message('m3', { author: { type: 'agent', id: 7, name: 'Auto' }, replyTo: 'm1', pending: true, parts })
+
+  it('hands back the same view for a message that did not change', () => {
+    const saved = [message('m1'), message('m2', { replyTo: 'm1' })]
+    const before = toMessageViews([...saved, answer([{ type: 'text', text: 'Two' }])], 1)
+    const after = toMessageViews([...saved, answer([{ type: 'text', text: 'Two things' }])], 1)
+    expect(after[0]).toBe(before[0])
+    expect(after[1]).toBe(before[1])
+    expect(after[2].text).toBe('Two things')
+  })
+
+  it('makes the view again when the person, or the message it answers, is another one', () => {
+    const asked = message('m1')
+    const reply = message('m2', { replyTo: 'm1' })
+    expect(toMessageViews([asked, reply], null)[1]).toMatchObject({ mine: false, replyTo: { preview: 'text of m1' } })
+    expect(toMessageViews([asked, reply], 1)[1].mine).toBe(true)
+
+    const removed = message('m1', { parts: [{ type: 'removed' }] })
+    expect(toMessageViews([removed, reply], 1)[1].replyTo).toEqual({ id: 'm1', authorName: null, preview: REMOVED_MESSAGE })
+    expect(toMessageViews([reply], 1)[0].replyTo).toEqual({ id: 'm1', authorName: null, preview: null })
+  })
+})

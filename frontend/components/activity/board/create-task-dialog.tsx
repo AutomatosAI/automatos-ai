@@ -50,6 +50,8 @@ export function CreateTaskDialog({ open, onOpenChange }: CreateTaskDialogProps) 
   const planning = useTaskPlanning({ title, description, setTitle, setPriority, setStep })
   const { data: agents = [] } = useAssignableAgents()
   const { refinedData } = planning
+  // The AI's version is filed from its own preview; back on the form, what the person sees there is.
+  const refined = step === 'refined' ? refinedData : null
 
   const resetForm = useCallback(() => {
     setStep('quick')
@@ -71,16 +73,16 @@ export function CreateTaskDialog({ open, onOpenChange }: CreateTaskDialogProps) 
   }, [onOpenChange, resetForm])
 
   const buildPayload = useCallback((): CreateTaskPayload => ({
-    title: refinedData?.title ?? title,
-    description: refinedData?.description ?? description,
-    priority: (refinedData?.priority as TaskPriority) ?? priority,
+    title: refined?.title ?? title,
+    description: refined?.description ?? description,
+    priority: (refined?.priority as TaskPriority) ?? priority,
     assigned_agent_id: agentId && agentId !== 'none' ? Number(agentId) : undefined,
-    tags: refinedData?.suggested_tags ?? (tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : []),
+    tags: refined?.suggested_tags ?? (tags ? tags.split(',').map((t) => t.trim()).filter(Boolean) : []),
     review_mode: reviewMode,
     raw_prompt: description,
-    planning_data: refinedData ?? undefined,
+    planning_data: refined ?? undefined,
     attachment_ids: files.attachments.map((a) => a.attachment_id),  // PRD-127
-  }), [title, description, priority, agentId, tags, reviewMode, refinedData, files.attachments])
+  }), [title, description, priority, agentId, tags, reviewMode, refined, files.attachments])
 
   const assigned = agentId !== 'none' ? (agents as any[]).find((a) => String(a.id) === agentId) : null
   const { submit, isSubmitting } = useCreateTaskSubmit({

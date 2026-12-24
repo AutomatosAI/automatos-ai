@@ -248,6 +248,8 @@ from api import themes_files
 from core.auth import step_up
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 import main
+from core.middleware.response_headers import ResponseHeadersMiddleware
+from starlette.datastructures import Headers
 
 def calls(dependant):
     out = []
@@ -256,10 +258,12 @@ def calls(dependant):
     return out
 
 def csp_after_app_headers(route_headers):
-    async def route(_request):
-        return Response(b"x", headers=route_headers)
-    response = asyncio.run(main.add_security_headers(None, route))
-    return response.headers.get("content-security-policy")
+    sent = []
+    async def send(message):
+        sent.append(message)
+    route = Response(b"x", headers=route_headers)
+    asyncio.run(ResponseHeadersMiddleware(route)({"type": "http"}, None, send))
+    return Headers(raw=sent[0]["headers"]).get("content-security-policy")
 
 served = collections.Counter()
 step_up_routes, gated = [], []

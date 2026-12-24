@@ -10,6 +10,8 @@ import { widgetsFromToolData } from '@/lib/chat/tool-widgets'
 import { usePageContext } from '@/lib/page-context'
 import { generateTitle } from '@/lib/utils'
 import { updateChatTitle } from '@/lib/chat/api'
+import { isLiveVoiceEntry } from '@/lib/chat/live-voice-turns'
+import { provenanceOf } from '@/lib/chat/message-text'
 import { apiClient } from '@/lib/api-client'
 import { useUser } from '@/lib/auth-hooks'
 import type { ChatMessage, VisibilityType, Artifact, AppUsage, RoutingInfo } from '@/types'
@@ -23,13 +25,14 @@ import { ScrollToLatest } from './scroll-to-latest'
 import { useLatestMessageScroll } from './use-latest-message-scroll'
 import { useCanvasOpeners } from './use-canvas-openers'
 import { useCodeCanvas } from './use-code-canvas'
+import { lazyPart } from './lazy-part'
+import { useKeptComposer } from './use-kept-composer'
 import { useKeptSlot } from './use-kept-slot'
 import { useToolSuggestions } from './use-tool-suggestions'
 import { useSetupRefresh } from './use-setup-refresh'
 
 // Widget Architecture (PRD-38.1)
 import { useWorkspaceStore } from '@/stores/workspace-store'
-import { Canvas } from '@/components/workspace'
 import { useWorkspace } from '@/components/workspace-provider'
 import { OnboardingOpener } from '@/components/onboarding/onboarding-opener'
 import { FirstRunCard } from '@/components/onboarding/first-run-card'
@@ -43,7 +46,6 @@ import { useCreateMission } from '@/hooks/use-missions-api'
 import { useAgents } from '@/hooks/use-agent-api'
 import { MissionCreatedCard } from '@/components/chatbot/mission-created-card'
 import { MissionSuggestionCard } from '@/components/proactive/mission-suggestion-with-presence' // PRD-268: the pinned suggestion hides while it is open
-import { CreateMissionModal } from '@/components/missions/create-mission-modal'
 
 // PRD-207 S5: Auto Live — the wave renders as the chat's ambient BACKGROUND
 // (alive only while someone speaks). Theme voice: the call is the host voice
@@ -58,14 +60,46 @@ import { useBoardEventStream } from '@/hooks/use-board-event-stream'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import { useIsMobile } from '@/hooks/use-mobile'
 
+function CanvasLoading() {
+  return (
+    <div className="flex h-full items-center justify-center" role="status" aria-label="Loading canvas">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+    </div>
+  )
+}
+
+// The canvas brings every widget with it (editor, tables, charts), so it is fetched when the first widget opens.
+const Canvas = lazyPart(
+  () => import('@/components/workspace').then((m) => m.Canvas),
+  CanvasLoading,
+  ({ onClose }) => onClose?.(),
+)
+const CreateMissionModal = lazyPart(
+  () => import('@/components/missions/create-mission-modal').then((m) => m.CreateMissionModal),
+  undefined,
+  ({ onOpenChange }) => onOpenChange(false),
+)
+
 /** PRD-315 5.6: the first-run card's place, above the box. It scrolls inside itself when it is tall. */
 const FIRST_RUN_CLASS = 'mb-3 flex max-h-[40vh] justify-center overflow-y-auto empty:hidden'
 
+/**
+ * Regenerate asks the newest question again, so only the reply that answers it offers that: the newest message, past
+ * any that Auto posted in the background. None does while a voice session's words come last: they answer what was just
+ * said aloud, which is not yet a message that can be asked again.
+ */
+function regenerableReplyId(messages: readonly ChatMessage[]): string | undefined {
+  const newest = [...messages].reverse().find((message) => !provenanceOf(message))
+  return newest && !isLiveVoiceEntry(newest) ? newest.id : undefined
+}
+
 export interface ChatProps {
+  /** Empty for a new chat, until the server names it. */
   id: string
+  /** A turn said which chat it belongs to: for a new chat, its first id. The chat stays mounted through it. */
+  onChatIdAssigned: (chatId: string) => void
   initialMessages?: ChatMessage[]
   initialVisibilityType?: VisibilityType
-  isReadonly?: boolean
   autoResume?: boolean
   initialLastContext?: AppUsage
   /** PRD-235 W2: open Code mode on this workspace-relative folder on mount (from /chat?repo=…) */
@@ -80,9 +114,9 @@ export interface ChatProps {
 
 export function Chat({
   id,
+  onChatIdAssigned,
   initialMessages = [],
   initialVisibilityType = 'private',
-  isReadonly = false,
   autoResume = false,
   initialLastContext,
   initialCodeRoot,
@@ -106,11 +140,6 @@ export function Chat({
   useEffect(() => {
     if (hasWidgets) setPhoneCanvasOpen(true)
   }, [hasWidgets])
-
-  // US-015: SSE event dispatchers for memory & workflow widgets
-  const dispatchMemoryInjected = useWorkspaceStore((s) => s.dispatchMemoryInjected)
-  const dispatchMemoryStored = useWorkspaceStore((s) => s.dispatchMemoryStored)
-  const dispatchWorkflowUpdate = useWorkspaceStore((s) => s.dispatchWorkflowUpdate)
 
   // PRD-82A: Mission mode + Plan mode
   const isMissionMode = useMissionStore((s) => s.isMissionMode)
@@ -138,7 +167,8 @@ export function Chat({
 
   // Plan → Mission launch state
   const [planMissionModalOpen, setPlanMissionModalOpen] = useState(false)
-  const [planMissionContent, setPlanMissionContent] = useState<{ goal: string; description: string } | null>(null)
+  // `launch` counts the launches: the form reads its first words once, so each plan gets a form of its own.
+  const [planMissionContent, setPlanMissionContent] = useState<{ goal: string; description: string; launch: number } | null>(null)
 
   // PRD-125 Phase 1: Mission suggestion from AutoBrain complexity detection
   const [missionSuggestion, setMissionSuggestion] = useState<{
@@ -151,7 +181,7 @@ export function Chat({
     // Extract first 2-3 sentences as goal, full content as description
     const sentences = content.split(/(?<=[.!?])\s+/).filter(Boolean)
     const goal = sentences.slice(0, 3).join(' ').slice(0, 200)
-    setPlanMissionContent({ goal, description: content })
+    setPlanMissionContent((previous) => ({ goal, description: content, launch: (previous?.launch ?? 0) + 1 }))
     setPlanMissionModalOpen(true)
   }, [])
 
@@ -168,16 +198,9 @@ export function Chat({
   // PRD-41: Get user for context-aware suggestions
   const { user } = useUser()
 
-  const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1920)
-
-  // Track window width
-  useEffect(() => {
-    const handleResize = () => setWindowWidth(window.innerWidth)
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
-  }, [])
-
   const [activeChatId, setActiveChatId] = useState(id)
+  // A new chat's id for the frames of its first reply: their handler was made before the id was known.
+  const activeChatIdRef = useRef(id)
 
   // PRD-207 S6 (closing a PRD-205 gap): the chat page subscribes to the SSE
   // lane so chat_changed reaches the useChat merge listener HERE — not only
@@ -214,18 +237,7 @@ export function Chat({
 
       // PRD-38.1: what the turn's tools returned opens on the canvas
       if (dataPart.type === 'tool-data' && dataPart.data) {
-        widgetsFromToolData(dataPart.data, activeChatId).forEach((widget) => addWidget(widget))
-      }
-
-      // US-015: Dispatch memory & workflow SSE events to workspace store
-      if (dataPart.type === 'memory-injected' && dataPart.data) {
-        dispatchMemoryInjected(dataPart.data)
-      }
-      if (dataPart.type === 'memory-stored' && dataPart.data) {
-        dispatchMemoryStored(dataPart.data)
-      }
-      if (dataPart.type === 'workflow-update' && dataPart.data) {
-        dispatchWorkflowUpdate(dataPart.data)
+        widgetsFromToolData(dataPart.data, activeChatIdRef.current).forEach((widget) => addWidget(widget))
       }
 
       // PRD-125 Phase 1: Mission suggestion from AutoBrain
@@ -238,10 +250,9 @@ export function Chat({
       }
     },
     onChatIdUpdate: (newChatId) => {
+      activeChatIdRef.current = newChatId
       setActiveChatId(newChatId)
-      // PRD-237: the session store is the channel to the page/tabs/widget —
-      // a draft becomes this conversation, every later turn is a no-op.
-      useChatSessionStore.getState().chatIdAssigned(newChatId)
+      onChatIdAssigned(newChatId)
     },
     onRoutingDecision: (info: RoutingInfo) => {
       // Store for correction API
@@ -377,6 +388,8 @@ export function Chat({
 
   const { openCode, openDocument, openDatabaseResult } = useCanvasOpeners(activeChatId)
 
+  const regenerableId = regenerableReplyId(messages)
+
   const isTyping = status === 'streaming'
   const hasSentMessage = messages.length > 0
 
@@ -395,9 +408,10 @@ export function Chat({
     setPhoneCanvasOpen(true)
   }
 
-  const drawComposer = (className: string) => (
+  // One message box for every layout below: its words and attachments stay when the layout changes.
+  const composer = useKeptComposer()
+  const composerBox = (
     <ChatComposer
-      className={className}
       firstRunSlot={firstRun.slot}
       onOpenCanvas={hasWidgets && isPhone ? () => setPhoneCanvasOpen(true) : undefined}
       suggestions={suggestions.bar}
@@ -426,6 +440,7 @@ export function Chat({
     <>
       <ChatStatusAnnouncer isBusy={isTyping} />
       {firstRun.host && createPortal(<FirstRunCard errorCode={errorCode} />, firstRun.host)}
+      {composer.host && createPortal(composerBox, composer.host)}
       {/* PRD-38.1: Widget Canvas Layout - shows when widgets exist */}
       {hasWidgets && (!isPhone || phoneCanvasOpen) && (
         <div className="fixed top-0 left-0 z-50 h-screen w-screen bg-background">
@@ -468,8 +483,7 @@ export function Chat({
                           message={message}
                           isLoading={isTyping && index === messages.length - 1}
                           setMessages={setMessages}
-                          regenerate={reload}
-                          isReadonly={isReadonly}
+                          regenerate={message.id === regenerableId ? reload : undefined}
                           onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
                           onCodeSelect={openCode}
@@ -509,7 +523,7 @@ export function Chat({
                   </div>
 
                   {/* Input at bottom of chat column */}
-                  {!isReadonly && drawComposer('relative w-full px-4 pb-4')}
+                  <div ref={composer.slot} className="relative w-full px-4 pb-4" />
                 </div>
               </div>
             </ResizablePanel>
@@ -559,8 +573,7 @@ export function Chat({
                             message={message}
                             isLoading={isTyping && index === messages.length - 1}
                             setMessages={setMessages}
-                            regenerate={reload}
-                            isReadonly={isReadonly}
+                            regenerate={message.id === regenerableId ? reload : undefined}
                             onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
                             onCodeSelect={openCode}
@@ -570,7 +583,7 @@ export function Chat({
                         ))}
                       </div>
                     </div>
-                    {!isReadonly && drawComposer('px-4 pb-4')}
+                    <div ref={composer.slot} className="px-4 pb-4" />
                   </div>
                 </div>
               </ResizablePanel>
@@ -659,7 +672,7 @@ export function Chat({
               </motion.div>
               )}
 
-              {drawComposer('w-full max-w-3xl md:max-w-4xl')}
+              <div ref={composer.slot} className="w-full max-w-3xl md:max-w-4xl" />
             </div>
           )}
 
@@ -680,24 +693,21 @@ export function Chat({
               <div className="mx-auto flex min-h-full min-w-0 max-w-4xl flex-col justify-end gap-4 px-4 py-4 md:gap-6 md:px-8">
 
                 {/* Messages */}
-                <AnimatePresence>
-                  {messages.map((message, index) => (
-                    <Message
-                      key={message.id}
-                      chatId={activeChatId}
-                      message={message}
-                      isLoading={isTyping && index === messages.length - 1}
-                      setMessages={setMessages}
-                      regenerate={reload}
-                      isReadonly={isReadonly}
-                      onArtifactSelect={handleArtifactSelect}
-                      onLaunchAsMission={handleLaunchPlanAsMission}
-                      onCodeSelect={openCode}
-                      onDocumentSelect={openDocument}
-                      onDatabaseSelect={openDatabaseResult}
-                    />
-                  ))}
-                </AnimatePresence>
+                {messages.map((message, index) => (
+                  <Message
+                    key={message.id}
+                    chatId={activeChatId}
+                    message={message}
+                    isLoading={isTyping && index === messages.length - 1}
+                    setMessages={setMessages}
+                    regenerate={message.id === regenerableId ? reload : undefined}
+                    onArtifactSelect={handleArtifactSelect}
+                    onLaunchAsMission={handleLaunchPlanAsMission}
+                    onCodeSelect={openCode}
+                    onDocumentSelect={openDocument}
+                    onDatabaseSelect={openDatabaseResult}
+                  />
+                ))}
 
                 {/* Typing indicator removed: we show "Thinking…" on the streaming message */}
 
@@ -735,20 +745,25 @@ export function Chat({
           <ScrollToLatest shown={!atLatest && hasSentMessage} onClick={goToLatest} />
 
           {/* Input Area */}
-          {!isReadonly && !showWelcomeCard && (
+          {!showWelcomeCard && (
             <div className="sticky bottom-0 z-10 bg-transparent backdrop-blur-none supports-[backdrop-filter]:bg-transparent border-0">
-              {drawComposer('mx-auto max-w-4xl px-4 py-4 md:px-8')}
+              <div ref={composer.slot} className="mx-auto max-w-4xl px-4 py-4 md:px-8" />
             </div>
           )}
         </div>
       )}
-      {/* Plan → Mission modal */}
-      <CreateMissionModal
-        open={planMissionModalOpen}
-        onOpenChange={setPlanMissionModalOpen}
-        initialGoal={planMissionContent?.goal}
-        initialDescription={planMissionContent?.description}
-      />
+      {/* Plan → Mission modal: fetched for the first plan, then kept. The wrapper holds only "could not be loaded". */}
+      {planMissionContent && (
+        <div className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-sm empty:hidden">
+          <CreateMissionModal
+            key={planMissionContent.launch}
+            open={planMissionModalOpen}
+            onOpenChange={setPlanMissionModalOpen}
+            initialGoal={planMissionContent.goal}
+            initialDescription={planMissionContent.description}
+          />
+        </div>
+      )}
     </>
   )
 }

@@ -10,13 +10,13 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
-from sqlalchemy import func, text
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import text
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
@@ -44,6 +44,7 @@ from services.brand_hooks import a_cards_answer_is_on_brand  # brand kit at gene
 from services.ticket_verdict import record_approval
 from core.services.ticket_reasons import MOVED_BY_YOU, SPEND_HOLD_KEY, with_review_reason
 from core.services.prompt_registry import collect_prompt_reads, live_prompt
+from services.board_task_cards import as_viewed, read_tickets
 from services.board_task_view import board_dict, enrich_with_agents
 from services.mission_card_key_view import as_the_caller_reads  # a key reads why a Mission stopped as one sentence
 from services.session_capability_gaps import card_assignment_warning  # F430: what a CLI agent cannot call
@@ -319,6 +320,9 @@ def list_tasks(
         None, ge=1, le=500,
         description="The board's view: every open ticket, whatever its age, and this many finished ones",
     ),
+    view: Optional[Literal["card"]] = Query(
+        None, description="'card': the light answer a board card needs, has_result in place of the result",
+    ),
 ):
     """List board tasks with optional filters.
 
@@ -326,20 +330,15 @@ def list_tasks(
     Review fell off it (9 of 33 showed while Needs you counted 33). With
     ``finished_limit`` every open ticket comes back and only Done, Cancelled and
     Closed are windowed, newest first; ``limit`` and ``offset`` then do not apply.
-    A plain ``def``: a synchronous session never runs on the event loop (F105).
+    ``view=card`` leaves the long texts out (services/board_task_cards.py).
+    A plain ``def``: a synchronous session never runs on the event loop (F105). It
+    answers a ready response, so that encoding a whole board stays off the loop too.
     """
     query = _filtered_tasks(db, ctx.workspace_id, status, agent_id, priority, parent_task_id, search)
     total = query.count()
-    if finished_limit:
-        open_tasks = query.filter(~BoardTask.status.in_(BOARD_FINISHED)).order_by(BoardTask.created_at.desc()).all()
-        finished = (query.filter(BoardTask.status.in_(BOARD_FINISHED))
-                    .order_by(func.coalesce(BoardTask.completed_at, BoardTask.updated_at).desc())
-                    .limit(finished_limit).all())
-        tasks = open_tasks + finished
-    else:
-        tasks = query.order_by(BoardTask.created_at.desc()).offset(offset).limit(limit).all()
+    tasks = read_tickets(query, view=view, limit=limit, offset=offset, finished_limit=finished_limit)
     served = enrich_with_agents(tasks, db, ctx.workspace_id, viewer_user_id=_viewer_user_id_for_tasks(db, ctx))
-    return {"tasks": as_the_caller_reads(db, ctx, served), "total": total}
+    return JSONResponse({"tasks": as_viewed(as_the_caller_reads(db, ctx, served), view), "total": total})
 
 
 def _viewer_user_id_for_tasks(db: Session, ctx: RequestContext) -> Optional[int]:
@@ -350,10 +349,6 @@ def _viewer_user_id_for_tasks(db: Session, ctx: RequestContext) -> Optional[int]
     if is_server_key(ctx):
         return None
     return resolve_user_pk(db, ctx)
-
-
-# F225: the board windows only these; every other ticket is open and always shown.
-BOARD_FINISHED = ("done", "cancelled", "closed")
 
 
 def _filtered_tasks(db: Session, workspace_id: Any, status: Optional[str], agent_id: Optional[int],
@@ -584,8 +579,6 @@ async def update_task(
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
     board_task_patch.patch_after_the_move(task, body, was, new_status)
     _notify_patch_mentions(db, ctx, task, body, prev_description=prev_description)
-    if new_status == "done":  # PRD-128: dispatch task_complete on terminal transition
-        await _dispatch_task_complete(db, ctx.workspace_id, task)
 
     # PRD-180 S1 (F090): push the mutation to subscribed Command Centres.
     # F118: a NOTIFY is delivered when its transaction commits — issue it before the commit
@@ -604,6 +597,7 @@ async def update_task(
         # claims 'assigned' tasks only, so re-assigning a running task is a no-op.
         notify_task_available(db, workspace_id=ctx.workspace_id, task_id=task.id)
     db.commit()
+    await _announce_done_by_hand(db, ctx.workspace_id, task, was, new_status)
     db.refresh(task)
 
     logger.info("[BoardTasks] Updated task %d", task.id)
@@ -1328,13 +1322,10 @@ async def update_task_status(
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
     task.lock_version = int(task.lock_version or 1) + 1
+    was = task.status
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason"))
     if moved is not None:
         return {**moved, "lock_version": int(task.lock_version or 1)}
-
-    # PRD-128: dispatch task_complete on drag-to-done transitions
-    if new_status == "done":
-        await _dispatch_task_complete(db, ctx.workspace_id, task)
 
     # PRD-180 S1 (F090): push the drag-and-drop status change to Command Centres.
     # F118: a NOTIFY is delivered when its transaction commits — issue it before the commit
@@ -1343,8 +1334,19 @@ async def update_task_status(
         event="status_changed",
     )
     db.commit()
+    await _announce_done_by_hand(db, ctx.workspace_id, task, was, new_status)
     db.refresh(task)
     return {"id": task.id, "status": task.status, "lock_version": task.lock_version}
+
+
+async def _announce_done_by_hand(db: Session, workspace_id: Any, task: BoardTask, was: str,
+                                 new_status: Optional[str]) -> None:
+    """PRD-128: ``task_complete`` for a ticket a person's PATCH or drag moved to Done; nothing for one that
+    was Done already. Called once the move is committed: the sends and the report can be slow, and the
+    ticket's row must not stay locked while they are awaited."""
+    if new_status == "done" and was != "done":
+        await _dispatch_task_complete(db, workspace_id, task)
+        db.commit()
 
 
 def _move_by_hand(db: Session, ctx: RequestContext, task: BoardTask, new_status: str,
@@ -2174,27 +2176,15 @@ def _launch_task_execution(
                 extra={"task_id": task_id},
             )
             try:
-                task = db.query(BoardTask).get(task_id)
-                if task and task.status == "in_progress":
-                    # PRD-161 S3: fail honestly — a crashed execution becomes
-                    # terminal 'failed', not a silent 'done' with an error blob.
-                    from core.llm.credit import plain_failure  # F197: plain words on the ticket
-
-                    task.status = "failed"
-                    task.error_message = plain_failure(e)[:500]
-                    task.completed_at = datetime.now(timezone.utc)
-                    db.commit()
-                    from services.rooms.ticket_handoff import notify_room_of_ticket_state
-
-                    notify_room_of_ticket_state(db, task, state="failed", detail=task.error_message)
-                    await _dispatch_task_failed(db, workspace_id, task)
-                    # Surface failures the same way successes are surfaced.
-                    await _auto_create_task_report(
-                        db, workspace_id, task,
-                        {"result": "", "tokens_used": 0},
-                    )
-                    db.commit()
+                db.rollback()  # what the crash left open; the writer below starts clean
+                # PRD-161 S3: a crashed run closes 'failed', through the one completion
+                # writer, which leaves a ticket another run holds by now alone (F209).
+                await finalize_board_task_run(
+                    db, task_id=task_id, workspace_id=workspace_id, agent_id=agent_id,
+                    run_id=run_id, exec_result={"status": "error", "error": str(e)},
+                )
             except Exception:
+                logger.exception("[BoardTasks] Task %d: its crashed run could not be closed", task_id)
                 db.rollback()
         finally:
             # PRD-171 F024: stop heartbeating the moment the run ends — the task

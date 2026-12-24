@@ -17,7 +17,7 @@
  */
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/deliverables',
@@ -91,6 +91,7 @@ async function openWidget(): Promise<void> {
     </>,
   )
   fireEvent.click(await screen.findByTitle('Ask Auto'))
+  await screen.findByPlaceholderText(WIDGET_PLACEHOLDER)
 }
 
 function widgetInput(): HTMLElement {
@@ -114,6 +115,11 @@ function hostWarnings(): unknown[][] {
 }
 
 let uninstallLayout: () => void
+
+// The panel is fetched apart from the button: fetched here first, so no test waits for the file.
+beforeAll(async () => {
+  await import('@/components/chatbot/chat-widget-panel')
+})
 
 beforeEach(() => {
   ;({ uninstall: uninstallLayout } = installLabelLayout(LABEL_BOX))

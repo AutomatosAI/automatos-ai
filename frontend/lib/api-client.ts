@@ -2720,30 +2720,6 @@ class ApiClient {
   }
 
   // ===== TOOLS / INTEGRATIONS ENDPOINTS =====
-  async getToolCategories() {
-    const stats = (await this.request('/api/tools/stats')) as any
-    const categories = stats?.categories || {}
-    // Return top 15 categories by app count (sorted descending)
-    // This keeps the category filter dropdown manageable (734 categories is unusable)
-    // Note: All apps remain fully searchable - this only limits the category filter options
-    const allCategories = Object.entries(categories)
-      .map(([name, count]) => ({ id: name, name, count: count as number }))
-      .sort((a, b) => b.count - a.count) // Sort by count descending (most popular first)
-      .slice(0, 15) // Take top 15 most popular categories
-    return allCategories
-  }
-
-  async getToolsStats() {
-    const stats = (await this.request('/api/tools/stats')) as any
-    return {
-      total_tools: stats?.total_apps ?? 0,
-      tools_available: stats?.total_actions ?? 0,
-      connected_apps: stats?.connected_apps ?? 0,
-      categories: stats?.categories ? Object.keys(stats.categories).length : 0,
-      last_synced: stats?.last_synced ?? null,
-    }
-  }
-
   async syncToolsCache(syncType: 'full' | 'incremental' = 'full') {
     // The finished job, or the one already running (a second Sync never starts another).
     return this.request<{

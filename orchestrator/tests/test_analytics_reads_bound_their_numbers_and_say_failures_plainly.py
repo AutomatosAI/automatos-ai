@@ -138,7 +138,7 @@ def test_the_ranking_reads_every_agents_figures_in_one_query_with_the_same_answe
     roaster = out["agent_rankings"][1]
     assert roaster == {"agent_id": ids["Roaster"], "name": "Roaster", "agent_type": "custom",
                        "performance_score": 33.5, "success_rate": 66.7, "avg_response_time": 90.0,
-                       "tasks_completed": 3, "rank": 2}
+                       "tasks_completed": 2, "rank": 2}
     assert (out["total_agents"], out["top_performer"]["name"], out["average_score"], out["ranked_by"]) == (
         3, "Barista", 45.8, "performance_score")
 

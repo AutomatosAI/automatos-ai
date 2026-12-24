@@ -518,6 +518,9 @@ HEARTBEAT_RESULTS_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_heartbeat_results_workspace_id ON heartbeat_results (workspace_id)",
     "CREATE INDEX IF NOT EXISTS ix_heartbeat_results_source ON heartbeat_results (source_type, source_id)",
     "CREATE INDEX IF NOT EXISTS ix_heartbeat_results_created_at ON heartbeat_results (created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_heartbeat_results_primitive "
+    "ON heartbeat_results (workspace_id, (findings->0->>'primitive'), created_at DESC) "
+    "WHERE findings->0->>'finding_type' = 'primitive_check'",
 )
 
 
@@ -526,11 +529,12 @@ def create_heartbeat_results() -> None:
 
     It has no SQLAlchemy model: prod gets it from
     alembic/versions/20260215_add_heartbeat_and_channels.py plus
-    wave1b_heartbeat_completion.py (objective_met, evidence_ref), and the fresh path
+    wave1b_heartbeat_completion.py (objective_met, evidence_ref) and
+    hot_reads_indexes_20261224.py (ix_heartbeat_results_primitive), and the fresh path
     (generate_schema_baseline: init_db() then the migration replay) builds it from
     those migrations. The test database runs no migration, so without this the
     real-DB tests of its readers (services/harness_metrics.py) have no table. Same
-    columns and indexes as the two migrations; tests/test_prd263_harness_metrics_realdb.py
+    columns and indexes as those migrations; tests/test_prd263_harness_metrics_realdb.py
     holds them together. Kept out of init_db() so the fresh path is unchanged.
     """
     from sqlalchemy import text as _raw_sql

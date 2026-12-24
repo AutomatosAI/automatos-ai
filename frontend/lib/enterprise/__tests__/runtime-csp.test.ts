@@ -105,6 +105,12 @@ function policyOf(rule: Rule | undefined): string | undefined {
   return rule?.headers.find((header) => header.key === CSP_HEADER)?.value
 }
 
+/** The rules that set security headers: all but the icons' cache rule (lib/__tests__/icon-cache-header.test.ts). */
+async function securityRules(env: Parameters<typeof loadConfig>[0]): Promise<Rule[]> {
+  const rules = await loadConfig(env).headers()
+  return rules.filter((rule) => rule.headers.some((header) => header.key !== 'Cache-Control'))
+}
+
 function directives(policy: string): Map<string, string> {
   return new Map(policy.split('; ').map((part) => [part.split(' ')[0], part]))
 }
@@ -194,7 +200,7 @@ describe('the enterprise build', () => {
   const ENTERPRISE_BUILD = { NEXT_PUBLIC_AUTH_EDITION: 'enterprise' } as const
 
   it('keeps every other security header on every path, without the policy', async () => {
-    const [everyPath, ...rest] = await loadConfig(ENTERPRISE_BUILD).headers()
+    const [everyPath, ...rest] = await securityRules(ENTERPRISE_BUILD)
     expect(everyPath.source).toBe('/(.*)')
     expect(policyOf(everyPath)).toBeUndefined()
     expect(everyPath.headers.map((header) => header.key)).toEqual([
@@ -205,7 +211,7 @@ describe('the enterprise build', () => {
   })
 
   it('puts its own policy, the middleware’s with no media origin, on the paths the middleware skips', async () => {
-    const [, ...rest] = await loadConfig(ENTERPRISE_BUILD).headers()
+    const [, ...rest] = await securityRules(ENTERPRISE_BUILD)
     for (const rule of rest) expect(policyOf(rule)).toBe(ENTERPRISE_POLICY)
     expect(enterprisePolicy([])).toBe(ENTERPRISE_POLICY)
   })
@@ -214,7 +220,7 @@ describe('the enterprise build', () => {
     // A key of Clerk's documented shape (pk_ + kind + base64 of "<host>$"), not a real key.
     const key = `pk_${'live'}_${Buffer.from('clerk.example.test$').toString('base64')}`
     const env = { ...ENTERPRISE_BUILD, NEXT_PUBLIC_MEDIA_ORIGINS: 'https://*.amazonaws.com', NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: key }
-    const [, staticPaths] = await loadConfig(env).headers()
+    const [, staticPaths] = await securityRules(env)
     expect(policyOf(staticPaths)).toBe(ENTERPRISE_POLICY)
   })
 
@@ -247,7 +253,7 @@ describe('the enterprise build', () => {
   })
 
   it('gives each path the policy from exactly one place: the build or the middleware', async () => {
-    const [, ...rest] = await loadConfig(ENTERPRISE_BUILD).headers()
+    const [, ...rest] = await securityRules(ENTERPRISE_BUILD)
     const buildPaths = rest.map((rule) => new RegExp(`^${rule.source.replace('/:path(', '/(')}$`, 'i'))
     const middlewarePaths = middlewareConfig.matcher.map((pattern) => new RegExp(`^${pattern}$`))
     const paths = [
@@ -265,21 +271,20 @@ describe('the enterprise build', () => {
 })
 
 describe('local and saas are what they were', () => {
-  it('saas: one rule on every path, with the same policy', async () => {
-    const rules = await loadConfig({})
-      .headers()
+  it('saas: one security rule on every path, with the same policy', async () => {
+    const rules = await securityRules({})
     expect(rules).toHaveLength(1)
     expect(rules[0].source).toBe('/(.*)')
     expect(policyOf(rules[0])).toBe(SAAS_POLICY)
   })
 
-  it('local, with the published image’s build arguments: one rule, the same policy', async () => {
-    const rules = await loadConfig({
+  it('local, with the published image’s build arguments: one security rule, the same policy', async () => {
+    const rules = await securityRules({
       NEXT_PUBLIC_AUTH_EDITION: 'local',
       NEXT_PUBLIC_API_URL: 'http://localhost:8000',
       NEXT_PUBLIC_WS_URL: 'ws://localhost:8000/ws',
       NEXT_PUBLIC_MEDIA_ORIGINS: 'http://localhost:9000',
-    }).headers()
+    })
     expect(rules).toHaveLength(1)
     expect(policyOf(rules[0])).toBe(LOCAL_POLICY)
   })
