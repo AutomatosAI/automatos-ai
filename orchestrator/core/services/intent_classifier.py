@@ -13,7 +13,6 @@ Can be enhanced with ML models later.
 
 import re
 import logging
-from typing import Dict, Any
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
