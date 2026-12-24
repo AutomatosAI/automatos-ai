@@ -11,12 +11,13 @@ A turn that must answer in text only (a proactive opener) holds no tools and ran
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from consumers.chatbot.small_talk import is_small_talk
-from consumers.chatbot.turn_work import TurnWork, begins
+from consumers.chatbot.turn_work import turn_task
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ class AtomTools:
 
     tools: List[Dict[str, Any]]
     is_super_admin: bool = False
-    ranking: Optional[TurnWork] = None
+    ranking: Optional["asyncio.Task[Ranked]"] = None
 
 
 async def _rank(latest_text: str, is_super_admin: bool) -> Ranked:
@@ -55,7 +56,7 @@ def _dispatcher(ranked: Ranked, is_super_admin: bool) -> Dict[str, Any]:
     )
 
 
-async def atom_tools(chat: Any, latest_text: str, *, is_super_admin: bool, text_only: bool) -> AtomTools:
+async def atom_tools(latest_text: str, *, is_super_admin: bool, text_only: bool) -> AtomTools:
     """The dispatcher for this turn, so a short question about the platform can still be answered
     from it. A dispatcher that could not be built leaves the turn without tools, said in the log."""
     from modules.tools.turn_narrowing import clear_narrowed_actions, enum_is_cache_stable
@@ -72,8 +73,7 @@ async def atom_tools(chat: Any, latest_text: str, *, is_super_admin: bool, text_
         return AtomTools([])
     if is_small_talk(latest_text):
         return AtomTools(tools)
-    return AtomTools(tools, is_super_admin, begins(chat, "the ranking of a short turn's actions",
-                                                   _rank(latest_text, is_super_admin)))
+    return AtomTools(tools, is_super_admin, turn_task(_rank(latest_text, is_super_admin)))
 
 
 async def names_the_ranked_actions(atom: Optional[AtomTools]) -> None:
@@ -82,7 +82,7 @@ async def names_the_ranked_actions(atom: Optional[AtomTools]) -> None:
     if atom is None or atom.ranking is None:
         return
     try:
-        _dispatcher(await atom.ranking.result(), atom.is_super_admin)
+        _dispatcher(await atom.ranking, atom.is_super_admin)
     except Exception:  # noqa: BLE001 — the line is a hint; every action is callable without it
         logger.exception("[chat] a short turn's actions could not be ranked; its prompt names none")
 

@@ -15,6 +15,7 @@ The response's headers left before the verdict was known, so the turn says it in
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 from typing import Any, Callable, Dict, List, Optional
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from api.chat_dispatch import TurnLane, auto_lane, said_before
 from consumers.chatbot.auto import ComplexityAssessment
-from consumers.chatbot.turn_work import TurnWork, begins
+from consumers.chatbot.turn_work import turn_task
 from services.off_the_loop import off_the_loop
 
 logger = logging.getLogger(__name__)
@@ -36,15 +37,12 @@ async def with_autos_verdict(service: Any, turn: Any, messages: List[Dict[str, A
                              open_session: Callable[[], Session]) -> Any:
     """``turn`` (``api.chat._Turn``) on the lane AutoBrain gives it, a new turn. ``service`` is the turn's
     ``StreamingChatService``, whose agent is activated meanwhile; ``messages`` the conversation, the turn's
-    own message last. However this ends, Stop included, the activation has ended with it."""
+    own message last. An activation still running when the turn ends, Stop included, is ended with it
+    (``turn_work.ends_its_tasks``), before the turn's session closes."""
     activation = _activates_auto(service, turn.lane.agent_id)
-    try:
-        lane = await _asked_autobrain(turn, messages, open_session)
-        if activation is not None:
-            await _activated(service, activation)
-    finally:
-        if activation is not None:
-            await activation.stop()
+    lane = await _asked_autobrain(turn, messages, open_session)
+    if activation is not None:
+        await _activated(service, activation)
     return dataclasses.replace(turn, lane=dataclasses.replace(lane, dashboards_model=turn.lane.dashboards_model))
 
 
@@ -61,20 +59,19 @@ async def _asked_autobrain(turn: Any, messages: List[Dict[str, Any]], open_sessi
         db.close()
 
 
-def _activates_auto(service: Any, agent_id: int) -> Optional[TurnWork]:
+def _activates_auto(service: Any, agent_id: int) -> Optional["asyncio.Task[Any]"]:
     """Auto's activation, begun; None for a service with no agent factory (it activates nothing)."""
     factory = getattr(service, "agent_factory", None)
     if factory is None:
         return None
-    return begins(service, "the agent's early activation",
-                  factory.activate_agent(agent_id, workspace_id=service.workspace_id))
+    return turn_task(factory.activate_agent(agent_id, workspace_id=service.workspace_id))
 
 
-async def _activated(service: Any, activation: TurnWork) -> None:
+async def _activated(service: Any, activation: "asyncio.Task[Any]") -> None:
     """Wait for the activation. One that failed is not the turn's failure yet: the turn activates the agent
     again where it always did, on a clean transaction, and says there what went wrong."""
     try:
-        ready = await activation.result() is not None
+        ready = await activation is not None
     except Exception:
         logger.warning("[chat] the agent's early activation failed; the turn tries again", exc_info=True)
         ready = False

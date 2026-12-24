@@ -74,7 +74,7 @@ def platform(monkeypatch):
 async def _turn(message, *, text_only=False):
     """The turn's tools, and the prompt's late line once its ranking has been collected."""
     turn_narrowing.publish_narrowed_actions(["an_earlier_turns_action"])
-    atom = await short.atom_tools(NS(), message, is_super_admin=False, text_only=text_only)
+    atom = await short.atom_tools(message, is_super_admin=False, text_only=text_only)
     await short.names_the_ranked_actions(atom)
     return [tool["function"]["name"] for tool in atom.tools], turn_narrowing.narrowed_actions_prompt_line()
 
@@ -94,8 +94,8 @@ def test_the_tools_do_not_wait_for_the_ranking(platform):
             return RANKED
 
         platform.rank = rank
-        atom = await asyncio.wait_for(short.atom_tools(NS(), QUESTION, is_super_admin=False, text_only=False), 5)
-        assert atom.tools and atom.ranking.running       # offered while the ranking is still being made
+        atom = await asyncio.wait_for(short.atom_tools(QUESTION, is_super_admin=False, text_only=False), 5)
+        assert atom.tools and not atom.ranking.done()       # offered while the ranking is still being made
         slow.set()
         await short.names_the_ranked_actions(atom)
         assert turn_narrowing.narrowed_actions() == RANKED[0]

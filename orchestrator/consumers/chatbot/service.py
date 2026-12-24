@@ -54,6 +54,7 @@ from consumers.chatbot.streaming import get_streaming_handler
 from consumers.chatbot.tool_summary import SKIPPED_SUMMARY, tool_result_summary
 from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET as _TOOL_RESULT_TOKEN_BUDGET, logs_what_the_cut_keeps
 from consumers.chatbot.tool_router import get_tool_router
+from consumers.chatbot.turn_work import turn_task  # a Stop ends the turn's model call and tool loop too
 from consumers.chatbot.lean_turn import (  # Wave 2: a lean agent's turn, step by step
     a_lean_turns_prompt, lean_grant_for, no_app_search_on_a_lean_turn, no_claim_loop_on_a_lean_turn,
     no_pinned_documents_on_a_lean_turn, no_prefetch_on_a_lean_turn, offers_a_lean_turn_its_grants,
@@ -66,7 +67,6 @@ from consumers.chatbot.atom_tools import AtomTools, atom_tools as tools_of_a_sho
 from consumers.chatbot.small_talk import only_thanks_or_bye
 from consumers.chatbot.together import together
 from consumers.chatbot.turn_tokens import counts_the_tokens, starts_the_count, turn_tokens
-from consumers.chatbot.turn_work import begins, ends_its_work_with_the_turn  # Stop ends the turn's tasks
 from consumers.chatbot.message_workspace import message_workspace
 from consumers.chatbot.lean_request import NOTHING_ASKED
 from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject, turn_viewer
@@ -1297,16 +1297,13 @@ class StreamingChatService:
             finally:
                 await frames.put(END)
 
-        call = begins(self, "the model call", _run())
-        try:
-            while True:
-                item = await frames.get()
-                if item is END:
-                    break
-                yield item
-            yield {"_response": counts_the_tokens(self, await call.result())}
-        finally:
-            await call.stop()  # Stop ends the call too, not only its reader
+        task = turn_task(_run())
+        while True:
+            item = await frames.get()
+            if item is END:
+                break
+            yield item
+        yield {"_response": counts_the_tokens(self, await task)}
 
     @its_reads_are_receipted  # PRD-256 US-001: the automatic reads fold into one read receipt
     @no_prefetch_on_a_lean_turn  # PRD-274 Wave 2: outside every read below, so a lean agent's turn runs none of them
@@ -1557,8 +1554,7 @@ class StreamingChatService:
             _turn_budget = estimate_turn_budget(agent_runtime.llm_manager, llm_messages)
             # PRD-177 S2 (F017): thread user_query + conversation/turn ids so the
             # edge builder can cluster intent and pair per-turn used_after edges.
-            result = await loop_work.sends_out(
-                self.tool_router.execute_and_format,
+            result = await self.tool_router.execute_and_format(
                 tool_name=dispatch_name,
                 tool_args=dispatch_args,
                 agent_id=agent_runtime.agent_id if hasattr(agent_runtime, "agent_id") else 1,
@@ -1918,9 +1914,8 @@ class StreamingChatService:
             await sse_queue.put(self.streaming_handler.format_aisdk_progress(text))
 
         _turn_progress.register(_turn_id, _emit_progress)
-        loop_work = begins(self, "the tool loop", _runner())
+        runner_task = turn_task(_runner())
 
-        item: Any = None
         try:
             while True:
                 item = await sse_queue.get()
@@ -1930,11 +1925,9 @@ class StreamingChatService:
                 await asyncio.sleep(0)
         finally:
             _turn_progress.unregister(_turn_id)
-            if item is not DONE:  # the turn ends before its loop did: the loop ends too
-                await loop_work.stop()
 
         try:
-            result = await loop_work.result()
+            result = await runner_task
         except Exception as loop_err:
             # F169 (B10/B26): the reply says what failed in plain words
             # (turn_errors); the raw provider text stays in this log line.
@@ -2348,7 +2341,6 @@ class StreamingChatService:
     # ─────────────────────────────────────────────────────────────────────
 
     @writes_its_receipts  # PRD-256 US-001: every turn has receipts, DELEGATE turns too
-    @ends_its_work_with_the_turn  # the model call and the tool loop never outlive the turn
     async def stream_response_with_agent(
         self,
         chat_id: str,
@@ -2504,7 +2496,7 @@ class StreamingChatService:
             # meters + pins chat turns (Auto the system agent carries no workspace
             # of its own — without this, chat ran unmetered/unpinned on the primary
             # surface). self.workspace_id is resolved above.
-            activation = begins(self, "the agent's activation", self.agent_factory.activate_agent(
+            agent_task = turn_task(self.agent_factory.activate_agent(
                 agent_id,
                 use_orchestrator_llm=use_orchestrator_llm,
                 workspace_id=self.workspace_id,
@@ -2526,7 +2518,7 @@ class StreamingChatService:
                 logger.debug("[chat] withdraw offer skipped", exc_info=True)
 
             # Await agent activation
-            agent_runtime = await activation.result()
+            agent_runtime = await agent_task
             if not agent_runtime:
                 # F071: a session agent is never activated in the LLM runtime by
                 # design, and saying "Failed to activate agent N" sent the owner
@@ -2613,7 +2605,7 @@ class StreamingChatService:
                 # The dispatcher alone, so a platform question the classifier under-estimated can
                 # still be answered; none for a proactive opener (PRD-007: its directive is all it needs).
                 short_turn = await tools_of_a_short_turn(
-                    self, latest_text, is_super_admin=is_super_admin, text_only=force_text_only)
+                    latest_text, is_super_admin=is_super_admin, text_only=force_text_only)
                 all_tools = short_turn.tools
 
             # Prepare messages (orchestration, persona, CTO override, context guard)

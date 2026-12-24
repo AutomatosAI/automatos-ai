@@ -48,14 +48,14 @@ class _RedisBackedRegistry(TurnRegistry):
 
 
 class _HangingRegistry(_RedisBackedRegistry):
-    async def cancel_requested(self, chat_id: str, asked_at: float = 0.0) -> bool:
+    async def cancel_requested(self, chat_id: str, since: float) -> bool:
         self.polls += 1
         await asyncio.Event().wait()  # a Redis that never answers
         return False
 
 
 class _MarkedRegistry(_RedisBackedRegistry):
-    async def cancel_requested(self, chat_id: str, asked_at: float = 0.0) -> bool:
+    async def cancel_requested(self, chat_id: str, since: float) -> bool:
         self.polls += 1
         return True  # another worker set the cancel marker
 
