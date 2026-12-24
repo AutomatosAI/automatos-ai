@@ -12,7 +12,8 @@ that loses nothing — so its connection goes back to the pool; the next query
 opens a new transaction. (``database.end_open_transaction`` instead COMMITS
 whatever is pending: right for a tick that owns its writes, wrong mid-turn.)
 Objects the session loaded are expired and re-read on their next use. A
-transaction that wrote anything, or took a lock, is left exactly as it was. "Wrote" is judged per statement on the connection, so a raw
+transaction that wrote anything, or took a lock, is left exactly as it was, and so
+is one inside a savepoint: its owner still has to end it. "Wrote" is judged per statement on the connection, so a raw
 ``text()`` INSERT counts the same as an ORM flush; only a plain SELECT or SHOW
 is a read, and a SELECT that locks (``FOR UPDATE``/``SHARE``, advisory locks),
 sets config or selects INTO counts as a write. A session whose transaction
@@ -43,6 +44,8 @@ _TRACKED = "f105_tracked"                # on a session: its transaction began u
 _LEADING_BLOCK_COMMENT = re.compile(r"/\*.*?\*/\s*", re.DOTALL)  # matched at a position (.match(s, pos))
 _LEADING_LINE_COMMENT = re.compile(r"--[^\n]*\n\s*")
 _READ_VERB = re.compile(r"\A(?:SELECT|SHOW)\b", re.IGNORECASE)
+# A savepoint writes nothing itself: what runs inside it is judged on its own.
+_SAVEPOINT = re.compile(r"\A(?:SAVEPOINT|RELEASE\s+SAVEPOINT|ROLLBACK\s+TO\s+SAVEPOINT)\b", re.IGNORECASE)
 _LOCKS_OR_WRITES = re.compile(
     # F119: pg_notify is delivered at COMMIT — a transaction holding one is not
     # read-only; releasing it (a rollback) drops the notice. F200: the try-lock
@@ -79,7 +82,7 @@ def _transaction_starts_clean(conn) -> None:
 
 @event.listens_for(Engine, "before_cursor_execute")
 def _mark_writes(conn, cursor, statement, parameters, context, executemany) -> None:
-    if executemany or not is_plain_read(statement):
+    if executemany or not (is_plain_read(statement) or _SAVEPOINT.match(statement or "")):
         conn.info[_WROTE] = True
 
 
@@ -119,7 +122,7 @@ def release_if_read_only(session: Any) -> bool:
     try:
         if session is None or not session.in_transaction() or not session.info.get(_TRACKED):
             return False
-        if session.new or session.dirty or session.deleted:
+        if session.new or session.dirty or session.deleted or session.in_nested_transaction():
             return False
         if any(_wrote(c) for c in session.info.get(_CONNECTIONS, [])):
             return False
