@@ -3,9 +3,6 @@ from __future__ import annotations
 
 from typing import Any, Iterable, List, Sequence
 
-from docx.oxml.simpletypes import ST_Merge
-from docx.table import _Cell
-
 
 def cell_text(value: Any) -> str:
     """One cell as text on one line. Only an empty cell (None) is blank: 0 and False are values."""
@@ -36,6 +33,10 @@ def _table_rows(table: Any) -> List[List[str]]:
     """A Word table's rows as text; a cell merged across columns or rows is given once, blank after.
 
     Read from the table's own cells: ``row.cells`` builds the whole table's grid again for each row."""
+    # Loaded with the first Word file, not when the app starts
+    from docx.oxml.simpletypes import ST_Merge
+    from docx.table import _Cell
+
     rows: List[List[str]] = []
     for row in table._tbl.tr_lst:
         texts: List[str] = []

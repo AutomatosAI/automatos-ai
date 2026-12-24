@@ -335,7 +335,7 @@ async def test_cart_idle_delegates_to_chat_helpers(fake_chat, db, workspace_id):
 # live in :mod:`integrations.shopify.widget_proactive` and the snapshot
 # tests call ``handle_widget_message`` directly. The
 # ``real_chat_with_graph`` fixture in ``conftest.py`` provides only one
-# piece of indirection — a fixture-bound ``GraphifyService`` stub that
+# piece of indirection — a fixture-bound graph service that
 # returns the US-004 synthetic INBUILD graph — so the test exercises
 # the exact production code path while remaining deterministic.
 #

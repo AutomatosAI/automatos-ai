@@ -35,6 +35,8 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.playbook_address import edits_it_by_number_too, playbook_at, run_of
 from api.playbook_run_start import run_started, runnable_playbook, start_run_row, wait_request
+from api.playbook_webhook_event import event_run
+from core.utils.timestamps import utc_iso
 from services import webhook_dedup
 from config import config
 
@@ -527,8 +529,12 @@ def _update_workflow_recipe_fields(recipe: WorkflowRecipe, recipe_id: str, recip
         _explicit_schedule(recipe, db, ctx.workspace_id)
 
 
-def _update_workflow_recipe_trigger(recipe: WorkflowRecipe, db: Session, ctx: RequestContext) -> None:
-    """Register the edited schedule's trigger; old subscriptions go only once the new one exists."""
+def _update_workflow_recipe_trigger(recipe: WorkflowRecipe, before: Any, db: Session, ctx: RequestContext) -> None:
+    """Register the edited schedule's trigger; old subscriptions go only once the new one exists.
+    The Composio trigger of ``before``, the schedule the edit replaced, goes when the Playbook left it."""
+    from services.playbook_left_trigger import remove_at_composio, switch_off_left_trigger
+
+    left = switch_off_left_trigger(db, recipe.id, before, recipe.schedule_config)
     new_sub_id = _auto_register_trigger(recipe, ctx.workspace_id, db)
     if new_sub_id:
         # New subscription created — deactivate old ones (except the new one)
@@ -541,6 +547,7 @@ def _update_workflow_recipe_trigger(recipe: WorkflowRecipe, db: Session, ctx: Re
         if new_sub:
             new_sub.is_active = True
     db.commit()
+    remove_at_composio(left)
 
 
 def _lock_workflow_recipe(
@@ -590,6 +597,7 @@ def update_workflow_recipe(
     try:
         logger.info(f"[update_recipe] PUT {recipe_id} - fields: {list(recipe_data.keys())}")
         recipe = _lock_workflow_recipe(db, ctx, recipe_id, recipe_data, if_match)
+        schedule_before = recipe.schedule_config
 
         _update_workflow_recipe_fields(recipe, recipe_id, recipe_data, db, ctx)
 
@@ -601,7 +609,7 @@ def update_workflow_recipe(
         # Re-register trigger if schedule_config changed
         # Only deactivate old subscriptions if new registration succeeds
         if 'schedule_config' in recipe_data:
-            _update_workflow_recipe_trigger(recipe, db, ctx)
+            _update_workflow_recipe_trigger(recipe, schedule_before, db, ctx)
 
         # Sync cron scheduler
         _sync_cron_schedule(recipe)
@@ -930,6 +938,12 @@ async def rerun_recipe_execution(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _run_times(execution: RecipeExecution) -> Dict[str, Optional[str]]:
+    """When a run started and ended, saying they are UTC: a browser reads a time without its
+    offset as local time, so a run that had just started read "1h" ago."""
+    return {"started_at": utc_iso(execution.started_at), "completed_at": utc_iso(execution.completed_at)}
+
+
 @router.get("/{recipe_id}/executions/{execution_id}")
 def get_recipe_execution_detail(
     recipe_id: str,
@@ -964,14 +978,10 @@ def get_recipe_execution_detail(
             "input_data": execution.input_data,
             "output_data": execution.output_data,
             "error_message": execution.error_message,
-            "started_at": execution.started_at.isoformat() if execution.started_at else None,
-            "completed_at": execution.completed_at.isoformat() if execution.completed_at else None,
+            **_run_times(execution),
             "triggered_by": execution.triggered_by,
             "execution_metadata": execution.execution_metadata,
-            "total_duration_ms": (
-                execution.output_data.get("total_duration_ms")
-                if execution.output_data else None
-            ),
+            "total_duration_ms": (execution.output_data or {}).get("total_duration_ms"),
         }
 
     except HTTPException:
@@ -996,9 +1006,6 @@ def cancel_execution(
     try:
         execution = run_of(db, playbook_at(db, ctx.workspace_id, recipe_id), execution_id)
 
-        if execution.status in ("completed", "failed", "cancelled"):
-            return {"status": execution.status, "message": "Execution already finished"}
-
         # F245: the run stops (its executor checks before every step and model
         # call; on this worker its task is cancelled at once), and its card and
         # its session step tickets (F116; their sessions stop, F224) end
@@ -1006,7 +1013,8 @@ def cancel_execution(
         from services.board_consent import actor_ref
         from services.run_cancel import cancel_playbook_run
 
-        cancel_playbook_run(db, execution, by=actor_ref(ctx), reason="Cancelled by user")
+        if not cancel_playbook_run(db, execution, by=actor_ref(ctx), reason="Cancelled by user"):
+            return {"status": execution.status, "message": "Execution already finished"}
         # The run's own execution id, also when the address named it by its number.
         return {"status": "cancelled", "execution_id": execution.execution_id}
 
@@ -1227,7 +1235,7 @@ def list_recipe_executions(
         ).offset(skip).limit(limit).all()
 
         return {
-            "items": [ex.to_dict() for ex in executions],
+            "items": [{**ex.to_dict(), **_run_times(ex)} for ex in executions],
             "total": total,
             "skip": skip,
             "limit": limit,
@@ -1455,8 +1463,9 @@ async def recipe_webhook(
 
     # Replay guard + event dedup (PRD-194 S2, P2-13): a redelivered event
     # (same webhook-id header / body event_id) must not create a second
-    # RecipeExecution. A stale provider timestamp is a replay ⇒ 401. No
-    # event id ⇒ nothing to dedup on ⇒ process normally (URL-as-secret
+    # RecipeExecution, and one refused here is not kept as seen, so its retry
+    # runs (api.playbook_webhook_event). A stale provider timestamp is a replay ⇒
+    # 401. No event id ⇒ nothing to dedup on ⇒ process normally (URL-as-secret
     # callers that send no id keep working).
     if webhook_dedup.timestamp_is_stale(request.headers.get("webhook-timestamp")):
         logger.warning(
@@ -1467,50 +1476,12 @@ async def recipe_webhook(
     dedup_event_id = request.headers.get("webhook-id") or (
         body.get("event_id") if isinstance(body, dict) else None
     )
-    if await webhook_dedup.seen_before(f"recipe:{webhook_id}", dedup_event_id):
+    execution_id = await event_run(db, recipe, webhook_id, dedup_event_id, body)
+    if execution_id is None:
         logger.info(
             "[webhook] Duplicate recipe webhook event %s — no-op ack", dedup_event_id
         )
         return {"status": "duplicate", "event_id": str(dedup_event_id)}
-
-    if not recipe.steps:
-        raise HTTPException(status_code=400, detail="Recipe has no steps")
-
-    # Concurrency guard — reject with 429 if workspace is at capacity
-    from services.concurrency_guard import check_concurrency
-    concurrency = await check_concurrency(recipe.workspace_id, db)
-    if not concurrency.allowed:
-        logger.warning(
-            "[webhook] Concurrency limit reached for workspace %s: %s",
-            recipe.workspace_id, concurrency.reason,
-        )
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error": "concurrency_limit",
-                "detail": concurrency.refusal,
-                "limits": concurrency.limits,
-            },
-        )
-
-    execution_id = f"webhook-{uuid4().hex[:12]}"
-    execution = RecipeExecution(
-        execution_id=execution_id,
-        recipe_id=recipe.id,
-        workspace_id=recipe.workspace_id,
-        status="pending",
-        input_data=body,
-        triggered_by="webhook",
-        execution_metadata={
-            "execution_type": "webhook",
-            "webhook_id": webhook_id,
-            "total_steps": len(recipe.steps),
-        },
-    )
-    db.add(execution)
-    recipe.use_count += 1
-    recipe.last_used_at = datetime.now()
-    db.commit()
 
     logger.info("[webhook] Recipe %d (%s) triggered via webhook %s, execution=%s",
                 recipe.id, recipe.name, webhook_id, execution_id)

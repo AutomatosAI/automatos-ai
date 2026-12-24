@@ -19,6 +19,15 @@ import { useGdprEraseSubject, useGdprEraseWorkspace } from '@/hooks/use-gdpr'
 import type { GdprSubjectErasureResult } from '@/lib/api-client'
 import { LegalHolds } from './legal-holds'
 
+/** Says the export was downloaded, or which parts are missing from it. */
+function sayExported(bundle: { complete?: boolean; failed?: string[] }) {
+  if (bundle.complete === false) {
+    toast.warning(`Export downloaded, but it is not complete. Could not be read: ${(bundle.failed ?? []).join(', ')}`)
+  } else {
+    toast.success('Export downloaded')
+  }
+}
+
 export function CompliancePane() {
   const [exporting, setExporting] = useState(false)
   const [subjectId, setSubjectId] = useState('')
@@ -48,7 +57,7 @@ export function CompliancePane() {
       a.download = `gdpr-export-${new Date().toISOString().slice(0, 10)}.json`
       a.click()
       URL.revokeObjectURL(url)
-      toast.success('Export downloaded')
+      sayExported(bundle)
     } catch {
       toast.error('Export failed — workspace admin only')
     } finally {

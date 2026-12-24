@@ -117,7 +117,10 @@ def test_primitive_finding_written_with_status(monkeypatch):
 
     stmt, params = session.inserts[0]
     assert "INSERT INTO heartbeat_results" in stmt
-    # Workspace + source bind to the same ws_id (orchestrator-level row).
+    # Its own source: filed as the orchestrator's, the row read as an orchestrator
+    # heartbeat that had just run, and the next scheduled one skipped itself.
+    assert params["source_type"] == "primitive" and "'orchestrator'" not in stmt
+    # Workspace + source bind to the same ws_id.
     assert params["workspace_id"] == ws_id
     assert params["source_id"] == ws_id
 

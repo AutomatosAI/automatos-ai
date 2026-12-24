@@ -23,10 +23,13 @@ import logging
 import os
 import re
 import shlex
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from bounded_process import run_bounded
 from command_policy import ALLOWED_COMMANDS, BLOCKED_RE
+from repo_clone import clone_on_worker, pull_on_worker
 from sandbox_client import WorkspaceSandboxClient, run_in_sandbox
 from sandbox_git import SandboxGit
 from url_guard import is_render_request_blocked, validate_http_url
@@ -41,6 +44,7 @@ MAX_STDERR_BYTES = 50_000     # 50KB
 
 # Default command timeout
 DEFAULT_TIMEOUT = 120         # 2 minutes
+SEARCH_TIMEOUT = 30
 
 
 class WorkspaceToolExecutor:
@@ -102,12 +106,35 @@ class WorkspaceToolExecutor:
         if cd_result is not None:
             return cd_result
 
-        # 3. Resolve working directory
-        if cwd:
-            work_dir = self.ws.resolve_safe_path(cwd)
-        else:
-            work_dir = self.ws.root
+        # A pipe, a redirect or a second command needs a shell. SECURITY: _validate_command
+        # already checked each segment against the whitelist and the blocked patterns.
+        needs_shell = any(op in command for op in ("|", "&&", "||", ";", ">", "<"))
+        return await self._run(command, cwd=cwd, timeout=timeout, env_extras=env_extras, shell=needs_shell)
 
+    async def search_files(self, pattern: str, *, include: str = "", path: str = ".") -> Dict[str, Any]:
+        """``grep`` the files under ``path``; the same answer as ``execute_command``.
+
+        ``pattern`` is an extended regular expression, so ``TODO|FIXME`` finds either word.
+        The command policy reads command lines a caller wrote. Here the program and its
+        flags are fixed, and the caller's pattern and file filter are each one argument
+        no shell interprets, so a ``|`` or a word such as "mount" is part of the pattern.
+        ``-s`` keeps an unreadable file from reading like a bad pattern on stderr.
+        """
+        filters = [f"--include={include}"] if include else []
+        argv = ["grep", "-rnsE", *filters, "--", pattern, "."]
+        return await self._run(shlex.join(argv), cwd=path, timeout=SEARCH_TIMEOUT, shell=False)
+
+    async def _run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str],
+        timeout: int,
+        shell: bool,
+        env_extras: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Run a command line its caller has checked, in the workspace's container if there is one."""
+        work_dir = self.ws.resolve_safe_path(cwd) if cwd else self.ws.root
         if not work_dir.exists():
             return {"error": f"Working directory does not exist: {cwd}", "exit_code": -1}
 
@@ -118,77 +145,33 @@ class WorkspaceToolExecutor:
                 self.ws, command, cwd=self.ws.relative_cwd(cwd), timeout=timeout, client=self._sandbox_client,
             )
 
-        # 3. Build sandboxed environment
-        env = self._build_sandboxed_env(env_extras)
-
-        # 4. Execute
-        logger.info("Executing in %s: %s", self.ws.workspace_id[:8], command[:100])
-
-        import time
+        logger.info("Executing in %s: %r", self.ws.workspace_id[:8], command[:100])
         start = time.monotonic()
-
         try:
-            # Use shell mode for compound commands (pipes, &&, etc).
-            # SECURITY: _validate_command already verified each segment against
-            # the command whitelist and blocked patterns before reaching here.
-            has_shell_operators = any(op in command for op in ("|", "&&", "||", ";", ">", "<"))
-            if has_shell_operators:
-                proc = await asyncio.create_subprocess_shell(
-                    command,
-                    cwd=str(work_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
-                )
-            else:
-                argv = shlex.split(command)
-                proc = await asyncio.create_subprocess_exec(
-                    *argv,
-                    cwd=str(work_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
-                )
-
-            try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    proc.communicate(), timeout=timeout
-                )
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
-                elapsed = int((time.monotonic() - start) * 1000)
-                return {
-                    "exit_code": -1,
-                    "stdout": "",
-                    "stderr": f"Command timed out after {timeout}s",
-                    "duration_ms": elapsed,
-                    "timed_out": True,
-                }
-
-            elapsed = int((time.monotonic() - start) * 1000)
-
-            # Truncate output if needed
-            stdout = stdout_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace")
-            stderr = stderr_bytes[:MAX_STDERR_BYTES].decode("utf-8", errors="replace")
-            truncated = len(stdout_bytes) > MAX_STDOUT_BYTES or len(stderr_bytes) > MAX_STDERR_BYTES
-
-            return {
-                "exit_code": proc.returncode,
-                "stdout": stdout,
-                "stderr": stderr,
-                "duration_ms": elapsed,
-                "truncated": truncated,
-            }
-
+            done = await run_bounded(
+                command if shell else shlex.split(command),
+                cwd=str(work_dir), env=self._build_sandboxed_env(env_extras), timeout=timeout,
+            )
         except Exception as e:
-            logger.error("Command execution error in %s: %s", self.ws.workspace_id[:8], e)
+            logger.exception("Command execution error in %s", self.ws.workspace_id[:8])
+            return {"exit_code": -1, "stdout": "", "stderr": str(e), "error": str(e)}
+
+        duration_ms = int((time.monotonic() - start) * 1000)
+        if done.timed_out:
             return {
                 "exit_code": -1,
                 "stdout": "",
-                "stderr": str(e),
-                "error": str(e),
+                "stderr": f"Command timed out after {timeout}s",
+                "duration_ms": duration_ms,
+                "timed_out": True,
             }
+        return {
+            "exit_code": done.exit_code,
+            "stdout": done.stdout[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace"),
+            "stderr": done.stderr[:MAX_STDERR_BYTES].decode("utf-8", errors="replace"),
+            "duration_ms": duration_ms,
+            "truncated": len(done.stdout) > MAX_STDOUT_BYTES or len(done.stderr) > MAX_STDERR_BYTES,
+        }
 
     # =========================================================================
     # File operations (sandboxed)
@@ -417,8 +400,6 @@ class WorkspaceToolExecutor:
             On failure, ``{"success": False, "error": "..."}`` — caller
             (worker HTTP handler) translates to a 4xx response.
         """
-        import time
-
         # ── Validate output path ──────────────────────────────────────
         if not output_path or not output_path.lower().endswith(".png"):
             return {"success": False, "error": "output_path must end in .png"}
@@ -644,22 +625,15 @@ class WorkspaceToolExecutor:
         if repo_path.exists():
             # Already cloned — do git pull instead
             logger.info("Repo %s already cached, pulling updates", repo_name)
-            return await self._git_pull(repo_name, branch)
+            return await self._git_pull(repo_name, branch, repo_url)
 
         if self.uses_sandbox():
             # Through the worker's mirror; a full clone (see sandbox_git).
             result = await SandboxGit(self.ws, self._sandbox_client).clone(repo_url, branch, repo_path.name)
         else:
-            # Build clone command with -- separator (PRD-70 FIX-01)
-            cmd_parts = ["git", "clone"]
-            if shallow:
-                cmd_parts.extend(["--depth", "1"])
-            if branch:
-                cmd_parts.extend(["--branch", branch])
-            cmd_parts.append("--")  # End of options — positional args only after this
-            cmd_parts.extend([repo_url, str(repo_path)])
-            cmd = " ".join(shlex.quote(p) for p in cmd_parts)
-            result = await self.execute_command(cmd, timeout=300)
+            result = await clone_on_worker(
+                self.ws, self.execute_command, repo_url, branch, shallow, repo_path.name,
+            )
 
         if result.get("exit_code") == 0:
             # Update workspace metadata
@@ -674,19 +648,19 @@ class WorkspaceToolExecutor:
         self,
         repo_name: str,
         branch: Optional[str] = None,
+        repo_url: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Pull latest changes for a cached repo."""
+        """Pull latest changes for a cached repo; ``repo_url`` is given when a clone step found it cached."""
         repo_path = self.ws.get_repo_path(repo_name)
         if not repo_path.exists():
             return {"error": f"Repo not cached: {repo_name}. Clone it first."}
 
         if self.uses_sandbox():
-            result = await SandboxGit(self.ws, self._sandbox_client).pull(f"repos/{repo_path.name}", branch)
+            result = await SandboxGit(self.ws, self._sandbox_client).pull(f"repos/{repo_path.name}", branch, repo_url)
         else:
-            cmd = "git pull"
-            if branch:
-                cmd = f"git checkout {shlex.quote(branch)} && git pull"
-            result = await self.execute_command(cmd, timeout=120, cwd=f"repos/{repo_name}")
+            result = await pull_on_worker(
+                self.ws, self.execute_command, repo_path.name, branch, repo_url, self._build_sandboxed_env(),
+            )
         result["repo_path"] = str(repo_path.relative_to(self.ws.root))
         result["cached"] = True
         return result

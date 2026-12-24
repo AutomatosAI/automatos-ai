@@ -1,6 +1,6 @@
 /**
  * 7 Oct — the Deliverables page filters by tag: the filter bar's tag box (debounced,
- * the tag read as the platform stores it), Clear empties it, and the list asks
+ * the tag read as the platform stores it), Clear empties it and the search box for good, and the list asks
  * GET /api/deliverables with ?tag=.
  */
 import { useState } from 'react'
@@ -80,6 +80,26 @@ describe('the filter bar', () => {
     expect((screen.getByLabelText('Filter by tag') as HTMLInputElement).value).toBe('invoice')
     fireEvent.click(screen.getByRole('button', { name: /clear/i }))
     expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ tag: null }))
+  })
+
+  it('Clear empties a settled search, and the old text does not come back', () => {
+    vi.useFakeTimers()
+    let current: FilterState = { ...DEFAULT_FILTERS, tag: 'invoice' }
+    function Page() {
+      const [filters, setFilters] = useState<FilterState>(current)
+      current = filters
+      return <FilterBar filters={filters} onFiltersChange={setFilters} total={3} viewMode="grid" onViewModeChange={() => {}} />
+    }
+    render(<Page />)
+    const box = screen.getByLabelText('Search outputs') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'harbour' } })
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(current).toMatchObject({ search: 'harbour', tag: 'invoice' })
+
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(box.value).toBe('')
+    expect(current).toEqual(DEFAULT_FILTERS)
   })
 
   it('offers no Clear when no filter is set', () => {

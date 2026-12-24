@@ -20,6 +20,10 @@ upload spec, never the executor's global ``UPLOAD_ACTIONS``.
   only when nothing reached the platform (a 429, a refused connection): after a
   timeout or a 5xx the post may be live, so its target fails saying so, as it does
   when a step after the publish fails. A post is never sent twice blindly.
+* **Our own errors** end one step, never the run: a file our storage could not give
+  the platform, or a call that raised instead of answering, is that step's failure. So
+  an optional step is skipped, a video that is already up keeps its receipt, and the
+  other channels are still tried.
 * **Resuming.** ``outputs`` keeps what each step returned, so a retried attempt
   starts at the step that failed: a file uploaded once is not uploaded again.
 
@@ -67,6 +71,8 @@ _TRANSIENT = re.compile(
 # nothing was done (a 429) or the request never left (a refused connection).
 _SENT_NOTHING = re.compile(r"\b429\b|too many requests|rate.?limit|connection refused|connecterror", re.IGNORECASE)
 MAY_BE_LIVE = "The platform may have published it: check the channel before you retry."
+FILE_NOT_READY = "the post's file could not be fetched from storage, so this step was not sent"
+STOPPED = "stopped unexpectedly"
 # The platform refused the connection's credentials: the channel's setup note says what to do.
 _AUTH = re.compile(r"\b40[13]\b|unauthori[sz]ed|forbidden|credential|invalid.?token|expired.?token|authenticat", re.IGNORECASE)
 _CLIENT_ERROR = re.compile(r"\b4(?!29)\d\d\b(?!\s*(?:char|byte|word|item|second|ms\b|px|kb|mb))")
@@ -182,16 +188,27 @@ def _failure(step: ChannelStep, result: Mapping[str, Any], setup_note: Optional[
     return StepFailure(f"{step.action}: {message}", transient=transient)
 
 
+def _raised(step: ChannelStep) -> StepFailure:
+    """The failure of a call that raised instead of answering. Nobody knows how far it
+    got, so a publish step says the post may be live and is not sent again."""
+    end = f" {MAY_BE_LIVE}" if step.step_class == PUBLISH else ""
+    return StepFailure(f"{step.action} {STOPPED}.{end}", transient=False)
+
+
 async def _call(step: ChannelStep, params: Dict[str, Any], ctx: TargetContext, rt: Runtime) -> Any:
-    result = await rt.executor.execute_with_uploads(
-        step.action,
-        params,
-        agent_id=PLATFORM_AGENT_ID,
-        workspace_id=ctx.workspace_id,
-        app_name=ctx.toolkit.upper(),
-        upload_params=tuple(name for name in step.files if name in params),  # a story's one file of two
-        way_through=PLATFORM_PUBLISHER,
-    )
+    try:
+        result = await rt.executor.execute_with_uploads(
+            step.action,
+            params,
+            agent_id=PLATFORM_AGENT_ID,
+            workspace_id=ctx.workspace_id,
+            app_name=ctx.toolkit.upper(),
+            upload_params=tuple(name for name in step.files if name in params),  # a story's one file of two
+            way_through=PLATFORM_PUBLISHER,
+        )
+    except Exception as exc:
+        logger.exception("[Socials] step %s of post %s raised", step.action, ctx.post_id)
+        raise _raised(step) from exc
     if not result.get("success") or _envelope_error(result):
         raise _failure(step, result, ctx.setup_note)
     return output_of(result)
@@ -239,6 +256,8 @@ class _PostRef:
 
 
 async def _params(step: ChannelStep, ctx: TargetContext, rt: Runtime, progress: TargetProgress) -> Dict[str, Any]:
+    """The step's params, its files staged or linked. Nothing of the step is sent here, so
+    whatever goes wrong is a failure of this step alone."""
     try:
         params = resolve_params(step, ctx, progress.outputs)
         for name, value in list(params.items()):
@@ -246,6 +265,11 @@ async def _params(step: ChannelStep, ctx: TargetContext, rt: Runtime, progress: 
                 params[name] = await _materialize(name, value, step, ctx, rt)
     except (SourceMissing, MediaHostingError) as exc:
         raise StepFailure(f"{step.action}: {exc}", transient=False) from exc
+    except StepFailure:
+        raise
+    except Exception as exc:
+        logger.exception("[Socials] step %s of post %s: its file is not ready", step.action, ctx.post_id)
+        raise StepFailure(f"{step.action}: {FILE_NOT_READY}", transient=False) from exc
     return params
 
 

@@ -107,8 +107,8 @@ function useStyleChoices() {
 }
 
 /**
- * The ⌘K dialog. It also mounts ThemeChoiceSync (PRD-261 A-02c): this is the one component that is
- * always mounted inside the workspace and query providers, where the theme choice is checked.
+ * The ⌘K dialog. It also mounts ThemeChoiceSync, for where it is drawn without its host; in the app the host
+ * (components/global-search-host.tsx) keeps one mounted from the start, and this one finds the workspace already checked.
  */
 export function GlobalSearch() {
   const router = useRouter()

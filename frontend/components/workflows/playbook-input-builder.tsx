@@ -53,7 +53,7 @@ function fieldsToSchema(fields: InputField[]): string {
       type: f.type,
       description: f.description,
       required: f.required,
-      ...(f.default ? { default: f.default } : {}),
+      ...(f.default !== '' ? { default: f.default } : {}),
     }
   }
   return JSON.stringify(schema)

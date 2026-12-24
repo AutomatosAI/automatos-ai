@@ -15,12 +15,13 @@
  * stand-ins: they have their own tests, and the slider needs a layout jsdom does not have. So is the catalogue's
  * answer on whether the model takes a thinking level (`useThinkingSupport`, tested with Settings → Auto): the
  * test says it (`thinkingSupport`, 'unsupported' unless given), and the form's `thinking_level` is written
- * through `setField`.
+ * through `setField`. The page's own read of the agent (`useAgent`, which the profile fields and the session
+ * tools share) is one `request` of `/api/agents/{id}` when the tab is drawn, with no react-query around it.
  *
  * PRD-315 6.5: most of the tab's cards start closed. A test that reads what is in them has them open, as a person
  * who pressed "Open all" before (`cards`, 'open' unless given); `cards: 'start'` draws the tab as it is first seen.
  */
-import { useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { render } from '@testing-library/react'
 import { vi } from 'vitest'
 
@@ -59,16 +60,46 @@ const MOCKED = [
   '@/components/agents/page/agent-page-context',
   '@/components/agents/page/draft/settings-draft',
   '@/components/agents/use-session-mode',
+  '@/hooks/use-agent-api',
   '@/components/models/model-field',
   '@/components/ui/slider',
   '@/components/ui/help-tooltip',
   '@/components/settings/sections/auto/use-thinking-support',
 ]
 
+interface AgentRead {
+  readonly data?: unknown
+  readonly error?: unknown
+}
+
+/** `useAgent` over the test's `request`: the agent is read once, whoever asks, and a failed read is its error. */
+function agentReadOver(request: ApiRequest) {
+  const asked = new Map<string, Promise<unknown>>()
+  const readOnce = (agentId: string) => {
+    const reading = asked.get(agentId) ?? request(`/api/agents/${agentId}`)
+    asked.set(agentId, reading)
+    return reading
+  }
+  return function useAgent(agentId: string): AgentRead {
+    const [read, setRead] = useState<AgentRead>({})
+    useEffect(() => {
+      let live = true
+      readOnce(agentId).then(
+        (data) => { if (live) setRead({ data }) },
+        (error: unknown) => { if (live) setRead({ error }) },
+      )
+      return () => { live = false }
+    }, [agentId])
+    return read
+  }
+}
+
 function mockStandIns(stand: Stand, request: ApiRequest, options: LoadOptions) {
+  const useAgent = agentReadOver(request)
   vi.doMock('@/lib/api-client', () => ({ apiClient: { request } }))
   vi.doMock('@/components/agents/page/agent-page-context', () => ({ useAgentPage: () => stand.agentPage }))
   vi.doMock('@/components/agents/page/draft/settings-draft', () => ({ useSettingsDraft: () => stand.draft }))
+  vi.doMock('@/hooks/use-agent-api', () => ({ useAgent }))
   if (!options.realSessionMode) {
     vi.doMock('@/components/agents/use-session-mode', () => ({
       useSessionMode: () => stand.sessionMode,

@@ -10,6 +10,7 @@ right, on the board"), and still does.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace as NS
 from uuid import UUID
 
@@ -50,7 +51,7 @@ def _listed(board):
 
     served = list_tasks(ctx=board.ctx, db=board.db, status=None, agent_id=None, priority=None, search=None,
                         parent_task_id=None, limit=100, offset=0, finished_limit=None)
-    return {t["id"]: t["number"] for t in served["tasks"]}
+    return {t["id"]: t["number"] for t in json.loads(served.body)["tasks"]}
 
 
 def test_a_card_made_on_the_board_answers_with_its_number(board):

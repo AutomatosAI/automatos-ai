@@ -9,16 +9,35 @@ export const dynamic = 'force-dynamic'
 /**
  * PRD-277 US-503 — enterprise: the API is called as the browser's person, with their session
  * cookie, the cross-site header and Origin and the workspace (lib/enterprise/server-session.ts),
- * and no API key or Authorization, which would stop the API reading the cookie. A 401 hands the
- * API's own body back (its `session_ended` code), so the chat can say the session ended.
+ * and no API key or Authorization, which would stop the API reading the cookie.
  */
 function enterpriseHeaders(request: NextRequest, method: string, base: Record<string, string>): Record<string, string> {
   return { ...base, ...forwardedSession(request, method) }
 }
 
-function enterpriseRefusal(status: number, errorText: string): Response | null {
-  if (!isEnterprise || status !== 401) return null
-  return new Response(errorText, { status, headers: { 'Content-Type': 'application/json' } })
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * What the browser gets when the API does not take the request. A refusal (4xx) goes back in the API's own words, so
+ * the chat can say why: the agent is paused, the role may not use it, the session ended. A failure of the server (5xx),
+ * or a body that is not the API's JSON, stays in this server's log.
+ */
+async function refusedResponse(backendResponse: Response, what: string): Promise<Response> {
+  const { status } = backendResponse
+  const errorText = await backendResponse.text()
+  console.error(`${what}:`, status, errorText)
+  const saysWhy = status >= 400 && status < 500 && isJson(errorText)
+  return new Response(saysWhy ? errorText : JSON.stringify({ error: 'Chat proxy failed' }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
 }
 
 const BACKEND_URL = // Server-side: BACKEND_INTERNAL_URL (container DNS, local edition) beats the
@@ -89,14 +108,7 @@ export async function POST(request: NextRequest) {
     })
 
     if (!backendResponse.ok) {
-      const errorText = await backendResponse.text()
-      console.error('Backend error:', backendResponse.status, errorText)
-      const ended = enterpriseRefusal(backendResponse.status, errorText)
-      if (ended) return ended
-      return new Response(
-        JSON.stringify({ error: 'Chat proxy failed' }),
-        { status: backendResponse.status, headers: { 'Content-Type': 'application/json' } }
-      )
+      return await refusedResponse(backendResponse, 'Backend error')
     }
 
     // Forward routing headers from backend for frontend consumption
@@ -186,14 +198,7 @@ export async function PATCH(request: NextRequest) {
     })
 
     if (!backendResponse.ok) {
-      const errorText = await backendResponse.text()
-      console.error('Backend PATCH error:', backendResponse.status, errorText)
-      const ended = enterpriseRefusal(backendResponse.status, errorText)
-      if (ended) return ended
-      return new Response(
-        JSON.stringify({ error: 'Chat proxy failed' }),
-        { status: backendResponse.status, headers: { 'Content-Type': 'application/json' } }
-      )
+      return await refusedResponse(backendResponse, 'Backend PATCH error')
     }
 
     return new Response(backendResponse.body, {

@@ -44,9 +44,11 @@ def stability_factor(
     reinforce_cap: float,
 ) -> float:
     """Time-independent establishment of a pattern: base strength × reinforcement
-    boost, capped. Reused patterns are intrinsically stronger regardless of age."""
+    boost, capped. Reused patterns are intrinsically stronger regardless of age. The
+    strength itself counts for no more than ``reinforce_cap``: patterns stored before
+    co-access had a ceiling hold far larger ones, and would outrank everything for good."""
     boost = min(1.0 + max(0, access_count) * reinforce_bonus, reinforce_cap)
-    return max(0.0, strength) * boost
+    return min(max(0.0, strength), reinforce_cap) * boost
 
 
 # PRD-108 Hebbian co-access bonus: patterns retrieved together each gain this
@@ -54,13 +56,19 @@ def stability_factor(
 CO_ACCESS_BONUS = 0.02
 
 
-def co_accessed_strength(strength: float, accessed: int, reinforce_cap: float) -> float:
+def starting_strength(strength: float) -> float:
+    """The strength a pattern began with, for one stored without it: nothing begins above
+    1.0, so a larger strength is what earlier reads added."""
+    return min(strength, 1.0)
+
+
+def co_accessed_strength(strength: float, accessed: int, reinforce_cap: float, base: float | None = None) -> float:
     """A pattern's strength after one read returned *accessed* patterns together:
-    +``CO_ACCESS_BONUS`` per other pattern, capped at ``reinforce_cap`` × strength.
-    A pattern read alone keeps its strength."""
-    if accessed <= 1:
-        return strength
-    return min(strength * (1.0 + CO_ACCESS_BONUS * (accessed - 1)), strength * reinforce_cap)
+    +``CO_ACCESS_BONUS`` per other pattern, never above ``reinforce_cap`` × ``base``, the
+    strength it began with. Capping at the strength it has now would be no cap: every read
+    would raise it. A pattern read alone gains nothing."""
+    ceiling = (starting_strength(strength) if base is None else base) * reinforce_cap
+    return min(strength * (1.0 + CO_ACCESS_BONUS * max(0, accessed - 1)), ceiling)
 
 
 def recency_factor(

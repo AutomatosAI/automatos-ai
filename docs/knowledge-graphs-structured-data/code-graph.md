@@ -17,7 +17,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/codegraph/github_auth.py](orchestrator/modules/codegraph/github_auth.py)
 - [orchestrator/modules/memory/__init__.py](orchestrator/modules/memory/__init__.py)
 - [orchestrator/modules/rag/config.py](orchestrator/modules/rag/config.py)
-- [orchestrator/modules/search/optimization/context_optimizer.py](orchestrator/modules/search/optimization/context_optimizer.py)
 - [orchestrator/modules/search/vector_store/backends/s3_vectors_mock.py](orchestrator/modules/search/vector_store/backends/s3_vectors_mock.py)
 - [orchestrator/modules/tools/discovery/actions_codegraph.py](orchestrator/modules/tools/discovery/actions_codegraph.py)
 - [orchestrator/modules/tools/discovery/handlers_codegraph.py](orchestrator/modules/tools/discovery/handlers_codegraph.py)

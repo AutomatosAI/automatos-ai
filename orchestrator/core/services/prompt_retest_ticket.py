@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 TICKET_SOURCE = "prompt_retest"  # board_tasks.source_type, at most 30 characters
 TICKET_TAG = "prompt-retest"
 TICKET_ACTOR = "system:prompt-retest"
-CLOSED_STATUSES = ("done", "failed", "cancelled")
+CLOSED_STATUSES = ("done", "failed", "cancelled", "closed")
 SETTINGS_PROMPTS_PATH = "/settings/prompts"
 RESULT_LINK = SETTINGS_PROMPTS_PATH + "?prompt={slug}&run={run_id}"
 KEY_DIGEST_CHARS = 16

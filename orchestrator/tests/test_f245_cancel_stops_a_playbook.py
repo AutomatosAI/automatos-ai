@@ -107,6 +107,68 @@ def test_the_playbooks_pages_cancel_files_the_card_as_cancelled(workspace, new_s
     assert _execution_status(new_session, pb.run) == "cancelled" and stopped_here == [pb.run]
 
 
+def _once_read(monkeypatch, module, name, new_session, *statements):
+    """``module.name`` finds the run, and then somebody else's ``statements`` are committed."""
+    find = getattr(module, name)
+
+    def _find(*args):
+        run = find(*args)
+        other = new_session()
+        for statement, params in statements:
+            other.execute(text(statement), params)
+        other.commit()
+        return run
+
+    monkeypatch.setattr(module, name, _find)
+
+
+ENDED = "UPDATE recipe_executions SET status = 'completed' WHERE execution_id = :e"
+
+
+def test_a_run_that_ended_as_its_cancel_arrived_stays_as_it_ended(workspace, new_session, stopped_here, monkeypatch):
+    from api import workflow_recipes
+
+    pb = _running_playbook(new_session, workspace)
+    _once_read(monkeypatch, workflow_recipes, "run_of", new_session, (ENDED, {"e": pb.run}))
+
+    out = workflow_recipes.cancel_execution(str(pb.recipe.id), pb.run, ctx=_owner(workspace), db=new_session())
+
+    assert out == {"status": "completed", "message": "Execution already finished"}
+    assert _execution_status(new_session, pb.run) == "completed" and stopped_here == []
+    rows = _tickets(new_session, [pb.card, pb.step])
+    assert (rows[pb.card].status, rows[pb.step].status) == ("in_progress", "in_progress")  # the run's end closes them
+
+
+def test_the_boards_cancel_leaves_a_run_that_ended_first_and_its_done_card(workspace, new_session, stopped_here,
+                                                                           monkeypatch):
+    from api.board_tasks import cancel_task
+    from services import run_cancel
+
+    pb = _running_playbook(new_session, workspace)
+    _once_read(monkeypatch, run_cancel, "playbook_run_of", new_session, (ENDED, {"e": pb.run}),
+               ("UPDATE board_tasks SET status = 'done' WHERE id = :i", {"i": pb.card}))
+
+    out = cancel_task(pb.card, ctx=_owner(workspace), db=new_session())
+
+    assert out["status"] == "done" and stopped_here == []
+    assert _execution_status(new_session, pb.run) == "completed"
+
+
+def test_a_tools_cancel_of_a_run_that_ended_first_answers_how_it_ended(workspace, new_session, stopped_here,
+                                                                       monkeypatch):
+    from modules.tools.discovery import handlers_playbook_runs, playbook_run_key_rules
+
+    pb = _running_playbook(new_session, workspace)
+    _once_read(monkeypatch, playbook_run_key_rules, "found", new_session, (ENDED, {"e": pb.run}))
+
+    out = asyncio.run(handlers_playbook_runs.cancel_playbook_execution(
+        new_session(), uuid.UUID(workspace), {"playbook_id": pb.recipe.id, "execution_id": pb.run}))
+
+    assert (out["success"], out["status"], out["already_finished"]) == (True, "completed", True)
+    assert out["message"] == handlers_playbook_runs.ALREADY_FINISHED.format(status="completed")
+    assert _execution_status(new_session, pb.run) == "completed" and stopped_here == []
+
+
 def test_a_drag_to_cancelled_does_what_cancel_does(workspace, new_session, stopped_here):
     from api.board_tasks import update_task_status
 

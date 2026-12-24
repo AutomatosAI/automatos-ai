@@ -123,12 +123,6 @@ def is_metered(plan: Optional[str], tiers: Optional[dict] = None) -> bool:
     return _tier_or_entry(plan, tiers).get("metered", True) is not False
 
 
-def unmetered_plans(tiers: Optional[dict] = None) -> list:
-    """The plans on an explicit platform allowance (never gated by credits)."""
-    resolved = _tiers(tiers)
-    return [name for name in resolved if not is_metered(name, resolved)]
-
-
 def monthly_credits(plan: Optional[str], tiers: Optional[dict] = None) -> int:
     """Credits one paid period of ``plan`` grants (0 for Own keys)."""
     return int(_tier_or_entry(plan, tiers).get("monthly_credits") or 0)

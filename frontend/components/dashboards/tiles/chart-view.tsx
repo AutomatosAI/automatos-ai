@@ -14,7 +14,8 @@
  *   alternative; kept figures (partial, stale, failed) are drawn quieter by the frame; figures that cannot be drawn as
  *   the kind (./chart-unfit.ts) say why in the box.
  * - "Show the figures" in the tile's menu (./tile-figures.tsx) swaps the chart for a table of its figures, drawn by the
- *   Table's own view, and back.
+ *   Table's own view, and back. The table holds every figure of the chart, past the rows a Table may show, and scrolls
+ *   in its own box.
  * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts). The note that it draws fewer of a
  *   telemetry feed's series than the query answered also stands under the table of figures, which holds the drawn
  *   series only; the other kinds' notes stand under the chart alone. It is said only when `seriesOnOwnFeed` (every
@@ -56,6 +57,8 @@ export interface ChartViewProps {
 }
 
 const BOX_STYLE = { minHeight: CHART_HEIGHT }
+/** The table of figures scrolls past this height: a series may hold hundreds of points. */
+const FIGURES_BOX = 'max-h-[320px] min-w-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const NOTE = 'font-mono text-[10.5px] text-muted-foreground'
 
 interface PictureProps {
@@ -111,7 +114,9 @@ export function ChartView({ label, kind, series, format, colourEachBar, threshol
     <div ref={box} className="flex min-w-0 flex-col gap-1.5">
       {asTable ? (
         <>
-          <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+          <div role="group" aria-label={label} tabIndex={0} className={FIGURES_BOX}>
+            <TableView columns={figures.columns} rows={figures.rows} limit={figures.rows.length} data={{ total: figures.rows.length }} showsFigures />
+          </div>
           {tableNote !== null && <p className={NOTE}>{tableNote}</p>}
         </>
       ) : (

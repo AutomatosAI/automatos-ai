@@ -171,7 +171,7 @@ graph TD
     AFIC -- Displays Details of --> AFIT
 
     AFIC -- "On Click" --> ED
-    ED -- "If Recipe/Mission" --> EK
+    ED -- "Playbook run: View Logs" --> EK
 
     style AF fill:#e0f2f1,stroke:#00796b,stroke-width:2px
     style AFIC fill:#e0f2f1,stroke:#00796b,stroke-width:2px
@@ -201,7 +201,7 @@ Key features of `ExecutionDetail` include:
 *   **Step Pipeline**: For multi-step activities (recipes, missions), it visualizes the progress through each step, indicating `pending`, `running`, `completed`, or `failed` states [frontend/components/activity/execution-detail.tsx:147-184]().
 *   **Execution Log**: Provides a chronological log of events during the execution, including start, step completion, and errors [frontend/components/activity/execution-detail.tsx:187-220]().
 *   **Action Buttons**: Allows re-running the execution or editing the associated recipe/agent.
-*   **`ExecutionKitchen` Integration**: For recipe and mission executions, it dynamically loads the `ExecutionKitchen` component [frontend/components/activity/activity-feed.tsx:37-40](), which offers a more interactive and detailed view of the workflow, including streaming updates and sub-components like the "theater" view.
+*   **The run's page**: For a Playbook run, **View Logs** opens the run's own page [frontend/app/activity/execution/page.tsx](), which renders `ExecutionKitchen` [frontend/components/workflows/execution-kitchen.tsx](): the run's steps and what they produced, read again every few seconds until the run finishes.
 
 The `ExecutionDetail` component uses `TYPE_CONFIG` [frontend/components/activity/execution-detail.tsx:35-66]() and `STATUS_MAP` [frontend/components/activity/execution-detail.tsx:77-84]() to style and display information based on the activity type and status.
 

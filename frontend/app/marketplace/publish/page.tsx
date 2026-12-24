@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
 import {
   Package,
   Check,
@@ -31,12 +32,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { apiClient } from '@/lib/api-client'
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
+const WIDGETS_PATH = '/api/widget-marketplace/widgets'
+/** The version a new widget starts at: the server refuses one without a version when it is submitted for review. */
+const FIRST_VERSION = '1.0.0'
 
 const STEPS = [
   { num: 1, label: 'Basic Info' },
@@ -96,20 +100,10 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-async function apiFetch<T>(
-  path: string,
-  opts: RequestInit = {},
-): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...opts.headers },
-    credentials: 'include',
-    ...opts,
-  })
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    throw new Error(`API ${res.status}: ${body || res.statusText}`)
-  }
-  return res.json()
+/** Says why a call failed, in a toast; the detail goes to the console. */
+function sayFailed(title: string, err: unknown) {
+  console.error(`${title}:`, err)
+  toast.error(title, { description: err instanceof Error ? err.message : 'Try again in a moment.' })
 }
 
 function formatPrice(cents: number, currency: string): string {
@@ -320,25 +314,20 @@ export default function PublishWizardPage() {
 
   // --- API persistence -----------------------------------------------------
 
-  const saveDraft = useCallback(async () => {
+  /** Creates the draft, or updates the one there is. False when it was not saved, which a toast has then said. */
+  const saveDraft = useCallback(async (): Promise<boolean> => {
     setSaving(true)
     try {
-      if (!widgetId) {
-        // Create draft
-        const data = await apiFetch<{ id: string }>(
-          '/api/widget-marketplace/widgets',
-          { method: 'POST', body: JSON.stringify(form) },
-        )
-        setWidgetId(data.id)
+      if (widgetId) {
+        await apiClient.put(`${WIDGETS_PATH}/${widgetId}`, form)
       } else {
-        // Update draft
-        await apiFetch(
-          `/api/widget-marketplace/widgets/${widgetId}`,
-          { method: 'PUT', body: JSON.stringify(form) },
-        )
+        const created = await apiClient.post<{ id: string }>(WIDGETS_PATH, { ...form, version: FIRST_VERSION })
+        setWidgetId(created.id)
       }
+      return true
     } catch (err) {
-      console.error('Failed to save draft:', err)
+      sayFailed('The draft was not saved', err)
+      return false
     } finally {
       setSaving(false)
     }
@@ -349,18 +338,11 @@ export default function PublishWizardPage() {
     setSubmitting(true)
     try {
       // Final save first
-      await apiFetch(
-        `/api/widget-marketplace/widgets/${widgetId}`,
-        { method: 'PUT', body: JSON.stringify(form) },
-      )
-      // Submit for review
-      await apiFetch(
-        `/api/widget-marketplace/widgets/${widgetId}/submit`,
-        { method: 'POST' },
-      )
+      await apiClient.put(`${WIDGETS_PATH}/${widgetId}`, form)
+      await apiClient.post(`${WIDGETS_PATH}/${widgetId}/submit`)
       setSubmitSuccess(true)
     } catch (err) {
-      console.error('Failed to submit for review:', err)
+      sayFailed('The widget was not submitted for review', err)
     } finally {
       setSubmitting(false)
     }
@@ -371,36 +353,12 @@ export default function PublishWizardPage() {
   const goNext = useCallback(async () => {
     if (!validateStep(step)) return
 
-    // Auto-save: Create draft after step 1, update on subsequent steps
-    if (step === 1 && !widgetId) {
-      setSaving(true)
-      try {
-        const data = await apiFetch<{ id: string }>(
-          '/api/widget-marketplace/widgets',
-          { method: 'POST', body: JSON.stringify(form) },
-        )
-        setWidgetId(data.id)
-      } catch (err) {
-        console.error('Failed to create draft:', err)
-        setSaving(false)
-        return
-      }
-      setSaving(false)
-    } else if (widgetId) {
-      setSaving(true)
-      try {
-        await apiFetch(
-          `/api/widget-marketplace/widgets/${widgetId}`,
-          { method: 'PUT', body: JSON.stringify(form) },
-        )
-      } catch (err) {
-        console.error('Failed to update draft:', err)
-      }
-      setSaving(false)
-    }
+    // Next saves first: the draft is created after step 1 and updated on the later steps. The step stays when it was
+    // not saved, so nothing typed is left behind.
+    if ((step === 1 || widgetId) && !(await saveDraft())) return
 
     setStep((s) => Math.min(5, s + 1))
-  }, [step, form, widgetId, validateStep])
+  }, [step, widgetId, validateStep, saveDraft])
 
   const goBack = useCallback(() => {
     setStep((s) => Math.max(1, s - 1))

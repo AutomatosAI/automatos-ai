@@ -6,7 +6,7 @@
  * - `useChannelPlatforms`: the server's one list of connectable platforms (`GET /api/channels/platforms`).
  * - `useConnectedChannels`: the workspace's stored channels (`GET /api/channels`), including any
  *   whose platform is no longer served.
- * - `useChannelActions`: connect, remove and test; each refreshes the stored channels.
+ * - `useChannelActions`: connect, remove, start and test; each refreshes the stored channels.
  *
  * A read that fails, or answers something other than a list, is an error, never an empty list.
  */
@@ -68,11 +68,15 @@ export function useChannelActions() {
     mutationFn: (channelId) => apiClient.delete<RemovedChannel | undefined>(channelPath(channelId)),
     onSettled: refresh,
   })
+  const start = useMutation<unknown, ApiHttpError, string>({
+    mutationFn: (channelId) => apiClient.post(`${channelPath(channelId)}/start`),
+    onSuccess: refresh,
+  })
   const test = useMutation<ChannelVerify, ApiHttpError, string>({
     mutationFn: (channelId) => apiClient.post<ChannelVerify>(`${channelPath(channelId)}/test`),
     onSuccess: refresh,
   })
-  return { connect, remove, test }
+  return { connect, remove, start, test }
 }
 
 export type ChannelActions = ReturnType<typeof useChannelActions>

@@ -306,6 +306,7 @@ def post_background_message(
         source=source_doc,
     )
     _notify_chat_changed(db, ws_uuid, target_chat)
+    db.commit()  # the NOTIFY is sent on commit; the save already committed the message
     return message
 
 

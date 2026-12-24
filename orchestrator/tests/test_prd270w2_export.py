@@ -13,8 +13,9 @@ matter. Proven here:
 * a Playbook step on the submitter's workspace agent names it {name}, on a seeded agent {slug}, on an
   exported agent {item}, and so does a step on the workspace agent that agent was submitted from; a
   document step names none;
-* a step on another tenant's agent reads nothing of it: with no agent name of its own the Playbook is
-  left out, and that agent's name never reaches any bundle;
+* a step on another tenant's agent reads nothing of it: with no agent name of its own (as the Playbook
+  editor and Auto store it) its agent is a numbered helper, and that agent's name never reaches any bundle;
+* a step stored without an order (as Auto adds one) is given its place, and its review gate still names it;
 * a shared persona travels by its slug, a workspace's own persona never does;
 * a configuration holding a made-up key, the creator's email (as their name too), created_by, a
   schedule_config with a made-up webhook id, the workspace's id and the Playbook's extra keys never
@@ -333,10 +334,30 @@ def test_a_step_on_another_tenants_agent_reads_nothing_of_it(cloud):
         {"step_id": "s1", "order": 1, "agent_id": theirs.id, "agent_name": "My helper", "prompt_template": "Go."},
     ])
     found = _export(cloud)
-    assert _playbook_id_of(unnamed) not in found.playbooks
+    assert found.playbooks[_playbook_id_of(unnamed)].bundle["playbook"]["agents"] == {"a1": {"name": "Helper 1"}}
     assert found.playbooks[_playbook_id_of(named)].bundle["playbook"]["agents"] == {"a1": {"name": "My helper"}}
     for item in (*found.agents.values(), *found.playbooks.values()):
         assert theirs.name not in canonical_bytes(item.bundle).decode("utf-8")
+
+
+def test_a_playbook_auto_built_exports_with_its_steps_in_their_places(cloud):
+    writer, reviewer = (_agent(cloud, owner_type="workspace", workspace_id=_workspace(cloud), is_approved=False,
+                               name=f"Private {role} {cloud.tag}") for role in ("writer", "reviewer"))
+    stored = [
+        {"step_id": "write", "step_number": 1, "agent_id": writer.id, "prompt_template": "Write.", "output_key": None},
+        {"step_id": "check", "step_number": 2, "agent_id": reviewer.id, "prompt_template": "Check.",
+         "review_gate": {"send_back_to": 1}},
+        {"step_id": "send", "agent_id": writer.id, "prompt_template": "Send."},
+    ]
+    recipe = _playbook(cloud, steps=stored)
+
+    playbook = _export(cloud).playbooks[_playbook_id_of(recipe)].bundle["playbook"]
+
+    assert playbook["agents"] == {"a1": {"name": "Helper 1"}, "a2": {"name": "Helper 2"}}
+    assert [(step["step_id"], step["order"], step["agent"]) for step in playbook["steps"]] == [
+        ("write", 1, "a1"), ("check", 2, "a2"), ("send", 3, "a1")]
+    assert playbook["steps"][1]["review_gate"] == {"send_back_to": 1}
+    assert "order" not in recipe.steps[0], "the stored Playbook is not changed"
 
 
 def test_only_a_shared_persona_travels(cloud):

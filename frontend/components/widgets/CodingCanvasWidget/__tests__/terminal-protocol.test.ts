@@ -43,4 +43,16 @@ describe('terminal protocol', () => {
     await expect(connectWithRetry('ws://x', 3_000, factory, async () => {})).rejects.toThrow('refused')
     expect(factory).toHaveBeenCalledTimes(3)
   })
+
+  it('stops trying once it is called off', async () => {
+    const calledOff = new AbortController()
+    const factory = vi.fn((url: string) => {
+      const ws: any = { url, onopen: null, onerror: null, onclose: null }
+      queueMicrotask(() => ws.onerror?.())
+      return ws as WebSocket
+    })
+    const sleep = async () => calledOff.abort()
+    await expect(connectWithRetry('ws://x', 20_000, factory, sleep, calledOff.signal)).rejects.toThrow()
+    expect(factory).toHaveBeenCalledTimes(1)
+  })
 })

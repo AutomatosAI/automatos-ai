@@ -43,14 +43,20 @@ def _sources(workspace_id: str, document_ids: Sequence[int]) -> List[Tuple[int, 
 
 def _claim(workspace_id: str, doc_id: int) -> Tuple[bool, Any]:
     """Claim one document for its rebuild (``document_key_writes.claimed``): whether this loop holds it now, and the
-    status it had, to put back when there is nothing to rebuild from."""
+    status it had, to put back when there is nothing to rebuild from. One a stopped worker left ``processing`` long
+    ago is released first (``document_status.release_stuck_ingest``), as the single reprocess does."""
     from sqlalchemy import text
 
     from core.database.database import SessionLocal
-    from modules.tools.discovery.document_key_writes import claimed
+    from modules.rag.ingestion.document_status import release_stuck_ingest
+    from modules.tools.discovery.document_key_writes import PROCESSING, claimed
 
+    row = {"ws": str(workspace_id), "id": int(doc_id)}
     with SessionLocal() as db:
-        previous = db.execute(text(_STATUS), {"ws": str(workspace_id), "id": int(doc_id)}).scalar()
+        previous = db.execute(text(_STATUS), row).scalar()
+        if previous == PROCESSING:
+            release_stuck_ingest(db, workspace_id, int(doc_id))
+            previous = db.execute(text(_STATUS), row).scalar()
         return claimed(db, UUID(str(workspace_id)), int(doc_id)), previous
 
 

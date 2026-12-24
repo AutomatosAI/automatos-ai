@@ -10,9 +10,11 @@ interface BoardColumnProps {
   column: BoardColumnType
   onOpenTask: (task: BoardTask) => void
   onDeleteTask?: (taskId: string) => void
+  /** The minute now, for the cards' times. */
+  minute?: number
 }
 
-export function BoardColumn({ column, onOpenTask, onDeleteTask }: BoardColumnProps) {
+export function BoardColumn({ column, onOpenTask, onDeleteTask, minute }: BoardColumnProps) {
   const statusConf = STATUS_CONFIG[column.status]
 
   return (
@@ -46,6 +48,7 @@ export function BoardColumn({ column, onOpenTask, onDeleteTask }: BoardColumnPro
                 index={index}
                 onOpen={onOpenTask}
                 onDelete={onDeleteTask}
+                minute={minute}
               />
             ))}
             {provided.placeholder}

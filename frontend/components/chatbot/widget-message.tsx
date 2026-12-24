@@ -7,7 +7,11 @@
  * PRD-264 EUAI-09 (Art. 50(2)): Auto's message is marked machine-readable as AI-generated,
  * `data-ai-generated="true"` on its row, the same mark the core chat (MessageWithReceipts)
  * and Play's AutoReply carry. A user message carries no mark.
+ *
+ * Memoised: the conversation draws again on every typed letter and every chunk of a reply, and only the message that
+ * changed (a new object, lib/chat/hooks.ts) has its markdown read again.
  */
+import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -16,7 +20,7 @@ import type { ChatMessage } from '@/types'
 const ASSISTANT_MARKDOWN =
   'prose prose-sm prose-invert max-w-none [&_p]:mb-1.5 [&_p]:last:mb-0 [&_ul]:mb-1.5 [&_li]:mb-0.5 [&_code]:text-xs [&_pre]:text-xs [&_h1]:text-sm [&_h2]:text-sm [&_h3]:text-xs'
 
-export function WidgetMessage({ message }: { readonly message: ChatMessage }) {
+export const WidgetMessage = memo(function WidgetMessage({ message }: { readonly message: ChatMessage }) {
   const isUser = message.role === 'user'
   const isAssistant = message.role === 'assistant'
   return (
@@ -40,4 +44,4 @@ export function WidgetMessage({ message }: { readonly message: ChatMessage }) {
       </div>
     </div>
   )
-}
+})

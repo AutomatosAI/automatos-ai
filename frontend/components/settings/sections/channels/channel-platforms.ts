@@ -47,6 +47,11 @@ export function removedInSlack(channel: ConnectedChannel): boolean {
   return Boolean(channel.reconnect && channel.state === 'not_connected')
 }
 
+/** Stopped, with its connection still stored, so Start turns it on again. */
+export function isStopped(channel: ConnectedChannel): boolean {
+  return channel.state === 'not_connected' && !removedInSlack(channel)
+}
+
 /** A stored channel's platform name, for a platform the server no longer serves. */
 export function storedPlatformName(platformId: string): string {
   return PLATFORM_LABEL[platformId] ?? platformId

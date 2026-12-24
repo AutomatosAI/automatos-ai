@@ -1,7 +1,7 @@
 /**
  * PRD-273 US-273-08 — copy and category definitions for Settings → Move workspace.
  */
-import type { MoveCategoryId } from '@/lib/workspace-move/api'
+import type { MoveCategoryId, OverRowLimit } from '@/lib/workspace-move/api'
 
 export interface CategoryOption {
   readonly id: MoveCategoryId
@@ -30,6 +30,15 @@ export const PERSONAL_DATA_NOTICE =
   'Export files hold personal data (memories, chats, and documents). Download links work once and expire automatically. Credentials, API keys, connections, billing, and telemetry are never exported.'
 export const NO_STORAGE_NOTICE =
   'Object storage is not configured on this install. Configure MinIO or S3 to download exports from the browser.'
+
+/** The setting, on the install that imports, for the most rows one part of a file may have. */
+const ROW_LIMIT_SETTING = 'WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE'
+
+export function overRowLimitNotice(parts: readonly OverRowLimit[]): string {
+  const named = parts.map(({ part, rows }) => `${part} (${rows.toLocaleString('en')} rows)`).join(', ')
+  return `An import may refuse this file. Over the limit of ${parts[0].limit.toLocaleString('en')} rows: ${named}. Raise ${ROW_LIMIT_SETTING} on the install that imports it.`
+}
+
 export const FAILED_LOAD_DETAIL = 'Could not load workspace move capabilities.'
 
 export function categoryLabel(id: string): string {

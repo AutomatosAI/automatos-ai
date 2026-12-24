@@ -829,7 +829,7 @@ check_api_local_reaches_backend() {
 # PRD-262 US-035: with an SSE client connected, `docker compose stop backend` finishes in
 # under STOP_MAX_SECONDS: uvicorn gives up on the open stream after
 # UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN (envs/api.defaults) instead of holding the stop until
-# Docker's 10 s kill. It stops the backend, so it runs last.
+# Docker kills it. It stops the backend, so it runs last.
 check_stop_with_sse_client() {
   echo "Stopping the backend with an SSE client connected (${SSE_URL})..."
   python3 "$PRODUCTION_TOOL" stop --url "$SSE_URL" --max-seconds "$STOP_MAX_SECONDS" \

@@ -11,11 +11,17 @@ since 1.0.0 ships no grammars and fetches them on first use, is gone.
 
 import importlib
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
+
+# The last name before a member's name, and what joins the two: "cart" in "shop.cart.", "Shop" in
+# "Shop(db)." and in "Shop::".
+_RECEIVER = re.compile(r"(\w+)(?:\([^()]*\))?\s*[?!&]{0,2}(?:\.|->|::)$")
+RECEIVER_BYTES = 200  # how far before a member's name its object is looked for
 
 _HAS_TREE_SITTER = False
 
@@ -132,6 +138,40 @@ class TreeSitterParser:
     # in Ruby only.
     LANGUAGE_SYMBOL_NODE_TYPES: Dict[str, Dict[str, str]] = {
         'ruby': {'class': 'class', 'method': 'function', 'singleton_method': 'function'},
+    }
+
+    # Node types that are a name, in any of the languages.
+    NAME_NODE_TYPES = frozenset({
+        'identifier', 'name', 'property_identifier', 'private_property_identifier', 'type_identifier',
+        'field_identifier', 'constant', 'simple_identifier', 'destructor_name', 'operator_name',
+    })
+
+    # Nodes wrapped around a name, and the field that leads to it; None when the grammar
+    # names no field, and the last child is the way in.
+    NAME_INSIDE: Dict[str, Optional[str]] = {
+        # What a function returns and takes, around its name (C, C++)
+        'function_declarator': 'declarator',
+        'pointer_declarator': 'declarator',
+        'reference_declarator': None,
+        'parenthesized_declarator': None,
+        # obj.member: the member, never the object
+        'attribute': 'attribute',                 # Python
+        'member_expression': 'property',          # JavaScript, TypeScript
+        'field_expression': 'field',              # Rust, C, C++
+        'selector_expression': 'field',           # Go
+        'navigation_expression': 'suffix',        # Swift; Kotlin names no field
+        'navigation_suffix': 'suffix',            # Swift
+        # Scope::name
+        'scoped_identifier': 'name',              # Rust
+        'scoped_type_identifier': 'name',         # Rust
+        'qualified_identifier': 'name',           # C++
+        'scope_resolution': 'name',               # Ruby
+        # name<Type>
+        'generic_function': 'function',           # Rust
+        'generic_type': 'type',                   # Rust
+        'template_function': 'name',              # C++
+        'template_method': 'name',                # C++
+        'template_type': 'name',                  # C++
     }
 
     # Node types for relationship extraction
@@ -295,7 +335,7 @@ class TreeSitterParser:
         parent_class: Optional[str]
     ) -> Optional[ParsedSymbol]:
         """Convert a tree-sitter node to a ParsedSymbol."""
-        name = self._get_node_name(node, lang_name)
+        name = self._get_node_name(node)
         if not name:
             return None
 
@@ -339,29 +379,38 @@ class TreeSitterParser:
             metadata=metadata,
         )
 
-    def _get_node_name(self, node, lang_name: str) -> Optional[str]:
-        """Extract the name from a definition node."""
-        # Look for 'name' or 'declarator' child. Ruby names a class with a constant,
-        # and Swift a function with a simple_identifier.
-        for child in node.children:
-            if child.type in ('identifier', 'name', 'property_identifier', 'type_identifier', 'constant',
-                              'simple_identifier'):
-                return child.text.decode('utf-8')
-            # function_declarator in C/C++
-            if child.type == 'function_declarator':
-                return self._get_node_name(child, lang_name)
-            # For Rust impl blocks, get the type name
-            if child.type == 'type_identifier' and node.type == 'impl_item':
-                return child.text.decode('utf-8')
+    def _name_node(self, node) -> Any:
+        """The plain name's node that ``node`` is or is wrapped around (NAME_INSIDE), or None."""
+        while node is not None and node.type in self.NAME_INSIDE:
+            field_name = self.NAME_INSIDE[node.type]
+            inner = node.child_by_field_name(field_name) if field_name else None
+            if inner is None:
+                inner = node.named_children[-1] if node.named_children else None
+            node = inner
+        return node if node is not None and node.type in self.NAME_NODE_TYPES else None
 
-        # Arrow functions: look for parent variable_declarator
-        if node.type == 'arrow_function' and node.parent:
-            if node.parent.type == 'variable_declarator':
-                for child in node.parent.children:
-                    if child.type in ('identifier', 'name'):
-                        return child.text.decode('utf-8')
+    def _name_in(self, node) -> Optional[str]:
+        """The plain name that ``node`` is or is wrapped around, or None."""
+        name = self._name_node(node)
+        return name.text.decode('utf-8') if name is not None else None
 
-        return None
+    def _get_node_name(self, node) -> Optional[str]:
+        """The name a definition node gives to what it defines, or None when it gives none.
+
+        The grammars mark it with a field, which the return type or the parameter before
+        it does not have.
+        """
+        if node.type == 'arrow_function':
+            # It has no name of its own: only the variable it is assigned to names it
+            node = node.parent
+            if node is None or node.type != 'variable_declarator':
+                return None
+        if node.type == 'impl_item':  # Rust: the type it is for, not the trait
+            return self._name_in(node.child_by_field_name('type'))
+        named = node.child_by_field_name('name')
+        if named is None:
+            named = node.child_by_field_name('declarator')  # C and C++ functions
+        return self._name_in(named)
 
     def _get_signature(self, node, name: str, symbol_type: str, content: str, lang_name: str) -> str:
         """Build a human-readable signature."""
@@ -488,7 +537,7 @@ class TreeSitterParser:
                     ))
 
         # Extract function calls within each symbol's scope
-        self._extract_calls_from_tree(root_node, file_path, content, relationships, symbols, lang_name)
+        self._extract_calls_from_tree(root_node, file_path, content.encode('utf-8'), relationships, lang_name)
 
         return relationships
 
@@ -596,53 +645,61 @@ class TreeSitterParser:
         return imports
 
     def _extract_calls_from_tree(
-        self, node, file_path: str, content: str,
-        relationships: List[ParsedRelationship],
-        symbols: List[ParsedSymbol], lang_name: str,
+        self, node, file_path: str, source: bytes,
+        relationships: List[ParsedRelationship], lang_name: str,
         current_scope: Optional[str] = None
     ):
-        """Recursively extract function/method call relationships."""
+        """Recursively extract function/method call relationships.
+
+        A call of an object's method also says what the object is called (``receiver``), by which the
+        map tells it from a call of something else with the same name.
+        """
         # Track which scope we're in
         if self._symbol_type(node.type, lang_name):
-            name = self._get_node_name(node, lang_name)
+            name = self._get_node_name(node)
             if name:
                 current_scope = f"{file_path}::{name}"
 
         # Check if this is a call expression
         if node.type in self.CALL_NODE_TYPES:
-            called_name = self._get_call_target(node, content, lang_name)
-            if called_name and current_scope:
+            called = self._get_call_target(node)
+            if called is not None and current_scope:
+                receiver = self._get_receiver(node, called, source)
                 relationships.append(ParsedRelationship(
                     from_symbol=current_scope,
-                    to_symbol_name=called_name,
+                    to_symbol_name=called.text.decode('utf-8'),
                     relationship_type='calls',
                     metadata={
                         'line': node.start_point[0] + 1,
                         'file': file_path,
+                        **({} if receiver is None else {'receiver': receiver}),
                     },
                 ))
 
         for child in node.children:
             self._extract_calls_from_tree(
-                child, file_path, content, relationships,
-                symbols, lang_name, current_scope
+                child, file_path, source, relationships, lang_name, current_scope
             )
 
-    def _get_call_target(self, node, content: str, lang_name: str) -> Optional[str]:
-        """Extract the function/method name being called."""
-        for child in node.children:
-            if child.type == 'identifier':
-                return child.text.decode('utf-8')
-            if child.type in ('member_expression', 'attribute', 'field_expression'):
-                # obj.method() — return the method name
-                for sub in child.children:
-                    if sub.type in ('property_identifier', 'identifier', 'field_identifier'):
-                        return sub.text.decode('utf-8')
-                # Fallback: last identifier
-                for sub in reversed(child.children):
-                    if sub.type in ('identifier', 'property_identifier'):
-                        return sub.text.decode('utf-8')
-            if child.type == 'scoped_identifier':
-                # Rust: Module::function()
-                return child.text.decode('utf-8')
-        return None
+    def _get_call_target(self, node) -> Any:
+        """The node of the name of the function or method being called: ``save`` in ``self.save()``."""
+        called = None
+        for field_name in ('function', 'method', 'name'):  # most grammars; Ruby; Java
+            called = node.child_by_field_name(field_name)
+            if called is not None:
+                break
+        if called is None and node.named_children:
+            called = node.named_children[0]  # Kotlin and Swift name no field
+        return self._name_node(called)
+
+    @staticmethod
+    def _get_receiver(call, name, source: bytes) -> Optional[str]:
+        """What the object, class or module before the called ``name`` is called: ``cart`` for
+        ``shop.cart.save()``, ``Shop`` for ``Shop(db).save()``. Empty when it has no name (``items[0].save()``),
+        and None for a plain call. In every grammar a call starts with it."""
+        start = max(call.start_byte, name.start_byte - RECEIVER_BYTES)
+        before = source[start:name.start_byte].decode('utf-8', errors='ignore').strip()
+        if before in ('', '::'):  # ``::save()`` is C++'s and Rust's plain call of a global name
+            return None
+        found = _RECEIVER.search(before)
+        return found.group(1) if found else ''

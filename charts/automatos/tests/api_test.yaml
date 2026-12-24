@@ -32,6 +32,18 @@ tests:
           value:
             name: AUTOMATOS_SKIP_MIGRATIONS
             value: "true"
+  - it: gives open connections 5 s when it stops, or what config says, named once
+    set:
+      config:
+        UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN: "12"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN, value: "12"}
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN, value: "5"}
   - it: runs under its own account and mounts no cluster token (PRD-280 US-101)
     release:
       name: demo

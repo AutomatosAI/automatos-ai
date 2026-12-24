@@ -77,8 +77,8 @@ class ConsistencyIssue:
 class ConsistencyResult:
     """Immutable result of cross-task consistency verification."""
 
-    passed: bool
-    score: float  # 0.0 - 1.0
+    passed: Optional[bool]  # None: the check could not run
+    score: Optional[float]  # 0.0 - 1.0; None when the check could not run
     reasoning: str = ""
     issues: List[ConsistencyIssue] = field(default_factory=list)
     tokens_used: int = 0
@@ -655,7 +655,7 @@ class VerificationService:
             task_outputs: List of dicts with keys: task_id, title, output.
 
         Returns:
-            ConsistencyResult with passed, score, reasoning, issues.
+            ConsistencyResult with passed (None: it could not run), score, reasoning, issues.
         """
         if len(task_outputs) < 2:
             return ConsistencyResult(
@@ -756,9 +756,9 @@ class VerificationService:
                     exc_info=True,
                 )
 
-        # All retries exhausted — assume passed (don't block human review).
-        # Record the terminal failure so the ERRORS-by-subsystem tile reflects
-        # it; the fail-open behaviour is unchanged.
+        # All retries exhausted: the outputs were not checked, and the result says so.
+        # The mission still completes. Record the terminal failure so the
+        # ERRORS-by-subsystem tile reflects it.
         logger.warning(
             "Consistency check exhausted %d retries for run %s: %s",
             max_retries, run_id, last_error,
@@ -770,9 +770,9 @@ class VerificationService:
             extra={"run_id": str(run_id), "max_retries": max_retries},
         )
         return ConsistencyResult(
-            passed=True,
-            score=0.5,
-            reasoning=f"Consistency check failed after {max_retries} attempts: {last_error}. Defaulting to passed.",
+            passed=None,
+            score=None,
+            reasoning=f"Not checked: the consistency check could not run after {max_retries} attempts. {last_error}",
         )
 
     @staticmethod

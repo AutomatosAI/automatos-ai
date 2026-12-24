@@ -12,7 +12,7 @@ import {
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
-import { StatusBadge, PremiumIcon } from '@/components/shared'
+import { ErrorState, StatusBadge, PremiumIcon } from '@/components/shared'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
 import { useSystemIcons } from '@/hooks/use-system-config-api'
@@ -52,11 +52,21 @@ interface EnabledSkill {
   estimated_tokens: number
   skill_source: string | null
   enabled_at: string | null
+  /** 'workspace': the workspace's own skill, made here or copied from a Marketplace one. */
+  origin?: 'marketplace' | 'workspace'
 }
 
 interface MarketplaceSkillsTabProps {
   searchQuery: string
   workspaceId: string
+}
+
+/**
+ * Whether a skill came from the Marketplace, so it can be taken out here and added again. The workspace's own skill
+ * is deleted in its editor, under Agents.
+ */
+function canRemove(skill: EnabledSkill): boolean {
+  return skill.origin !== 'workspace'
 }
 
 /** Whether a skill answers the page's search. An empty search keeps every skill. */
@@ -73,7 +83,10 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
   const [viewMode, setViewMode] = useViewMode('mp-skills')
   const [available, setAvailable] = useState<Skill[]>([])
   const [enabled, setEnabled] = useState<EnabledSkill[]>([])
+  // The first read of the skills to add, and a try again. A read after a change keeps the cards on screen.
   const [loading, setLoading] = useState(true)
+  const [availableError, setAvailableError] = useState<unknown>(null)
+  const [enabledError, setEnabledError] = useState<unknown>(null)
   const [enabling, setEnabling] = useState<number | null>(null)
   const [removing, setRemoving] = useState<EnabledSkill | null>(null)
   // A fresh install has no skills. Admins (the local operator is super_admin)
@@ -88,30 +101,38 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
     try {
       const data: any = await apiClient.get(`/api/workspaces/${workspaceId}/skills`)
       setEnabled(data.items || [])
-    } catch {
-      // Workspace skills endpoint may not exist yet on old deployments
+      setEnabledError(null)
+    } catch (error) {
+      console.error('The skills of the workspace did not load:', error)
+      setEnabledError(error)
     }
   }, [workspaceId])
 
   const fetchAvailable = useCallback(async () => {
     if (!workspaceId) return
-    setLoading(true)
     try {
       const data: any = await apiClient.get(
         `/api/workspaces/${workspaceId}/skills/available`
       )
       setAvailable(data.items || [])
-    } catch {
-      // Endpoint may not exist yet
+      setAvailableError(null)
+    } catch (error) {
+      console.error('The Marketplace skills did not load:', error)
+      setAvailableError(error)
     } finally {
       setLoading(false)
     }
   }, [workspaceId])
 
-  useEffect(() => {
-    fetchEnabled()
-    fetchAvailable()
+  const loadAll = useCallback(() => {
+    setLoading(true)
+    void fetchEnabled()
+    void fetchAvailable()
   }, [fetchEnabled, fetchAvailable])
+
+  useEffect(() => {
+    loadAll()
+  }, [loadAll])
 
   const enableSkill = async (skillId: number, skillName: string) => {
     setEnabling(skillId)
@@ -206,12 +227,16 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <StatusBadge size="sm" status="success" dot>
-            {enabled.length} {ADDED_LABEL}
-          </StatusBadge>
-          <StatusBadge size="sm" status="info">
-            {available.length} Available
-          </StatusBadge>
+          {!enabledError && (
+            <StatusBadge size="sm" status="success" dot>
+              {enabled.length} {ADDED_LABEL}
+            </StatusBadge>
+          )}
+          {!availableError && (
+            <StatusBadge size="sm" status="info">
+              {available.length} Available
+            </StatusBadge>
+          )}
         </div>
       </div>
 
@@ -221,7 +246,9 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
       </div>
 
       {/* Available Skills */}
-      {onlyEnabledMatch ? null : filteredAvailable.length === 0 && !loading ? (
+      {availableError ? (
+        <ErrorState title="The skills did not load" error={availableError} onRetry={loadAll} />
+      ) : onlyEnabledMatch ? null : filteredAvailable.length === 0 ? (
         <div className="text-center py-12">
           <div className="w-16 h-16 rounded-lg bg-secondary/30 flex items-center justify-center mx-auto mb-4">
             {iconMappings['global_skill'] ? (
@@ -275,7 +302,10 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
       )}
 
       {/* The skills of this workspace */}
-      {shownEnabled.length > 0 && (
+      {/* When both reads failed the one error above stands for both: its try again reads both. */}
+      {enabledError ? !availableError && (
+        <ErrorState title="The skills in your workspace did not load" error={enabledError} onRetry={fetchEnabled} />
+      ) : shownEnabled.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <CheckCircle className="w-4 h-4 text-primary" />
@@ -291,7 +321,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
                   key={skill.skill_id}
                   skill={skill}
                   isEnabled
-                  onDisable={() => setRemoving(skill)}
+                  onDisable={canRemove(skill) ? () => setRemoving(skill) : undefined}
                   iconName={(skill.category && iconMappings[skill.category]) || iconMappings['global_skill'] || null}
                 />
               ))}
@@ -380,7 +410,7 @@ export function SkillListCard({ skill, isEnabled, isEnabling, onEnable, onDisabl
               )}
             </div>
           </div>
-          {isEnabled ? (
+          {isEnabled ? onDisable && (
             <Button
               size="sm"
               variant="ghost"

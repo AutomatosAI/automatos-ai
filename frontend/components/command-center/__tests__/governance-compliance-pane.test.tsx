@@ -4,12 +4,12 @@
  * The erase-subject report renders exactly what was and was NOT deleted (the
  * gaps + untagged-history are the point, not a footnote); erasing a subject asks
  * first (PRD-315 8.5); the erase-workspace button refuses to submit until the exact
- * workspace-id echo is typed.
+ * workspace-id echo is typed. An export that is not whole says which parts are missing.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach, type MockInstance } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
-import type { GdprSubjectErasureResult } from '@/lib/api-client'
+import { apiClient, type GdprSubjectErasureResult } from '@/lib/api-client'
 
 const { eraseSubjectMutate, eraseWorkspaceMutate, subjectHook } = vi.hoisted(() => ({
   eraseSubjectMutate: vi.fn().mockResolvedValue({}),
@@ -43,6 +43,7 @@ const report: GdprSubjectErasureResult = {
 
 describe('CompliancePane — PRD-196 S7', () => {
   beforeEach(() => {
+    for (const say of [toast.success, toast.warning, toast.error]) vi.mocked(say).mockClear()
     eraseSubjectMutate.mockClear()
     eraseWorkspaceMutate.mockClear()
     subjectHook.mockReturnValue({ isLoading: false, mutateAsync: eraseSubjectMutate, data: undefined })
@@ -123,5 +124,38 @@ describe('CompliancePane — PRD-196 S7', () => {
 
     fireEvent.click(button)
     expect(eraseWorkspaceMutate).toHaveBeenCalledWith('ws-123')
+  })
+})
+
+describe('Export data', () => {
+  let click: MockInstance<HTMLElement['click']>
+
+  beforeEach(() => {
+    for (const say of [toast.success, toast.warning, toast.error]) vi.mocked(say).mockClear()
+    subjectHook.mockReturnValue({ isLoading: false, mutateAsync: eraseSubjectMutate, data: undefined })
+    // jsdom has neither of these, and cannot follow the download link.
+    Object.assign(URL, { createObjectURL: () => 'blob:export', revokeObjectURL: () => undefined })
+    click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  })
+  afterEach(() => click.mockRestore())
+
+  const exportAnswering = (bundle: object) => {
+    vi.mocked(apiClient.getGdprExport).mockResolvedValueOnce(bundle)
+    render(<CompliancePane />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export data' }))
+  }
+
+  it('names the parts that could not be read', async () => {
+    exportAnswering({ complete: false, failed: ['field_memory'] })
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(
+      'Export downloaded, but it is not complete. Could not be read: field_memory',
+    ))
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('says a whole export was downloaded', async () => {
+    exportAnswering({ complete: true, failed: [] })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Export downloaded'))
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 })

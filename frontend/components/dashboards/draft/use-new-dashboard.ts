@@ -14,7 +14,10 @@
  *   one. A draft from a chat is marked as made by Auto when saved; a starting point's is not.
  * - Save makes the dashboard with the checked document the figures were read for, says the outcome on the dashboard
  *   it opens, and drops the draft. A refusal is the server's sentence, and the draft is kept. A starting point drawn
- *   on a first visit is saved the same way without being held first (Save it, ./starting-point.tsx).
+ *   on a first visit is saved the same way without being held first (Save it, ./starting-point.tsx), so it leaves
+ *   whatever draft is held as it is.
+ * - Data's store holds one draft. While it holds a change to a dashboard, describing a new one or editing a starting
+ *   point would replace it, so each asks first (`replacing`).
  */
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -28,6 +31,7 @@ import { themeErrorMessage } from '@/lib/theme-host/api'
 import { dashboardHref } from '../page/hrefs'
 import { madeSentence } from './outcomes'
 import { useSavedOutcomeStore } from './saved-outcome'
+import { useAskBeforeReplacing, type Replacing } from './use-ask-before-replacing'
 import { useSentences, type Sentences } from './use-sentences'
 
 export interface NewDashboardState {
@@ -45,15 +49,17 @@ export interface NewDashboardState {
   readonly save: (answer: DraftAnswer) => Promise<void>
   /** Saves a starting point as it is drawn (Save it), not marked as made by Auto. */
   readonly saveStarter: (starter: Starter, answer: DraftAnswer) => Promise<void>
+  /** The question before a change held for a dashboard is replaced. */
+  readonly replacing: Replacing
 }
 
-/** Makes a dashboard from `draft` with the checked document the figures were read for, then opens it. */
-function useSave(workspace: { readonly id: string; readonly name: string } | null, drop: () => void) {
+/** Makes a dashboard from `draft` with the checked document the figures were read for, then opens it; `made` runs between the two. */
+function useSave(workspace: { readonly id: string; readonly name: string } | null) {
   const make = useMakeDashboard()
   const router = useRouter()
   const say = useSavedOutcomeStore((state) => state.say)
   const [refused, setRefused] = useState<string | null>(null)
-  const save = async (draft: DashboardDraft, madeByAuto: boolean, answer: DraftAnswer) => {
+  const save = async (draft: DashboardDraft, madeByAuto: boolean, answer: DraftAnswer, made?: () => void) => {
     setRefused(null)
     try {
       const change = await make.mutateAsync({
@@ -63,7 +69,7 @@ function useSave(workspace: { readonly id: string; readonly name: string } | nul
         made_by_auto: madeByAuto,
       })
       if (workspace !== null) say({ workspaceId: workspace.id, dashboardId: change.dashboard.id, sentence: madeSentence(change, workspace.name) })
-      drop()
+      made?.()
       router.push(dashboardHref(change.dashboard.id))
     } catch (error) {
       setRefused(themeErrorMessage(error))
@@ -80,31 +86,30 @@ export function useNewDashboard(): NewDashboardState {
     workspaceId: workspace?.id, stored, held, base: null,
     request: (sentence, _tileIds, chatId) => ({ sentence, chatId }),
   })
+  const { askFirst, replacing } = useAskBeforeReplacing(stored !== null && held === null)
   const drop = () => {
     sentences.drop()
     sentences.forgetChat()
   }
-  const saving = useSave(workspace ?? null, drop)
-  const describe = (sentence: string) => {
+  const saving = useSave(workspace ?? null)
+  const describe = (sentence: string) => askFirst(() => {
     saving.clearRefused()
     void sentences.send(sentence, [])
-  }
+  })
   const startFrom = (starter: Starter) => {
-    if (starter.document === null) {
-      describe(starter.described_as)
-      return
-    }
-    sentences.holding.put({ title: starter.title, described_as: starter.described_as, document: starter.document, dashboard_id: null }, null)
+    const { title, described_as, document } = starter
+    if (document === null) describe(described_as)
+    else askFirst(() => sentences.holding.put({ title, described_as, document, dashboard_id: null }, null))
   }
   return {
     sentences, held, describing: sentences.turn.running || held !== null || sentences.card !== null,
     describe, startFrom, discard: drop,
     // A draft from a chat is marked as made by Auto when saved; a starting point's is not.
     save: async (answer) => {
-      if (held !== null) await saving.save(held.draft, held.chatId !== null, answer)
+      if (held !== null) await saving.save(held.draft, held.chatId !== null, answer, drop)
     },
     saveStarter: (starter, answer) =>
       saving.save({ title: starter.title, described_as: starter.described_as, document: answer.document, dashboard_id: null }, false, answer),
-    saveRefused: saving.refused, saving: saving.saving,
+    saveRefused: saving.refused, saving: saving.saving, replacing,
   }
 }

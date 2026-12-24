@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MIGRATION = ROOT / "alembic" / "versions" / "kb_multimodal_tables.py"
 FRESH = ROOT / "scripts" / "init_test_db.py"
 API = ROOT / "api" / "knowledge_multimodal.py"
+SEARCH = ROOT / "api" / "knowledge_item_search.py"
+ROWS = ROOT / "api" / "knowledge_item_rows.py"
 
 MULTIMODAL_TABLES = ("kb_tables", "kb_formulas", "kb_images")
 KB_TYPE_NAMES = ("document", "codegraph", "table", "image", "formula", "diagram", "knowledge_graph", "memory", "entity")
@@ -63,6 +65,7 @@ def test_kb_types_seed_carries_the_nine_reference_rows_on_both_paths():
 
 def test_the_multimodal_api_only_reads_tables_the_fresh_path_builds():
     built = set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", FRESH.read_text()))
-    referenced = set(re.findall(r"\b(kb_(?:types|tables|formulas|images)|knowledge_items)\b", API.read_text()))
+    sources = API.read_text() + SEARCH.read_text() + ROWS.read_text()
+    referenced = set(re.findall(r"\b(kb_(?:types|tables|formulas|images)|knowledge_items)\b", sources))
     assert referenced, "the API stopped referencing the multimodal tables"
     assert referenced <= built, f"the Multimodal API reads tables a fresh install never builds: {sorted(referenced - built)}"

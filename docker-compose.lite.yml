@@ -14,10 +14,15 @@
 #   make env                                      # generates .env with fresh secrets
 #   docker compose -f docker-compose.lite.yml up -d
 # =============================================================================
+# Every container's log is capped: Docker's default driver keeps all of it, and a full
+# disk stops Postgres. Another driver goes in a compose override file.
+x-logging: &logging {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     container_name: automatos_lite_postgres
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
@@ -43,7 +48,11 @@ services:
       dockerfile: Dockerfile.lite
       target: production
     container_name: automatos_lite_backend
+    logging: *logging
     restart: unless-stopped
+    # A stopping backend gives open requests 5 s, its running jobs 4.5 s and the queued tool signals 5 s.
+    # Docker's own limit is 10 s; past this one it kills the backend.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -116,6 +125,7 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
         NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
     container_name: automatos_lite_frontend
+    logging: *logging
     restart: unless-stopped
     depends_on:
       backend:

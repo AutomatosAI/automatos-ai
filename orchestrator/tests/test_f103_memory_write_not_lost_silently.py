@@ -136,11 +136,6 @@ def _memory_service(monkeypatch, store):
     monkeypatch.setattr(ds.config, "QDRANT_URL", "http://qdrant.test", raising=False)
     service = ums.UnifiedMemoryService.__new__(ums.UnifiedMemoryService)
     service._durable = store
-
-    async def no_cache(workspace_id):
-        return None
-
-    service._invalidate_search_cache = no_cache
     monkeypatch.setattr(ums, "get_unified_memory_service", lambda: service)
     return service
 

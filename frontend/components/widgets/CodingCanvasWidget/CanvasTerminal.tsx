@@ -44,6 +44,18 @@ type TerminalStatus = 'idle' | 'opening' | 'connected' | 'closed' | 'error'
 // The host learns the grant on its heartbeat (every 30 s): wait for a full one plus slack.
 const CONNECT_BUDGET_MS = 50_000
 
+/** Ask the backend for a terminal on the host, in the ticket's folder or ``cwd``. */
+function requestGrant(hostId: string, { taskId, cwd, shell }: Pick<CanvasTerminalProps, 'taskId' | 'cwd' | 'shell'>) {
+  return apiClient.request<TerminalGrant>(`/api/v1/cli-hosts/${hostId}/terminal`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(taskId != null && taskId !== '' ? { task_id: Number(taskId) } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(shell ? { shell: true } : {}),
+    }),
+  })
+}
+
 export function CanvasTerminal({ taskId, cwd, autoOpen = false, runtime = false, shell = false }: CanvasTerminalProps) {
   const { data: health } = useCliHostHealth()
   const host = health?.online_hosts?.[0] ?? null
@@ -54,6 +66,8 @@ export function CanvasTerminal({ taskId, cwd, autoOpen = false, runtime = false,
   const fitRef = useRef<FitAddon | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const autoOpened = useRef(false)
+  /** The opening under way: aborted when the pane closes, so nothing opens on the host after that. */
+  const openingRef = useRef<AbortController | null>(null)
 
   const closeSocket = useCallback(() => {
     const ws = wsRef.current
@@ -64,19 +78,16 @@ export function CanvasTerminal({ taskId, cwd, autoOpen = false, runtime = false,
   const open = useCallback(async () => {
     if (!host || !containerRef.current) return
     closeSocket()
+    openingRef.current?.abort()
+    const opening = new AbortController()
+    openingRef.current = opening
     setStatus('opening')
     setNote(null)
     try {
-      const grant = await apiClient.request<TerminalGrant>(`/api/v1/cli-hosts/${host.id}/terminal`, {
-        method: 'POST',
-        body: JSON.stringify({
-          ...(taskId != null && taskId !== '' ? { task_id: Number(taskId) } : {}),
-          ...(cwd ? { cwd } : {}),
-          ...(shell ? { shell: true } : {}),
-        }),
-      })
+      const grant = await requestGrant(host.id, { taskId, cwd, shell })
+      if (opening.signal.aborted) return
       const term = readyTerminal(containerRef.current, termRef, fitRef)
-      const ws = await connectWithRetry(grant.ws_url, CONNECT_BUDGET_MS)
+      const ws = await connectWithRetry(grant.ws_url, CONNECT_BUDGET_MS, undefined, undefined, opening.signal)
       wsRef.current = ws
       ws.onmessage = (event: MessageEvent) => {
         if (event.data instanceof ArrayBuffer) term.write(new Uint8Array(event.data))
@@ -102,6 +113,7 @@ export function CanvasTerminal({ taskId, cwd, autoOpen = false, runtime = false,
       setStatus('connected')
       setNote(describeLaunch(grant.launch, grant.cwd, taskId != null ? `ticket ${taskId}'s session folder` : 'the host’s first allowed folder'))
     } catch (err) {
+      if (opening.signal.aborted) return
       setStatus('error')
       setNote(err instanceof Error ? err.message : 'Could not open a terminal')
     }
@@ -123,8 +135,9 @@ export function CanvasTerminal({ taskId, cwd, autoOpen = false, runtime = false,
     return () => observer.disconnect()
   }, [])
 
-  // Close the shell with the pane.
+  // Close the shell with the pane, also one that is still connecting.
   useEffect(() => () => {
+    openingRef.current?.abort()
     closeSocket()
     termRef.current?.dispose()
     termRef.current = null

@@ -47,6 +47,8 @@ from core.models.system_settings import (
 from core.settings_register import entry_for, resolver
 from core.workspaces.audit import AuditService
 from core.workspaces.audit_capture import log_is_here
+from modules.voice import live_settings
+from modules.voice.arming import webhook_secret_takes_new_key
 from pydantic import BaseModel, ConfigDict, Field
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 from services.prompt_route_jobs import queue_check_after_settings_write
@@ -100,7 +102,7 @@ def _require_admin(ctx: RequestContext) -> None:
 RESERVED_CATEGORIES = RESERVED_SETTING_CATEGORIES
 
 # The value a removed secret holds, and the answer when ``remove`` names a row that is not a secret.
-REMOVED_SECRET = ""
+EMPTIED = ""
 REMOVE_NOT_A_SECRET = "Only a secret can be removed. Give this setting a value, or reset its section."
 # What a change and a reset record for each row they change (core/workspaces/audit.py, read in Governance).
 CHANGED_AUDIT_ACTION = "system_setting.changed"
@@ -284,7 +286,7 @@ def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
     if item.remove:
         if not setting.is_sensitive:
             raise HTTPException(status_code=422, detail=REMOVE_NOT_A_SECRET)
-        new_value = REMOVED_SECRET
+        new_value = EMPTIED
     elif _keeps_secret(setting, item.value):
         return None
     else:
@@ -296,6 +298,29 @@ def _new_value(setting: SystemSetting, item: BulkUpdateItem) -> Optional[str]:
     return new_value
 
 
+def _brought_by_a_new_voice_key(
+    db: Session, changes: List[Tuple[SystemSetting, str]], sent: Dict[int, BulkUpdateItem]
+) -> List[Tuple[SystemSetting, str]]:
+    """What a change of the voice provider's key in ``changes`` also changes: the provider signs its webhooks
+    with that key, so a webhook secret that is empty or holds the old key takes the new one, and is emptied
+    with a key that is removed (``webhook_secret_takes_new_key``). Nothing when the update sends a webhook
+    secret of its own, or the environment holds it. Asked before any row is written: the key's row still
+    holds the old key."""
+    category, signing = live_settings.VOICE_SETTINGS_CATEGORY, live_settings.KEY_RETELL_WEBHOOK_SECRET
+    key_change = next(((row, value) for row, value in changes
+                       if (row.category, row.key) == (category, live_settings.KEY_RETELL_API_KEY)), None)
+    if key_change is None or resolver.is_locked(category, signing):
+        return []
+    key_row, new_key = key_change
+    row = _settings(db).filter(SystemSetting.category == category, SystemSetting.key == signing).first()
+    if row is None or (row.value or "") == new_key:
+        return []
+    own = sent.get(row.id)
+    if own is not None and (own.remove or not _keeps_secret(row, own.value)):
+        return []
+    return [(row, new_key)] if webhook_secret_takes_new_key(row.value, key_row.value) else []
+
+
 def _resolve_bulk_changes(
     db: Session,
     updates: List[BulkUpdateItem],
@@ -303,7 +328,8 @@ def _resolve_bulk_changes(
     """Every row the bulk update changes, with its new value; the environment's hold, each setting's check
     and install policy are checked for each before any row is changed. A row that is missing (or the
     install's own) is skipped. A row listed more than once is changed once, by its last entry, so its
-    change holds the value it had before the update."""
+    change holds the value it had before the update. A new voice provider's key brings the webhook secret's
+    change with it (``_brought_by_a_new_voice_key``)."""
     last_entry = {item.id: item for item in updates}
     changes: List[Tuple[SystemSetting, str]] = []
     for item in last_entry.values():
@@ -316,7 +342,7 @@ def _resolve_bulk_changes(
             _refuse_write(setting.category, setting.key, new_value)
             _enforce_setting_policy(setting.category, setting.key, new_value)
             changes.append((setting, new_value))
-    return changes
+    return [*changes, *_brought_by_a_new_voice_key(db, changes, last_entry)]
 
 
 def _apply_bulk_changes(changes: List[Tuple[SystemSetting, str]], user_pk: Optional[int]) -> Changed:
@@ -351,7 +377,8 @@ def bulk_update_settings(
     Only a row whose value changes is written, with when and by whom; an item with ``set_here: true`` for a
     row not set here and not locked is written at any value, and the row is then set here. A secret sent with an empty
     ``value`` keeps its value; ``{"id": <id>, "remove": true}`` empties a secret, and is refused for any
-    other row. Answers ``{message, settings}``, ``settings`` being the rows changed as the list answers
+    other row. A new voice provider's key is also saved as the webhook secret when that one is empty or holds
+    the old key. Answers ``{message, settings}``, ``settings`` being the rows changed as the list answers
     them, with ``auto_models`` when the platform default for Auto moved."""
     _require_admin(ctx)
 

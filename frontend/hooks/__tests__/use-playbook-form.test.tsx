@@ -129,6 +129,25 @@ describe('an edit keeps what the editor does not show', () => {
   })
 })
 
+/** The server keeps a field an edit does not name, so what was all removed has to be sent as empty. */
+describe('the inputs in an edit', () => {
+  it('are sent empty once every one is removed', async () => {
+    const body = await saved(inTheEditor({ inputs: '{}' }))
+    expect(body.inputs).toEqual({})
+  })
+
+  it('are sent as the editor holds them', async () => {
+    const inputs = { topic: { type: 'string', description: 'What about', required: true } }
+    const body = await saved(inTheEditor({ inputs: JSON.stringify(inputs) }))
+    expect(body.inputs).toEqual(inputs)
+  })
+
+  it('are not sent when the editor holds no text for them', async () => {
+    const body = await saved(inTheEditor({ inputs: '' }))
+    expect(body).not.toHaveProperty('inputs')
+  })
+})
+
 /** PRD-319 US-103: the editor's "Timer is on" switch saves `enabled`. */
 describe('the timer switch', () => {
   it.each([true, false])('saves enabled: %s', async (enabled) => {

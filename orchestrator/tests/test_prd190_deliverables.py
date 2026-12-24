@@ -300,7 +300,8 @@ async def test_clean_render_passes(tmp_path, monkeypatch):
     assert result.download_url == f"/api/documents/generated/{result.filename}"
 
 
-def test_pdf_block_render_captures_unresolved():
+@pytest.mark.asyncio
+async def test_pdf_block_render_captures_unresolved():
     """The shared PDF-path helper captures the honesty lists (and still emits
     the visible [[marker]] for preview-style consumers) instead of discarding
     them behind a log line. Pure — no WeasyPrint, no file I/O."""
@@ -314,7 +315,7 @@ def test_pdf_block_render_captures_unresolved():
         ]}
     )
 
-    html, unresolved, unknown = svc._render_block_html(block_doc, {}, WS, None, "T")
+    html, unresolved, unknown = await svc._render_block_html(block_doc, {}, WS, None, "T")
 
     assert unresolved == ["company.address"]
     assert unknown == ["bogus.path"]

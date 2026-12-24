@@ -30,6 +30,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/chatbot/auto-now-pill.tsx](frontend/components/chatbot/auto-now-pill.tsx)
 - [frontend/components/chatbot/auto-now-rail.tsx](frontend/components/chatbot/auto-now-rail.tsx)
 - [frontend/components/chatbot/chat-widget.tsx](frontend/components/chatbot/chat-widget.tsx)
+- [frontend/components/chatbot/widget-conversation.tsx](frontend/components/chatbot/widget-conversation.tsx)
 - [frontend/components/chatbot/studio-chat-shell.tsx](frontend/components/chatbot/studio-chat-shell.tsx)
 - [frontend/components/chatbot/widget-message.tsx](frontend/components/chatbot/widget-message.tsx)
 - [frontend/components/command-center/__tests__/cc-compact.test.tsx](frontend/components/command-center/__tests__/cc-compact.test.tsx)
@@ -37,7 +38,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/verify/provenance-check.tsx](frontend/components/verify/provenance-check.tsx)
 - [frontend/components/workflows/json-schema-editor.tsx](frontend/components/workflows/json-schema-editor.tsx)
 - [frontend/components/workflows/playbook-step-progress.tsx](frontend/components/workflows/playbook-step-progress.tsx)
-- [frontend/components/workflows/theater/theater-step-execution.tsx](frontend/components/workflows/theater/theater-step-execution.tsx)
 - [frontend/lib/__tests__/provenance.test.ts](frontend/lib/__tests__/provenance.test.ts)
 - [frontend/lib/provenance.ts](frontend/lib/provenance.ts)
 - [frontend/middleware.ts](frontend/middleware.ts)
@@ -194,7 +194,7 @@ The documented locations vary by format:
 | Chat answers | `ai_generated: true` on stream frames and `data-ai-generated="true"` on the rendered message. [docs/compliance/DETECTION.md:48-50]() |
 | Blog posts | `ai_generated: true` in the blog API for agent-written posts. [docs/compliance/DETECTION.md:49-50]() |
 
-The supplied frontend code shows an `AutoWidget` import of `WidgetAiLabelFrame` from `@/components/ai-label/widget-ai-label`, annotated as PRD-264 EUAI-11a. This establishes the widget’s connection to that label component, but the component implementation was not supplied, so its rendering details cannot be verified here. [frontend/components/chatbot/chat-widget.tsx:32-40]()
+The conversation in Auto's floating widget (`WidgetConversation`) is wrapped in `WidgetAiLabelFrame` from `@/components/ai-label/widget-ai-label`, which draws the widget's AI label (PRD-264 EUAI-11a). [frontend/components/chatbot/widget-conversation.tsx](), [frontend/components/ai-label/widget-ai-label.tsx]()
 
 **Diagram: Natural-language compliance concepts mapped to code entities**
 
@@ -211,7 +211,7 @@ flowchart LR
         route["GET /api/public/provenance/{sha256}"]
         table["content_provenance"]
         aiLabel["WidgetAiLabelFrame"]
-        widget["frontend/components/chatbot/chat-widget.tsx"]
+        widget["frontend/components/chatbot/widget-conversation.tsx"]
     end
 
     detect --> verify
@@ -222,9 +222,7 @@ flowchart LR
     aiLabel --> widget
 ```
 
-Sources: [docs/compliance/DETECTION.md:5-18](), [docs/compliance/DETECTION.md:39-52](), [frontend/components/chatbot/chat-widget.tsx:32-40]()
-
-Sources: [docs/compliance/DETECTION.md:5-18](), [docs/compliance/DETECTION.md:39-52](), [frontend/components/chatbot/chat-widget.tsx:32-40]()
+Sources: [docs/compliance/DETECTION.md:5-18](), [docs/compliance/DETECTION.md:39-52](), [frontend/components/chatbot/widget-conversation.tsx]()
 
 ### 5.3. Content Provenance Storage (`content_provenance` table)
 

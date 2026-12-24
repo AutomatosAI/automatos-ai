@@ -123,9 +123,8 @@ anthropic>=0.40.0,<1.0.0
 google-genai>=2.31.0  # Google Gemini native API (google-generativeai is retired, #1169)
 
 # Data & ML (actively used in multi-agent optimization + RAG). scikit-learn and nltk
-# were never imported (PRD-262 US-015), and pandas left with US-025: create_xlsx reads
-# CSV and JSON with the standard library and writes with xlsxwriter. Railway's build
-# lost the last of both with graspologic (PRD-262 US-027).
+# were never imported (PRD-262 US-015), and pandas left with US-025. Railway's build lost
+# the last of both with graspologic (PRD-262 US-027).
 numpy>=1.26.2,<3.0.0
 # Exactly 3.4.2: the lowest patch of the lowest minor graphifyy 0.9.70 (below) needs,
 # so the bump for GHSA-pcc4-rvhr-2pr8 moves this as little as possible.

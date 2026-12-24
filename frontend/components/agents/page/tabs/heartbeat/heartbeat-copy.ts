@@ -40,11 +40,21 @@ export const RUNNING = 'Running'
 export const RUN_USES_SAVED = 'Run Now uses the saved settings, not the changes you have not saved.'
 export const RUN_FAILED = 'The heartbeat did not run. Try again.'
 export const RUN_DONE = 'Heartbeat executed'
+export const RUN_SKIPPED = 'The heartbeat did not run.'
+export const RUN_ERRORED = 'The heartbeat ran, but ended in an error. The last result says why.'
+/** Why a run was skipped, by the reason the run route answers. */
+export const SKIP_REASONS: Readonly<Record<string, string>> = {
+  already_running: 'It is already running.',
+  outside_active_hours: 'It is outside its active hours.',
+  already_ran_this_period: 'It already ran in this period.',
+  no_credits: 'This workspace has no credits left.',
+}
 
 export const LAST_RESULT_LABEL = 'Last Heartbeat Result'
 export const UNKNOWN_TIME = 'Unknown time'
 export const NO_DETAILS = 'No details available'
 export const SUCCESS_STATUS = 'success'
+export const SKIPPED_STATUS = 'skipped'
 
 export const ON = 'On'
 export const OFF = 'Off'

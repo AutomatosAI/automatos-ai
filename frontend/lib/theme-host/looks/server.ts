@@ -25,7 +25,9 @@ import {
  * be reached. A change made here is marked pending at once and sent once the changes pause; one the
  * server never got is sent on the next load instead of reading, and one it refused is not sent
  * again (the look screens say it isn't kept, M98). The first time a browser meets the server's
- * copy, the looks only it kept join the server's (./state.ts mergeLooks).
+ * copy, the looks only it kept join the server's (./state.ts mergeLooks). A save replaces the
+ * server's whole list, so a browser that has not met it yet never sends: it reads first, and a
+ * change made meanwhile joins what the server holds.
  */
 
 /** What a save sends: both keys, every time (a save replaces the whole list). */
@@ -89,6 +91,22 @@ export function isRefusal(error: unknown): boolean {
   return typeof status === 'number' && REFUSED_STATUSES.includes(status)
 }
 
+/** What this mounted store knows of the server's copy of one scope and theme. */
+interface Meeting {
+  /** The scope and theme are still the ones on the page; an answer after that is dropped. */
+  live: boolean
+  /** The server's copy was read here. The 'synced' mark says so across loads, where storage keeps it. */
+  met: boolean
+  /** A read is on its way: a change made meanwhile waits for it. */
+  reading: boolean
+  /** The user changed something here, also where storage can't keep the 'pending' mark. */
+  changed: boolean
+}
+
+function newMeeting(): Meeting {
+  return { live: false, met: false, reading: false, changed: false }
+}
+
 interface SyncContext {
   readonly storage: StorageSource
   readonly theme: LookTheme
@@ -99,6 +117,21 @@ interface SyncContext {
   readonly changes: MutableRefObject<number>
   /** The store's saves, one at a time: an older one never lands after a newer one. */
   readonly outbox: LookOutbox
+  readonly meeting: Meeting
+}
+
+function hasMet({ storage, theme, scope, meeting }: SyncContext): boolean {
+  return meeting.met || hasLookMark(storage, scope, theme.keys, 'synced')
+}
+
+function changedHere({ storage, theme, scope, meeting }: SyncContext): boolean {
+  return meeting.changed || hasLookMark(storage, scope, theme.keys, 'pending')
+}
+
+/** The server will never keep this browser's change: it isn't sent again, and the user is told. */
+function giveUp({ storage, theme, scope, dispatch }: SyncContext): void {
+  setLookMark(storage, scope, theme.keys, 'pending', false)
+  dispatch({ type: 'written', ok: false })
 }
 
 /**
@@ -107,16 +140,14 @@ interface SyncContext {
  * load. Refused: the user is told it isn't kept and it isn't sent again.
  */
 function writeLooks(ctx: SyncContext, set: LookSet, sentAfter: number): Promise<void> {
-  const { storage, theme, scope, server, dispatch, changes } = ctx
+  const { storage, theme, scope, server, changes } = ctx
   return server.write(theme.themeId, lookBody(set)).then(
     () => {
       if (changes.current === sentAfter) setLookMark(storage, scope, theme.keys, 'pending', false)
     },
     (error: unknown) => {
       console.warn("[looks] the server didn't keep these Looks; this browser still has them:", error)
-      if (!isRefusal(error)) return
-      setLookMark(storage, scope, theme.keys, 'pending', false)
-      dispatch({ type: 'written', ok: false })
+      if (isRefusal(error)) giveUp(ctx)
     },
   )
 }
@@ -127,35 +158,62 @@ function sendLooks(ctx: SyncContext, set: LookSet): void {
   ctx.outbox.queue(JSON.stringify([ctx.theme.themeId, ctx.scope]), () => writeLooks(ctx, set, sentAfter))
 }
 
-/** The server's copy into this browser's and the state; on a first meeting, this browser's own looks join it first. */
+/**
+ * The server's copy into this browser's and the state; on a first meeting, this browser's own looks
+ * join it first. A change made here before that meeting joins it in the state (`joined`), which marks
+ * the joined set as changed, so useServerWrite sends the whole of it.
+ */
 function takeServed(ctx: SyncContext, answer: unknown): void {
-  const { storage, theme, scope, dispatch } = ctx
+  const { storage, theme, scope, dispatch, meeting } = ctx
   const served = servedLooksOf(theme.rules, answer)
   if (served === null) {
     console.warn("[looks] the server's answer isn't a set of looks, so this browser's copy stands:", answer)
     return
   }
-  const changedHere = hasLookMark(storage, scope, theme.keys, 'pending')
   const local = readStoredLooks(storage, scope, theme)
-  const firstMeeting = served.empty || !hasLookMark(storage, scope, theme.keys, 'synced')
-  const truth = firstMeeting && !changedHere ? mergeLooks(served, local, theme.rules) : served
-  if (!changedHere) {
-    const kept = (truth.active === null || writeActiveLook(storage, scope, theme.keys, truth.active))
-      && writeSavedLooks(storage, scope, theme.keys, truth.saved)
-    dispatch({ type: 'written', ok: kept })
-  }
+  const firstMeeting = served.empty || !hasMet(ctx)
+  meeting.met = true
   setLookMark(storage, scope, theme.keys, 'synced', true)
+  if (changedHere(ctx)) {
+    const set = { scope, themeId: theme.themeId, saved: served.saved }
+    if (firstMeeting) dispatch({ type: 'joined', ...set, active: local.active ?? served.active })
+    else dispatch({ type: 'served', ...set, active: served.active })
+    return
+  }
+  const truth = firstMeeting ? mergeLooks(served, local, theme.rules) : served
+  const kept = (truth.active === null || writeActiveLook(storage, scope, theme.keys, truth.active))
+    && writeSavedLooks(storage, scope, theme.keys, truth.saved)
+  dispatch({ type: 'written', ok: kept })
   dispatch({ type: 'served', scope, themeId: theme.themeId, active: truth.active, saved: truth.saved })
-  if (!changedHere && !sameLookSet(truth, served)) {
+  if (!sameLookSet(truth, served)) {
     setLookMark(storage, scope, theme.keys, 'pending', true)
     sendLooks(ctx, truth)
   }
 }
 
+/** Reads the server's copy, one read at a time. A read that fails leaves this browser's copy, and its pending mark, as they are. */
+function readServer(ctx: SyncContext): void {
+  const { meeting, server, theme } = ctx
+  if (meeting.reading) return
+  meeting.reading = true
+  server.read(theme.themeId).then(
+    (answer) => {
+      meeting.reading = false
+      if (meeting.live) takeServed(ctx, answer)
+    },
+    (error: unknown) => {
+      meeting.reading = false
+      console.warn("[looks] couldn't read the Looks from the server; this browser's copy stands:", error)
+      if (meeting.live && isRefusal(error) && changedHere(ctx)) giveUp(ctx)
+    },
+  )
+}
+
 /**
  * A change made here that the server hasn't kept yet (a save that didn't reach it): sent now, and
  * true. A mark over an empty copy (storage cleared under it) sends nothing, so it never empties the
- * server's looks: the mark goes and the server's copy is read instead.
+ * server's looks: the mark goes and the server's copy is read instead. A browser that has not met
+ * the server's copy yet reads it first too, and keeps the mark: the change joins what is there.
  */
 function sendPending(ctx: SyncContext): boolean {
   const { storage, theme, scope } = ctx
@@ -165,6 +223,7 @@ function sendPending(ctx: SyncContext): boolean {
     setLookMark(storage, scope, theme.keys, 'pending', false)
     return false
   }
+  if (!hasMet(ctx)) return false
   sendLooks(ctx, { active: local.active, saved: local.saved })
   return true
 }
@@ -172,32 +231,27 @@ function sendPending(ctx: SyncContext): boolean {
 /** Once per scope and theme, after this browser's copy is read: send what is pending, else read the server's. */
 function useServerRead(ctx: SyncContext | null): void {
   useEffect(() => {
-    if (ctx === null || sendPending(ctx)) return undefined
-    const sync: SyncContext = ctx
-    let live = true
-    sync.server.read(sync.theme.themeId).then(
-      (answer) => {
-        if (live) takeServed(sync, answer)
-      },
-      (error: unknown) => {
-        console.warn("[looks] couldn't read the Looks from the server; this browser's copy stands:", error)
-      },
-    )
+    if (ctx === null) return undefined
+    const { meeting } = ctx
+    meeting.live = true
+    if (!sendPending(ctx)) readServer(ctx)
     return () => {
-      live = false
+      meeting.live = false
     }
   }, [ctx])
 }
 
-/** Every change made here is marked pending at once and sent once the changes pause. */
+/** Every change made here is marked pending at once and sent once the changes pause; before the server's copy was met, it is read instead. */
 function useServerWrite(ctx: SyncContext | null, state: LookState): void {
   const { look, saved, lookChanged, savedChanged } = state
   useEffect(() => {
     if (ctx === null || !(lookChanged || savedChanged)) return undefined
     const sync: SyncContext = ctx
     sync.changes.current += 1
+    sync.meeting.changed = true
     setLookMark(sync.storage, sync.scope, sync.theme.keys, 'pending', true)
-    const timer = setTimeout(() => sendLooks(sync, { active: look, saved }), LOOK_SEND_DELAY_MS)
+    const send = () => (hasMet(sync) ? sendLooks(sync, { active: look, saved }) : readServer(sync))
+    const timer = setTimeout(send, LOOK_SEND_DELAY_MS)
     return () => clearTimeout(timer)
   }, [ctx, look, saved, lookChanged, savedChanged])
 }
@@ -221,7 +275,7 @@ export function useLookServerSync(
   const { scope } = state
   const ctx = useMemo<SyncContext | null>(
     () => (enabled && theme !== null && server !== null && scope !== null && scopeHasWorkspace(scope)
-      ? { storage, theme, scope, server, dispatch, changes, outbox }
+      ? { storage, theme, scope, server, dispatch, changes, outbox, meeting: newMeeting() }
       : null),
     [enabled, theme, server, scope, storage, dispatch, outbox],
   )

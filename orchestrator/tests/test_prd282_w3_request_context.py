@@ -10,7 +10,7 @@ when the response starts, as uvicorn's access line does.
   it keeps, at most 128), or a new 12-character one when none is sent or none is left; the
   response carries it once, and a 500's body and its log line carry the same id. The method, path and workspace are set as before, ``__all__`` is no
   workspace, and every value is put back when the request ends.
-* A middleware inside it (``api_tracking_middleware`` is one) and the route see the id.
+* A middleware inside it (``ApiStatsMiddleware`` is one) and the route see the id.
 * With tracing on, the server span carries the ids (``annotate_request``), and a JSON line
   written in a sampled request carries its trace and span ids; an unsampled one, none.
 """
@@ -66,7 +66,7 @@ def _app(seen: dict) -> FastAPI:
     app = FastAPI()
 
     @app.middleware("http")
-    async def inner(request: Request, call_next):   # a BaseHTTPMiddleware inside it, as main.py has
+    async def inner(request: Request, call_next):   # a BaseHTTPMiddleware inside it, in a task of its own
         seen["inner"] = request_id_var.get("")
         return await call_next(request)
 
@@ -142,21 +142,21 @@ def test_an_id_that_cleans_to_nothing_is_replaced_by_a_new_one(sent):
 
 @pytest.mark.parametrize("sent", ["req 282 [x]", " [ ] "])
 def test_a_500_says_the_same_id_as_the_response_and_its_log_line(sent, caplog):
-    from core.observability.error_response import json_500_for_unhandled_errors
+    from core.middleware.unhandled_errors import UnhandledErrorMiddleware
 
     app = FastAPI()
-    app.middleware("http")(json_500_for_unhandled_errors)   # inside it, as main.py registers them
+    app.add_middleware(UnhandledErrorMiddleware)   # inside it, as main.py registers them
 
     @app.get("/boom")
     def boom():
         raise RuntimeError("it broke")
 
     app.add_middleware(RequestContextMiddleware)
-    with caplog.at_level(logging.ERROR, logger="core.observability.error_response"):
+    with caplog.at_level(logging.ERROR, logger="core.middleware.unhandled_errors"):
         response = TestClient(app, raise_server_exceptions=False).get("/boom", headers={"X-Request-ID": sent})
     (request_id,) = response.headers.get_list("x-request-id")
     assert response.status_code == 500 and response.json()["request_id"] == request_id
-    (line,) = [r.getMessage() for r in caplog.records if r.name == "core.observability.error_response"]
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "core.middleware.unhandled_errors"]
     assert line.endswith(f"(request_id={request_id})")
 
 

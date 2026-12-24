@@ -71,6 +71,9 @@ config:
   S3_DOCUMENTS_BUCKET: automatos-documents
   S3_VECTORS_ENABLED: "false"
   LOG_RELAY_ENABLED: "false"
+  # The default workspace is the install's own: the model key saved there also pays for the install's
+  # own calls (routing a question, writing memories), which read no other workspace's key.
+  PLATFORM_KEY_WORKSPACE_ID: 00000000-0000-0000-0000-0000000000c1
 
 # The first start also downloads the API's image and builds the database, on a machine that may
 # be busy: longer than the chart's 15 minutes.

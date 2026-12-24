@@ -156,6 +156,7 @@ def test_terminal_children_excluded_from_cascade():
     db.add(_task(ws, 100, status="in_progress"))  # the mission board task (asked)
     for tid in range(2, 9):  # 7 finished siblings under the mission
         db.add(_task(ws, tid, parent=100, status="done"))
+    db.add(_task(ws, 10, parent=100, status="closed"))  # finished and filed
     db.add(_task(ws, 9, parent=100, status="blocked"))  # the one live one
 
     assert board_task_cascade(db, ws, 100) == ["9"]

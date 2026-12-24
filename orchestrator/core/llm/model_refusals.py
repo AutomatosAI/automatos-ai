@@ -22,7 +22,7 @@ chat turn, a board task and a mission step all record it, in two places:
   name. It names the model it is about, so a different model voids it, and a
   checked model write drops it.
 
-Chat routing and the ASSIGN lane read ``unavailable_reason``.
+The ASSIGN lane reads ``unavailable_reason``.
 """
 from __future__ import annotations
 
@@ -152,8 +152,8 @@ def refusal_stamped(config: Optional[Mapping[str, Any]]) -> bool:
 
 
 def unavailable_sentence(agent_name: Optional[str], model: str) -> str:
-    """"<agent>'s model <model> is not available from its provider": the one wording, for the chat's
-    routing (``unavailable_reason``) and for the list of agents that cannot run (PRD-287 §4.7)."""
+    """"<agent>'s model <model> is not available from its provider": the one wording, for the
+    ASSIGN lane (``unavailable_reason``) and for the list of agents that cannot run (PRD-287 §4.7)."""
     return f"{agent_name or 'The agent'}'s model {model} is not available from its provider"
 
 

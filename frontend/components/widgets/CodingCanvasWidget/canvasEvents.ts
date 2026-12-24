@@ -78,11 +78,6 @@ export function parseCanvasEvent(raw: unknown): CanvasEventEnvelope | null {
   }
 }
 
-/** True when a canvas event should trigger a file-tree refresh. */
-export function isTreeMutatingEvent(ev: CanvasEventEnvelope): boolean {
-  return ev.event_type === CanvasEventType.FileEdit
-}
-
 // ---- Narrowed data accessors (defensive; the wire is validated upstream) ----
 
 export function assistantText(ev: CanvasEventEnvelope): string {

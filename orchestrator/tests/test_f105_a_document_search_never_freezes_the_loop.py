@@ -13,6 +13,7 @@ import asyncio
 import contextvars
 import threading
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -57,7 +58,7 @@ class _ScanningBackend:
 def _rag(backend):
     rag = svc.RAGService.__new__(svc.RAGService)  # no settings read, no embedding client
     rag._embedding_manager = _Embeddings()
-    rag._doc_backends = {WS: backend}
+    rag._get_doc_backend = AsyncMock(return_value=backend)
     rag._workspace_id = WS
     return rag
 

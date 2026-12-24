@@ -18,8 +18,8 @@ Only Documents filed from a report are looked at (``source_type`` agent_output w
 with no report row behind it is kept and listed.
 
 Dry run by default: it lists what it would remove. ``--apply`` removes them through
-the Documents page's own delete (file, chunks, row and vectors). Run per workspace by
-TESTER, never at boot:
+the Documents page's own delete (file, chunks, row and vectors), and takes what the
+Knowledge Graph learned from them out of it. Run per workspace by TESTER, never at boot:
 
     docker exec -i -w /app automatos_backend python - --workspace-id <uuid> [--apply] \\
         < orchestrator/scripts/remove_unapproved_report_documents.py
@@ -32,12 +32,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 from typing import Any, Dict, List, Tuple
 from uuid import UUID
 
 KEEP, REMOVE, UNKNOWN = "keep", "remove", "unknown"
 EXIT_OK, EXIT_ERROR = 0, 1
 REPORT_TAG_PREFIX = "report:"
+logger = logging.getLogger(__name__)
 
 
 def _ticket_verdict(db: Any, workspace_id: UUID, report_id: str, task_ids: List[int]) -> Tuple[str, str]:
@@ -89,6 +91,23 @@ async def review(db: Any, workspace_id: UUID) -> Dict[str, List[Dict[str, Any]]]
     return plan
 
 
+async def remove(db: Any, workspace_id: UUID, document_ids: List[int]) -> List[int]:
+    """Remove the Documents, then their facts from the Knowledge Graph; the ids removed.
+
+    The graph is updated here, once for all of them: the update each delete schedules on
+    the event loop waits, and this script ends before it would run. A graph that cannot be
+    updated is logged, so the ids of what was removed are still printed."""
+    from modules.knowledge.graph_service import get_graph_service
+    from services.report_knowledge import remove_documents
+
+    removed = remove_documents(db, workspace_id, document_ids)
+    try:
+        await get_graph_service().forget_documents_now(str(workspace_id), removed)
+    except Exception:  # noqa: BLE001 -- logged; the documents are gone, and a full rebuild drops their facts too
+        logger.exception("The Knowledge Graph still holds what it learned from the documents %s", removed)
+    return removed
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="remove the report Documents approved-work-only keeps out")
     parser.add_argument("--workspace-id", required=True)
@@ -101,12 +120,11 @@ def main(argv: List[str] | None = None) -> int:
         return EXIT_ERROR
 
     from core.database.database import SessionLocal
-    from services.report_knowledge import remove_documents
 
     db = SessionLocal()
     try:
         plan = asyncio.run(review(db, workspace_id))
-        removed = remove_documents(db, workspace_id, [d["document"] for d in plan[REMOVE]]) if args.apply else []
+        removed = asyncio.run(remove(db, workspace_id, [d["document"] for d in plan[REMOVE]])) if args.apply else []
         db.rollback()                  # the review only reads; removals commit through the manager
         print(json.dumps({"workspace": str(workspace_id), "applied": args.apply, "kept": len(plan[KEEP]),
                           "removed" if args.apply else "would_remove": plan[REMOVE], "removed_ids": removed,

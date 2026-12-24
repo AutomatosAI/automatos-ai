@@ -209,8 +209,9 @@ interface AgentPageContextValue {
 }
 ```
 
-`agent` is `GET /api/agents/{id}` (polled every 10 s by `useAgent`), checked by `asPageAgent`, with the
-list's `unavailable` sentence added. After a tab saves through a call of its own, call `refetch()` or let the
+`agent` is `GET /api/agents/{id}` (read by `useAgent` each time the page is opened, when the agents are
+invalidated, on `refetch()`, and when the window regains focus with a stale one; it is not polled), checked by
+`asPageAgent`, with the list's `unavailable` sentence added. After a tab saves through a call of its own, call `refetch()` or let the
 mutation's own invalidation do it.
 
 **Read-only.** `canEdit` is the workspace's `canEdit` (`components/workspace-provider.tsx`, PRD-195): false

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from core.workspaces.audit_capture import changes_to
 
-from services.ticket_cards import WAIT_TERMINAL_STATUSES, _progress_line, _wait_budget, _wait_result, task_card  # noqa: F401
+from services.ticket_cards import task_card
 from modules.tools.discovery.new_card_checks import checks_the_new_card
 from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_say_who_asked
 from services import ticket_redo
@@ -329,60 +329,6 @@ def _agent_name_for(db: Session, agent_id: Optional[int]) -> Optional[str]:
 
 
 @by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
-async def wait_for_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """PRD-238 S4: wait, inside this turn, for a ticket to end — bounded, narrated.
-
-    Re-reads the ticket every ``CHATBOT_WAIT_POLL_S`` seconds for at most
-    ``max_wait_seconds`` (capped by ``CHATBOT_WAIT_BUDGET_S``), sending a
-    progress line to the turn's stream each time (``services.turn_progress``;
-    headless callers get no lines and nothing else changes). Returns the final
-    card when the ticket reaches a terminal status, or ``terminal: False`` with
-    ``status: still running`` when the budget is spent.
-    """
-    import asyncio
-    import time
-
-    from core.models.core import BoardTask
-    from services import turn_progress
-
-    task_id = params.get("task_id")
-    if not task_id:
-        return {"success": False, "error": "task_id is required"}
-    if card_id(task_id) is None:
-        return {"success": False, "error": NOT_A_CARD_ID.format(ref=task_id)}
-    task_id = card_id(task_id)
-
-    limit, poll = _wait_budget(params)
-    turn_id = params.get("_turn_id")
-
-    def _load():
-        db.expire_all()  # see other workers' writes, not this session's cache
-        return db.query(BoardTask).filter(
-            BoardTask.id == task_id, BoardTask.workspace_id == workspace_id,
-        ).first()
-
-    task = _load()
-    if not task:
-        return {"success": False, "error": f"Task {task_id} not found"}
-    agent_name = _agent_name_for(db, task.assigned_agent_id)
-
-    started = time.monotonic()
-    waited = 0
-    visitor = _widget_turn()
-    while task.status not in WAIT_TERMINAL_STATUSES and waited < limit:
-        await turn_progress.emit(turn_id, (f"The ticket is still running · {waited} s" if visitor
-                                           else _progress_line(task_card(task, agent_name), waited)))
-        await asyncio.sleep(min(poll, limit - waited))
-        waited = int(time.monotonic() - started)
-        task = _load()
-        if not task:
-            return {"success": False, "error": f"Task {task_id} disappeared while waiting"}
-
-    card = task_visitor_view(task) if visitor else task_card(task, agent_name)
-    return _wait_result(task, card, waited, limit, visitor=visitor)
-
-
-@by_ticket_number  # PRD-252 R4: takes #0042, answers with numbers
 async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get full details of a single board task."""
     from core.models.core import BoardTask
@@ -634,7 +580,8 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
                      "platform_update_task_status.",
         }
 
-    db.commit()
+    _notify_board_safe(db, workspace_id, task.id, task.status, "task_updated")  # open boards show the edit
+    db.commit()  # the notice rides this commit
     return {"success": True, "task_id": task.id, "updated": changed}
 
 

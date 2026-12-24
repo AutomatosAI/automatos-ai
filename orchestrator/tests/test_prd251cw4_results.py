@@ -169,3 +169,13 @@ def test_the_registry_says_why_a_read_cannot_run(monkeypatch):
     assert why["twitter"] is None
     assert why["instagram"].startswith("Missing action INSTAGRAM_GET_IG_MEDIA_INSIGHTS")
     assert why["youtube"] == "youtube is not connected"
+
+
+def test_a_reading_that_cannot_be_taken_never_holds_back_one_that_can(results, monkeypatch):
+    monkeypatch.setattr(socials_results.config, "SOCIALS_RESULTS_MAX_READS_PER_TICK", 1)
+    _went_out(results, toolkit="instagram", ago=timedelta(days=1, hours=9), remote_id="1790")  # the older
+    target = _went_out(results)
+    results.readable["instagram"] = "instagram is not connected"
+    executor = FakeExecutor({"TWITTER_POST_LOOKUP_BY_POST_ID": [ok(TWEET)]})
+    assert _run(executor) == {"read": 1, "refused": 0, "skipped": 1}
+    assert [row[0] for row in _kept(results)] == [str(target.id)]

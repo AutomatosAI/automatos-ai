@@ -83,7 +83,7 @@ function signatureRefusal(): Error {
 function renderRow(install: InstalledTheme) {
   renderWithQuery(
     <ul>
-      <InstalledRow install={install} canManage inUse={false} choosing={false} onUse={vi.fn()} onReviewUpdate={vi.fn()} />
+      <InstalledRow install={install} canManage canInstall inUse={false} choosing={false} onUse={vi.fn()} onReviewUpdate={vi.fn()} />
     </ul>,
   )
   return screen.getByTestId(`installed-theme-${install.installId}`)

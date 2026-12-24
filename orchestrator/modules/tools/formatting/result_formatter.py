@@ -584,7 +584,7 @@ class ToolResultFormatter:
                 excerpt = doc.get('excerpt', '')
                 similarity = doc.get('similarity', 0.0)
                 document_id = doc.get('document_id')
-                logger.info(f"[FrontendData] Chunk: source={source}, document_id={document_id}")
+                logger.debug("[FrontendData] Chunk: source=%s, document_id=%s", source, document_id)
 
                 # Group by document_id when available, fall back to filename
                 group_key = document_id if document_id else source

@@ -2,6 +2,8 @@
  * PRD-291 §4.3 — the Heartbeat tab's shapes and pure helpers: the config as the route answers it, the
  * editable fields and what counts as a change. Save sends the draft as it is: every field the route reads.
  */
+import { RUN_ERRORED, RUN_SKIPPED, SKIP_REASONS, SKIPPED_STATUS, SUCCESS_STATUS } from './heartbeat-copy'
+
 export interface HeartbeatConfig {
   readonly enabled: boolean
   readonly interval_minutes: number
@@ -19,8 +21,8 @@ export type HeartbeatField = keyof HeartbeatConfig
 export interface HeartbeatResult {
   readonly status?: string
   readonly created_at?: string | null
-  readonly summary?: string | null
-  readonly result?: string | null
+  /** What each check found: `{ check, detail }` rows, or the stored text when it could not be read as rows. */
+  readonly findings?: unknown
 }
 
 export const DEFAULT_HEARTBEAT: HeartbeatConfig = {
@@ -140,4 +142,27 @@ export function reportChoiceOf(reportTo: string): ReportChoice {
 /** The last result as the route answered it, or null when there is none. */
 export function heartbeatResultOf(read: unknown): HeartbeatResult | null {
   return isRecord(read) ? (read as HeartbeatResult) : null
+}
+
+function findingText(finding: unknown): string {
+  return textOr(isRecord(finding) ? finding.detail : finding, '').trim()
+}
+
+/** What a run found, as text: one paragraph per finding, empty when none of them says anything. */
+export function findingsText(findings: unknown): string {
+  const rows = Array.isArray(findings) ? findings : [findings]
+  return rows.map(findingText).filter(Boolean).join('\n\n')
+}
+
+/**
+ * What to tell the person about a run that did not go well, from the run route's answer; null when it ran and
+ * worked. The route answers 200 for a run it skipped (with the reason) and for one that ended in an error, and
+ * an empty answer when the agent may not run at all.
+ */
+export function runProblemOf(answer: unknown): string | null {
+  if (!isRecord(answer)) return RUN_SKIPPED
+  if (answer.status === SUCCESS_STATUS) return null
+  if (answer.status !== SKIPPED_STATUS) return RUN_ERRORED
+  const why = textOr(answer.detail, '') || SKIP_REASONS[textOr(answer.reason, '')] || findingsText(answer.findings)
+  return why ? `${RUN_SKIPPED} ${why}` : RUN_SKIPPED
 }

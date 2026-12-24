@@ -1,7 +1,7 @@
 """PRD-239 S3b — a playbook step for a session agent, after the first live run
 failed as "Stalled": the host may claim recipe tickets (the exclusion is for the
-API runtime only), the step gets a session-sized deadline, and the run stamps
-progress while it waits so the stall watchdog leaves it alone."""
+API runtime only) and the step gets a session-sized deadline. That the run stamps
+its progress while it waits: test_a_live_playbook_run_is_never_started_again."""
 from __future__ import annotations
 
 import asyncio
@@ -22,7 +22,8 @@ if str(_ORCH) not in sys.path:
 from core.cli_runtime import RUNTIME_API, RUNTIME_CLI  # noqa: E402
 from services import cli_ticket_lane as lane  # noqa: E402
 from services.board_dispatcher import recipe_exclusion_sql  # noqa: E402
-from api.recipe_executor import _stamp_progress, _step_deadline  # noqa: E402
+from api.recipe_executor import _step_deadline  # noqa: E402
+from api.recipe_run_state import progress_stamped  # noqa: E402
 
 
 def test_recipe_tickets_are_excluded_for_the_api_runtime_only():
@@ -40,25 +41,12 @@ def test_a_session_step_gets_a_session_sized_deadline_and_api_steps_keep_theirs(
     assert _step_deadline(300, True, SimpleNamespace()) == 1800.0  # default when the knob is missing
 
 
-def test_the_progress_stamp_rebuilds_the_metadata_and_never_raises():
-    class _DB:
-        commits = 0
-
-        def commit(self):
-            self.commits += 1
-
-    execution = SimpleNamespace(execution_metadata={"kept": 1})
-    before = execution.execution_metadata
-    db = _DB()
-    _stamp_progress(db, execution)
-    assert execution.execution_metadata["kept"] == 1 and "last_progress_at" in execution.execution_metadata
-    assert execution.execution_metadata is not before and db.commits == 1
-
-    class _Broken:
-        def commit(self):
-            raise RuntimeError("db down")
-
-    _stamp_progress(_Broken(), SimpleNamespace(execution_metadata=None))  # logged, not raised
+def test_the_progress_stamp_rebuilds_the_metadata():
+    before = {"kept": 1}
+    stamped = progress_stamped(before)
+    assert stamped["kept"] == 1 and "last_progress_at" in stamped
+    assert before == {"kept": 1}
+    assert list(progress_stamped(None)) == ["last_progress_at"]
 
 
 def test_the_wait_loop_reports_progress_on_every_poll_and_tolerates_a_failing_hook(monkeypatch):

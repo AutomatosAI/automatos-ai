@@ -67,6 +67,30 @@ export function emptyRequiredFields(
   return plainFields(fields).filter((field) => field.required === true && isShown(field, values) && isEmptyValue(values[field.name]))
 }
 
+/**
+ * The number fields these edits emptied (undefined) that have no default to go back to. A credential stored here
+ * cannot hold one empty: the server keeps a value it is not sent and refuses null for a number.
+ */
+export function emptiedWithNoDefault(
+  fields: readonly CredentialFieldDefinition[],
+  edits: Readonly<Record<string, unknown>>,
+): CredentialFieldDefinition[] {
+  return plainFields(fields).filter((field) => field.name in edits && edits[field.name] === undefined && isEmptyValue(field.default))
+}
+
+/**
+ * The values to send: a field that was emptied (undefined) goes as its type's default. The server keeps a stored
+ * value it is not sent, so leaving the field out would keep the old one; with no default it is sent as null, which
+ * the settings of an external secret source keep as empty.
+ */
+export function withEmptiedAsDefault(
+  fields: readonly CredentialFieldDefinition[],
+  values: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const defaults = new Map<string, unknown>(fields.map((field) => [field.name, field.default]))
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value === undefined ? defaults.get(name) ?? null : value]))
+}
+
 /** The names of secret fields that hold a value, read once and kept as names only. */
 export function setSecretNames(
   fields: readonly CredentialFieldDefinition[],

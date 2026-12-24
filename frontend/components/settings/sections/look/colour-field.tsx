@@ -48,9 +48,10 @@ function PairLine({ error, tone, field, canFix }: PairLineProps) {
   )
 }
 
+/** What the hex box holds: the person's own typing while it names the colour set (`#1a2` on the way to `#1a2b3c`). */
 function useHexText(value: string) {
   const [text, setText] = useState(value)
-  useEffect(() => setText(value), [value])
+  useEffect(() => setText((typed) => (normaliseHex(typed) === value ? typed : value)), [value])
   return { text, setText, valid: normaliseHex(text) !== null }
 }
 

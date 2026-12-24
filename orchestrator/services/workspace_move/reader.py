@@ -39,7 +39,7 @@ from services.marketplace_bundles.validate import validate_bundle
 from services.workspace_move.bundles import AGENTS_PART, AGENT_TYPE, PLAYBOOKS_PART, PLAYBOOK_TYPE
 from services.workspace_move.crypto import FileKey, NONCE_BYTES, TAG_BYTES, WrongPassphrase, key_from_manifest
 from services.workspace_move.files import FILES_INDEX, FILES_PREFIX
-from services.workspace_move.manifest import AUTO_PART, FORMAT, SQL_PREFIX, WORKSPACE_PART
+from services.workspace_move.manifest import AUTO_PART, FORMAT, ROW_LIMIT_SETTING, SQL_PREFIX, WORKSPACE_PART
 from services.workspace_move.memory import DURABLE_PART, FIELD_PART
 from services.workspace_move.refs import REFERENCES, REFS_PREFIX
 from services.workspace_move.rules import CATEGORIES, looks_secret
@@ -442,9 +442,13 @@ def _check_jsonl_row(
     raw_line: bytes, name: str, row_num: int, max_rows: int, table_rule: Any,
     seen_file_keys: Optional[set[Tuple[str, str]]] = None,
 ) -> None:
-    cap = MAX_REF_ROWS if name.startswith(REFS_PREFIX) else max_rows
-    if (table_rule is not None or name.startswith(REFS_PREFIX) or name == FILES_INDEX) and row_num > cap:
-        raise ImportValidationError("row_limit", f"Entry {name!r} exceeds the row limit ({cap}).")
+    if name.startswith(REFS_PREFIX) and row_num > MAX_REF_ROWS:
+        raise ImportValidationError("row_limit", f"Entry {name!r} exceeds the row limit ({MAX_REF_ROWS}).")
+    if (table_rule is not None or name == FILES_INDEX) and row_num > max_rows:
+        raise ImportValidationError(
+            "row_limit", f"Entry {name!r} exceeds the row limit ({max_rows}). An operator can raise "
+                         f"{ROW_LIMIT_SETTING} on this install to import it.",
+        )
     obj = _parse_json_object(raw_line, name)
     if table_rule is not None:
         _check_table_row_columns(obj, name, table_rule)

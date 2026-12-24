@@ -517,6 +517,8 @@ CI installs one replica on shared storage, raises it to two, checks that each re
 - **The API and the migration Job read `AUDIT_SIGNING_KEY` and `AUDIT_SIGNING_KEYS_PREVIOUS` from the Secret** (PRD-313 US-204), as optional keys, in every edition. `config` refuses both. Add `AUDIT_SIGNING_KEY` to have the rows of the audit log signed: without it they are kept, and not signed.
 - **A released chart names one web image per published edition**, each by digest: `frontend.image` (local) and `frontend.enterpriseImage` (enterprise).
 - **`config.LOG_FORMAT` reaches the worker too** (PRD-282 US-303): set to `json`, the API and the worker each write one JSON record per line; the migration Job is given it as well, but the migration tool's own output stays text. Unset, nothing in the render changes. The API now honours `config.LOG_LEVEL` (`INFO` by default), which it ignored before: check yours before upgrading, since `DEBUG` now writes debug lines and is for a development install. Rendering now stops on a `LOG_LEVEL` or `LOG_FORMAT` the code does not read.
+- **A stopping API gives its open connections 5 seconds** (`UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN`, which `config` can set). The browser's event streams never close by themselves, so before a pod waited for them until Kubernetes killed it, and its running jobs were cut off.
+- **A stopping worker gets 60 seconds** (`terminationGracePeriodSeconds: 60`), not Kubernetes' default of 30, to finish the tasks and requests it runs. With the `Recreate` strategy a rollout can wait that long before the new worker starts.
 
 ## Upgrading to 0.10.0
 

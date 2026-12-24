@@ -57,6 +57,9 @@ interface BlockEditorProps {
   onChange: (blocks: Block[]) => void
 }
 
+const contentAfterTyping = (box: HTMLInputElement | HTMLTextAreaElement, content: Inline[]): Inline[] =>
+  parseInline(box.value, content, box.selectionStart ?? undefined)
+
 // ---- a single inline-content field (string <-> Inline[] with {{token}} chips) ----
 
 function InlineField({
@@ -82,7 +85,8 @@ function InlineField({
   }
   const handleInsert = (path: string) => {
     const next = insertToken(text, caret.current, path)
-    onChange(parseInline(next))
+    const behindToken = next.length - Math.max(0, text.length - caret.current)
+    onChange(parseInline(next, content, behindToken))
   }
 
   return (
@@ -92,7 +96,7 @@ function InlineField({
           ref={ref as React.RefObject<HTMLTextAreaElement>}
           value={text}
           placeholder={placeholder}
-          onChange={(e) => onChange(parseInline(e.target.value))}
+          onChange={(e) => onChange(contentAfterTyping(e.target, content))}
           onSelect={captureCaret}
           onKeyUp={captureCaret}
           onClick={captureCaret}
@@ -103,7 +107,7 @@ function InlineField({
           ref={ref as React.RefObject<HTMLInputElement>}
           value={text}
           placeholder={placeholder}
-          onChange={(e) => onChange(parseInline(e.target.value))}
+          onChange={(e) => onChange(contentAfterTyping(e.target, content))}
           onSelect={captureCaret}
           onKeyUp={captureCaret}
           onClick={captureCaret}
@@ -219,7 +223,7 @@ function TableEditor({ block, onChange, variables }: { block: TableBlock; onChan
                   <td key={c} className="border p-1 align-top">
                     <Input
                       value={serializeInline(cell)}
-                      onChange={(e) => setCell(r, c, parseInline(e.target.value))}
+                      onChange={(e) => setCell(r, c, contentAfterTyping(e.target, cell))}
                       className="h-8 min-w-[120px] text-sm"
                     />
                   </td>

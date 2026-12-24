@@ -82,8 +82,8 @@ class _SDK:
     def __init__(self, configs, accounts=()):
         self.auth_configs = _AuthConfigs(configs)
         self.connected_accounts = _Accounts(list(accounts))
-        self.toolkits = SimpleNamespace(get=lambda: [_Obj(slug="twitter", auth_schemes=["OAUTH2"]),
-                                                     _Obj(slug="github", auth_schemes=["OAUTH2"])])
+        self.toolkits = SimpleNamespace(list=lambda **_: _Obj(items=[_Obj(slug="twitter", auth_schemes=["OAUTH2"]),
+                                                                     _Obj(slug="github", auth_schemes=["OAUTH2"])]))
 
 
 def _client(sdk) -> cc.ComposioClient:

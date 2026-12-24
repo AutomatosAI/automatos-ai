@@ -1,0 +1,320 @@
+"""A cloud drive's sync against Postgres: what it fetches, replaces, keeps and records.
+
+* A changed file's new version takes the place of the copy the sync made before, and that
+  copy goes only once the new one is stored: its row, its stored source and what the
+  Knowledge Graph learned from it. The new one keeps the teams the old one was limited to.
+* A document somebody uploaded, or one another synced file still uses, is never removed.
+* An unchanged file is not fetched again.
+* A file that fails to process keeps its last good copy, and leaves one failed document at most.
+* A listing that failed records a failed job and touches nothing.
+
+The drive, the download and the ingestion are fakes; the rows are real. Each test runs in a
+transaction rolled back at the end (``commit`` releases a savepoint).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+import core.cache as cache_mod
+from core.models import Document
+from core.models.cloud_sync import CloudDocument, CloudSyncConfig
+from core.models.composio import ComposioConnection, ComposioEntity
+from core.utils.background_tasks import on_the_event_loop
+from modules.rag.services import cloud_file_downloader as downloader_mod
+from modules.rag.services import cloud_sync_service as sync_mod
+
+pytestmark = pytest.mark.integration
+
+SYNC_MAKER = "cloud_sync_GOOGLEDRIVE"
+PROVIDER_DETAIL = "HTTP 401 trace at /srv/internal"
+
+
+@pytest.fixture
+def db(test_engine):
+    """A session whose commit releases a savepoint and whose rollback returns to one."""
+    from sqlalchemy.orm import Session
+
+    connection = test_engine.connect()
+    transaction = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint", autoflush=False)
+    yield session
+    session.close()
+    transaction.rollback()
+    connection.close()
+
+
+class _Documents:
+    """The ingestion: identical bytes give the document already held; ``unreadable`` bytes
+    leave a failed row and raise, as the real one does."""
+
+    def __init__(self, db, workspace_id):
+        self.db, self.workspace_id = db, workspace_id
+        self.unreadable: set[bytes] = set()
+        self.removed: list[int] = []
+        self.sources_removed: list[str] = []
+        self.facts_forgotten: list[int] = []
+
+    async def upload_document(self, *, file_path, filename, tags, description, created_by):
+        body = Path(file_path).read_bytes()
+        held = self.db.query(Document).filter(
+            Document.workspace_id == self.workspace_id, Document.content_hash == _digest(body),
+            Document.status == "completed").first()
+        if held is not None:
+            return held.id
+        status = "failed" if body in self.unreadable else "completed"
+        document = _document(self.db, self.workspace_id, filename, body, created_by, status)
+        if status == "failed":
+            raise RuntimeError("the parser gave up")
+        return document.id
+
+    def delete_document(self, document_id):
+        in_use = self.db.query(CloudDocument).filter(CloudDocument.document_id == document_id).count()
+        assert in_use == 0, "the file must point at its new copy before the old one goes"
+        self.db.execute(text("DELETE FROM documents WHERE id = :id"), {"id": document_id})
+        self.db.commit()
+        self.removed.append(document_id)
+
+    def delete_object(self, *, Bucket, Key):  # noqa: N803 -- the storage client's own names
+        self.sources_removed.append(f"s3://{Bucket}/{Key}")
+
+    def forget_document(self, workspace_id, document_id):
+        assert workspace_id == str(self.workspace_id)
+        on_the_event_loop(asyncio.get_running_loop)  # the real one schedules there: raises where no loop is in reach
+        self.facts_forgotten.append(document_id)
+
+
+def _digest(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+def _document(db, workspace_id, filename, body, created_by, status="completed"):
+    document = Document(
+        workspace_id=workspace_id, filename=filename, content_hash=_digest(body), created_by=created_by,
+        status=status, chunk_count=2, team_access=[],
+    )
+    db.add(document)
+    db.flush()
+    document.file_path = _source(workspace_id, document.id, filename)
+    db.commit()
+    return document
+
+
+def _source(workspace_id, document_id, filename):
+    return f"s3://docs/workspaces/{workspace_id}/documents/{document_id}_{filename}"
+
+
+@pytest.fixture
+def world(db, monkeypatch, tmp_path):
+    """A workspace with a connected drive whose files are ``files``: id to (name, bytes, time of change)."""
+    workspace_id = uuid.uuid4()
+    db.execute(text("INSERT INTO workspaces (id, name) VALUES (CAST(:id AS uuid), 'test-ws')"), {"id": str(workspace_id)})
+    entity = ComposioEntity(workspace_id=workspace_id, composio_entity_id=f"sync-{uuid.uuid4().hex[:8]}")
+    db.add(entity)
+    db.flush()
+    connection = ComposioConnection(entity_id=entity.id, app_name="GOOGLEDRIVE", status="active")
+    db.add(connection)
+    db.flush()
+    config = CloudSyncConfig(connection_id=connection.id, root_folder_path="root-id", sync_enabled=True,
+                             default_team_access=[])
+    db.add(config)
+    db.commit()
+    state = SimpleNamespace(
+        db=db, workspace_id=workspace_id, connection=connection, config=config, files={}, downloads=[],
+        documents=_Documents(db, workspace_id), listing_fails=False)
+
+    async def execute(**_kw):
+        if state.listing_fails:
+            return {"success": False, "data": None, "error": PROVIDER_DETAIL}
+        listed = [{"id": key, "name": name, "modifiedTime": changed} for key, (name, _b, changed) in state.files.items()]
+        return {"success": True, "data": {"data": {"files": listed}}, "error": None}
+
+    class _Downloader:
+        def __init__(self, _db):
+            pass
+
+        async def download_file(self, *, app_name, external_file_id, workspace_id, file_name):
+            state.downloads.append(external_file_id)
+            path = tmp_path / f"{uuid.uuid4().hex}.md"
+            path.write_bytes(state.files[external_file_id][1])
+            return str(path)
+
+    monkeypatch.setattr(cache_mod, "get_cache_service", lambda: SimpleNamespace(
+        get_cloud_listing=lambda *_a: None, set_cloud_listing=lambda *_a: None))
+    monkeypatch.setattr(downloader_mod, "CloudFileDownloader", _Downloader)
+    monkeypatch.setattr(sync_mod, "_document_manager", lambda _workspace_id: state.documents)
+    monkeypatch.setattr("api.documents.get_document_manager", lambda _workspace_id: state.documents)
+    monkeypatch.setattr("core.storage.get_s3_client", lambda *_args: state.documents)
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service", lambda: state.documents)
+    state.service = sync_mod.CloudSyncService.__new__(sync_mod.CloudSyncService)
+    state.service.db, state.service.executor = db, SimpleNamespace(execute=execute)
+    return state
+
+
+def _sync(world):
+    return asyncio.run(world.service.sync_folder(world.connection.id, world.workspace_id))
+
+
+def _held(world):
+    """The workspace's documents, id to status."""
+    world.db.expire_all()
+    rows = world.db.query(Document).filter(Document.workspace_id == world.workspace_id).all()
+    return {row.id: row.status for row in rows}
+
+
+def _tracked(world, file_id):
+    world.db.expire_all()
+    return world.db.query(CloudDocument).filter(
+        CloudDocument.connection_id == world.connection.id, CloudDocument.external_file_id == file_id).one()
+
+
+def test_a_changed_file_takes_the_place_of_its_old_copy(world):
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    old = _tracked(world, "f1").document_id
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    job = _sync(world)
+    new = _tracked(world, "f1").document_id
+    assert (job.status, job.files_synced) == ("completed", 1)
+    assert new != old and _held(world) == {new: "completed"}
+    assert world.documents.removed == [old]
+    assert world.documents.sources_removed == [_source(world.workspace_id, old, "prices.md")]
+    assert world.documents.facts_forgotten == [old]
+
+
+def _limit(world, document_id, teams):
+    """What a person does on the Documents page: limit one document to some teams."""
+    world.db.execute(text("UPDATE documents SET team_access = :teams WHERE id = :id"),
+                     {"teams": teams, "id": document_id})
+    world.db.commit()
+
+
+def _teams(world, file_id):
+    return world.db.query(Document).filter(Document.id == _tracked(world, file_id).document_id).one().team_access
+
+
+def test_a_changed_file_stays_with_the_teams_a_person_limited_it_to(world):
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    old = _tracked(world, "f1").document_id
+    _limit(world, old, ["finance"])
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _tracked(world, "f1").document_id != old and _teams(world, "f1") == ["finance"]
+
+
+def test_a_failed_file_stays_with_its_teams_through_every_retry(world):
+    world.documents.unreadable.add(b"broken")
+    world.files["f1"] = ("notes.md", b"broken", "2026-03-01T10:00:00Z")
+    _sync(world)
+    _limit(world, _tracked(world, "f1").document_id, ["finance"])
+    _sync(world)
+    assert _teams(world, "f1") == ["finance"]
+
+    world.files["f1"] = ("notes.md", b"mended", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _tracked(world, "f1").sync_status == "synced" and _teams(world, "f1") == ["finance"]
+
+
+def test_the_drives_own_teams_come_before_those_of_the_old_copy(world):
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    _limit(world, _tracked(world, "f1").document_id, ["finance"])
+    world.config.default_team_access = ["sales"]
+    world.db.commit()
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _teams(world, "f1") == ["sales"]
+
+
+def test_a_document_somebody_uploaded_is_never_removed(world):
+    uploaded = _document(world.db, world.workspace_id, "prices.md", b"old price", "user_1").id
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    assert _tracked(world, "f1").document_id == uploaded  # the same bytes: the document already held
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert uploaded in _held(world) and world.documents.removed == []
+    assert world.documents.sources_removed == [] and world.documents.facts_forgotten == []
+
+
+def test_a_copy_another_synced_file_uses_is_kept(world):
+    shared = _document(world.db, world.workspace_id, "a.md", b"same", SYNC_MAKER).id
+    world.files.update(f1=("a.md", b"same", "2026-03-01T10:00:00Z"), f2=("b.md", b"same", "2026-03-01T10:00:00Z"))
+    _sync(world)
+    world.files["f1"] = ("a.md", b"changed", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert shared in _held(world) and _tracked(world, "f2").document_id == shared
+
+
+@pytest.mark.parametrize("changed", ["2026-03-01T10:00:00Z", "2026-03-01T10:00:00.123Z", "2026-03-01T03:00:00-07:00"])
+def test_an_unchanged_file_is_not_fetched_again(world, changed):
+    world.files["f1"] = ("notes.md", b"text", changed)
+    _sync(world)
+    job = _sync(world)
+    assert world.downloads == ["f1"]
+    assert (job.files_synced, job.files_skipped) == (0, 1)
+
+
+def test_teams_chosen_later_reach_the_files_found_unchanged(world):
+    world.files["f1"] = ("notes.md", b"text", "2026-03-01T10:00:00Z")
+    _sync(world)
+    world.config.default_team_access = ["finance"]
+    world.db.commit()
+    _sync(world)
+    assert world.downloads == ["f1"]
+    document = world.db.query(Document).filter(Document.id == _tracked(world, "f1").document_id).one()
+    assert document.team_access == ["finance"]
+
+
+def test_a_version_that_fails_to_process_leaves_the_last_good_copy(world):
+    world.files["f1"] = ("notes.md", b"good", "2026-03-01T10:00:00Z")
+    _sync(world)
+    good = _tracked(world, "f1").document_id
+
+    world.documents.unreadable.add(b"broken")
+    world.files["f1"] = ("notes.md", b"broken", "2026-03-02T10:00:00Z")
+    assert _sync(world).files_errored == 1
+    row = _tracked(world, "f1")
+    assert (row.sync_status, row.document_id) == ("error", good)
+    assert _held(world) == {good: "completed"}
+
+    world.files["f1"] = ("notes.md", b"mended", "2026-03-03T10:00:00Z")
+    _sync(world)
+    row = _tracked(world, "f1")
+    assert row.sync_status == "synced" and _held(world) == {row.document_id: "completed"}
+
+
+def test_a_new_file_that_fails_on_every_sync_leaves_one_failed_document(world):
+    world.documents.unreadable.add(b"broken")
+    world.files["f1"] = ("notes.md", b"broken", "2026-03-01T10:00:00Z")
+    _sync(world)
+    _sync(world)
+    row = _tracked(world, "f1")
+    assert row.sync_status == "error" and _held(world) == {row.document_id: "failed"}
+    [first] = world.documents.removed
+    assert world.documents.sources_removed == [_source(world.workspace_id, first, "notes.md")]
+
+
+def test_a_failed_listing_is_a_failed_sync_and_touches_nothing(world):
+    world.files["f1"] = ("notes.md", b"text", "2026-03-01T10:00:00Z")
+    _sync(world)
+    before = _held(world)
+    synced_at, last_sync_at = world.connection.last_successful_sync, world.config.last_sync_at
+
+    world.listing_fails = True
+    job = _sync(world)
+    assert job.status == "failed" and "GOOGLEDRIVE" in job.error_message
+    assert PROVIDER_DETAIL not in job.error_message
+    assert _held(world) == before and _tracked(world, "f1").sync_status == "synced"
+    assert (world.connection.last_successful_sync, world.config.last_sync_at) == (synced_at, last_sync_at)

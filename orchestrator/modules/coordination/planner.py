@@ -32,6 +32,7 @@ from core.models.orchestration_enums import ComplexityTier, TaskType
 from core.services.prompt_contracts import fill_prompt
 from core.services.prompt_registry import live_prompt
 from modules.coordination.agent_matcher import CANONICAL_ROLES, _compute_skill_match
+from modules.coordination.criteria import as_criteria
 from modules.coordination.dispatch_contract import DISPATCH_CONTRACT_FRAGMENT
 from modules.coordination.templates import match_template, render_template
 from services.budgets.errors import SpendingStop
@@ -48,6 +49,8 @@ logger = logging.getLogger(__name__)
 # Attachment helpers (PRD-127)
 # ---------------------------------------------------------------------------
 
+UNREADABLE_ATTACHMENT = "[This file could not be read, so its contents are unknown. Do not guess them from its name.]"
+
 
 async def _resolve_attachments_for_planning(
     attachment_ids: List[str],
@@ -56,8 +59,9 @@ async def _resolve_attachments_for_planning(
     """
     Resolve attachment_ids to text content for the planner prompt.
 
-    PRD-127: Uses AttachmentStore + extract_text for documents.
-    Images return a placeholder (planner can't see them, but executing agents can).
+    PRD-127: Uses AttachmentStore + extract_text for documents; one that cannot be
+    read says so. Images return a placeholder (planner can't see them, but executing
+    agents can).
 
     Returns a list of {filename, content, is_image} dicts.
     """
@@ -69,7 +73,7 @@ async def _resolve_attachments_for_planning(
         MediaType,
         get_attachment_store,
     )
-    from modules.attachments.extract import extract_text
+    from modules.attachments.extract import extract_text, is_extraction_failure
 
     store = get_attachment_store()
     results: List[Dict[str, str]] = []
@@ -89,17 +93,14 @@ async def _resolve_attachments_for_planning(
             else:
                 # Document — extract text
                 content_bytes = await store.open(aid, workspace_id)
-                text = extract_text(content_bytes, ref.mime, ref.filename, max_chars=30_000)
-                results.append({
-                    "filename": ref.filename,
-                    "content": text,
-                    "is_image": False,
-                })
-                logger.info(
-                    "Planner attachment resolved: %s (%d chars)",
-                    ref.filename,
-                    len(text),
-                )
+                # In a thread: a long file takes seconds, and every other request would wait for it.
+                text = await asyncio.to_thread(extract_text, content_bytes, ref.mime, ref.filename, max_chars=30_000)
+                if not text or is_extraction_failure(text):
+                    logger.warning("Planner attachment %s (%s) could not be read", ref.filename, ref.mime)
+                    text = UNREADABLE_ATTACHMENT
+                else:
+                    logger.info("Planner attachment resolved: %s (%d chars)", ref.filename, len(text))
+                results.append({"filename": ref.filename, "content": text, "is_image": False})
 
         except AttachmentNotFoundError:
             logger.warning("Attachment %s not found or expired — skipping", aid_str)
@@ -168,6 +169,7 @@ async def _build_planning_context(
 # validator no longer rejects a 1-task plan.
 MIN_TASKS = 1
 MAX_TASKS = 20
+MAX_TITLE_CHARS = 500  # what a step's title column holds
 MAX_PLAN_RETRIES = 3
 # Max power mode plans a focused few tasks.
 MAX_MODE_TASK_BOUNDS = (1, 3)
@@ -1095,7 +1097,7 @@ def _parse_plan(
             continue
         seen_ids.add(temp_id)
 
-        title = str(rt.get("title", "")).strip()
+        title = str(rt.get("title", "")).strip()[:MAX_TITLE_CHARS]
         if not title:
             errors.append(f"tasks[{i}] ({temp_id}): missing title")
             continue
@@ -1116,10 +1118,6 @@ def _parse_plan(
         task_type = str(rt.get("task_type", TaskType.LLM_GENERATION.value))
         if task_type not in _VALID_TASK_TYPES:
             task_type = TaskType.LLM_GENERATION.value
-
-        verification_criteria = rt.get("verification_criteria", [])
-        if not isinstance(verification_criteria, list):
-            verification_criteria = []
 
         required_tools = rt.get("required_tools", [])
         if not isinstance(required_tools, list):
@@ -1161,7 +1159,7 @@ def _parse_plan(
                 agent_role=agent_role,
                 sequence_number=sequence_number,
                 task_type=task_type,
-                verification_criteria=verification_criteria,
+                verification_criteria=as_criteria(rt.get("verification_criteria")),
                 required_tools=[str(t) for t in required_tools],
                 dependencies=[str(d) for d in task_deps],
                 complexity=complexity,

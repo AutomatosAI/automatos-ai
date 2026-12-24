@@ -54,7 +54,6 @@ ignore_imports =
     modules.agents.services.agent_platform_tools -> modules.codegraph
     modules.agents.services.agent_platform_tools -> modules.codegraph.ranking
     modules.agents.services.agent_platform_tools -> modules.rag
-    modules.agents.services.agent_platform_tools -> modules.rag.config
     modules.context.planning -> modules.rag.budget
     modules.context.sections.graph_context -> modules.knowledge.graph_service
     modules.context.sections.memory -> modules.memory.context_router
@@ -74,11 +73,9 @@ ignore_imports =
     modules.memory.unified_memory_service -> modules.context.field_scoring
     modules.nl2sql.service -> modules.context
     modules.nl2sql.service -> modules.rag
-    modules.nl2sql.service -> modules.search.services.context_engineering_service
     modules.rag.ingestion.manager -> modules.knowledge.graph_service
     modules.rag.ingestion.manager -> modules.search.services.entity_extractor
     modules.rag.ingestion.manager -> modules.search.vector_store
-    modules.rag.service -> modules.search
     modules.rag.service -> modules.search.vector_store.backends.pgvector_local_backend
     modules.rag.service -> modules.search.vector_store.backends.s3_vectors_backend
     modules.rag.services.cloud_sync_service -> modules.search.vector_store.backends.s3_vectors_backend

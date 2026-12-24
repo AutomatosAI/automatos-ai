@@ -53,18 +53,24 @@ function attempt(url: string, factory: SocketFactory): Promise<WebSocket> {
   })
 }
 
-/** Connect, retrying while the host has not yet learned the grant. */
+/**
+ * Connect, retrying while the host has not yet learned the grant. When `signal` aborts, no
+ * further attempt is made, and a socket that opens after it is closed again.
+ */
 export async function connectWithRetry(
   url: string,
   budgetMs: number,
   factory: SocketFactory = (u) => new WebSocket(u),
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  signal?: AbortSignal,
 ): Promise<WebSocket> {
   const delays = retryDelays(budgetMs)
   let lastError: Error | null = null
-  for (let i = 0; i <= delays.length; i += 1) {
+  for (let i = 0; i <= delays.length && !signal?.aborted; i += 1) {
     try {
-      return await attempt(url, factory)
+      const ws = await attempt(url, factory)
+      if (!signal?.aborted) return ws
+      ws.close()
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err))
       if (i < delays.length) await sleep(delays[i])

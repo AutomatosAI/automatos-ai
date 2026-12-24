@@ -318,9 +318,10 @@ class PlaybookSchedulerService:
             if self._skipped_without_credits(db, playbook) or await self._breaker_benches(db, playbook):
                 return
 
-            execution = self._record_cron_execution(db, playbook, sc)
-            if await self._concurrency_skips(db, playbook, execution, workspace_id):
+            # Before the run's own row is written: that row is pending, and would count against the limit.
+            if await self._concurrency_skips(db, playbook, workspace_id):
                 return
+            execution = self._record_cron_execution(db, playbook, sc)
 
             logger.info("[PlaybookScheduler] Firing playbook %d (%s), execution=%s",
                         playbook.id, playbook.name, execution.execution_id)
@@ -415,8 +416,9 @@ class PlaybookSchedulerService:
         db.commit()
         return execution
 
-    async def _concurrency_skips(self, db, playbook, execution, workspace_id: str) -> bool:
-        """Concurrency guard — skip this tick if workspace is at capacity."""
+    async def _concurrency_skips(self, db, playbook, workspace_id: str) -> bool:
+        """Concurrency guard: at the workspace's limit of runs this fire is skipped, and the
+        owner is told. The next fire tries again."""
         from services.concurrency_guard import check_concurrency
         concurrency = await check_concurrency(UUID(str(playbook.workspace_id)), db)
         if concurrency.allowed:
@@ -426,9 +428,6 @@ class PlaybookSchedulerService:
             "skipping playbook %d this tick: %s",
             workspace_id, playbook.id, concurrency.reason,
         )
-        # Roll back the pending execution record — cron will retry next tick
-        db.delete(execution)
-        db.commit()
         await self._notify_schedule_skipped(
             db, playbook, f"the workspace was at its run limit ({concurrency.reason})")
         return True

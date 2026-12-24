@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
+from modules.coordination.criteria import IN_WORDS
+
 logger = logging.getLogger(__name__)
 
 
@@ -152,7 +154,8 @@ class DeterministicChecker:
 
         failures: List[CheckFailure] = []
 
-        for criterion in criteria:
+        # A sentence is for the judge to read
+        for criterion in (c for c in criteria if c.get("type") != IN_WORDS):
             check_type = criterion.get("type", "")
             check_value = criterion.get("value")
             must_pass = criterion.get("must_pass", False)
@@ -271,9 +274,9 @@ class DeterministicChecker:
             return "required_sections value must be a list of section headers"
         missing = []
         for section in value:
-            # Match markdown headers: # Section, ## Section, ### Section
-            # Also match the section text without the # prefix
-            pattern = rf"^#{1,6}\s+{re.escape(section)}\s*$"
+            # Match markdown headers at any level, whichever level the plan wrote it at
+            section = str(section)
+            pattern = rf"^#{{1,6}}\s+{re.escape(section.lstrip('# ').strip())}\s*$"
             if not re.search(pattern, output, re.MULTILINE | re.IGNORECASE):
                 # Also try matching the exact header string (e.g., "## Summary")
                 if section not in output:

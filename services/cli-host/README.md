@@ -133,7 +133,9 @@ Refused on Windows, each with a sentence: an older Windows (`__main__.py`), a
    the screen states, a weekly limit's date included ("resets Nov 20, 9am
    (Europe/Berlin)"). With no reset time it can read, it checks again after 15
    minutes, and that re-check never cuts a later stated reset short; a newly
-   stated reset always replaces the one held.
+   stated reset always replaces the one held. A session that times out or exits
+   early is a pause only when its terminal shows the CLI's own limit notice:
+   work that merely mentions a rate limit fails like any other.
 
 ## The Bash gate (PRD-245)
 
@@ -664,6 +666,7 @@ no default root copies nothing.
 | `~/.automatos/cli-host/agent-github-token` (0600) | dev-box mode only: the GitHub token sessions push with, which you put there |
 | `~/.automatos/cli-host/allowlist.json` | directories sessions may work in |
 | `~/.automatos/cli-host/sessions.json` | process table (killed on the next start if left behind) |
+| `~/.automatos/cli-host/refused-results/` (0600 files) | a session's full result the backend would not accept (too large, say); the ticket shows an error naming the file |
 | `~/.automatos/cli-host/hooks.sock` | the loopback socket hooks talk to (on Windows: a named pipe with a random name, both ends holding a per-start key) |
 | `~/.automatos/cli-host/sessions/<ticket>/` | ticket, system prompt, settings, terminal log for one session; what the session writes here is copied to the deliverables folder |
 | `~/.automatos/cli-host/agents/<agent>/.codex`, `.copilot` | an agent's own config home for Codex and GitHub Copilot: rebuilt on every spawn, never holding a token; the CLI's session index lives here |

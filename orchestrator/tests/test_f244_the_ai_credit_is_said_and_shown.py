@@ -232,6 +232,7 @@ def watch(monkeypatch):
     monkeypatch.setattr("core.llm.openrouter_analytics.OpenRouterAnalyticsService", _Analytics)
     monkeypatch.setattr(credit_watch, "_ring", ring)
     monkeypatch.setattr(credit_watch, "_noticed_on", {})
+    monkeypatch.setattr(credit_watch, "_redis", lambda: None)
     monkeypatch.setattr(credit_watch, "_last_check", {})
     return NS(module=credit_watch, rang=rang, seen=seen)
 
@@ -242,6 +243,73 @@ def test_the_bell_says_the_credit_is_low_once_a_day(watch):
     asyncio.run(watch.module.check_credit("ws-7"))
     assert watch.rang == [("ws-7", 1.20, 9.10)]
     assert watch.module.LOW_NOTICE.format(left=1.20, day=9.10).startswith("Your AI credit has $1.20 left")
+
+
+class _SharedMarks:
+    """The two Redis calls the once-a-day notice makes, on one store every worker sees."""
+
+    def __init__(self):
+        self.kept = {}
+
+    def set(self, key, value, nx, ex):
+        assert nx and ex == 24 * 60 * 60
+        if key in self.kept:
+            return None
+        self.kept[key] = value
+        return True
+
+    def delete(self, key):
+        self.kept.pop(key, None)
+
+
+def _another_worker(watch, monkeypatch):
+    """A process that has rung for nobody yet (another worker, or this one after a restart)."""
+    monkeypatch.setattr(watch.module, "_noticed_on", {})
+
+
+def test_every_worker_and_a_restart_share_the_days_one_notice(watch, monkeypatch):
+    marks = _SharedMarks()
+    monkeypatch.setattr(watch.module, "_redis", lambda: marks)
+    asyncio.run(watch.module.check_credit("ws-7"))
+    _another_worker(watch, monkeypatch)
+    asyncio.run(watch.module.check_credit("ws-7"))
+    assert watch.rang == [("ws-7", 1.20, 9.10)]
+    asyncio.run(watch.module.check_credit("ws-8"))      # another workspace has its own notice
+    assert [workspace for workspace, *_ in watch.rang] == ["ws-7", "ws-8"]
+
+
+def test_a_notice_that_failed_is_not_counted_as_the_days(watch, monkeypatch):
+    marks, ring = _SharedMarks(), watch.module._ring
+    monkeypatch.setattr(watch.module, "_redis", lambda: marks)
+
+    async def broken(workspace_id, left, day):
+        raise RuntimeError("the bell is down")
+
+    monkeypatch.setattr(watch.module, "_ring", broken)
+    assert asyncio.run(watch.module.check_credit("ws-7")) is None
+    monkeypatch.setattr(watch.module, "_ring", ring)
+    asyncio.run(watch.module.check_credit("ws-7"))
+    assert watch.rang == [("ws-7", 1.20, 9.10)]
+
+
+def test_a_notice_given_back_can_be_taken_by_a_worker_that_was_refused_it(watch, monkeypatch):
+    marks, credit_watch, today = _SharedMarks(), watch.module, "2026-12-01"
+    monkeypatch.setattr(credit_watch, "_redis", lambda: marks)
+    assert credit_watch._first_notice_on("ws-7", today) is True
+    _another_worker(watch, monkeypatch)
+    assert credit_watch._first_notice_on("ws-7", today) is False
+    marks.delete(credit_watch._noticed_key("ws-7", today))      # the first worker's bell failed: it gives it back
+    assert credit_watch._first_notice_on("ws-7", today) is True
+
+
+def test_a_redis_that_fails_still_rings_once_in_this_process(watch, monkeypatch):
+    def broken():
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(watch.module, "_redis", broken)
+    asyncio.run(watch.module.check_credit("ws-7"))
+    asyncio.run(watch.module.check_credit("ws-7"))
+    assert watch.rang == [("ws-7", 1.20, 9.10)]
 
 
 def test_enough_credit_for_a_day_of_work_rings_nothing(watch):

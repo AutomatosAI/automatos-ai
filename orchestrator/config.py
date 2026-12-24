@@ -233,8 +233,6 @@ class Config:
     MEMORY_DECAY_RATE: float = float(os.getenv("MEMORY_DECAY_RATE", "0.004"))
     # L2 Decay: threshold below which items are archived
     MEMORY_DECAY_ARCHIVE_THRESHOLD: float = float(os.getenv("MEMORY_DECAY_ARCHIVE_THRESHOLD", "0.3"))
-    # L2 Decay: batch size per workspace (rows per transaction)
-    MEMORY_DECAY_BATCH_SIZE: int = int(os.getenv("MEMORY_DECAY_BATCH_SIZE", "100"))
     # L2→L3 Promotion (PRD-187 S4): fires on distilled IMPORTANCE with
     # type-aware thresholds — the old `AND access_count > N` conjunct was a
     # bootstrap deadlock (promotion needs access → access needs recall → recall
@@ -1143,9 +1141,10 @@ class Config:
     TASK_MAX_RETRIES: int = int(os.getenv("TASK_MAX_RETRIES", "2"))
     TASK_MAX_RETRY_BACKOFF_MS: int = int(os.getenv("TASK_MAX_RETRY_BACKOFF_MS", "300000"))  # 5 min cap
     TASK_RECONCILE_INTERVAL_SECONDS: int = int(os.getenv("TASK_RECONCILE_INTERVAL_SECONDS", "60"))
-    # PRD-251 US-120: how often a playbook step that waits on a render (a fixed
-    # generate_document step) stamps the run's progress. Keep it well under
-    # TASK_STALL_TIMEOUT_SECONDS, or the reconciler fails the run as stalled.
+    # How often a Playbook run stamps that it is alive, from its start to its end: while it
+    # queues for its turn too, and whatever its steps wait on. Keep it well under both
+    # TASK_STALL_TIMEOUT_SECONDS and TASK_PENDING_TIMEOUT_SECONDS, or the reconciler fails
+    # the run as stalled.
     PLAYBOOK_PROGRESS_STAMP_SECONDS: int = int(os.getenv("PLAYBOOK_PROGRESS_STAMP_SECONDS", "60"))
 
     # Playbook (Recipe) execution timeouts — defaults used when a recipe's

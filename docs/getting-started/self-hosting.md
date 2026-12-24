@@ -1453,7 +1453,10 @@ distribution's `docker.io` package can be older. Your data volumes are kept.
 **Logs.** `make logs` follows the whole stack (`make logs s=backend` for one
 service). The same with plain compose: `docker compose logs -f backend` (boot
 steps, migrations, seeds), `docker compose logs -f workspace-worker`,
-`docker compose logs -f frontend`. `docker compose ps` shows health.
+`docker compose logs -f frontend`. `docker compose ps` shows health. Each
+container keeps at most 5 log files of 20 MB (`x-logging` in
+`docker-compose.yml`); to use another log driver, set `logging:` for the
+services in a compose override file.
 
 **Windows: `exec ...entrypoint.sh: no such file or directory`.** The script
 may have CRLF line endings, making Linux read the shebang as `/bin/bash\r`.

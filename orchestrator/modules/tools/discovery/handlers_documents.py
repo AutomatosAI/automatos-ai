@@ -1,12 +1,15 @@
 """Document handlers for PlatformActionExecutor."""
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+from config import config
 from core.security.surface import as_the_workspaces_own
 from modules.tools.discovery.document_key_writes import (  # PRD-299 Wave 2: a server key's document writes
+    PROCESSING,
     REPROCESS_NO_SOURCE,
     REPROCESS_SOURCE_UNREACHABLE,
     UPLOAD_FAILED,
@@ -20,6 +23,7 @@ from modules.tools.discovery.read_document_lookup import reads_exactly_the_named
 from modules.tools.discovery.search_passages_log import passages_logged
 from modules.tools.execution.shown_reads import document_link, shows_the_owner
 from services.contested_facts import dates_and_ranks
+from services.document_removal import OBJECT_SCHEME, forget_facts, remove_source
 
 logger = logging.getLogger(__name__)
 
@@ -220,13 +224,27 @@ async def list_documents(db: Session, workspace_id: UUID, params: Dict[str, Any]
     return with_delete_impact(db, docs, one, listed)
 
 
-# What a delete's clean-up notes say when a step fails; the error itself is logged.
+# What a delete's clean-up notes say; the error of a step that fails is logged.
+S3_FILE_DELETED = "S3 file deleted"
 S3_CLEANUP_FAILED = "S3 cleanup failed"
+FILE_DELETED = "Stored file deleted"
+FILE_CLEANUP_FAILED = "Stored file cleanup failed"
 VECTOR_CLEANUP_FAILED = "Vector cleanup failed"
 
 
+def _vectors_note(workspace_id: str, document_id: int) -> str:
+    """Delete a document's vectors from its workspace's store, and say how that went."""
+    try:
+        from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
+        deleted = S3VectorsBackend(workspace_id=workspace_id).delete_documents(str(document_id))
+        return f"Vector embeddings deleted ({deleted} removed)"
+    except Exception:  # noqa: BLE001 -- logged and answered: the document is removed all the same
+        logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d", document_id, exc_info=True)
+        return VECTOR_CLEANUP_FAILED
+
+
 async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Delete a document -- S3 file + vector embeddings + DB record.
+    """Delete a document -- stored file + vector embeddings + DB record + its Knowledge Graph facts.
 
     Reaches only the documents this turn's ``list_documents`` reaches (on a server key's turn,
     those the key may read); another answers as not found."""
@@ -242,37 +260,27 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         "id": doc.id,
         "filename": doc.original_filename or doc.filename,
     }
+    file_path = doc.file_path or ""
     cleanup_notes = []
 
-    # Phase 1: S3 file cleanup (non-fatal)
-    file_path = doc.file_path or ""
-    if file_path.startswith("s3://"):
-        try:
-            from core.storage import get_s3_client
-
-            parts = file_path.replace("s3://", "").split("/", 1)
-            bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
-            s3 = get_s3_client()
-            s3.delete_object(Bucket=bucket, Key=key)
-            cleanup_notes.append("S3 file deleted")
-        except Exception as e:
-            logger.warning("[PlatformExecutor] S3 cleanup failed for doc %d: %s", doc.id, e)
-            cleanup_notes.append(S3_CLEANUP_FAILED)
-
-    # Phase 2: Vector embedding cleanup (non-fatal)
-    try:
-        from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
-        backend = S3VectorsBackend(workspace_id=str(workspace_id))
-        deleted = backend.delete_documents(str(doc.id))
-        cleanup_notes.append(f"Vector embeddings deleted ({deleted} removed)")
-    except Exception as e:
-        logger.warning("[PlatformExecutor] Vector cleanup failed for doc %d: %s", doc.id, e)
-        cleanup_notes.append(VECTOR_CLEANUP_FAILED)
-
-    # Phase 3: DB record (cascades to document_chunks via FK)
+    # Phase 1: DB record (cascades to document_chunks via FK). First, so a delete that fails here
+    # leaves the document whole
     db.delete(doc)
     db.flush()
+
+    # Phase 2: the stored source (non-fatal)
+    removed = await asyncio.to_thread(remove_source, file_path)
+    if removed is not None:
+        done, failed = ((S3_FILE_DELETED, S3_CLEANUP_FAILED) if file_path.startswith(OBJECT_SCHEME)
+                        else (FILE_DELETED, FILE_CLEANUP_FAILED))
+        cleanup_notes.append(done if removed else failed)
+
+    # Phase 3: Vector embedding cleanup (non-fatal); without S3 Vectors they go with the chunks
+    if config.S3_VECTORS_ENABLED:
+        cleanup_notes.append(await asyncio.to_thread(_vectors_note, str(workspace_id), doc_info["id"]))
     cleanup_notes.append("Database record deleted")
+    with as_the_workspaces_own():  # PRD-299: the graph's clean-up is the workspace's own
+        forget_facts(workspace_id, doc_info["id"])
 
     logger.info("[PlatformExecutor] Deleted document %s -- %s", doc_info, ", ".join(cleanup_notes))
 
@@ -284,10 +292,9 @@ async def delete_document(db: Session, workspace_id: UUID, params: Dict[str, Any
     }
 
 
-def _unreadable_source(doc: Any) -> Optional[str]:
-    """Why ``doc`` cannot be rebuilt from its stored source, in one sentence; None when the source
+def _unreadable_source(document_id: int, file_path: Optional[str]) -> Optional[str]:
+    """Why the document cannot be rebuilt from its stored source, in one sentence; None when the source
     is there. Checked before the document is claimed, so a refusal changes nothing."""
-    file_path = doc.file_path or ""
     if not file_path:
         return "Document has no file_path"
     if file_path.startswith("s3://"):
@@ -298,13 +305,13 @@ def _unreadable_source(doc: Any) -> Optional[str]:
             bucket, key = parts[0], parts[1] if len(parts) > 1 else ""
             get_s3_client().head_object(Bucket=bucket, Key=key)
         except Exception:
-            logger.warning("[PlatformExecutor] S3 file of doc %d not accessible", doc.id, exc_info=True)
+            logger.warning("[PlatformExecutor] S3 file of doc %d not accessible", document_id, exc_info=True)
             return REPROCESS_SOURCE_UNREACHABLE
         return None
     import os
 
     if not os.path.exists(file_path):
-        logger.warning("[PlatformExecutor] Source of doc %d not found at %s", doc.id, file_path)
+        logger.warning("[PlatformExecutor] Source of doc %d not found at %s", document_id, file_path)
         return REPROCESS_NO_SOURCE
     return None
 
@@ -322,9 +329,13 @@ async def reprocess_document(db: Session, workspace_id: UUID, params: Dict[str, 
     doc = _reachable_document(db, workspace_id, document_id)
     if not doc:
         return {"success": False, "error": "Document not found"}
-    refused = _unreadable_source(doc)
+    refused = await asyncio.to_thread(_unreadable_source, doc.id, doc.file_path)
     if refused:
         return {"success": False, "error": refused}
+    if doc.status == PROCESSING:
+        from modules.rag.ingestion.document_status import release_stuck_ingest
+
+        release_stuck_ingest(db, workspace_id, doc.id)
     return await rebuilt_in_place(db, workspace_id, doc)
 
 
@@ -434,6 +445,7 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
         db.add(document)
         db.commit()
         db.refresh(document)
+        document_id = document.id  # not read again until it is processed: a read would hold a connection
 
         try:
             from modules.rag import DocumentType
@@ -449,11 +461,11 @@ async def upload_document(db: Session, workspace_id: UUID, params: Dict[str, Any
 
             doc_manager = get_document_manager(str(workspace_id))
             with as_the_workspaces_own():  # PRD-299: the ingestion it starts is the workspace's own
-                await doc_manager._process_document(document.id, str(file_path), type_enum)
+                await doc_manager._process_document(document_id, str(file_path), type_enum)
             db.refresh(document)
         except Exception as exc:
             logger.error("[PlatformExecutor] upload_document processing failed for doc %s: %s",
-                         document.id, exc, exc_info=True)
+                         document_id, exc, exc_info=True)
             document.status = "failed"
             db.commit()
 
@@ -674,26 +686,14 @@ async def search_documents(db: Session, workspace_id: UUID, params: Dict[str, An
         logger.error("[documents] semantic search failed: %s", e, exc_info=True)
         return {"success": False, "error": "document search failed"}
 
-    # RAGService chunks carry `source_file` and `document_id`; the retrieval
-    # SCORE lives in sources_map (a chunk's own `similarity` is the
-    # post-optimisation value and reads 1.0 for everything).
-    scores = {
-        str(entry.get("document_id")): entry.get("score")
-        for entry in (result.sources_map or [])
-        if entry.get("document_id") is not None
-    }
     passages = []
     for chunk in (result.chunks or [])[:limit]:
         metadata = chunk.get("metadata") or {}
-        document_id = chunk.get("document_id") or metadata.get("document_id")
-        score = scores.get(str(document_id))
-        if score is None:
-            score = chunk.get("similarity") or 0.0
         passages.append({
-            "document_id": document_id,
+            "document_id": chunk.get("document_id") or metadata.get("document_id"),
             "file_name": chunk.get("source_file") or metadata.get("file_name") or "",
             "chunk_index": chunk.get("chunk_index") or metadata.get("chunk_index"),
-            "score": round(float(score), 4),
+            "score": round(float(chunk.get("similarity") or 0.0), 4),  # the passage's own search score
             "content": (chunk.get("content") or "")[:SEARCH_DOCUMENTS_MAX_PASSAGE_CHARS],
         })
 

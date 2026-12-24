@@ -8,9 +8,10 @@ with the behaviour it had:
 - pass 1 lists the legacy ``field_<uuid>`` collections on a dry run and drops them
   otherwise, never the shared one; a collection that fails to drop is logged and the
   rest still go; a node that can't list its collections ends the run with exit 2;
-- pass 2 deletes, through the field adapter, the fields with points in the shared
-  collection that no orchestration run names, lists them on a dry run, and does nothing
-  when the shared collection is absent.
+- pass 2 deletes, through the field adapter, the fields in the shared collection that no
+  Mission owns (the hourly sweep's rule, services/orphan_fields.py), lists them on a dry
+  run, and does nothing when the shared collection is absent; when the collection or the
+  database can't be read, it deletes nothing and the run ends with exit 3.
 
 A fake client, session and adapter; no Qdrant, no database.
 """
@@ -28,6 +29,9 @@ from modules.context.adapters import vector_field
 from scripts import nuke_orphan_field_collections as sweep
 
 SHARED = vector_field.SHARED_COLLECTION
+LIVE, ORPHAN = "1b7e4d2c-0000-4000-8000-0000000000f1", "1b7e4d2c-0000-4000-8000-0000000000f2"
+IMPORTED = "workspace:8f3e0c1a-0000-4000-8000-000000000001"
+LONG_AGO = "2026-01-01T00:00:00+00:00"
 
 
 class _Client:
@@ -38,8 +42,8 @@ class _Client:
     def __init__(self, url, api_key=None):
         self.url, self.api_key, self.dropped = url, api_key, []
         self.collections = ["field_a", "field_b", SHARED, "durable_memory"]
-        self.fields = ["f-live", "f-orphan", None]
-        self.fail_listing, self.fail_drop = False, set()
+        self.fields = [LIVE, None, IMPORTED, ORPHAN]
+        self.fail_listing, self.fail_drop, self.fail_scroll = False, set(), False
         self.setup(self)
         _Client.made.append(self)
 
@@ -60,14 +64,18 @@ class _Client:
     async def collection_exists(self, name):
         return name in self.collections
 
-    async def scroll(self, collection_name, limit, with_payload, with_vectors):
-        assert (collection_name, with_payload, with_vectors) == (SHARED, ["field_id"], False)
-        return [SimpleNamespace(payload={"field_id": field} if field else {}) for field in self.fields], None
+    async def scroll(self, collection_name, limit, offset, with_payload, with_vectors):
+        assert (collection_name, with_payload, with_vectors) == (SHARED, ["field_id", "created_at"], False)
+        if self.fail_scroll:
+            raise ConnectionError("node down")
+        at = offset or 0
+        payload = {"field_id": self.fields[at], "created_at": LONG_AGO} if self.fields[at] else {}
+        return [SimpleNamespace(payload=payload)], at + 1 if at + 1 < len(self.fields) else None
 
 
 class _Session:
     def execute(self, _statement):
-        return SimpleNamespace(fetchall=lambda: [("f-live",), (None,)])
+        return SimpleNamespace(fetchall=lambda: [(LIVE,), (None,)])
 
     def close(self):
         pass
@@ -97,13 +105,13 @@ def test_the_sweep_drops_the_legacy_collections_and_the_orphan_fields(node):
     assert _run(dry_run=False) == 0
     (client,) = node.made
     assert client.dropped == ["field_a", "field_b"], "never the shared collection"
-    assert _Adapter.destroyed == ["f-orphan"]
+    assert _Adapter.destroyed == [ORPHAN]
 
 
 def test_a_dry_run_lists_and_deletes_nothing(node, capsys):
     assert _run(dry_run=True) == 0
     assert node.made[0].dropped == [] and _Adapter.destroyed == []
-    assert capsys.readouterr().out.splitlines() == ["field_a", "field_b", "orphan_field_id: f-orphan"]
+    assert capsys.readouterr().out.splitlines() == ["field_a", "field_b", f"orphan_field_id: {ORPHAN}"]
 
 
 def test_a_failed_drop_is_logged_and_the_rest_still_go(node, caplog, monkeypatch):
@@ -124,3 +132,18 @@ def test_no_shared_collection_means_nothing_to_sweep(node, monkeypatch):
     monkeypatch.setattr(_Client, "setup", staticmethod(lambda client: client.collections.remove(SHARED)))
     assert _run(dry_run=False) == 0
     assert _Adapter.destroyed == [] and node.made[0].dropped == ["field_a", "field_b"]
+
+
+def test_a_collection_that_cannot_be_read_loses_nothing(node, monkeypatch):
+    monkeypatch.setattr(_Client, "setup", staticmethod(lambda client: setattr(client, "fail_scroll", True)))
+    assert _run(dry_run=False) == sweep.EXIT_NO_SWEEP
+    assert _Adapter.destroyed == []
+
+
+def test_a_database_that_cannot_be_read_loses_nothing(node, monkeypatch):
+    def down(_self, _statement):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(_Session, "execute", down)
+    assert _run(dry_run=False) == sweep.EXIT_NO_SWEEP
+    assert _Adapter.destroyed == []

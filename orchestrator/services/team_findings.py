@@ -110,6 +110,17 @@ def _scores(terms: List[str]) -> Tuple[Any, Any, Any]:
     return held, titled, rank
 
 
+def _names_one(terms: List[str]) -> Any:
+    """A card that holds one of ``terms`` anywhere, even inside a longer word: a cheap test that keeps
+    the word-by-word scoring off every other card's whole answer. No card the scoring wants fails it."""
+    from sqlalchemy import or_
+
+    from core.models.core import BoardTask
+
+    return or_(*(column.icontains(term, autoescape=True)
+                 for column in (BoardTask.title, BoardTask.result) for term in terms))
+
+
 def _cards_for(db: Any, workspace_id: UUID, terms: List[str], limit: int) -> List[Any]:
     from sqlalchemy import func, or_
 
@@ -119,7 +130,7 @@ def _cards_for(db: Any, workspace_id: UUID, terms: List[str], limit: int) -> Lis
     needed = max(MIN_TERMS, math.ceil(len(terms) * MATCH_SHARE))
     newest = func.coalesce(BoardTask.completed_at, BoardTask.updated_at, BoardTask.created_at)
     return (db.query(BoardTask)
-            .filter(BoardTask.workspace_id == workspace_id, BoardTask.status.in_(STATUSES),
+            .filter(BoardTask.workspace_id == workspace_id, BoardTask.status.in_(STATUSES), _names_one(terms),
                     or_(BoardTask.result.isnot(None), titled >= needed), held >= needed)
             .order_by(rank.desc(), newest.desc().nullslast(), BoardTask.id.desc())
             .limit(limit).all())

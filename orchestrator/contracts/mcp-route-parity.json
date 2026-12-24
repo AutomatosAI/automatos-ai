@@ -335,6 +335,7 @@
     {"match": "GET /api/knowledge/graph/community/{community_id}", "reason": "past-a-keys-reads"},
     {"match": "GET /api/knowledge/graph/node/{node_id}/neighbors", "action": "platform_graph_neighbors"},
     {"match": "GET /api/knowledge/graph/path", "action": "platform_graph_path"},
+    {"match": "DELETE /api/knowledge/items/{item_id}", "reason": "past-a-keys-reads"},
     {"match": "GET /api/knowledge/items/{item_id}", "reason": "past-a-keys-reads"},
     {"match": "POST /api/knowledge/search", "reason": "past-a-keys-reads"},
     {"match": "GET /api/knowledge/sources/database/", "reason": "past-a-keys-reads"},

@@ -12,6 +12,7 @@ and route them through the UniversalRouter.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 import logging
@@ -19,6 +20,8 @@ import logging
 logger = logging.getLogger(__name__)
 
 NO_ROUTE_REPLY = "I'm not sure how to handle that request. Please try rephrasing."
+FAILED_REPLY = "Sorry, I encountered an error processing your request. Please try again."
+NOT_SENT = "the reply was not sent"  # in the channel's record; the adapter logs why
 
 
 def record_channel_activity(db, connection_id: Any) -> None:
@@ -46,6 +49,25 @@ def record_channel_activity(db, connection_id: Any) -> None:
     except Exception:  # noqa: BLE001 — the count is best effort; the message goes on
         logger.exception("[Channel:%s] Failed to update activity stats", connection_id)
         db.rollback()
+
+
+class RunFailed(RuntimeError):
+    """The agent a message was handed to did not do the work. Its text is for the channel's record and the log,
+    never for the person who wrote."""
+
+
+@dataclass(frozen=True)
+class Turn:
+    """How one message ended: the ``reply`` its writer gets, and what the channel's record says of it.
+
+    ``failure`` is why there is no answer, None when the message was dealt with. ``counted`` is False only for a
+    message nothing took on.
+    """
+
+    reply: str
+    detail: str = "ok"
+    failure: Optional[str] = None
+    counted: bool = True
 
 
 class BaseChannelAdapter(ABC):
@@ -77,7 +99,7 @@ class BaseChannelAdapter(ABC):
 
     @abstractmethod
     async def send_message(self, channel_id: str, text: str, **kwargs) -> bool:
-        """Send a message to a specific channel/conversation."""
+        """Send a message to a specific channel/conversation; False when the platform did not take it."""
         ...
 
     # ------------------------------------------------------------------
@@ -143,11 +165,11 @@ class BaseChannelAdapter(ABC):
         ingest -> route -> execute -> respond pipeline.
 
         1. Convert platform message to RequestEnvelope
-        2. Route via UniversalRouter -> RoutingDecision (agent_id)
-        3. Execute via AgentFactory.execute_with_prompt()
-        4. Send result back via _send_reply(), which adds the AI notice
-           (PRD-264 EUAI-03) and is the only caller of send_message()
-        5. Update activity stats on the channel connection
+        2. Take the turn (:meth:`_take_turn`): route the message and run the
+           agent it goes to
+        3. Send the turn's reply back via _send_reply(), which adds the AI
+           notice (PRD-264 EUAI-03) and is the only caller of send_message()
+        4. Update activity stats on the channel connection
 
         PRD-127: If platform_message contains 'attachment_ids' (list of UUIDs),
         they are forwarded to execute_with_prompt for multimodal resolution.
@@ -155,77 +177,83 @@ class BaseChannelAdapter(ABC):
         and populate this field before calling handle_message().
 
         PRD-142 W3-S13: Emits the ``channels`` primitive heartbeat finding
-        at the terminal boundary of the turn — green on a clean pipeline
-        traversal, down on a caught exception. The emit is best-effort
-        and NEVER raises (heartbeat must not break message handling).
+        at the terminal boundary of the turn — green when the message was
+        dealt with, down when it failed. The emit is best-effort and NEVER
+        raises (heartbeat must not break message handling).
         """
         try:
             envelope = self._to_envelope(platform_message)
             if not envelope:
                 return
 
-            # Lazy imports to avoid circular dependency at module load
-            from services.budgets.errors import SpendingStop
-            from core.routing.engine import UniversalRouter
+            # Lazy import to avoid circular dependency at module load
             from core.database.database import SessionLocal
 
             db = SessionLocal()
             try:
-                # ── Route ──
-                router = UniversalRouter(db=db)
-                decision = await router.route(envelope)
-
-                # F149: only an agent of this channel's workspace answers it.
-                from core.security.workspace_scope import agent_in_workspace
-
-                if not decision or not decision.agent_id or not agent_in_workspace(
-                        db, decision.agent_id, envelope.workspace_id):
-                    logger.warning(
-                        "[Channel:%s] No route found for message, sending fallback",
-                        self.connection_id,
-                    )
-                    await self._send_reply(db, platform_message, NO_ROUTE_REPLY, inbound_text=envelope.content)
-                    self._emit_channel_heartbeat(success=True, detail="no_route_fallback")
-                    return
-
-                # ── Execute ──
-                try:
-                    response_text = await self._run_agent(
-                        db, decision.agent_id, envelope, platform_message,
-                        workspace_id=str(envelope.workspace_id),
-                    )
-                except SpendingStop as stop:
-                    await self._stopped_by_the_limit(db, platform_message, envelope, stop)
-                    return
-
-                # ── Respond ──
-                await self._send_reply(db, platform_message, response_text, inbound_text=envelope.content)
-
-                # ── Update activity stats ──
-                await self._update_activity_stats(db)
-
-                self._emit_channel_heartbeat(success=True, detail="ok")
-
+                turn = await self._take_turn(
+                    db, envelope, platform_message, workspace_id=str(envelope.workspace_id),
+                )
+                turn = await self._reply_with(db, platform_message, turn, inbound_text=envelope.content)
+                if turn.counted:
+                    await self._update_activity_stats(db)
+                if turn.failure is None:
+                    self._emit_channel_heartbeat(success=True, detail=turn.detail)
+                else:
+                    self._emit_channel_heartbeat(success=False, detail=turn.failure)
             finally:
                 db.close()
 
-        except Exception as e:
-            logger.error(
-                "[Channel:%s] Failed to handle message: %s",
-                self.connection_id,
-                e,
-            )
+        except Exception as e:  # noqa: BLE001 — logged and recorded; one message never stops the channel
+            logger.exception("[Channel:%s] Failed to handle message", self.connection_id)
             self._emit_channel_heartbeat(success=False, detail=f"{type(e).__name__}: {e}")
 
-    async def _stopped_by_the_limit(self, db, platform_message: Dict[str, Any], envelope: Any, stop: Exception) -> None:
-        """PRD-307: the workspace's spending limit stopped the answer. The person hears that there is none, without
-        the workspace's figures, and the channel's record says why, never that the message was answered."""
-        from services.budgets.errors import VISITOR_MESSAGE
+    async def _take_turn(
+        self, db, envelope: Any, platform_message: Dict[str, Any], *, workspace_id: str,
+    ) -> Turn:
+        """Route the message and run what it goes to. A failure is a turn too: the person who wrote hears that
+        there is no answer, without the reason, and the channel's record keeps the reason."""
+        from core.routing.engine import UniversalRouter
+        from services.budgets.errors import VISITOR_MESSAGE, SpendingStop
 
-        logger.warning("[Channel:%s] A message was not answered: %s", self.connection_id, stop)
-        await self._send_reply(db, platform_message, VISITOR_MESSAGE, inbound_text=envelope.content)
-        await self._update_activity_stats(db)
-        self._emit_channel_heartbeat(success=False, detail=f"spending_limit: {stop}")
+        try:
+            decision = await UniversalRouter(db=db).route(envelope)
+            agent_id = self._answering_agent(db, decision, workspace_id)
+            if agent_id is not None:
+                return Turn(await self._run_agent(
+                    db, agent_id, envelope, platform_message, workspace_id=workspace_id,
+                ))
+        except SpendingStop as stop:
+            # PRD-307: the workspace's spending limit stopped the answer; the person hears no figures.
+            logger.warning("[Channel:%s] A message was not answered: %s", self.connection_id, stop)
+            return Turn(VISITOR_MESSAGE, failure=f"spending_limit: {stop}")
+        except Exception as e:  # noqa: BLE001 — logged; the person is told and the channel's record says why
+            logger.exception("[Channel:%s] A message was not answered", self.connection_id)
+            db.rollback()  # the reply and the activity count use this session next
+            return Turn(FAILED_REPLY, failure=f"{type(e).__name__}: {e}")
+        logger.warning("[Channel:%s] No route found for message, sending fallback", self.connection_id)
+        return Turn(NO_ROUTE_REPLY, detail="no_route_fallback", counted=False)
+
+    def _answering_agent(self, db, decision: Any, workspace_id: str) -> Optional[int]:
+        """The agent the message was routed to, or None."""
+        # F149: only an agent of this channel's workspace answers it.
+        from core.security.workspace_scope import agent_in_workspace
+
+        agent_id = decision.agent_id if decision else None
+        return agent_id if agent_id and agent_in_workspace(db, agent_id, workspace_id) else None
+
+    async def _reply_with(
+        self, db, platform_message: Dict[str, Any], turn: Turn, *, inbound_text: Optional[str],
+    ) -> Turn:
+        """Send the turn's reply. One that cannot be sent makes the turn a failure, but never replaces the
+        reason of a turn that had failed already."""
+        try:
+            sent = await self._send_reply(db, platform_message, turn.reply, inbound_text=inbound_text)
+        except Exception as e:  # noqa: BLE001 — logged; the channel's record says why
+            logger.exception("[Channel:%s] A reply could not be sent", self.connection_id)
+            db.rollback()
+            return replace(turn, failure=turn.failure or f"{type(e).__name__}: {e}")
+        return turn if sent else replace(turn, failure=turn.failure or NOT_SENT)
 
     async def _run_agent(
         self,
@@ -236,7 +264,7 @@ class BaseChannelAdapter(ABC):
         *,
         workspace_id: str,
     ) -> str:
-        """Run the routed agent on the message and return its reply text.
+        """Run the agent on the message and return its reply text; ``RunFailed`` when the run ends in an error.
 
         PRD-234 S3: a Claude Code agent's mention becomes a board ticket the
         paired host runs as the user's own session; the channel hears that it
@@ -269,8 +297,10 @@ class BaseChannelAdapter(ABC):
             attachment_ids=attachment_ids if attachment_ids else None,  # PRD-127
             conversation=True,  # F182: a person's message recalls as a chat turn does
         )
-        if stopped_by_limit(result):  # PRD-307: not an answer; handle_message replies and records it
+        if stopped_by_limit(result):  # PRD-307: not an answer; _take_turn replies and records it
             raise BudgetExceededError(str(result.get("error") or ""))
+        if (result or {}).get("status") == "error":
+            raise RunFailed(str(result.get("error") or "the run gave no reason"))
         return (result or {}).get("result") or (result or {}).get("response") or (result or {}).get("content") or ""
 
     async def _send_reply(
@@ -280,8 +310,9 @@ class BaseChannelAdapter(ABC):
         text: str,
         *,
         inbound_text: Optional[str] = None,
-    ) -> None:
-        """Send ``text`` back to where ``platform_message`` came from.
+    ) -> bool:
+        """Send ``text`` back to where ``platform_message`` came from; False when the person got nothing: the
+        platform refused it, or there was no text or nowhere to send it.
 
         The adapter path's one outbound point (PRD-264 EUAI-03): the reply
         carries "AI assistant for {principal}." on first contact with the
@@ -290,7 +321,7 @@ class BaseChannelAdapter(ABC):
         """
         reply_channel = platform_message.get("reply_channel_id") or platform_message.get("channel_id")
         if not reply_channel or not text:
-            return
+            return False
         from channels.ai_notice import notice_for, record_notice_sent
 
         notice = await notice_for(
@@ -300,9 +331,10 @@ class BaseChannelAdapter(ABC):
             person_id=platform_message.get("user_id") or reply_channel,
             inbound_text=inbound_text,
         )
-        sent = await self.send_message(reply_channel, notice.apply(text))
-        if sent is not False:
-            await record_notice_sent(notice)
+        if await self.send_message(reply_channel, notice.apply(text)) is False:
+            return False
+        await record_notice_sent(notice)
+        return True
 
     def _emit_channel_heartbeat(self, *, success: bool, detail: str = "") -> None:
         """Emit the ``channels`` primitive finding for this adapter's

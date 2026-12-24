@@ -40,15 +40,16 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+          # A static file, as in frontend/Dockerfile: a probe of / renders a page every time.
           readinessProbe:
             httpGet:
-              path: /
+              path: /favicon.ico
               port: http
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             httpGet:
-              path: /
+              path: /favicon.ico
               port: http
             periodSeconds: 20
             timeoutSeconds: 5

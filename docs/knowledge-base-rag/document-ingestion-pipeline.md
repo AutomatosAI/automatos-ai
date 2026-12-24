@@ -38,7 +38,7 @@ Sources: [orchestrator/api/documents.py:78-95](), [orchestrator/api/documents.py
 
 ## Pipeline Architecture & Data Flow
 
-The code identifies `DocumentManager` as the main upload/storage entry point and exports ingestion components—including `DocumentProcessor`, `DocumentChunk`, and `IngestionPipeline`—from `modules.rag`. The API excerpt defines a workspace-aware `get_document_manager()` factory and begins the `/api/documents/upload` handler. The supplied excerpt ends while the handler is validating MIME and extension; subsequent behavior is not described here. [orchestrator/api/documents.py:78-118]() [orchestrator/api/documents.py:144-172]() [orchestrator/modules/rag/__init__.py:42-65]()
+`DocumentManager` is the one upload and storage entry point: every document is read, chunked, embedded and stored through it. `modules.rag` exports it with its data types, `DocumentChunk` among them; `DocumentProcessor`, which reads and chunks a file, lives beside it in `modules/rag/ingestion/manager.py`. The API excerpt defines a workspace-aware `get_document_manager()` factory and begins the `/api/documents/upload` handler. The supplied excerpt ends while the handler is validating MIME and extension; subsequent behavior is not described here. [orchestrator/api/documents.py:78-118]() [orchestrator/api/documents.py:144-172]() [orchestrator/modules/rag/__init__.py:42-65]()
 
 ### System Data Flow: Natural Language Space to Code Entity Space
 
@@ -58,7 +58,6 @@ graph TB
         Manager["DocumentManager<br/>modules/rag/ingestion/manager.py"]
         Processor["DocumentProcessor"]
         Chunk["DocumentChunk"]
-        Pipeline["IngestionPipeline"]
         RAG["RAGService"]
     end
 
@@ -68,7 +67,6 @@ graph TB
     AgentAction --> Manager
     Manager --> Processor
     Processor --> Chunk
-    Manager --> Pipeline
     SearchAction --> RAG
 ```
 

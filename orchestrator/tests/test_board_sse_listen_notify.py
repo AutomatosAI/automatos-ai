@@ -106,6 +106,11 @@ def test_notify_board_event_reaches_a_raw_listener(new_session, engine):
         raw.close()
 
 
+async def _listening() -> None:
+    """Wait until the process's listener hears the channel (the first stream has just started it)."""
+    assert await asyncio.to_thread(board_events._streams.listener.listening.wait, 10.0)
+
+
 @pytest.mark.asyncio
 async def test_board_sse_listen_notify(new_session):
     """The SSE stream yields an event when a board task changes status (the NOTIFY
@@ -124,8 +129,7 @@ async def test_board_sse_listen_notify(new_session):
     first = await asyncio.wait_for(stream.__anext__(), timeout=5.0)
     assert first.startswith("event: board_changed")
 
-    # Give the listener thread a moment to run its LISTEN before we NOTIFY.
-    await asyncio.sleep(0.3)
+    await _listening()  # before we NOTIFY
 
     s = new_session()
     board_events.notify_board_event(
@@ -157,7 +161,7 @@ async def test_sse_stream_drops_other_workspace_events(new_session):
     first = await asyncio.wait_for(stream.__anext__(), timeout=5.0)
     assert first.startswith("event: board_changed")  # initial sync
 
-    await asyncio.sleep(0.3)
+    await _listening()
     s = new_session()
     board_events.notify_board_event(
         s, workspace_id=other_ws, task_id=999, status="done", event="status_changed",

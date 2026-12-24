@@ -19,9 +19,7 @@ from typing import Any
 
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from starlette.middleware.base import RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.types import Receive, Scope, Send
 
 from core.auth.request_limits import limit_applies, plane_enforces, requests_per_minute
 from core.security.rate_limit_middleware import RouteTreeSlowAPIMiddleware
@@ -35,12 +33,17 @@ def limit_value() -> str:
 
 
 class AppRateLimitMiddleware(RouteTreeSlowAPIMiddleware):
-    """slowapi's middleware (with the route-tree lookup), run only while the limit applies."""
+    """slowapi's middleware (with the route-tree lookup), run only while the limit applies.
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if not limit_applies():
-            return await call_next(request)
-        return await super().dispatch(request, call_next)
+    It is a ``BaseHTTPMiddleware``, which runs the app in a task of its own and passes each chunk
+    through a queue. While no limit applies the app is called directly, so a request pays for neither.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not limit_applies():
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
 
 def install_app_rate_limit(app: Any) -> Limiter:

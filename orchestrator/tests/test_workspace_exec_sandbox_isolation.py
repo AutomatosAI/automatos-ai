@@ -294,6 +294,30 @@ async def test_idle_workspace_sessions_are_destroyed_and_used_ones_kept():
     assert tracker.live_count() == 1
 
 
+@pytest.mark.parametrize("fault", [httpx.ConnectError("cluster API is away"), OSError("cannot fork")])
+@pytest.mark.asyncio
+async def test_a_teardown_the_network_or_the_host_refused_is_tried_again_next_pass(fault):
+    limits = runner_sibling("session_limits")
+    now = [1000.0]
+    tracker = limits.WorkspaceSessionTracker(limits.RunnerLimits(workspace_idle_seconds=60), clock=lambda: now[0])
+    tracker.admit("ws-first")
+    tracker.admit("ws-second")
+    now[0] += 61
+    backend = _CountingBackend()
+    destroy, faults = backend.destroy_session, [fault]
+
+    async def refused_once(session_id):
+        if faults:
+            raise faults.pop()
+        await destroy(session_id)
+
+    backend.destroy_session = refused_once
+
+    assert await limits.reap_idle_sessions(backend, tracker) == ["ws-second"]
+    assert await limits.reap_idle_sessions(backend, tracker) == ["ws-first"]
+    assert tracker.live_count() == 0
+
+
 def test_runner_limits_come_from_the_environment_with_safe_defaults():
     limits = runner_sibling("session_limits")
     env = {"SANDBOX_MAX_WORKSPACE_SESSIONS": "5", "SANDBOX_WORKSPACE_IDLE_SECONDS": "",

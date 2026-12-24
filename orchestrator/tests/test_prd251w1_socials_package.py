@@ -537,28 +537,6 @@ def test_every_step_stamps_the_runs_progress(monkeypatch):
     assert "last_progress_at" in execution.execution_metadata
 
 
-def test_a_render_step_keeps_stamping_while_it_waits_and_stops_after():
-    stamps = []
-
-    async def run():
-        result = await rex._stamping_progress(asyncio.sleep(0.2, result="rendered"), lambda: stamps.append(1), 0.02)
-        after = len(stamps)
-        await asyncio.sleep(0.1)
-        return result, after
-
-    result, after = asyncio.run(run())
-    assert result == "rendered"
-    assert after >= 3 and len(stamps) == after
-
-
-def test_the_render_step_runs_under_the_stamp():
-    source = (_ORCH / "api" / "recipe_executor.py").read_text(encoding="utf-8")
-    branch = source[source.index("if step_type == PLAYBOOK_DOCUMENT_STEP:"):]
-    render = branch[: branch.index("register_as_deliverable")]
-    assert "_stamping_progress(" in render and "gen_service.generate(" in render
-    assert "app_config.PLAYBOOK_PROGRESS_STAMP_SECONDS" in render
-
-
 def test_boot_seeds_the_socials_marketplace_after_the_builtin_skills_and_before_the_packages():
     # Since PRD-262 US-031 the boot leader's seeds run as core/seeds/leader_stage.py's
     # SECTIONS, in order; main.py runs that stage.

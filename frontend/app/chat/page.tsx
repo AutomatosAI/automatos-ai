@@ -2,18 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { normalizeCodeRoot } from '@/components/widgets/CodingCanvasWidget/code-root'
+import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { ArrowLeft, History } from 'lucide-react'
 import { toast } from 'sonner'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Chat } from '@/components/chatbot/chat'
+import { ChatNotLoaded } from '@/components/chatbot/chat-not-loaded'
 import { useResetAgentLink } from '@/components/chatbot/agent-link'
 import { ChatTabs, type ChatTab } from '@/components/chatbot/chat-tabs'
 import { AppSidebar } from '@/components/chatbot/sidebar'
 import { StudioChatShell } from '@/components/chatbot/studio-chat-shell'
 import { AutoNowRail } from '@/components/chatbot/auto-now-rail'
 import { AutoNowPill } from '@/components/chatbot/auto-now-pill'
+import { useChatMission } from '@/components/chatbot/use-chat-mission'
+import { useShownConversation } from '@/components/chatbot/use-shown-conversation'
+import { autoThreadQueryKey } from '@/components/proactive/use-auto-thread'
 import { useAutoNowOpen } from '@/hooks/use-auto-now'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
@@ -24,7 +29,7 @@ import { useChatSessionHydration } from '@/hooks/use-chat-session'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useMissionStore } from '@/stores/mission-store'
 import { useChatSessionStore } from '@/stores/chat-session-store'
-import { getChat, getChatHistory, getChatMessages } from '@/lib/chat/api'
+import { getChat, getChatHistory } from '@/lib/chat/api'
 import { sessionTabs } from '@/lib/chat/chat-session'
 import type { Chat as ChatType, ChatMessage } from '@/types'
 
@@ -33,18 +38,25 @@ export const dynamic = 'force-dynamic'
 
 const DRAFT_TITLE = 'New chat'
 const UNTITLED = 'Chat'
-/** How many recent conversations seed the tab-title cache. */
+/** How many recent conversations are asked for the titles of unnamed tabs. */
 const TITLE_CACHE_ROWS = 20
 
-/** What the conversation surface is showing right now. */
-interface ConversationView {
-  chatId: string | null
-  chat: ChatType | null
-  messages: ChatMessage[]
-  awaitingReply: boolean
+/** These chats' titles: from the recent history, then one by one. A chat that cannot be read keeps the label 'Chat'. */
+async function titlesOf(chatIds: string[]): Promise<Record<string, string>> {
+  const recent = await getChatHistory(TITLE_CACHE_ROWS).catch(() => [])
+  const known = new Map(recent.map((row) => [row.id, row.title]))
+  const pairs = await Promise.all(
+    chatIds.map(async (id) => {
+      const title = known.get(id) ?? (await getChat(id).catch(() => null))?.title
+      return title ? [[id, title] as const] : []
+    }),
+  )
+  return Object.fromEntries(pairs.flat())
 }
 
-const DRAFT_VIEW: ConversationView = { chatId: null, chat: null, messages: [], awaitingReply: false }
+function tellChatIsGone() {
+  toast.error('That chat is no longer available')
+}
 
 function withoutParam(params: URLSearchParams | null, name: string): string {
   const next = new URLSearchParams(params?.toString() ?? '')
@@ -94,14 +106,24 @@ export default function ChatPage() {
   const setTitles = useChatSessionStore((s) => s.setTitles)
   const resetAgentLink = useResetAgentLink()
 
-  const [view, setView] = useState<ConversationView | null>(null)
-  const [draftInstance, setDraftInstance] = useState(0)
+  // The message box asks whether the chat is Auto's own thread: the chat read here answers it.
+  const queryClient = useQueryClient()
+  const rememberChat = useCallback(
+    (chat: ChatType) => {
+      if (chat.kind !== undefined) queryClient.setQueryData(autoThreadQueryKey(chat.id), chat)
+    },
+    [queryClient],
+  )
+  const { view, failed, retry, startNew, open, named, reset } = useShownConversation({
+    hydrated,
+    onLoaded: rememberChat,
+    onGone: tellChatIsGone,
+  })
+  useChatMission(view)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   // PRD-244 D5: the "Auto now" aside of the Classic layout (the Studio shell
   // carries the same rail); persisted per browser, off on phones.
   const [autoNowOpen, setAutoNowOpen] = useAutoNowOpen('classicChatAutoNowOpen')
-  // Monotonic token so a slow fetch can't stomp a newer tab change.
-  const loadSeqRef = useRef(0)
   const coldStartRef = useRef(false)
   const deepLinkRef = useRef<string | null>(null)
   const workspaceId = useWorkspaceOptional()?.workspace?.id
@@ -111,12 +133,20 @@ export default function ChatPage() {
   // so Workspace A's mounted <Chat> cannot send requests against Workspace B.
   useEffect(() => {
     if (prevWorkspaceIdRef.current && workspaceId && prevWorkspaceIdRef.current !== workspaceId) {
-      loadSeqRef.current += 1
       coldStartRef.current = false
-      setView(null)
+      reset()
     }
     prevWorkspaceIdRef.current = workspaceId
-  }, [workspaceId])
+  }, [workspaceId, reset])
+
+  // Classic and Studio are two trees, so a change of style draws the chat anew: read it again, or it would come back
+  // with only the messages it was opened with.
+  const drawnInStudioRef = useRef(isStudio)
+  useEffect(() => {
+    if (drawnInStudioRef.current === isStudio) return
+    drawnInStudioRef.current = isStudio
+    reset()
+  }, [isStudio, reset])
 
   // A deep link wins over the stored pointer, once per value. The param is then
   // dropped from the URL so New Chat + reload does not re-open it.
@@ -148,63 +178,13 @@ export default function ChatPage() {
     }
   }, [hydrated, chatIdParam, session.openChatIds.length, session.draftOpen, openChat, newDraft])
 
-  // Show the active conversation: fetch when the pointer moves to a chat we are
-  // not already showing (the history panel hands over fetched messages itself).
-  useEffect(() => {
-    if (!hydrated) return
-    const activeId = session.activeChatId
-    if (activeId === null) {
-      setView((current) => (current && current.chatId === null ? current : DRAFT_VIEW))
-      return
-    }
-    if (view?.chatId === activeId) return
-    const seq = ++loadSeqRef.current
-    let cancelled = false
-    Promise.all([getChat(activeId), getChatMessages(activeId)])
-      .then(([chat, messages]) => {
-        if (cancelled || seq !== loadSeqRef.current) return
-        setView({ chatId: activeId, chat, messages, awaitingReply: Boolean(chat.turnInFlight) })
-        setTitles({ [activeId]: chat.title })
-      })
-      .catch((err) => {
-        if (cancelled || seq !== loadSeqRef.current) return
-        console.error('Failed to load conversation:', err)
-        toast.error('That chat is no longer available')
-        closeTab(activeId) // stale pointer (deleted, another workspace) — drop the tab
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [hydrated, session.activeChatId, view?.chatId, closeTab, setTitles])
-
-  // Tab labels: seed from recent history, then fill any open tab still unnamed.
-  useEffect(() => {
-    if (!hydrated) return
-    let cancelled = false
-    getChatHistory(TITLE_CACHE_ROWS)
-      .then((rows) => {
-        if (!cancelled) setTitles(Object.fromEntries(rows.map((row) => [row.id, row.title])))
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [hydrated, setTitles])
-
-  const unnamedKey = session.openChatIds.filter((id) => !session.titles[id]).join(',')
+  // Tab labels: fill any open tab that has none stored. The chat on screen names its own.
+  const unnamedKey = session.openChatIds.filter((id) => !session.titles[id] && id !== session.activeChatId).join(',')
   useEffect(() => {
     if (!hydrated || !unnamedKey) return
     let cancelled = false
-    Promise.all(
-      unnamedKey.split(',').map((id) =>
-        getChat(id)
-          .then((chat) => [id, chat.title] as const)
-          .catch(() => null),
-      ),
-    ).then((pairs) => {
-      if (cancelled) return
-      const named = pairs.filter((pair): pair is readonly [string, string] => pair !== null)
-      if (named.length > 0) setTitles(Object.fromEntries(named))
+    void titlesOf(unnamedKey.split(',')).then((titles) => {
+      if (!cancelled) setTitles(titles)
     })
     return () => {
       cancelled = true
@@ -214,24 +194,19 @@ export default function ChatPage() {
   // Handle selecting a chat from the history panel (messages already fetched).
   const handleChatSelect = useCallback(
     (chat: ChatType, messages: ChatMessage[]) => {
-      loadSeqRef.current++ // any in-flight load is stale now
-      setView({ chatId: chat.id, chat, messages, awaitingReply: Boolean(chat.turnInFlight) })
-      setTitles({ [chat.id]: chat.title })
-      openChat(chat.id)
+      rememberChat(chat)
+      open(chat, messages)
       setIsHistoryOpen(false)
     },
-    [openChat, setTitles],
+    [rememberChat, open],
   )
 
   // New Chat: a draft tab — the backend names the conversation on the first message.
   const handleNewChat = useCallback(() => {
-    loadSeqRef.current++
-    newDraft()
-    setView(DRAFT_VIEW)
-    setDraftInstance((v) => v + 1) // a fresh composer even when a draft was already showing
+    startNew()
     resetAgentLink()
     setIsHistoryOpen(false)
-  }, [newDraft, resetAgentLink])
+  }, [startNew, resetAgentLink])
 
   const tabs: ChatTab[] = sessionTabs(session).map((tab) => ({
     id: tab.id,
@@ -261,13 +236,18 @@ export default function ChatPage() {
     return () => window.removeEventListener('automatos:chat-history-toggle', handler as any)
   }, [])
 
+  const loadingChat = (
+    <div className="flex h-full items-center justify-center" role="status" aria-label="Loading chat">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+    </div>
+  )
   const conversation = view ? (
     <Chat
-      key={view.chatId ?? `draft-${draftInstance}`}
+      key={view.key}
       id={view.chatId ?? ''}
+      onChatIdAssigned={named}
       initialMessages={view.messages}
       initialVisibilityType={view.chat?.visibility || 'private'}
-      isReadonly={false}
       autoResume={false}
       initialLastContext={view.chat?.lastContext}
       initialAwaitingReply={view.awaitingReply}
@@ -275,10 +255,10 @@ export default function ChatPage() {
       initialCodeTicket={ticketParam}
       initialCodeRuntime={runtimeParam}
     />
+  ) : failed ? (
+    <ChatNotLoaded onRetry={retry} />
   ) : (
-    <div className="flex h-full items-center justify-center" role="status" aria-label="Loading chat">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-    </div>
+    loadingChat
   )
 
   const historyPanel = (

@@ -93,6 +93,12 @@ def test_dockerfile_lite_matches_base_pins_and_hardening():
     assert "gcc" not in non_comments and "g++" not in non_comments
 
 
+def test_a_stopping_lite_backend_gets_as_long_as_the_full_one():
+    """It has the same waits, up to 14.5 s in turn; by default Docker kills it after 10."""
+    lite, full = (stack["services"]["backend"]["stop_grace_period"] for stack in (COMPOSE_LITE, COMPOSE_FULL))
+    assert lite == full == "30s"
+
+
 def test_compose_lite_is_three_containers_with_safe_defaults():
     services = COMPOSE_LITE["services"]
     assert set(services.keys()) == {"postgres", "backend", "frontend"}

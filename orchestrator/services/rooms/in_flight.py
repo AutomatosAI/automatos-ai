@@ -13,7 +13,8 @@
   out, a room has at most one agent post waiting or running in this process (``take_agent_post``): another is
   answered "busy" at once, and the product tries again with the same ``Idempotency-Key``.
 
-The room's lock in the session queue stays keyed by the room (``{workspace}:{room}``).
+The room's lock in the session queue stays keyed by the room (``{workspace}:{room}``); the one every worker shares is
+``services.rooms.room_lock``.
 """
 from __future__ import annotations
 

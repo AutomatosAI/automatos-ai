@@ -107,6 +107,8 @@ _ROLE_SYNONYMS: Dict[str, List[str]] = {
     "admin": ["admin", "operations", "ops", "configure", "setup", "workspace"],
 }
 
+SHORT_WORD_CHARS = 3  # "ui", "ux", "ops", "web": found inside other words all the time
+
 # Canonical capability vocabulary the mission planner assigns from. Tasks bind
 # to one of these CAPABILITIES (not a specific agent name); the matcher then
 # scores every active agent for the capability and dispatches the best fit.
@@ -783,6 +785,13 @@ def _compose_reason(
     return text[0].upper() + text[1:]
 
 
+def _says(text: str, words: str) -> bool:
+    """Whether ``text`` names ``words``. Short ones must stand alone, or in the plural: "ui" is not in "build"."""
+    if len(words) > SHORT_WORD_CHARS:
+        return words in text
+    return re.search(rf"(?<![^\W_]){re.escape(words)}s?(?![^\W_])", text) is not None
+
+
 def _compute_skill_match(agent: Agent, role_lower: str) -> float:
     """
     Check if agent matches the requested role.
@@ -794,7 +803,7 @@ def _compute_skill_match(agent: Agent, role_lower: str) -> float:
     Scoring hierarchy:
       1.0  — agent name or skill name matches the role exactly
       0.85 — multiple role tokens match (e.g., 2+ tokens found)
-      0.75 — role appears as substring in name, description, or skill names
+      0.75 — role appears in name, description, or skill names
       0.6  — a single role token or synonym matches description/skills
       0.5  — role keyword found in agent tags
       0.0  — no match
@@ -802,11 +811,9 @@ def _compute_skill_match(agent: Agent, role_lower: str) -> float:
     agent_name_lower = (agent.name or "").lower()
     agent_desc_lower = (agent.description or "").lower()
 
-    # Exact name match
     if role_lower == agent_name_lower:
         return 1.0
 
-    # Check skill names
     skill_names: List[str] = []
     try:
         if agent.skills:
@@ -817,16 +824,11 @@ def _compute_skill_match(agent: Agent, role_lower: str) -> float:
     if role_lower in skill_names:
         return 1.0
 
-    # Full substring match in name or description
-    if role_lower in agent_name_lower or role_lower in agent_desc_lower:
+    # The whole role in the name, the description or any skill name
+    if any(_says(text, role_lower) for text in (agent_name_lower, agent_desc_lower, *skill_names)):
         return 0.75
 
-    # Full substring match in any skill name
-    if any(role_lower in sn for sn in skill_names):
-        return 0.75
-
-    # --- Token-level matching ---
-    # Split role into tokens: "research analyst" → ["research", "analyst"]
+    # Token-level matching: "research analyst" → ["research", "analyst"]
     role_tokens = [t for t in re.split(r'[\s_\-/]+', role_lower) if len(t) > 2]
 
     # Expand tokens with synonyms
@@ -836,11 +838,9 @@ def _compute_skill_match(agent: Agent, role_lower: str) -> float:
             if token in synonyms or token == category:
                 expanded_tokens.update(synonyms)
 
-    # Build agent text corpus for token matching
     corpus = f"{agent_name_lower} {agent_desc_lower} {' '.join(skill_names)}"
 
-    # Count how many expanded tokens match
-    matching_tokens = sum(1 for t in expanded_tokens if t in corpus)
+    matching_tokens = sum(1 for t in expanded_tokens if _says(corpus, t))
 
     if matching_tokens >= 3:
         return 0.85
@@ -852,9 +852,8 @@ def _compute_skill_match(agent: Agent, role_lower: str) -> float:
     # Tag match (weakest signal)
     tags = agent.tags or []
     if isinstance(tags, list):
-        tag_lower = [str(t).lower() for t in tags]
-        tag_corpus = " ".join(tag_lower)
-        if any(t in tag_corpus for t in expanded_tokens):
+        tag_corpus = " ".join(str(t).lower() for t in tags)
+        if any(_says(tag_corpus, t) for t in expanded_tokens):
             return 0.5
 
     return 0.0

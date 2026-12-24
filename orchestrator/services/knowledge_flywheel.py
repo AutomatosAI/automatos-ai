@@ -11,7 +11,7 @@ through :func:`ingest_agent_output`, which
    tagged ``source_type='agent_output'``;
 3. schedules the Knowledge-Graph incremental build with the SPECIFIC
    agent-output source type, so the KG learns the three source types it
-   used to drop (see ``graph_service.partition_pending_sources``).
+   used to drop (see ``modules.knowledge.pending_sources.partition_pending_sources``).
 
 F305 (night 9, Gerard's decision): 28 task reports and 2 mission outputs were filed
 as the owner's documents (#1527–#1555) and Auto cited them back as sources, one

@@ -18,15 +18,18 @@ one place.
 Do NOT resurrect ``EnhancedVectorStore._hybrid_search`` — that dead reader is
 the vector-substrate kill-list's to delete; this is the clean, small one.
 """
+import asyncio
 import json
 import logging
 from typing import Any, Dict, List
+
+from sqlalchemy import text
 
 from modules.rag.retrieval_filters import RetrievalFilters
 
 logger = logging.getLogger(__name__)
 
-_BM25_SQL = """
+_BM25_SQL = text("""
     SELECT dc.id,
            dc.document_id,
            dc.chunk_index,
@@ -35,32 +38,34 @@ _BM25_SQL = """
            dc.parent_content,
            dc.headers,
            d.filename AS source_file,
-           ts_rank(dc.search_vector, plainto_tsquery('english', $1)) AS score
+           ts_rank(dc.search_vector, plainto_tsquery('english', :query)) AS score
     FROM document_chunks dc
     JOIN documents d ON d.id = dc.document_id
-    WHERE d.workspace_id = $2::uuid
-      AND dc.search_vector @@ plainto_tsquery('english', $1)
+    WHERE d.workspace_id = CAST(:workspace_id AS uuid)
+      AND dc.search_vector @@ plainto_tsquery('english', :query)
     ORDER BY score DESC, dc.id
-    LIMIT $3
-"""
+    LIMIT :limit
+""")
 
 
 async def _fetch_rows(query: str, workspace_id: str, limit: int) -> List[Any]:
-    """One asyncpg round-trip (same idiom as the parent-context hydration in
-    ``RAGService._expand_to_parent_context``)."""
-    import asyncpg
-    from config import config as app_config
-    from core.database.tls import database_tls
+    """The matching chunks, read in a worker thread on a connection from the app's pool."""
+    return await asyncio.to_thread(_read_rows, query, workspace_id, limit)
 
-    conn = await asyncpg.connect(app_config.DATABASE_URL, **database_tls().asyncpg_kwargs())
+
+def _read_rows(query: str, workspace_id: str, limit: int) -> List[Any]:
+    from core.database.database import SessionLocal
+
+    db = SessionLocal()
     try:
-        return await conn.fetch(_BM25_SQL, query, workspace_id, limit)
+        params = {"query": query, "workspace_id": workspace_id, "limit": limit}
+        return list(db.execute(_BM25_SQL, params).mappings().all())
     finally:
-        await conn.close()
+        db.close()
 
 
 def _as_dict(value: Any, default: Dict) -> Dict:
-    """asyncpg returns JSONB as str without a codec — parse defensively."""
+    """A JSON column as a dict, whether the driver decoded it or handed over its text."""
     if isinstance(value, dict):
         return value
     if isinstance(value, str) and value:
@@ -109,7 +114,7 @@ async def bm25_search(query: str, filters: RetrievalFilters, limit: int = 20) ->
                 "headers": _as_dict(r["headers"], {}),
             }
         )
-    logger.info(
+    logger.debug(
         f"BM25 sparse leg: {len(candidates)} candidates (workspace={filters.workspace_id})"
     )
     return candidates

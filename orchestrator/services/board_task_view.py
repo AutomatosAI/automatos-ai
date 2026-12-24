@@ -75,13 +75,13 @@ def enrich_with_agents(
 
 
 def _workspace_agents(db: Session, workspace_id: Any, tasks: List[BoardTask]) -> Dict[int, Any]:
-    """The tickets' agents, by id, from this workspace only."""
+    """The tickets' agents (id, name and public id only), by id, from this workspace only."""
     agent_ids = {t.assigned_agent_id for t in tasks if t.assigned_agent_id}
     if not agent_ids:
         return {}
     return {
         a.id: a
-        for a in db.query(Agent)
+        for a in db.query(Agent.id, Agent.name, Agent.public_id)
         .filter(Agent.id.in_(agent_ids), Agent.workspace_id == workspace_id)
         .all()
     }
@@ -91,9 +91,9 @@ def _with_agent(served: Dict[str, Any], agent: Any) -> Dict[str, Any]:
     """The ticket with its agent: ``agent`` (integer id, name, icon) when the workspace has it, and always
     ``agent_public_id``, beside ``assigned_agent_id``: the agent's public id as text, or None when there is no
     agent of the workspace or it carries none. The run a product starts names its agent so in the execute
-    answer and the callback too (PRD-274 decision 37)."""
+    answer and the callback too (PRD-274 decision 37). ``agent_icon`` is always None: an agent has no board icon
+    of its own; the web app finds one by the agent's category, in the icon settings its agent lists use."""
     with_public_id = {**served, "agent_public_id": public_id_text(getattr(agent, "public_id", None))}
     if not agent:
         return with_public_id
-    return {**with_public_id, "agent": {"id": agent.id, "name": agent.name,
-                                        "agent_icon": getattr(agent, "premium_icon", None)}}
+    return {**with_public_id, "agent": {"id": agent.id, "name": agent.name, "agent_icon": None}}

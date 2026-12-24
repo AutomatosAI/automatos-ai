@@ -117,6 +117,10 @@ class HostConfig:
         return self.state_dir / "sessions.json"
 
     @property
+    def refused_results_dir(self) -> Path:
+        return self.state_dir / "refused-results"
+
+    @property
     def socket_path(self) -> Path:
         return self.state_dir / "hooks.sock"
 

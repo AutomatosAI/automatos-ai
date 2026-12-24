@@ -4,8 +4,12 @@
  * with optimistic drag-and-drop updates.
  */
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo, useRef } from 'react'
+import { replaceEqualDeep, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { cardResultOf } from '@/hooks/card-result'
+import { useAssignableAgents } from '@/hooks/use-agent-api'
 import { apiClient } from '@/lib/api-client'
 import type { BoardTask, BoardStatus, BoardColumn } from '@/types/board'
 import { BOARD_COLUMNS } from '@/types/board'
@@ -35,8 +39,11 @@ export function keptByFilters(task: BoardTask, filters?: BoardFilters): boolean 
 }
 
 interface BoardResponse {
-  tasks: BoardTask[]
-  total: number
+  readonly tasks: BoardTask[]
+  readonly total: number
+  /** The workspace the tickets were read for, so another workspace's never stand in while a new list loads. Unset on a
+   * list read before the workspace was known. */
+  readonly workspaceId?: string
 }
 
 /** What POST /api/v1/tasks/{id}/approve returns; `action_result` is null without an approval_action. */
@@ -50,11 +57,20 @@ export interface ApproveResult {
 
 export const boardQueryKeys = {
   all: ['board'] as const,
+  /** Every list of tickets, and none of the single tickets. */
+  lists: ['board', 'tasks'] as const,
   tasks: (filters?: any) => ['board', 'tasks', filters] as const,
   task: (taskId: string) => ['board', 'task', taskId] as const,
+  /** The ticket open in the viewer. */
+  opened: (taskId: string) => ['board', 'opened', taskId] as const,
 }
 
 // ============= HOOKS =============
+
+/** One ticket in full (GET /api/v1/tasks/{id}): the board's list leaves its result out. */
+export async function fetchBoardTask(taskId: string): Promise<BoardTask> {
+  return mapTaskToBoardTask(await apiClient.request<any>(`/api/v1/tasks/${taskId}`))
+}
 
 /**
  * One board task by id (GET /api/v1/tasks/{id}) — for deep links such as the
@@ -64,74 +80,130 @@ export const boardQueryKeys = {
 export function useBoardTask(taskId: string | null) {
   return useQuery<BoardTask>({
     queryKey: boardQueryKeys.task(taskId ?? ''),
-    queryFn: async () => mapTaskToBoardTask(await apiClient.request<any>(`/api/v1/tasks/${taskId}`)),
+    queryFn: () => fetchBoardTask(taskId ?? ''),
     enabled: Boolean(taskId),
     staleTime: 30000,
   })
 }
 
-/**
- * Fetch all board tasks from /api/v1/tasks and group into columns.
- */
-export function useBoardTasks(filters?: BoardFilters) {
+const NO_TICKETS: BoardTask[] = []
+
+/** The filters the server applies; the others (type, "From suggestions") are applied here, so changing one asks nothing. */
+function askedFilters(filters?: BoardFilters) {
+  return {
+    agent_id: filters?.agent_id || null,
+    priority: filters?.priority || null,
+    search: filters?.search || null,
+  }
+}
+
+function boardEndpoint({ agent_id, priority, search }: ReturnType<typeof askedFilters>): string {
   const params = new URLSearchParams()
-  if (filters?.agent_id) params.set('agent_id', String(filters.agent_id))
-  if (filters?.priority) params.set('priority', filters.priority)
-  if (filters?.search) params.set('search', filters.search)
+  if (agent_id) params.set('agent_id', String(agent_id))
+  if (priority) params.set('priority', priority)
+  if (search) params.set('search', search)
   // F225: every open ticket, whatever its age (an old one in Review fell off the
   // newest 200); only Done and Cancelled are windowed, to the newest 200.
   params.set('finished_limit', '200')
+  // The light answer: what a card shows, without results and prompts. A server that does not know it answers in full.
+  params.set('view', 'card')
+  return `/api/v1/tasks?${params.toString()}`
+}
 
-  const endpoint = `/api/v1/tasks?${params.toString()}`
+/** Each parent ticket with how many children it has; a ticket without any stays the same object. */
+function withChildCounts(tasks: BoardTask[]): BoardTask[] {
+  const counts = new Map<string, number>()
+  for (const { parent_task_id } of tasks) {
+    if (parent_task_id) counts.set(parent_task_id, (counts.get(parent_task_id) ?? 0) + 1)
+  }
+  return tasks.map((t) => (counts.has(t.id) ? { ...t, child_count: counts.get(t.id) } : t))
+}
+
+/**
+ * Keeps the object of each ticket that did not change, matched by id, so only the changed cards are drawn again.
+ * (The library's own sharing matches by position: one new ticket at the top would make every ticket look new.)
+ */
+export function shareUnchangedTickets(old: BoardResponse | undefined, next: BoardResponse): BoardResponse {
+  if (!old) return next
+  const before = new Map(old.tasks.map((t) => [t.id, t]))
+  const tasks = next.tasks.map((t) => replaceEqualDeep(before.get(t.id), t))
+  const unchanged = tasks.length === old.tasks.length && tasks.every((t, at) => t === old.tasks[at])
+  return { ...next, tasks: unchanged ? old.tasks : tasks }
+}
+
+/** Whether a ticket of this status sits in the column: some columns hold more than their own status. */
+function sitsIn(column: BoardStatus, status: string): boolean {
+  if (column === 'done') return status === 'done' || status === 'completed'
+  if (column === 'in_progress') return status === 'in_progress' || status === 'running'
+  if (column === 'cancelled') return status === 'cancelled' || status === 'closed'   // PRD-252 R7: one stage
+  return status === column
+}
+
+/** The columns, with the client-side filters. A child ticket nests under its parent's card. */
+function groupIntoColumns(tasks: BoardTask[], filters: BoardFilters): BoardColumn[] {
+  const shown = tasks.filter((t) => !t.parent_task_id && keptByFilters(t, filters))
+  return BOARD_COLUMNS.map((column) => {
+    const inColumn = shown.filter((t) => sitsIn(column.status, t.status))
+    return { ...column, count: inColumn.length, tasks: inColumn }
+  })
+}
+
+/**
+ * Puts each ticket's agent's icon on it. The API sends none: the web works an icon out from the agent's category, on
+ * the list of agents the board reads for its pickers. A ticket whose agent has no icon stays the same object.
+ */
+export function useTicketIcons(): (ticket: BoardTask) => BoardTask {
+  const { data: agents } = useAssignableAgents()
+  const icons = useMemo(
+    () => new Map((agents ?? []).filter((agent) => agent.premium_icon).map((agent): [number, string] => [agent.id, agent.premium_icon])),
+    [agents],
+  )
+  return useCallback((ticket) => {
+    const icon = ticket.assignee && icons.get(ticket.assignee.agent_id)
+    return ticket.assignee && icon ? { ...ticket, assignee: { ...ticket.assignee, agent_icon: icon } } : ticket
+  }, [icons])
+}
+
+/**
+ * Fetch all board tasks from /api/v1/tasks and group into columns. While a changed search or filter loads, the board
+ * keeps the tickets it shows; the columns stay the same objects until the tickets or the filters change.
+ */
+export function useBoardTasks(filters?: BoardFilters) {
+  const workspaceId = useWorkspaceOptional()?.workspace?.id
+  // The first workspace known here: a list read before any was known is that one's, and no later one's.
+  const firstWorkspaceId = useRef(workspaceId)
+  firstWorkspaceId.current ??= workspaceId
+  const asked = askedFilters(filters)
+  const type = filters?.type
+  const fromSuggestions = filters?.from_suggestions
+  const withIcon = useTicketIcons()
 
   const query = useQuery<BoardResponse>({
-    queryKey: boardQueryKeys.tasks(filters),
+    queryKey: boardQueryKeys.tasks(asked),
     queryFn: async () => {
-      const response = await apiClient.request<any>(endpoint)
-      const tasks = (response.tasks ?? []).map((t: any) => mapTaskToBoardTask(t))
-      return { tasks, total: response.total ?? tasks.length }
+      const response = await apiClient.request<any>(boardEndpoint(asked))
+      const tasks = withChildCounts((response.tasks ?? []).map((t: any) => mapTaskToBoardTask(t)))
+      return { tasks, total: response.total ?? tasks.length, workspaceId }
     },
     // PRD-180 S1 (F090): no interval poll — the board LISTEN/NOTIFY SSE
     // (useBoardEventStream) invalidates this query on real pushed events, so
     // the board refetches the moment state changes, not on a 60s tick.
     staleTime: 30000,
+    keepPreviousData: true,
+    select: useCallback((answer: BoardResponse) => ({ ...answer, tasks: answer.tasks.map(withIcon) }), [withIcon]),
+    structuralSharing: (old, next) => shareUnchangedTickets(old, next),
   })
 
-  // Build child count map and filter to top-level tasks
-  const allTasks = query.data?.tasks ?? []
-  const childCountMap = new Map<string, number>()
-  for (const t of allTasks) {
-    if (t.parent_task_id) {
-      childCountMap.set(t.parent_task_id, (childCountMap.get(t.parent_task_id) ?? 0) + 1)
-    }
-  }
-  // Annotate parent tasks with child_count
-  const annotatedTasks = allTasks.map((t) => ({
-    ...t,
-    child_count: childCountMap.get(t.id) ?? 0,
-  }))
-  // Top-level = tasks without a parent (children nest under their parent card)
-  const topLevelTasks = annotatedTasks.filter((t) => !t.parent_task_id)
+  const readFor = query.data?.workspaceId ?? firstWorkspaceId.current
+  const isOthers = query.isPreviousData && readFor !== workspaceId
+  const data = isOthers ? undefined : query.data
+  const tasks = data?.tasks ?? NO_TICKETS
+  const columns = useMemo(
+    () => groupIntoColumns(tasks, { type, from_suggestions: fromSuggestions }),
+    [tasks, type, fromSuggestions],
+  )
 
-  // Group into columns (with the client-side filters)
-  const columns: BoardColumn[] = BOARD_COLUMNS.map((col) => {
-    const tasks = topLevelTasks.filter((t) => {
-      if (!keptByFilters(t, filters)) return false
-      if (col.status === 'done') {
-        return t.status === 'done' || t.status === ('completed' as any)
-      }
-      if (col.status === 'in_progress') {
-        return t.status === 'in_progress' || t.status === ('running' as any)
-      }
-      if (col.status === 'cancelled') {
-        return t.status === 'cancelled' || t.status === 'closed'   // PRD-252 R7: one stage
-      }
-      return t.status === col.status
-    })
-    return { ...col, count: tasks.length, tasks }
-  })
-
-  return { ...query, columns }
+  return { data, columns, isLoading: query.isLoading || isOthers }
 }
 
 /**
@@ -148,11 +220,12 @@ export function useUpdateTaskStatus() {
       })
     },
     onMutate: async ({ taskId, status }) => {
-      await queryClient.cancelQueries({ queryKey: boardQueryKeys.all })
-      const previous = queryClient.getQueriesData({ queryKey: boardQueryKeys.all })
+      // The lists only: a single ticket's entry holds one ticket and has no list to move it in.
+      await queryClient.cancelQueries({ queryKey: boardQueryKeys.lists })
+      const previous = queryClient.getQueriesData({ queryKey: boardQueryKeys.lists })
 
       queryClient.setQueriesData<BoardResponse>(
-        { queryKey: boardQueryKeys.all },
+        { queryKey: boardQueryKeys.lists },
         (old) => {
           if (!old) return old
           return {
@@ -324,7 +397,7 @@ function mapTaskToBoardTask(item: any): BoardTask {
     sla_deadline: item.sla_deadline ?? undefined,
     blocked_at: item.blocked_at ?? undefined,
     blocked_reason: item.blocked_reason ?? undefined,
-    result: item.result,
+    ...cardResultOf(item),
     runtime_ref: item.runtime_ref ?? undefined,  // PRD-234
     review_reason: item.review_reason ?? null,  // PRD-252 R3
     blocked_code: item.blocked_code ?? null,
@@ -347,7 +420,7 @@ function boardType(item: any): BoardTask['type'] {
 }
 
 function assigneeOf(agent: any): BoardTask['assignee'] {
-  return agent ? { agent_id: agent.id, agent_name: agent.name, agent_icon: agent.agent_icon ?? null } : undefined
+  return agent ? { agent_id: agent.id, agent_name: agent.name } : undefined
 }
 
 function planningDataOf(data: any): BoardTask['planning_data'] {

@@ -6,8 +6,10 @@ Two passes:
      one-collection-per-mission layout). After the PRD-108 single-collection
      refactor, all of these are dead weight and load on every restart.
 
-  2. Delete points in the shared ``field_memory`` collection whose
-     ``field_id`` is not referenced by any orchestration_runs row.
+  2. Delete the points in the shared ``field_memory`` collection whose field
+     no Mission owns, running, ended or archived. The rule is the hourly
+     sweep's (``services/orphan_fields.py``): what a workspace import wrote and
+     fields written in the last hour are kept.
 
 Run via Railway shell on automatos-ai-api:
 
@@ -22,8 +24,6 @@ import asyncio
 import logging
 import sys
 
-from sqlalchemy import text
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -36,8 +36,10 @@ logger = logging.getLogger("nuke-orphan-fields")
 # The Qdrant this sweeps when config names none, and how many legacy drops between progress lines.
 DEFAULT_QDRANT_URL = "http://localhost:6333"
 PROGRESS_EVERY = 25
-# Exit codes: the node could not list its collections.
+# Exit codes: the node could not list its collections; the collection or the database could not be read, so
+# no field was deleted.
 EXIT_NO_LISTING = 2
+EXIT_NO_SWEEP = 3
 
 
 async def _drop_collections(client, names: list) -> None:
@@ -78,40 +80,15 @@ async def _drop_legacy_collections(client, shared: str, dry_run: bool) -> bool:
 
 
 def _referenced_field_ids() -> set:
-    """Every field_id an orchestration run still names."""
+    """Every field_id a Mission names, archived ones included."""
     from core.database.database import SessionLocal
+    from services.coordinator_db_steps import load_referenced_field_ids
 
     db = SessionLocal()
     try:
-        return {
-            row[0] for row in db.execute(
-                text(
-                    "SELECT config->>'field_id' FROM orchestration_runs "
-                    "WHERE config->>'field_id' IS NOT NULL"
-                )
-            ).fetchall()
-            if row[0]
-        }
+        return load_referenced_field_ids(db)
     finally:
         db.close()
-
-
-async def _present_field_ids(client, shared: str) -> set:
-    """Every field_id with a point in the shared collection; none when the scroll fails."""
-    try:
-        scrolled, _ = await client.scroll(
-            collection_name=shared,
-            limit=100000,
-            with_payload=["field_id"],
-            with_vectors=False,
-        )
-    except Exception as exc:  # logged; the sweep then finds no orphan and deletes nothing
-        logger.exception("Scroll on %s failed: %s", shared, exc)
-        scrolled = []
-    return {
-        p.payload.get("field_id") for p in scrolled
-        if p.payload and p.payload.get("field_id")
-    }
 
 
 async def _destroy_fields(orphan_ids: list) -> None:
@@ -127,25 +104,26 @@ async def _destroy_fields(orphan_ids: list) -> None:
     logger.info("Orphan point sweep done — %d field_ids cleared", len(orphan_ids))
 
 
-async def _sweep_orphan_points(client, shared: str, dry_run: bool) -> None:
-    """Pass 2: the points in the shared collection whose field no orchestration run names."""
+async def _sweep_orphan_points(client, shared: str, dry_run: bool) -> bool:
+    """Pass 2: the fields in the shared collection that no Mission owns (listed on a dry run, deleted
+    otherwise). False, with nothing deleted, when the collection or the database can't be read."""
+    from services.orphan_fields import find_orphan_field_ids
+
     try:
-        exists = await client.collection_exists(shared)
-    except Exception:  # an unreachable collection is swept as an absent one, as before, and logged
-        logger.exception("collection_exists failed on %s", shared)
-        exists = False
-    if not exists:
-        logger.info("Shared collection %s not present yet — nothing to sweep", shared)
-        return
-    referenced_ids = _referenced_field_ids()
-    logger.info("Referenced field_ids: %d", len(referenced_ids))
-    orphan_ids = sorted(await _present_field_ids(client, shared) - referenced_ids)
+        if not await client.collection_exists(shared):
+            logger.info("Shared collection %s not present yet — nothing to sweep", shared)
+            return True
+        orphan_ids = await find_orphan_field_ids(client, shared, _referenced_field_ids)
+    except Exception as exc:  # the run stops with EXIT_NO_SWEEP and says why
+        logger.exception("The orphan fields could not be told, nothing was deleted: %s", exc)
+        return False
     logger.info("Orphan field_ids in shared collection: %d", len(orphan_ids))
     if dry_run:
         for fid in orphan_ids:
             print(f"orphan_field_id: {fid}")
     elif orphan_ids:
         await _destroy_fields(orphan_ids)
+    return True
 
 
 async def main(dry_run: bool) -> int:
@@ -158,8 +136,7 @@ async def main(dry_run: bool) -> int:
     client = QdrantRestClient(url=qdrant_url, api_key=qdrant_api_key)
     if not await _drop_legacy_collections(client, SHARED_COLLECTION, dry_run):
         return EXIT_NO_LISTING
-    await _sweep_orphan_points(client, SHARED_COLLECTION, dry_run)
-    return 0
+    return 0 if await _sweep_orphan_points(client, SHARED_COLLECTION, dry_run) else EXIT_NO_SWEEP
 
 
 if __name__ == "__main__":

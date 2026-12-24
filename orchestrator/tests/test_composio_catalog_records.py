@@ -14,6 +14,7 @@ from core.composio.catalog_records import (
     bulk_actions_from_items,
     normalize_triggers,
     toolkit_app_record,
+    triggers_by_toolkit,
 )
 
 
@@ -77,6 +78,25 @@ def test_toolkit_without_meta_has_no_logo_count_or_categories():
     assert record["action_count"] == 0
     assert record["categories"] == []
     assert record["triggers"] == [] and record["trigger_count"] == 0
+
+
+def test_unread_triggers_are_unknown_not_none():
+    """No trigger map means the list could not be read: the count is not zero, it is not known."""
+    bare = SimpleNamespace(slug="notion", name="Notion", auth_schemes=[])
+    own = SimpleNamespace(slug="github", name="GitHub", auth_schemes=[], triggers=["PUSH"])
+
+    unknown = toolkit_app_record(bare, trigger_map=None)
+    assert (unknown["triggers"], unknown["trigger_count"]) == (None, None)
+    assert toolkit_app_record(own, trigger_map=None)["trigger_count"] == 1
+
+
+def test_trigger_types_are_grouped_by_toolkit():
+    grouped = triggers_by_toolkit([
+        {"slug": "GMAIL_NEW_MESSAGE", "name": "New message", "description": "A message", "toolkit": {"slug": "Gmail"}},
+        {"slug": "ORPHAN", "name": "Orphan"},
+    ])
+
+    assert grouped == {"gmail": [{"name": "GMAIL_NEW_MESSAGE", "display_name": "New message", "description": "A message"}]}
 
 
 def test_normalize_triggers_accepts_names_and_dicts_and_drops_the_rest():

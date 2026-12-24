@@ -201,25 +201,31 @@ def test_the_priority_enum_is_gone_with_its_last_reader():
 # --------------------------------------------------------------------------- the performance answer
 
 
-def test_the_performance_answer_has_every_measured_number_and_no_placeholder(monkeypatch):
+def test_the_performance_answer_has_every_measured_number_and_no_placeholder():
     agent_endpoints = _real("api.agent_endpoints")
 
-    async def status(agent_id):
-        return {"status": "active"}
-
-    monkeypatch.setattr(agent_endpoints, "get_agent_factory", lambda: NS(get_agent_status=status))
     agent = NS(name="Ada", status="active",
                performance_metrics={"success_rate": 0.5, "avg_execution_time_ms": 1250, "total_tasks_executed": 10,
                                     "avg_tokens_per_task": 500},
                model_usage_stats={"total_tokens": 5000, "total_cost": 0.5, "total_requests": 10})
 
-    answer = asyncio.run(agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent)))
+    answer = agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent))
 
     assert not set(PLACEHOLDERS) & set(answer)
     assert (answer["success_rate"], answer["average_response_time"], answer["total_tasks"]) == (50.0, 1.25, 10)
     assert (answer["completed_tasks"], answer["failed_tasks"], answer["overall_score"]) == (5, 5, 50)
     assert (answer["total_tokens_used"], answer["total_cost"], answer["total_requests"]) == (5000, 0.5, 10)
     assert answer["average_tokens_per_task"] == 500
+
+
+@pytest.mark.parametrize("stored", ["active", "inactive"])
+def test_the_performance_answer_gives_the_agents_stored_status(stored):
+    agent_endpoints = _real("api.agent_endpoints")
+    agent = NS(name="Ada", status=stored, performance_metrics=None, model_usage_stats=None)
+
+    answer = agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent))
+
+    assert (answer["status"], answer["runtime"], answer["llm_info"]) == (stored, None, None)
 
 
 # --------------------------------------------------------------------------- the heartbeat's channel_id

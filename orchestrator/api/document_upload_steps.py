@@ -11,9 +11,13 @@ from there when a step runs.
 * **The tags:** the comma-separated ``tags`` field as a stripped, de-duplicated list, order kept.
   They persist to ``documents.tags`` (PostgreSQL ``text[]``), so a product that syncs a corpus
   can tag each document and map its chunks back to where they came from.
-* **Saving:** the bytes go to ``UPLOAD_DIR`` under a random name, never the uploaded one. The
-  route has already refused a server key's upload that would write over a document the key
-  can't read (``services.document_key_access.clashes_with_unreachable``).
+* **Saving:** the bytes go to ``UPLOAD_DIR`` under a random name, never the uploaded one.
+* **Whether it goes on:** not when a document the caller may read holds the same bytes, nor (409)
+  when a server key's upload would write over a document the key can't read
+  (``services.document_key_access.clashes_with_unreachable``). The saved file is then removed. It
+  is saved before it is known whether it goes on, so that nothing is awaited between that check
+  and the commit of the document's row: of two uploads of one file at once, the second finds the
+  first's document.
 * **Replacing (F087)** a document of the same name, under its id, the old source kept in its
   history; else **a new document**, ingested now. Either names its uploader through
   ``services.document_key_access.uploaded_by``: a member's sign-in id, a server key's
@@ -21,6 +25,8 @@ from there when a step runs.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
@@ -31,7 +37,7 @@ import magic
 from fastapi import HTTPException, UploadFile
 
 from core.models import Document, DocumentUploadResponse
-from services.document_key_access import uploaded_by
+from services.document_key_access import UPLOAD_CLASH, clashes_with_unreachable, reachable_by, uploaded_by
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +69,7 @@ async def checked_upload(file: UploadFile, allowed_mime_types: Mapping[str, Sequ
         raise HTTPException(status_code=400, detail=f"File too large (max {max_bytes // BYTES_PER_MB}MB)")
 
     # MIME type validation using python-magic (detect actual content type)
-    detected_mime = magic.from_buffer(content, mime=True)
+    detected_mime = await asyncio.to_thread(magic.from_buffer, content, mime=True)
     file_extension = Path(file.filename).suffix.lower()
 
     if detected_mime not in allowed_mime_types:
@@ -100,6 +106,11 @@ def upload_tags(tags: Optional[str]) -> List[str]:
     return tag_list
 
 
+def content_digest(content: bytes) -> str:
+    """The SHA-256 a document's bytes are known by."""
+    return hashlib.sha256(content).hexdigest()
+
+
 def stored_upload(filename: str, content: bytes, file_extension: str, file_type: str,
                   content_hash: str) -> StoredUpload:
     """Save the checked bytes in ``UPLOAD_DIR`` under a random name (never the original filename)."""
@@ -110,6 +121,30 @@ def stored_upload(filename: str, content: bytes, file_extension: str, file_type:
     with open(file_path, "wb") as f:
         f.write(content)
     return StoredUpload(filename, content, file_path, file_type, content_hash)
+
+
+def already_stored(db: Any, ctx: Any, upload: StoredUpload) -> Optional[Document]:
+    """The document the caller may read that holds these bytes already; None when the upload goes on.
+    A 409 when it would write over a document a server key can't read. The saved file is removed
+    unless the upload goes on."""
+    goes_on = False
+    try:
+        existing = reachable_by(db.query(Document).filter(
+            Document.content_hash == upload.content_hash, Document.workspace_id == ctx.workspace_id), ctx).first()
+        if existing is None and clashes_with_unreachable(db, ctx, upload.filename, upload.file_type):
+            raise HTTPException(status_code=409, detail=UPLOAD_CLASH)
+        goes_on = existing is None
+        return existing
+    finally:
+        if not goes_on:
+            _remove_saved(upload.file_path)
+
+
+def _remove_saved(file_path: Path) -> None:
+    try:
+        file_path.unlink(missing_ok=True)
+    except OSError:  # logged; the upload's own answer is what the caller needs
+        logger.exception("Could not remove the file of an upload that was not kept: %s", file_path.name)
 
 
 async def replace_upload(db: Any, ctx: Any, replaced: Document, upload: StoredUpload,
@@ -191,24 +226,30 @@ async def _ingest_upload(db: Any, ctx: Any, document: Document, upload: StoredUp
     the row is ``failed`` and the error, cut short, is answered."""
     from api import documents
 
+    document_id = document.id
     try:
         # DocumentManager.upload_document creates its own DB record, so the
         # processing is triggered directly on this one.
         document.status = "processing"
         db.commit()
 
-        # Get workspace-specific DocumentManager
+        # Get workspace-specific DocumentManager. The row is not read again until the pipeline
+        # is done: a read here would hold a connection all the while.
         doc_manager = documents.get_document_manager(str(ctx.workspace_id))
-        await doc_manager._process_document(document.id, str(upload.file_path), documents.processing_type(upload.file_type))
+        await doc_manager._process_document(
+            document_id, str(upload.file_path), documents.processing_type(upload.file_type))
 
         # Refresh to get updated chunk_count
         db.refresh(document)
         return None
     except Exception as e:  # noqa: BLE001 -- moved as it was: the document is marked failed, and the answer says so
-        logger.error(f"Error processing document {document.id}: {e}")
+        logger.error(f"Error processing document {document_id}: {e}")
         document.status = "failed"
         db.commit()
         return str(e)[:PROCESSING_ERROR_CHARS]
 
 
-__all__ = ["StoredUpload", "checked_upload", "new_upload", "replace_upload", "stored_upload", "upload_tags"]
+__all__ = [
+    "StoredUpload", "already_stored", "checked_upload", "content_digest", "new_upload", "replace_upload",
+    "stored_upload", "upload_tags",
+]

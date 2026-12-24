@@ -23,7 +23,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.services.blog_post_view import post_view, read_post_view  # PRD-264 EUAI-09/08b: ai_generated
-from core.services.blog_service import BlogService
+from core.services.blog_service import BlogService, PostTextUnavailable
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/blog", tags=["Blog"])
@@ -137,6 +137,8 @@ async def get_post(
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     content = await svc.get_content(post)
+    if content is None:
+        raise PostTextUnavailable()
     return {**post_view(post, include_content=False, current_text=content), "content": content}
 
 

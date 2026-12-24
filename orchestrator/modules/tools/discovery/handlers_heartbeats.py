@@ -13,7 +13,7 @@ Each reads and runs what its REST route does, through the same functions:
   is already running, once the workspace has used its Run now allowance (``run_now_refusal``, one count
   with the orchestrator's Run now), and when that allowance cannot be checked (the store is unreachable: the
   action fails closed, where the route lets the run through). The answer is the run's status, checks, actions
-  and tokens.
+  and tokens; a run that was skipped or failed answers ``success: False`` and says why in ``error``.
 
 On a server key's turn the run waits for a person (``heartbeat_key_writes``); after the yes the handler holds
 the key's rule again, runs the tick as the workspace's own (``as_the_workspaces_own``) and reads the answer as
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from starlette.concurrency import run_in_threadpool
 
@@ -41,6 +41,8 @@ RUNS_UNREAD = "The agent's heartbeat runs could not be read just now. Try again 
 HEARTBEATS_UNREAD = "The workspace's heartbeats could not be read just now. Try again later."
 NOT_RUN = "The heartbeat could not be run just now. Try again later."
 ALREADY_RUNNING = "Agent {id}'s heartbeat is running now. Wait for it to finish, then run it again."
+NO_REASON = "The heartbeat did not run to its end."
+DID_NOT_RUN = ("skipped", "error")  # the statuses of a run that did not start, or failed
 TICK_KEY = "agent_{id}"
 RUN_FIELDS = ("status", "reason", "findings", "actions_taken", "tokens_used")
 
@@ -131,13 +133,28 @@ async def _held_back(service: Any, workspace_id: Any, agent_id: int) -> Optional
     return refused[0] if refused is not None else None
 
 
+def _why_not(run: Mapping[str, Any]) -> str:
+    """Why a run was skipped or failed: the words of its last check, which is the one that ended it, else the
+    detail or the reason the run itself gives."""
+    checks = run.get("findings") if isinstance(run.get("findings"), list) else []
+    last = checks[-1] if checks and isinstance(checks[-1], Mapping) else {}
+    return str(last.get("detail") or run.get("detail") or run.get("reason") or NO_REASON)
+
+
+def _as_it_went(answer: Dict[str, Any], run: Mapping[str, Any]) -> Dict[str, Any]:
+    """The answer of a run that was skipped or failed says so, and why as ``run`` words it; any other as it is."""
+    if answer.get("status") not in DID_NOT_RUN:
+        return answer
+    return {**answer, "success": False, "error": _why_not(run)}
+
+
 def _run_answer(agent_id: int, result: Any) -> Dict[str, Any]:
     """The run's answer, JSON-safe: what it found and did, never the service's own timing marks."""
     said = result if isinstance(result, dict) else {}
     answer = {field: said.get(field) for field in RUN_FIELDS}
     checks = answer["findings"] if isinstance(answer["findings"], list) else []
-    return {"success": True, "agent_id": agent_id, **answer, "findings": checks,
-            "actions_taken": answer["actions_taken"] or [], "findings_count": len(checks)}
+    return _as_it_went({"success": True, "agent_id": agent_id, **answer, "findings": checks,
+                        "actions_taken": answer["actions_taken"] or [], "findings_count": len(checks)}, said)
 
 
 async def _run(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -165,9 +182,10 @@ async def run_agent_heartbeat(db: Any, workspace_id: Any, params: Dict[str, Any]
     except Exception:  # noqa: BLE001 — logged; answered with one sentence
         logger.exception("[heartbeats] an agent's heartbeat could not be run")
         return _failed(NOT_RUN)
-    if not answer.get("success") or not server_key_turn():
+    if "status" not in answer or not server_key_turn():  # with no status, the run was refused before it began
         return answer
-    return run_answer_as_a_key_reads(answer)
+    seen = run_answer_as_a_key_reads(answer)
+    return _as_it_went(seen, seen)  # the reason too, only in the words a key may read
 
 
 __all__ = ["ALREADY_RUNNING", "HEARTBEATS_UNREAD", "NOT_RUN", "RUNS_UNREAD", "get_agent_heartbeat_history",

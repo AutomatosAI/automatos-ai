@@ -66,8 +66,8 @@ vi.mock('../knowledge-head-actions', () => ({
   KnowledgeHeadActions: () => null,
 }))
 
-vi.mock('../knowledge-upload-modal', () => ({
-  KnowledgeUploadModal: () => null,
+vi.mock('../../upload-provider-modal', () => ({
+  UploadProviderModal: () => null,
 }))
 
 vi.mock('../document-tabs', () => ({

@@ -5,6 +5,7 @@
  * A read that fails is an error, never an empty list. The prompts are install-wide, so no key names a workspace.
  * After a change, `useRefreshPrompts` reads the list and the opened prompt again.
  */
+import { useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ApiHttpError } from '@/lib/api-client'
@@ -14,6 +15,8 @@ import {
   type PromptCategory, type PromptChange, type PromptComparison, type PromptTestCase, type PromptTestEstimate,
   type PromptTestRunSummary, type PromptVersion, type StoredPrompt,
 } from '@/lib/api/system-prompts'
+
+import { RUN_POLL_MS, isRunActive } from './prompt-model'
 
 const ROOT = ['system-prompts'] as const
 
@@ -84,12 +87,35 @@ export function usePromptCases(promptId: string) {
   })
 }
 
-export function usePromptRuns(promptId: string) {
+function runUnderWay(runs: readonly PromptTestRunSummary[] | undefined): PromptTestRunSummary | undefined {
+  return runs?.find((run) => isRunActive(run.state))
+}
+
+/** `following`: read them again every `RUN_POLL_MS` while one is queued or running. */
+export function usePromptRuns(promptId: string, following = false) {
   return useQuery<PromptTestRunSummary[], ApiHttpError>({
     queryKey: promptKeys.runs(promptId),
     queryFn: async () => listOf<PromptTestRunSummary>(await listTestRuns(promptId), 'the test runs'),
     retry: false,
+    refetchInterval: (runs) => (following && runUnderWay(runs) ? RUN_POLL_MS : false),
   })
+}
+
+/**
+ * The prompt's run that is queued or running now, or undefined. While `following`, the runs are read again until it
+ * ends; then the versions are, so Make live sees the new result with nobody on the run's own view, which follows it
+ * itself (`useTestRun`).
+ */
+export function useRunUnderWay(promptId: string, following: boolean): PromptTestRunSummary | undefined {
+  const client = useQueryClient()
+  const underWay = runUnderWay(usePromptRuns(promptId, following).data)
+  const running = underWay !== undefined
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !running) void client.invalidateQueries({ queryKey: promptKeys.versions(promptId) })
+    wasRunning.current = running
+  }, [client, promptId, running])
+  return underWay
 }
 
 export function useComparison(promptId: string, base: string, other: string) {
@@ -116,6 +142,13 @@ export function useEstimate(promptId: string, versionId: string, enabled: boolea
 export function useRefreshPrompts() {
   const client = useQueryClient()
   return () => client.invalidateQueries({ queryKey: ROOT })
+}
+
+/** Reads one prompt's versions and runs again: a run of it was started. */
+export function useRefreshRuns(promptId: string) {
+  const client = useQueryClient()
+  return () => Promise.all([promptKeys.runs(promptId), promptKeys.versions(promptId)]
+    .map((queryKey) => client.invalidateQueries({ queryKey })))
 }
 
 /** Reads one prompt's versions, record and runs again (a run ended). */

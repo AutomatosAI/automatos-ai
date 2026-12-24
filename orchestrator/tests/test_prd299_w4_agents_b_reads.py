@@ -221,7 +221,7 @@ def test_the_performance_route_gives_no_score_for_an_agent_with_no_figures():
     from services.agent_usage_view import performance_of
 
     agent = NS(name="Line Cook", status="active", performance_metrics=None, model_usage_stats=None)
-    answer = performance_of(7, agent, {})
+    answer = performance_of(7, agent)
     assert answer["overall_score"] is None and answer["success_rate"] == 0 and answer["total_tasks"] == 0
 
 
@@ -230,23 +230,18 @@ def test_figures_with_no_success_rate_count_no_task_as_completed():
 
     agent = NS(name="Line Cook", status="active", performance_metrics={"total_tasks_executed": 4},
                model_usage_stats=None)
-    answer = performance_of(7, agent, {})
+    answer = performance_of(7, agent)
     assert (answer["overall_score"], answer["success_rate"]) == (0, 0)
     assert (answer["total_tasks"], answer["completed_tasks"], answer["failed_tasks"]) == (4, 0, 4)
 
 
-def test_off_a_keys_turn_the_usage_answers_whole(kitchen, monkeypatch):
-    import api.agent_endpoints as endpoints
+def test_off_a_keys_turn_the_usage_answers_whole_with_the_agents_stored_status(kitchen):
     from modules.tools.discovery.handlers_agent_history import get_agent_usage
 
-    class Factory:
-        async def get_agent_status(self, agent_id):
-            return {"status": "active", "runtime": {"busy": False}, "llm": {"model": "gpt-4o-mini"}}
-
-    monkeypatch.setattr(endpoints, "get_agent_factory", lambda: Factory())
     answer = _off_a_keys_turn(kitchen, get_agent_usage, {"agent_id": kitchen.ids["chef"]})
     assert answer["raw_model_stats"]["stored_note"] == "kept in the row"
-    assert answer["runtime"] == {"busy": False} and answer["agent_name"] == "Head Chef"
+    assert (answer["agent_name"], answer["status"]) == ("Head Chef", "active")
+    assert (answer["runtime"], answer["llm_info"]) == (None, None)
 
 
 def test_a_usage_of_another_workspaces_agent_is_refused(kitchen):

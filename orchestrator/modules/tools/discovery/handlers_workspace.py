@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 # What platform_get_memory_stats answers when the store fails: a fixed sentence; the store's error goes to the log.
 MEMORY_STATS_FAILED = "Memory service error: the stats could not be read."
 
+# The most memories platform_get_memory_stats reads for the workspace, and for each agent. A read that comes back
+# this long may have left some out, so its count is said as "or more".
+MEMORY_STATS_READ_MAX = 200
+
 # platform_list_connected_apps: the apps it lists (the connected ones, as the Tools page lists them,
 # PRD-286 R7), and what the answer means. An agent's use of a connected app is gated by
 # core/composio/tool_executor.py (assignment, then connection), with the rule in
@@ -100,41 +104,55 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
     }
 
 
+def _read_was_full(stored: List[Dict[str, Any]]) -> bool:
+    """Whether a stats read came back as long as it may be, before what the reader may not see is left out."""
+    return len(stored) >= MEMORY_STATS_READ_MAX
+
+
 async def _agent_stats(service: Any, ws_id: str, scanned_agents: List[Tuple[Any, str]],
                        reader: Any) -> List[Dict[str, Any]]:
-    """Each scanned agent's count and first samples, of the memories ``reader`` may read."""
+    """Each scanned agent's count and first samples, of the memories ``reader`` may read; ``more`` when the
+    read was full, so the agent may have more than were counted."""
     from services.memory_reader import readable_by_person
 
     agent_tasks = [
-        service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=200)
+        service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=MEMORY_STATS_READ_MAX)
         for agent_id, _agent_name in scanned_agents
     ]
     agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
     agent_stats = []
     for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
-        readable = readable_by_person(as_read(agent_mems, f"agent {agent_id}'s memories"), reader)
+        stored = as_read(agent_mems, f"agent {agent_id}'s memories")
+        readable = readable_by_person(stored, reader)
         if readable:
             agent_stats.append({
                 "agent_id": agent_id,
                 "agent_name": agent_name,
                 "memory_count": len(readable),
+                "more": _read_was_full(stored),
                 "sample": [(m.get("memory") or m.get("content", ""))[:80] for m in readable[:3]],
             })
     return agent_stats
 
 
-def _stats_text(ws_id: str, global_memories: List[Dict[str, Any]], agent_stats: List[Dict[str, Any]]) -> str:
+def _count_said(count: int, more: bool) -> str:
+    return f"{count} or more" if more else str(count)
+
+
+def _stats_text(ws_id: str, global_memories: List[Dict[str, Any]], more_global: bool,
+                agent_stats: List[Dict[str, Any]]) -> str:
     """The stats as the model reads them: the counts, with the first samples of each."""
-    lines = [f"Memory Stats for workspace {ws_id}:\n", f"Global memories: {len(global_memories)}"]
+    lines = [f"Memory Stats for workspace {ws_id}:\n",
+             f"Global memories: {_count_said(len(global_memories), more_global)}"]
     if global_memories:
         lines.append("Sample global memories:")
         for m in global_memories[:5]:
             content = m.get("memory") or m.get("content", "")
             lines.append(f"  - {content[:100]}")
-    total_agent = sum(a["memory_count"] for a in agent_stats)
+    total_agent = _count_said(sum(a["memory_count"] for a in agent_stats), any(a["more"] for a in agent_stats))
     lines.append(f"\nAgent-specific memories: {total_agent} across {len(agent_stats)} agent(s)")
     for a in agent_stats:
-        lines.append(f"  {a['agent_name']}: {a['memory_count']} memories")
+        lines.append(f"  {a['agent_name']}: {_count_said(a['memory_count'], a['more'])} memories")
         for s in a["sample"]:
             lines.append(f"    - {s[:80]}")
     return "\n".join(lines)
@@ -158,9 +176,10 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         reader = params.get(DRIVER)
 
         # Fetch global memories
-        global_memories = readable_by_person(
-            as_read(await service.get_all_memories(workspace_id=ws_id, limit=200), "the workspace's memories"), reader,
-        )
+        stored = as_read(await service.get_all_memories(workspace_id=ws_id, limit=MEMORY_STATS_READ_MAX),
+                         "the workspace's memories")
+        global_memories = readable_by_person(stored, reader)
+        more_global = _read_was_full(stored)
 
         # Also check per-agent memories for workspace agents
         from core.models.core import Agent
@@ -172,8 +191,8 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
 
         agent_scan_limit = 10
         scanned_agents = agents[:agent_scan_limit]
-        partial = len(agents) > agent_scan_limit
         agent_stats = await _agent_stats(service, ws_id, scanned_agents, reader)
+        partial = len(agents) > agent_scan_limit or more_global or any(a["more"] for a in agent_stats)
 
         global_count = len(global_memories) if global_memories else 0
         total_agent = sum(a["memory_count"] for a in agent_stats)
@@ -187,7 +206,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
             "partial": partial,
             "scanned_agents": len(scanned_agents),
             "total_agents": len(agents),
-            "formatted": _stats_text(ws_id, global_memories, agent_stats),
+            "formatted": _stats_text(ws_id, global_memories, more_global, agent_stats),
         }
     except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
         logger.warning("[PlatformExecutor] Memory stats: the store failed the read of %s", failed)
@@ -491,6 +510,9 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
 
         ws.settings = settings
         db.commit()
+        from services.readiness import service as readiness
+
+        readiness.forget(workspace_id)
 
         result = {"success": True, "key": key, "value": applied}
         if ignored:
@@ -580,12 +602,40 @@ def _driver_pk(params: Dict[str, Any]) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _webhook_secret_follows(db: Session, setting, old_value: Optional[str], driver_pk: Optional[int]) -> None:
+    """With a new voice provider's key just written to ``setting``, the webhook secret takes it too when it is
+    empty or holds the old key, as a save from a screen does: the provider signs its webhooks with that key.
+    In the save's transaction; nothing for any other setting, or a webhook secret the environment holds."""
+    from datetime import datetime
+
+    from core.models.system_settings import SystemSetting, record_set
+    from core.settings_register import resolver
+    from modules.voice import live_settings
+    from modules.voice.arming import webhook_secret_takes_new_key
+
+    category, secret_key = live_settings.VOICE_SETTINGS_CATEGORY, live_settings.KEY_RETELL_WEBHOOK_SECRET
+    if (setting.category, setting.key) != (category, live_settings.KEY_RETELL_API_KEY):
+        return
+    secret = (
+        db.query(SystemSetting)
+        .filter(SystemSetting.category == category, SystemSetting.key == secret_key)
+        .first()
+    )
+    if secret is None or secret.value == setting.value or resolver.is_locked(category, secret_key):
+        return
+    if webhook_secret_takes_new_key(secret.value, old_value):
+        secret.value = setting.value
+        secret.updated_at = datetime.utcnow()
+        record_set(secret, driver_pk)
+
+
 async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update one system setting by category + key (platform-wide — the
     action carries requires_confirmation=True for exactly that reason).
 
     As a save from a screen does (PRD-293 §4.6), it records when and for whom (``set_at``,
-    ``set_by``: the driving person). A secret is never emptied here. A setting the environment holds (the
+    ``set_by``: the driving person), and a new voice provider's key may move the webhook secret
+    (``_webhook_secret_follows``). A secret is never emptied here. A setting the environment holds (the
     install's lock, or one only the environment sets) and a value its check refuses are refused, as the
     routes refuse them."""
     category = params.get("category")
@@ -624,8 +674,9 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         setting.value = str(value)
         setting.updated_at = datetime.utcnow()
         record_set(setting, _driver_pk(params))
+        _webhook_secret_follows(db, setting, old_value, _driver_pk(params))
         db.commit()
-        resolver.forget(str(category), str(key))
+        resolver.forget(str(category))  # the voice key's save may set the webhook secret as well
 
         logger.info(
             "[workspace] system setting %s.%s updated via platform tool (workspace %s)",

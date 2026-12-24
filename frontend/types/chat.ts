@@ -404,28 +404,6 @@ export interface Chat {
 }
 
 /**
- * Vote on a message
- */
-export interface Vote {
-  chatId: string
-  messageId: string
-  isUpvoted: boolean
-}
-
-/**
- * Suggestion for document editing
- */
-export interface Suggestion {
-  id: string
-  artifactId: string
-  originalText: string
-  suggestedText: string
-  description: string
-  isResolved: boolean
-  createdAt: string
-}
-
-/**
  * Use chat helpers type
  */
 export interface UseChatHelpers<T> {
@@ -438,4 +416,3 @@ export interface UseChatHelpers<T> {
   stop: () => void
   status: 'idle' | 'streaming' | 'awaiting_message'
 }
-

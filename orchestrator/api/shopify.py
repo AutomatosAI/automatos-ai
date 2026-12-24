@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.shopify_sync_errors import BULK_EXPORT_FAILED, BULK_EXPORT_HAS_NO_FILE, SYNC_FAILED, bulk_export_error, sync_error_state
+from api.shopify_sync_record import store_sync_state
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
@@ -731,22 +732,18 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
         raise HTTPException(status_code=503, detail="Composio not configured")
 
     t0 = time.time()
-    settings = dict(workspace.settings or {})
-    settings["product_sync"] = {"status": "running", "started_at": time.time()}
-    workspace.settings = settings
-    from sqlalchemy.orm.attributes import flag_modified
-    flag_modified(workspace, "settings")
-    db.commit()
+    await store_sync_state(db, workspace, PRODUCT_SYNC, {"status": "running", "started_at": time.time()})
 
     try:
-        # 1. Bulk Op via Composio (synchronous — returns the signed URL).
+        # 1. Bulk Op via Composio, in a thread: the call returns the signed URL
+        # only once Shopify's whole export is done.
         # Python SDK 0.12.0 returns a dict with keys: data, error, successful,
         # logId. NOT an attribute-access object — keep .get() everywhere.
-        bulk = client.composio.tools.execute(
+        bulk = await asyncio.to_thread(lambda: client.composio.tools.execute(
             SHOPIFY_BULK_QUERY_ACTION,
             user_id=entity_id,
             arguments={"query": _SHOPIFY_BULK_CATALOG_QUERY},
-        )
+        ))
         # Be liberal in what we accept — some SDK variants return objects with
         # attribute access. Normalise to dict-style.
         bulk_dict = bulk if isinstance(bulk, dict) else {
@@ -794,8 +791,10 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
         from integrations.shopify.integrity import count_fbt_edges, fbt_integrity
 
         merged_graph = await gs.load_graph(workspace_id)
+        # Read now: an orders sync may have ended while this one ran.
+        orders_state = await asyncio.to_thread(stored_sync_state, db, workspace_id, ORDERS_SYNC)
         integrity = fbt_integrity(
-            (settings.get("orders_sync") or {}).get("fbt_edges_added"),
+            (orders_state or {}).get("fbt_edges_added"),
             count_fbt_edges(merged_graph) if merged_graph is not None else 0,
         )
         if integrity["ok"] is False:
@@ -806,7 +805,7 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
             )
 
         duration = time.time() - t0
-        settings["product_sync"] = {
+        await store_sync_state(db, workspace, PRODUCT_SYNC, {
             "status": "complete",
             "bulk_operation_id": bulk_op_id,
             "object_count": object_count,
@@ -818,10 +817,7 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
             "fbt_integrity": integrity,
             "duration_seconds": duration,
             "completed_at": time.time(),
-        }
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        })
 
         logger.info(
             "PRD-009 sync complete: workspace=%s nodes=%s edges=%s duration=%.1fs",
@@ -844,17 +840,11 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
         # Persist the failure so the UI doesn't stay stuck on "running" — the
         # previous version's `except HTTPException: raise` skipped this and
         # left workspaces wedged in running-forever state.
-        settings["product_sync"] = sync_error_state(he)
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        await store_sync_state(db, workspace, PRODUCT_SYNC, sync_error_state(he))
         raise
     except Exception as e:  # noqa: BLE001
         logger.exception("PRD-009 sync failed for workspace %s", workspace_id)
-        settings["product_sync"] = sync_error_state(e)
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        await store_sync_state(db, workspace, PRODUCT_SYNC, sync_error_state(e))
         raise HTTPException(status_code=500, detail=SYNC_FAILED) from e
 
 
@@ -944,6 +934,12 @@ async def start_orders_sync(
     return await _orders_sync_impl(effective_ws, days, min_support, db)
 
 
+def _orders_analysed(graph_delta: Dict[str, list]) -> int:
+    """How many orders the mapped pairs were counted over. Every pair carries it; 0 when there is no pair."""
+    edges = graph_delta["edges"]
+    return int(edges[0]["attrs"]["total_orders"]) if edges else 0
+
+
 async def _orders_sync_impl(
     workspace_id: str, days: int, min_support: int, db: Session
 ) -> "OrdersSyncResponse":
@@ -996,24 +992,19 @@ async def _orders_sync_impl(
         raise HTTPException(status_code=503, detail="Composio not configured")
 
     t0 = time.time()
-    from sqlalchemy.orm.attributes import flag_modified
-    settings = dict(workspace.settings or {})
-    settings["orders_sync"] = {
+    await store_sync_state(db, workspace, ORDERS_SYNC, {
         "status": "running",
         "started_at": time.time(),
         "days": days,
         "min_support": min_support,
-    }
-    workspace.settings = settings
-    flag_modified(workspace, "settings")
-    db.commit()
+    })
 
     try:
-        bulk = client.composio.tools.execute(
+        bulk = await asyncio.to_thread(lambda: client.composio.tools.execute(
             SHOPIFY_BULK_QUERY_ACTION,
             user_id=entity_id,
             arguments={"query": _orders_bulk_query(days=days)},
-        )
+        ))
         bulk_dict = bulk if isinstance(bulk, dict) else {
             "successful": getattr(bulk, "successful", None),
             "data": getattr(bulk, "data", None),
@@ -1065,19 +1056,23 @@ async def _orders_sync_impl(
                 fresh_data = nx.node_link_data(existing_graph)
                 await gs._import_graph_unlocked(workspace_id, fresh_data, merge=False)
 
-        # Pull total_orders BEFORE import_graph — that call mutates the dict
-        # in place (renames "edges" -> "links" for NetworkX 3.x compat),
-        # so reading graph_delta["edges"] AFTER would KeyError. Defensive
-        # .get() either way.
-        total_orders = 0
-        delta_edges = graph_delta.get("edges") or graph_delta.get("links") or []
-        if delta_edges:
-            total_orders = int(delta_edges[0].get("attrs", {}).get("total_orders", 0))
+        # Before import_graph: that call renames the dict's "edges" to "links"
+        # in place (NetworkX 3.x compat).
+        total_orders = _orders_analysed(graph_delta) or _orders_analysed(
+            # No pair reached min_support, so none carries the count: read it
+            # from the pairs below it.
+            map_shopify_orders(jsonl_text.splitlines(), min_support=1)
+        )
 
         # Merge into the existing workspace graph (catalog nodes already
-        # there from the products sync; we only add FBT edges).
-        gs = GraphifyService()
-        meta = await gs.import_graph(workspace_id, graph_delta, merge=True)
+        # there from the products sync; we only add FBT edges). A small store
+        # may have no pair bought together often enough: that is a complete
+        # sync with nothing to add, and the import refuses an empty graph.
+        # A new service reads the stored graph again: a catalogue sync may have
+        # published while the clean-up above did, and gs still holds its own copy.
+        if fbt_edges:
+            gs = GraphifyService()
+            await gs.import_graph(workspace_id, graph_delta, merge=True)
 
         # PRD-189 S2: FBT-persistence integrity — what this sync reported must
         # be what the merged graph actually holds. Written into the status
@@ -1098,7 +1093,7 @@ async def _orders_sync_impl(
             )
 
         duration = time.time() - t0
-        settings["orders_sync"] = {
+        await store_sync_state(db, workspace, ORDERS_SYNC, {
             "status": "complete",
             "bulk_operation_id": bulk_op_id,
             "object_count": object_count,
@@ -1111,10 +1106,7 @@ async def _orders_sync_impl(
             "fbt_integrity": integrity,
             "duration_seconds": duration,
             "completed_at": time.time(),
-        }
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        })
 
         logger.info(
             "PRD-009 orders sync complete: workspace=%s edges=%s orders=%s duration=%.1fs",
@@ -1133,17 +1125,11 @@ async def _orders_sync_impl(
             duration_seconds=duration,
         )
     except HTTPException as he:
-        settings["orders_sync"] = sync_error_state(he)
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        await store_sync_state(db, workspace, ORDERS_SYNC, sync_error_state(he))
         raise
     except Exception as e:  # noqa: BLE001
         logger.exception("PRD-009 orders sync failed for workspace %s", workspace_id)
-        settings["orders_sync"] = sync_error_state(e)
-        workspace.settings = settings
-        flag_modified(workspace, "settings")
-        db.commit()
+        await store_sync_state(db, workspace, ORDERS_SYNC, sync_error_state(e))
         raise HTTPException(status_code=500, detail=SYNC_FAILED) from e
 
 

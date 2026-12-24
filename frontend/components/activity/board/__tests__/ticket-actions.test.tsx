@@ -9,7 +9,7 @@ import React from 'react'
 import type { BoardTask } from '@/types/board'
 
 const hooks = vi.hoisted(() => ({
-  update: { mutate: vi.fn(), isLoading: false },
+  update: { mutateAsync: vi.fn(), isLoading: false },
   cancel: { mutateAsync: vi.fn(), isLoading: false },
   agents: [{ id: 7, name: 'Words' }, { id: 9, name: 'Numbers' }],
 }))
@@ -33,7 +33,7 @@ function ticket(over: Partial<BoardTask> = {}): BoardTask {
     review_mode: 'auto', source_id: '1139', ...over }
 }
 
-beforeEach(() => { hooks.update.mutate.mockReset(); hooks.cancel.mutateAsync.mockReset(); requestMock.mockReset() })
+beforeEach(() => { hooks.update.mutateAsync.mockReset(); hooks.cancel.mutateAsync.mockReset(); requestMock.mockReset() })
 afterEach(cleanup)
 
 describe('what the board offers', () => {
@@ -65,7 +65,7 @@ describe('in the viewer', () => {
   it('assigns an Inbox ticket without leaving the board', () => {
     render(<TicketActionsBar task={ticket()} />)
     fireEvent.change(screen.getByRole('combobox', { name: 'Assign to an agent' }), { target: { value: '9' } })
-    expect(hooks.update.mutate).toHaveBeenCalledWith({ taskId: '1139', payload: { assigned_agent_id: 9 } }, expect.anything())
+    expect(hooks.update.mutateAsync).toHaveBeenCalledWith({ taskId: '1139', payload: { assigned_agent_id: 9 } })
   })
 
   it('cancels a ticket, once the person has said yes (PRD-315 7.4)', async () => {

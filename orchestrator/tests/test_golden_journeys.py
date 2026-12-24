@@ -123,7 +123,6 @@ async def test_j3_widget_plugin_response(monkeypatch):
     from pathlib import Path
     from uuid import uuid4 as _uuid4
 
-    import modules.knowledge.graph_service as graph_service_mod
     from networkx.readwrite import json_graph
     from integrations import PLUGIN_REGISTRY
 
@@ -148,11 +147,11 @@ async def test_j3_widget_plugin_response(monkeypatch):
         graph_data["links"] = graph_data.pop("edges")
     fixture_graph = json_graph.node_link_graph(graph_data)
 
-    class _FixtureGraphService:
-        async def load_graph(self, _workspace_id):
-            return fixture_graph
+    async def _fixture_graph(_workspace_id):
+        return fixture_graph
 
-    monkeypatch.setattr(graph_service_mod, "GraphifyService", _FixtureGraphService)
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service",
+                        lambda: types.SimpleNamespace(load_graph=_fixture_graph))
 
     page_context = json.loads((fixtures / "product_page_context.json").read_text())
     shopify_plugin = PLUGIN_REGISTRY["shopify"]
@@ -214,6 +213,7 @@ def test_j5_document_rag_ingest_and_assembly():
     chunk → score quality → token-budget-select → assemble a
     context block. W2-S10 unit-tests each primitive; this proves they *compose*
     into a usable, budget-respecting context — the break a unit test can't see."""
+    from modules.rag.chunking.text_splitters import RecursiveCharacterTextSplitter
     from modules.rag.service import RAGService
 
     svc = RAGService.__new__(RAGService)  # bypass DB-reading __init__
@@ -225,18 +225,17 @@ def test_j5_document_rag_ingest_and_assembly():
     )
 
     # 1. Ingest: chunk the document.
-    chunks = svc._basic_chunk(document)
-    assert len(chunks) >= 2, "document should split into multiple chunks"
+    texts = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=0).split_text(document)
+    assert len(texts) >= 2, "document should split into multiple chunks"
 
     # 2. Score + weigh each chunk (quality as value, length as token weight).
-    texts = [c["content"] for c in chunks]
     values = [svc._calculate_content_quality(t) for t in texts]
     weights = [max(1, len(t) // 4) for t in texts]  # ~4 chars/token
     assert all(v > 0.0 for v in values)
 
     # 3. Select the best chunks that fit a tight token budget (PRD-157 budgeter
     #    replaced the knapsack DP; whole-chunk, score-ordered, within budget).
-    from modules.rag.budget import select_within_budget
+    from modules.rag.budget import assemble_with_citations, select_within_budget
 
     budget = max(weights)  # only room for roughly one chunk
     candidates = [
@@ -248,7 +247,7 @@ def test_j5_document_rag_ingest_and_assembly():
     assert selection.total_tokens <= budget, "selection must fit the budget"
 
     # 4. Assemble the selected chunks into a context block with numbered citations.
-    context = svc._format_context(selection.chunks, "how did revenue grow")
+    context, _sources = assemble_with_citations(selection.chunks, "how did revenue grow")
     assert "## Retrieved context for: how did revenue grow" in context
     assert any(c["content"][:20] in context for c in selection.chunks)
 
@@ -320,7 +319,6 @@ async def test_j9_shopify_sync_to_fbt_opener(monkeypatch):
     """
     from uuid import UUID, uuid4 as _uuid4
 
-    import modules.knowledge.graph_service as graph_service_mod
     from integrations import PLUGIN_REGISTRY
     from modules.knowledge.graph_extraction import (
         map_shopify_catalog,
@@ -361,7 +359,7 @@ async def test_j9_shopify_sync_to_fbt_opener(monkeypatch):
     assert len(fbt_edges_of(graph)) == 2, "orders sync must land the FBT edges"
 
     # 3. The widget grounds a proactive opener in those edges.
-    monkeypatch.setattr(graph_service_mod, "GraphifyService", lambda: svc)
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service", lambda: svc)
     page_context = {
         "pageType": "product",
         "productTitle": "Aurora Desk Lamp",

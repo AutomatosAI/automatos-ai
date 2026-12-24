@@ -76,14 +76,14 @@ const calibrationMessage = (part: unknown = { type: 'calibration@1', calibration
 const quiet = { log: () => undefined, warn: () => undefined, error: () => undefined }
 let sendMessage: ReturnType<typeof vi.fn>
 
-/** The chat as chat.tsx draws it: the message through MessageWithReceipts, then the composer unless read-only. */
-function draw(message: ChatMessage = calibrationMessage(), readOnly = false, ground = '') {
+/** The chat as chat.tsx draws it: the message through MessageWithReceipts, then the composer. */
+function draw(message: ChatMessage = calibrationMessage(), ground = '') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } }, logger: quiet })
   return render(
     <QueryClientProvider client={client}>
       <div className={ground}>
-        <MessageWithReceipts chatId={CHAT} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly={readOnly} />
-        {readOnly ? null : <MultimodalInput chatId={CHAT} status="ready" stop={vi.fn()} sendMessage={sendMessage} selectedVisibilityType="private" />}
+        <MessageWithReceipts chatId={CHAT} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} />
+        <MultimodalInput chatId={CHAT} status="ready" stop={vi.fn()} sendMessage={sendMessage} selectedVisibilityType="private" />
       </div>
     </QueryClientProvider>,
   )
@@ -191,13 +191,6 @@ describe('the answers', () => {
     expect(reject(BAKERY)).toBeEnabled()
     expect(postMock).not.toHaveBeenCalled()
   })
-
-  it("holds Something's off on a read-only chat, which has no composer", async () => {
-    requestMock.mockResolvedValue(view())
-    draw(calibrationMessage(), true)
-    await ready()
-    expect(screen.getByRole('button', { name: SOMETHING_OFF })).toBeDisabled()
-  })
 })
 
 describe('the live state', () => {
@@ -242,7 +235,7 @@ const LOOKS = [
 describe.each(LOOKS)('the calibration card in $name', ({ ground }) => {
   it("draws from the token classes each look's token file paints; the lines are Auto's words, the controls not", async () => {
     requestMock.mockResolvedValue(view())
-    draw(calibrationMessage(), false, ground)
+    draw(calibrationMessage(), ground)
     await ready()
     expect(card()).toHaveClass('bg-card', 'border-border')
     expect(within(card()).getByText(CALIBRATION_TITLE)).toHaveClass('studio-eyebrow')

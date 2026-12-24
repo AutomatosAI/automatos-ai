@@ -18,10 +18,11 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
-from core.services.playbook_placeholders import placeholder_names, step_prompt, unresolved_input_placeholders
+from core.services.playbook_placeholders import placeholder_names, step_prompt
 from core.services.prompt_contracts.case_input import CHAT_MESSAGE_KEY
 from core.services.prompt_renderers.call import RenderedCall, workspace_session
 from core.services.prompt_test_runner import CaseRefused
+from services.playbook_missing_inputs import inputs_not_given
 from services.workspace_prompts.cases import PREVIOUS_STEPS, STEP_INPUT
 
 logger = logging.getLogger(__name__)
@@ -98,10 +99,10 @@ def _filled(call: StepCall, text: str, case: Mapping[str, str]) -> Tuple[str, Di
     from core.playbook_review_gate import GatedRun
 
     given, answers = step_values(call, text, case)
-    prompt = step_prompt(text.strip(), given, answers)
-    left = unresolved_input_placeholders(prompt)
+    left = inputs_not_given(text, given)  # as the run asks: of the words, not of the values put in them
     if left:
         raise CaseRefused(CASE_LEAVES_OUT.format(names=", ".join(left)))
+    prompt = step_prompt(text.strip(), given, answers)
     return prompt + GatedRun([dict(step) for step in call.steps]).take_prompt_tail(call.place, dict(call.step)), given
 
 

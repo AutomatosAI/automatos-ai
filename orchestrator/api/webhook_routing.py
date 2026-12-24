@@ -101,11 +101,14 @@ async def _execute(message: InboundMessage, actions: InboundActions, agent_id: i
 
 def how_it_ended(result: Any) -> Answer:
     """The ``status`` a message's caller is answered with. PRD-307: a run the workspace's spending limit stopped is an
-    error with its code and sentence, never completed."""
-    if not stopped_by_limit(result):
-        return {"status": "completed"}
-    logger.warning("[webhook/ws] not done: %s", result.get("error"))
-    return {"status": "error", "error": result.get("error"), "error_code": result.get("error_code")}
+    error with its code and sentence, never completed. So is a run that failed, with its reason."""
+    if stopped_by_limit(result):
+        logger.warning("[webhook/ws] not done: %s", result.get("error"))
+        return {"status": "error", "error": result.get("error"), "error_code": result.get("error_code")}
+    if isinstance(result, dict) and result.get("status") == "error":
+        logger.warning("[webhook/ws] the run failed: %s", result.get("error"))
+        return {"status": "error", "error": result.get("error")}
+    return {"status": "completed"}
 
 
 async def _platform_tool(message: InboundMessage, actions: InboundActions) -> Optional[Answer]:

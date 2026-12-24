@@ -1,14 +1,10 @@
 'use client'
 
-import React, { useState, useRef, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import React, { useState, useRef } from 'react'
+import { motion } from 'framer-motion'
 import {
   Upload,
-  X,
-  HardDrive,
-  Cloud,
   CheckCircle,
-  AlertCircle,
   Loader2
 } from 'lucide-react'
 import {
@@ -19,36 +15,26 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Label } from '@/components/ui/label'
-import { Input } from '@/components/ui/input'
+import { AUTOMATOS_STORAGE_NAME } from './library/library-copy'
+import type { DocumentUpload } from './sections/use-document-upload'
 import { TeamMultiSelect } from './team-multi-select'
-
-interface Provider {
-  id: string
-  name: string
-  type: 'manual' | 'googledrive' | 'dropbox' | 'onedrive' | 'box'
-  icon: React.ComponentType<any>
-  color: string
-  connected: boolean
-  connectionId?: number
-}
 
 interface UploadProviderModalProps {
   open: boolean
   onClose: () => void
-  providers: Provider[]
-  onUpload: (files: FileList, providerId: string, connectionId?: number, teamAccess?: string[]) => Promise<void>
+  onUpload: DocumentUpload['uploadFiles']
 }
 
+/**
+ * The Upload Documents dialog. The head's button, the Library and Processing all open it. Every file goes to Automatos
+ * storage: a drive's files are synced from the drive, never uploaded to it.
+ */
 export function UploadProviderModal({
   open,
   onClose,
-  providers,
   onUpload
 }: UploadProviderModalProps) {
-  const [selectedProviderId, setSelectedProviderId] = useState<string>('manual')
   const [teamAccess, setTeamAccess] = useState<string[]>([])
   const [dragActive, setDragActive] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -56,10 +42,8 @@ export function UploadProviderModal({
   const [uploadComplete, setUploadComplete] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const selectedProvider = providers.find(p => p.id === selectedProviderId)
-
   const handleFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0 || !selectedProvider) return
+    if (!files || files.length === 0) return
 
     setUploading(true)
     setUploadProgress(0)
@@ -69,7 +53,7 @@ export function UploadProviderModal({
       setUploadProgress(prev => Math.min(prev + 10, 90))
     }, 200)
     try {
-      await onUpload(files, selectedProvider.id, selectedProvider.connectionId, teamAccess.length > 0 ? teamAccess : undefined)
+      await onUpload(files, teamAccess.length > 0 ? teamAccess : undefined)
 
       setUploadProgress(100)
       setUploadComplete(true)
@@ -90,7 +74,6 @@ export function UploadProviderModal({
 
   const handleClose = () => {
     if (!uploading) {
-      setSelectedProviderId('manual')
       setTeamAccess([])
       setUploadProgress(0)
       setUploadComplete(false)
@@ -122,8 +105,6 @@ export function UploadProviderModal({
     }
   }
 
-  const connectedProviders = providers.filter(p => p.connected)
-
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent size="md">
@@ -133,61 +114,14 @@ export function UploadProviderModal({
             Upload Documents
           </DialogTitle>
           <DialogDescription>
-            Choose where to upload your documents
+            Your documents are kept in {AUTOMATOS_STORAGE_NAME}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6">
-          {/* Provider Selection */}
+          {/* The form */}
           {!uploading && !uploadComplete && (
             <>
-              <div className="space-y-3">
-                <Label className="text-sm font-medium">Storage Destination</Label>
-                <RadioGroup value={selectedProviderId} onValueChange={setSelectedProviderId}>
-                  <div className="space-y-2">
-                    {connectedProviders.map((provider) => {
-                      const Icon = provider.icon
-                      const isSelected = selectedProviderId === provider.id
-
-                      return (
-                        <label
-                          key={provider.id}
-                          htmlFor={provider.id}
-                          className={`flex items-center space-x-3 p-4 rounded-lg border-2 transition-all cursor-pointer ${
-                            isSelected
-                              ? 'border-primary bg-primary/5'
-                              : 'border-border hover:border-primary/50'
-                          }`}
-                        >
-                          <RadioGroupItem value={provider.id} id={provider.id} />
-                          <div className="flex items-center gap-3 flex-1">
-                            <div className={`w-10 h-10 rounded-lg bg-secondary/50 flex items-center justify-center`}>
-                              <Icon className={`w-5 h-5 ${provider.color}`} />
-                            </div>
-                            <div className="flex-1">
-                              <span className="text-sm font-medium leading-none">
-                                {provider.name}
-                              </span>
-                              <p className="text-xs text-muted-foreground">
-                                {provider.type === 'manual'
-                                  ? 'Upload directly to Automatos'
-                                  : `Sync to your ${provider.name} account`}
-                              </p>
-                            </div>
-                            {provider.connected && (
-                              <Badge variant="outline" className="text-xs bg-success/10 text-success border-success/20">
-                                <CheckCircle className="w-3 h-3 mr-1" />
-                                Connected
-                              </Badge>
-                            )}
-                          </div>
-                        </label>
-                      )
-                    })}
-                  </div>
-                </RadioGroup>
-              </div>
-
               {/* Team Access */}
               <div className="space-y-2">
                 <Label className="text-sm font-medium">Team Access</Label>
@@ -245,7 +179,7 @@ export function UploadProviderModal({
             <div className="space-y-4 py-8">
               <div className="flex items-center justify-center gap-3">
                 <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                <span className="text-lg font-medium">Uploading to {selectedProvider?.name}...</span>
+                <span className="text-lg font-medium">Uploading to {AUTOMATOS_STORAGE_NAME}...</span>
               </div>
 
               <div className="w-full bg-secondary rounded-full h-2">
@@ -276,7 +210,7 @@ export function UploadProviderModal({
 
               <h3 className="text-xl font-semibold">Upload Complete!</h3>
               <p className="text-muted-foreground">
-                Your documents have been uploaded to {selectedProvider?.name}
+                Your documents have been uploaded to {AUTOMATOS_STORAGE_NAME}
               </p>
             </div>
           )}

@@ -111,13 +111,10 @@ class _Ingestion:
     """The ingestion manager stood in for: what it was asked to do, and the turn each step ran on."""
 
     def __init__(self):
-        self.made_on, self.processed, self.cleared = [], [], []
+        self.made_on, self.processed = [], []
 
     async def _process_document(self, document_id, path, file_type, *args, **kwargs):
         self.processed.append((document_id, _observed()))
-
-    def clear_chunks(self, document_id):
-        self.cleared.append(document_id)
 
 
 def _observed():
@@ -242,7 +239,6 @@ def test_the_same_name_as_a_document_the_key_reads_replaces_it_as_the_keys(new_s
     row = _document_row(new_session, stage.ids["shared"])
     assert row["content_hash"] == _hash(NEW_TEXT) and row["created_by"] == "owner"
     assert row["doc_metadata"]["versions"][0]["replaced_by"] == stage.principal
-    assert stage.ingestion.cleared == [stage.ids["shared"]]
     assert stage.ingestion.processed == [(stage.ids["shared"], (False, False))]
 
 
@@ -302,7 +298,7 @@ def _the_source_is_there(monkeypatch):
     """The check a reprocess makes of its stored source, answered as there: no file is written here."""
     from modules.tools.discovery import handlers_documents
 
-    monkeypatch.setattr(handlers_documents, "_unreadable_source", lambda document: None)
+    monkeypatch.setattr(handlers_documents, "_unreadable_source", lambda *args: None)
 
 
 def _stand_in_for_the_rebuild(monkeypatch, new_session):
@@ -450,6 +446,7 @@ def _cleanup_fails(monkeypatch, new_session, ident):
         raise RuntimeError(STORE_DETAIL)
 
     monkeypatch.setattr(core.storage, "get_s3_client", fails, raising=False)
+    monkeypatch.setattr("config.config.S3_VECTORS_ENABLED", True)
     monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", fails)
     s = new_session()
     s.execute(text("UPDATE documents SET file_path = 's3://docs/pricing.md' WHERE id = :id"), {"id": ident})

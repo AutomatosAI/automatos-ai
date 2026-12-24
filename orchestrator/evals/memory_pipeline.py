@@ -167,6 +167,7 @@ def service_over(client: Any, embedder: Any, collection: str, dimension: int, bo
     service._durable = store
     service._redis_client_getter = lambda: None
     service.search_short_term = service.search_short_term_semantic = service.get_all_daily_logs = _nothing
+    service.get_short_term_by_time = _nothing
     return service
 
 

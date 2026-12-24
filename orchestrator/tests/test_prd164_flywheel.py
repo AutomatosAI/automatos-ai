@@ -25,6 +25,7 @@ import json
 import os
 import sys as _sys
 import uuid
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -69,7 +70,7 @@ for _name in [n for n, m in list(_sys_guard.modules.items())
               and getattr(m, "__spec__", None) is None]:
     _sys_guard.modules.pop(_name, None)
 
-from modules.knowledge.graph_service import partition_pending_sources  # noqa: E402
+from modules.knowledge.pending_sources import partition_pending_sources  # noqa: E402
 from services.knowledge_flywheel import (  # noqa: E402
     AGENT_OUTPUT_SOURCE_TYPE,
     FLYWHEEL_SETTINGS_KEY,
@@ -659,6 +660,7 @@ async def test_ac2_seeded_report_entities_appear_in_kg():
     }
 
     extract_report = AsyncMock(return_value=extraction)
+    export = AsyncMock()
     pending = [{
         "type": "report",
         "id": "rep-1",
@@ -671,7 +673,9 @@ async def test_ac2_seeded_report_entities_appear_in_kg():
         "modules.knowledge.graph_extraction.extract_from_report", extract_report
     ), patch(
         "core.llm.create_llm_manager", return_value=MagicMock()
-    ), patch.object(svc, "_export_graph", AsyncMock()), patch.object(
+    ), patch.object(svc._graphs, "current", AsyncMock(return_value=existing)), patch.object(
+        svc, "_export_graph", export
+    ), patch.object(
         svc, "_write_json", AsyncMock()
     ), patch.object(
         svc, "_snapshot_and_diff", AsyncMock(return_value=None)
@@ -679,7 +683,8 @@ async def test_ac2_seeded_report_entities_appear_in_kg():
         svc, "_write_build_report", AsyncMock()
     ), patch.object(
         svc, "_prune_history", AsyncMock()
-    ), patch("services.agent_output_scope._opted_in", return_value=True):  # F305: the workspace opted in
+    ), patch("modules.knowledge.graph_turns.turn_to_change", lambda _ws: nullcontext()), \
+            patch("services.agent_output_scope._opted_in", return_value=True):  # F305: the workspace opted in
         meta = await svc._incremental_build(str(uuid.uuid4()), existing, pending)
 
     # The previously-dropped source type reached the report extractor…
@@ -688,10 +693,12 @@ async def test_ac2_seeded_report_entities_appear_in_kg():
     assert call_kwargs["agent_name"] == "Scout"
     assert "PostgreSQL" in call_kwargs["report_text"]
 
-    # …and the seeded report's entities are IN the graph (AC2).
-    assert "entity_acme_corp" in existing.nodes
-    assert "entity_postgresql" in existing.nodes
-    assert existing.has_edge("entity_acme_corp", "entity_postgresql")
+    # …and the seeded report's entities are IN the published graph (AC2).
+    published = export.await_args.args[1]
+    assert "seed_node" in published.nodes
+    assert "entity_acme_corp" in published.nodes
+    assert "entity_postgresql" in published.nodes
+    assert published.has_edge("entity_acme_corp", "entity_postgresql")
     assert meta is not None
 
 

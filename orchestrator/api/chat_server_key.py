@@ -75,12 +75,16 @@ IDEMPOTENCY_PARAMETER = "idempotency_key"
 
 
 def service_user_for(db: Any, key_id: Any) -> int:
-    """The ``users.id`` the key's chat turns run as, made on its first turn."""
+    """The ``users.id`` the key's chat turns run as, made on its first turn. Only making it locks the key's
+    row: every request with the key writes that row's ``last_used_at``, and would wait for the lock."""
     from core.models.core import User
     from core.models.sdk_api_keys import SdkApiKey
 
-    key = db.get(SdkApiKey, key_id, with_for_update=True)
+    key = db.get(SdkApiKey, key_id)
     if key.service_user_id is not None:
+        return key.service_user_id
+    key = db.get(SdkApiKey, key_id, with_for_update=True, populate_existing=True)
+    if key.service_user_id is not None:  # another turn made it while this one waited for the lock
         return key.service_user_id
     user = User(username=SERVICE_USER_NAME.format(key_id=key.id), email=SERVICE_USER_EMAIL.format(key_id=key.id),
                 name=SERVICE_USER_DISPLAY.format(name=key.name)[:255], is_active=True)

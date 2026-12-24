@@ -14,6 +14,7 @@ Important:
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -32,12 +33,41 @@ from core.models.composio_cache import (
 
 logger = logging.getLogger(__name__)
 
+TRIGGERS_NOT_READ = "Composio's trigger list could not be read; each app keeps the triggers it had."
+
 INTERNAL_APP_NAMES = {"RAG", "MEMORY", "NL2SQL", "CODEGRAPH"}
 # Apps whose triggers and orphaned actions the sync logs one by one (the ones checked most).
 VERBOSE_LOG_APPS = ("SLACK", "GMAIL", "GITHUB")
 # Actions are committed in batches of this size, to avoid huge transactions.
 ACTION_COMMIT_BATCH_SIZE = 100
 ACTION_PROGRESS_LOG_EVERY = 500
+
+
+def _storable_metadata(raw: Any) -> Dict[str, Any]:
+    """The extra fields of a listed action that a JSON column can hold; the rest is left out."""
+    kept: Dict[str, Any] = {}
+    for key, value in (raw if isinstance(raw, dict) else {}).items():
+        try:
+            json.dumps(value, default=str)
+        except (TypeError, ValueError):  # most likely a value that contains itself
+            continue
+        kept[key] = value
+    return kept
+
+
+def _kept_schema(incoming: Any, stored: Any, listed_before: Any, listed_now: Any) -> Dict[str, Any]:
+    """The schema to store for an action whose bulk listing may carry none of its own.
+
+    Composio's bulk list has no schema where a per-app read has one, so an empty
+    ``incoming`` says nothing about the action and the stored schema stays. The list's
+    own copy (``listed_before`` at the last sync, ``listed_now``) shows when the action
+    changed since; that copy then takes the stored schema's place.
+    """
+    if incoming:
+        return incoming
+    if stored and listed_now and listed_now != listed_before:
+        return listed_now
+    return stored or {}
 
 
 def sync_failure_reason(errors: Sequence[str]) -> Optional[str]:
@@ -165,9 +195,8 @@ class MetadataSyncService:
         errors: List[str] = []
         for idx, (app_name, app) in enumerate(apps_by_name.items(), 1):
             try:
-                trigger_count = app.get("trigger_count", 0)
-                triggers = app.get("triggers", [])
-                if trigger_count > 0 or len(triggers) > 0:
+                trigger_count = app.get("trigger_count") or 0
+                if trigger_count > 0 or app.get("triggers"):
                     if app_name in VERBOSE_LOG_APPS:
                         logger.info(f"  Storing {trigger_count} triggers for {app_name}")
                 elif app_name in VERBOSE_LOG_APPS:
@@ -179,6 +208,8 @@ class MetadataSyncService:
             except Exception as e:
                 logger.exception(f"Failed to upsert app {app_name}: {e}")
                 errors.append(f"{app_name}: {e}")
+        if any(app.get("triggers", []) is None for app in apps_by_name.values()):
+            errors.append(TRIGGERS_NOT_READ)
         return apps_synced, errors
 
     def _upsert_actions(
@@ -342,62 +373,6 @@ class MetadataSyncService:
         )
         return [j.to_dict() for j in jobs]
 
-    def _sync_single_app(self, app: Dict[str, Any]) -> int:
-        """Upsert one app and its actions."""
-        slug = (app.get("name") or "").strip()
-        if not slug:
-            return 0
-
-        app_name = slug.upper()
-        app_slug = slug.lower()
-
-        cached = self.db.query(ComposioAppCache).filter(ComposioAppCache.app_name == app_name).first()
-        if cached:
-            cached.app_slug = app_slug
-            cached.display_name = app.get("display_name") or cached.display_name
-            cached.description = app.get("description")
-            cached.logo_url = app.get("logo_url")
-            cached.categories = app.get("categories") or []
-            cached.auth_schemes = app.get("auth_schemes") or []
-            cached.trigger_count = int(app.get("trigger_count") or 0)
-            cached.action_count = int(app.get("action_count") or 0)
-            cached.status = "ACTIVE"
-            # Persist triggers (no schema change): store in JSONB metadata
-            app_meta = dict(cached.app_metadata or {})
-            app_meta["triggers"] = app.get("triggers") or []
-            cached.app_metadata = app_meta
-            cached.last_synced_at = datetime.utcnow()
-        else:
-            cached = ComposioAppCache(
-                app_name=app_name,
-                app_slug=app_slug,
-                display_name=app.get("display_name") or app_name,
-                description=app.get("description"),
-                logo_url=app.get("logo_url"),
-                categories=app.get("categories") or [],
-                auth_schemes=app.get("auth_schemes") or [],
-                action_count=int(app.get("action_count") or 0),
-                trigger_count=int(app.get("trigger_count") or 0),
-                status="ACTIVE",
-                app_metadata={"triggers": app.get("triggers") or []},
-                last_synced_at=datetime.utcnow(),
-            )
-            self.db.add(cached)
-            self.db.flush()
-
-        actions = self.client.get_app_actions(app_name) or []
-        actions_count = 0
-        for action in actions:
-            name = (action.get("name") or "").strip()
-            if not name:
-                continue
-            actions_count += 1
-            self._upsert_action(app_name, name, action)
-
-        cached.action_count = actions_count
-        self.db.commit()
-        return actions_count
-
     def _upsert_app_only(self, app_name: str, app: Dict[str, Any]) -> None:
         """Upsert one app row without fetching actions."""
         slug = (app.get("name") or "").strip()
@@ -413,13 +388,13 @@ class MetadataSyncService:
             cached.logo_url = app.get("logo_url")
             cached.categories = app.get("categories") or []
             cached.auth_schemes = app.get("auth_schemes") or []
-            cached.trigger_count = int(app.get("trigger_count") or 0)
             cached.action_count = int(app.get("action_count") or 0)
             cached.status = "ACTIVE"
-            # Persist triggers (no schema change): store in JSONB metadata
-            app_meta = dict(cached.app_metadata or {})
-            app_meta["triggers"] = app.get("triggers") or []
-            cached.app_metadata = app_meta
+            triggers = app.get("triggers", [])
+            if triggers is not None:  # None: the list could not be read, so the stored ones stay
+                cached.trigger_count = int(app.get("trigger_count") or 0)
+                # Persist triggers (no schema change): store in JSONB metadata
+                cached.app_metadata = {**(cached.app_metadata or {}), "triggers": triggers or []}
             cached.last_synced_at = datetime.utcnow()
         else:
             cached = ComposioAppCache(
@@ -462,60 +437,32 @@ class MetadataSyncService:
             )
             .first()
         )
-
-        action_slug = action_name.lower().replace("_", "-")
-        display_name = action.get("display_name") or action_name
-        description = action.get("description") or ""
-        parameters = action.get("parameters") or {}
-        # Extract additional metadata fields (if present)
-        response_schema = action.get("response_schema") or {}
+        listed_before = (cached.action_metadata if cached else None) or {}
+        listed_now = _storable_metadata(action.get("metadata"))
         tags = action.get("tags") or []
-        category = action.get("category")
-        is_premium = bool(action.get("is_premium", False))
-        
-        # Store any extra metadata in the action_metadata JSONB column
-        # IMPORTANT: Sanitize to avoid circular references
-        import json
-        action_metadata = {}
-        raw_metadata = action.get("metadata") or {}
-        if isinstance(raw_metadata, dict):
-            # Sanitize by testing JSON serialization (breaks circular refs)
-            for k, v in raw_metadata.items():
-                try:
-                    json.dumps(v, default=str)
-                    action_metadata[k] = v
-                except (TypeError, ValueError):
-                    # Skip non-serializable values (likely circular refs)
-                    pass
-
+        values = {
+            "action_slug": action_name.lower().replace("_", "-"),
+            "display_name": action.get("display_name") or action_name,
+            "description": action.get("description") or "",
+            "parameters": _kept_schema(
+                action.get("parameters"), cached.parameters if cached else None,
+                listed_before.get("input_parameters"), listed_now.get("input_parameters"),
+            ),
+            "response_schema": _kept_schema(
+                action.get("response_schema"), cached.response_schema if cached else None,
+                listed_before.get("output_parameters"), listed_now.get("output_parameters"),
+            ),
+            "tags": tags if isinstance(tags, list) else [],
+            "category": action.get("category"),
+            "is_premium": bool(action.get("is_premium", False)),
+            "action_metadata": listed_now,
+            "last_synced_at": datetime.utcnow(),
+        }
         if cached:
-            cached.action_slug = action_slug
-            cached.display_name = display_name
-            cached.description = description
-            cached.parameters = parameters
-            cached.response_schema = response_schema
-            cached.tags = tags if isinstance(tags, list) else []
-            cached.category = category
-            cached.is_premium = is_premium
-            cached.action_metadata = action_metadata
-            cached.last_synced_at = datetime.utcnow()
+            for column, value in values.items():
+                setattr(cached, column, value)
         else:
-            self.db.add(
-                ComposioActionCache(
-                    app_name=app_name,
-                    action_name=action_name,
-                    action_slug=action_slug,
-                    display_name=display_name,
-                    description=description,
-                    parameters=parameters,
-                    response_schema=response_schema,
-                    tags=tags if isinstance(tags, list) else [],
-                    category=category,
-                    is_premium=is_premium,
-                    action_metadata=action_metadata,
-                    last_synced_at=datetime.utcnow(),
-                )
-            )
+            self.db.add(ComposioActionCache(app_name=app_name, action_name=action_name, **values))
 
     def _backfill_action_parameters(
         self, synced_app_names: Set[str], max_apps: int = 30

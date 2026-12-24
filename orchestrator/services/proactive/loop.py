@@ -30,7 +30,6 @@ the run goes on.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -50,6 +49,7 @@ from modules.tools.discovery.check_in_lane import (
 )
 from services.proactive.failures import failure_class
 from services.proactive.reads import read_succeeded, refs_of_read, with_reads
+from services.tool_turns import BAD_ARGUMENTS, ToolCall, assistant_message, calls_of, shown
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +67,6 @@ MAX_ITERATIONS = 4
 MAX_COST_USD = 0.05
 MAX_CALLS_PER_TURN = 8
 COST_CEILING = "cost_ceiling"
-# A tool's answer as the model reads it, cut to this many characters (as the orchestrator tick).
-TOOL_RESULT_CHARS = 2000
-NO_ARGUMENTS = "{}"
-BAD_ARGUMENTS = "The arguments were not valid JSON. Nothing ran."
 TOOL_FAILED = "The tool failed ({error}). Nothing more is known."
 NOT_RUN = f"Not run: a check-in runs at most {MAX_CALLS_PER_TURN} calls a turn."
 
@@ -104,14 +100,6 @@ class LoopResult:
 
 
 @dataclass(frozen=True)
-class _Call:
-    id: str
-    name: str
-    raw_arguments: Any
-    arguments: Optional[Dict[str, Any]]
-
-
-@dataclass(frozen=True)
 class _Turn:
     """One turn's calls answered: the tool messages, the read log after them, and whether
     every call was a suggestion that was recorded."""
@@ -132,51 +120,6 @@ class _Spend:
         return _Spend(self.tokens + counts.total_tokens, self.cost_usd + float(cost or 0.0))
 
 
-def _field(item: Any, name: str, default: Any) -> Any:
-    return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
-
-
-def _parsed(raw: Any) -> Optional[Dict[str, Any]]:
-    if isinstance(raw, dict):
-        return raw
-    try:
-        value = json.loads(raw) if isinstance(raw, str) and raw.strip() else {}
-    except (TypeError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _calls(response: Any) -> Tuple[_Call, ...]:
-    """The tool calls a model response made, each with its arguments parsed (None: not JSON)."""
-    calls = []
-    for item in getattr(response, "tool_calls", None) or []:
-        function = _field(item, "function", {}) or {}
-        raw = _field(function, "arguments", NO_ARGUMENTS)
-        calls.append(_Call(id=str(_field(item, "id", "") or ""), name=str(_field(function, "name", "") or ""),
-                           raw_arguments=raw, arguments=_parsed(raw)))
-    return tuple(calls)
-
-
-def _arguments_text(call: _Call) -> str:
-    """The arguments as the next call replays them: as sent when they parsed, else ``{}``,
-    which every provider parses."""
-    if call.arguments is None:
-        return NO_ARGUMENTS
-    return call.raw_arguments if isinstance(call.raw_arguments, str) else json.dumps(call.arguments, default=str)
-
-
-def _assistant(response: Any, calls: Tuple[_Call, ...]) -> Dict[str, Any]:
-    """The model's turn as the next call reads it: its words and each call it made."""
-    made = [{"id": call.id, "type": "function", "function": {"name": call.name, "arguments": _arguments_text(call)}}
-            for call in calls]
-    return {"role": "assistant", "content": getattr(response, "content", "") or None, "tool_calls": made}
-
-
-def _shown(result: Any) -> str:
-    """A tool's answer as the model reads it."""
-    return json.dumps(result, default=str)[:TOOL_RESULT_CHARS]
-
-
 def _caller_context(spec: LoopSpec, reads: Tuple[Dict[str, str], ...]) -> Dict[str, Any]:
     """The server-built context every call of this check-in carries (``check_in_lane``)."""
     context = {LANE_KEY: CHECK_IN_LANE, RUN_ID_KEY: str(spec.run_id), READS_KEY: [dict(ref) for ref in reads]}
@@ -185,7 +128,7 @@ def _caller_context(spec: LoopSpec, reads: Tuple[Dict[str, str], ...]) -> Dict[s
     return {**context, **agent, **person}
 
 
-async def _execute(db: Session, executor: Any, spec: LoopSpec, call: _Call,
+async def _execute(db: Session, executor: Any, spec: LoopSpec, call: ToolCall,
                    reads: Tuple[Dict[str, str], ...]) -> Dict[str, Any]:
     from core.database.session_health import rollback_if_aborted
 
@@ -199,7 +142,7 @@ async def _execute(db: Session, executor: Any, spec: LoopSpec, call: _Call,
         return {"success": False, "error": TOOL_FAILED.format(error=type(exc).__name__)}
 
 
-async def _run_calls(db: Session, executor: Any, spec: LoopSpec, calls: Tuple[_Call, ...],
+async def _run_calls(db: Session, executor: Any, spec: LoopSpec, calls: Tuple[ToolCall, ...],
                      reads: Tuple[Dict[str, str], ...]) -> _Turn:
     """Run one turn's calls in order, the first ``MAX_CALLS_PER_TURN`` of them; each
     successful read's refs join the log before the next call."""
@@ -207,13 +150,13 @@ async def _run_calls(db: Session, executor: Any, spec: LoopSpec, calls: Tuple[_C
     for index, call in enumerate(calls):
         ran = index < MAX_CALLS_PER_TURN
         result = await _execute(db, executor, spec, call, log) if ran else {"success": False, "error": NOT_RUN}
-        shown = _shown(result)
+        seen = shown(result)
         if call.name == SUGGEST_NEXT_STEP:
             all_suggested = all_suggested and read_succeeded(result)
         else:
             all_suggested = False
-            log = with_reads(log, refs_of_read(call.name, call.arguments, result, shown))
-        messages.append({"role": "tool", "tool_call_id": call.id, "content": shown})
+            log = with_reads(log, refs_of_read(call.name, call.arguments, result, seen))
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": seen})
     return _Turn(messages=tuple(messages), reads=log, all_suggested=all_suggested)
 
 
@@ -248,14 +191,14 @@ async def run_loop(db: Session, llm: Any, spec: LoopSpec) -> LoopResult:
                 logger.warning("[proactive] run %s stopped at $%.4f, past its $%.2f ceiling", spec.run_id,
                                spend.cost_usd, MAX_COST_USD)
                 return _result(llm, spend, COST_CEILING)
-            calls = _calls(response)
+            calls = calls_of(response)
             if not calls:
                 return _result(llm, spend, final_text=str(getattr(response, "content", "") or ""))
             turn = await _run_calls(db, executor, spec, calls, reads)
         except Exception as exc:  # noqa: BLE001 — the run ends as an error named by its class, its spend kept
             logger.exception("[proactive] run %s failed", spec.run_id)
             return _result(llm, spend, failure_class(exc))
-        messages, reads = [*messages, _assistant(response, calls), *turn.messages], turn.reads
+        messages, reads = [*messages, assistant_message(response, calls), *turn.messages], turn.reads
         if turn.all_suggested:
             break
     return _result(llm, spend)

@@ -10,7 +10,8 @@ import type { StoredLooks } from './storage'
  * tab, takes what that storage holds whole and marks nothing for writing, so one account's or one
  * theme's looks never land under another's keys and two tabs can't ping-pong (M25). `served` takes
  * the server's copy: the truth, but never over a change the user made since the read, which the
- * store sends to the server instead (./server.ts).
+ * store sends to the server instead (./server.ts). `joined` is that copy met for the first time with
+ * a change already made here: the two are put together (mergeLooks) and the whole set is written.
  *
  * The theme's rules ride the read (`rules`): its default look, for a scope with no active look and
  * after the active look is deleted, and its presets, which are never saved over.
@@ -51,6 +52,14 @@ export type LookAction =
   /** The server's looks for this scope and theme (GET /api/themes/looks/{themeId}): the truth, after the cache. */
   | {
     readonly type: 'served'
+    readonly themeId: string
+    readonly scope: string
+    readonly active: ThemeLook | null
+    readonly saved: readonly ThemeLook[]
+  }
+  /** The same, met for the first time with a change already made here; `active` is this browser's stored look, else the server's. */
+  | {
+    readonly type: 'joined'
     readonly themeId: string
     readonly scope: string
     readonly active: ThemeLook | null
@@ -163,6 +172,17 @@ function served(state: LookState, action: Extract<LookAction, { type: 'served' }
   return look === state.look && saved === state.saved ? state : { ...state, look, saved }
 }
 
+/**
+ * The server's copy, for a set this tab changed before it was read: the server's saved looks, then
+ * this tab's that it lacks, both marked for writing, since a save replaces the server's whole list.
+ */
+function joined(state: LookState, action: Extract<LookAction, { type: 'joined' }>): LookState {
+  if (!state.loaded || state.rules === null || !sameSet(state, action)) return state
+  const look = state.lookChanged ? state.look : action.active ?? state.look
+  const { saved } = mergeLooks({ active: look, saved: action.saved }, { active: look, saved: state.saved }, state.rules)
+  return { ...state, look, saved, lookChanged: true, savedChanged: true }
+}
+
 function saveLook(state: LookState, look: ThemeLook): LookState {
   if (state.rules !== null && isPresetId(state.rules, look.id)) return state
   return { ...state, saved: upsert(state.saved, look), savedChanged: true }
@@ -175,6 +195,8 @@ export function lookReducer(state: LookState, action: LookAction): LookState {
       return stored(state, action)
     case 'served':
       return served(state, action)
+    case 'joined':
+      return joined(state, action)
     case 'reset':
       return state.loaded ? initialLookState(state.rules) : state
     case 'written':

@@ -19,10 +19,10 @@ import { agentQueryKeys, useUpdateAgentConfig } from '@/hooks/use-agent-api'
 const AGENT_ID = '12'
 const OLD_RECORD = { id: 12, name: 'Invoice Desk', status: 'active' }
 const NEW_RECORD = { id: 12, name: 'Invoices', status: 'active' }
-/** The list's key as `useAgents` builds it: the family, the icon keys, the system-agent flag. */
-const LIST_KEY = [...agentQueryKeys.agents, '', 'noSys']
-/** The agent's key as `useAgent` builds it: the agent, then the icon keys. */
-const AGENT_KEY = [...agentQueryKeys.agent(AGENT_ID), '']
+/** The list's key, as `useAgents` reads it. */
+const LIST_KEY = agentQueryKeys.agentList(false)
+/** The agent's key, as `useAgent` reads it. */
+const AGENT_KEY = agentQueryKeys.agent(AGENT_ID)
 
 function wrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: React.ReactNode }) {

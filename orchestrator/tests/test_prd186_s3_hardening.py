@@ -22,6 +22,7 @@ All pure — the s3vectors client is mocked at the boundary; no AWS, no DB.
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -65,11 +66,14 @@ def backend(monkeypatch):
     monkeypatch.setattr(s3b_mod.config, "AWS_SECRET_ACCESS_KEY", "test-secret", raising=False)
 
     fake_client = MagicMock()
-    monkeypatch.setattr(s3b_mod.boto3, "client", lambda *a, **kw: fake_client)
+    monkeypatch.setattr(s3b_mod.boto3.session, "Session",
+                        lambda: SimpleNamespace(client=lambda *a, **kw: fake_client))
+    s3b_mod.reset_kept_clients()
 
     b = S3VectorsBackend(workspace_id="ws-a")
     b._setup_complete = True  # keep search/delete tests off the setup path
-    return b, fake_client
+    yield b, fake_client
+    s3b_mod.reset_kept_clients()
 
 
 def _hit(key: str, metadata: dict) -> dict:
@@ -150,19 +154,6 @@ def test_disconnect_caller_is_file_scoped():
     src = (Path(_orchestrator_root) / "api" / "cloud_documents.py").read_text()
     assert "delete_for_files" in src
     assert "delete_all_for_connection" not in src
-
-
-def test_ingestion_dead_write_seam_removed():
-    """The processor's vector_store leg called a method NO backend defines,
-    with metadata that never stamped workspace_id — deleted, not repaired."""
-    import inspect
-
-    from modules.rag.ingestion.pipeline import IngestionPipeline
-    from modules.rag.ingestion.processor import DocumentProcessor
-
-    assert "vector_store" not in inspect.signature(DocumentProcessor.__init__).parameters
-    assert "vector_store" not in inspect.signature(IngestionPipeline.__init__).parameters
-    assert not hasattr(DocumentProcessor, "_store_chunks")
 
 
 # ---------------------------------------------------------------------------

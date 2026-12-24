@@ -17,8 +17,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { WidgetCard } from '@/components/marketplace/WidgetCard'
 import { WidgetGrid } from '@/components/marketplace/WidgetGrid'
+import { apiClient } from '@/lib/api-client'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -31,13 +31,18 @@ interface WidgetSummary {
   description: string
   developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
-  categories: string[]
+  categories: string[] | null
   pricing_type: 'free' | 'one_time' | 'subscription'
   price_cents: number | null
   install_count: number
   rating_average: number
   rating_count: number
   version: string
+}
+
+interface WidgetListPage {
+  widgets: WidgetSummary[]
+  total: number
 }
 
 interface CategoryInfo {
@@ -49,7 +54,6 @@ interface CategoryInfo {
 // Constants
 // ---------------------------------------------------------------------------
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
 const PAGE_SIZE = 24
 
 // ---------------------------------------------------------------------------
@@ -65,15 +69,6 @@ function useDebounce<T>(value: T, delay: number): T {
   }, [value, delay])
 
   return debounced
-}
-
-async function apiFetch<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-  })
-  if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`)
-  return res.json()
 }
 
 function formatCount(n: number): string {
@@ -113,8 +108,8 @@ export default function WidgetMarketplacePage() {
   // --- fetch featured + categories on mount --------------------------------
   useEffect(() => {
     Promise.allSettled([
-      apiFetch<WidgetSummary[]>('/api/widget-marketplace/featured'),
-      apiFetch<CategoryInfo[]>('/api/widget-marketplace/categories'),
+      apiClient.get<WidgetSummary[]>('/api/widget-marketplace/featured'),
+      apiClient.get<CategoryInfo[]>('/api/widget-marketplace/categories'),
     ]).then(([featuredResult, categoriesResult]) => {
       if (featuredResult.status === 'fulfilled') setFeatured(featuredResult.value)
       if (categoriesResult.status === 'fulfilled') setCategories(categoriesResult.value)
@@ -129,18 +124,18 @@ export default function WidgetMarketplacePage() {
       setLoading(true)
       try {
         const params = new URLSearchParams()
-        if (debouncedSearch) params.set('search', debouncedSearch)
+        if (debouncedSearch) params.set('q', debouncedSearch)
         if (selectedCategory) params.set('category', selectedCategory)
         params.set('sort', sort)
         params.set('page', String(page))
-        params.set('limit', String(PAGE_SIZE))
+        params.set('page_size', String(PAGE_SIZE))
 
-        const data = await apiFetch<{ items: WidgetSummary[]; total: number }>(
+        const data = await apiClient.get<WidgetListPage>(
           `/api/widget-marketplace/widgets?${params}`,
         )
 
         if (!cancelled) {
-          setWidgets(data.items)
+          setWidgets(data.widgets)
           setTotal(data.total)
         }
       } catch (err) {
@@ -357,7 +352,7 @@ export default function WidgetMarketplacePage() {
             <SelectContent>
               <SelectItem value="popular">Popular</SelectItem>
               <SelectItem value="newest">Newest</SelectItem>
-              <SelectItem value="highest_rated">Highest Rated</SelectItem>
+              <SelectItem value="rating">Highest Rated</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -409,15 +404,11 @@ export default function WidgetMarketplacePage() {
             </Button>
           </div>
         ) : (
-          <WidgetGrid>
-            {widgets.map((widget) => (
-              <WidgetCard
-                key={widget.id}
-                widget={widget}
-                onClick={() => handleWidgetClick(widget.id)}
-              />
-            ))}
-          </WidgetGrid>
+          <WidgetGrid
+            // A widget saved without categories has none (null); its card expects a list.
+            widgets={widgets.map((widget) => ({ ...widget, categories: widget.categories ?? [] }))}
+            onWidgetClick={(widget) => handleWidgetClick(widget.id)}
+          />
         )}
 
         {/* Pagination */}

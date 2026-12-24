@@ -325,7 +325,7 @@ _CD_TARGET_RE = re.compile(r"""(?:^|[;&|(]|\s)(?:cd|pushd)\s+(['"]?)([^\s'";|&()
 _LOOSE_GLOB_OPTIONS = frozenset({"dotglob", "nocaseglob", "nocasematch", "extglob"})
 
 
-def platform_secret_roots() -> Tuple[Path, ...]:
+def protected_platform_roots() -> Tuple[Path, ...]:
     """The Automatos checkout this host runs from — its .env family and credential
     key are the platform's own secrets. Empty when the host is not running from
     a checkout (no ``orchestrator/`` beside ``services/``)."""
@@ -345,10 +345,10 @@ def _inventory(ctx: "PolicyContext") -> secret_reach.Inventory:
     return secret_reach.inventory(ctx.secret_roots, ctx.off_limits, ctx.extra_dirs, _is_secret_name)
 
 
-def secret_protection_summary() -> str:
+def protection_summary() -> str:
     """What this host keeps out of every session's reach — logged at start, so a
     host running from a checkout without ``orchestrator/`` says so out loud."""
-    roots = platform_secret_roots()
+    roots = protected_platform_roots()
     if not roots:
         return "platform secrets: NOT protected — this host is not running from an Automatos checkout"
     return "platform secrets out of every session's reach under " + ", ".join(str(r) for r in roots)

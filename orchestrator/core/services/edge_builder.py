@@ -432,12 +432,26 @@ def _upsert_edge_row(
     sample_count: int,
     now: datetime,
 ) -> None:
-    """Upsert a single routing edge (any edge_type) using ON CONFLICT UPDATE.
+    """Write a single routing edge (any edge_type), replacing the one with its key.
 
     The unique key uq_tre_full_key includes edge_type, so used_after and
     failed_after rows for the same (from, to, scope) coexist without clobbering.
+    Postgres counts NULLs as distinct, so ON CONFLICT never sees the earlier row of a
+    key with no workspace or no agent: that row (and any copies of it) is deleted first.
     """
-    stmt = text("""
+    params = {
+        "from_action": from_action, "to_action": to_action, "edge_type": edge_type,
+        "workspace_id": workspace_id, "agent_id": agent_id, "weight": weight,
+        "confidence": confidence, "sample_count": sample_count, "last_updated": now,
+    }
+    if workspace_id is None or agent_id is None:
+        db.execute(text("""
+            DELETE FROM tool_routing_edges
+            WHERE from_action = :from_action AND to_action = :to_action AND edge_type = :edge_type
+              AND workspace_id IS NOT DISTINCT FROM :workspace_id
+              AND agent_id IS NOT DISTINCT FROM :agent_id
+        """), params)
+    db.execute(text("""
         INSERT INTO tool_routing_edges
             (from_action, to_action, edge_type, workspace_id, agent_id,
              weight, confidence, sample_count, last_updated)
@@ -450,18 +464,7 @@ def _upsert_edge_row(
             confidence = :confidence,
             sample_count = :sample_count,
             last_updated = :last_updated
-    """)
-    db.execute(stmt, {
-        "from_action": from_action,
-        "to_action": to_action,
-        "edge_type": edge_type,
-        "workspace_id": workspace_id,
-        "agent_id": agent_id,
-        "weight": weight,
-        "confidence": confidence,
-        "sample_count": sample_count,
-        "last_updated": now,
-    })
+    """), params)
 
 
 def _upsert_edges(
@@ -575,7 +578,7 @@ def _upsert_failed_after_edges(
     return count
 
 
-@dataclass
+@dataclass(frozen=True)
 class _AffinityKey:
     """Hashable affinity key for deduplication."""
 
@@ -584,23 +587,6 @@ class _AffinityKey:
     workspace_id: Optional[str]
     agent_id: Optional[int]
     intent_cluster_id: Optional[int]
-
-    def __hash__(self):
-        return hash((
-            self.action_name, self.affinity_type,
-            self.workspace_id, self.agent_id, self.intent_cluster_id,
-        ))
-
-    def __eq__(self, other):
-        if not isinstance(other, _AffinityKey):
-            return False
-        return (
-            self.action_name == other.action_name
-            and self.affinity_type == other.affinity_type
-            and self.workspace_id == other.workspace_id
-            and self.agent_id == other.agent_id
-            and self.intent_cluster_id == other.intent_cluster_id
-        )
 
 
 @dataclass
@@ -871,38 +857,35 @@ def _apply_shown_not_used_decay(
     return out, decayed_count
 
 
-def _upsert_affinities(db: Session, affinities: List[Dict[str, Any]]) -> int:
-    """Upsert affinities into tool_routing_affinities using ON CONFLICT UPDATE."""
-    count = 0
-    now = datetime.utcnow()
+_AFFINITY_FIELDS = ("action_name", "affinity_type", "workspace_id", "agent_id", "intent_cluster_id",
+                    "weight", "confidence", "sample_count")
 
+
+def _upsert_affinities(db: Session, affinities: List[Dict[str, Any]]) -> int:
+    """Write affinities into tool_routing_affinities, each replacing the one with its key.
+
+    Every affinity leaves the agent or the intent cluster empty, and Postgres counts NULLs as
+    distinct, so ON CONFLICT would never see the earlier row: it (and any copies of it) is
+    deleted first.
+    """
+    now = datetime.utcnow()
     for aff in affinities:
-        stmt = text("""
+        params = {**{name: aff[name] for name in _AFFINITY_FIELDS}, "last_updated": now}
+        db.execute(text("""
+            DELETE FROM tool_routing_affinities
+            WHERE action_name = :action_name AND affinity_type = :affinity_type
+              AND workspace_id IS NOT DISTINCT FROM :workspace_id
+              AND agent_id IS NOT DISTINCT FROM :agent_id
+              AND intent_cluster_id IS NOT DISTINCT FROM :intent_cluster_id
+        """), params)
+        db.execute(text("""
             INSERT INTO tool_routing_affinities
                 (action_name, affinity_type, workspace_id, agent_id,
                  intent_cluster_id, weight, confidence, sample_count, last_updated)
             VALUES
                 (:action_name, :affinity_type, :workspace_id, :agent_id,
                  :intent_cluster_id, :weight, :confidence, :sample_count, :last_updated)
-            ON CONFLICT ON CONSTRAINT uq_tra_full_key
-            DO UPDATE SET
-                weight = :weight,
-                confidence = :confidence,
-                sample_count = :sample_count,
-                last_updated = :last_updated
-        """)
-        db.execute(stmt, {
-            "action_name": aff["action_name"],
-            "affinity_type": aff["affinity_type"],
-            "workspace_id": aff["workspace_id"],
-            "agent_id": aff["agent_id"],
-            "intent_cluster_id": aff["intent_cluster_id"],
-            "weight": aff["weight"],
-            "confidence": aff["confidence"],
-            "sample_count": aff["sample_count"],
-            "last_updated": now,
-        })
-        count += 1
+        """), params)
 
     db.flush()
-    return count
+    return len(affinities)

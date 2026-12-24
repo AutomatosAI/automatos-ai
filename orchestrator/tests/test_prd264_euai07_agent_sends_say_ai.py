@@ -58,6 +58,7 @@ HARBOUR = "Written and sent by an AI agent on behalf of Harbour Coffee."
 UNNAMED = "Written and sent by an AI agent on behalf of the sender."
 ANA = "ana@harbourline.test"
 LETTER = "Hi Ana,\nPlease send 12 kilos of the Guji."
+ANSWERING_ANA = {"thread_id": "18f2a9c4d1e0b7a0", "recipient_email": ANA}
 EMAIL = {"recipient_email": ANA, "subject": "Spring order", "body": LETTER}
 SEND = {"action": "GMAIL_SEND_EMAIL", "params": EMAIL}
 OWNERS_CHAT = {"driving_user_id": "7", "user_id": "user_owner", "conversation_id": "chat-1", "turn_id": "t-1"}
@@ -67,7 +68,7 @@ PERSONS_OWN = {"actor_type": "user_direct", "user_id": "user_owner", "surface": 
 # The Composio actions the send gate's own tests check, the platform's email routes run and the
 # messaging and commerce toolkits agents call: every one the gate accepts names its body.
 KNOWN_SLUGS = (
-    "GMAIL_SEND_EMAIL", "gmail-send-email", "GMAIL_REPLY_TO_THREAD", "GMAIL_REPLY_TO_EMAIL", "GMAIL_FORWARD_MESSAGE",
+    "GMAIL_SEND_EMAIL", "gmail-send-email", "GMAIL_REPLY_TO_THREAD", "GMAIL_FORWARD_MESSAGE",
     "GMAIL_SEND_DRAFT", "GMAIL_FETCH_EMAILS", "GMAIL_CREATE_EMAIL_DRAFT", "GMAIL_UPDATE_DRAFT",
     "OUTLOOK_SEND_EMAIL", "OUTLOOK_REPLY_EMAIL", "OUTLOOK_SEND_DRAFT", "OUTLOOK_CREATE_DRAFT_MESSAGE",
     "OUTLOOK_CREATE_DRAFT_REPLY",
@@ -580,25 +581,25 @@ def test_the_send_route_tells_only_an_agents_request(monkeypatch, agent, body):
                          ids=["a-persons-reply", "an-agents-http-request"])
 def test_the_reply_route_tells_only_an_agents_request(monkeypatch, agent, body):
     widget_email, ctx, calls = _route(monkeypatch)
-    payload = widget_email.ReplyEmailRequest(body="<p>Thanks</p>", is_html=True)
+    payload = widget_email.ReplyEmailRequest(body="<p>Thanks</p>", is_html=True, **ANSWERING_ANA)
 
     result = asyncio.run(widget_email.reply_to_email("18f2a9c4d1e0b7a3", payload, NS(headers=_headers(agent)), ctx,
                                                      FakeDb(company="Harbour Coffee")))
 
     assert result.success is True
     (call,) = calls
-    assert call["action"] == "GMAIL_REPLY_TO_EMAIL" and call["params"]["body"] == body
+    assert call["action"] == "GMAIL_REPLY_TO_THREAD" and call["params"]["message_body"] == body
 
 
 def test_an_agents_reply_of_only_spaces_through_the_route_is_the_line_alone(monkeypatch):
     widget_email, ctx, calls = _route(monkeypatch)
-    payload = widget_email.ReplyEmailRequest(body="   ")
+    payload = widget_email.ReplyEmailRequest(body="   ", **ANSWERING_ANA)
 
     asyncio.run(widget_email.reply_to_email("18f2a9c4d1e0b7a3", payload, NS(headers=_headers(True)), ctx,
                                             FakeDb(company="Harbour Coffee")))
 
     (call,) = calls
-    assert call["params"]["body"] == HARBOUR
+    assert call["params"]["message_body"] == HARBOUR
 
 
 def test_every_http_request_an_agent_makes_says_so_whatever_headers_it_wrote():

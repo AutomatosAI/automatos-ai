@@ -11,8 +11,8 @@ Falls back gracefully to cache-miss behaviour when Redis is unavailable.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
+from collections import Counter
 from typing import Dict, List, Optional
 from uuid import UUID
 
@@ -27,6 +27,12 @@ _PREFIX_STATS = "routing:stats:"
 
 # Default TTL: 24 hours — overridden by config at init time
 _DEFAULT_TTL_SECONDS = 24 * 3600
+
+# How many keys Redis looks through per round trip of a scan (its own default is 10).
+_SCAN_COUNT = 500
+
+# How many of the most used agents the statistics list.
+_TOP_ROUTES = 10
 
 
 def _normalize_content(content: str) -> str:
@@ -181,32 +187,17 @@ class RoutingCache:
             total = hits + misses
             hit_rate = round(hits / total, 4) if total > 0 else 0.0
 
-            # Count cached decisions and group by agent_id for top routes
-            route_counts: Dict[Optional[int], int] = {}
-            size = 0
-            for key in redis_conn.scan_iter(f"{_PREFIX_DECISION}{workspace_id}:*"):
-                size += 1
-                raw = redis_conn.get(key)
-                if raw:
-                    try:
-                        decision = RoutingDecision.model_validate_json(raw)
-                        aid = decision.agent_id
-                        route_counts[aid] = route_counts.get(aid, 0) + 1
-                    except Exception:
-                        pass
-
-            top_routes = sorted(
-                route_counts.items(), key=lambda x: x[1], reverse=True
-            )[:10]
+            keys = list(redis_conn.scan_iter(f"{_PREFIX_DECISION}{workspace_id}:*", count=_SCAN_COUNT))
+            routes = self._agents_routed_to(redis_conn.mget(keys)) if keys else Counter()
 
             return {
-                "size": size,
+                "size": len(keys),
                 "hits": hits,
                 "misses": misses,
                 "hit_rate": hit_rate,
                 "top_routes": [
                     {"agent_id": agent_id, "count": count}
-                    for agent_id, count in top_routes
+                    for agent_id, count in routes.most_common(_TOP_ROUTES)
                 ],
             }
         except Exception as e:
@@ -216,6 +207,20 @@ class RoutingCache:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _agents_routed_to(stored: List[Optional[str]]) -> Counter:
+        """How many of the ``stored`` decisions name each agent; one that expired since the scan, or that cannot be
+        read, names none."""
+        agents: Counter = Counter()
+        for raw in stored:
+            if not raw:
+                continue
+            try:
+                agents[RoutingDecision.model_validate_json(raw).agent_id] += 1
+            except ValueError as e:
+                logger.warning("Routing cache holds a decision that cannot be read: %s", e)
+        return agents
 
     @staticmethod
     def _load_ttl() -> int:

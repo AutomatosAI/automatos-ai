@@ -254,6 +254,72 @@ describe('a credential opened in place', () => {
     expect(screen.getByLabelText(/^Host/)).toHaveValue('   ')
   })
 
+  it('an emptied number is no 0: a required one is refused, an optional one goes back to its default', async () => {
+    const withNumbers: CredentialType = {
+      ...TYPE,
+      schema_definition: [
+        ...TYPE.schema_definition,
+        { displayName: 'Port', name: 'port', type: 'number', required: true, default: 5432 },
+        { displayName: 'Database number', name: 'database', type: 'number', default: 0 },
+      ],
+    }
+    serve([row()])
+    api.type.mockResolvedValue(withNumbers)
+    api.get.mockResolvedValue({ ...row(), credential_data: { host: 'db.example', port: 6000, database: 4, password: STORED_VALUE } })
+    renderSection({ open: '1' })
+    const port = await screen.findByLabelText(/^Port/)
+    fireEvent.change(port, { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Database number'), { target: { value: '' } })
+    expect(port).toHaveValue(null)
+
+    const bar = screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
+    expect(await within(bar).findByRole('alert')).toHaveTextContent('Fill in the required fields: Port.')
+    expect(api.update).not.toHaveBeenCalled()
+
+    fireEvent.change(port, { target: { value: '6001' } })
+    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith(1, { credential_data: { port: 6001, database: 0 } }))
+  })
+
+  describe('an emptied number with no default', () => {
+    const LIMIT = { displayName: 'Max connections', name: 'maxConnections', type: 'number' } as const
+
+    async function emptyTheLimit(stored: Record<string, unknown>) {
+      serve([row()])
+      api.type.mockResolvedValue({ ...TYPE, schema_definition: [...TYPE.schema_definition, LIMIT] })
+      api.get.mockResolvedValue({ ...row(), ...stored })
+      renderSection({ open: '1' })
+      fireEvent.change(await screen.findByLabelText('Max connections'), { target: { value: '' } })
+      const bar = within(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID))
+      const save = () => act(async () => { fireEvent.click(bar.getByRole('button', { name: 'Save' })) })
+      await save()
+      return { bar, save }
+    }
+
+    it('is refused by name before anything is sent, and a number saves it with the other edits', async () => {
+      const { bar, save } = await emptyTheLimit({ credential_data: { host: 'db.example', maxConnections: 20, password: STORED_VALUE } })
+      expect(await bar.findByRole('alert')).toHaveTextContent('These fields cannot be saved empty: Max connections.')
+      expect(api.update).not.toHaveBeenCalled()
+
+      fireEvent.change(screen.getByLabelText('Max connections'), { target: { value: '10' } })
+      fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'db2.example' } })
+      await save()
+      await waitFor(() => expect(api.update).toHaveBeenCalledWith(1, { credential_data: { maxConnections: 10, host: 'db2.example' } }))
+    })
+
+    it('is saved empty where the values sit beside an external secret', async () => {
+      const source = { secret_name: 'prod-db' }
+      await emptyTheLimit({
+        source_kind: 'azure_key_vault', external_source_config: source, secrets_set: ['password'],
+        plain_fields: { host: 'db.example', maxConnections: '20' },
+      })
+      await waitFor(() => expect(api.update).toHaveBeenCalledWith(1, {
+        external_source_config: { ...source, plain_fields: { host: 'db.example', maxConnections: null } },
+      }))
+    })
+  })
+
   it('asks before leaving the section with an unsaved non-secret change', async () => {
     serve([row()])
     renderSection({ open: '1', extra: <a href="/settings/profile">Profile</a> })

@@ -82,9 +82,38 @@ class TestSetPolicyValidation:
             ap.set_approval_policy(None, "ws", policy="banana")
 
 
+class TestTheCountdownsRange:
+    def test_zero_is_accepted_and_less_is_not(self):
+        from pydantic import ValidationError
+
+        from api.missions import ApprovalPolicyRequest
+
+        assert ApprovalPolicyRequest(auto_proceed_after_seconds=0).auto_proceed_after_seconds == 0
+        with pytest.raises(ValidationError):
+            ApprovalPolicyRequest(auto_proceed_after_seconds=-1)
+
+
 # --------------------------------------------------------------------------- #
-# Integration — countdown fires + cancelable
+# Integration — countdown is set and turned off, fires + cancelable
 # --------------------------------------------------------------------------- #
+
+@pytest.mark.integration
+def test_zero_turns_a_countdown_off_and_null_leaves_it(db_session, seed_workspace):
+    from types import SimpleNamespace
+
+    from api.missions import ApprovalPolicyRequest, set_mission_approval_policy
+
+    ctx = SimpleNamespace(workspace_id=uuid.UUID(seed_workspace()))
+
+    def _put(**fields):
+        saved = set_mission_approval_policy(body=ApprovalPolicyRequest(**fields), ctx=ctx, db=db_session)
+        assert ap.load_approval_policy(db_session, ctx.workspace_id) == saved
+        return saved["auto_proceed_after_seconds"]
+
+    assert _put(auto_proceed_after_seconds=30) == 30
+    assert _put(policy=ap.ALWAYS_ASK) == 30
+    assert _put(auto_proceed_after_seconds=0) is None
+
 
 @pytest.mark.integration
 def test_countdown_auto_proceeds_when_elapsed(db_session, seed_workspace):

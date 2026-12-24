@@ -30,7 +30,7 @@ Sources: [orchestrator/core/routing/engine.py:4-15]()
 
 Tier 0 handles an explicitly supplied `agent_id` or `workflow_id`. The router’s tier documentation identifies these as user overrides. [orchestrator/core/routing/engine.py:7-10]() The F149 tests construct a `RequestEnvelope` with `override_agent_id` and verify that the router returns a decision for an agent in the request workspace, but drops an override targeting an agent in another workspace. [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:51-55](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:82-88]()
 
-The provided code excerpt does not show the override implementation inside `_route_through_tiers()`. Consequently, this page describes the override’s documented tier position and tested workspace behavior, not unshown parsing or precedence details. [orchestrator/core/routing/engine.py:7-15](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:69-88]()
+`_tier0_override()` turns `override_agent_id` into an `agent` decision, or else `override_workflow_id` into a `workflow` decision, with confidence 1.0. [orchestrator/core/routing/engine.py:199-214]()
 
 ### RequestEnvelope and Override Path
 
@@ -40,18 +40,17 @@ The provided code excerpt does not show the override implementation inside `_rou
 flowchart TD
     Request["RequestEnvelope"]
     Route["UniversalRouter.route()"]
-    Tiers["_route_through_tiers()"]
     Override["Tier 0: agent_id or workflow_id override"]
-    Cache["Tier 1: RoutingCache"]
+    SourceRule["Tier 2a: routing_rules"]
 
-    Request --> Route --> Tiers --> Override --> Cache
+    Request --> Route --> Override --> SourceRule
 ```
 
-Sources: [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:80-95]()
+Sources: [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:106-160]()
 
-After the tier chain returns, `UniversalRouter.route()` applies two chat-specific guards. `_chat_never_routes_to_a_session()` converts a chat route to a CLI/session agent into `orchestrate`, because that agent is not activated in the chat runtime. `_chat_never_routes_to_a_refused_model()` similarly converts a chat route to `orchestrate` when the selected agent’s model is unavailable. Both guards are scoped to `ChannelSource.CHATBOT`; the session guard’s documentation notes that other router consumers may legitimately route to a session agent. [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routing/engine.py:97-134](), [orchestrator/core/routing/engine.py:135-152]()
+`UniversalRouter.route()` returns the first decision a tier makes. `_within_workspace()` checks each one before it counts: a decision that names an agent or playbook of another workspace is dropped, and the next tier runs. [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
-Sources: [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routing/engine.py:97-134](), [orchestrator/core/routing/engine.py:135-152]()
+Sources: [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182](), [orchestrator/core/routing/engine.py:199-214]()
 
 ---
 
@@ -61,7 +60,9 @@ Sources: [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routi
 
 ### Cache Lookup Position
 
-**Diagram: Cache precedes rules and trigger subscriptions**
+The cache is read after the source rules (2a) and the trigger subscriptions (2b), so a source rule or trigger a person sets up decides the very next message it matches. The keyword rules (2c) run after the cache and semantic matching (2.5). Creating or deleting a rule clears the workspace's cached answers, so an earlier answer does not stand in a new keyword rule's way; the rule then applies when semantic matching finds no candidate. [orchestrator/core/routing/engine.py:121-150]()
+
+**Diagram: Source rules and trigger subscriptions precede the cache**
 
 ```mermaid
 flowchart TD
@@ -73,7 +74,7 @@ flowchart TD
     Trigger["Tier 2b: TriggerSubscription"]
     Later["Tier 2.5 and later"]
 
-    Envelope --> Router --> Override --> Cache --> SourceRule --> Trigger --> Later
+    Envelope --> Router --> Override --> SourceRule --> Trigger --> Cache --> Later
 ```
 
 Sources: [orchestrator/core/routing/engine.py:4-15]()

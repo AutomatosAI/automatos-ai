@@ -92,11 +92,6 @@ def agent_environment(inherited: Optional[Mapping[str, str]] = None) -> Dict[str
     return {name: "" for name in names if not _kept_for_agent(name)}
 
 
-def has_model_auth() -> bool:
-    """True iff a model credential is configured for the SDK subprocess."""
-    return bool(model_auth_env())
-
-
 def workspace_root() -> Path:
     """The workspace mount root (``WORKSPACE_VOLUME_PATH``, default ``/workspaces``).
 

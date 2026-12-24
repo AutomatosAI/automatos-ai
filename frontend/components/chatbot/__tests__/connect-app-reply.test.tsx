@@ -43,9 +43,9 @@ function reply(parts: readonly unknown[] = [TEXT], extra: Record<string, unknown
   return { id: 'a1', role: 'assistant', content: TEXT.text, parts, ...extra } as unknown as ChatMessage
 }
 
-function renderReply(message: ChatMessage, isReadonly = false) {
+function renderReply(message: ChatMessage) {
   return render(
-    <MessageWithReceipts chatId="c1" message={message} isReadonly={isReadonly}
+    <MessageWithReceipts chatId="c1" message={message}
       setMessages={vi.fn() as never} regenerate={vi.fn()} />,
   )
 }
@@ -139,9 +139,8 @@ describe('no card', () => {
     expect(screen.queryByTestId('connect-app-card')).toBeNull()
   })
 
-  it('on a user message, or on a read-only chat', () => {
+  it('on a user message', () => {
     renderReply({ id: 'u1', role: 'user', content: 'hi', parts: [GMAIL_PART] } as unknown as ChatMessage)
-    renderReply(reply([TEXT, GMAIL_PART]), true)
     expect(screen.queryByTestId('connect-app-card')).toBeNull()
   })
 })

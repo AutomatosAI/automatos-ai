@@ -27,13 +27,14 @@ from config import config
 from core.security.room_turn import in_a_later_room_run
 from core.security.surface import as_the_workspaces_own
 from core.workspaces.audit_capture import changes_to, record_new
-from services.budgets.errors import stopped_by_limit
 from services.schedule_util import next_run as _util_next_run
+from services.scheduled_task_endings import (
+    UNPAID, close_a_skipped_one_shot, follow_up_waits_at_the_limit, pause_reason, record_failure, said_by_the_run,
+)
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
-    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, RUN_FAILED, count_the_run,
-    made_by_a_key, not_done_at_the_limit, one_shot_time,
-    request_error, schedule_error, scheduled_message, skipped_for_credits, skipped_while_paused, tell_the_chat,
-    ticket_for,
+    DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run,
+    made_by_a_key, one_shot_time, request_error, schedule_error, scheduled_message, skipped_for_credits,
+    skipped_while_paused, tell_the_chat, ticket_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -461,8 +462,12 @@ class ScheduledTaskService:
                 logger.warning("[ScheduledTask] Task %d not found or not active", task_id)
                 return
             if skipped_for_credits(db, task, task_id):
+                close_a_skipped_one_shot(db, task, task_id, UNPAID)
                 return
             if skipped_while_paused(db, task, task_id):
+                close_a_skipped_one_shot(db, task, task_id, pause_reason(db, task))
+                return
+            if follow_up_waits_at_the_limit(db, task, task_id):  # before the run is counted: it is not used up
                 return
 
             logger.info(
@@ -475,17 +480,10 @@ class ScheduledTaskService:
                 db.commit()
             await ScheduledTaskService._deliver(db, task, task_id)
 
-        except Exception as e:
-            logger.error("[ScheduledTask] Task %d execution failed: %s", task_id, e, exc_info=True)
-            db.execute(
-                text("""
-                    UPDATE agent_scheduled_tasks
-                    SET last_error = :error, updated_at = NOW()
-                    WHERE id = :id
-                """),
-                {"id": task_id, "error": RUN_FAILED},
-            )
-            db.commit()
+        except Exception:  # noqa: BLE001 — a scheduler job: the row says the run failed, the log says why
+            logger.exception("[ScheduledTask] Task %d execution failed", task_id)
+            db.rollback()  # the failed statement may have left the transaction refusing every other one
+            record_failure(db, task_id)
         finally:
             db.close()
 
@@ -610,21 +608,7 @@ class ScheduledTaskService:
                 use_memory=True,
             )
 
-            llm_text = ""
-            if isinstance(result, dict):
-                llm_text = (
-                    result.get("result")
-                    or result.get("response")
-                    or result.get("output")
-                    or ""
-                )
-            if stopped_by_limit(result):  # PRD-307: not done, and the conversation hears why
-                llm_text = not_done_at_the_limit(db, task_id, result)
-            else:
-                logger.info(
-                    "[ScheduledTask] Agent %d completed task: %s",
-                    agent_id, str(llm_text)[:200],
-                )
+            llm_text = said_by_the_run(db, task_id, agent_id, result)
 
             # PRD-205 S6: the output is DELIVERED, not discarded (the PRD-77
             # defect: this used to be a 200-char logger.info and nothing

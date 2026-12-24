@@ -129,3 +129,32 @@ def test_at_debug_the_sdks_and_credential_handling_write_no_debug_line(log_forma
         assert "APP-DEBUG-282" in written, "DEBUG is on"
         assert "SDK-WARNING-282" in written and "CREDENTIAL-INFO-282" in written
         assert "HELD-DEBUG-282" not in written and "CREDENTIAL-DEBUG-282" not in written
+
+
+SCHEDULED = """
+import asyncio, logging
+from datetime import datetime, timedelta, timezone
+from apscheduler.executors.base import run_job
+from core.monitoring.automatos_logging import setup_logging
+setup_logging(service='quiet-scheduler-test', enable_relay=False)
+class Job:
+    id, args, kwargs, misfire_grace_time, func = 'tick', (), {}, 60, staticmethod(lambda: None)
+    def __str__(self):
+        return 'tick'
+class Broken(Job):
+    func = staticmethod(lambda: 1 / 0)
+now = datetime.now(timezone.utc)
+run_job(Job(), 'default', [now], 'apscheduler.executors.default')
+run_job(Job(), 'default', [now - timedelta(minutes=5)], 'apscheduler.executors.default')
+run_job(Broken(), 'default', [now], 'apscheduler.executors.default')
+"""
+
+
+def test_a_scheduled_run_that_went_well_is_not_logged_and_a_missed_or_failed_one_is():
+    env = {k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL")}
+    done = subprocess.run([sys.executable, "-W", "ignore", "-c", SCHEDULED], cwd=ORCH, env=env, capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "Running job" not in done.stderr and "executed successfully" not in done.stderr
+    assert 'Run time of job "tick" was missed' in done.stderr
+    assert 'Job "tick" raised an exception' in done.stderr and "ZeroDivisionError" in done.stderr

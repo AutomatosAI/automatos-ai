@@ -23,6 +23,7 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from core.music_credit import deliverable_credit
+from modules.socials.copy_limits import trim_at_word
 
 # A post names a handful of files; more than this is not media to credit.
 MAX_MEDIA_IDS = 100
@@ -79,6 +80,11 @@ def _extra(raw: Any) -> Dict[str, Any]:
     return {}
 
 
+def row_credit(row: Any) -> Optional[str]:
+    """The credit line a ``deliverables`` row's file asks for, if any (``row.extra``)."""
+    return deliverable_credit(_extra(row.extra))
+
+
 def media_credits(db: Any, workspace_id: Any, media: Any) -> List[str]:
     """The credit lines the music of ``media``'s Deliverables asks for, in media order, each once."""
     ids = media_deliverable_ids(media)
@@ -102,6 +108,29 @@ def _credited(text: Any, lines: Sequence[str]) -> Any:
     if not missing:
         return text
     return "\n\n".join(([body] if body else []) + missing)
+
+
+def trim_keeping_credits(text: str, limit: int, lines: Iterable[str]) -> str:
+    """``text`` cut at a word to at most ``limit`` characters, its credit ``lines`` never cut.
+
+    The lines sit at the end of the copy, where a cut falls first, and the licence asks
+    for them: the words before them make the room. Lines that do not fit even alone come
+    back whole, over the limit, so the channel refuses the post rather than publishing it
+    without its credit.
+    """
+    if len(text) <= limit:
+        return text
+    trimmed = trim_at_word(text, max(limit, 0))
+    held = [line for line in dict.fromkeys(lines) if line and line in text]
+    if all(line in trimmed for line in held):
+        return trimmed
+    words = text
+    for line in held:
+        words = words.replace(line, "")
+    credit = "\n\n".join(held)
+    room = limit - len(credit) - len("\n\n")
+    body = trim_at_word(words.strip(), room) if room > 0 else ""
+    return f"{body}\n\n{credit}" if body else credit
 
 
 def with_credits(copy: Any, lines: Iterable[str]) -> Any:

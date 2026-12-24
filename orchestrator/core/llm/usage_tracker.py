@@ -127,16 +127,18 @@ def _rate_from_static_map(model_id: str) -> Optional[Tuple[float, float]]:
 
 
 def _rate_from_openrouter_cache(db, model_id: str) -> Optional[Tuple[float, float]]:
-    """The OpenRouter catalogue cache prices per TOKEN; per 1k here."""
+    """The OpenRouter catalogue cache prices per TOKEN; per 1k here. None when the model is not listed, or
+    is listed with no price of its own: OpenRouter's router models, whose price is empty, or -1 in a row an
+    older sync wrote."""
     try:
         from core.models.openrouter_cache import OpenRouterModelCache
 
         row = _cache_row(db, OpenRouterModelCache, model_id)
     except Exception:
         return None
-    if row is None:
+    if row is None or any(price is None or price < 0 for price in (row.prompt_cost, row.completion_cost)):
         return None
-    return float(row.prompt_cost or 0) * 1000.0, float(row.completion_cost or 0) * 1000.0
+    return float(row.prompt_cost) * 1000.0, float(row.completion_cost) * 1000.0
 
 
 def _has_price(row: Any) -> bool:

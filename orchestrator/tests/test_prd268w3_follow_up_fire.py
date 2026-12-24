@@ -327,6 +327,21 @@ def test_a_model_failure_is_an_error_run_the_row_stays_completed_and_no_job_is_r
     assert len(_messages(team, team.chat)) == 2 and team.announced == []
 
 
+def test_a_suggestion_recorded_before_the_turn_failed_still_reaches_the_person(team, monkeypatch):
+    from services.proactive import loop
+
+    follow_up_id = _schedule(team)
+    suggest = _call(SUGGEST, {"title": "Sign the Lisbon lease today", "detail": "The landlord may pull out.",
+                              "evidence": [{"type": "follow_up", "id": str(follow_up_id)}],
+                              "proposed_action": {"kind": "chat"}})
+    monkeypatch.setattr(loop, "MAX_COST_USD", 0.0015)  # the first call is inside it, the second is past it
+    team.llm = FakeLLM([_reply(suggest, _call("platform_no_such_read", {}, "call_2")), _reply(content=SAID)])
+    _fire(team, follow_up_id)
+    [run] = _one(team, "SELECT id, outcome, suggestions FROM proactive_runs WHERE workspace_id = CAST(:w AS uuid)")
+    assert (run.outcome, run.suggestions) == ("error", 1)
+    assert team.delivered == [(run.id, "error")] and len(_messages(team, team.chat)) == 2
+
+
 def test_a_post_that_does_not_land_is_an_error(team, monkeypatch):
     from services import chat_messenger
 
@@ -374,6 +389,15 @@ def test_a_paused_person_is_skipped_with_no_model_call(team):
     s.commit()
     _fire(team, follow_up_id)
     assert (_run(team).outcome, _run(team).error_class) == ("skipped_paused", "paused") and team.llm.calls == []
+
+
+def test_at_the_spending_limit_a_follow_up_is_not_used_up(team, monkeypatch):
+    monkeypatch.setattr("services.budgets.holds.limit_reached", lambda db, workspace_id: "The daily limit is reached.")
+    follow_up_id = _schedule(team)
+    _fire(team, follow_up_id)
+    assert tuple(_row(team, follow_up_id)) == ("active", 0)  # the person's list shows it, missed
+    assert team.llm.calls == [] and _one(team, "SELECT id FROM proactive_runs "
+                                               "WHERE workspace_id = CAST(:w AS uuid)") == []
 
 
 def test_a_removed_member_is_skipped_with_no_model_call(team):

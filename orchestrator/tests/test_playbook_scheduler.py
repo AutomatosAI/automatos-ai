@@ -366,10 +366,11 @@ class TestFirePlaybook:
 
     @pytest.mark.asyncio
     async def test_fire_playbook_concurrency_blocked(self, mock_playbook):
-        """Concurrency limit reached -> rolls back execution, does not launch."""
+        """Concurrency limit reached -> no execution row is made, nothing launches, the owner is told."""
         svc = PlaybookSchedulerService()
         mock_sched = MagicMock()
         svc._scheduler = mock_sched
+        svc._notify_schedule_skipped = AsyncMock()
 
         mock_db, db_module = _make_db_mock(first_result=mock_playbook)
         mock_launch = MagicMock()
@@ -384,9 +385,9 @@ class TestFirePlaybook:
         with patch.dict(sys.modules, _lazy_import_patches(db_module, extra)):
             await svc._fire_playbook(mock_playbook.id, str(mock_playbook.workspace_id))
 
-        # Pending execution added then deleted (commit for both add and rollback)
-        mock_db.add.assert_called_once()
-        mock_db.delete.assert_called_once()
+        mock_db.add.assert_not_called()
+        mock_db.delete.assert_not_called()
+        svc._notify_schedule_skipped.assert_awaited_once()
         # Never launched
         mock_launch.assert_not_called()
 

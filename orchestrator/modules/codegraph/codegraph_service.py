@@ -10,34 +10,46 @@ import asyncio
 import os
 import re
 import ast
-import json
-import hashlib
 import logging
 import tempfile
 import shutil
+import threading
 from array import array
 from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from core.security.git_sanitizer import validate_git_url, validate_branch
 from core.workspaces.audit_capture import changes_to, record_new
 from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from modules.codegraph.github_auth import GITHUB_HOST, resolve_github_token
-from modules.codegraph.map_store import MapChange, embedding_column_size, write_map
+from modules.codegraph.map_store import MapChange, embedding_column_size, hold_off_writes, write_map
+from modules.codegraph.repository_scan import RepositoryScan, read_code_file, scan_repository
 from services.native_github import inject_clone_token
 from dataclasses import dataclass
 import time
 
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-from openai import OpenAI
 
 from modules.codegraph.query_log import log_query
 
 logger = logging.getLogger(__name__)
 
 EMBEDDING_BATCH = 100  # symbols in one call to the embedding provider
+DEFAULT_BRANCH = "main"  # a project stored without a branch was cloned from it
+WRITE_POLL_SECONDS = 0.5  # between two looks at whether a write of the project's map has ended
+
+# The table holds every project's symbols. MATERIALIZED: the project's own are read first and then ranked, so
+# that no vector index can answer with the nearest symbols of other projects, which the filter then drops.
+_NEAREST_SYMBOLS = text("""
+    WITH mine AS MATERIALIZED (
+        SELECT id, symbol_type, name, qualified_name, file_path, line_number, signature, docstring, code_snippet,
+               embedding <=> CAST(:embedding AS vector) AS distance
+        FROM codegraph_symbols
+        WHERE project_id = :project_id AND embedding IS NOT NULL
+    )
+    SELECT *, 1 - distance AS similarity FROM mine ORDER BY distance LIMIT :limit
+""")
 
 
 @dataclass
@@ -71,6 +83,18 @@ class ParseResult:
     file_hash: str
     lines_of_code: int
     language: str
+
+
+def _clone_into(folder: str, clone_url: str, options: Dict[str, Any], abandoned: threading.Event) -> None:
+    """Run ``git clone``. Blocking: call it in a thread. A cancelled run sets ``abandoned`` and removes the
+    folder without waiting for git, so what git wrote after that is removed here."""
+    from git import Repo
+
+    try:
+        Repo.clone_from(clone_url, folder, **options)
+    finally:
+        if abandoned.is_set():
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class CodeGraphService:
@@ -149,7 +173,8 @@ class CodeGraphService:
             branch: Branch to index (default: main)
             auth_token: GitHub auth token for private repos; blank uses the one ``workspace_id``
                 may use (``github_auth.resolve_github_token``)
-            exclude_patterns: Additional patterns to exclude
+            exclude_patterns: Additional patterns to exclude, stored with the project; None uses the ones
+                stored with it (``repository_scan.is_excluded`` says what a pattern matches)
             replace_all: Parse every file again, not only the changed ones
             
         Returns:
@@ -162,202 +187,153 @@ class CodeGraphService:
             auth_token = await resolve_github_token(workspace_id, github_url)
 
         logger.info(f"Starting GitHub indexing: {project_name} from {github_url}")
-        # Check if project already exists in this workspace
-        existing = self.db.execute(
-            text("SELECT id, status, updated_at FROM codegraph_projects WHERE name = :name AND workspace_id = :workspace_id"),
-            {"name": project_name, "workspace_id": workspace_id}
-        ).fetchone()
-        
-        if existing and existing.status == 'indexing':
-            # If project is stuck in indexing, reset it to allow re-indexing
-            # This handles cases where previous indexing failed or was interrupted
-            logger.warning(f"Project '{project_name}' is stuck in 'indexing' state. Resetting to allow re-indexing.")
-            self.db.execute(
-                text("UPDATE codegraph_projects SET status = 'pending' WHERE id = :id"),
-                {"id": existing.id}
-            )
-            self.db.commit()
-        
-        # Create or update project record
-        existing_hashes: Dict[str, str] = {}
-        if existing:
-            project_id = existing.id
-            # PRD-62: Incremental indexing — load existing file hashes for comparison
-            try:
-                rows = self.db.execute(
-                    text("SELECT file_path, file_hash FROM codegraph_files WHERE project_id = :id"),
-                    {"id": project_id}
-                ).fetchall()
-                existing_hashes = {r.file_path: r.file_hash for r in rows}
-                logger.info(f"Loaded {len(existing_hashes)} existing file hashes for incremental indexing")
-                # Vectors of another size are cleared by the write, those of unchanged files too
-                replace_all = replace_all or self._embedding_size_changed()
-            except Exception:
-                logger.exception("Could not read the stored map of project %s to compare with", project_id)
-
-            self.db.execute(
-                text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
-                {"id": project_id}
-            )
-        else:
-            result = self.db.execute(
-                text("""
-                    INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, exclude_patterns, workspace_id)
-                    VALUES (:name, 'github', :url, :branch, 'indexing', CAST(:excludes AS json), :workspace_id)
-                    RETURNING id
-                """),
-                {
-                    "name": project_name,
-                    "url": github_url,
-                    "branch": branch,
-                    "excludes": json.dumps(exclude_patterns or []),
-                    "workspace_id": workspace_id
-                }
-            )
-            project_id = result.fetchone()[0]
-            record_new(self.db, "codegraph_projects", id=project_id)
-
-        self.db.commit()
+        project_id, excludes, stored_hashes, size_changed = await self._start_run(
+            project_name, github_url, branch, exclude_patterns, workspace_id)
+        replace_all = replace_all or size_changed
 
         try:
-            # Clone repository to temp directory
-            repo_path = await self._clone_github_repo(github_url, branch, auth_token)
-            
-            # Merge exclude patterns
-            all_excludes = self.default_excludes + (exclude_patterns or [])
-
-            # Discover files first so we can log the count
-            discovered_files = self._discover_files(repo_path, all_excludes)
-            logger.info(f"[CodeGraph] Discovered {len(discovered_files)} code files to parse in {project_name}")
-
-            # Parse files
-            symbols_data = []
-            relationships_data = []
-            files_data = []
-            total_files = 0
-
-            skipped_files = 0
-            discovered_paths = set()
-
-            for file_path in discovered_files:
-                try:
-                    rel_path = os.path.relpath(file_path, repo_path)
-                    discovered_paths.add(rel_path)
-
-                    # PRD-62: Incremental indexing — skip unchanged files
-                    if existing_hashes and not replace_all:
-                        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                            content_check = f.read()
-                        new_hash = hashlib.sha256(content_check.encode()).hexdigest()
-                        if existing_hashes.get(rel_path) == new_hash:
-                            skipped_files += 1
-                            total_files += 1
-                            continue
-
-                    parse_result = await self._parse_file(file_path, repo_path)
-
-                    if parse_result:
-                        # Store file metadata
-                        files_data.append({
-                            "project_id": project_id,
-                            "file_path": rel_path,
-                            "file_hash": parse_result.file_hash,
-                            "file_size": os.path.getsize(file_path),
-                            "lines_of_code": parse_result.lines_of_code,
-                            "language": parse_result.language,
-                            "workspace_id": workspace_id
-                        })
-                        
-                        # Store symbols
-                        for symbol in parse_result.symbols:
-                            symbols_data.append({
-                                "project_id": project_id,
-                                "symbol_type": symbol.symbol_type,
-                                "name": symbol.name,
-                                "qualified_name": symbol.qualified_name,
-                                "file_path": rel_path,
-                                "line_number": symbol.line_number,
-                                "signature": symbol.signature,
-                                "docstring": symbol.docstring,
-                                "code_snippet": symbol.code_snippet,
-                                "metadata": symbol.metadata,
-                                "workspace_id": workspace_id
-                            })
-                        
-                        # NEW: Store relationships
-                        for rel in parse_result.relationships:
-                            relationships_data.append({
-                                "project_id": project_id,
-                                "from_symbol": rel.from_symbol,
-                                "to_symbol": rel.to_symbol,
-                                "relationship_type": rel.relationship_type,
-                                "metadata": rel.metadata,
-                                "workspace_id": workspace_id
-                            })
-                        
-                        total_files += 1
-
-                        if total_files % 100 == 0:
-                            logger.info(f"[CodeGraph] Parsed {total_files} files, {len(symbols_data)} symbols, {len(relationships_data)} relationships so far...")
-
-                except Exception as e:
-                    logger.warning(f"Failed to parse {file_path}: {e}")
-                    continue
-            
-            if skipped_files:
-                logger.info(f"Incremental indexing: skipped {skipped_files} unchanged files, re-parsed {total_files - skipped_files} changed files")
-
-            logger.info(f"[CodeGraph] Parsing complete: {total_files} files, {len(symbols_data)} symbols, {len(relationships_data)} relationships. Storing to DB...")
-
-            if replace_all and discovered_files and not files_data:
+            scan = await self._read_repository(
+                github_url, branch, auth_token, excludes=excludes,
+                known_hashes={} if replace_all else stored_hashes,
+                owner={"project_id": project_id, "workspace_id": workspace_id},
+            )
+            if replace_all and scan.paths and not scan.files:
                 raise ValueError("None of the repository's code files could be read")
 
             # The slow calls come before the write, so its one transaction waits on nothing outside the
             # database. It runs in a thread, on its own session: a run cancelled meanwhile cannot cut it short.
             change = MapChange(
-                project_id=project_id, files=files_data, symbols=symbols_data,
-                vectors=await self._embed_symbols(symbols_data),
-                vector_size=self._wanted_embedding_dimension(), relationships=relationships_data,
-                gone_paths=sorted(set(existing_hashes) - discovered_paths), total_files=total_files,
+                project_id=project_id, files=scan.files, symbols=scan.symbols,
+                vectors=await self._embed_symbols(scan.symbols),
+                vector_size=self._wanted_embedding_dimension(), relationships=scan.relationships,
+                gone_paths=sorted(set(stored_hashes) - scan.paths), total_files=scan.total_files,
                 started_at=start_time, replace_all=replace_all,
             )
-            actual_symbols, actual_relationships = await asyncio.to_thread(write_map, change)
+            symbol_count, link_count = await asyncio.to_thread(write_map, change)
             duration = time.time() - start_time
-
-            # Cleanup temp directory
-            shutil.rmtree(repo_path, ignore_errors=True)
-
-            logger.info(f"✅ Indexed {project_name}: {total_files} files, {actual_symbols} symbols, {actual_relationships} relationships in {duration:.1f}s")
-
+            logger.info(f"✅ Indexed {project_name}: {scan.total_files} files, {symbol_count} symbols, {link_count} relationships in {duration:.1f}s")
             return {
                 "project_id": project_id,
                 "project_name": project_name,
-                "total_files": total_files,
-                "total_symbols": actual_symbols,
+                "total_files": scan.total_files,
+                "total_symbols": symbol_count,
                 "duration_seconds": round(duration, 2),
                 "status": "success"
             }
-            
         except (Exception, asyncio.CancelledError) as e:
-            # Rollback any failed transaction before trying the status update
-            try:
-                self.db.rollback()
-            except Exception:
-                pass
-            try:
-                # Only while it is still this run's: a cancelled run's write goes on, and has the last word
-                self.db.execute(
-                    text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
-                         "WHERE id = :id AND status = 'indexing'"),
-                    {"id": project_id}
-                )
-                self.db.commit()
-            except Exception as update_err:
-                logger.warning(f"Could not mark project as failed: {update_err}")
-
+            self._mark_failed(project_id)
             logger.error(f"Failed to index {project_name}: {e!r}", exc_info=True)
             raise
-    
+
+    async def _start_run(
+        self, project_name: str, github_url: str, branch: str,
+        exclude_patterns: Optional[List[str]], workspace_id: Optional[str],
+    ) -> Tuple[int, List[str], Dict[str, str], bool]:
+        """Mark the project as being indexed, and store it first when it is new.
+
+        Its id, the exclude patterns the run uses, the stored hash of each of its files, and whether the
+        stored vectors have another size than the embeddings now have.
+        """
+        existing = self.db.execute(
+            text("SELECT id, source_url, branch, exclude_patterns FROM codegraph_projects "
+                 "WHERE name = :name AND workspace_id = :workspace_id"),
+            {"name": project_name, "workspace_id": workspace_id}
+        ).fetchone()
+        if existing:
+            excludes = await self._keep_settings(existing, github_url, branch, exclude_patterns)
+            stored_hashes, size_changed = self._stored_map(existing.id)
+            self.db.execute(
+                text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
+                {"id": existing.id}
+            )
+            self.db.commit()
+            return existing.id, excludes, stored_hashes, size_changed
+
+        excludes = list(exclude_patterns or [])
+        project_id = self.db.execute(
+            text("""
+                INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, exclude_patterns, workspace_id)
+                VALUES (:name, 'github', :url, :branch, 'indexing', CAST(:excludes AS text[]), :workspace_id)
+                RETURNING id
+            """),
+            {"name": project_name, "url": github_url, "branch": branch, "excludes": excludes,
+             "workspace_id": workspace_id}
+        ).fetchone()[0]
+        record_new(self.db, "codegraph_projects", id=project_id)
+        self.db.commit()
+        return project_id, excludes, {}, False
+
+    def _stored_map(self, project_id: int) -> Tuple[Dict[str, str], bool]:
+        """The stored hash of each of the project's files, and whether the stored vectors have another size
+        than the embeddings now have: the write clears those, the ones of unchanged files too."""
+        stored_hashes: Dict[str, str] = {}
+        try:
+            rows = self.db.execute(
+                text("SELECT file_path, file_hash FROM codegraph_files WHERE project_id = :id"),
+                {"id": project_id}
+            ).fetchall()
+            stored_hashes = {row.file_path: row.file_hash for row in rows}
+            return stored_hashes, self._embedding_size_changed()
+        except Exception:
+            logger.exception("Could not read the stored map of project %s to compare with", project_id)
+            return stored_hashes, False
+
+    async def _keep_settings(
+        self, project: Any, github_url: str, branch: str, exclude_patterns: Optional[List[str]],
+    ) -> List[str]:
+        """Store the repository and branch this run reads, which are the ones a push then re-indexes, and
+        the exclude patterns, which it returns: the given ones, or the stored ones when the caller names none
+        (a re-index, a push)."""
+        stored = (public_source_url(project.source_url), project.branch or DEFAULT_BRANCH,
+                  list(project.exclude_patterns or []))
+        url, branch, excludes = wanted = (
+            github_url, branch or stored[1], stored[2] if exclude_patterns is None else list(exclude_patterns))
+        if wanted == stored:
+            return excludes
+        # ``changes_to`` locks the row, and would hold the event loop up for as long as a write goes on
+        while not hold_off_writes(self.db, project.id):
+            await asyncio.sleep(WRITE_POLL_SECONDS)
+        with changes_to(self.db, "codegraph_projects", id=project.id):
+            self.db.execute(
+                text("UPDATE codegraph_projects SET source_url = :url, branch = :branch, "
+                     "exclude_patterns = CAST(:excludes AS text[]) WHERE id = :id"),
+                {"id": project.id, "url": url, "branch": branch, "excludes": excludes}
+            )
+        return excludes
+
+    def _mark_failed(self, project_id: int) -> None:
+        """Mark the project's run as failed, in a transaction of its own. Best-effort: the run's own error
+        is the one its caller raises."""
+        try:
+            self.db.rollback()
+            # Only while it is still this run's: a cancelled run's write goes on, and has the last word
+            self.db.execute(
+                text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                     "WHERE id = :id AND status = 'indexing'"),
+                {"id": project_id}
+            )
+            self.db.commit()
+        except Exception:  # noqa: BLE001 — logged; the caller raises what stopped the run
+            logger.exception("Could not mark project %s as failed", project_id)
+
+    async def _read_repository(
+        self, github_url: str, branch: str, auth_token: Optional[str], *,
+        excludes: List[str], known_hashes: Dict[str, str], owner: Dict[str, Any],
+    ) -> RepositoryScan:
+        """Clone the repository, read it in a thread, and remove the clone, whatever happened."""
+        repo_path = await self._clone_github_repo(github_url, branch, auth_token)
+        stopped = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                scan_repository, repo_path,
+                extensions={ext for extensions in self.language_extensions.values() for ext in extensions},
+                excludes=[*self.default_excludes, *excludes],
+                parse_file=self._parse_file, known_hashes=known_hashes, owner=owner, stopped=stopped,
+            )
+        finally:
+            stopped.set()  # first: a cancelled run's thread would go on reading files that are being removed
+            await asyncio.to_thread(shutil.rmtree, repo_path, ignore_errors=True)
+
     async def _clone_github_repo(
         self,
         github_url: str,
@@ -369,8 +345,6 @@ class CodeGraphService:
         PRD-70 FIX-01: Validates URL (HTTPS + domain allowlist) and branch
         name before cloning to prevent command injection and SSRF.
         """
-        from git import Repo
-
         # --- PRD-70 FIX-01: Validate URL and branch ---
         ok, err = validate_git_url(github_url)
         if not ok:
@@ -382,6 +356,7 @@ class CodeGraphService:
                 raise ValueError(f"Invalid branch name: {err}")
 
         temp_dir = tempfile.mkdtemp(prefix="codegraph_")
+        abandoned = threading.Event()
 
         try:
             # Use auth URL for clone but keep it out of logs
@@ -398,15 +373,15 @@ class CodeGraphService:
                 clone_kwargs["branch"] = branch
 
             # Run blocking git clone in thread pool to avoid blocking event loop
-            loop = asyncio.get_event_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: Repo.clone_from(clone_url, temp_dir, **clone_kwargs)
-            )
+            await asyncio.to_thread(_clone_into, temp_dir, clone_url, clone_kwargs, abandoned)
 
             logger.info(f"Clone complete: {temp_dir}")
             return temp_dir
 
+        except asyncio.CancelledError:
+            abandoned.set()
+            await asyncio.to_thread(shutil.rmtree, temp_dir, ignore_errors=True)
+            raise
         except Exception as e:
             shutil.rmtree(temp_dir, ignore_errors=True)
             # git echoes the authed clone URL (https://<token>@github.com/…) in its
@@ -416,54 +391,14 @@ class CodeGraphService:
                 detail = detail.replace(f"{auth_token}@", "***@").replace(auth_token, "***")
             raise ValueError(f"Failed to clone repository {safe_url}: {detail}")
     
-    def _discover_files(self, root_dir: str, exclude_patterns: List[str]) -> List[str]:
-        """Discover all code files in directory"""
-        files = []
-        root_path = Path(root_dir)
-        
-        # Get all supported extensions
-        valid_extensions = []
-        for extensions in self.language_extensions.values():
-            valid_extensions.extend(extensions)
-        
-        for file_path in root_path.rglob('*'):
-            if not file_path.is_file():
-                continue
-            
-            # Check extension
-            if file_path.suffix not in valid_extensions:
-                continue
-            
-            # Check exclude patterns
-            rel_path = str(file_path.relative_to(root_path))
-            if any(self._matches_pattern(rel_path, pattern) for pattern in exclude_patterns):
-                continue
-            
-            files.append(str(file_path))
-        
-        return files
-    
-    def _matches_pattern(self, path: str, pattern: str) -> bool:
-        """Check if path matches exclude pattern"""
-        # Simple pattern matching
-        if '*' in pattern:
-            pattern_regex = pattern.replace('.', '\\.').replace('*', '.*')
-            return re.match(pattern_regex, path) is not None
-        else:
-            return pattern in path
-    
-    async def _parse_file(self, file_path: str, repo_root: str) -> Optional[ParseResult]:
+    def _parse_file(self, file_path: str, repo_root: str) -> Optional[ParseResult]:
         """Parse a single file and extract symbols.
 
         Uses tree-sitter parser (14+ languages) when available,
         falls back to legacy Python AST / regex parsers.
         """
         try:
-            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                content = f.read()
-
-            # Calculate file hash
-            file_hash = hashlib.sha256(content.encode()).hexdigest()
+            content, file_hash = read_code_file(file_path)
             lines_of_code = len([line for line in content.split('\n') if line.strip()])
 
             extension = Path(file_path).suffix
@@ -947,11 +882,7 @@ class CodeGraphService:
         limit: int = 10,
         workspace_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Semantic search over codegraph_symbols via the in-DB pgvector index.
-
-        PRD-165 S4 (Q34): standardised on the pgvector path; the
-        EnhancedVectorStore wrapper was removed from codegraph.
-        """
+        """The symbols of one project whose meaning is nearest to the query, ranked exactly."""
         start_time = time.time()
         
         # Get project ID
@@ -968,32 +899,11 @@ class CodeGraphService:
         # Generate query embedding
         query_embedding = await self.embedding_manager.generate_embedding(query)
         
-        # PRD-165 S4 (Q34): the in-DB pgvector query is the single semantic path.
         # Validate embedding values are numeric and build safe string for parameterized query
         embedding_str = '[' + ','.join(str(float(v)) for v in query_embedding) + ']'
 
-        # Semantic search using parameterized query with CAST for the embedding vector
-        search_query = text("""
-            SELECT
-                id,
-                symbol_type,
-                name,
-                qualified_name,
-                file_path,
-                line_number,
-                signature,
-                docstring,
-                code_snippet,
-                1 - (embedding <=> CAST(:embedding AS vector)) as similarity
-            FROM codegraph_symbols
-            WHERE project_id = :project_id
-                AND embedding IS NOT NULL
-            ORDER BY embedding <=> CAST(:embedding AS vector)
-            LIMIT :limit
-        """)
-        
         results = self.db.execute(
-            search_query,
+            _NEAREST_SYMBOLS,
             {"project_id": project_id, "limit": limit, "embedding": embedding_str}
         ).fetchall()
         
@@ -1187,7 +1097,8 @@ class CodeGraphService:
         
         Args:
             project_name: Name of the project
-            symbol: Qualified symbol name (e.g., "module.py::ClassName::method")
+            symbol: Qualified symbol name (e.g., "module.py::method"), or a short name; the answer's
+                ``root_symbol`` is the qualified name it stands for
             depth: How many levels to traverse (1-5)
             direction: 'outgoing' (calls made), 'incoming' (callers), 'both'
         """
@@ -1214,36 +1125,13 @@ class CodeGraphService:
             if current_symbol in visited or level > depth:
                 continue
             
-            visited.add(current_symbol)
-            
-            # Get symbol details — try qualified_name first, fall back to name
-            symbol_info = self.db.execute(
-                text("""
-                    SELECT id, symbol_type, name, qualified_name, file_path, line_number
-                    FROM codegraph_symbols
-                    WHERE project_id = :project_id AND qualified_name = :symbol
-                    LIMIT 1
-                """),
-                {"project_id": project_id, "symbol": current_symbol}
-            ).fetchone()
-
-            if not symbol_info:
-                # Fallback: match by name (user may type just "AgentFactory" not "path::AgentFactory")
-                symbol_info = self.db.execute(
-                    text("""
-                        SELECT id, symbol_type, name, qualified_name, file_path, line_number
-                        FROM codegraph_symbols
-                        WHERE project_id = :project_id AND name = :symbol
-                        LIMIT 1
-                    """),
-                    {"project_id": project_id, "symbol": current_symbol}
-                ).fetchone()
-
-            if not symbol_info:
+            symbol_info = self._find_symbol(project_id, current_symbol)
+            # The root may have been asked for by its short name: nodes and edges use the qualified one
+            if not symbol_info or symbol_info.qualified_name in visited:
                 continue
+            visited.add(symbol_info.qualified_name)
             
-            # Add node
-            node = {
+            nodes.append({
                 "id": str(symbol_info.id),
                 "symbol": symbol_info.qualified_name,
                 "name": symbol_info.name,
@@ -1251,59 +1139,16 @@ class CodeGraphService:
                 "file": symbol_info.file_path,
                 "line": symbol_info.line_number,
                 "level": level
-            }
-            nodes.append(node)
+            })
             
-            # Get relationships
-            if direction in ["outgoing", "both"]:
-                # Get symbols this one calls
-                outgoing = self.db.execute(
-                    text("""
-                        SELECT s.qualified_name, r.relationship_type
-                        FROM codegraph_relationships r
-                        JOIN codegraph_symbols s ON r.to_symbol_id = s.id
-                        WHERE r.from_symbol_id = :symbol_id
-                          AND r.relationship_type IN ('calls', 'imports', 'extends')
-                    """),
-                    {"symbol_id": symbol_info.id}
-                ).fetchall()
-                
-                for rel in outgoing:
-                    edges.append({
-                        "from": current_symbol,
-                        "to": rel.qualified_name,
-                        "type": rel.relationship_type
-                    })
-                    
-                    if level < depth:
-                        queue.append((rel.qualified_name, level + 1))
-            
-            if direction in ["incoming", "both"]:
-                # Get symbols that call this one
-                incoming = self.db.execute(
-                    text("""
-                        SELECT s.qualified_name, r.relationship_type
-                        FROM codegraph_relationships r
-                        JOIN codegraph_symbols s ON r.from_symbol_id = s.id
-                        WHERE r.to_symbol_id = :symbol_id
-                          AND r.relationship_type IN ('calls', 'imports', 'extends')
-                    """),
-                    {"symbol_id": symbol_info.id}
-                ).fetchall()
-                
-                for rel in incoming:
-                    edges.append({
-                        "from": rel.qualified_name,
-                        "to": current_symbol,
-                        "type": rel.relationship_type
-                    })
-                    
-                    if level < depth:
-                        queue.append((rel.qualified_name, level + 1))
+            for edge, neighbour in self._edges_of(symbol_info, direction):
+                edges.append(edge)
+                if level < depth:
+                    queue.append((neighbour, level + 1))
         
         return {
             "project": project_name,
-            "root_symbol": symbol,
+            "root_symbol": nodes[0]["symbol"] if nodes else symbol,
             "depth": depth,
             "direction": direction,
             "node_count": len(nodes),
@@ -1311,6 +1156,59 @@ class CodeGraphService:
             "nodes": nodes,
             "edges": edges
         }
+
+    def _find_symbol(self, project_id: int, symbol: str) -> Any:
+        """The symbol with this qualified name, else one with this name (a person may type just
+        "AgentFactory" and not "path::AgentFactory"), or None."""
+        found = self.db.execute(
+            text("""
+                SELECT id, symbol_type, name, qualified_name, file_path, line_number
+                FROM codegraph_symbols
+                WHERE project_id = :project_id AND qualified_name = :symbol
+                LIMIT 1
+            """),
+            {"project_id": project_id, "symbol": symbol}
+        ).fetchone()
+        return found or self.db.execute(
+            text("""
+                SELECT id, symbol_type, name, qualified_name, file_path, line_number
+                FROM codegraph_symbols
+                WHERE project_id = :project_id AND name = :symbol
+                LIMIT 1
+            """),
+            {"project_id": project_id, "symbol": symbol}
+        ).fetchone()
+
+    def _edges_of(self, symbol: Any, direction: str) -> List[Tuple[Dict[str, Any], str]]:
+        """The symbol's edges in ``direction``, each with the qualified name at its other end."""
+        edges: List[Tuple[Dict[str, Any], str]] = []
+        if direction in ["outgoing", "both"]:
+            called = self.db.execute(
+                text("""
+                    SELECT s.qualified_name, r.relationship_type
+                    FROM codegraph_relationships r
+                    JOIN codegraph_symbols s ON r.to_symbol_id = s.id
+                    WHERE r.from_symbol_id = :symbol_id
+                      AND r.relationship_type IN ('calls', 'imports', 'extends')
+                """),
+                {"symbol_id": symbol.id}
+            ).fetchall()
+            edges += [({"from": symbol.qualified_name, "to": rel.qualified_name, "type": rel.relationship_type},
+                       rel.qualified_name) for rel in called]
+        if direction in ["incoming", "both"]:
+            callers = self.db.execute(
+                text("""
+                    SELECT s.qualified_name, r.relationship_type
+                    FROM codegraph_relationships r
+                    JOIN codegraph_symbols s ON r.from_symbol_id = s.id
+                    WHERE r.to_symbol_id = :symbol_id
+                      AND r.relationship_type IN ('calls', 'imports', 'extends')
+                """),
+                {"symbol_id": symbol.id}
+            ).fetchall()
+            edges += [({"from": rel.qualified_name, "to": symbol.qualified_name, "type": rel.relationship_type},
+                       rel.qualified_name) for rel in callers]
+        return edges
 
     # ── PRD-62: Architecture Analysis (US-007) ────────────────────────
 

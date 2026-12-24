@@ -5,14 +5,14 @@ Plugin Content Cache Service
 Redis caching layer for frequently accessed plugin content from S3.
 Wraps MarketplaceS3Service with Redis get/set to reduce S3 latency.
 
-Cache key format: plugin_content:{slug}:{version}
+Cache keys: plugin_manifest:{slug}:{version} and plugin_files:{slug}:{version}:{path}
 TTL: configurable via PLUGIN_CACHE_TTL_SECONDS env var (default 1 hour)
 Graceful fallback: if Redis unavailable, fetches directly from S3.
 """
 
 import json
 import logging
-from typing import Dict, Optional
+from typing import Optional
 
 from redis.exceptions import RedisError
 
@@ -23,7 +23,6 @@ class PluginContentCache:
     """Redis-backed cache that wraps MarketplaceS3Service for plugin content."""
 
     # Key prefixes
-    CONTENT_PREFIX = "plugin_content:"
     MANIFEST_PREFIX = "plugin_manifest:"
     FILES_PREFIX = "plugin_files:"
 
@@ -116,48 +115,6 @@ class PluginContentCache:
     # Public API
     # ------------------------------------------------------------------
 
-    async def get_plugin_content(
-        self, slug: str, version: str
-    ) -> Dict[str, str]:
-        """Return all plugin files as ``{relative_path: content}``.
-
-        Checks Redis first; falls back to S3 on miss and populates cache.
-        """
-        cache_key = f"{self.CONTENT_PREFIX}{slug}:{version}"
-
-        # 1. Try cache
-        cached = self._cache_get(cache_key)
-        if cached is not None:
-            try:
-                logger.debug("Plugin content cache HIT for %s@%s", slug, version)
-                return json.loads(cached)
-            except (json.JSONDecodeError, TypeError):
-                # Corrupt cache entry — fall through to S3
-                self._cache_delete(cache_key)
-
-        # 2. Fetch from S3
-        logger.debug("Plugin content cache MISS for %s@%s — fetching from S3", slug, version)
-        s3 = self._get_s3()
-        file_keys = await s3.list_plugin_files(slug, version)
-
-        prefix = f"plugins/{slug}/{version}/"
-        files: Dict[str, str] = {}
-        for key in file_keys:
-            try:
-                content = await s3.get_file(key)
-                relative = key[len(prefix):] if key.startswith(prefix) else key
-                files[relative] = content
-            except Exception as file_err:
-                logger.warning("Could not read S3 file %s: %s", key, file_err)
-
-        # 3. Populate cache
-        try:
-            self._cache_set(cache_key, json.dumps(files))
-        except Exception as e:
-            logger.warning("Failed to cache plugin content for %s@%s: %s", slug, version, e)
-
-        return files
-
     async def get_manifest(self, slug: str, version: str) -> Optional[dict]:
         """Return parsed manifest.json, cached in Redis.
 
@@ -214,38 +171,6 @@ class PluginContentCache:
         self._cache_set(cache_key, content)
 
         return content
-
-    def invalidate_plugin(self, slug: str, version: str) -> None:
-        """Clear all cached content for a plugin version.
-
-        Should be called when a plugin is updated or deleted.
-        """
-        r = self._get_redis()
-        if r is None:
-            return
-
-        patterns = [
-            f"{self.CONTENT_PREFIX}{slug}:{version}",
-            f"{self.MANIFEST_PREFIX}{slug}:{version}",
-            f"{self.FILES_PREFIX}{slug}:{version}:*",
-        ]
-
-        try:
-            # Direct key deletes for content and manifest
-            r.delete(
-                f"{self.CONTENT_PREFIX}{slug}:{version}",
-                f"{self.MANIFEST_PREFIX}{slug}:{version}",
-            )
-
-            # Scan for individual file keys (pattern match)
-            file_pattern = f"{self.FILES_PREFIX}{slug}:{version}:*"
-            keys = list(r.scan_iter(file_pattern))
-            if keys:
-                r.delete(*keys)
-
-            logger.info("Invalidated plugin cache for %s@%s (%d file keys)", slug, version, len(keys))
-        except RedisError as e:
-            logger.warning("Failed to invalidate plugin cache for %s@%s: %s", slug, version, e)
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,8 @@
  * PRD-297 Wave 2 (US-202) — Settings → Modules shows when a module's tool pack is waiting for a
  * workspace credential, both on the list row and inside the opened module's State card.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -35,7 +36,10 @@ vi.mock('sonner', () => ({ toast }))
 import { packsWaitingCredentialSentence } from '@/lib/modules/labels'
 import { MODULE_ID, moduleRow } from '@/lib/modules/__tests__/module-row-fixture'
 
+import { ModulePackCredentials } from '../module-pack-credentials'
 import { openSearch, renderModules } from './modules-fixtures'
+
+const APP_STALE_MS = 60_000
 
 describe('Module tool pack waiting for a credential (PRD-297 US-202)', () => {
   beforeEach(() => {
@@ -79,6 +83,38 @@ describe('Module tool pack waiting for a credential (PRD-297 US-202)', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith('/api/partner-packs/modhub/credential', { credential_id: 42 })
     })
+  })
+
+  it('says so when the credentials did not load, and Retry reads them again', async () => {
+    api.getModules.mockResolvedValue([moduleRow({
+      state: 'on', on: { value: true, reason: null }, packs_waiting_credential: [{ name: 'modhub', title: 'Module Hub' }],
+    })])
+    let down = true
+    api.get.mockImplementation(async () => {
+      if (down) throw new Error('offline')
+      return { connections: [{ id: 42, name: 'Prod Hub Key' }] }
+    })
+    nav.search = openSearch(MODULE_ID)
+    renderModules()
+    const failed = within(await screen.findByTestId('module-pack-credentials-failed'))
+    expect(failed.getByRole('alert')).toHaveTextContent('credentials did not load')
+    expect(screen.queryByLabelText('Credential for Module Hub')).toBeNull()
+    down = false
+    fireEvent.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('option', { name: 'Prod Hub Key' })).toBeInTheDocument()
+  })
+
+  it('offers a credential added since the module was last open, even within the app’s one-minute staleTime', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: APP_STALE_MS, retry: false } } })
+    const open = () => render(
+      <QueryClientProvider client={client}><ModulePackCredentials packs={[{ name: 'modhub', title: 'Module Hub' }]} /></QueryClientProvider>,
+    )
+    const first = open()
+    await screen.findByRole('option', { name: 'Prod Hub Key' })
+    first.unmount()
+    api.get.mockResolvedValue({ connections: [{ id: 42, name: 'Prod Hub Key' }, { id: 43, name: 'New Hub Key' }] })
+    open()
+    expect(await screen.findByRole('option', { name: 'New Hub Key' })).toBeInTheDocument()
   })
 
   it('shows no waiting note once all packs have credentials', async () => {

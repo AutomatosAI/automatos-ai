@@ -35,12 +35,15 @@ not already), so of two calls at once one rebuilds and the other is answered tha
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.database.read_release import release_if_read_only
 from core.security.surface import as_the_workspaces_own, server_key_principal, server_key_turn
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,17 @@ REPROCESSED = "Document '{name}' reprocessed: its chunks and embeddings were mad
 FILENAME_MAX = 255  # documents.filename and documents.original_filename are String(255)
 FILENAME_TOO_LONG = f"A document's filename is at most {FILENAME_MAX} characters. Nothing was uploaded."
 UPLOAD_FAILED = "The document could not be uploaded."
+# The note of when it started is the ingestion's own (modules/rag/ingestion/document_status), written with
+# the claim: a document whose worker stops before the ingestion begins is released an hour after it too.
+_CLAIM = text("""
+    UPDATE documents
+    SET status = 'processing',
+        doc_metadata = CAST((CASE WHEN jsonb_typeof(CAST(doc_metadata AS jsonb)) = 'object'
+                                  THEN CAST(doc_metadata AS jsonb) ELSE CAST('{}' AS jsonb) END)
+                            || jsonb_build_object('processing_since', CAST(:now AS text)) AS json)
+    WHERE id = :document_id AND workspace_id = CAST(:workspace_id AS uuid)
+      AND status IS DISTINCT FROM 'processing'
+""")
 
 
 def uploader() -> str:
@@ -100,19 +114,12 @@ async def rebuilt_in_place(db: Session, workspace_id: UUID, document: Any) -> Di
 
 def claimed(db: Session, workspace_id: UUID, document_id: int) -> bool:
     """Whether this call claimed the document for its rebuild: one statement sets its status to ``processing``
-    where it is not already, and commits; False, with nothing changed, when another call holds it. The pipeline
-    replaces the status when it finishes. ``POST /api/documents/{id}/reprocess`` and the reprocess-all loop
-    (``services.document_reprocess_all``) claim the same way."""
-    from sqlalchemy import or_, update
-
-    from core.models import Document
-
-    claim = (update(Document)
-             .where(Document.id == document_id, Document.workspace_id == workspace_id,
-                    or_(Document.status.is_(None), Document.status != PROCESSING))
-             .values(status=PROCESSING)
-             .execution_options(synchronize_session=False))
-    if db.execute(claim).rowcount != 1:
+    where it is not already, notes when, and commits; False, with nothing changed, when another call holds it.
+    The pipeline replaces the status when it finishes. ``POST /api/documents/{id}/reprocess`` and the
+    reprocess-all loop (``services.document_reprocess_all``) claim the same way."""
+    row = {"document_id": document_id, "workspace_id": str(workspace_id),
+           "now": datetime.now(timezone.utc).isoformat()}
+    if db.execute(_CLAIM, row).rowcount != 1:
         return False
     db.commit()
     return True
@@ -122,13 +129,14 @@ async def _rebuilt(db: Session, workspace_id: UUID, document: Any, previous_stat
     """Run the rebuild (the pipeline writes the row's status and chunk count), and answer how it went."""
     from api import documents
 
+    source = (document.id, document.file_path, document.filename)
+    release_if_read_only(db)  # no connection is held while the document is read and embedded
     try:
         with as_the_workspaces_own():
             rebuilt = await documents._reprocess_from_source(
-                documents.get_document_manager(str(workspace_id)), document.id, document.file_path,
-                document.filename)
+                documents.get_document_manager(str(workspace_id)), *source)
     except Exception:
-        logger.exception("[PlatformExecutor] Reprocess failed for document %s", document.id)
+        logger.exception("[PlatformExecutor] Reprocess failed for document %s", source[0])
         document.status = FAILED
         db.commit()
         return {"success": False, "error": REPROCESS_FAILED}

@@ -56,7 +56,8 @@ vi.mock('@/components/deliverables/socials/studio/socials-post-view', () => ({
   SocialsPostView: ({ post }: { post: any }) => <article aria-label={`Post: ${post.title}`} />,
 }))
 
-import { SocialsStudio } from '@/components/deliverables/socials/studio/studio-shell'
+import { apiClient } from '@/lib/api-client'
+import { POSTS_FAILED, SocialsStudio } from '@/components/deliverables/socials/studio/studio-shell'
 import { parseSocialsRoute, socialsHref } from '@/components/deliverables/socials/studio/studio-route'
 
 function post(id: string, status: string, title = id) {
@@ -182,6 +183,30 @@ describe('the Socials Studio shell', () => {
     expect(within(nav()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Calendar', 'Queue', 'Plans', 'Posted'])
     expect(screen.queryByRole('button', { name: 'New plan' })).toBeNull()
     expect(screen.queryByRole('button', { name: /New post/ })).toBeNull()
+  })
+})
+
+describe('when the posts cannot be read', () => {
+  it.each(['queue', 'calendar'])('the %s view says so, never that nothing waits, and Try again reads them', async (view) => {
+    vi.mocked(apiClient.listSocialPosts).mockRejectedValueOnce(new Error('offline'))
+    state.search = `tab=socials&view=${view}`
+    renderStudio()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(POSTS_FAILED)
+    expect(alert).toHaveTextContent('offline')
+    expect(screen.queryByText('Nothing is waiting for your approval.')).toBeNull()
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await within(nav()).findByText('2 posts need you')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a new post can still be written', async () => {
+    vi.mocked(apiClient.listSocialPosts).mockRejectedValueOnce(new Error('offline'))
+    renderStudio()
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: /New post/ }))
+    expect(screen.getByTestId('post-page')).toHaveTextContent('new')
   })
 })
 

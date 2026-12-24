@@ -8,7 +8,8 @@ had 6 entries lifetime. These tests pin the new contract:
 1. A non-temporal query returns the relevant row by MEANING (vector match on
    the L2 mirror, hydrated from live Postgres rows, resonance-ranked).
 2. The router launches L2 recall on every non-live-data turn — the
-   ``is_temporal`` gate is gone (temporal queries keep the window'd listing).
+   ``is_temporal`` gate is gone. A question about a time lists the rows of
+   that time, whatever words they hold.
 3. Recall results pass the PRD-185 S11 injection guard: sub-floor and
    noise-typed rows (playbook summaries, heartbeat digests) never reach the
    bundle.
@@ -24,6 +25,7 @@ import asyncio
 import os
 import pathlib
 import sys
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -39,6 +41,7 @@ if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
 import modules.memory.unified_memory_service as ums_mod  # noqa: E402
+from core.security.memory_audience import memory_reader  # noqa: E402
 from modules.memory.context_router import ContextRouter  # noqa: E402
 from modules.memory.unified_memory_service import UnifiedMemoryService  # noqa: E402
 
@@ -109,18 +112,18 @@ def test_l2_semantic_recall_touches_rows():
     row = _row("r1", "fact")
     svc = _service_with_semantic_l2([_hit("r1", 0.8)], [row])
     asyncio.run(svc.search_short_term_semantic(WS, "fact query"))
-    svc.touch_short_term.assert_awaited_once_with("r1")
+    svc.touch_short_term.assert_awaited_once_with(WS, ["r1"])
 
 
 # ---------------------------------------------------------------------------
 # 2. The router runs L2 recall every turn (gate is gone)
 # ---------------------------------------------------------------------------
 
-def _fake_router_service(semantic_rows):
+def _fake_router_service(semantic_rows, by_time=None):
     fake = MagicMock()
     fake.get_session = AsyncMock(return_value=None)
     fake.search_long_term = AsyncMock(return_value=[])
-    fake.search_short_term = AsyncMock(return_value=[])
+    fake.get_short_term_by_time = AsyncMock(return_value=by_time or [])
     fake.search_short_term_semantic = AsyncMock(return_value=semantic_rows)
     fake.get_all_daily_logs = AsyncMock(return_value=[])
     return fake
@@ -141,16 +144,50 @@ def test_l2_recall_runs_every_turn(monkeypatch):
     )
 
     fake.search_short_term_semantic.assert_awaited_once()
-    fake.search_short_term.assert_not_awaited()  # no temporal signal, no ILIKE path
+    fake.get_short_term_by_time.assert_not_awaited()  # the question names no time
     assert [m["id"] for m in bundle.temporal_results] == ["r1"]
 
 
-def test_temporal_query_keeps_windowed_listing(monkeypatch):
-    fake = _fake_router_service([])
-    _retrieve(ContextRouter(), fake, "what did we discuss last week?", monkeypatch)
+def test_a_question_about_a_time_recalls_what_was_said_then(monkeypatch):
+    said = _row("r1", "User: can the launch move?\n\nAssistant: Yes, to Thursday.", "transcript")
+    fake = _fake_router_service([], by_time=[said])
+    before = datetime.now(timezone.utc)
+    bundle = _retrieve(ContextRouter(), fake, "what did we discuss yesterday?", monkeypatch)
 
-    fake.search_short_term.assert_awaited_once()
+    (workspace, start, end), kwargs = fake.get_short_term_by_time.await_args
+    assert workspace == WS and kwargs["limit"] <= 50
+    assert start.date() == end.date()  # yesterday, not the last 24 hours
+    assert start.date() in {(moment - timedelta(days=1)).date() for moment in (before, datetime.now(timezone.utc))}
     fake.search_short_term_semantic.assert_not_awaited()
+    assert [m["id"] for m in bundle.temporal_results] == ["r1"]
+
+
+def test_the_conversation_that_asks_about_a_time_is_named_to_be_left_out(monkeypatch):
+    fake = _fake_router_service([])
+    monkeypatch.setattr(ums_mod, "get_unified_memory_service", lambda: fake)
+    asyncio.run(ContextRouter().retrieve_context(
+        workspace_id=WS, agent_id=1, query="what did we discuss today?", conversation_id="this-chat"))
+    assert fake.get_short_term_by_time.await_args.kwargs["except_conversation"] == "this-chat"
+
+
+@pytest.mark.parametrize("reader", [frozenset({"sales"}), frozenset()], ids=["labelled", "with no label"])
+def test_a_run_that_may_not_read_everything_gets_no_listing_by_time(monkeypatch, reader):
+    """A listed row says nothing of whom it is for; the semantic mirror does, and is filtered by it."""
+    fake = _fake_router_service([_row("r1", "User: the sales call")], by_time=[_row("r2", "User: the payroll")])
+    with memory_reader(reader):
+        bundle = _retrieve(ContextRouter(), fake, "what did we discuss today?", monkeypatch)
+
+    fake.get_short_term_by_time.assert_not_awaited()
+    assert [m["id"] for m in bundle.temporal_results] == ["r1"]
+
+
+def test_a_conversation_longer_than_the_budget_is_cut_not_dropped():
+    long = {"id": "long", "content": "x" * 500, "metadata": {}}
+    kept, text = ContextRouter._memories_to_text([long, {"id": "next", "content": "short"}], token_budget=25)
+
+    assert [m["id"] for m in kept] == ["long"]
+    assert text == f"- {kept[0]['content']}" and len(text) == 100
+    assert len(long["content"]) == 500  # the row itself is left as it was
 
 
 # ---------------------------------------------------------------------------

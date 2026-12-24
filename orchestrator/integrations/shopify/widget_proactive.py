@@ -71,10 +71,9 @@ async def _resolve_graph_related_products(
         return []  # No seed (cart/checkout/collection page) — nothing to traverse
 
     try:
-        from modules.knowledge.graph_service import GraphifyService
+        from modules.knowledge.graph_service import get_graph_service
 
-        gs = GraphifyService()
-        graph = await gs.load_graph(workspace_id)
+        graph = await get_graph_service().load_graph(workspace_id)
         if graph is None:
             return []
 
@@ -169,10 +168,9 @@ async def _resolve_cart_recommendations(
         return []
 
     try:
-        from modules.knowledge.graph_service import GraphifyService
+        from modules.knowledge.graph_service import get_graph_service
 
-        gs = GraphifyService()
-        graph = await gs.load_graph(workspace_id)
+        graph = await get_graph_service().load_graph(workspace_id)
         if graph is None:
             return []
 

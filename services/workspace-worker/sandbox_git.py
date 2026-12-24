@@ -20,6 +20,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from git_step_outcome import renews_login
 from sandbox_client import (
     SANDBOX_WORKDIR,
     SandboxUnavailableError,
@@ -48,6 +49,8 @@ _SCP_URL_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+$")
 _REMOTE_URL_PREFIXES = ("https://", "ssh://")
 _UPSTREAM_FLAGS = frozenset({"-u", "--set-upstream"})
 _EMPTY_BUNDLE = "empty bundle"
+NOTHING_TO_MERGE = "The repository is at a tag or a commit, not on a branch: there is nothing to merge.\n"
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 _REDUCED_FORMS = {
     "push": "git push [-u] [origin] [<branch>|HEAD]",
     "pull": "git pull [origin] [<branch>]",
@@ -130,8 +133,8 @@ class SandboxGit:
     async def _sync_mirror(self, repo_rel: str, url: Optional[str] = None) -> Result:
         """Bring the worker's bare mirror of this repository up to date with its remote.
 
-        ``url`` comes only from a clone request (checked by ``guard_remote``). Fetch,
-        pull and push pass none and use the URL the mirror recorded at clone time,
+        ``url`` comes only from a clone request (checked by ``guard_remote``). Fetch, pull
+        and push pass none and use the URL the mirror recorded from the last such request,
         never the container's ``origin``, which the container can point anywhere.
         """
         mirror = mirror_path(self.ws, _mirror_key(repo_rel))
@@ -154,12 +157,27 @@ class SandboxGit:
             "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
         ])
 
-    async def _guard_recorded_remote(self, mirror: Path) -> None:
-        """Check the mirror's recorded remote again: its name may resolve elsewhere now."""
+    async def _recorded_remote(self, mirror: Path) -> str:
         recorded = await run_host_git(self.ws, ["-C", str(mirror), "remote", "get-url", "origin"], allow_local=True)
         if recorded["exit_code"] != 0:
             raise GitTransferError("The worker's copy of this repository has no remote.")
-        await guard_remote(str(recorded["stdout"]).strip())
+        return str(recorded["stdout"]).strip()
+
+    async def _guard_recorded_remote(self, mirror: Path) -> None:
+        """Check the mirror's recorded remote again: its name may resolve elsewhere now."""
+        await guard_remote(await self._recorded_remote(mirror))
+
+    async def _renewed_url(self, repo_rel: str, url: Optional[str]) -> Optional[str]:
+        """``url``, checked, when it only brings the recorded remote another login; else None.
+
+        The token of the first clone may have expired since. The address of another
+        repository never replaces the one this mirror was made from.
+        """
+        mirror = mirror_path(self.ws, _mirror_key(repo_rel))
+        if url is None or not mirror.exists() or not renews_login(url, await self._recorded_remote(mirror)):
+            return None
+        await guard_remote(validate_remote_url(url))
+        return url
 
     async def _hand_in(self, repo_rel: str) -> Result:
         """Copy every mirror ref into the container's ``refs/remotes/origin/*`` via a bundle."""
@@ -178,9 +196,9 @@ class SandboxGit:
             discard(scratch)
             remove_bundle(self.ws, name)
 
-    async def _fetch_into_box(self, cwd: Optional[str]) -> Tuple[str, Result]:
+    async def _fetch_into_box(self, cwd: Optional[str], url: Optional[str] = None) -> Tuple[str, Result]:
         repo_rel = await self._repo_root(cwd)
-        synced = await self._sync_mirror(repo_rel)
+        synced = await self._sync_mirror(repo_rel, await self._renewed_url(repo_rel, url))
         if synced["exit_code"] != 0:
             return repo_rel, synced
         return repo_rel, await self._hand_in(repo_rel)
@@ -226,21 +244,30 @@ class SandboxGit:
             return _failed(f"Invalid repository name: {repo_name}")
         return await self._guarded(self._clone(url, branch, repo_name))
 
-    async def _pull(self, cwd: Optional[str], branch: Optional[str]) -> Result:
-        repo_rel, fetched = await self._fetch_into_box(cwd)
+    async def _pull(self, cwd: Optional[str], branch: Optional[str], url: Optional[str]) -> Result:
+        repo_rel, fetched = await self._fetch_into_box(cwd, url)
         if fetched["exit_code"] != 0:
             return fetched
         if branch:
             checked_out = await self._box(["git", "checkout", validate_branch(branch)], repo_rel)
             if checked_out["exit_code"] != 0:
                 return checked_out
-        current = branch or await self._box_value(["git", "symbolic-ref", "--short", "HEAD"], repo_rel)
-        return await self._box(["git", "merge", "--no-edit", f"refs/remotes/origin/{validate_branch(current)}"],
+        head = await self._box(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], repo_rel)
+        if head["exit_code"] == 1 and (branch or url):
+            return {"exit_code": 0, "stdout": "", "stderr": NOTHING_TO_MERGE}
+        if head["exit_code"] != 0:
+            raise GitTransferError(str(head["stderr"]).strip() or "The repository is not on a branch.")
+        current = validate_branch(str(head["stdout"]).strip())
+        return await self._box(["git", "merge", "--no-edit", f"refs/remotes/origin/{current}"],
                                repo_rel, timeout=300)
 
-    async def pull(self, cwd: Optional[str], branch: Optional[str] = None) -> Result:
-        """Fetch through the mirror, then merge ``origin/<branch>`` inside the container."""
-        return await self._guarded(self._pull(cwd, branch))
+    async def pull(self, cwd: Optional[str], branch: Optional[str] = None, url: Optional[str] = None) -> Result:
+        """Fetch through the mirror, then merge ``origin/<branch>`` inside the container.
+
+        ``url`` is the address of a clone request that found its repository already here. A
+        tag or a commit the caller named, or a clone left at one, has nothing to merge.
+        """
+        return await self._guarded(self._pull(cwd, branch, url))
 
     async def _fetch(self, cwd: Optional[str]) -> Result:
         _, fetched = await self._fetch_into_box(cwd)
@@ -251,7 +278,10 @@ class SandboxGit:
         return await self._guarded(self._fetch(cwd))
 
     async def _bundle_out(self, repo_rel: str, branch: str) -> Optional[Path]:
-        """Have the container bundle its new commits on ``branch``; None if there are none."""
+        """Have the container bundle its new commits on ``branch``; None if there are none.
+
+        New means on no remote branch, whichever it is (``_push_existing``).
+        """
         name = new_bundle_name()
         try:
             made = await self._box([
@@ -266,18 +296,49 @@ class SandboxGit:
         finally:
             remove_bundle(self.ws, name)
 
+    async def _in_mirror(self, repo_rel: str, *args: str) -> Result:
+        """Run git in the worker's mirror of this repository, without going to the remote."""
+        mirror = str(mirror_path(self.ws, _mirror_key(repo_rel)))
+        return await run_host_git(self.ws, ["-C", mirror, *args], allow_local=True)
+
+    async def _track(self, repo_rel: str, branch: str, commit: str) -> None:
+        """Tell the container that the remote's ``branch`` is at ``commit``."""
+        await self._box(["git", "update-ref", f"refs/remotes/origin/{branch}", commit], repo_rel)
+
     async def _push_bundle(self, repo_rel: str, branch: str, bundle: Path) -> Result:
+        ref = f"refs/heads/{branch}"
+        try:
+            loaded = await self._in_mirror(repo_rel, "fetch", str(bundle), f"+{ref}:{ref}")
+        finally:
+            discard(bundle)
+        return await self._push_ref(repo_rel, branch) if loaded["exit_code"] == 0 else loaded
+
+    async def _push_ref(self, repo_rel: str, branch: str) -> Result:
+        """Push the mirror's ``branch`` to the remote, which refuses anything but a fast-forward."""
         mirror = str(mirror_path(self.ws, _mirror_key(repo_rel)))
         ref = f"refs/heads/{branch}"
-        loaded = await run_host_git(self.ws, ["-C", mirror, "fetch", str(bundle), f"+{ref}:{ref}"], allow_local=True)
-        if loaded["exit_code"] != 0:
-            return loaded
         pushed = await run_host_git(self.ws, ["-C", mirror, "push", "origin", f"{ref}:{ref}"])
         if pushed["exit_code"] == 0:
-            sha = await run_host_git(self.ws, ["-C", mirror, "rev-parse", ref])
-            await self._box(["git", "update-ref", f"refs/remotes/origin/{branch}", str(sha["stdout"]).strip()],
-                            repo_rel)
+            sha = await self._in_mirror(repo_rel, "rev-parse", ref)
+            await self._track(repo_rel, branch, str(sha["stdout"]).strip())
         return pushed
+
+    async def _push_existing(self, repo_rel: str, branch: str) -> Result:
+        """Push a ``branch`` whose commits are all on some remote branch already.
+
+        There is nothing to bundle, but the remote's own ``branch`` may be elsewhere or not
+        exist yet, so the mirror's is moved to the container's commit and pushed.
+        """
+        ref = f"refs/heads/{branch}"
+        commit = await self._box_value(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"], repo_rel)
+        if not _COMMIT_RE.match(commit):
+            raise GitTransferError(f"Could not read the commit {branch} is at.")
+        remote_at = await self._in_mirror(repo_rel, "rev-parse", "--verify", "--quiet", ref)
+        if str(remote_at["stdout"]).strip() == commit:
+            await self._track(repo_rel, branch, commit)
+            return {"exit_code": 0, "stdout": "", "stderr": "Everything up-to-date\n"}
+        moved = await self._in_mirror(repo_rel, "update-ref", ref, commit)
+        return await self._push_ref(repo_rel, branch) if moved["exit_code"] == 0 else moved
 
     async def _push(self, cwd: Optional[str], branch: Optional[str], set_upstream: bool) -> Result:
         repo_rel = await self._repo_root(cwd)
@@ -287,11 +348,9 @@ class SandboxGit:
             return synced
         bundle = await self._bundle_out(repo_rel, branch)
         if bundle is None:
-            return {"exit_code": 0, "stdout": "", "stderr": "Everything up-to-date\n"}
-        try:
+            pushed = await self._push_existing(repo_rel, branch)
+        else:
             pushed = await self._push_bundle(repo_rel, branch, bundle)
-        finally:
-            discard(bundle)
         if pushed["exit_code"] == 0 and set_upstream:
             await self._box(["git", "branch", f"--set-upstream-to=origin/{branch}", branch], repo_rel)
         return pushed

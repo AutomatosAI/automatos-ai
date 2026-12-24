@@ -198,7 +198,7 @@ class AntigravityAdapter(PresetAdapter):
 
     # ── launch ──────────────────────────────────────────────────────────────
     def prepare(self, ctx: LaunchContext) -> Prepared:
-        from ..policy import platform_secret_roots
+        from ..policy import protected_platform_roots
 
         state_dir = ctx.state_dir or ctx.session_dir.parent.parent
         plugin_dir = plugin_root_for(state_dir, ctx.task_id)
@@ -208,7 +208,7 @@ class AntigravityAdapter(PresetAdapter):
         off_limits = (state_dir,) if state_dir else ()
         granted = (ctx.session_dir, state_dir / "hooks.sock") if state_dir else (ctx.session_dir,)
         settings = build_session_settings(plugin_dir, ctx.extra_dirs, self.sandbox,
-                                          secret_roots=platform_secret_roots(), off_limits=off_limits, granted=granted)
+                                          secret_roots=protected_platform_roots(), off_limits=off_limits, granted=granted)
         hooks = build_hooks_document(self.preset.hook_timeout, ctx.hook_command or hook_command())
         try:
             settings_path = write_plugin_bundle(plugin_dir, settings=settings, hooks=hooks, mcp=mcp)

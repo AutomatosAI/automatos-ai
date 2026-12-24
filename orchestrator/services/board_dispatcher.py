@@ -20,11 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import select
-import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -33,9 +31,11 @@ from core.observability.work_links import linked, links_of
 from sqlalchemy.orm import Session
 
 from core.cli_runtime import PROVIDER_CLAUDE, RUNTIME_API, RUNTIME_CLI
+from core.database.channel_listener import ChannelListener
 from core.models.core import BoardTask
 from core.models.review_entries import REVIEW
 from services.agent_last_run import refreshes_the_flag
+from services.board_cancel import FINISHED
 from services.board_events import notify_board_event
 from services.notification_events.review_pending import announce as announce_review_pending
 from services.budgets.releases import start_released_playbooks
@@ -51,6 +51,9 @@ logger = logging.getLogger(__name__)
 # Claimants LISTEN on this channel to skip the poll wait; assign/create NOTIFY it.
 NOTIFY_CHANNEL = "board_task_available"
 MAX_ADOPTED_FILES = 20
+# How often the loop looks for lapsed leases, ended holds and late tickets. Leases last minutes and SLAs
+# hours, so these need no more; a ticket to claim is still looked for on every wake and every poll.
+SWEEP_EVERY_SECONDS = 30.0
 
 # F209: a ticket's current run, in ``runtime_ref``. Every start stamps a fresh one
 # (this claim, a PATCH into in_progress, the status tool) and a redispatch clears
@@ -534,7 +537,7 @@ def renew_lease(db: Session, task_id: int, *, lease_seconds: int, run_id: Option
 
 
 def scan_sla_breaches(db: Session) -> List[dict]:
-    """Flag tasks past their SLA deadline that haven't reached a terminal state.
+    """Flag tasks past their SLA deadline that are still open (``board_cancel.FINISHED`` ones are not).
 
     Each overdue task is marked ``sla_breach_notified`` exactly once (so the
     sweeper doesn't re-fire every tick) and returned so the caller can dispatch a
@@ -550,11 +553,11 @@ def scan_sla_breaches(db: Session) -> List[dict]:
              WHERE sla_deadline IS NOT NULL
                AND sla_deadline < :now
                AND sla_breach_notified = false
-               AND status NOT IN ('done', 'failed')
+               AND status <> ALL(CAST(:finished AS text[]))
          RETURNING id, workspace_id, assigned_agent_id, title
             """
         ),
-        {"now": now},
+        {"now": now, "finished": list(FINISHED)},
     ).fetchall()
     db.commit()
     breached = [
@@ -596,64 +599,22 @@ async def _notify_sla_breach(task_info: dict) -> None:
 # ── Background dispatch loop ────────────────────────────────────────────────
 
 
-class _NotifyListener(threading.Thread):
-    """Holds a dedicated LISTEN connection and wakes the async loop on NOTIFY.
-
-    psycopg2 ``LISTEN`` is blocking, so it lives in its own daemon thread and
-    signals the event loop via ``call_soon_threadsafe``. If it can't start (or
-    dies), the dispatcher still drains on the poll interval — NOTIFY buys
-    latency, never correctness.
-    """
-
-    def __init__(self, wake: "asyncio.Event", loop: "asyncio.AbstractEventLoop"):
-        super().__init__(daemon=True, name="board-dispatch-listen")
-        self._wake = wake
-        self._loop = loop
-        self._stop = threading.Event()
-        self._raw = None
-
-    def run(self) -> None:
-        try:
-            from core.database.database import engine
-
-            self._raw = engine.raw_connection()
-            self._raw.connection.autocommit = True
-            cur = self._raw.cursor()
-            cur.execute(f"LISTEN {NOTIFY_CHANNEL}")
-            logger.info("[dispatch] LISTEN %s active", NOTIFY_CHANNEL)
-            while not self._stop.is_set():
-                if select.select([self._raw.connection], [], [], 1.0)[0]:
-                    self._raw.connection.poll()
-                    if self._raw.connection.notifies:
-                        self._raw.connection.notifies.clear()
-                        self._loop.call_soon_threadsafe(self._wake.set)
-        except Exception:  # noqa: BLE001 — listener is best-effort; poll covers us
-            logger.warning(
-                "[dispatch] NOTIFY listener stopped — poll fallback still active",
-                exc_info=True,
-            )
-        finally:
-            try:
-                if self._raw is not None:
-                    self._raw.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def stop(self) -> None:
-        self._stop.set()
+def _sweep(db: Session, cfg) -> List[dict]:
+    """Take back lapsed leases, end the spend holds the ceiling allows, and find the tickets past their SLA."""
+    requeue_expired_leases(db, max_attempts=cfg.BOARD_DISPATCH_MAX_ATTEMPTS)
+    release_spend_holds(db)  # PRD-252 R3: a spend hold ends once the ceiling allows
+    return scan_sla_breaches(db)
 
 
-def _claim_and_sweep(session_factory, cfg, worker_id: str) -> List[dict]:
-    """One blocking DB unit: sweep expired leases, then claim a batch.
+def _claim_and_sweep(session_factory, cfg, worker_id: str, sweep: bool = True) -> Dict[str, List[dict]]:
+    """One blocking DB unit: with ``sweep``, the sweeps first (``_sweep``); then claim a batch.
 
     Returns plain dicts (detached from the session) describing what to run, so
     the caller never touches a closed-session ORM object.
     """
     db = session_factory()
     try:
-        requeue_expired_leases(db, max_attempts=cfg.BOARD_DISPATCH_MAX_ATTEMPTS)
-        release_spend_holds(db)  # PRD-252 R3: a spend hold ends once the ceiling allows
-        breached = scan_sla_breaches(db)
+        breached = _sweep(db, cfg) if sweep else []
         claimed = claim_tasks(
             db,
             worker_id=worker_id,
@@ -721,18 +682,35 @@ def _launch_one(task: dict) -> None:
         )
 
 
+async def _dispatch_once(worker_id: str, sweep: bool) -> None:
+    """One pass: claim and launch what is waiting, after the sweeps when they are due."""
+    from config import config
+    from core.database.database import SessionLocal
+
+    try:
+        tick = await asyncio.to_thread(_claim_and_sweep, SessionLocal, config, worker_id, sweep)
+        for task in tick["claimed"]:
+            _launch_one(task)
+        for breach in tick["breached"]:
+            await _notify_sla_breach(breach)
+        if sweep:
+            await start_released_playbooks(SessionLocal)  # PRD-307; services.budgets.releases does it, too
+    except Exception:  # noqa: BLE001 — a bad tick must never kill the loop
+        logger.exception("[dispatch] tick failed — continuing")
+
+
 async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> None:
     """The single board dispatch spine (PRD-161 S2).
 
-    Replaces the heartbeat 3-tasks-into-1-prompt fold-in: every tick sweeps
-    expired leases, claims a batch of assigned tasks (``FOR UPDATE SKIP LOCKED``
-    → exactly-once), and launches EACH claimed task through the existing
-    per-task execution path INDIVIDUALLY — never batched. Wakes sub-second on
-    ``pg_notify``; the poll interval is the fallback. The blocking DB unit is
-    offloaded so the loop never stalls other work (S4 deepens this).
+    Replaces the heartbeat 3-tasks-into-1-prompt fold-in: every tick claims a
+    batch of assigned tasks (``FOR UPDATE SKIP LOCKED`` → exactly-once) and
+    launches EACH claimed task through the existing per-task execution path
+    INDIVIDUALLY — never batched; every ``SWEEP_EVERY_SECONDS`` it first sweeps
+    (expired leases, spend holds, SLAs). Wakes sub-second on ``pg_notify``; the
+    poll interval is the fallback, so NOTIFY buys latency, never correctness.
+    The blocking DB unit is offloaded so the loop never stalls other work.
     """
     from config import config
-    from core.database.database import SessionLocal
 
     if not config.BOARD_DISPATCH_ENABLED:
         logger.info("[dispatch] BOARD_DISPATCH_ENABLED is false — loop not started")
@@ -742,7 +720,10 @@ async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> 
     wake = asyncio.Event()
     worker_id = f"dispatch-{uuid4().hex[:8]}"
 
-    listener = _NotifyListener(wake, loop)
+    def wake_up(_payload: str = "") -> None:
+        loop.call_soon_threadsafe(wake.set)
+
+    listener = ChannelListener(NOTIFY_CHANNEL, on_payload=wake_up, on_gap=wake_up)
     listener.start()
     logger.info(
         "[dispatch] loop up (worker=%s, poll=%ss, lease=%ss)",
@@ -751,21 +732,14 @@ async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> 
         config.BOARD_DISPATCH_LEASE_SECONDS,
     )
 
+    sweep_at = loop.time()
     try:
         while not (stop_event is not None and stop_event.is_set()):
-            try:
-                tick = await asyncio.to_thread(
-                    _claim_and_sweep, SessionLocal, config, worker_id
-                )
-                for task in tick["claimed"]:
-                    _launch_one(task)
-                for breach in tick["breached"]:
-                    await _notify_sla_breach(breach)
-                await start_released_playbooks(SessionLocal)  # PRD-307; services.budgets.releases does it, too
-            except Exception:  # noqa: BLE001 — a bad tick must never kill the loop
-                logger.exception("[dispatch] tick failed — continuing")
-
-            wake.clear()
+            sweep = loop.time() >= sweep_at
+            if sweep:
+                sweep_at = loop.time() + SWEEP_EVERY_SECONDS
+            wake.clear()  # before the look, not after it: a ticket notified during the pass is looked for at once
+            await _dispatch_once(worker_id, sweep)
             try:
                 await asyncio.wait_for(
                     wake.wait(), timeout=config.BOARD_DISPATCH_POLL_SECONDS

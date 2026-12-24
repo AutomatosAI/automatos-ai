@@ -29,6 +29,7 @@ from core.auth.server_key_gate import SDK_KEY_AUTH_TYPE
 from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.readiness import service as readiness
 
 logger = logging.getLogger(__name__)
 
@@ -108,5 +109,6 @@ async def finish_slack_connect(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     except oauth.SlackConnectError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+    readiness.forget(ctx.workspace_id)
     return {"id": saved.channel_id, "platform": "slack", "status": "active", "team": saved.team_name,
             "reconnected": saved.reconnected}

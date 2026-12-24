@@ -15,7 +15,6 @@ EMBEDDINGS = "embeddings"
 
 _EMBEDDING_MANAGER = "orchestrator/core/llm/embedding_manager.py"
 _RAG_SERVICE = "orchestrator/modules/rag/service.py"
-_RAG_CONFIG = "orchestrator/modules/rag/config.py"
 _RERANK_MANAGER = "orchestrator/core/llm/rerank_manager.py"
 
 _PROVIDER = SettingEntry(
@@ -52,8 +51,7 @@ _MODEL = SettingEntry(
 
 _DIMENSIONS = SettingEntry(
     category=EMBEDDINGS, key="dimensions", section=SECTION, label="Embeddings: Vector size", changed_by=OPERATOR,
-    readers=(_EMBEDDING_MANAGER, "orchestrator/core/llm/clients/base.py", _RAG_CONFIG,
-             "orchestrator/modules/search/optimization/context_optimizer.py"),
+    readers=(_EMBEDDING_MANAGER, "orchestrator/core/llm/clients/base.py"),
     default="2048",
     help="The size of each vector; it must match the vector store's index.",
     seed=seed_fields(
@@ -66,7 +64,7 @@ _DIMENSIONS = SettingEntry(
 
 _CHUNK_SIZE = SettingEntry(
     category=EMBEDDINGS, key="chunk_size", section=SECTION, label="Embeddings: Chunk size", changed_by=OPERATOR,
-    readers=(_RAG_SERVICE, _RAG_CONFIG), default="512",
+    readers=(_RAG_SERVICE,), default="512",
     help="How many characters each piece of a document holds when it is stored for search.",
     seed=seed_fields(
         "number", "Document chunk size (characters) for embedding ingestion.", rules={"min": 64, "max": 4096},

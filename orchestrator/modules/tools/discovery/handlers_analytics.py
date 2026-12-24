@@ -1,15 +1,16 @@
 """Analytics handlers for PlatformActionExecutor — LLM usage, cost, workspace stats, board summary."""
 
 import logging
+from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.analytics_key_reads import documents_a_key_counts
-from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
+from modules.tools.discovery.board_waiting import FAILED, LISTED, MISSION_STEP, failed_cards, with_whats_waiting
 from modules.tools.discovery.llm_usage_key_view import usage_read_by_scope
 from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
 from modules.tools.discovery.work_cost_view import work_cost_answer
@@ -331,32 +332,39 @@ async def board_snapshot(db: Session, workspace_id: UUID, params: Dict[str, Any]
     what is scheduled — assembled here rather than by the model making six
     calls and stitching them together. Each part is read in its own savepoint:
     a part that fails (a workspace with no scheduled-tasks table) leaves the
-    session usable for the rest, Needs you included (F263, night 9b CI).
+    session usable for the rest, Needs you included (F263, night 9b CI). Such a
+    part answers [] and is named in ``unavailable``, so an empty list that could
+    not be read is never told as "nothing there".
     """
     from core.auth.scopes import TASKS_READ
     from core.security.surface import keyed_turn, visitor_view
 
-    snapshot: Dict[str, Any] = {"success": True}
     # F155: a widget turn (tasks:read) gets where things stand: the counts and
     # each open or finished ticket's id, title and status. Never who is busiest,
     # the owner's scheduled routines, or anyone's errors. PRD-299 US-103: a server
     # key holding tasks:read reads the board as its REST routes give it; the
     # schedule is not the board's, so no key's turn reads it here.
     visitor = visitor_view(TASKS_READ)
+    board = _board_counts(db, workspace_id)
+    counts = {"by_status": board.by_status, "by_priority": board.by_priority}
+    if not visitor:
+        counts["busiest_agents"] = _busiest_agents(db, board.by_agent)
 
-    summary = await board_summary(db, workspace_id, params)
-    snapshot["counts"] = {
-        k: summary.get(k) for k in ("by_status", "by_priority", "busiest_agents", "total")
-        if k in summary
+    parts = {
+        "open_tasks": _snapshot_part(db, _open_tasks, workspace_id, _snapshot_limit(params), visitor),
+        "recently_finished": _snapshot_part(db, _recently_finished, workspace_id),
     }
-    open_tasks = _snapshot_part(db, "open tasks", _open_tasks, workspace_id, _snapshot_limit(params), visitor)
-    snapshot["open_tasks"] = open_tasks
-    snapshot["open_task_count"] = len(open_tasks)  # how many are listed here
-    snapshot["open_task_total"] = _open_total(summary.get("by_status"))  # how many are open in all
-    snapshot["recently_finished"] = _snapshot_part(db, "recent activity", _recently_finished, workspace_id)
     if not keyed_turn():
-        snapshot["scheduled"] = _snapshot_part(db, "schedule", _scheduled, workspace_id)
-    return snapshot
+        parts["scheduled"] = _snapshot_part(db, _scheduled, workspace_id)
+    unavailable = [name for name, rows in parts.items() if rows is None]
+    return {
+        "success": True,
+        "counts": counts,
+        **{name: rows or [] for name, rows in parts.items()},
+        "open_task_count": len(parts["open_tasks"] or []),  # how many are listed here
+        "open_task_total": _open_total(board.by_status),  # how many are open in all
+        **({"unavailable": unavailable} if unavailable else {}),
+    }
 
 
 def _snapshot_limit(params: Dict[str, Any]) -> int:
@@ -377,15 +385,15 @@ def _open_total(by_status: Any) -> int:
     return sum(count for status, count in counts.items() if status not in BOARD_CLOSED_STATUSES)
 
 
-def _snapshot_part(db: Session, label: str, read: Any, *args: Any) -> List[Dict[str, Any]]:
-    """One part of the snapshot, read in a savepoint; [] when it can't be read
+def _snapshot_part(db: Session, read: Any, *args: Any) -> Optional[List[Dict[str, Any]]]:
+    """One part of the snapshot, read in a savepoint; None when it can't be read
     (a partial snapshot beats no answer), with the session left usable."""
     try:
         with db.begin_nested():
             return read(db, *args)
-    except Exception as e:  # noqa: BLE001 — logged; the rest of the snapshot still answers
-        logger.warning("[board_snapshot] %s unavailable: %s", label, e)
-        return []
+    except Exception:  # logged; the snapshot names the part as unavailable and still answers the rest
+        logger.exception("[board_snapshot] %s could not be read", read.__name__)
+        return None
 
 
 def _open_tasks(db: Session, workspace_id: UUID, limit: int, visitor: bool) -> List[Dict[str, Any]]:
@@ -447,55 +455,89 @@ def _scheduled(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
     } for r in sched]
 
 
+BUSIEST_AGENTS = 5
+
+
+class BoardCounts(NamedTuple):
+    """How many tickets the board holds: in all, by status, by priority and by the agent they are assigned to."""
+
+    total: int
+    by_status: Dict[str, int]
+    by_priority: Dict[str, int]
+    by_agent: Dict[int, int]
+
+
+def _board_counts(db: Session, workspace_id: UUID) -> BoardCounts:
+    """The workspace's board, counted by the database in one read: no ticket's text is loaded."""
+    from core.models.core import BoardTask
+
+    groups = (
+        db.query(BoardTask.status, BoardTask.priority, BoardTask.assigned_agent_id, func.count(BoardTask.id))
+        .filter(BoardTask.workspace_id == workspace_id)
+        .group_by(BoardTask.status, BoardTask.priority, BoardTask.assigned_agent_id)
+        .all()
+    )
+    by_status: Counter = Counter()
+    by_priority: Counter = Counter()
+    by_agent: Counter = Counter()
+    for status, priority, agent_id, count in groups:
+        by_status[status] += count
+        by_priority[priority] += count
+        if agent_id:
+            by_agent[agent_id] += count
+    return BoardCounts(by_status.total(), dict(by_status), dict(by_priority), dict(by_agent))
+
+
+def _busiest_agents(db: Session, by_agent: Dict[int, int]) -> List[Dict[str, Any]]:
+    """The ``BUSIEST_AGENTS`` agents with the most tickets, by name, the most first."""
+    from core.models import Agent
+
+    busiest = sorted(by_agent.items(), key=lambda pair: (-pair[1], pair[0]))[:BUSIEST_AGENTS]
+    if not busiest:
+        return []
+    names = dict(db.query(Agent.id, Agent.name).filter(Agent.id.in_([agent_id for agent_id, _ in busiest])).all())
+    return [{"agent": names.get(agent_id, f"Agent {agent_id}"), "task_count": count} for agent_id, count in busiest]
+
+
+def _failed_now(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
+    """The newest cards whose status is failed now, as ``failed_cards`` lists them; only those rows are loaded."""
+    from core.models.core import BoardTask
+
+    newest = (
+        db.query(BoardTask)
+        .filter(
+            BoardTask.workspace_id == workspace_id,
+            BoardTask.status == FAILED,
+            BoardTask.source_type != MISSION_STEP,
+        )
+        .order_by(BoardTask.id.desc())
+        .limit(LISTED)
+        .all()
+    )
+    return failed_cards(db, workspace_id, newest)
+
+
 @with_whats_waiting  # F263: what waits for the owner, as the board's Needs you lists it
 async def board_summary(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get a summary of the task board: counts, busiest agents, the cards failed now
     (F263: by their status, not by an error they once had)."""
-    from core.models.core import BoardTask
-    from core.models import Agent
-
-    all_tasks = db.query(BoardTask).filter(
-        BoardTask.workspace_id == workspace_id,
-    ).all()
-
-    # Counts by status
-    by_status: Dict[str, int] = {}
-    by_priority: Dict[str, int] = {}
-    agent_task_counts: Dict[int, int] = {}
-
-    for t in all_tasks:
-        by_status[t.status] = by_status.get(t.status, 0) + 1
-        by_priority[t.priority] = by_priority.get(t.priority, 0) + 1
-        if t.assigned_agent_id:
-            agent_task_counts[t.assigned_agent_id] = agent_task_counts.get(t.assigned_agent_id, 0) + 1
-
-    # Resolve agent names for busiest
-    busiest_agents = []
-    if agent_task_counts:
-        sorted_agents = sorted(agent_task_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-        agent_ids = [a[0] for a in sorted_agents]
-        agents_map = {
-            a.id: a.name
-            for a in db.query(Agent).filter(Agent.id.in_(agent_ids)).all()
-        }
-        busiest_agents = [
-            {"agent": agents_map.get(aid, f"Agent {aid}"), "task_count": count}
-            for aid, count in sorted_agents
-        ]
-
     from core.auth.scopes import TASKS_READ
     from core.security.surface import visitor_view
 
+    board = _board_counts(db, workspace_id)
+    counts = {
+        "success": True,
+        "total_tasks": board.total,
+        "by_status": board.by_status,
+        "by_priority": board.by_priority,
+    }
     if visitor_view(TASKS_READ):
         # F155: a widget turn (tasks:read) gets the counts, never who is busiest
         # or what failed and why. PRD-299 US-103: a server key holding tasks:read
         # reads both, as GET /api/v1/tasks gives it each card's agent and error.
-        return {"success": True, "total_tasks": len(all_tasks), "by_status": by_status, "by_priority": by_priority}
+        return counts
     return {
-        "success": True,
-        "total_tasks": len(all_tasks),
-        "by_status": by_status,
-        "by_priority": by_priority,
-        "busiest_agents": busiest_agents,
-        "failed_tasks": failed_cards(db, workspace_id, all_tasks),
+        **counts,
+        "busiest_agents": _busiest_agents(db, board.by_agent),
+        "failed_tasks": _failed_now(db, workspace_id),
     }

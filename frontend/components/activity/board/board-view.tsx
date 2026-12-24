@@ -11,6 +11,8 @@ import { useTicketMoves } from './cancel-ticket'
 import { CreateTaskDialog } from './create-task-dialog'
 import { useTicketDelete } from './delete-ticket'
 import { HostOfflineBanner } from './host-offline-banner'
+import { useMinute } from './use-minute'
+import { useBoardEventStream } from '@/hooks/use-board-event-stream'
 import { useBoardTasks, type BoardFilters } from '@/hooks/use-board-tasks'
 import { useTicketDeepLink } from '@/hooks/use-ticket-deep-link'
 import type { BoardTask, BoardStatus } from '@/types/board'
@@ -32,12 +34,19 @@ export function BoardView({ period, className }: BoardViewProps) {
   // Merge agent filter from dropdown
   const activeFilters = { ...filters, agent_id: selectedAgentId }
   const { columns, isLoading, data } = useBoardTasks(activeFilters)
+  // The board moves as its tickets do. Studio's shell opens the same stream for its own board (command-center-shell.tsx).
+  useBoardEventStream(true)
+  const minute = useMinute()
   const allTasks = useMemo(() => columns.flatMap((column) => column.tasks), [columns])
   // PRD-315 7.4: a card dropped on Cancelled asks first; every other drop moves at once.
   const { move, question } = useTicketMoves(allTasks)
   const { ask: askToDelete, question: deleteQuestion } = useTicketDelete(allTasks)
   // PRD-292 §4.10 (D11): a viewer reads the board; Create Task is not drawn and a card does not drag (board-card.tsx).
   const canAct = useCanAct()
+  const activeAgents = useMemo(
+    () => new Set(allTasks.flatMap((task) => (task.assignee ? [task.assignee.agent_id] : []))).size,
+    [allTasks],
+  )
 
   const totalTasks = data?.total ?? 0
 
@@ -86,10 +95,7 @@ export function BoardView({ period, className }: BoardViewProps) {
           onFiltersChange={setFilters}
           selectedAgentId={selectedAgentId}
           onSelectAgent={handleSelectAgent}
-          agentCount={columns.reduce((acc, c) => {
-            const agents = new Set(c.tasks.filter(t => t.assignee).map(t => t.assignee!.agent_id))
-            return acc + agents.size
-          }, 0)}
+          agentCount={activeAgents}
           taskCount={totalTasks}
           className="flex-1"
         />
@@ -123,6 +129,7 @@ export function BoardView({ period, className }: BoardViewProps) {
                   column={column}
                   onOpenTask={handleOpenTask}
                   onDeleteTask={askToDelete}
+                  minute={minute}
                 />
               ))
             )}

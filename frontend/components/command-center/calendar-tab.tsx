@@ -53,13 +53,13 @@ import { useToggleHeartbeat } from '@/hooks/use-heartbeats-api'
 import { useUpdateScheduledTaskStatus } from '@/hooks/use-scheduled-tasks-api'
 import type { EventActionDeps } from './calendar-actions'
 import type { ScheduleItemType } from './calendar-kinds'
-import type { ViewMode } from './calendar-model'
+import { daysUntil, rangeUntil, type ViewMode } from './calendar-model'
 import { MonthGrid } from './calendar-month-grid'
 import { AlwaysOnBand, HealthBanner, LoadError, NextUp } from './calendar-panels'
 import { useInvalidateSocials } from '@/hooks/use-socials-api'
 import { useSocialReschedule } from './calendar-social-reschedule'
 import { CalendarToolbar } from './calendar-toolbar'
-import { shiftedAnchor, titleFor, useCalendarView } from './calendar-view'
+import { shiftedAnchor, titleFor, useCalendarView, windowSpanFor } from './calendar-view'
 import { WeekGrid } from './calendar-week-grid'
 
 function useHiddenKinds() {
@@ -85,8 +85,10 @@ export function CalendarTab() {
   const mode: ViewMode = isPhone && preferred === 'week' ? 'day' : preferred
   const [anchor, setAnchor] = useState<Date>(() => new Date())
 
-  const range = mode === 'month' ? '30d' : '7d'
-  const { data: schedule, isLoading, isError, refetch } = useActivitySchedule(range)
+  // The feed holds only what comes before the end of its range: Next asks for one that reaches the period on screen.
+  const { end } = windowSpanFor(mode, anchor)
+  const range = mode === 'month' ? '30d' : rangeUntil(end)
+  const { data: schedule, isLoading, isError, refetch } = useActivitySchedule(range, daysUntil(end))
   const { data: health } = useSchedulerHealth()
   const { mutate: toggleHeartbeat } = useToggleHeartbeat()
   const { mutate: updateScheduledTask } = useUpdateScheduledTaskStatus()

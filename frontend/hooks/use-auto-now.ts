@@ -3,9 +3,9 @@
 /**
  * PRD-244 D5 — "Auto now": the floor's live objects, read from the hooks the
  * Command Centre already polls (each read keeps its own cadence). One snapshot
- * for the chat rail (both styles) and the header pill. PRD-252 R5: what needs
- * the owner is the one Needs-you number (useNeedsYou), not questions plus
- * "decisions" from a super-admin-only endpoint.
+ * for the chat rail (both styles); the header pill reads useNeedsYou alone.
+ * PRD-252 R5: what needs the owner is the one Needs-you number (useNeedsYou),
+ * not questions plus "decisions" from a super-admin-only endpoint.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { useActivityStats, type ActivityStats } from '@/hooks/use-activity-api'

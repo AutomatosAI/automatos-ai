@@ -302,7 +302,7 @@ class _Query:
     def first(self):
         if self.model is sync_mod.CloudSyncConfig:
             return self.db.sync_config
-        return self.db.existing
+        return None
 
     def get(self, _id):
         return NS(status="completed", chunk_count=7, team_access=None)
@@ -311,7 +311,7 @@ class _Query:
         return sum(1 for r in self.db.added if getattr(r, "sync_status", None) == "synced")
 
     def all(self):
-        return list(self.db.rows)
+        return [*self.db.rows, *([self.db.existing] if self.db.existing else [])]
 
 
 class _Db:
@@ -386,7 +386,8 @@ def test_an_existing_file_that_fails_is_marked_error(monkeypatch):
     async def boom(**_kw):
         raise CloudDownloadError("All download methods failed for 1AbC")
 
-    existing = NS(sync_status="synced", sync_error=None, cloud_modified_at=None, document_id=730)
+    existing = NS(external_file_id="1AbC", sync_status="synced", sync_error=None, cloud_modified_at=None,
+                  document_id=730)
     db = _Db(existing=existing)
     _sync(monkeypatch, boom, db)
     assert existing.sync_status == "error" and "All download methods failed" in existing.sync_error

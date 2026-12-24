@@ -13,7 +13,7 @@ import { CatalogSyncCard, SyncIntroCard } from './catalog-sync-card'
 import { OrdersSyncCard } from './orders-sync-card'
 import { ShopifyStoreCard } from './shopify-store-card'
 import { SiteHead } from './site-head'
-import { callbackOf, cartIdleOf } from './site-model'
+import { callbackToSave, cartIdleOf } from './site-model'
 import { useCallbackChannels } from './use-callback-channels'
 import type { SiteEditing } from './use-site-edits'
 import type { SitesRead } from './use-sites-read'
@@ -40,7 +40,7 @@ export function OpenSiteMain({ site, editing, saveSettings, readOnly }: OpenSite
       <CallbackCard
         site={site} edits={edits.callback[site.id]} channels={channels} readOnly={readOnly}
         onEdit={(destinations) => editing.editCallback(site, destinations)}
-        onSaveEnabled={(enabled) => saveSettings(site.id, { callback: { ...callbackOf(site), enabled } })}
+        onSaveEnabled={(enabled) => saveSettings(site.id, { callback: callbackToSave(site, { enabled }) })}
       />
     </>
   )

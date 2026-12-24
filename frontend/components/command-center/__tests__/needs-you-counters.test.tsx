@@ -34,7 +34,7 @@ vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => un
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [] } }) }))
 vi.mock('@/hooks/use-heartbeats-api', () => ({ useHeartbeats: () => ({ data: { heartbeats: [] } }) }))
-vi.mock('@/hooks/use-unified-analytics', () => ({ useCostAnalyticsUnified: () => ({ data: undefined }) }))
+vi.mock('@/hooks/unified-analytics/cost-headline', () => ({ useCostHeadline: () => ({ data: undefined }) }))
 vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
 // PRD-292 Wave 2: the head's period, Refresh and read-only line (prd292-shell-head.test.tsx). The number strips stay
 // real (numbers-fold.tsx draws StatsStrip), so ATTENTION is read where the page draws it.

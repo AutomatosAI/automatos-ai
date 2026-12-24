@@ -67,6 +67,7 @@ from services.chat_messenger import strip_caller_narration_origin
 from services.coordinator_service import StaffingError, get_coordinator_service
 # A Mission's row (services/mission_view.py); the routes, and the tests that patch it,
 # still call it _run_to_response.
+from services.mission_budget_raise import RaiseTooSmall, raised_budget
 from services.mission_cost import mission_tokens_from_ledger
 from services.mission_owner_names import with_owner_names
 from services.mission_view import mission_dict as _run_to_response
@@ -510,7 +511,7 @@ def import_mission_plan(
 class ApprovalPolicyRequest(BaseModel):
     policy: Optional[str] = Field(None, description="always_ask | auto_below_budget | full_auto; a person's own ticket is not held")
     approval_dollar_ceiling: Optional[float] = Field(None, ge=0)
-    auto_proceed_after_seconds: Optional[int] = Field(None, ge=1)
+    auto_proceed_after_seconds: Optional[int] = Field(None, ge=0, description="0 turns the countdown off; null leaves it")
 
 
 @router.get("/approval-policy")
@@ -1341,12 +1342,7 @@ async def resume_mission(
         additional_cost = body.get("additional_cost")
 
         if additional_tokens or additional_cost:
-            config = run.budget_config or {}
-            if additional_tokens:
-                config["max_tokens"] = config.get("max_tokens", 0) + int(additional_tokens)
-            if additional_cost:
-                config["max_cost"] = config.get("max_cost", 0) + float(additional_cost)
-            run.budget_config = config
+            run.budget_config = raised_budget(run.budget_config, additional_tokens, additional_cost)
             db.flush()
             logger.info(
                 "Increased budget for mission %s: +%s tokens, +$%s",
@@ -1360,10 +1356,14 @@ async def resume_mission(
             db=db,
             run_id=run.id,
             actor_id=ctx.user.id or "unknown",
+            added_usd=float(additional_cost or 0),
         )
         db.commit()
         return _run_to_response(run)
 
+    except RaiseTooSmall as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except HTTPException:
         raise
     except (ConflictError, InvalidTransitionError) as exc:

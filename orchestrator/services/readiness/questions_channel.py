@@ -11,7 +11,7 @@ workspace's ``default_notification_channel``, else in the app. ``send_workspace_
 :func:`question_platform` follows the same steps, so the answer is the platform the send would use, or
 None when the question stays in the app. :func:`reaches` is true when a driver serves that platform
 and the sender has a route for it (a ``channel_connections`` row, or the older integrations settings),
-and the row it would send through is connected (``status`` ``active``).
+and the row that route names is connected (``status`` ``active``).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from channels.drivers import UnknownPlatform, get_driver
-from channels.sender import route_for
+from channels.sender import LEGACY_CONNECTION_ID, route_for
 from core.services.notification_service import IN_PROCESS_CHANNELS
 
 IN_APP = "in_app"
@@ -35,10 +35,8 @@ DEFAULT_ALIAS = "default"
 CONNECTED = "active"
 
 _SETTINGS = text("SELECT settings FROM workspaces WHERE id = CAST(:ws AS uuid)")
-# The row the sender sends through: the first for the platform (channels/sender.py _load_connection).
-_SENDING_ROW_STATUS = text(
-    "SELECT status FROM channel_connections WHERE workspace_id = CAST(:ws AS uuid) AND platform = :platform "
-    "ORDER BY created_at ASC LIMIT 1"
+_ROW_STATUS = text(
+    "SELECT status FROM channel_connections WHERE workspace_id = CAST(:ws AS uuid) AND id = CAST(:id AS uuid)"
 )
 
 
@@ -75,7 +73,10 @@ def reaches(db: Session, workspace_id: UUID, platform: str) -> bool:
         get_driver(platform)
     except UnknownPlatform:
         return False
-    if route_for(db, str(workspace_id), platform, None) is None:
+    route = route_for(db, str(workspace_id), platform, None)
+    if route is None:
         return False
-    row = db.execute(_SENDING_ROW_STATUS, {"ws": str(workspace_id), "platform": platform}).fetchone()
-    return row is None or row.status == CONNECTED  # no row: the sender uses the older integrations settings
+    if route.connection_id == LEGACY_CONNECTION_ID:  # the older integrations settings, which have no row
+        return True
+    row = db.execute(_ROW_STATUS, {"ws": str(workspace_id), "id": route.connection_id}).fetchone()
+    return row is not None and row.status == CONNECTED

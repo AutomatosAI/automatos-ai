@@ -16,19 +16,25 @@ its footage slots and speaks with Kokoro, whatever toolkit the post chose.
 ``preview`` is ``{"status": "rendering" | "done" | "failed", "content_hash": the
 version it rendered, "files": [...], "error", "at"}``. The composer shows it
 stale once the post's content moves past that hash.
+
+The preview runs in the process that started it, so a restart leaves it "rendering" with
+nothing to end it. One started longer ago than a preview may take (:func:`is_lost`) holds
+nothing: a new preview may start, and the scheduler leader's reconcile pass
+(``schedule_jobs.reconcile``) marks it failed so the composer stops waiting for it.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from config import config
 from core.media_render_client import MediaRenderClient
 from core.media_render_quota import release_render
+from core.models.socials import SocialPost
 from core.social_templates import parse_size
 from modules.socials import render, service, spoken_fields
 from modules.socials.media_store import MediaStore, media_route
@@ -40,6 +46,9 @@ DONE = "done"
 FAILED = "failed"
 ACTION_PREVIEW = "preview"
 SCALE = 2  # half resolution
+# Past the preview's own time limit, before it counts as lost: its end is written.
+LOST_MARGIN_SECONDS = 300
+LOST = "The preview was lost when the server restarted. Preview again."
 FILE_FACTS = ("aspect", "content_type", "duration", "width", "height", "bytes")
 
 
@@ -54,11 +63,38 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def is_lost(shown: Optional[Mapping[str, Any]], now: datetime) -> bool:
+    """Whether the stored preview is "rendering" with no render left to end it: it started
+    longer ago than a preview may run (``_preview`` stops its own at
+    ``SOCIALS_RENDER_MAX_WAIT_SECONDS``), or says no readable time it started."""
+    if (shown or {}).get("status") != RENDERING:
+        return False
+    try:
+        started = datetime.fromisoformat(str(shown.get("at")))
+    except ValueError:
+        return True
+    started = started if started.tzinfo else started.replace(tzinfo=timezone.utc)
+    return now - started > timedelta(seconds=config.SOCIALS_RENDER_MAX_WAIT_SECONDS + LOST_MARGIN_SECONDS)
+
+
+def end_lost(db: Any, now: datetime) -> int:
+    """Mark each lost preview failed, saying why; how many. The rows are locked and read
+    again, so a preview started meanwhile is seen as it is now and left alone."""
+    rendering = SocialPost.preview["status"].as_string() == RENDERING
+    rows = db.query(SocialPost).filter(rendering).with_for_update().populate_existing().all()
+    lost = [post for post in rows if is_lost(post.preview, now)]
+    for post in lost:
+        post.preview = {**post.preview, "status": FAILED, "error": LOST, "at": now.isoformat()}
+    db.commit()
+    return len(lost)
+
+
 def assert_can_preview(post: Any) -> None:
-    """A post whose content can still be edited previews, one preview at a time."""
+    """A post whose content can still be edited previews, one preview at a time. A lost
+    preview (:func:`is_lost`) is not one."""
     if post.status not in service.EDITABLE_STATUSES:
         raise service.IllegalTransition(post.status, ACTION_PREVIEW)
-    if (post.preview or {}).get("status") == RENDERING:
+    if (post.preview or {}).get("status") == RENDERING and not is_lost(post.preview, datetime.now(timezone.utc)):
         raise PreviewInProgress()
 
 

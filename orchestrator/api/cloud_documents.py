@@ -6,6 +6,7 @@ Endpoints for cloud storage connection management, folder navigation,
 document sync, disconnect, and RAG queries against S3 Vectors.
 """
 
+import asyncio
 import logging
 from typing import List, Optional
 from datetime import datetime
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.database.database import get_db
+from core.database.read_release import release_if_read_only
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
@@ -289,10 +291,12 @@ async def list_folders(
     db: Session = Depends(get_db),
 ):
     """List folders at a given path in cloud storage (lazy-load for tree UI)."""
+    from modules.rag.services.cloud_listing import CloudListingError
+    from modules.rag.services.cloud_sync_service import CloudSyncService
+
     try:
         _get_connection_or_404(db, connection_id, ctx.workspace_id)
 
-        from modules.rag.services.cloud_sync_service import CloudSyncService
         service = CloudSyncService(db)
         folders = await service.list_folders(connection_id, path)
 
@@ -300,6 +304,8 @@ async def list_folders(
 
     except HTTPException:
         raise
+    except CloudListingError as e:  # its message is written for the workspace
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:
         logger.error(f"Error listing folders: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -317,10 +323,12 @@ async def list_files(
     db: Session = Depends(get_db),
 ):
     """List files at a given path with sync status from database."""
+    from modules.rag.services.cloud_listing import CloudListingError
+    from modules.rag.services.cloud_sync_service import CloudSyncService
+
     try:
         _get_connection_or_404(db, connection_id, ctx.workspace_id)
 
-        from modules.rag.services.cloud_sync_service import CloudSyncService
         service = CloudSyncService(db)
         files = await service.list_files(connection_id, path, recursive=recursive)
 
@@ -328,6 +336,8 @@ async def list_files(
 
     except HTTPException:
         raise
+    except CloudListingError as e:  # its message is written for the workspace
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except Exception as e:
         logger.error(f"Error listing files: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -612,6 +622,8 @@ async def cloud_rag_query(
 ):
     """Query cloud documents using RAG across all connected storage providers."""
     try:
+        from modules.rag.service import search_off_loop
+        from modules.rag.stored_hits import still_stored
         from modules.search.vector_store import get_vector_store
 
         # Using real S3 Vectors backend (eu-west-1)
@@ -623,21 +635,25 @@ async def cloud_rag_query(
         # Generate query embedding
         from core.llm.embedding_manager import EmbeddingManager
         embedding_mgr = EmbeddingManager()
+        release_if_read_only(db)  # no connection is held while the question is embedded and searched
         query_embedding = await embedding_mgr.generate_embedding(body.query)
 
-        # Search S3 Vectors
-        results = backend.search(
+        # Search S3 Vectors, off the event loop: the client's call blocks
+        results = await search_off_loop(
+            backend,
             query_embedding=query_embedding,
             limit=body.top_k * 2,  # over-fetch for diversity filtering
             min_score=body.min_similarity,
         )
+        # A vector left behind without its text is no hit
+        results = await asyncio.to_thread(still_stored, results, str(ctx.workspace_id))
 
         # Build response
         chunks = []
         sources_map = {}  # file_name -> source info
 
         for r in results[:body.top_k]:
-            file_name = r.get("file_name", "")
+            file_name = r.get("source_file") or r.get("file_name", "")  # still_stored's: the document's name now
             app_name = r.get("source", "")
             file_path = r.get("file_path", "")
 

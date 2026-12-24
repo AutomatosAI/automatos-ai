@@ -17,6 +17,7 @@ from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
 from modules.rag.feedback_writer import write_rag_feedback
 from services.rag_feedback_stats import feedback_stats
 
@@ -62,7 +63,7 @@ def submit_feedback(
             db,
             query=feedback.query,
             workspace_id=ctx.workspace_id,
-            user_id=getattr(ctx, "user_id", None),
+            user_id=resolve_user_pk(db, ctx),
             document_ids=feedback.document_ids,
             chunk_ids=feedback.chunk_ids,
             rating=feedback.rating,

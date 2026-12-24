@@ -44,13 +44,14 @@ interface FollowCalls {
 }
 
 /**
- * Reads the run until it ends or `stop` is called; returns `stop`. `shown`: an answer for this run is already on
- * the screen (a Retry after following stalled), so a failed read is tried again rather than replacing it.
+ * Reads the run until it ends or `stop` is called; returns `stop`. `known`: this run's answer already on the screen
+ * (a Retry after following stalled), so a failed read is tried again rather than replacing it, and a run that ended
+ * since then counts as ended.
  */
-function followRun(promptId: string, runId: string, shownAlready: boolean, calls: FollowCalls): () => void {
+function followRun(promptId: string, runId: string, known: PromptTestRun | null, calls: FollowCalls): () => void {
   let stopped = false
-  let sawActive = false
-  let shown = shownAlready
+  let sawActive = known !== null && isRunActive(known.state)
+  let shown = known !== null
   let misses = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   const again = () => { timer = setTimeout(() => { void tick() }, RUN_POLL_MS) }
@@ -96,9 +97,9 @@ export function useTestRun(promptId: string | null, runId: string | null): TestR
       return undefined
     }
     const previous = readRef.current
-    const kept = previous.kind === 'ready' && previous.run.id === runId
-    if (!kept) setRead(LOADING)
-    return followRun(promptId, runId, kept, {
+    const known = previous.kind === 'ready' && previous.run.id === runId ? previous.run : null
+    if (!known) setRead(LOADING)
+    return followRun(promptId, runId, known, {
       onRead: setRead,
       onStalled: () => setStalled(true),
       onEnded: () => { void refreshRef.current() },

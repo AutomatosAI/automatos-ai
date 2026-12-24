@@ -14,7 +14,6 @@ Usage:
     AGENT_HEARTBEATS.labels(agent_id="cto", status="success").inc()
 """
 
-import time
 from typing import Optional
 
 from config import config
@@ -185,7 +184,6 @@ def setup_metrics(app, service_name: Optional[str] = None):
         return
 
     from starlette.requests import Request
-    from starlette.middleware.base import BaseHTTPMiddleware
 
     svc = service_name or SERVICE_NAME
 
@@ -200,42 +198,9 @@ def setup_metrics(app, service_name: Optional[str] = None):
     async def metrics_endpoint(request: Request):
         return _metrics_answer(request)
 
-    # Request instrumentation middleware
-    class PrometheusMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            method = request.method
-            # Normalize path to avoid cardinality explosion
-            path = _normalize_path(request.url.path)
+    from core.middleware.request_metrics import RequestMetricsMiddleware  # it reads this module's metrics
 
-            REQUESTS_IN_PROGRESS.labels(method=method).inc()
-            start = time.perf_counter()
-
-            try:
-                response = await call_next(request)
-                duration = time.perf_counter() - start
-
-                REQUEST_COUNT.labels(
-                    method=method,
-                    endpoint=path,
-                    status_code=response.status_code,
-                ).inc()
-                REQUEST_DURATION.labels(
-                    method=method,
-                    endpoint=path,
-                ).observe(duration)
-
-                return response
-            except Exception:
-                REQUEST_COUNT.labels(
-                    method=method,
-                    endpoint=path,
-                    status_code=500,
-                ).inc()
-                raise
-            finally:
-                REQUESTS_IN_PROGRESS.labels(method=method).dec()
-
-    app.add_middleware(PrometheusMiddleware)
+    app.add_middleware(RequestMetricsMiddleware)
 
 
 def _normalize_path(path: str) -> str:

@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import apiClient from '@/lib/api-client'
 
 interface DatabaseSource {
@@ -38,7 +39,21 @@ interface CacheStats {
   query_hit_rate: number
 }
 
+/** The workspace whose databases are shown, and whether it is still being read (never outside a WorkspaceProvider). */
+function useShownWorkspace(): { readonly workspaceId: string | null; readonly waiting: boolean } {
+  const context = useWorkspaceOptional()
+  const workspaceId = context?.workspace?.id ?? null
+  return { workspaceId, waiting: context !== null && workspaceId === null && !context.error }
+}
+
+/**
+ * The workspace's connected databases and its query templates, and the calls on them. They are read once the workspace
+ * is known. When the person switches workspace with the page open, the last one's rows go at once and the new one's
+ * are read; an answer for the last one that comes late is dropped.
+ */
 export function useDatabaseKnowledge() {
+  const { workspaceId, waiting } = useShownWorkspace()
+  const shownWorkspace = useRef(workspaceId)
   const [sources, setSources] = useState<DatabaseSource[]>([])
   const [templates, setTemplates] = useState<QueryTemplate[]>([])
   const [loading, setLoading] = useState(false)
@@ -46,6 +61,8 @@ export function useDatabaseKnowledge() {
 
   // Fetch all database sources
   const fetchSources = async () => {
+    const askedFor = shownWorkspace.current
+    const stillShown = () => shownWorkspace.current === askedFor
     setLoading(true)
     try {
       const data = await apiClient.request<any[]>('/api/knowledge/sources/database/')
@@ -58,12 +75,13 @@ export function useDatabaseKnowledge() {
         last_synced: source.last_introspected ?? source.last_synced ?? 'Never',
         credential_id: source.credential_id ?? null,
       }))
-      setSources(normalized)
+      if (stillShown()) setSources(normalized)
     } catch (err: any) {
+      if (!stillShown()) return
       setError(err.message || 'Failed to load database sources')
       toast.error(err.message || 'Failed to load database sources')
     } finally {
-      setLoading(false)
+      if (stillShown()) setLoading(false)
     }
   }
 
@@ -168,44 +186,19 @@ export function useDatabaseKnowledge() {
     }
   }
 
-  // Update semantic layer
-  const updateSemanticLayer = async (
-    sourceId: number,
-    semanticData: {
-      metrics: any[]
-      dimensions: any[]
-    }
-  ) => {
-    setLoading(true)
-    try {
-      const result = await apiClient.request(`/api/knowledge/sources/database/${sourceId}/semantic-layer`, {
-        method: 'PUT',
-        body: semanticData,
-      })
-
-      toast.success('Semantic layer updated')
-      return result
-    } catch (err: any) {
-      setError(err.message || 'Failed to update semantic layer')
-      toast.error(err.message || 'Failed to update semantic layer')
-      throw err
-    } finally {
-      setLoading(false)
-    }
-  }
-
   // Fetch query templates
   const fetchTemplates = async (dialect?: string) => {
+    const askedFor = shownWorkspace.current
     try {
       const url = dialect 
         ? `/api/knowledge/sources/database/templates/list?dialect=${dialect}`
         : '/api/knowledge/sources/database/templates/list'
 
       const data = await apiClient.request(url)
-      setTemplates(data)
+      if (shownWorkspace.current === askedFor) setTemplates(data)
       return data
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load query templates')
+      if (shownWorkspace.current === askedFor) toast.error(err.message || 'Failed to load query templates')
       throw err
     }
   }
@@ -254,16 +247,24 @@ export function useDatabaseKnowledge() {
     }
   }
 
-  // Initialize - fetch sources on mount
+  // Read the workspace's databases once it is known, and again for each workspace switched to
   useEffect(() => {
+    if (waiting) return
+    if (shownWorkspace.current !== workspaceId) {
+      shownWorkspace.current = workspaceId
+      setSources([])
+      setTemplates([])
+      setError(null)
+    }
     fetchSources()
-    fetchTemplates()
-  }, [])
+    // It has said so itself when it fails
+    fetchTemplates().catch(() => undefined)
+  }, [workspaceId, waiting])
 
   return {
     sources,
     templates,
-    loading,
+    loading: loading || waiting,
     error,
     
     // Actions
@@ -273,7 +274,6 @@ export function useDatabaseKnowledge() {
     executeQuery,
     syncSchema,
     getSchemaMetadata,
-    updateSemanticLayer,
     fetchTemplates,
     executeTemplate,
     getCacheStats,

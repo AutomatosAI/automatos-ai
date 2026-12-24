@@ -689,7 +689,7 @@ class ToolRegistry:
             category=ToolCategory.DATABASE_TOOLS,
             description=(
                 "Query a database connected to this workspace (Knowledge Base → Database) using natural language. "
-                "Converts your question to SQL and runs it against that database. Can generate charts via PandasAI. "
+                "Converts your question to SQL and runs it against that database. "
                 "Use for structured data questions (counts, trends, metrics). For document content, use search_knowledge instead. "
                 "For live internet data, use web search tools."
             ),
@@ -710,21 +710,15 @@ class ToolRegistry:
                         "one database — that one is used automatically. With several, name one; the error lists them."
                     ),
                     required=False
-                ),
-                ToolParameter(
-                    name="analysis_prompt",
-                    type="string",
-                    description="Optional prompt for PandasAI to generate insights or charts from results",
-                    required=False
                 )
             ],
             security_level=SecurityLevel.SAFE,
             permissions_required={"read": True},
             examples=[
                 {"action": "query_database", "params": {"query": "How many orders shipped in the last 14 days?"}},
-                {"action": "query_database", "params": {"query": "How many customers signed up this month?", "analysis_prompt": "Create a bar chart by signup week"}}
+                {"action": "query_database", "params": {"query": "How many customers signed up this month?"}}
             ],
-            metadata={"supports_pandas_ai": True, "added_in": "unified_tools"}
+            metadata={"added_in": "unified_tools"}
         ))
         
         # Smart Database Query (with intelligence features)
@@ -783,7 +777,6 @@ class ToolRegistry:
                 {"action": "smart_query_database", "params": {"query": "Show me sales", "clarification_answers": {"time_period": "last 30 days", "group_by": "region"}}}
             ],
             metadata={
-                "supports_pandas_ai": True,
                 "supports_clarification": True,
                 "supports_rephrasing": True,
                 "supports_explanation": True,

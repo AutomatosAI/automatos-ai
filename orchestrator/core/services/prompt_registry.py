@@ -44,7 +44,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import AsyncIterator, Callable, Iterable, Iterator, Mapping, Optional, Tuple
+from typing import AsyncIterator, Callable, Iterable, Iterator, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -181,6 +181,24 @@ class PromptRegistry:
                 self._cache = MappingProxyType({**self._cache, slug: _Cached(prompt=prompt, read_at=now)})
         return prompt
 
+    def live_many(self, slugs: Iterable[str]) -> Mapping[str, LivePrompt]:
+        """``live`` for several slugs at once: those the cache cannot answer are read in one query."""
+        defaults = {slug: get_contract(slug).default for slug in slugs}
+        now = self._clock()
+        with self._lock:
+            cache, generation = self._cache, self._generation
+        fresh = {slug: cache[slug].prompt for slug in defaults
+                 if slug in cache and now - cache[slug].read_at < self._cache_seconds}
+        read = _read_live_many({slug: default for slug, default in defaults.items() if slug not in fresh})
+        with self._lock:
+            if self._generation == generation:
+                self._cache = MappingProxyType(
+                    {**self._cache, **{slug: _Cached(prompt=prompt, read_at=now) for slug, prompt in read.items()}})
+        found = {**fresh, **read}
+        for prompt in found.values():
+            _reads_in_scope().note(prompt.slug, prompt.version)
+        return MappingProxyType({slug: found[slug] for slug in defaults})
+
     def clear_cache(self, slug: Optional[str] = None) -> None:
         """Forget one slug's text, or every slug's, so the next read goes to the store; a read in flight
         started before this does not write its text to the cache."""
@@ -195,9 +213,29 @@ def _read_live(slug: str, default: str) -> LivePrompt:
     try:
         stored = _load_live_version(slug)
     except SQLAlchemyError:
-        logger.warning("Prompt %s: the store could not be read, so the code's default text is sent",
-                       slug, exc_info=True)
+        _warn_store_unreadable((slug,))
         return LivePrompt(slug=slug, text=default, version=None)
+    return _stored_or_default(slug, default, stored)
+
+
+def _read_live_many(defaults: Mapping[str, str]) -> Mapping[str, LivePrompt]:
+    """``_read_live`` for each slug of ``defaults`` (slug to its contract's default), in one query."""
+    if not defaults:
+        return {}
+    try:
+        stored = _load_live_versions(tuple(defaults))
+    except SQLAlchemyError:
+        _warn_store_unreadable(defaults)
+        return {slug: LivePrompt(slug=slug, text=default, version=None) for slug, default in defaults.items()}
+    return {slug: _stored_or_default(slug, default, stored.get(slug)) for slug, default in defaults.items()}
+
+
+def _warn_store_unreadable(slugs: Iterable[str]) -> None:
+    logger.warning("Prompt %s: the store could not be read, so the code's default text is sent",
+                   ", ".join(slugs), exc_info=True)
+
+
+def _stored_or_default(slug: str, default: str, stored: Optional[Tuple[str, int]]) -> LivePrompt:
     if stored is None:
         logger.warning("Prompt %s has no live version in the store, so the code's default text is sent", slug)
         return LivePrompt(slug=slug, text=default, version=None)
@@ -207,22 +245,27 @@ def _read_live(slug: str, default: str) -> LivePrompt:
 
 def _load_live_version(slug: str) -> Optional[Tuple[str, int]]:
     """The live version's text and number for an active prompt ``slug``, or None."""
+    return _load_live_versions((slug,)).get(slug)
+
+
+def _load_live_versions(slugs: Sequence[str]) -> Mapping[str, Tuple[str, int]]:
+    """The live version's text and number of each active prompt in ``slugs``; one with none is left out."""
     from core.models.system_prompts import SystemPrompt, SystemPromptVersion
 
     db = SessionLocal()
     try:
-        row = (
-            db.query(SystemPromptVersion.content, SystemPromptVersion.version_number)
-            .join(SystemPrompt, SystemPromptVersion.prompt_id == SystemPrompt.id)
+        rows = (
+            db.query(SystemPrompt.slug, SystemPromptVersion.content, SystemPromptVersion.version_number)
+            .join(SystemPromptVersion, SystemPromptVersion.prompt_id == SystemPrompt.id)
             .filter(
-                SystemPrompt.slug == slug,
+                SystemPrompt.slug.in_(slugs),
                 SystemPrompt.is_active.is_(True),
                 SystemPromptVersion.status == LIVE_STATUS,
             )
-            .order_by(SystemPromptVersion.version_number.desc())
-            .first()
+            .order_by(SystemPromptVersion.version_number)  # the highest number is kept
+            .all()
         )
-        return (row.content, row.version_number) if row else None
+        return {row.slug: (row.content, row.version_number) for row in rows}
     finally:
         db.close()
 
@@ -255,8 +298,12 @@ _read_prompts_var: ContextVar[Mapping[str, LivePrompt]] = ContextVar("prompts_re
 
 
 def read_prompts(slugs: Iterable[str]) -> Mapping[str, LivePrompt]:
-    """Each slug's live prompt, read now: a store read on a cache miss, so call it off the event loop."""
-    return MappingProxyType({slug: live_prompt(slug) for slug in slugs})
+    """Each slug's live prompt, read now: one store read for those the cache cannot answer, so call it off
+    the event loop. A slug whose text this context already has (``live_prompt``) is answered from that."""
+    wanted = tuple(slugs)
+    held = {**_given_texts_var.get(), **_read_prompts_var.get()}
+    read = prompt_registry.live_many(slug for slug in wanted if slug not in held)
+    return MappingProxyType({slug: live_prompt(slug) if slug in held else read[slug] for slug in wanted})
 
 
 @asynccontextmanager

@@ -16,6 +16,8 @@ import type { ChatMessage } from '@/types'
 export interface LastTurn {
   readonly kept: ChatMessage[]
   readonly content: string
+  /** The message's own parts, so the files attached to it are sent again with its words. */
+  readonly parts: ChatMessage['parts']
 }
 
 /** A message as it may arrive: useChat's own carry `content`; a stored row (getChatMessages) carries only parts. */
@@ -42,5 +44,5 @@ function wordsOf(message: ChatMessage): string {
 export function lastTurn(messages: readonly ChatMessage[]): LastTurn | null {
   const index = messages.map((m) => m.role).lastIndexOf('user')
   if (index < 0) return null
-  return { kept: messages.slice(0, index), content: wordsOf(messages[index]) }
+  return { kept: messages.slice(0, index), content: wordsOf(messages[index]), parts: messages[index].parts ?? [] }
 }

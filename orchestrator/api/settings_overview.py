@@ -32,7 +32,8 @@ calls outside the install or calls a model:
   not yet answered on an install that asks (Phones & devices, "Not set up"); the channel chosen for
   Auto's questions not connected (Channels, "Not connected"; none chosen is ready, since the questions
   stay in the app). An item that timed out or could not be read marks nothing and logs one warning
-  naming it.
+  naming it. The request holds no database connection while it waits for a check, and a held check
+  past half its window is renewed after the answer is sent, so the next read finds one held.
 * channels: a channel set up in this workspace that is not connected (its row is not ``active`` and
   no polling adapter runs it, as the channels list reads it) marks Channels, "Not connected". When the
   channel manager cannot be read there is no channel mark and a warning is logged; a channel whose
@@ -48,7 +49,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, BackgroundTasks, Depends, Header
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -58,6 +59,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.roles import caller_is_admin
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
+from core.database.read_release import release_if_read_only
 from modules.proactive.locale import request_locale
 from services.readiness import items as readiness
 from services.readiness import service as readiness_service
@@ -293,6 +295,7 @@ def get_edition(_ctx: RequestContext = Depends(_MEMBER)) -> Dict[str, Any]:
 
 @router.get("/attention")
 def get_attention(
+    background: BackgroundTasks,
     accept_language: Optional[str] = Header(None),
     ctx: RequestContext = Depends(_MEMBER),
     db: Session = Depends(get_db),
@@ -305,7 +308,11 @@ def get_attention(
         manager=workspace_permission_granted(db, ctx, MANAGER_PERMISSION),
         operator=caller_is_admin(ctx.user),
     )
+    release_if_read_only(db)  # a check can take seconds, on sessions of its own
     marks = attention_marks(db, ctx.workspace_id, request_locale(accept_language))
+    if readiness_service.renewal_due(ctx.workspace_id):
+        release_if_read_only(db)  # the request's session stays open until its background work is done
+        background.add_task(readiness_service.renew, ctx.workspace_id)
     return {"sections": [asdict(mark) for mark in marks if mark.section in visible]}
 
 

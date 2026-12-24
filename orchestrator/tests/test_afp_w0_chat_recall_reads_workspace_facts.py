@@ -71,7 +71,7 @@ def memory(monkeypatch):
     service._durable = store
     service._redis_client_getter = lambda: None
     # The router's other layers have nothing to say here: this is about long-term recall.
-    service.search_short_term = AsyncMock(return_value=[])
+    service.get_short_term_by_time = AsyncMock(return_value=[])
     service.search_short_term_semantic = AsyncMock(return_value=[])
     service.get_all_daily_logs = AsyncMock(return_value=[])
     monkeypatch.setattr(ums, "get_unified_memory_service", lambda: service)

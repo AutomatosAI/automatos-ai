@@ -115,9 +115,10 @@ async def auto_create_playbook_report(
 ) -> None:
     """File an agent_reports row summarising a Playbook run; never raises.
 
-    ``total_tokens`` (the executor's sum of each step's last call) is not used:
-    F321 — it is what made report f6d590ab contradict itself. ``told``: where the notice of the run's
-    ending was just delivered (PRD-315 3.4); its report is not announced there again.
+    ``total_tokens`` (the executor's count of every model call its steps made) is not used: the report
+    reads its total and each step's tokens from the run's booked calls, so the two agree (F321, report
+    f6d590ab contradicted itself). ``told``: where the notice of the run's ending was just delivered
+    (PRD-315 3.4); its report is not announced there again.
     """
     from core.services.notification_once import one_notice_each
     from services.report_metrics import step_tokens

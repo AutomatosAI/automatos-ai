@@ -99,7 +99,7 @@ PUBLISH = "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH"
 LINKEDIN_POST = "LINKEDIN_CREATE_LINKED_IN_POST"
 READ = "LINKEDIN_GET_MY_INFO"
 UPLOAD = "TWITTER_UPLOAD_MEDIA"
-BILLING = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
+PURCHASE = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
 IMAGES = {"text": "Launch day", "images": ["/workspace/launch.png"]}
 BLOCKED = "This action is blocked in Automatos: "
 # The story's words (PRD S3.5, US-118).
@@ -215,9 +215,9 @@ READ_FAILURES = [
 
 class _Agent:
     """ComposioToolExecutor as the agent paths call it, with everything past the
-    gates stubbed: the workspace's Composio entity, file uploads, entity
-    extraction, the LinkedIn image workaround and the SDK (behind the real
-    ComposioClient, which checks the deny list again)."""
+    gates stubbed: the workspace's Composio entity, file uploads, the LinkedIn
+    image workaround and the SDK (behind the real ComposioClient, which checks
+    the deny list again)."""
 
     def __init__(self, monkeypatch):
         import core.composio.linkedin_image_workaround as lw
@@ -236,7 +236,6 @@ class _Agent:
         )
         monkeypatch.setattr(self.executor, "get_entity_for_workspace", self.entity)
         monkeypatch.setattr(self.executor, "_resolve_file_uploads", self.uploads)
-        monkeypatch.setattr(self.executor, "_extract_and_store_entities", MagicMock(name="_extract_and_store_entities"))
         monkeypatch.setattr(lw, "execute_linkedin_image_post", self.linkedin)
 
     def validates(self, cached_name, app):
@@ -585,9 +584,9 @@ async def test_a_list_that_cannot_be_read_refuses_in_a_socials_workspace_and_the
 
     assert await post_gate.post_action_refusal(PUBLISH, WS_OFF) is None  # Socials off: as before
 
-    denied = await agent.execute(BILLING, WS_ON)  # the deny list, read as usual, is first
+    denied = await agent.execute(PURCHASE, WS_ON)  # the deny list, read as usual, is first
     assert denied["error_type"] == "action_denied"
-    assert denied["error"] == BLOCKED + deny_list.DENIED_REASON.format(slug=BILLING)
+    assert denied["error"] == BLOCKED + deny_list.DENIED_REASON.format(slug=PURCHASE)
 
 
 @pytest.mark.asyncio
@@ -680,7 +679,7 @@ async def test_only_the_platform_publisher_passes_a_listed_action(env, monkeypat
     assert published["success"] is True, published
     assert agent.sdk.tools.execute.call_args.kwargs["slug"] == PUBLISH
 
-    denied = await agent.execute(BILLING, WS_ON, skip_validation=True, way_through=post_gate.PLATFORM_PUBLISHER)
+    denied = await agent.execute(PURCHASE, WS_ON, skip_validation=True, way_through=post_gate.PLATFORM_PUBLISHER)
     assert denied["error_type"] == "action_denied"  # the deny list applies to the publisher too
     agent.sdk.tools.execute.assert_called_once()
 
@@ -728,8 +727,6 @@ NOT_AGENT_POSTING_PATHS = {
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._execute_via_rest_api"): "cloud file download",
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"): "cloud file download",
     ("api/workspace_github.py", "list_github_repos"): "lists the workspace's GitHub repos",
-    ("modules/tools/composio_tool_router.py", "ComposioToolRouter.execute_tool"):
-        "the Tool Router meta-tool path; UnifiedToolExecutor never dispatches to it",
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"): "no callers",
 }
 

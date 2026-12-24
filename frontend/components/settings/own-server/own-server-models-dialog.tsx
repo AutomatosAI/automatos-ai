@@ -115,7 +115,7 @@ function OwnServerModelsPanel() {
         <ServerModelForm
           key={target.mode === 'edit' ? `edit-${target.id}` : `add-${target.values.model_id}`}
           target={target}
-          busy={add.isPending || update.isPending}
+          busy={add.isLoading || update.isLoading}
           onSave={handleSave}
           onCancel={() => {
             setRefusal(null)
@@ -142,7 +142,7 @@ function OwnServerModelsPanel() {
             <AddedModelList
               models={added.models}
               isLoading={added.isLoading}
-              removingId={remove.isPending ? remove.variables ?? null : null}
+              removingId={remove.isLoading ? remove.variables ?? null : null}
               onEdit={(model) => openForm({ mode: 'edit', id: model.id, values: addedModelValues(model) })}
               onRemove={askRemove}
             />

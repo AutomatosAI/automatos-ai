@@ -2,13 +2,12 @@
  * PRD-315 4.3, 4.4 — draws the whole Tools & Integrations page in one style, and reads its developer blocks as a
  * person does: by the block's title, its one line and whether it is open. The test file mocks the api client.
  */
-import type { ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 
 import { CONNECTORS_TITLE, DATASOURCES_TITLE, SANDBOXES_TITLE, SERVERS_TITLE } from '../developer-copy'
 import type { ToolsVariant } from '../sort-control'
 import { ToolsDashboard } from '../tools-dashboard'
+import { drawWithQueries } from './draw-with-queries'
 import { blockTestId } from './tools-world'
 
 export const STYLES = ['studio', 'classic'] as const
@@ -19,9 +18,7 @@ export type Block = keyof typeof TITLES
 export const BLOCKS: readonly Block[] = ['connectors', 'servers', 'datasources', 'sandboxes']
 
 export function drawTools(variant: ToolsVariant) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<ToolsDashboard variant={variant} />, { wrapper })
+  return drawWithQueries(<ToolsDashboard variant={variant} />)
 }
 
 export const blockOf = (block: Block) => screen.getByTestId(blockTestId(block))

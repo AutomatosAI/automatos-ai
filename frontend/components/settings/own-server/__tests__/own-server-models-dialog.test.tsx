@@ -216,6 +216,19 @@ describe('OwnServerModelsDialog: adding a model', () => {
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('gemma-4-26b-it added'))
   })
 
+  it('cannot be sent twice while the first request is out', async () => {
+    let answer: (row: CatalogModel) => void = () => undefined
+    api.post.mockReturnValue(new Promise<CatalogModel>((resolve) => { answer = resolve }))
+    renderDialog()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add gemma-4-26b-it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add model' })).toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Add model' }))
+    await act(async () => { answer({ ...ADDED_ROW, id: 45, model_id: 'gemma-4-26b-it' }) })
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('gemma-4-26b-it added'))
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses a size of 10,000,001 and sends nothing; 10,000,000 is sent', async () => {
     api.post.mockResolvedValue({ ...ADDED_ROW, id: 44, model_id: 'my-tuned-model' })
     renderDialog()

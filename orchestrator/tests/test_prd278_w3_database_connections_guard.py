@@ -69,13 +69,12 @@ DRIVER_CALLS = frozenset({
 })
 # The call that builds every other engine on the app's database, from the settings.
 ENGINE_BUILDER_FILE = "core/database/tls.py"
-TLS_METHODS = frozenset({"libpq_params", "asyncpg_kwargs", "with_libpq_params"})
+TLS_METHODS = frozenset({"libpq_params", "with_libpq_params"})
 
 APP_DATABASE: Dict[str, str] = {
     "alembic/env.py": "engine_from_config for an alembic.ini address, connect_args=database_tls().libpq_params()",
     "core/database/load_seed_data.py": "psycopg2.connect(url, **database_tls().libpq_params())",
-    "modules/rag/bm25_leg.py": "asyncpg.connect(url, **database_tls().asyncpg_kwargs())",
-    "modules/rag/chunk_hydration.py": "asyncpg.connect(url, **database_tls().asyncpg_kwargs())",
+    "modules/rag/ingestion/connection.py": "psycopg2.connect(**database_tls().with_libpq_params(db_config))",
     "modules/rag/ingestion/manager.py":
         "psycopg2.connect(**self.db_config); __init__ sets self.db_config = database_tls().with_libpq_params(...)",
 }
@@ -86,6 +85,7 @@ APP_DATABASE_ENGINES: Dict[str, str] = {
     "core/database/database.py": "the main engine",
     "core/jobs/leadership.py": "the scheduler's lock connection",
     "core/database/readiness_engine.py": "readiness's own SELECT 1 connection (#1651)",
+    "core/database/channel_listener.py": "a NOTIFY channel's own LISTEN connection",
     "modules/tools/formatting/result_formatter.py": "the tool-result formatter's engine",
     "api/recipe_executor.py": "a Playbook run's own engine (also services/playbook_run_refusal.py)",
     "scripts/init_fresh_db.py": "the entrypoint's fresh-database build",
@@ -172,7 +172,7 @@ def _driver_calls(tree: ast.Module) -> List[ast.Call]:
 
 
 def _calls_tls(node: ast.AST) -> bool:
-    """True when ``node`` holds a call to one of DatabaseTLS's driver forms."""
+    """True when ``node`` holds a call to one of DatabaseTLS's keyword forms."""
     return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in TLS_METHODS
                for n in ast.walk(node))
 
@@ -196,7 +196,7 @@ def _db_config_is_secured(tree: ast.Module) -> bool:
 def _passes_the_settings(call: ast.Call, tree: ast.Module) -> bool:
     for keyword in call.keywords:
         if keyword.arg is None and _calls_tls(keyword.value):
-            return True  # **database_tls().libpq_params() / .asyncpg_kwargs()
+            return True  # **database_tls().libpq_params()
         if keyword.arg == "connect_args" and _calls_tls(keyword.value):
             return True
         if keyword.arg is None and _db_config_name(keyword.value) and _db_config_is_secured(tree):

@@ -6,8 +6,8 @@ process restarted. The auth-config resolver had cached a miss with no expiry —
 the declared one-hour TTL was never enforced — and creating the config seconds
 later did not update it, so every pending→active check short-circuited before
 calling Composio. These tests pin the repaired shape: a miss expires quickly, a
-created config is remembered at once, and the status lookup uses the config the
-connection was initiated under, falling back to a toolkit match.
+created config is remembered at once, and the config the connection was initiated
+under is read back from its row.
 """
 from __future__ import annotations
 
@@ -41,21 +41,10 @@ class _AuthConfigs:
         )
 
 
-class _ConnectedAccounts:
-    def __init__(self, router):
-        self._router = router
-        self.calls = []
-
-    def list(self, **kwargs):
-        self.calls.append(kwargs)
-        return _Obj(items=list(self._router(kwargs)))
-
-
 class _FakeSDK:
-    def __init__(self, configs=(), accounts=lambda kwargs: []):
+    def __init__(self, configs=()):
         self.auth_configs = _AuthConfigs(configs)
-        self.connected_accounts = _ConnectedAccounts(accounts)
-        self.toolkits = SimpleNamespace(get=lambda: [_Obj(slug="gmail", auth_schemes=["OAUTH2"])])
+        self.toolkits = SimpleNamespace(list=lambda **_: _Obj(items=[_Obj(slug="gmail", auth_schemes=["OAUTH2"])]))
 
 
 def _client(sdk) -> cc.ComposioClient:
@@ -70,10 +59,6 @@ def _client(sdk) -> cc.ComposioClient:
 
 def _config(cid, slug="gmail", status="ENABLED", scheme="OAUTH2"):
     return _Obj(id=cid, toolkit=_Obj(slug=slug), status=status, auth_scheme=scheme)
-
-
-def _account(aid, slug, status="ACTIVE"):
-    return _Obj(id=aid, status=status, toolkit=_Obj(slug=slug), created_at="2026-09-17T09:25:09Z")
 
 
 def test_a_miss_is_cached_only_briefly(monkeypatch):
@@ -107,7 +92,8 @@ def test_a_resolved_id_is_cached_for_an_hour_then_refreshed(monkeypatch):
     assert sdk.auth_configs.list_calls == 2
 
 
-def test_a_created_config_is_remembered_without_relisting():
+def test_a_created_config_is_remembered_without_relisting(monkeypatch):
+    monkeypatch.setattr(cc, "catalogued_auth_schemes", lambda app_slug: [])
     sdk = _FakeSDK(configs=[])  # Composio's list has not caught up yet
     client = _client(sdk)
 
@@ -118,50 +104,6 @@ def test_a_created_config_is_remembered_without_relisting():
     assert client._resolve_auth_config_id("gmail") == "ac_new_1"
     assert client._resolve_auth_config_id("gmail", preferred_scheme="OAUTH2") == "ac_new_1"
     assert sdk.auth_configs.list_calls == calls_after_create, "no lookup depends on the list catching up"
-
-
-def test_status_lookup_uses_the_stored_config_first():
-    def accounts(kwargs):
-        if kwargs.get("auth_config_ids") == ["ac_stored"]:
-            return [_account("ca_1", "gmail")]
-        return []
-
-    sdk = _FakeSDK(configs=[_config("ac_other")], accounts=accounts)
-    client = _client(sdk)
-
-    found = client.get_connection_status("entity-1", "GMAIL", auth_config_id="ac_stored")
-    assert found == {"id": "ca_1", "status": "ACTIVE", "created_at": "2026-09-17T09:25:09Z"}
-    assert sdk.connected_accounts.calls[0] == {"user_ids": ["entity-1"], "auth_config_ids": ["ac_stored"]}
-    assert sdk.auth_configs.list_calls == 0, "a stored config is the answer — no resolution"
-
-
-def test_status_lookup_falls_back_to_a_toolkit_match():
-    def accounts(kwargs):
-        if kwargs.get("auth_config_ids"):
-            return []  # the account lives under another config for the toolkit
-        return [_account("ca_slack", "slack"), _account("ca_gmail", "gmail")]
-
-    sdk = _FakeSDK(configs=[_config("ac_gmail")], accounts=accounts)
-    client = _client(sdk)
-
-    found = client.get_connection_status("entity-1", "GMAIL")
-    assert found is not None and found["id"] == "ca_gmail"
-    assert [c.get("auth_config_ids") for c in sdk.connected_accounts.calls] == [["ac_gmail"], None]
-
-
-def test_status_lookup_without_any_config_still_matches_the_toolkit():
-    sdk = _FakeSDK(configs=[], accounts=lambda kw: [_account("ca_gmail", "gmail")])
-    client = _client(sdk)
-
-    found = client.get_connection_status("entity-1", "gmail")
-    assert found is not None and found["id"] == "ca_gmail"
-    assert sdk.connected_accounts.calls == [{"user_ids": ["entity-1"]}]
-
-
-def test_an_initialising_account_is_not_connected():
-    sdk = _FakeSDK(configs=[_config("ac_gmail")], accounts=lambda kw: [_account("ca_gmail", "gmail", status="INITIALIZING")])
-    client = _client(sdk)
-    assert client.get_connection_status("entity-1", "GMAIL") is None
 
 
 def test_stored_auth_config_id_helper_reads_the_connect_metadata():

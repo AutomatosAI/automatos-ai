@@ -23,7 +23,8 @@ its own reason, and the signature is then not checked.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
+from uuid import UUID
 
 from sqlalchemy import or_
 
@@ -105,7 +106,23 @@ def revocation_of(db: Any, package: Any) -> Optional[ThemeRevocation]:
     A stored ``disable`` is answered as it is; otherwise a stored signature that doesn't check
     out answers the transient ``signature_disable``, and anything else the strongest stored row.
     """
-    stored = _strongest(_matching(db, package.digest, package.theme_id, package.version))
+    return _with_signature(db, package, _matching(db, package.digest, package.theme_id, package.version))
+
+
+def revocations_of(db: Any, packages: Iterable[Any]) -> Dict[UUID, Optional[ThemeRevocation]]:
+    """``revocation_of`` for many ``ThemePackage`` rows, by package id, with one read of the live revocations."""
+    live = db.query(ThemeRevocation).filter(ThemeRevocation.lifted_at.is_(None)).all()
+    return {
+        package.id: _with_signature(db, package, [
+            row for row in live if covers(row, package.digest, package.theme_id, package.version)
+        ])
+        for package in packages
+    }
+
+
+def _with_signature(db: Any, package: Any, covering: List[ThemeRevocation]) -> Optional[ThemeRevocation]:
+    """The strongest of the stored rows ``covering`` the package, or the signature's disable (``revocation_of``)."""
+    stored = _strongest(covering)
     if disables(stored):
         return stored
     return signature_disable(package) if signature_fails(db, package) else stored
@@ -128,5 +145,5 @@ def revocation_body(revocation: Optional[ThemeRevocation]) -> Optional[Dict[str,
 
 __all__ = [
     "REVOKE_DISABLE", "REVOKE_WARN", "covers", "disables", "effective_level", "is_disabled", "revocation_body",
-    "revocation_level", "revocation_of", "signature_disable",
+    "revocation_level", "revocation_of", "revocations_of", "signature_disable",
 ]

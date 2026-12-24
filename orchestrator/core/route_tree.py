@@ -9,19 +9,67 @@ dependencies. Two readers of the old flat list go through this module:
 
 * ``matching_endpoint``: slowapi's middleware looks a request's endpoint up before
   routing (``core.security.rate_limit_middleware``);
-* ``route_template``: main.py's API stats key each request by its path template.
+* ``route_template``: the API stats (``core.middleware.api_stats``) key each request by its
+  path template.
+
+The tree is walked once and kept, so naming a request's endpoint costs no walk of its own.
 """
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, NamedTuple, Optional, Pattern, Sequence, Tuple
 
 from fastapi.routing import RouteContext, iter_route_contexts
-from starlette.routing import BaseRoute, Match
+from starlette._utils import get_route_path
+from starlette.routing import BaseRoute, Match, Route
 from starlette.types import Scope
 
 # One FastAPI app per process; a few more only in tests, which build their own.
-_TEMPLATE_CACHE_APPS = 4
+_CACHED_APPS = 4
+
+
+class _RouteList:
+    """A route list as a cache key: the same list with the same number of routes. A route added
+    later makes a new key. It holds the list, so no other list can take its ``id``."""
+
+    def __init__(self, routes: Sequence[BaseRoute]) -> None:
+        self.routes = routes
+        self._key = (id(routes), len(routes))
+
+    def __hash__(self) -> int:
+        return hash(self._key)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _RouteList) and self._key == other._key
+
+
+class _ServedEndpoint(NamedTuple):
+    """One served route that has an endpoint, with what a lookup reads of it."""
+
+    endpoint: Callable[..., Any]
+    context: RouteContext
+    methods: FrozenSet[str]  # none named: any method
+    path_regex: Optional[Pattern[str]]  # None when it isn't a plain HTTP route: the route itself is asked
+
+    def fully_matches(self, scope: Scope, path: str) -> bool:
+        """What ``matches(scope)`` calls a full match; for a plain route the method is compared
+        first, which spares most of them the look at their path."""
+        if self.path_regex is None:
+            return self.context.matches(scope)[0] == Match.FULL
+        if scope["type"] != "http" or (self.methods and scope["method"] not in self.methods):
+            return False
+        return self.path_regex.match(path) is not None
+
+
+@lru_cache(maxsize=_CACHED_APPS)
+def _served_endpoints(listed: _RouteList) -> Tuple[_ServedEndpoint, ...]:
+    """Every served route that has an endpoint, the last one first."""
+    served = tuple(
+        _ServedEndpoint(context.endpoint, context, frozenset(context.methods or ()),
+                        context.path_regex if isinstance(context.original_route, Route) else None)
+        for context in iter_route_contexts(listed.routes) if context.endpoint is not None
+    )
+    return served[::-1]
 
 
 def matching_endpoint(routes: Sequence[BaseRoute], scope: Scope) -> Optional[Callable[..., Any]]:
@@ -30,15 +78,12 @@ def matching_endpoint(routes: Sequence[BaseRoute], scope: Scope) -> Optional[Cal
     The last match, not the first: slowapi's own lookup over the old flat list took
     the last one too, so the limits it applies stay the same.
     """
-    endpoint = None
-    for route in iter_route_contexts(routes):
-        match, _ = route.matches(scope)
-        if match == Match.FULL and route.endpoint is not None:
-            endpoint = route.endpoint
-    return endpoint
+    path = get_route_path(scope)
+    served = _served_endpoints(_RouteList(routes))
+    return next((one.endpoint for one in served if one.fully_matches(scope, path)), None)
 
 
-@lru_cache(maxsize=_TEMPLATE_CACHE_APPS)
+@lru_cache(maxsize=_CACHED_APPS)
 def _served_contexts(app: Any) -> Dict[int, Tuple[RouteContext, ...]]:
     """Every served route of ``app``, grouped by the declared route it serves."""
     grouped: Dict[int, Tuple[RouteContext, ...]] = {}

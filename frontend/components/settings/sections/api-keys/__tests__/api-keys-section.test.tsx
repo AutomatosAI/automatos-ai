@@ -160,6 +160,19 @@ describe('Settings → API keys, one line for each key (PRD-315 1.16)', () => {
     expect(row.getByTestId('key-detail')).not.toBeVisible()
   })
 
+  it('says when a key was last used as the rest of the app does', async () => {
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+    answer([
+      key('k1', 'Now', { last_used_at: ago(0) }),
+      key('k2', 'Hours', { last_used_at: ago(3 * 60) }),
+      key('k3', 'Days', { last_used_at: ago(30 * 24 * 60) }),
+    ])
+    renderSection()
+    expect(await screen.findByText('Last used: just now')).toBeInTheDocument()
+    expect(screen.getByText('Last used: 3h ago')).toBeInTheDocument()
+    expect(screen.getByText('Last used: 30d ago')).toBeInTheDocument()
+  })
+
   it('a long list shows its first keys, then Show more with how many there are', async () => {
     const total = LIST_PAGE_SIZE + 3
     answer(Array.from({ length: total }, (_, index) => key(`n${index}`, `Key ${index}`)))

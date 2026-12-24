@@ -8,6 +8,11 @@ Prevents race conditions where two parallel requests corrupt shared state
 
 Different sessions run in full parallel — only same-session requests queue.
 
+The order holds across API workers: a request first waits for this process's lock,
+then for the one every worker shares (``services.rooms.room_lock``, in Redis). Without
+Redis, or while it cannot be reached, only this process's order holds, as on an install
+with one worker.
+
 Inspired by OpenClaw's "lane queues" pattern.
 
 Usage:
@@ -20,15 +25,30 @@ Usage:
 import asyncio
 import logging
 import time
-from contextlib import asynccontextmanager
-from typing import Dict
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from typing import Any, AsyncContextManager, Callable, Dict
 
 logger = logging.getLogger(__name__)
 
 # Stale lock cleanup threshold (seconds). Locks unused for this long get pruned.
 _STALE_THRESHOLD = 300  # 5 minutes
 _CLEANUP_INTERVAL = 60  # Run cleanup every 60 seconds
-_ACQUIRE_TIMEOUT = 120  # Max wait time for a lock (seconds)
+_ACQUIRE_TIMEOUT = 120  # Max wait time for a session, both locks together (seconds)
+# What the person reads when the wait ran out (the stream's error frame carries it).
+STILL_ANSWERING = "This chat is still answering an earlier message. Wait for it to finish, then send yours again."
+
+# Holds a session against the other workers: (session key, the time.monotonic() to wait until).
+AcrossWorkers = Callable[[str, float], AsyncContextManager[Any]]
+
+
+def _this_process_only(session_key: str, until: float) -> AsyncContextManager[Any]:
+    return nullcontext()
+
+
+def _every_worker(session_key: str, until: float) -> AsyncContextManager[Any]:
+    from services.rooms.room_lock import across_workers
+
+    return across_workers(session_key, until)
 
 
 class _SessionSlot:
@@ -50,9 +70,11 @@ class SessionQueue:
     Each unique session key gets its own asyncio.Lock.
     Requests with the same key wait in FIFO order.
     Different keys execute concurrently.
+    ``across_workers`` holds the session against the other worker processes as well.
     """
 
-    def __init__(self):
+    def __init__(self, across_workers: AcrossWorkers = _this_process_only):
+        self._across_workers = across_workers
         self._slots: Dict[str, _SessionSlot] = {}
         self._slots_lock = asyncio.Lock()  # Protects the dict itself
         self._last_cleanup = time.monotonic()
@@ -69,24 +91,25 @@ class SessionQueue:
             None — the block inside `async with` has exclusive session access.
 
         Raises:
-            asyncio.TimeoutError: If lock not acquired within timeout.
+            asyncio.TimeoutError: If the session could not be had within the timeout.
         """
+        until = time.monotonic() + _ACQUIRE_TIMEOUT
         slot = await self._get_or_create_slot(session_key)
 
         try:
             await asyncio.wait_for(slot.lock.acquire(), timeout=_ACQUIRE_TIMEOUT)
         except asyncio.TimeoutError:
-            logger.error(
-                "[SessionQueue] Timeout acquiring lock for session %s after %ds",
-                session_key, _ACQUIRE_TIMEOUT,
-            )
-            raise
+            raise self._timed_out(session_key) from None
 
         slot.touch()
-        logger.debug("[SessionQueue] Acquired lock for session %s", session_key)
-
         try:
-            yield
+            async with AsyncExitStack() as held:
+                try:
+                    await held.enter_async_context(self._across_workers(session_key, until))
+                except asyncio.TimeoutError:
+                    raise self._timed_out(session_key) from None
+                logger.debug("[SessionQueue] Acquired lock for session %s", session_key)
+                yield
         finally:
             slot.lock.release()
             slot.touch()
@@ -94,6 +117,12 @@ class SessionQueue:
 
         # Periodic cleanup (non-blocking)
         await self._maybe_cleanup()
+
+    @staticmethod
+    def _timed_out(session_key: str) -> asyncio.TimeoutError:
+        """The wait's end, logged, in words a person can read."""
+        logger.error("[SessionQueue] Timeout acquiring lock for session %s after %ds", session_key, _ACQUIRE_TIMEOUT)
+        return asyncio.TimeoutError(STILL_ANSWERING)
 
     async def _get_or_create_slot(self, session_key: str) -> _SessionSlot:
         """Get existing slot or create a new one (thread-safe)."""
@@ -143,9 +172,9 @@ _instance: SessionQueue | None = None
 
 
 def get_session_queue() -> SessionQueue:
-    """Get the global SessionQueue singleton."""
+    """This process's SessionQueue, which also keeps its sessions in order with the other workers'."""
     global _instance
     if _instance is None:
-        _instance = SessionQueue()
+        _instance = SessionQueue(across_workers=_every_worker)
         logger.info("[SessionQueue] Initialized global session queue")
     return _instance

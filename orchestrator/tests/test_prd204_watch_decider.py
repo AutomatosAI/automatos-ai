@@ -485,6 +485,53 @@ def test_low_score_diagnoses_and_launches_tweaked_rerun(
     s.close()
 
 
+def test_a_plain_rerun_runs_the_steps_as_they_are(workspace, new_session, notifications, monkeypatch):
+    """The diagnosis chose a rerun and still sent overrides: they belong to a tweak, and are left out."""
+    import services.watch_rerun as wr
+
+    launched = []
+    monkeypatch.setattr(wr, "launch_execution", lambda e: launched.append(e.execution_id))
+    s = new_session()
+    _, execution = _seed_execution(s, workspace)
+    watch = _improve_watch(s, workspace, execution)
+    s.execute(
+        text("UPDATE workspaces SET settings = CAST(:cfg AS jsonb) WHERE id = CAST(:w AS uuid)"),
+        {"cfg": json.dumps({"approval_policy": {"policy": "full_auto"},
+                            "autonomy": {"level": "full"}}), "w": workspace},
+    )
+    s.commit()
+    diagnoser = _StubDiagnoser(diagnosis=Diagnosis(
+        cause="a source was down", proposed_action="rerun",
+        step_overrides={"s1": {"prompt_template": "do something else"}},
+    ))
+    decider = WatchDecider(verdict_service=_StubVerdicts([_verdict(0.5)]), diagnoser=diagnoser)
+
+    assert _decide(decider, s, watch, "completed") == DECIDED_ACTED
+    s.commit()
+    rerun = s.query(RecipeExecution).filter(RecipeExecution.retry_of == execution.execution_id).one()
+    assert launched == [rerun.execution_id]
+    assert not (rerun.execution_metadata or {}).get("step_overrides")
+    assert diagnoser.tweak_calls == 0
+    s.close()
+
+
+def test_a_mission_that_completed_below_the_bar_closes_with_its_verdict(workspace, new_session, notifications):
+    """Every action on a mission works on a failed one, so none is spent on one that completed."""
+    s = new_session()
+    _, execution = _seed_execution(s, workspace)
+    watch = _improve_watch(s, workspace, execution, watch_type="mission", target_type="mission",
+                           target_id=str(uuid.uuid4()))
+    diagnoser = _StubDiagnoser(diagnosis=Diagnosis(cause="thin", proposed_action="replan"))
+    decider = WatchDecider(verdict_service=_StubVerdicts([_verdict(0.5)]), diagnoser=diagnoser)
+
+    _decide(decider, s, watch, "completed")
+    s.commit()
+    s.refresh(watch)
+    assert watch.status == WatchStatus.FAILED.value and watch.final_verdict
+    assert watch.actions_taken == 0 and diagnoser.diagnose_calls == 0
+    s.close()
+
+
 def test_second_below_threshold_closes_final_no_second_tweak(
     workspace, new_session, notifications
 ):

@@ -14,6 +14,7 @@ import { useCanAct } from '@/components/command-center/use-can-act'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { useCardState } from '@/components/shared/fold/use-card-state'
 import type { BoardTask } from '@/types/board'
+import { AwaitedResult, awaitsResult } from './awaited-result'
 import { MissionVerdict } from './mission-verdict'
 import { ReviewVerdict } from './review-verdict'
 import { reviewReason } from './session-denials'
@@ -48,6 +49,7 @@ function ReviewBanner({ task }: { readonly task: BoardTask }) {
 
 /** The agent's result: what the person is asked to judge. */
 function AgentResult({ task }: { readonly task: BoardTask }) {
+  if (awaitsResult(task)) return <AwaitedResult task={task} />
   if (!task.result) {
     return (
       <div className="glass-card rounded-lg p-5 text-center text-muted-foreground">

@@ -333,3 +333,69 @@ def test_a_replaced_claude_code_session_never_finishes_the_ticket(cli_ticket):
     assert (row.status, row.result) == ("done", "Draft 2")          # 51ae84860: Draft 1 stood
     assert replaced["applied"] is False and current["applied"] is True
     assert row.run_id is not None                                    # the claim kept its run
+
+
+# ── A run that crashes answers only for itself ──────────────────────────────────
+
+@pytest.fixture
+def crash(ticket, monkeypatch):
+    """Runs the ticket as ``run_id`` with an agent that cannot start; the errors its owner was told."""
+    from api import board_tasks as bt
+
+    launched, told = [], []
+
+    async def _quiet(*a, **k):
+        return None
+
+    async def _told(db, workspace_id, task):
+        told.append(task.error_message)
+
+    async def _same_prompt(db, workspace_id, agent_id, prompt):
+        return prompt
+
+    def _no_agent(**_):
+        raise RuntimeError("agent unavailable")
+
+    monkeypatch.setattr(bt, "_lease_heartbeat", _quiet)
+    monkeypatch.setattr(bt, "_auto_create_task_report", _quiet)
+    monkeypatch.setattr(bt, "_dispatch_task_failed", _told)
+    monkeypatch.setattr(bt, "_board_task_blocked_pending_approval", lambda *a, **k: False)
+    monkeypatch.setattr(bt, "record_error", lambda **k: None)
+    monkeypatch.setattr(bt, "launch_guarded", lambda coro, **k: launched.append(coro))
+    monkeypatch.setattr("services.daily_spend_guard.refuse_new_work", lambda *a, **k: None)
+    monkeypatch.setattr("services.draft_guides.guides_for_draft", _same_prompt)
+    monkeypatch.setattr("modules.agents.factory.agent_factory.AgentFactory", _no_agent)
+
+    def run(run_id):
+        bt._launch_task_execution(task_id=ticket.id, agent_id=ticket.agent, workspace_id=ticket.ws,
+                                  prompt="Draft the October club email", run_id=run_id)
+        asyncio.run(launched.pop())
+        return told
+
+    return run
+
+
+def test_a_replaced_run_that_crashes_leaves_the_ticket_to_the_run_that_holds_it(ticket, crash):
+    from api import board_tasks as bt
+    from core.models.core import BoardTask
+
+    first = _claim(ticket)
+    lapse = ticket.new()
+    lapse.execute(text("UPDATE board_tasks SET lease_until = now() - interval '1 minute' WHERE id = :i"),
+                  {"i": ticket.id})
+    lapse.commit()
+    redo = ticket.new()
+    assert bt._redispatch_task(redo, redo.get(BoardTask, ticket.id)) is not False   # Run Now
+    second = _claim(ticket)
+
+    told = crash(first)
+
+    row = _row(ticket)
+    assert (row.status, row.run_id) == ("in_progress", second)       # before: failed under the second run
+    assert told == []
+
+
+def test_a_run_that_crashes_fails_its_own_ticket(ticket, crash):
+    told = crash(_claim(ticket))
+
+    assert _row(ticket).status == "failed" and told == ["agent unavailable"]

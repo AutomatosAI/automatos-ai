@@ -17,7 +17,6 @@ from core.security.hierarchy_permissions import (
     TARGET_TOOL_ASSIGNMENT,
 )
 from core.security.rate_limiter import check_rate_limit
-from core.security.url_validator import validate_webhook_url
 
 __all__ = [
     "validate_git_url",
@@ -33,5 +32,4 @@ __all__ = [
     "TARGET_SKILL",
     "TARGET_TOOL_ASSIGNMENT",
     "check_rate_limit",
-    "validate_webhook_url",
 ]

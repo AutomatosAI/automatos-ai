@@ -15,9 +15,8 @@ The audit at PRD-142 §4 named the referencer set to verify
 ``api/system.py``, ``api/execution_history.py``,
 ``modules/memory/storage/knowledge_system.py``). Confirmed 2026-06-06:
 
-* ``core/services/analytics_engine.py`` issues SELECT-only ``COUNT(*)``
-  reads against ``knowledge_nodes`` for the learning-tile metric — no
-  writes.
+* ``core/services/analytics_engine.py`` neither reads nor writes
+  ``knowledge_nodes``: its learning figures are fixed zeros.
 * ``api/system.py`` and ``api/execution_history.py`` consume those
   read-only metrics — no direct SQL on ``knowledge_nodes``/``_edges``.
 * ``modules/memory/storage/knowledge_system.py`` *defines* the

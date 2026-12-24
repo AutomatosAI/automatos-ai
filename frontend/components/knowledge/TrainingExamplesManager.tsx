@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -25,7 +25,9 @@ import {
   FileUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { ErrorState } from '@/components/shared/error-state'
 import { FigureLine } from '@/components/shared/figure-line'
+import { apiClient } from '@/lib/api-client'
 import { DeleteExampleQuestion } from './delete-questions'
 import { exampleFigures } from './section-figures'
 
@@ -54,10 +56,29 @@ interface TrainingExamplesManagerProps {
   sourceId: number
 }
 
+/** The filter's choices the server cannot make itself: it only knows "verified only". */
+function shownExamples(examples: TrainingExample[], filter: string): TrainingExample[] {
+  if (filter === 'unverified') return examples.filter((example) => !example.is_verified)
+  if (filter === 'auto') return examples.filter((example) => example.verification_source === 'auto')
+  return examples
+}
+
+/** What was pasted, as a list; null when it is not JSON. */
+function parsedExamples(text: string): unknown[] | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return Array.isArray(parsed) ? parsed : [parsed]
+  } catch {
+    return null
+  }
+}
+
 export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerProps) {
   const [examples, setExamples] = useState<TrainingExample[]>([])
   const [stats, setStats] = useState<ExampleStats | null>(null)
   const [loading, setLoading] = useState(true)
+  /** The list could not be read, which is not the same as having none. */
+  const [loadFailed, setLoadFailed] = useState(false)
   const [filter, setFilter] = useState('all')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editSql, setEditSql] = useState('')
@@ -65,55 +86,50 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
   const [showImport, setShowImport] = useState(false)
   const [importText, setImportText] = useState('')
 
+  /** Counts the reads of the list, so an older answer cannot replace the one for the filter chosen since. */
+  const lastRead = useRef(0)
+  const examplesPath = `/api/knowledge/sources/database/${sourceId}/examples`
+
   const fetchExamples = useCallback(async () => {
+    lastRead.current += 1
+    const thisRead = lastRead.current
     try {
-      const verifiedOnly = filter === 'verified'
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples?verified_only=${verifiedOnly}`
+      const read = await apiClient.get<TrainingExample[]>(
+        `${examplesPath}?verified_only=${filter === 'verified'}`
       )
-      if (res.ok) {
-        let data = await res.json()
-        if (filter === 'unverified') {
-          data = data.filter((e: TrainingExample) => !e.is_verified)
-        } else if (filter === 'auto') {
-          data = data.filter(
-            (e: TrainingExample) => e.verification_source === 'auto'
-          )
-        }
-        setExamples(data)
-      }
+      if (thisRead !== lastRead.current) return
+      setExamples(shownExamples(read, filter))
+      setLoadFailed(false)
     } catch (err) {
       console.error('Failed to fetch examples:', err)
+      if (thisRead !== lastRead.current) return
+      setExamples([])
+      setLoadFailed(true)
     }
-  }, [sourceId, filter])
+  }, [examplesPath, filter])
 
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples/stats`
-      )
-      if (res.ok) setStats(await res.json())
+      setStats(await apiClient.get<ExampleStats>(`${examplesPath}/stats`))
     } catch (err) {
       console.error('Failed to fetch stats:', err)
+      setStats(null)
     }
-  }, [sourceId])
+  }, [examplesPath])
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     setLoading(true)
-    Promise.all([fetchExamples(), fetchStats()]).finally(() => setLoading(false))
+    void Promise.all([fetchExamples(), fetchStats()]).finally(() => setLoading(false))
   }, [fetchExamples, fetchStats])
+
+  useEffect(reload, [reload])
 
   const handleVerify = async (exampleId: number) => {
     try {
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples/${exampleId}/verify`,
-        { method: 'PUT' }
-      )
-      if (res.ok) {
-        toast.success('Example marked as Golden SQL')
-        fetchExamples()
-        fetchStats()
-      }
+      await apiClient.put(`${examplesPath}/${exampleId}/verify`)
+      toast.success('Example marked as Golden SQL')
+      fetchExamples()
+      fetchStats()
     } catch (err) {
       toast.error('Failed to verify example')
     }
@@ -123,11 +139,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
   const handleDelete = async () => {
     if (!deleteId) return
     try {
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples/${deleteId}`,
-        { method: 'DELETE' }
-      )
-      if (!res.ok) throw new Error(`The delete was refused (${res.status})`)
+      await apiClient.delete(`${examplesPath}/${deleteId}`)
       toast.success('Example deleted')
       fetchExamples()
       fetchStats()
@@ -139,46 +151,33 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
 
   const handleSaveEdit = async (exampleId: number) => {
     try {
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples/${exampleId}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sql: editSql }),
-        }
-      )
-      if (res.ok) {
-        toast.success('SQL updated')
-        setEditingId(null)
-        fetchExamples()
-      }
+      await apiClient.put(`${examplesPath}/${exampleId}`, { sql: editSql })
+      toast.success('SQL updated')
+      setEditingId(null)
+      fetchExamples()
     } catch (err) {
       toast.error('Failed to update')
     }
   }
 
   const handleImport = async () => {
-    try {
-      const parsed = JSON.parse(importText)
-      const importData = Array.isArray(parsed) ? parsed : [parsed]
-      const res = await fetch(
-        `/api/knowledge/sources/database/${sourceId}/examples/import`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ examples: importData }),
-        }
-      )
-      if (res.ok) {
-        const result = await res.json()
-        toast.success(`Imported ${result.imported} of ${result.total} examples`)
-        setShowImport(false)
-        setImportText('')
-        fetchExamples()
-        fetchStats()
-      }
-    } catch (err) {
+    const pasted = parsedExamples(importText)
+    if (pasted === null) {
       toast.error('Invalid JSON. Expected array of {question, sql} objects.')
+      return
+    }
+    try {
+      const result = await apiClient.post<{ imported: number; total: number }>(
+        `${examplesPath}/import`,
+        { examples: pasted }
+      )
+      toast.success(`Imported ${result.imported} of ${result.total} examples`)
+      setShowImport(false)
+      setImportText('')
+      fetchExamples()
+      fetchStats()
+    } catch (err) {
+      toast.error('Failed to import examples')
     }
   }
 
@@ -252,6 +251,8 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
             </Card>
           ))}
         </div>
+      ) : loadFailed ? (
+        <ErrorState title="Training examples could not be loaded" description="Try again in a moment." onRetry={reload} />
       ) : examples.length === 0 ? (
         <Card className="glass-card">
           <CardContent className="p-8 text-center text-muted-foreground">

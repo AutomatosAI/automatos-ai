@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-interface EditorProps { open: boolean; mode: string; skillId: number | null; onClose: (didChange: boolean) => void }
+interface EditorProps { open: boolean; mode: string; skillId: number | null; onClose: (didChange: boolean) => void; onAssigned: () => void }
 
 const skill = vi.hoisted(() => (id: number, more: Record<string, unknown> = {}) => ({
   skill_id: id, name: `Skill ${id}`, description: `What skill ${id} does`, category: null, skill_version: null, tags: [],
@@ -138,6 +138,17 @@ describe('a row', () => {
     act(() => editor.props?.onClose(true))
     await waitFor(() => expect(api.listWorkspaceSkills).toHaveBeenCalledTimes(2))
     expect(editor.props).toMatchObject({ open: false })
+  })
+
+  it('counts the agent the editor gave the skill to, with the editor still open', async () => {
+    workspaceHas([skill(7)])
+    render(<WorkspaceSkillsTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Skill 7' }))
+    expect(screen.getByText('Unassigned')).toBeInTheDocument()
+    workspaceHas([skill(7, { assigned_agent_count: 1 })])
+    act(() => editor.props?.onAssigned())
+    expect(await screen.findByText('1 agent')).toBeInTheDocument()
+    expect(editor.props).toMatchObject({ open: true, skillId: 7 })
   })
 
   it('takes a marketplace skill out of the workspace from its menu, once the person says yes', async () => {

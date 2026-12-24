@@ -25,6 +25,7 @@ from core.auth.super_admin import require_super_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.security.web_access import resolve_outbound_async
 from core.models import Agent
+from core.utils.timestamps import utc_iso
 from core.workspaces.audit_capture import changes_to
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
 from services.heartbeat_history import RUN_NOW_LIMIT, RUN_NOW_LIMITER_LABEL  # noqa: F401 (the route's names)
@@ -108,6 +109,22 @@ def _kept_mode(payload: HeartbeatConfigPayload, stored: Dict[str, Any], current:
     return {**stored, MODE_KEY: stated_mode(current)}
 
 
+# What an older form stored and nothing reads any more: a save leaves it out.
+RETIRED_KEYS = frozenset({"channel_id"})
+
+
+def _block_to_save(payload: HeartbeatConfigPayload, webhook_url: str, current: Any) -> Dict[str, Any]:
+    """The agent's heartbeat block after this PUT: what the form sends over what is stored, so a
+    setting written elsewhere that the form does not carry (the checklist, the report level, the
+    notification channel, the cadence) stays as it is."""
+    from modules.tools.discovery.agent_key_writes import as_configured
+
+    stored = current if isinstance(current, dict) else {}
+    kept = {key: value for key, value in stored.items() if key not in RETIRED_KEYS}
+    merged = {**kept, **payload.dict(), "webhook_url": webhook_url or None}
+    return as_configured(_kept_mode(payload, merged, current))
+
+
 # ── Agent Heartbeat Config CRUD ───────────────────────────────────
 
 def _verify_agent_ownership(agent_id: int, workspace_id: str, db: Session):
@@ -175,7 +192,6 @@ async def save_agent_heartbeat_config(
         target = await resolve_outbound_async(webhook_url, purpose="callback", enforce_switch=False)
         if not target.ok:
             raise HTTPException(400, f"webhook_url refused: {target.reason}")
-    stored = {**payload.dict(), "webhook_url": webhook_url or None}
 
     # Read current configuration (immutable pattern — build new dict)
     row = db.execute(
@@ -184,7 +200,7 @@ async def save_agent_heartbeat_config(
     ).fetchone()
 
     current_config = dict(row.configuration) if row and row.configuration else {}
-    stored = _kept_mode(payload, stored, current_config.get("heartbeat"))
+    stored = _block_to_save(payload, webhook_url, current_config.get("heartbeat"))
     new_config = {**current_config, "heartbeat": stored}
 
     with changes_to(db, "agents", id=agent_id):
@@ -244,9 +260,11 @@ async def _limit_run_now(workspace_id: str) -> None:
 @router.post("/orchestrator/run", dependencies=[_MANAGE])
 async def run_orchestrator_heartbeat(
     ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
 ):
     """Trigger an immediate orchestrator heartbeat tick in the caller's workspace."""
     await _limit_run_now(str(ctx.workspace_id))
+    await asyncio.to_thread(db.rollback)  # the permission check read on it; the tick opens its own session
     try:
         from services.heartbeat_service import get_heartbeat_service
         service = get_heartbeat_service()
@@ -284,7 +302,7 @@ def get_orchestrator_heartbeat_history(
             "actions_taken": r.actions_taken,
             "tokens_used": r.tokens_used,
             "cost": r.cost,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "created_at": utc_iso(r.created_at),
         }
         for r in rows
     ]
@@ -300,7 +318,10 @@ async def run_agent_heartbeat(
     db: Session = Depends(get_db),
 ):
     """Trigger an immediate heartbeat tick for a specific agent."""
-    _verify_agent_ownership(agent_id, str(ctx.workspace_id), db)
+    await asyncio.to_thread(_verify_agent_ownership, agent_id, str(ctx.workspace_id), db)
+    # The request's last use of the database: a tick runs for minutes on a session of its own, so
+    # the pooled connection goes back now instead of waiting for it.
+    await asyncio.to_thread(db.rollback)
 
     try:
         from services.heartbeat_service import get_heartbeat_service
@@ -347,7 +368,8 @@ async def get_heartbeat_status(
 
 def _get_heartbeat_analytics_today(db, ws_id, today_start):
     """Today's heartbeat totals, tokens, successes and errors."""
-    # Today's stats
+    from services.heartbeat_service import PRIMITIVE_SOURCE
+
     today_stats = db.execute(
         text("""
             SELECT
@@ -356,16 +378,17 @@ def _get_heartbeat_analytics_today(db, ws_id, today_start):
                 SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as successes,
                 SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) as errors
             FROM heartbeat_results
-            WHERE workspace_id = :ws_id AND created_at >= :start
+            WHERE workspace_id = :ws_id AND created_at >= :start AND source_type <> :primitive
         """),
-        {"ws_id": ws_id, "start": today_start}
+        {"ws_id": ws_id, "start": today_start, "primitive": PRIMITIVE_SOURCE}
     ).fetchone()
     return today_stats
 
 
 def _get_heartbeat_analytics_recent(db, ws_id, yesterday_start):
     """Latest 20 heartbeat results since `yesterday_start`, each with the name of its agent or of the workspace."""
-    # Recent events (last 24h)
+    from services.heartbeat_service import PRIMITIVE_SOURCE
+
     recent = db.execute(
         text("""
             SELECT hr.id, hr.source_type, hr.source_id, hr.status, hr.tokens_used, hr.created_at,
@@ -375,11 +398,11 @@ def _get_heartbeat_analytics_recent(db, ws_id, yesterday_start):
             LEFT JOIN agents a ON hr.source_type = 'agent'
                 AND CAST(a.id AS text) = hr.source_id
                 AND (a.workspace_id = hr.workspace_id OR a.workspace_id IS NULL)
-            WHERE hr.workspace_id = :ws_id AND hr.created_at >= :start
+            WHERE hr.workspace_id = :ws_id AND hr.created_at >= :start AND hr.source_type <> :primitive
             ORDER BY hr.created_at DESC
             LIMIT 20
         """),
-        {"ws_id": ws_id, "start": yesterday_start}
+        {"ws_id": ws_id, "start": yesterday_start, "primitive": PRIMITIVE_SOURCE}
     ).fetchall()
     return recent
 
@@ -417,7 +440,7 @@ def get_heartbeat_analytics(
                     "source_name": r.source_name or (DELETED_AGENT if r.source_type == "agent" else None),
                     "status": r.status,
                     "tokens_used": r.tokens_used,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "created_at": utc_iso(r.created_at),
                 }
                 for r in recent
             ],

@@ -562,7 +562,7 @@ class TestStalledTaskRedispatch:
     ):
         body = self._method_body(reconciler_src, "_recover_stalled_task")
         # With retries remaining: re-queue + increment attempt + clear
-        # assigned agent (so dispatcher's has_active_task gate clears).
+        # assigned agent (so the dispatcher may match it afresh).
         assert "TaskState.QUEUED" in body
         assert "attempt_number" in body
         assert "assigned_agent_id = None" in body

@@ -5,11 +5,14 @@ Tier 2a). The ``workspace_id`` comes from the executor context, never the params
 so a rule can only ever be created for the caller's own workspace.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+
+from core.routing.cache import get_routing_cache
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,10 @@ async def create_routing_rule(
         )
         db.add(rule)
         db.commit()
+        # A cached answer is read before the keyword rules: forget them, so none stands in the new rule's way.
+        # A keyword rule still applies only when semantic matching finds no candidate.
+        # On a thread: it scans Redis.
+        await asyncio.to_thread(get_routing_cache().clear, workspace_id)
         db.refresh(rule)
 
         return {

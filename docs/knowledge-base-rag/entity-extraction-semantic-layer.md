@@ -104,7 +104,7 @@ There are two distinct extraction paths. `EntityExtractor` provides entity extra
 graph TD
     subgraph "Natural_Language_Space"
         RawText["Document or report text"]
-        PlatformMetadata["Agents blueprints schemas connected apps"]
+        PlatformMetadata["Agents and Shopify catalog and orders"]
     end
 
     subgraph "Extraction_Code_Entities"

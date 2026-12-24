@@ -1,6 +1,7 @@
 'use client'
 
 import { Bot, Loader2, FileText, ExternalLink, Tag, Workflow, Play, TerminalSquare } from 'lucide-react'
+import { AwaitedResult } from './awaited-result'
 import { TaskDeliverablesPanel } from './task-deliverables-panel'
 import { TicketQuestions } from './ticket-questions'
 import { TicketApprovals } from './ticket-approvals'
@@ -135,6 +136,7 @@ function InProgressContent({ task }: { task: BoardTask }) {
           </div>
         </div>
       )}
+      <AwaitedResult task={task} />
     </div>
   )
 }
@@ -160,6 +162,7 @@ function CancelledContent({ task }: { task: BoardTask }) {
           </div>
         </div>
       )}
+      <AwaitedResult task={task} />
       <NotesSection task={task} />
     </div>
   )

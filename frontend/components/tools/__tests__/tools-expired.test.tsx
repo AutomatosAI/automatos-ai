@@ -14,8 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), delete: vi.fn(),
-  getToolCategories: vi.fn(), getToolsStats: vi.fn(), syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
-  getSystemConfigKey: vi.fn(),
+  syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
+  getSystemConfigKey: vi.fn(), getAgents: vi.fn(),
 }))
 const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
 const nav = vi.hoisted(() => ({ params: new URLSearchParams() }))
@@ -26,6 +26,9 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: ws.loading ? null : { role: ws.role }, isLoading: ws.loading }),
+}))
+vi.mock('@/hooks/use-workspace', () => ({
+  useWorkspace: () => ({ workspaceId: ws.loading ? null : 'ws-1', loading: ws.loading, error: null }),
 }))
 vi.mock('@/contexts/role-context', () => {
   const role = () => ({ systemRole: 'user', isAdmin: false, isLoading: false })
@@ -57,6 +60,7 @@ let workspaceApps: { apps: unknown[]; total: number; needs_connecting: unknown[]
 function answer(path: string): unknown {
   const url = new URL(path, 'http://core.test')
   if (url.pathname === '/api/tools/connected') return workspaceApps
+  if (url.pathname === '/api/tools/stats') return { total_apps: 900, last_synced: null, categories: {} }
   if (url.pathname === '/api/tools/marketplace') return { apps: [], total_apps: 0, last_synced: null }
   return []
 }
@@ -88,10 +92,9 @@ beforeEach(() => {
   nav.params = new URLSearchParams()
   workspaceApps = { apps: [NOTION_CONNECTED], total: 1, needs_connecting: [GMAIL_EXPIRED, SLACK_NEEDED] }
   api.get.mockImplementation(async (path: string) => answer(path))
-  api.getToolCategories.mockResolvedValue([])
-  api.getToolsStats.mockResolvedValue({ total_tools: 900, last_synced: null })
   api.getIntegrationsStatus.mockResolvedValue({ available: true, reason: null, key_configured: true, apps_cached: 900, last_sync: null, sync_status: null, sync_error: null })
   api.getSystemConfigKey.mockResolvedValue({ config_value: {} })
+  api.getAgents.mockResolvedValue([])
   vi.spyOn(window, 'open').mockImplementation(() => ({ closed: false, close: () => undefined, location: { href: 'about:blank' } }) as unknown as Window)
   vi.stubGlobal('IntersectionObserver', class {
     observe() {}

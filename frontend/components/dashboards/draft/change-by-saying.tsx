@@ -37,7 +37,7 @@ import {
   MANAGER_APPROVES,
   keptChanges,
 } from '@/lib/dashboards/labels-tell-auto'
-import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
+import type { DashboardAnswer, DashboardData } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { ReplaceHeldDialog } from '../chat-card/replace-held-dialog'
@@ -52,13 +52,16 @@ import { SaveRow, useSaveVersion } from './unsaved-change'
 import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
 import { useMadeFrom } from './use-made-from'
-import { baseVersionOf, type TellAuto } from './use-tell-auto'
+import { baseVersionOf, type HandChange, type TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
 
-/** The dashboard being changed by hand: the editor, the change made by hand (null while there is none), and how to leave it. */
+/**
+ * The dashboard being changed by hand: the editor, the change made by hand with the version it was made from (null
+ * while there is none), and how to leave it.
+ */
 export interface ChangingByHand {
   readonly editor: ReactNode
-  readonly hand: PageMessage | null
+  readonly hand: HandChange | null
   readonly leave: () => void
 }
 
@@ -144,7 +147,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   const editing = props.editing ?? null
   const { sentences, attached, held } = tell
   useUnloadGuard(held !== null)
-  const document = editing?.hand ?? held?.draft.document ?? answer.document
+  const document = editing?.hand?.document ?? held?.draft.document ?? answer.document
   const figures = useDraftFigures(held?.draft.document ?? null, answer.dashboard.id)
   const heldDocument = held?.draft.document ?? null
   const { open, card } = sentences

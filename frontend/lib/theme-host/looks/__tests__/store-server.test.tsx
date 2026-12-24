@@ -247,6 +247,76 @@ describe('the first meeting with the server', () => {
   })
 })
 
+describe("a change made before the server's copy was met", () => {
+  const elsewhere = myLook({ id: 'look-9', name: 'Saved elsewhere' })
+
+  it('joins the looks the server holds when the first read had failed, instead of replacing them', async () => {
+    const store = memoryStorage()
+    const server = fakeServer(() => Promise.resolve(answer(DUSK, [elsewhere])))
+    server.read.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')))
+    const { result } = renderStore(store, server)
+    await waitFor(() => expect(server.read).toHaveBeenCalledTimes(1))
+    await act(async () => undefined)
+    act(() => void result.current.setLook(INK))
+    await waitFor(() => expect(server.read).toHaveBeenCalledTimes(2), SENT_WITHIN)
+    await waitFor(() => expect(server.write).toHaveBeenCalled(), SENT_WITHIN)
+    expect(server.write.mock.calls).toEqual([[HELLO_THEME_ID, { looks: [elsewhere], active: INK }]])
+    expect(result.current).toMatchObject({ look: INK, saved: [elsewhere] })
+    expect(stored(store, HELLO_KEYS.saved)).toEqual([elsewhere])
+    await waitFor(() => expect(hasLookMark(() => store, SCOPE, HELLO.keys, 'pending')).toBe(false))
+  }, SLOW_TEST_MS)
+
+  it('waits for a read that is still on its way, and keeps a look saved meanwhile', async () => {
+    let arrive: () => void = () => undefined
+    const server = fakeServer(() => new Promise((resolve) => {
+      arrive = () => resolve(answer(DUSK, [elsewhere]))
+    }))
+    const { result } = renderStore(memoryStorage(), server)
+    await waitFor(() => expect(server.read).toHaveBeenCalled())
+    act(() => void result.current.saveLook(myLook()))
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, LOOK_SEND_DELAY_MS + 200)))
+    expect(server.write).not.toHaveBeenCalled()
+    await act(async () => arrive())
+    expect(result.current).toMatchObject({ look: DUSK, saved: [elsewhere, myLook()] })
+    await waitFor(() => expect(server.write).toHaveBeenCalledWith(HELLO_THEME_ID, { looks: [elsewhere, myLook()], active: DUSK }), SENT_WITHIN)
+    expect(server.read).toHaveBeenCalledTimes(1)
+  }, SLOW_TEST_MS)
+
+  it('left by an earlier load is not sent as it stands: the server is read first', async () => {
+    const store = memoryStorage({ [HELLO_KEYS.active]: JSON.stringify(INK) })
+    setLookMark(() => store, SCOPE, HELLO.keys, 'pending', true)
+    const server = fakeServer(() => Promise.resolve(answer(DUSK, [elsewhere])))
+    const { result } = renderStore(store, server)
+    await waitFor(() => expect(result.current.saved).toEqual([elsewhere]))
+    expect(result.current.look).toEqual(INK)
+    await waitFor(() => expect(server.write).toHaveBeenCalled(), SENT_WITHIN)
+    expect(server.write.mock.calls).toEqual([[HELLO_THEME_ID, { looks: [elsewhere], active: INK }]])
+  }, SLOW_TEST_MS)
+
+  it("says the looks aren't kept when the server refuses that read", async () => {
+    const store = memoryStorage()
+    const server = fakeServer(() => Promise.reject(refusal(403)))
+    const { result } = renderStore(store, server)
+    await waitFor(() => expect(server.read).toHaveBeenCalled())
+    act(() => void result.current.setLook(INK))
+    await waitFor(() => expect(result.current.persisted).toBe(false), SENT_WITHIN)
+    expect(server.write).not.toHaveBeenCalled()
+    expect(result.current.look).toEqual(INK)
+  })
+
+  it('is sent where storage keeps nothing, and a look deleted after the meeting stays deleted', async () => {
+    const blocked: StorageSource = () => {
+      throw new Error('blocked')
+    }
+    const server = fakeServer(() => Promise.resolve(answer(DUSK, [elsewhere, myLook()])))
+    const { result } = renderHook(() => useLookStore(blocked, SCOPE, HELLO, { server }))
+    await waitFor(() => expect(result.current.saved).toEqual([elsewhere, myLook()]))
+    act(() => result.current.deleteLook(elsewhere.id))
+    await waitFor(() => expect(server.write).toHaveBeenCalledWith(HELLO_THEME_ID, { looks: [myLook()], active: DUSK }), SENT_WITHIN)
+    expect(server.read).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('which keys and which server id', () => {
   it("a theme uses its own automatos-theme.* keys and server id, and never touches another theme's", async () => {
     const store = memoryStorage({ [OTHER_KEYS.active]: JSON.stringify(DUSK) })

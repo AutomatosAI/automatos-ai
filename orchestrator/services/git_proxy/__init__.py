@@ -25,9 +25,10 @@ from .pktline import (
 from .proxy import (
     GitProxyError,
     UpstreamResult,
+    UpstreamStream,
     handle_info_refs,
     handle_receive_pack,
-    handle_upload_pack,
+    stream_upload_pack,
 )
 
 __all__ = [
@@ -40,16 +41,17 @@ __all__ = [
     "RefUpdate",
     "RefUpdateViolation",
     "UpstreamResult",
+    "UpstreamStream",
     "decompress_body_capped",
     "filter_receive_pack_refs",
     "handle_info_refs",
     "handle_receive_pack",
-    "handle_upload_pack",
     "hash_grant_token",
     "issue_git_grant",
     "parse_and_validate_receive_pack",
     "revoke_git_grant",
     "revoke_session_grants",
+    "stream_upload_pack",
     "validate_branch_prefix",
     "validate_proxy_base_url",
     "validate_repo_slug",

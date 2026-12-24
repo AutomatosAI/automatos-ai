@@ -423,8 +423,6 @@ def _load_service_module():
         "modules.nl2sql.benchmarks",
         "modules.nl2sql.schema",
         "modules.rag",
-        "modules.search",
-        "modules.search.services",
         "modules.tools",
         "modules.tools.services",
     ):
@@ -438,9 +436,6 @@ def _load_service_module():
         "core.credentials.resolver": {"CredentialResolver": MagicMock},
         "core.llm": {"LLMProvider": MagicMock, "create_llm_manager": MagicMock},
         "modules.rag": {"RAGService": MagicMock},
-        "modules.search.services.context_engineering_service": {
-            "ContextEngineeringService": MagicMock,
-        },
         "modules.nl2sql.query.nl2sql_service": {
             "NaturalLanguageToSQLService": MagicMock,
         },
@@ -450,9 +445,6 @@ def _load_service_module():
         # the real module's SQLValidationError with Exception, which corrupted
         # SQLValidator for every other test in the session (test_validator's
         # reject tests then caught nothing).
-        "modules.tools.services.pandas_ai_service": {
-            "get_pandasai_service": MagicMock,
-        },
     }
     for name, attrs in stub_targets.items():
         mod = sys.modules.get(name)

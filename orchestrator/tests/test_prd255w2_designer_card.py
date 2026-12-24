@@ -216,6 +216,7 @@ def test_another_workspaces_card_and_a_finished_card_are_refused(filed):
     assert _propose(other)["error"] == f"ticket {OTHER_TICKET} is not in this workspace"
     done = session_ticket_params("platform_propose_brand_kit", {"brand_kit": PROPOSAL}, {"board_task_id": TICKET})
     assert "already done" in _propose(done, _Db(task_status="done"))["error"]
+    assert "already closed" in _propose(done, _Db(task_status="closed"))["error"]
     assert filed["board_card"] == [] and filed["board"] == [] and _Worker.written == {}
 
 

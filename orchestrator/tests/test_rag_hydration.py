@@ -4,15 +4,14 @@ consumed by the retrieval/format primitives.
 Root cause (reports/PLATFORM_DEEP_REVIEW_2026-06.md §2.1): candidates carry only
 the 500-char S3 metadata preview; the full chunk text lives in
 ``document_chunks.content``. ``_expand_to_parent_context`` hydrated it — but via
-one asyncpg query PER candidate (N+1) into ``expanded_content`` that NOTHING read,
-because the retrieval primitives (``_optimize_with_context_optimizer`` :544 and
-``_basic_retrieval`` :754) kept reading the 500-char ``content`` preview. So the
-formatter's 4000-char/doc budget never filled.
+one query PER candidate (N+1) into ``expanded_content`` that NOTHING read,
+because the selection (``_optimize_with_context_optimizer``) kept reading the
+500-char ``content`` preview. So the formatter's 4000-char/doc budget never filled.
 
-These tests pin the fix with NO DB and NO network: ``asyncpg.connect`` is faked so
+Most tests pin the fix with NO DB and NO network: the app's session is faked so
 we can both (a) count the hydration round-trips — exactly one, regardless of
 candidate count — and (b) prove the read-sites consume the hydrated full text,
-not the preview.
+not the preview. The query itself runs once on real Postgres.
 """
 from __future__ import annotations
 
@@ -29,14 +28,17 @@ import tests.conftest as _conftest  # noqa: E402
 _conftest._restore_real_app_modules()
 
 import asyncio  # noqa: E402
-from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+import threading  # noqa: E402
 
 import pytest  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
+from modules.rag.chunk_hydration import fetch_chunk_texts  # noqa: E402
 from modules.rag.service import RAGConfig, RAGService  # noqa: E402
 
 PREVIEW_LEN = 500
 PREVIEW = "p" * PREVIEW_LEN
+WS = "00000000-0000-0000-0000-0000000000c1"
 
 
 def _expander() -> RAGService:
@@ -50,17 +52,45 @@ def _expander() -> RAGService:
     return svc
 
 
-def _fake_conn(rows):
-    conn = MagicMock()
-    conn.fetch = AsyncMock(return_value=rows)
-    conn.close = AsyncMock()
-    return conn
+class _Sessions:
+    """Stands in for ``SessionLocal``: every session answers ``rows``, and says what it was asked,
+    on which thread, and whether it was closed."""
+
+    def __init__(self, rows, fails=False):
+        self.rows, self.fails, self.asked, self.closed = rows, fails, [], 0
+
+    def __call__(self):
+        return self
+
+    def execute(self, _statement, params):
+        self.asked.append((params, threading.get_ident()))
+        if self.fails:
+            raise RuntimeError("the database is away")
+        return self
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+    def close(self):
+        self.closed += 1
+
+
+@pytest.fixture
+def sessions(monkeypatch):
+    def answer(rows, **kwargs):
+        made = _Sessions(rows, **kwargs)
+        monkeypatch.setattr("core.database.database.SessionLocal", made)
+        return made
+    return answer
 
 
 # ====================================================== batched single query ===
 
 
-def test_hydration_is_a_single_batched_query():
+def test_hydration_is_a_single_batched_query(sessions):
     """Three candidates across two documents → exactly one SQL round-trip, and
     every candidate is hydrated with full chunk text well beyond the preview."""
     svc = _expander()
@@ -75,13 +105,12 @@ def test_hydration_is_a_single_batched_query():
         (20, 0): "E" * 800, (20, 1): "F" * 800,
     }
     rows = [{"document_id": d, "chunk_index": c, "content": t} for (d, c), t in full.items()]
-    conn = _fake_conn(rows)
+    made = sessions(rows)
 
-    with patch("asyncpg.connect", new=AsyncMock(return_value=conn)):
-        out = asyncio.run(svc._expand_to_parent_context(candidates, expand_window=1))
+    out = asyncio.run(svc._expand_to_parent_context(candidates, expand_window=1))
 
     # The whole point: ONE hydration round-trip, not one-per-candidate.
-    assert conn.fetch.await_count == 1
+    assert len(made.asked) == 1
 
     for cand in out:
         body = cand["expanded_content"]
@@ -89,49 +118,73 @@ def test_hydration_is_a_single_batched_query():
         assert PREVIEW not in body              # not the preview text
 
 
-def test_hydration_falls_back_to_preview_when_parent_absent():
+def test_hydration_falls_back_to_preview_when_parent_absent(sessions):
     """A candidate whose parent chunk is not in PG keeps its preview (and the
     single round-trip still holds)."""
     svc = _expander()
     candidates = [{"document_id": "99", "content": PREVIEW, "metadata": {"chunk_index": 3}}]
-    conn = _fake_conn([])  # nothing comes back from PG
+    made = sessions([])  # nothing comes back from PG
 
-    with patch("asyncpg.connect", new=AsyncMock(return_value=conn)):
-        out = asyncio.run(svc._expand_to_parent_context(candidates, expand_window=1))
+    out = asyncio.run(svc._expand_to_parent_context(candidates, expand_window=1))
 
-    assert conn.fetch.await_count == 1
+    assert len(made.asked) == 1
     assert out[0]["expanded_content"] == PREVIEW
+
+
+# ============================================ the app's own connections ===
+
+
+def test_the_chunks_are_read_on_the_apps_connections_off_the_loop(sessions):
+    made = sessions([])
+    asyncio.run(fetch_chunk_texts([(10, 1), (20, 3)], WS))
+
+    [(params, thread)] = made.asked
+    assert params == {"doc_ids": [10, 20], "indexes": [1, 3], "workspace_id": WS}
+    assert thread != threading.get_ident()
+    assert made.closed == 1
+
+
+def test_a_failed_read_still_gives_the_connection_back(sessions):
+    made = sessions([], fails=True)
+    with pytest.raises(RuntimeError):
+        asyncio.run(fetch_chunk_texts([(10, 1)], WS))
+    assert made.closed == 1
+
+
+@pytest.mark.integration
+def test_only_the_chunks_asked_for_come_back_and_only_the_workspaces(db_session, seed_workspace, monkeypatch):
+    from tests.helpers_prd289_turns import Kept
+
+    home, other = seed_workspace(), seed_workspace()
+    ids = {}
+    for workspace in (home, other):
+        ids[workspace] = db_session.execute(
+            text("INSERT INTO documents (filename, status, workspace_id) "
+                 "VALUES ('notes.md', 'completed', CAST(:ws AS uuid)) RETURNING id"), {"ws": workspace}).scalar()
+        for index in range(3):
+            db_session.execute(
+                text("INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (:doc, :index, :content)"),
+                {"doc": ids[workspace], "index": index, "content": f"part {index}"})
+    db_session.flush()
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: Kept(db_session))
+    asked = [(ids[home], 0), (ids[home], 2), (ids[home], 9), (ids[other], 1)]
+
+    def found(workspace_id):
+        rows = asyncio.run(fetch_chunk_texts(asked, workspace_id))
+        return sorted((row["document_id"], row["chunk_index"], row["content"]) for row in rows)
+
+    in_home = [(ids[home], 0, "part 0"), (ids[home], 2, "part 2")]
+    assert found(home) == in_home
+    assert found(None) == sorted([*in_home, (ids[other], 1, "part 1")])
 
 
 # ===================================================== read-sites consume it ===
 
 
-def test_basic_retrieval_consumes_hydrated_text():
-    """``_basic_retrieval`` (:754) must surface ``expanded_content``, not the
-    500-char preview, into the returned chunk."""
-    svc = RAGService.__new__(RAGService)
-    candidates = [{
-        "document_id": "10",
-        "content": PREVIEW,
-        "expanded_content": "F" * 3000,
-        "similarity": 0.9,
-        "source_file": "doc.md",
-        "metadata": {"chunk_index": 5},
-    }]
-    result = svc._basic_retrieval("q", candidates, max_chunks=5, max_tokens=100_000)
-    assert result.chunks
-    body = result.chunks[0]["content"]
-    assert body == "F" * 3000
-    assert len(body) > PREVIEW_LEN
-
-
 def test_optimizer_consumes_hydrated_text():
-    """``_optimize_with_context_optimizer`` (:544) must surface
+    """``_optimize_with_context_optimizer`` must surface
     ``expanded_content`` into the selected chunk."""
-    from modules.search import ContextItem
-
     svc = RAGService.__new__(RAGService)
-    svc._ContextItem = ContextItem  # the only instance attr the method needs
     candidates = [{
         "document_id": "10",
         "content": PREVIEW,

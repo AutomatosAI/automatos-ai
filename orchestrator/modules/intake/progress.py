@@ -65,6 +65,10 @@ _CHANNEL = "wizard:progress:{profile_id}"
 _LIST_MAX = 500
 _LIST_TTL_SECONDS = 60 * 60  # 1 hour
 
+# How long one read of the live channel waits for the next event. It is also how late the
+# keepalive comment can be.
+_LIVE_WAIT_SECONDS = 1.0
+
 # Terminal stages — the stream() generator returns after emitting these
 _TERMINAL_STAGES = {STAGE_COMPLETE, STAGE_FAILED}
 
@@ -261,13 +265,11 @@ async def stream(profile_id: str) -> AsyncIterator[str]:
     try:
         last_keepalive = time.time()
         while True:
-            try:
-                msg = await asyncio.wait_for(
-                    pubsub.get_message(ignore_subscribe_messages=True),
-                    timeout=1.0,
-                )
-            except asyncio.TimeoutError:
-                msg = None
+            # The wait belongs to get_message: without its own timeout it answers None at
+            # once, and this loop would spin.
+            msg = await pubsub.get_message(
+                ignore_subscribe_messages=True, timeout=_LIVE_WAIT_SECONDS
+            )
 
             if msg is not None and msg.get("type") == "message":
                 raw = msg.get("data")

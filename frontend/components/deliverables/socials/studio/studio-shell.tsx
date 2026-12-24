@@ -18,6 +18,7 @@
 import { useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
+import { ErrorState } from '@/components/shared/error-state'
 import type { Workspace } from '@/components/workspace-provider'
 import { BRAND_KIT_HREF } from '@/lib/deliverables/tabs'
 import type { SocialPost } from '@/lib/api-client'
@@ -31,6 +32,13 @@ import { queueCount } from './queue-model'
 import { SocialsQueue } from './socials-queue'
 import { SocialsStudioNav } from './studio-nav'
 import { BRAND_VIEW, NEW_PLAN, NEW_POST, useSocialsRoute, type GoTo, type SocialsRoute } from './studio-route'
+
+export const POSTS_FAILED = 'Could not load posts'
+
+/** The views that draw the workspace's posts: without them they would say there are none. */
+function showsPosts(route: SocialsRoute): boolean {
+  return route.post !== NEW_POST && (route.view === 'calendar' || route.view === 'queue')
+}
 
 interface StudioBodyProps {
   route: SocialsRoute
@@ -62,7 +70,7 @@ interface SocialsStudioProps {
 
 export function SocialsStudio({ role, postId = null }: SocialsStudioProps) {
   const [route, go] = useSocialsRoute(postId)
-  const { data, isLoading, isFetching } = useSocialPosts()
+  const { data, isLoading, isFetching, isError, error, refetch } = useSocialPosts()
   const posts = useMemo(() => data?.posts ?? [], [data])
   const router = useRouter()
   const brandAsked = useSearchParams()?.get('view') === BRAND_VIEW
@@ -82,7 +90,11 @@ export function SocialsStudio({ role, postId = null }: SocialsStudioProps) {
         onNewPlan={() => go({ view: 'plans', plan: NEW_PLAN, post: null })}
         onNewPost={() => go({ view: 'calendar', post: NEW_POST, plan: null })}
       />
-      <StudioBody route={route} go={go} role={role} posts={posts} loading={isLoading || isFetching} />
+      {isError && !data && showsPosts(route) ? (
+        <ErrorState title={POSTS_FAILED} error={error} onRetry={() => void refetch()} />
+      ) : (
+        <StudioBody route={route} go={go} role={role} posts={posts} loading={isLoading || isFetching} />
+      )}
     </div>
   )
 }

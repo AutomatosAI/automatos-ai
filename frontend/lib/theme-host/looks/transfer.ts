@@ -2,10 +2,10 @@ import { checkLook, freshLookId, type ThemeLook, type ThemeLookCheck, type Theme
 
 /**
  * PRD-261 A-19d1 (plan §2.2.4) — a theme's looks as files: what Export writes and what Import
- * accepts, for any theme. A file or pasted text is untrusted: it is size-checked before it is read
- * or parsed, then goes through the theme's checks (./spec.ts checkLook) like anything else from
- * outside the code, and gets a fresh id. What Export writes is the look as those checks keep it:
- * the spec's fields only, in its order.
+ * accepts, for any theme. A Look's text is untrusted: it is size-checked before it is parsed, then
+ * goes through the theme's checks (./spec.ts checkLook) like anything else from outside the code,
+ * and gets a fresh id. What Export writes is the look as those checks keep it: the spec's fields
+ * only, in its order.
  */
 
 /** 1 MB. A look file is a few hundred bytes; anything this big is the wrong file. */
@@ -21,7 +21,6 @@ const LEADING_DOTS = /^\.+/
 export const TOO_BIG = "That's 1 MB or more. A Look file is well under 1 KB: check it's a .look.json file."
 export const NOTHING_TO_IMPORT = "There's nothing to import yet. Paste a Look or choose a file."
 export const NOT_JSON = "That isn't JSON. Paste the whole Look, from the first { to the last }."
-export const UNREADABLE = "That file couldn't be read. Try choosing it again."
 
 /** Characters a file name can't hold on Windows or macOS. */
 const FILE_NAME_UNSAFE: ReadonlySet<string> = new Set(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
@@ -89,25 +88,4 @@ export function readText(file: Blob): Promise<string> {
     reader.onabort = () => reject(new Error('FileReader aborted'))
     reader.readAsText(file)
   })
-}
-
-export type ReadResult =
-  | { readonly ok: true; readonly text: string }
-  | { readonly ok: false; readonly errors: readonly string[] }
-
-/** A chosen file's text. Over the limit, it is refused before a byte is read. */
-export async function readLookFile(file: Blob): Promise<ReadResult> {
-  if (tooBig(file.size)) return { ok: false, errors: [TOO_BIG] }
-  try {
-    return { ok: true, text: await readText(file) }
-  } catch (error) {
-    console.warn("[looks] import: the file couldn't be read", error)
-    return { ok: false, errors: [UNREADABLE] }
-  }
-}
-
-/** A chosen file → importLook (readLookFile, then the same checks as pasted text). */
-export async function importLookFile(rules: ThemeLookRules, file: Blob, saved: readonly ThemeLook[]): Promise<ThemeLookCheck> {
-  const read = await readLookFile(file)
-  return read.ok ? importLook(rules, read.text, saved) : read
 }

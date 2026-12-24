@@ -6,7 +6,10 @@ CRUD operations for blog posts. Content stored as .md files in
 workspace storage (same pattern as ReportService). Metadata stays
 in the blog_posts table; the file_path column points to the .md file.
 
-Falls back to the legacy content column for pre-migration posts.
+A post with a file keeps only the first ``STUB_CHARS`` of its text in the content
+column, so the column is never read as that post's text. A post with no file (one
+from before the files, or one whose file could not be written) has all of its text
+in the column.
 """
 
 from __future__ import annotations
@@ -15,9 +18,10 @@ import logging
 import math
 import re
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
@@ -26,6 +30,20 @@ from core.services.blog_review import REVIEW_CLEARED, content_sha256, edits_chan
 from core.workspace_client import WorkspaceClient
 
 logger = logging.getLogger(__name__)
+
+# How much of a post's text the content column keeps once the text is in its file.
+STUB_CHARS = 500
+
+TEXT_UNAVAILABLE = 503
+TEXT_UNAVAILABLE_SAID = "The post's text could not be read just now. Try again later."
+
+
+class PostTextUnavailable(HTTPException):
+    """The post's text is in a workspace file that could not be read, so nothing was done with it.
+    An HTTP refusal: a route that lets it through answers a 503 that says so."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=TEXT_UNAVAILABLE, detail=TEXT_UNAVAILABLE_SAID)
 
 
 def _slugify(text: str) -> str:
@@ -90,21 +108,22 @@ class BlogService:
         return True
 
     async def get_content(self, post: BlogPost) -> str | None:
-        """Read full markdown content for a post.
+        """A post's full markdown, or ``None`` when its workspace file could not be read.
 
-        Reads from workspace file if file_path is set, falls back to
-        the legacy content column for pre-migration posts.
+        ``None`` is never an empty post: the column holds only the start of a text
+        that is in a file, and a caller that took it for the whole text would show,
+        or save, a post cut short. A post with no file is read from the column.
         """
-        if post.file_path:
-            result = await self._ws_client().read_file(post.file_path)
-            if result.get("success"):
-                return result.get("content", "")
-            logger.warning(
-                "[BlogService] Failed to read %s, falling back to DB: %s",
-                post.file_path, result.get("error", "unknown"),
-            )
-        # Fallback: legacy content column
-        return post.content
+        if not post.file_path:
+            return post.content or ""
+        result = await self._ws_client().read_file(post.file_path)
+        if result.get("success"):
+            return result.get("content", "")
+        logger.warning(
+            "[BlogService] Failed to read %s: %s",
+            post.file_path, result.get("error", "unknown"),
+        )
+        return None
 
     # ------------------------------------------------------------------
     # Create
@@ -140,7 +159,7 @@ class BlogService:
             title=title,
             slug=slug,
             excerpt=excerpt,
-            content=content[:500] if wrote else content,  # truncated fallback if wrote to file
+            content=content[:STUB_CHARS] if wrote else content,
             file_path=file_path if wrote else None,
             cover_image_url=cover_image_url,
             tags=tags or [],
@@ -215,15 +234,8 @@ class BlogService:
 
         kwargs = await self._clear_review_on_edit(post, kwargs)  # PRD-264 EUAI-08b
 
-        # If content is being updated, write to workspace file
         if "content" in kwargs:
-            new_content = kwargs["content"]
-            file_path = post.file_path or _content_file_path(post.slug)
-            wrote = await self._write_content(file_path, new_content)
-            if wrote:
-                post.file_path = file_path
-                kwargs["content"] = new_content[:500]  # truncated fallback in DB
-            post.reading_time_minutes = _reading_time(new_content)
+            kwargs["content"] = await self._store_text(post, kwargs["content"])
 
         for key, value in kwargs.items():
             if hasattr(post, key):
@@ -233,19 +245,41 @@ class BlogService:
             new_slug = _unique_slug(
                 self.db, self.workspace_id, _slugify(post.title), exclude_id=post.id
             )
-            # If slug changed, write content to new file path
-            if new_slug != post.slug:
-                new_file_path = _content_file_path(new_slug)
-                content = await self.get_content(post)
-                if content:
-                    wrote = await self._write_content(new_file_path, content)
-                    if wrote:
-                        post.file_path = new_file_path
+            if new_slug != post.slug and await self._text_follows_slug(post, new_slug):
                 post.slug = new_slug
 
         self.db.commit()
         self.db.refresh(post)
         return post
+
+    async def _store_text(self, post: BlogPost, text: str) -> str:
+        """Write a post's new text to its file; returns what the content column keeps.
+
+        When the file cannot be written the column keeps the whole text and the post
+        lets go of its file, as in ``create_post``: the edit is saved, and readers do
+        not go on seeing the old file.
+        """
+        file_path = post.file_path or _content_file_path(post.slug)
+        wrote = await self._write_content(file_path, text)
+        post.file_path = file_path if wrote else None
+        post.reading_time_minutes = _reading_time(text)
+        return text[:STUB_CHARS] if wrote else text
+
+    async def _text_follows_slug(self, post: BlogPost, new_slug: str) -> bool:
+        """Move a post's text to ``new_slug``'s file; False when the post must keep its slug.
+
+        A post whose text cannot be read or written now keeps its slug and its file. If
+        the slug changed without them, a later post could take the old slug and write
+        over the file this post still reads.
+        """
+        content = await self.get_content(post)
+        if content is None:
+            return False
+        new_file_path = _content_file_path(new_slug)
+        if content and await self._write_content(new_file_path, content):
+            post.file_path = new_file_path
+            return True
+        return not (content and post.file_path)
 
     async def _clear_review_on_edit(self, post: BlogPost, updates: dict[str, Any]) -> dict[str, Any]:
         """``updates``, plus the cleared review when they change the post (PRD-264 EUAI-08b).
@@ -267,12 +301,16 @@ class BlogService:
         reads ``ai_generated: false`` only while its text still hashes to that value
         (an agent can rewrite the workspace file without ``update_post``), and until
         an edit clears the review. Another workspace's post is not found (``get_post``
-        is workspace-scoped): ``None``.
+        is workspace-scoped): ``None``. Raises :class:`PostTextUnavailable` when the text
+        cannot be read now: a review of a text nobody could read covers nothing.
         """
         post = self.get_post(post_id)
         if not post:
             return None
-        post.reviewed_content_sha256 = content_sha256(await self.get_content(post))
+        content = await self.get_content(post)
+        if content is None:
+            raise PostTextUnavailable()
+        post.reviewed_content_sha256 = content_sha256(content)
         post.reviewed_by_user_id = reviewer
         post.reviewed_at = datetime.now(timezone.utc)
         self.db.commit()

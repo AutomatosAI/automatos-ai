@@ -15,6 +15,9 @@ stream asks here, on the server, before it sends one:
   they hold an ACTIVE membership of the room, in this workspace, and they are still active in the
   workspace: the same read ``services.rooms.access.room_for_member`` makes, through the permission
   gate's own lanes (``ACTIVE_IN_WORKSPACE``).
+* **The people a change took the room from** (``services.rooms.departures``: a deleted room, a member removed or
+  gone) are named in that one event by the server. They receive it with no membership left to read, while they are
+  still active in the workspace; the next event of the room no longer reaches them.
 * **Off the event loop.** Each read runs in a worker thread on a session of its own, always closed
   (the ``consumers.chatbot.turn_notes`` pattern). Any error drops the event (fail closed) and is
   logged; it never ends the stream.
@@ -25,7 +28,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, FrozenSet, Optional
 
 from config import config
 from core.auth.principal import resolve_user_pk
@@ -100,6 +103,10 @@ def receives_room_event(db: Any, listener: Optional[RoomListener], chat_id: Any)
     member = person_membership(db, room, listener.user_id)
     if member is None or str(member.workspace_id) != listener.workspace_id:
         return False
+    return _still_in_the_workspace(db, listener)
+
+
+def _still_in_the_workspace(db: Any, listener: RoomListener) -> bool:
     return workspace_permission_granted(db, listener.ctx, ACTIVE_IN_WORKSPACE)
 
 
@@ -108,10 +115,13 @@ def _may_ask(listener: Optional[RoomListener]) -> bool:
     return bool(config.ROOMS_ENABLED) and listener is not None and listener.user_id is not None
 
 
-def _receives_in_own_session(listener: RoomListener, chat_id: Any) -> bool:
-    """``receives_room_event`` on a session of its own, always closed; an error drops the event."""
+def _receives_in_own_session(listener: RoomListener, chat_id: Any, lost_by: FrozenSet[int]) -> bool:
+    """``receives_room_event`` on a session of its own, always closed; for a listener this event says lost the room,
+    whether they are still in the workspace. An error drops the event."""
     db = _open_session()
     try:
+        if listener.user_id in lost_by:
+            return _still_in_the_workspace(db, listener)
         return receives_room_event(db, listener, chat_id)
     except Exception:  # noqa: BLE001 - fail closed: the event is dropped, the stream goes on
         logger.exception("[rooms] membership read failed for room %s; its event is dropped", chat_id)
@@ -120,13 +130,16 @@ def _receives_in_own_session(listener: RoomListener, chat_id: Any) -> bool:
         db.close()
 
 
-async def may_receive_room_event(listener: Optional[RoomListener], chat_id: Any) -> bool:
+async def may_receive_room_event(listener: Optional[RoomListener], chat_id: Any,
+                                 lost_by: FrozenSet[int] = frozenset()) -> bool:
     """Whether this stream's listener receives room ``chat_id``'s event, read now, off the event
-    loop, on a session opened and closed for this event alone. Any failure is False (logged)."""
+    loop, on a session opened and closed for this event alone. ``lost_by``: the people this event names as
+    having lost the room (``services.rooms.departures.lost_by``), an event of the listener's own workspace
+    (the stream checks that first). Any failure is False (logged)."""
     if not _may_ask(listener):
         return False
     try:
-        return await asyncio.to_thread(_receives_in_own_session, listener, chat_id)
+        return await asyncio.to_thread(_receives_in_own_session, listener, chat_id, lost_by)
     except Exception:  # noqa: BLE001 - fail closed: the event is dropped, the stream goes on
         logger.exception("[rooms] membership check failed for room %s; its event is dropped", chat_id)
         return False

@@ -30,7 +30,7 @@ from core.database.database import get_db
 from core.auth.module_key_gate import refuse_on_widget_plane
 from core.services.api_key_service import ApiKeyService
 from core.services.blog_post_view import post_view, read_post_view  # PRD-264 EUAI-09/08b: ai_generated
-from core.services.blog_service import BlogService
+from core.services.blog_service import BlogService, PostTextUnavailable
 from modules.documents.blocks.markdown_body import view_html
 
 logger = logging.getLogger(__name__)
@@ -148,9 +148,11 @@ async def get_published_post(
     if not post or post.status != "published":
         raise HTTPException(status_code=404, detail="Post not found")
 
+    content = await svc.get_content(post)
+    if content is None:
+        raise PostTextUnavailable()  # a 503 without the cache header: a blank article is never kept
     svc.increment_views(post.id)
 
-    content = await svc.get_content(post) or ""
     data = {
         **post_view(post, include_content=False, current_text=content),  # PRD-264 EUAI-08b: the text as it is now
         "content": view_html(content),  # 7 Oct: the reports' markdown reader, sanitised

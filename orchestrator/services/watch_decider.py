@@ -428,7 +428,10 @@ class WatchDecider:
                 completed=completed,
             )
 
-        acts = flags["acts_on_failure"] if not completed else flags["acts_on_low_score"]
+        # Replan, reassign and a new agent work on a failed mission only: one that completed
+        # below the bar closes with its verdict, and no action is spent on it.
+        improvable = flags["acts_on_low_score"] and watch.target_type != "mission"
+        acts = improvable if completed else flags["acts_on_failure"]
         improve_spent = (watch.actions_taken or 0) > 0
         budget_left = (watch.actions_taken or 0) < (watch.action_budget or 0)
         if acts and not improve_spent:
@@ -453,11 +456,7 @@ class WatchDecider:
         explanation = self._failure_explanation(watch, terminal_state, verdict, improve_spent)
         watch.final_verdict = explanation
         return await self._close(
-            db,
-            watch,
-            passed=False,
-            terminal_state=terminal_state,
-            explanation=explanation,
+            db, watch, passed=False, terminal_state=terminal_state, explanation=explanation,
         )
 
     # -- persistent -----------------------------------------------------
@@ -809,9 +808,10 @@ class WatchDecider:
             return DECIDED_ESCALATED
 
         # Tweak drafting (LLM job b) only when a tweak was chosen without
-        # overrides from the diagnosis.
-        overrides = getattr(diagnosis, "step_overrides", None) if diagnosis else None
-        if action == "tweak_rerun" and not overrides and diagnosis is not None:
+        # overrides from the diagnosis; a plain rerun runs the steps as they are.
+        tweaks = action == "tweak_rerun" and diagnosis is not None
+        overrides = getattr(diagnosis, "step_overrides", None) if tweaks else None
+        if tweaks and not overrides:
             overrides = await self._diagnoser.draft_tweak(db, watch, diagnosis=diagnosis)
         validated, err = validate_step_overrides(recipe, overrides)
         if err:

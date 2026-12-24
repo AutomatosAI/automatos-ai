@@ -91,11 +91,17 @@ def notes_say_who_asked(handler: Handler) -> Handler:
 
 
 def _write_note(db: Session, workspace_id: Any, task_id: Any, note: str) -> None:
+    """Write the person's note on the ticket and tell the open boards, which the commit sends."""
     from api.board_tasks import MAX_TASK_NOTE_CHARS
+    from core.models.core import BoardTask
+    from services.board_events import notify_board_event
     from services.cli_host_service import append_session_note
 
     append_session_note(db, task_id=int(task_id), workspace_id=workspace_id,
                         note=note[:MAX_TASK_NOTE_CHARS], by=BY_THE_PERSON)
+    status = db.query(BoardTask.status).filter(BoardTask.id == int(task_id),
+                                               BoardTask.workspace_id == workspace_id).scalar()
+    notify_board_event(db, workspace_id=workspace_id, task_id=int(task_id), status=status, event="task_updated")
     db.commit()
 
 

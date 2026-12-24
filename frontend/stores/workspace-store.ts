@@ -13,10 +13,6 @@ import type {
   WidgetSize,
   GridConfig,
 } from '@/components/widgets/types'
-import {
-  routeToolToWidget,
-  transformToolResultToWidget,
-} from '@/components/widgets/router'
 
 /**
  * Workspace state interface
@@ -72,13 +68,6 @@ interface WorkspaceActions {
   removeFromContext: (widgetId: string) => void
   clearContext: () => void
 
-  // From tool results
-  handleToolResult: (
-    toolName: string,
-    toolCallId: string,
-    result: unknown,
-    conversationId: string
-  ) => string | null
 
   // Batch operations
   addWidgets: (widgets: Omit<Widget, 'id'>[]) => string[]
@@ -326,33 +315,6 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
         set({ widgetsInContext: [] })
       },
 
-      // Tool result handling
-      handleToolResult: (toolName, toolCallId, result, conversationId) => {
-        const widgetType = routeToolToWidget(toolName, result)
-
-        if (!widgetType) {
-          console.info(
-            `[Workspace Store] No widget type for tool "${toolName}". Result not rendered.`
-          )
-          return null
-        }
-
-        const widgetData = transformToolResultToWidget(
-          widgetType,
-          toolName,
-          result,
-          conversationId,
-          toolCallId
-        )
-
-        if (!widgetData) {
-          console.warn(
-            `[Workspace Store] Failed to transform result for widget type "${widgetType}"`
-          )
-          return null
-        }
-
-        return get().addWidget(widgetData)
       },
 
       // Batch operations

@@ -183,6 +183,16 @@ def test_the_unknown_tool_error_never_names_an_action_that_cannot_run(unconfigur
     assert PROMETHEUS in executor._unknown_tool_error("query_prometheus")
 
 
+def test_the_unknown_tool_error_never_names_a_document_tool_that_is_gone():
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+
+    executor = UnifiedToolExecutor(db_session=None)
+    executor._tool_registry = NS(get_all_tools=lambda: [])
+    for name in ("create_pdf", "create_docx", "create_xlsx", "create_pptx"):
+        assert name not in executor.tool_routes
+        assert name not in executor._unknown_tool_error(f"{name}s").removeprefix(f"Unknown tool: {name}s")
+
+
 def test_the_prompt_catalog_never_describes_what_cannot_run():
     registry = ActionRegistry()
     registry._initialized = True

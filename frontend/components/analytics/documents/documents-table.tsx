@@ -9,13 +9,11 @@ import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import type { AnalyticsDocument } from '@/hooks/unified-analytics/documents'
 import { useMoreDocuments } from '@/hooks/use-unified-analytics'
-import { cn } from '@/lib/utils'
+import { cn, formatFileSize } from '@/lib/utils'
 import { TablePager, usePagedRows } from '../table-pager'
 import { FIRST_SORT, sortAfterPress, sortedDocuments, type Sort, type SortField } from './sort-documents'
 
 const TAGS_SHOWN = 3
-const BYTES_PER_UNIT = 1024
-const SIZE_UNITS = ['B', 'KB', 'MB', 'GB']
 const PLAIN_HEAD = 'text-xs font-medium text-muted-foreground'
 
 interface Column {
@@ -34,12 +32,6 @@ const COLUMNS: readonly Column[] = [
   { label: 'RAG Queries', field: 'ragQueries', className: 'hidden lg:table-cell' },
   { label: 'Tags', className: 'hidden lg:table-cell' },
 ]
-
-function formatFileSize(bytes: number): string {
-  if (!bytes) return '0 B'
-  const unit = Math.min(Math.floor(Math.log(bytes) / Math.log(BYTES_PER_UNIT)), SIZE_UNITS.length - 1)
-  return `${parseFloat((bytes / BYTES_PER_UNIT ** unit).toFixed(1))} ${SIZE_UNITS[unit]}`
-}
 
 function ariaSort(sort: Sort, field: SortField | undefined): 'ascending' | 'descending' | undefined {
   if (field === undefined || sort.field !== field) return undefined

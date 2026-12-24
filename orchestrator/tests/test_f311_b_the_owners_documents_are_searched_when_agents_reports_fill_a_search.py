@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -70,7 +71,7 @@ def _store():
 def _rag(backend):
     rag = RAGService.__new__(RAGService)
     rag._embedding_manager = _Embeddings()
-    rag._doc_backends = {WS: backend}
+    rag._get_doc_backend = AsyncMock(return_value=backend)
     rag._workspace_id = WS
     return rag
 

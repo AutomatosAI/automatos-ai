@@ -19,7 +19,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/learning/tests/conftest.py](orchestrator/modules/learning/tests/conftest.py)
 - [orchestrator/modules/rag/pinned_context.py](orchestrator/modules/rag/pinned_context.py)
 - [orchestrator/modules/rag/retrieval_filters.py](orchestrator/modules/rag/retrieval_filters.py)
-- [orchestrator/modules/search/tests/conftest.py](orchestrator/modules/search/tests/conftest.py)
 - [orchestrator/modules/search/tests/test_math_foundations.py](orchestrator/modules/search/tests/test_math_foundations.py)
 - [orchestrator/modules/tools/discovery/actions_documents.py](orchestrator/modules/tools/discovery/actions_documents.py)
 - [orchestrator/modules/tools/discovery/handlers_documents.py](orchestrator/modules/tools/discovery/handlers_documents.py)

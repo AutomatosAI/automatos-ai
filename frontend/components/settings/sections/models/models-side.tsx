@@ -10,6 +10,7 @@ import type { ModelsSummary } from '@/components/settings/models/use-models-summ
 import { lastUpdated, readableTime, usableCount } from '@/components/settings/models/models-summary'
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { DangerAction } from '@/components/settings/parts/danger-action'
+import { rowsReset } from '@/components/settings/parts/rows-reset'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import { WhereCallsGoCard } from '@/components/settings/WhereCallsGoCard'
@@ -19,7 +20,7 @@ import {
   RESET_NOTE, RESET_TICK, RESET_TITLE, SUMMARY_FAILED, USABLE_TITLE, changeIn, listUpdatedAt, resetIntro, resetLine,
   usableSummary,
 } from './copy'
-import { MODEL_CATEGORIES, choiceLabel, rowLabel, rowsReset } from './install-rows'
+import { MODEL_CATEGORIES, choiceLabel, rowLabel } from './install-rows'
 import { SIDE_LINE_CLASS, SIDE_LINK_CLASS } from './side-styles'
 import { useAutoModel } from './use-auto-model'
 import type { InstallModels } from './use-install-models'

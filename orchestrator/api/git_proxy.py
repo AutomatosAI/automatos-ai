@@ -11,6 +11,7 @@ import base64
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from config import config
@@ -20,7 +21,7 @@ from services.git_proxy.proxy import (
     GitProxyError,
     handle_info_refs,
     handle_receive_pack,
-    handle_upload_pack,
+    stream_upload_pack,
 )
 
 router = APIRouter(prefix="/api/git-proxy", tags=["git-proxy"])
@@ -96,7 +97,7 @@ async def git_upload_pack(
         raise HTTPException(status_code=401, detail="Git proxy grant token required.", headers=_AUTH_CHALLENGE)
     raw_body = await request.body()
     try:
-        res = await handle_upload_pack(
+        res = await stream_upload_pack(
             db,
             grant_id=grant_id,
             raw_token=token,
@@ -115,7 +116,7 @@ async def git_upload_pack(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except GitProxyError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return Response(content=res.body, status_code=res.status_code, media_type=res.content_type)
+    return StreamingResponse(res.chunks, status_code=res.status_code, media_type=res.content_type)
 
 
 @router.post("/{grant_id}/{owner}/{repo_git}/git-receive-pack")

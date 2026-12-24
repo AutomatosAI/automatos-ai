@@ -25,7 +25,6 @@ from core.composio import client as composio_client  # noqa: E402
 from core.composio import gate as composio_gate  # noqa: E402
 from core.composio.tool_executor import ComposioToolExecutor  # noqa: E402
 from core.security import outbound_allow, web_access as wa  # noqa: E402
-from modules.tools.composio_tool_router import ComposioToolRouter  # noqa: E402
 from modules.tools.execution import exec_composio  # noqa: E402
 from services import web_search  # noqa: E402
 from services.composio_sync_scheduler import ComposioSyncScheduler  # noqa: E402
@@ -95,11 +94,7 @@ async def test_calls_composio_off_blocks_routes_executor_router_and_scheduler(mo
     out = await ex.execute("GITHUB_LIST_REPOS", {}, agent_id=1, workspace_id=uuid.uuid4())
     assert out["success"] is False and "calls_composio" in out["error"]
 
-    # 3. Tool router refused.
-    router = ComposioToolRouter(db_session=None, workspace_id=uuid.uuid4(), assigned_apps=["github"])
-    assert router._get_or_create_session() is None
-
-    # 4. Sync scheduler skips registration and run cleanly without calling jobs.
+    # 3. Sync scheduler skips registration and run cleanly without calling jobs.
     scheduled = []
     monkeypatch.setattr("core.jobs.schedules.schedule", lambda *a, **k: scheduled.append(a))
     sched = ComposioSyncScheduler()

@@ -20,6 +20,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import event
 
 from core.models.module_host import ModuleRecord
 from core.workspaces.audit import AuditLog
@@ -278,6 +279,28 @@ def test_a_datetime_sorts_by_its_moment_and_a_number_as_a_number(db, readings):
     assert by_time == ["echo", "charlie", "delta", "alpha"]  # 04:59Z, 07:30Z, 08:00Z, 09:00Z
     by_amount = [record.data.get("amount") for record in _all(db, ws, {"sort": "amount", "order": "asc"})]
     assert by_amount == [-1, 2.5, 9, 10, 10, 100, None]
+
+
+@pytest.mark.parametrize("order, bound", [("desc", "created_at <="), ("asc", "created_at >=")])
+def test_a_later_page_by_time_starts_at_the_cursor_on_the_index(db, readings, order, bound):
+    """The records before the cursor are never read again: the order is the index's own, and the page has a range
+    on it."""
+    ws, _, _ = readings
+    params = {"order": order, "limit": "2"}
+    first = list_records(db, ws, MID, READING, parse_query(READING, params))
+    connection, ran = db.connection(), []
+
+    def note(_conn, _cursor, statement, *_rest):
+        ran.append(" ".join(statement.split()))
+
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        list_records(db, ws, MID, READING, parse_query(READING, {**params, "cursor": first.next_cursor}))
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+    (page,) = [statement for statement in ran if "FROM module_records" in statement]
+    assert "CASE" not in page and "IS NULL" not in page
+    assert f"module_records.{bound}" in page
 
 
 def test_the_default_is_newest_first_twenty_five_at_a_time(db, readings):

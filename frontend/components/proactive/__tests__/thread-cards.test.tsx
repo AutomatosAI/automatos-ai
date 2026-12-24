@@ -104,7 +104,7 @@ let speechSetup: ReturnType<typeof serverSpeechSetup>
 const mutation = (): Mutation => ({ mutate: vi.fn(), reset: vi.fn(), isLoading: false, isError: false, error: null })
 
 function draw(message: ChatMessage) {
-  return render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly message={message} />)
+  return render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} message={message} />)
 }
 
 beforeEach(() => {
@@ -184,12 +184,12 @@ describe('the suggestion card in the Auto thread', () => {
     const { rerender } = draw(suggestionMessage())
     expect(screen.getByRole('article', { name: /Auto suggests/ })).toHaveAttribute('data-suggestion-id', OPEN_ID)
     state.list = [suggestion({ id: OTHER_ID, title: 'Renew the domain' })]
-    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly message={suggestionMessage()} />)
+    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} message={suggestionMessage()} />)
     expect(screen.queryByRole('article', { name: /Auto suggests/ })).toBeNull()
     expect(screen.queryByTestId('thread-cards')).toBeNull()
     expect(screen.getByText(TEXT)).toBeInTheDocument()
     state.list = [suggestion()]
-    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly message={{ ...suggestionMessage() }} />)
+    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} message={{ ...suggestionMessage() }} />)
     expect(screen.getByRole('article', { name: 'Auto suggests: Look at the Lisbon flights' })).toBeInTheDocument()
   })
 
@@ -208,7 +208,7 @@ describe('the suggestion card in the Auto thread', () => {
     const options = state.start.mutate.mock.calls[0][1] as { onSuccess: (answer: unknown) => void }
     act(() => options.onSuccess({ suggestion: suggestion({ status: 'started' }), opens: { type: 'board_task', board_task_id: 9 } }))
     state.list = []
-    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly message={suggestionMessage()} />)
+    rerender(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as never} regenerate={vi.fn()} message={suggestionMessage()} />)
     expect(screen.getByText(STARTED_LINE)).toBeInTheDocument()
     act(() => vi.advanceTimersByTime(STARTED_MS))
     expect(screen.queryByText(STARTED_LINE)).toBeNull()

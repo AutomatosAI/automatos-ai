@@ -8,9 +8,11 @@ live, before accept; this class runs the accepted socket. Protocol: the
 server speaks FIRST with a ``config`` frame; ``call_details`` delivers the dynamic variables once and is
 answered by response 0, the begin frame, whose content Retell speaks as the
 opening line (Auto speaks first); ``ping_pong`` must be echoed;
-``update_only`` owes nothing; ``response_required`` / ``reminder_required``
-start a turn — a newer one supersedes a still-streaming turn (barge-in), so
-the old turn task is cancelled.
+``update_only`` owes nothing; ``response_required`` starts a turn — a newer one
+supersedes a still-streaming turn (barge-in), so the old turn task is
+cancelled. ``reminder_required`` (the caller has been quiet for a while) starts
+no turn: the caller said nothing new, and a turn would run their last request a
+second time.
 
 PRD-258 US-001: every turn writes ONE ``voice_turns`` row once its stream ends
 (or it is superseded), with the moments this side of the socket sees — the
@@ -114,9 +116,13 @@ def _begin_frame(greeting: str) -> dict:
 
 class _TurnMarks:
     """One turn's clock readings and facts — a per-turn accumulator owned by its
-    ``respond`` task and the ack it arms (never shared across turns)."""
+    ``respond`` task and the ack it arms (never shared across turns). Only a
+    reminder touches it from outside, to move the reply to the newer response."""
 
-    def __init__(self) -> None:
+    def __init__(self, response_id: int) -> None:
+        # The response Retell is waiting for: the turn's own, or a later reminder's.
+        self.response_id = response_id
+        self.closed = False  # the frame that ends the reply is on its way
         self.started = monotonic()
         self.first_any_at: Optional[float] = None  # any Auto frame (the existing log line)
         self.first_frame_at: Optional[float] = None  # first content frame sent, ack included
@@ -145,6 +151,7 @@ class LiveCallSocket:
         self._ports = ports
         self._dynamic_vars: dict[str, Any] = {}
         self._speaking: Optional[asyncio.Task] = None
+        self._turn: Optional[_TurnMarks] = None  # the marks of the turn in ``_speaking``
         self._begun = False
         # The slow-turn filler is a ONE-TIME courtesy per call. It used to fire
         # on every slow turn, so a 3-turn utterance storm played "One moment.
@@ -211,8 +218,10 @@ class LiveCallSocket:
             return await self.safe_send({"response_type": "ping_pong", "timestamp": message.get("timestamp")})
         if itype == INTERACTION_CALL_DETAILS:
             return await self._on_call_details(message)
-        if itype in (INTERACTION_RESPONSE_REQUIRED, INTERACTION_REMINDER):
-            return await self._on_turn(message, itype)
+        if itype == INTERACTION_RESPONSE_REQUIRED:
+            return await self._on_turn(message)
+        if itype == INTERACTION_REMINDER:
+            return await self._on_reminder(message)
         if itype == INTERACTION_UPDATE_ONLY:
             self.stats["updates"] += 1
         return True  # unknown types: no response owed.
@@ -232,22 +241,46 @@ class LiveCallSocket:
         )
         return sent
 
-    async def _on_turn(self, message: dict, itype: str) -> bool:
-        self.stats["turns"] += 1
-        logger.info(
-            "voice_live_ws_turn call=%s rid=%s type=%s", self._call_id, message.get("response_id"), itype
-        )
-        # LIVE-ONLY: a call whose status left the live set must NOT speak. A
-        # newer mint marked it 'superseded' (ONE LIVE CALL PER USER: several
-        # superseded calls on one mic is the "Auto talking over herself" bug),
-        # or call_ended stamped it ended/failed (a leaked call_id must not drive
-        # Auto's tools after the call). Close quietly. Checked at the turn
-        # boundary: exactly where a stale call would otherwise talk.
+    async def _still_live(self) -> bool:
+        """Whether the call may still speak; a call that may not is closed here.
+
+        LIVE-ONLY: a call whose status left the live set must NOT speak. A
+        newer mint marked it 'superseded' (ONE LIVE CALL PER USER: several
+        superseded calls on one mic is the "Auto talking over herself" bug),
+        or call_ended stamped it ended/failed (a leaked call_id must not drive
+        Auto's tools after the call). Close quietly. Checked at the turn
+        boundary: exactly where a stale call would otherwise talk.
+        """
         status = self._ports.call_status(self._call_id)
-        if not is_live(status):
-            logger.info("voice_live_ws_not_live_closing call=%s status=%s", self._call_id, status)
-            self._cancel_speaking()  # silence any in-flight reply at once
-            await self._ws.close(code=WS_CLOSE_NORMAL)
+        if is_live(status):
+            return True
+        logger.info("voice_live_ws_not_live_closing call=%s status=%s", self._call_id, status)
+        self._cancel_speaking()  # silence any in-flight reply at once
+        await self._ws.close(code=WS_CLOSE_NORMAL)
+        return False
+
+    async def _on_reminder(self, message: dict) -> bool:
+        """The caller has been quiet for a while: never a new turn.
+
+        The transcript still ends with their last request, so a turn would save
+        those words again and run Auto's tools on them again. A reply still on
+        its way continues as the answer to this newer response, since Retell
+        stops listening for the older one; otherwise the response closes with
+        nothing said.
+        """
+        response_id = int(message.get("response_id") or 0)
+        logger.info("voice_live_ws_caller_quiet call=%s rid=%s", self._call_id, response_id)
+        if not await self._still_live():
+            return False
+        if self._speaking is not None and not self._speaking.done() and not self._turn.closed:
+            self._turn.response_id = response_id
+            return True
+        return await self.safe_send(_closing_frame(response_id))
+
+    async def _on_turn(self, message: dict) -> bool:
+        self.stats["turns"] += 1
+        logger.info("voice_live_ws_turn call=%s rid=%s", self._call_id, message.get("response_id"))
+        if not await self._still_live():
             return False
         self._cancel_speaking()
         req = parse_llm_request(
@@ -258,20 +291,25 @@ class LiveCallSocket:
                 "call": {"call_id": self._call_id, "retell_llm_dynamic_variables": self._dynamic_vars},
             }
         )
-        self._speaking = asyncio.create_task(self.respond(req))
+        self._turn = _TurnMarks(req.response_id)
+        self._speaking = asyncio.create_task(self.respond(req, self._turn))
         return True
 
     def _cancel_speaking(self) -> None:
         if self._speaking is not None and not self._speaking.done():
             self._speaking.cancel()
 
-    async def respond(self, req: RetellLLMRequest) -> None:
+    async def _send_reply(self, turn: _TurnMarks, frame: dict) -> bool:
+        """Send one frame of ``turn``'s reply, as the answer to the response Retell waits for."""
+        turn.closed = turn.closed or bool(frame.get("content_complete"))
+        return await self.safe_send(wrap_ws_response({**frame, "response_id": turn.response_id}))
+
+    async def respond(self, req: RetellLLMRequest, turn: _TurnMarks) -> None:
         """Stream one turn to Retell, then record where its time went.
 
         A due AI reminder goes out before the slow-turn ack is armed, so the
         reminder is always the response's first frame (PRD-264 EUAI-04).
         """
-        turn = _TurnMarks()
         ack_task: Optional[asyncio.Task] = None
         try:
             await self._remind_if_due(req, turn)
@@ -282,7 +320,7 @@ class LiveCallSocket:
             raise
         except Exception:  # noqa: BLE001 — a mid-turn fault closes the turn cleanly
             logger.exception("retell_ws_stream_failed call=%s", self._call_id)
-            await self.safe_send(_closing_frame(req.response_id))
+            await self._send_reply(turn, {"content": "", "content_complete": True})
         finally:
             if ack_task is not None and not ack_task.done():
                 ack_task.cancel()
@@ -296,8 +334,7 @@ class LiveCallSocket:
         if not ai_notice.reminder_due(reconnected=self._reminder_owed, last_notice_at=self._last_ai_notice_at, now=now):
             return
         content = ai_notice.reminder_frame_text(self._ports.ai_reminder)
-        frame = {"response_id": req.response_id, "content": content, "content_complete": False}
-        if not await self.safe_send(wrap_ws_response(frame)):
+        if not await self._send_reply(turn, {"content": content, "content_complete": False}):
             return
         turn.content_sent()
         self._reminder_owed = False
@@ -323,7 +360,7 @@ class LiveCallSocket:
             turn.auto_content(content)
             if not turn.sendable:
                 continue
-            if await self.safe_send(wrap_ws_response(frame)):
+            if await self._send_reply(turn, frame):
                 if content:
                     turn.content_sent()
                     turn.auto_delivered = True
@@ -354,8 +391,7 @@ class LiveCallSocket:
         if not ack_text or self._ack_spent:
             return
         self._ack_spent = True
-        frame = {"response_id": req.response_id, "content": ack_text + " ", "content_complete": False}
-        if await self.safe_send(wrap_ws_response(frame)):
+        if await self._send_reply(turn, {"content": ack_text + " ", "content_complete": False}):
             turn.content_sent()
 
     def _record_turn(self, req: RetellLLMRequest, turn: _TurnMarks) -> None:

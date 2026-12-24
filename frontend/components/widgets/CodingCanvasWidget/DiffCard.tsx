@@ -12,6 +12,7 @@
  * with a visible "auto-accepted" badge rather than action buttons.
  */
 
+import { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Check, X, Loader2 } from 'lucide-react'
 
@@ -36,11 +37,22 @@ const DiffEditor = dynamic(
 
 interface DiffCardProps {
   card: ApprovalCard
-  onDecide: (requestId: string, decision: ApprovalDecision) => void
+  /** The buttons are off until this settles, so an answer is never sent twice. */
+  onDecide: (requestId: string, decision: ApprovalDecision) => void | Promise<void>
 }
 
 export function DiffCard({ card, onDecide }: DiffCardProps) {
   const isPending = card.status === 'pending'
+  const [answering, setAnswering] = useState(false)
+
+  const answer = async (decision: ApprovalDecision) => {
+    setAnswering(true)
+    try {
+      await onDecide(card.requestId, decision)
+    } finally {
+      setAnswering(false)
+    }
+  }
 
   return (
     <div
@@ -84,7 +96,8 @@ export function DiffCard({ card, onDecide }: DiffCardProps) {
             size="sm"
             variant="outline"
             className={TOUCH_TARGET}
-            onClick={() => onDecide(card.requestId, 'deny')}
+            disabled={answering}
+            onClick={() => void answer('deny')}
             data-testid="diff-deny"
           >
             <X className="mr-1 h-3.5 w-3.5" />
@@ -93,7 +106,8 @@ export function DiffCard({ card, onDecide }: DiffCardProps) {
           <Button
             size="sm"
             className={TOUCH_TARGET}
-            onClick={() => onDecide(card.requestId, 'approve')}
+            disabled={answering}
+            onClick={() => void answer('approve')}
             data-testid="diff-approve"
           >
             <Check className="mr-1 h-3.5 w-3.5" />

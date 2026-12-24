@@ -36,6 +36,7 @@ from core.models import Agent
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
 from modules.agents.factory.answer_check import said_plainly  # F297
+from modules.agents.factory.run_calls import RunRestarts, call_outcome, own_tool_result
 from core.llm.taken_out import reports_the_claims_it_took_out  # N15-CI: the owner is told what was taken out
 from core.observability.genai import traced_agent_run
 
@@ -83,11 +84,6 @@ def _mark_active(db: Session, db_agent: Any) -> None:
 
 
 # Lazy imports (avoid circular deps)
-
-def get_monitoring_service():
-    from core.services.monitoring_service import get_monitoring_service as _get_monitor
-    return _get_monitor()
-
 
 def get_unified_tool_executor(db_session: Session, workspace_dir: str = "/tmp/automatos_workspace"):
     from modules.tools import UnifiedToolExecutor
@@ -196,7 +192,8 @@ class AgentRuntime:
     last_execution: Optional[datetime] = None
     performance_metrics: Dict[str, Any] = field(default_factory=dict)
     memory: List[Dict[str, Any]] = field(default_factory=list)
-    tools: List[Dict[str, Any]] = field(default_factory=list)  # Composio app assignments
+    # Composio app assignments; None until a run asks for them (AgentFactory._connected_apps): a chat never does.
+    tools: Optional[List[Dict[str, Any]]] = field(default_factory=list)
     tool_executor: Any = None
     is_byok: bool = False
     resolved_provider: str = ""
@@ -236,7 +233,7 @@ def _build_field_caller_context(context: Optional[Dict[str, Any]]) -> Optional[D
     return out
 
 
-def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
+def _format_agent_tool_result(name: str, raw: Any, args: Any = None) -> Dict[str, Any]:
     """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311).
 
     - Telemetry, Partner, and MCP results route through ``ToolResultFormatter.format_for_llm`` (which preserves
@@ -244,7 +241,8 @@ def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
     - Upstream Composio responses (carrying ``EXTERNAL_SOURCE_KEY`` / ``composio_action`` / ``composio_direct``)
       serialize their full JSON payload and wrap with ``fence_external_tool_output`` so per-action SDK tools
       (e.g. ``TAVILY_SEARCH``) never lose ``raw["data"]`` or suffer preview truncation.
-    - Internal tools and local pre-egress refusals/confirmations (no external-origin marker) stay unfenced JSON.
+    - Internal tools and local pre-egress refusals/confirmations (no external-origin marker) stay unfenced JSON,
+      and a result that says it failed is a failed call (``run_calls.own_tool_result``).
     """
     from modules.tools.formatting.result_formatter import ToolResultFormatter
     from modules.tools.partner.answer import PARTNER_KEY
@@ -259,7 +257,7 @@ def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict) and (name in TELEMETRY_TOOL_NAMES or PARTNER_KEY in raw or MCP_KEY in raw):
         if external_source_for_result(raw, name) is not None:
             return {
-                "success": bool(raw.get("success", True)),
+                **call_outcome(name, args, raw, bool(raw.get("success", True))),
                 "llm_context": ToolResultFormatter.format_for_llm(raw, name),
                 "raw_result": raw,
             }
@@ -270,11 +268,11 @@ def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
         body = json.dumps(payload, default=str, ensure_ascii=False)
         source = str(raw.get(EXTERNAL_SOURCE_KEY) or "composio")
         return {
-            "success": bool(raw.get("success", raw.get("successful", True))),
+            **call_outcome(name, args, raw, bool(raw.get("success", raw.get("successful", True)))),
             "llm_context": fence_external_tool_output(body, source=source, tool_name=name),
             "raw_result": raw,
         }
-    return {"success": True, "llm_context": json.dumps(raw), "raw_result": raw}
+    return own_tool_result(name, args, raw)
 
 
 class AgentFactory:
@@ -738,7 +736,7 @@ class AgentFactory:
                 llm_manager=llm_manager,
                 lifecycle_state=AgentLifecycle.ACTIVE,
                 created_at=datetime.now(),
-                tools=await self._load_agent_tools(agent_id),
+                tools=None,  # read when a run needs them (_connected_apps)
                 tool_executor=get_unified_tool_executor(self.db_session, workspace_dir or "/tmp/automatos_workspace"),
                 is_byok=resolved.is_byok if resolved else False,
                 resolved_provider=resolved.provider if resolved else provider_str,
@@ -1352,9 +1350,7 @@ class AgentFactory:
 
             # Composio hint injection (enriches composio_execute with action enum + hints)
             workspace_id = agent_runtime.workspace_id
-            composio_apps = [] if keyed_turn() else [  # PRD-299: nor on a server key's turn
-                t for t in (agent_runtime.tools or []) if t.get("provider") == "Composio"
-            ]
+            composio_apps = [] if keyed_turn() else await self._connected_apps(agent_runtime)  # PRD-299: nor a key's
             if composio_apps:
                 if composio_action_names:
                     # Recipe path: pre-resolved action names
@@ -1435,7 +1431,8 @@ class AgentFactory:
 
             from core.llm.request_scope import headless_run
 
-            for attempt in range(max(1, max_retries)):
+            restarts = RunRestarts(max_retries)
+            for attempt in range(restarts.allowed):
                 try:
                     messages = list(messages_snapshot)  # reset each attempt
                     # PRD-201 S5: mark the Anthropic call as a headless run so the
@@ -1469,6 +1466,7 @@ class AgentFactory:
                             from core.security.server_key_scopes import key_turn_refusal
 
                             return {"success": False, "llm_context": json.dumps({"error": key_turn_refusal()})}
+                        restarts.note_call(name, args)  # before it runs: a call that times out may have acted
                         if name == "memory":
                             from modules.memory.memory_tool import (
                                 DurableMemoryStoreBackend,
@@ -1481,14 +1479,6 @@ class AgentFactory:
                                 "success": True,
                                 "llm_context": _mem_result,
                                 "raw_result": _mem_result,
-                            }
-                        # SLACK empty-params guard.
-                        if not args and "SLACK" in name:
-                            return {
-                                "success": False,
-                                "llm_context": json.dumps(
-                                    {"error": "Empty parameters for tool requiring input"}
-                                ),
                             }
                         try:
                             # PRD-192 S3: turn-level budget estimate on the
@@ -1509,7 +1499,8 @@ class AgentFactory:
                                 workspace_id=ws_id,
                                 caller_context=_cb_caller_context,
                             )
-                            return _format_agent_tool_result(name, raw)
+                            restarts.note_answer(name, args, raw)
+                            return _format_agent_tool_result(name, raw, args)
                         except Exception as tool_err:
                             self.logger.error(f"    [TRACE] {name} failed: {tool_err}")
                             return {
@@ -1634,20 +1625,10 @@ class AgentFactory:
 
                         agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
 
-                        # Record monitoring
-                        monitoring = get_monitoring_service()
-                        monitoring.record_agent_execution(
-                            agent_id=agent_runtime.agent_id,
-                            agent_name=agent_runtime.metadata.name,
-                            task=prompt[:100],
-                            execution_time_ms=execution_time * 1000,
-                            tokens_used=tokens_used,
-                            success=True,
-                        )
-
                         return {
                             "status": "success",
                             "result": response.content,
+                            "stopped_part_way": restarts.acted,  # read when a Mission counts the answer as none
                             "agent": {
                                 "id": agent_runtime.agent_id,
                                 "name": agent_runtime.metadata.name,
@@ -1670,6 +1651,7 @@ class AgentFactory:
                         }
                     else:
                         last_error = "Empty response from LLM"
+                        restarts.failed()
 
                 except Exception as e:
                     from core.llm.task_token_budget import TaskTokenBudgetExceededError
@@ -1679,11 +1661,15 @@ class AgentFactory:
                         agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
                         raise
                     last_error = e
+                    restarts.failed(e)
                     self.logger.warning(f"Attempt {attempt + 1} failed: {last_error}")
-                    if attempt < max_retries - 1:
+                    if restarts.may_start_again():
                         await asyncio.sleep(2 ** attempt)
 
-            # All retries failed
+                if not restarts.may_start_again():
+                    break
+
+            # No attempt gave an answer
             agent_runtime.update_metrics(time.time() - start_time, 0, False)
             agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
             # F197: the owner reads it in plain words; the raw text is in the log above.
@@ -1693,7 +1679,8 @@ class AgentFactory:
             return {
                 "status": "error",
                 "error": failure if is_out_of_credit(last_error)
-                else f"Task execution failed after {max_retries} attempts: {failure}",
+                else restarts.failure_text(failure),
+                "stopped_part_way": restarts.acted,  # a Mission does not run such a step again
                 "agent": {
                     "id": agent_runtime.agent_id,
                     "name": agent_runtime.metadata.name,
@@ -1862,6 +1849,12 @@ class AgentFactory:
     # Composio App Loading
     # ==================================================================
 
+    async def _connected_apps(self, agent_runtime: AgentRuntime) -> List[Dict[str, Any]]:
+        """The Composio apps assigned to a runtime's agent, read from the database the first time a run asks."""
+        if agent_runtime.tools is None:
+            agent_runtime.tools = await self._load_agent_tools(agent_runtime.agent_id)
+        return [tool for tool in agent_runtime.tools if tool.get("provider") == "Composio"]
+
     async def _load_agent_tools(self, agent_id: int) -> List[Dict[str, Any]]:
         """Load Composio apps assigned to an agent from the database."""
         try:
@@ -1909,24 +1902,14 @@ class AgentFactory:
     # ==================================================================
 
     async def get_agent_status(self, agent_id: int) -> Dict[str, Any]:
-        """Get detailed status of an agent."""
-        agent_runtime = self.active_agents.get(agent_id)
+        """The runtime status of an agent the caller has already read: ``inactive`` when it does not run here.
 
+        Never a query: the routes ask a factory that lives as long as the process, and nothing ends a transaction on
+        its session, so one read would hold a connection and a lock on ``agents`` until a restart.
+        """
+        agent_runtime = self.active_agents.get(agent_id)
         if not agent_runtime:
-            db_agent = self.db_session.query(Agent).filter_by(id=agent_id).first()
-            if db_agent:
-                return {
-                    "status": "inactive",
-                    "agent": {
-                        "id": db_agent.id,
-                        "name": db_agent.name,
-                        "type": db_agent.agent_type,
-                        "database_status": db_agent.status,
-                    },
-                    "runtime": None,
-                    "message": "Agent exists in database but not in runtime.",
-                }
-            return {"status": "not_found", "error": f"Agent {agent_id} does not exist"}
+            return {"status": "inactive", "runtime": None}
 
         provider_info = agent_runtime.llm_manager.get_provider_info()
         return {
@@ -1947,26 +1930,6 @@ class AgentFactory:
             },
             "llm": provider_info,
             "metrics": agent_runtime.performance_metrics,
-        }
-
-    def get_agent_tool_capability(self, agent_runtime: AgentRuntime, capability: str) -> bool:
-        """Check if an agent has a specific tool capability."""
-        for tool in agent_runtime.tools:
-            tool_capabilities = tool.get("capabilities", {})
-            if isinstance(tool_capabilities, dict):
-                if capability in tool_capabilities.get("methods", []):
-                    return True
-        return False
-
-    def get_agent_tools_summary(self, agent_runtime: AgentRuntime) -> Dict[str, Any]:
-        """Get summary of agent's tools for display/logging."""
-        return {
-            "total_tools": len(agent_runtime.tools),
-            "tools": [
-                {"name": t.get("name"), "category": t.get("category"), "provider": t.get("provider")}
-                for t in agent_runtime.tools
-            ],
-            "categories": list(set(t.get("category") for t in agent_runtime.tools if t.get("category"))),
         }
 
     def cleanup(self):

@@ -98,12 +98,6 @@ def test_execute_with_prompt_returns_non_error_through_real_loop(monkeypatch):
     """
     import modules.agents.factory.agent_factory as af
 
-    # Monitoring is a DB-backed side-effect; stub it to a no-op recorder.
-    monkeypatch.setattr(
-        af, "get_monitoring_service",
-        lambda: SimpleNamespace(record_agent_execution=lambda **kw: None),
-        raising=True,
-    )
     # With `system_prompt` set, the factory loads tools via get_tools_for_agent,
     # which touches the DB. This test is about the LOOP, not tool loading — hand
     # it an empty tool set at the seam so no DB is required.

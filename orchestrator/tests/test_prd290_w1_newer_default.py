@@ -155,6 +155,34 @@ def test_a_replaced_playbook_takes_the_new_steps_on_the_workspace_s_copy_of_its_
     assert playbook.steps[0]["agent_id"] == world.watch
 
 
+def test_a_playbook_whose_newer_steps_need_an_agent_not_added_yet_waits_for_switching_on(db, world):
+    files, relief = _newer_files(world), b.external_id()
+    doc = b.playbook_doc("Morning watch", world.ids.watch, ext=world.ids.playbook, version="1.1.0")
+    first = doc["playbook"]["steps"][0]
+    doc["playbook"]["agents"]["a2"] = {"item": relief}
+    doc["playbook"]["steps"].append({"step_id": "relieve", "order": first["order"] + 1, "agent": "a2",
+                                     "prompt_template": "Take the watch over."})
+    files["parts/crew/morning-watch.json"] = b.as_text(doc)
+    files["parts/crew/relief.json"] = b.as_text(b.agent_doc("Relief", ext=relief))
+    world.package = b.add(db, world.ws, world, files=files, manifest=b.item_manifest(world.id, files, version="0.2.0"))
+    before = [dict(step) for step in db.get(WorkflowTemplate, world.playbook).steps]
+    replace_it = REPLACE.format(mid=world.id, kind="playbook", key=world.ids.playbook)
+
+    refused = _client(db, world.ws).post(replace_it)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == module_defaults.AGENT_NOT_BROUGHT_IN.format(name="Morning watch")
+    db.expire_all()
+    assert db.get(WorkflowTemplate, world.playbook).steps == before
+
+    switching.switch_off(db, world.actor, world.package)
+    switching.switch_on(db, world.actor, world.package, [])
+    assert _client(db, world.ws).post(replace_it).status_code == 200
+    db.expire_all()
+    steps = db.get(WorkflowTemplate, world.playbook).steps
+    assert [step["agent_id"] for step in steps] == [world.watch, b.copies(db, world.ws, world.id)["Relief"].id]
+
+
 def test_the_modules_newer_words_need_no_passing_test_where_the_install_asks_for_one(db, world, monkeypatch):
     _add_newer(db, world, playbook_prompt=NEWER_PROMPT)
     monkeypatch.setattr(config, "PROMPT_REQUIRE_PASSING_EVAL", True)

@@ -62,9 +62,11 @@ def assignment_counts(db: Session, workspace_id: Any) -> Dict[int, int]:
 
 
 def _out(skill: Any, enabled_at: Any, origin: str, held: Dict[int, int], forked_from: Any = None) -> WorkspaceSkillOut:
+    from modules.agents.services.skill_portability import tag_list
+
     return WorkspaceSkillOut(
         skill_id=skill.id, name=skill.name, description=skill.description, category=skill.category,
-        skill_version=skill.skill_version, tags=skill.tags,
+        skill_version=skill.skill_version, tags=tag_list(skill.tags),
         estimated_tokens=(len(skill.prompt_template) // CHARS_PER_TOKEN) if skill.prompt_template else 0,
         skill_source=skill.skill_source, enabled_at=enabled_at.isoformat() if enabled_at else None,
         origin=origin, forked_from_skill_id=forked_from, assigned_agent_count=held.get(skill.id, 0),
