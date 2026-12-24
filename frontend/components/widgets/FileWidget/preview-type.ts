@@ -5,88 +5,55 @@
  */
 import type { FilePreviewType } from './FilePreview'
 
-export function inferPreviewType(
-  filename?: string,
-  mimeType?: string,
-): FilePreviewType {
+const BY_MIME: ReadonlyMap<string, FilePreviewType> = new Map([
+  ['text/html', 'html'],
+  ['application/xhtml+xml', 'html'],
+  ['text/markdown', 'markdown'],
+  ['text/x-markdown', 'markdown'],
+  ['application/pdf', 'pdf'],
+  ['text/csv', 'csv'],
+  ['text/tab-separated-values', 'csv'],
+  ['application/json', 'json'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
+  ['application/vnd.ms-excel', 'xlsx'],
+])
+
+/** The kinds a MIME type names by its first part: image/png is an image. */
+const BY_MIME_FAMILY: ReadonlyMap<string, FilePreviewType> = new Map([
+  ['image', 'image'],
+  ['video', 'video'],
+  ['audio', 'audio'],
+])
+
+const EXTENSIONS: ReadonlyArray<readonly [FilePreviewType, readonly string[]]> = [
+  ['html', ['html', 'htm']],
+  ['markdown', ['md', 'markdown']],
+  ['pdf', ['pdf']],
+  ['image', ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico']],
+  ['video', ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv']],
+  ['audio', ['mp3', 'wav', 'ogg', 'flac', 'm4a']],
+  ['csv', ['csv', 'tsv']],
+  ['json', ['json']],
+  ['docx', ['docx']],
+  ['xlsx', ['xlsx', 'xls']],
+  [
+    'code',
+    [
+      'js', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'cs', 'php', 'swift', 'kt',
+      'sql', 'sh', 'bash', 'zsh', 'yaml', 'yml', 'xml', 'css', 'scss', 'less',
+    ],
+  ],
+]
+const BY_EXTENSION: ReadonlyMap<string, FilePreviewType> = new Map(
+  EXTENSIONS.flatMap(([type, extensions]) => extensions.map((extension) => [extension, type] as const)),
+)
+
+/** The preview for a file; plain text when neither its MIME type nor its name says more. */
+export function inferPreviewType(filename?: string, mimeType?: string): FilePreviewType {
   const mime = (mimeType || '').toLowerCase()
-  const base = (filename || '').split('/').pop() || ''
-  const ext = base.split('.').pop()?.toLowerCase() || ''
-
-  // MIME-based (most specific)
-  if (mime === 'text/html' || mime === 'application/xhtml+xml') return 'html'
-  if (mime === 'text/markdown' || mime === 'text/x-markdown') return 'markdown'
-  if (mime === 'application/pdf') return 'pdf'
-  if (mime.startsWith('image/')) return 'image'
-  if (mime.startsWith('video/')) return 'video'
-  if (mime.startsWith('audio/')) return 'audio'
-  if (mime === 'text/csv' || mime === 'text/tab-separated-values') return 'csv'
-  if (mime === 'application/json') return 'json'
-  if (
-    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  )
-    return 'docx'
-  if (
-    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    mime === 'application/vnd.ms-excel'
-  )
-    return 'xlsx'
-
-  // Extension-based fallback
-  switch (ext) {
-    case 'html':
-    case 'htm':
-      return 'html'
-    case 'md':
-    case 'markdown':
-      return 'markdown'
-    case 'pdf':
-      return 'pdf'
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-    case 'svg':
-    case 'bmp':
-    case 'ico':
-      return 'image'
-    case 'mp4':
-    case 'webm':
-    case 'mov':
-    case 'm4v':
-    case 'avi':
-    case 'mkv':
-      return 'video'
-    case 'mp3':
-    case 'wav':
-    case 'ogg':
-    case 'flac':
-    case 'm4a':
-      return 'audio'
-    case 'csv':
-    case 'tsv':
-      return 'csv'
-    case 'json':
-      return 'json'
-    case 'docx':
-      return 'docx'
-    case 'xlsx':
-    case 'xls':
-      return 'xlsx'
-    case 'txt':
-    case 'log':
-      return 'text'
-    case '':
-      return 'text'
-    default:
-      // Treat common code extensions as code, else text.
-      return [
-        'js', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp',
-        'h', 'cs', 'php', 'swift', 'kt', 'sql', 'sh', 'bash', 'zsh', 'yaml',
-        'yml', 'xml', 'css', 'scss', 'less',
-      ].includes(ext)
-        ? 'code'
-        : 'text'
-  }
+  const byMime = BY_MIME.get(mime) ?? (mime.includes('/') ? BY_MIME_FAMILY.get(mime.split('/')[0]) : undefined)
+  if (byMime) return byMime
+  const name = (filename || '').split('/').pop() || ''
+  return BY_EXTENSION.get(name.split('.').pop()?.toLowerCase() || '') ?? 'text'
 }
