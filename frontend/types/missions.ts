@@ -174,6 +174,7 @@ export interface SaveAsRoutineRequest {
 
 export interface SaveAsRoutineResponse {
   template_id: string
+  playbook_id: number
   name: string
   task_count: number
 }

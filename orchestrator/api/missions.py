@@ -1244,6 +1244,7 @@ class SaveAsRoutineRequest(BaseModel):
 
 class SaveAsRoutineResponse(BaseModel):
     template_id: str
+    playbook_id: int
     name: str
     task_count: int
 
@@ -1267,8 +1268,7 @@ def save_as_routine(
         if not saved.get("success"):
             raise HTTPException(status_code=saved["status"], detail=saved["error"])
         db.commit()
-        return SaveAsRoutineResponse(template_id=saved["template_id"], name=saved["name"],
-                                     task_count=saved["task_count"])
+        return SaveAsRoutineResponse(**saved)
     except HTTPException:
         raise
     except Exception:

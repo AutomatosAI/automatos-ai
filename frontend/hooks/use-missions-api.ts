@@ -21,6 +21,7 @@ import type {
   SaveAsRoutineRequest,
   SaveAsRoutineResponse,
 } from '@/types/missions'
+import { playbookKeys } from './use-playbook-api'
 
 // ── Query Keys ────────────────────────────────────────────────
 
@@ -370,6 +371,8 @@ export function useSaveAsRoutine() {
     onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: missionQueryKeys.all })
       queryClient.invalidateQueries({ queryKey: missionQueryKeys.detail(id) })
+      // The library keeps a loaded list for five minutes: ask again, the new Playbook is in it.
+      queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
     },
   })
 }

@@ -44,6 +44,7 @@ import { MissionApprovalBar } from './mission-approval-bar'
 import { MissionStepCheckToggle } from './mission-step-check-toggle'
 import { useIsBelowWidth } from '@/hooks/use-below-width'
 import { useMission, usePauseMission, useResumeMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
+import { toastSavedAsPlaybook } from './saved-playbook-toast'
 import { missionDisplayTitle } from '@/lib/missions/display-title'
 import { useMissionStore } from '@/stores/mission-store'
 import type { MissionDetailResponse, TaskResponse } from '@/types/missions'
@@ -476,9 +477,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                           },
                           {
                             onSuccess: (data) => {
-                              toast.success(
-                                `Playbook "${data.name}" saved with ${data.task_count} steps`,
-                              )
+                              toastSavedAsPlaybook(data, (href) => router.push(href as any))
                               setShowSaveRoutine(false)
                               setRoutineName('')
                               setRoutineDescription('')

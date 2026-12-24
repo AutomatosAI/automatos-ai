@@ -190,7 +190,7 @@ def test_demo_playbook_steps_bind_only_roster_agents_and_the_declared_input():
     # LLM-only: nothing to install, no integration named as a requirement
     assert columns["required_tools"] == []
     assert columns["recommended_agents"] == []
-    assert columns["is_public"] is True  # the list route defaults to is_public=True
+    assert columns["is_public"] is True  # a public Playbook, as the seed writes it
 
 
 def test_roster_is_native_tools_only_and_runtime_llm_resolution():
