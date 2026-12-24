@@ -123,3 +123,36 @@ def test_wait_for_me_must_be_true_or_false_and_nothing_starts_otherwise(cafe):
     assert (refused.value.status_code, refused.value.detail) == (400, "wait_for_me must be true or false")
     assert cafe.db.query(RecipeExecution).filter(RecipeExecution.recipe_id == playbook.id).count() == 0
     assert cafe.launched == []
+
+def _run_again(cafe, playbook, started):
+    """Re-run, as the run's page asks for it."""
+    from api.workflow_recipes import rerun_recipe_execution
+
+    return asyncio.run(rerun_recipe_execution(playbook.template_id, started["recipe_execution_id"], ctx=cafe.ctx,
+                                              body={}, db=cafe.db))
+
+
+def _no_approval_needed(monkeypatch):
+    decision = NS(auto_approve=True, reason="under the threshold", estimated_cost=0.0, audit_snapshot=lambda: {})
+    monkeypatch.setattr("services.watch_rerun.evaluate_approval", lambda *a, **k: decision)
+
+
+@pytest.mark.parametrize("asked, status", [({"wait_for_me": True}, "review"), ({}, "done")])
+def test_run_again_keeps_the_wait_the_run_asked_for(cafe, monkeypatch, asked, status):
+    _no_approval_needed(monkeypatch)
+    playbook = _onboarding(cafe)
+    again = _run_again(cafe, playbook, _run_button(cafe, playbook, **asked))
+
+    assert again["status"] == "started", again
+    _run, card = _the_run_ends(cafe, playbook, again)
+    assert card.status == status
+
+
+def test_a_run_again_that_waits_for_approval_still_waits_for_me_once_approved(cafe):
+    from core.models.approval_grants import ApprovalGrant
+
+    playbook = _onboarding(cafe)
+    again = _run_again(cafe, playbook, _run_button(cafe, playbook, wait_for_me=True))
+
+    assert again["status"] == "awaiting_approval", again
+    assert cafe.db.get(ApprovalGrant, again["grant_id"]).details["spec"]["run_mark"] == {"wait_for_me": True}
