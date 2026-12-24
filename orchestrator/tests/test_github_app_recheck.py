@@ -88,6 +88,8 @@ def test_a_repaired_app_is_back_in_use_after_test(expired_app, github):
     (lambda: httpx.Response(404, json={}), "does not accept App installation 2 (HTTP 404)"),
     (lambda: httpx.Response(200, json={"id": 2, "suspended_at": "2026-12-01T00:00:00Z"}), "is suspended on GitHub"),
     (lambda: httpx.Response(502, text="bad gateway"), "Still marked as expired: GitHub could not check"),
+    (lambda: httpx.Response(200, json={"message": "hello"}), "Still marked as expired: the answer is not a GitHub App"),
+    (lambda: httpx.Response(200, json=[1]), "Still marked as expired: the answer is not a GitHub App"),
     (lambda: httpx.Response(200, text="<html>"), "Still marked as expired: GitHub could not be reached"),
 ])
 def test_an_app_github_does_not_accept_stays_expired_with_todays_reason(expired_app, github, answer, words):

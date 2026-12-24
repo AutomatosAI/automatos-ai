@@ -37,6 +37,8 @@ class Candidate:
     description: str
     overlap: int
     ratio: float
+    dangerous: bool
+    same_verb: bool
 
     @property
     def close_enough(self) -> bool:
@@ -57,13 +59,38 @@ def _words(text: str) -> Set[str]:
     return set(cleaned.split())
 
 
-def _score(requested: str, name: str, slug: str, description: str) -> Candidate:
+def _verb(app_name: str, name: str) -> str:
+    """The first word of an action's name after its app: ``send`` in ``GMAIL_SEND_EMAIL``."""
+    words = re.split(r"[^a-z0-9]+", name.strip().lower().removeprefix(app_name.lower()).lstrip("_- "))
+    return words[0]
+
+
+def _score(app_name: str, requested: str, name: str, slug: str, description: str) -> Candidate:
+    known_as = f"{name} {slug} {description}"
     return Candidate(
         name=name,
         description=description[:160],
-        overlap=len(_words(requested) & _words(f"{name} {slug} {description}")),
+        overlap=len(_words(requested) & _words(known_as)),
         ratio=SequenceMatcher(None, requested.lower(), name.lower()).ratio(),
+        dangerous=any(word in known_as.lower() for word in DANGEROUS_WORDS),
+        same_verb=_verb(app_name, requested) == _verb(app_name, name),
     )
+
+
+def _is_meant(off: Candidate, best: Optional[Candidate]) -> bool:
+    """Whether the name asked for means this switched-off action, not ``best``, the nearest one that is on.
+
+    It does when the call would have reached it had it been on (a dangerous one never is), or when
+    it is the same verb spelled at least as closely: ``DELETE_MESSAGES`` means ``DELETE_MESSAGE``,
+    and ``FETCH_MESSAGES`` does not.
+    """
+    if not off.close_enough:
+        return False
+    if best is None:
+        return off.same_verb or not off.dangerous
+    if not off.dangerous and (off.overlap, off.ratio) >= (best.overlap, best.ratio):
+        return True
+    return off.same_verb and off.ratio >= best.ratio
 
 
 def _known_actions(db: Session, app_name: str, disabled: Set[str]) -> List[Any]:
@@ -85,20 +112,16 @@ def nearest_action(db: Session, app_name: str, requested: str, disabled: Set[str
     for name, slug, description in _known_actions(db, app_name, disabled):
         if not name:
             continue
-        candidate = _score(requested, str(name), str(slug or ""), str(description or ""))
+        candidate = _score(app_name, requested, str(name), str(slug or ""), str(description or ""))
         if is_action_disabled(disabled, app_name, name, slug):
             switched_off.append(candidate)
-        elif not any(word in f"{name} {slug or ''} {description or ''}".lower() for word in DANGEROUS_WORDS):
+        elif not candidate.dangerous:
             allowed.append(candidate)
 
     allowed.sort(key=lambda c: (-c.overlap, -c.ratio, c.name))
     suggestions = [{"action": c.name, "description": c.description} for c in allowed[:MAX_SUGGESTIONS]]
     best = allowed[0] if allowed and allowed[0].close_enough else None
-    # Refused when the switched-off action is what the name would have reached, or is spelled closer to it.
-    meant = [
-        c for c in switched_off
-        if c.close_enough and (best is None or c.ratio >= best.ratio or (c.overlap, c.ratio) >= (best.overlap, best.ratio))
-    ]
+    meant = [c for c in switched_off if _is_meant(c, best)]
     if meant:
         return ActionMatch(switched_off=max(meant, key=lambda c: (c.ratio, c.overlap)), suggestions=suggestions)
     return ActionMatch(run=best, suggestions=suggestions)

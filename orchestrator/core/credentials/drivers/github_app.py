@@ -360,7 +360,10 @@ async def check_installation(
         raise GitHubAppRevokedError(f"GitHub does not accept App installation {inst_id} (HTTP {resp.status_code}).")
     if not 200 <= resp.status_code < 300:
         raise GitHubAppError(f"GitHub could not check the App installation (HTTP {resp.status_code}).")
-    if resp.json().get("suspended_at"):
+    data = resp.json()
+    if not isinstance(data, Mapping) or str(data.get("id")) != inst_id:
+        raise GitHubAppError("the answer is not a GitHub App installation; check api_base_url.")
+    if data.get("suspended_at"):
         raise GitHubAppRevokedError(f"GitHub App installation {inst_id} is suspended on GitHub.")
 
 

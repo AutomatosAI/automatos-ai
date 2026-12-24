@@ -83,10 +83,16 @@ def test_a_near_miss_of_a_switched_off_delete_does_not_run_its_neighbour(gmail):
     assert result["error_type"] == ACTION_DISABLED_ERROR_TYPE
 
 
-def test_another_action_still_runs_from_its_own_near_miss(gmail):
-    result, ran = gmail("GMAIL_FETCH_EMAIL", off=["GMAIL_SEND_EMAIL"])
+@pytest.mark.parametrize("name, off", [
+    ("GMAIL_FETCH_EMAIL", "GMAIL_SEND_EMAIL"),
+    ("GMAIL_FETCH_MESSAGES", "GMAIL_DELETE_MESSAGE"),  # spelled closer to the one that is off, another verb
+    ("GMAIL_FETCH_MESSAGES", "GMAIL_SEND_MESSAGE"),
+])
+def test_switching_one_action_off_changes_nothing_for_another_verb(gmail, name, off):
+    _seed_gmail_cache(gmail.db, action_name="GMAIL_SEND_MESSAGE", slug="gmail-send-message", display="s", desc="Send")
+    result, ran = gmail(name, off=[off])
     assert result["success"] is True
-    assert ran == "GMAIL_FETCH_EMAILS"
+    assert ran == gmail(name, off=[])[1] == "GMAIL_FETCH_EMAILS"
 
 
 def test_a_name_like_nothing_known_is_not_mapped_and_the_switched_off_action_is_not_suggested(gmail):
