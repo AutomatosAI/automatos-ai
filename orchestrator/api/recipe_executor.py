@@ -53,10 +53,8 @@ from api.recipe_step_outcome import (  # P256-FIX-T6: a call waiting on the owne
 
 logger = logging.getLogger(__name__)
 
-# F113 (run 4): a run's failure is what the owner reads on the ticket. A
-# programming error ("'str' object has no attribute 'items'") is logged with
-# its traceback and reported in words; an operational error (a provider's 402,
-# a timeout) keeps its own message — the owner can act on that.
+# F113 (run 4): the owner reads this on the ticket. A programming error is logged and said in words; a provider's
+# refusal is worded from the exception itself (PRD-319 US-203); any other failure keeps its own message.
 _INTERNAL_ERRORS = (AttributeError, TypeError, KeyError, IndexError, NameError,
                     AssertionError, ZeroDivisionError, RecursionError)
 RUN_STOPPED_TEXT = (
@@ -65,7 +63,7 @@ RUN_STOPPED_TEXT = (
 )
 INTERNAL_ERROR_TEXT = (
     "The run stopped on an internal error, so nothing after it ran. "
-    "The details are in the server log."
+    "Run it again."
 )
 # F155: a Claude Code session's tools are not the widget key's, so a run a
 # widget turn started never files a session ticket.
@@ -76,7 +74,9 @@ def owner_error_text(exc: BaseException) -> str:
     """What the owner reads for an exception that stopped a run."""
     if isinstance(exc, _INTERNAL_ERRORS):
         return INTERNAL_ERROR_TEXT
-    return str(exc) or type(exc).__name__
+    from core.llm.credit import plain_failure
+
+    return plain_failure(exc) or type(exc).__name__
 
 
 # ---------------------------------------------------------------------------

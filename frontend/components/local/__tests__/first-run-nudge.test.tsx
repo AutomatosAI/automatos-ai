@@ -117,6 +117,23 @@ describe('FirstRunNudge (PRD-233 S3)', () => {
     await waitFor(() => expect(screen.queryByTestId('first-run-nudge')).toBeNull())
   })
 
+  it.each([
+    ['its provider refused', { is_active: true, check_status: 'refused' }],
+    ['that is switched off', { is_active: false, check_status: 'works' }],
+  ])('shows when the only key is one %s (PRD-319 US-203)', async (_case, key) => {
+    respond([{ id: 1, provider: 'openrouter', ...key }], NO_PLATFORM_KEYS)
+    renderNudge()
+
+    expect(await screen.findByTestId('first-run-nudge')).toBeInTheDocument()
+  })
+
+  it.each(['works', 'not_checked'])('stays hidden when a key is active and %s', async (check_status) => {
+    respond([{ id: 1, provider: 'openrouter', is_active: true, check_status }], NO_PLATFORM_KEYS)
+    renderNudge()
+    await settled()
+    await waitFor(() => expect(screen.queryByTestId('first-run-nudge')).toBeNull())
+  })
+
   it('stays hidden when a platform-level key is configured', async () => {
     respond([], A_PLATFORM_KEY)
     renderNudge()

@@ -105,11 +105,13 @@ def test_a_refusal_wrapped_by_the_manager_keeps_its_status():
 
 
 def test_the_providers_status_is_read_from_its_message_as_before():
-    from core.llm.credit import PROVIDER_REFUSED_TEXT, plain_failure, provider_status
+    from core.llm.credit import plain_failure, provider_status
 
     assert provider_status(VECTOR["provider_error"]) == "401"
     assert provider_status("the provider said no (HTTP 401)") is None and provider_status(None) is None
-    assert plain_failure(VECTOR["provider_error"]) == PROVIDER_REFUSED_TEXT.format(status="401")
+    assert plain_failure(VECTOR["provider_error"]) == (
+        "The AI provider refused the request (HTTP 401), so this stopped. "
+        "Run it again; if it keeps happening, check the agent's model in Settings.")
 
 
 # ── The copy ────────────────────────────────────────────────────────────────

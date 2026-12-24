@@ -25,6 +25,7 @@ import { useCanvasOpeners } from './use-canvas-openers'
 import { useCodeCanvas } from './use-code-canvas'
 import { useKeptSlot } from './use-kept-slot'
 import { useToolSuggestions } from './use-tool-suggestions'
+import { useSetupRefresh } from './use-setup-refresh'
 
 // Widget Architecture (PRD-38.1)
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -313,6 +314,8 @@ export function Chat({
     },
     [sendMessage, createMission, setActivePlanningMissionId, setMissionMode]
   )
+
+  useSetupRefresh(status) // PRD-319 US-108: the setup cards follow the stage Auto moves
 
   // PRD-50: Handle agent change — fire correction API when overriding auto-routed agent
   const handleAgentChange = useCallback((newAgentId: number | null) => {
