@@ -12,7 +12,7 @@ NOTE: 17 tests written against a ``core.math`` API that never shipped
 never run until F056 first collected this tree. Only the real-API tests remain.
 """
 
-from core.math import VectorOperations, DistanceMetrics
+from core.math import VectorOperations
 
 
 class TestVectorOperations:
@@ -44,17 +44,3 @@ class TestVectorOperations:
         similarity = VectorOperations.cosine_similarity(v1, v2)
 
         assert abs(similarity - (-1.0)) < 0.001
-
-
-class TestDistanceMetrics:
-    """Test distance metric calculations"""
-
-    def test_manhattan_distance(self):
-        """Test Manhattan distance"""
-        v1 = [1.0, 2.0, 3.0]
-        v2 = [4.0, 6.0, 8.0]
-
-        distance = DistanceMetrics.manhattan_distance(v1, v2)
-
-        # |4-1| + |6-2| + |8-3| = 3 + 4 + 5 = 12
-        assert abs(distance - 12.0) < 0.001

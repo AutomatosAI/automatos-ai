@@ -16,7 +16,7 @@ call found must be in a file on exactly one of:
   ``db_config`` is built by ``with_libpq_params``.
 * ``USER_DATA_SOURCES``: a connection to a database a user saved (NL2SQL, database
   knowledge, the credential testers). It takes that user's own settings, never these.
-* ``NOT_COVERED``: scripts an operator runs by hand, and retired scripts nothing runs.
+* ``NOT_COVERED``: scripts an operator runs by hand.
   Named one by one, so a new file is never let through by a pattern.
 
 A file exempt as a whole (the last two lists) is pinned to the number of driver calls it
@@ -114,17 +114,14 @@ USER_DATA_SOURCES: Dict[str, Exempt] = {
 
 _OPERATOR_SCRIPT = ("a script an operator runs by hand; the entrypoint, the seed loader, the migration "
                     "Job, the scheduler, the worker and the routes neither import nor run it")
-_RETIRED = "a retired script that nothing imports or runs; it reads a file this repository no longer has"
 NOT_COVERED: Dict[str, Exempt] = {
     **{f"scripts/{name}.py": Exempt(calls, _OPERATOR_SCRIPT) for name, calls in (
         ("backfill_prd129_deliverables", 1), ("benchmark_blog_pipeline", 2), ("clerk_cutover_relink", 1),
-        ("consolidate_workspace", 1), ("debug_cloud_connections", 1), ("diagnose_sync_failure", 1),
+        ("diagnose_sync_failure", 1),
         ("migrate_blog_to_workspace", 1), ("migrate_to_s3_vectors", 5), ("reingest_documents", 1),
         ("repair_catalog_kb_types", 1), ("seed_agent_personas_v2", 1), ("seed_blog_playbook", 1),
         ("seed_llm_marketplace", 1), ("seed_nightly_test_playbook", 1), ("seed_recipes_marketplace", 1),
     )},
-    "core/database/init_database.py": Exempt(2, _RETIRED),
-    "core/database/update_tool_metadata.py": Exempt(1, _RETIRED),
 }
 
 

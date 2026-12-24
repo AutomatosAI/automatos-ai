@@ -57,23 +57,6 @@ export interface MemoryHealthResponse {
   reason?: string | null
 }
 
-export interface MemoryStatsResponse {
-  system_stats: {
-    total_memories: number
-    memory_levels: Record<string, number>
-    memory_types: Record<string, number>
-    agents_with_memories: number
-    source: string
-  }
-  access_metrics: {
-    total_accesses: number
-    hit_rate: number
-    cache_utilization: number
-  }
-  is_real_data: boolean
-  timestamp: string
-}
-
 export interface MemoryConsolidateResponse {
   success: boolean
   merged_memory_id?: string
@@ -97,7 +80,6 @@ export const memoryQueryKeys = {
   all: ['memory-explorer'] as const,
   browse: (filters: MemoryFilters) => ['memory-explorer', 'browse', filters] as const,
   health: () => ['memory-explorer', 'health'] as const,
-  stats: () => ['memory-explorer', 'stats'] as const,
 }
 
 // ============= QUERY HOOKS =============
@@ -132,18 +114,6 @@ export function useMemoryHealth() {
     queryFn: () => apiClient.request<MemoryHealthResponse>('/api/v1/memory/health'),
     staleTime: 30000,
     refetchInterval: 120000,
-  })
-}
-
-/**
- * Get memory stats (total, by type, by level).
- */
-export function useMemoryExplorerStats() {
-  return useQuery<MemoryStatsResponse>({
-    queryKey: memoryQueryKeys.stats(),
-    queryFn: () => apiClient.request<MemoryStatsResponse>('/api/v1/memory/stats/real'),
-    staleTime: 30000,
-    refetchInterval: 60000,
   })
 }
 

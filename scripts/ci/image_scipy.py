@@ -18,8 +18,7 @@ It checks:
   the smaller change), networkx's pagerank (scipy.sparse) through the code graph's
   PageRankRanker, the Knowledge Graph's chain as modules/knowledge/graph_service.py
   runs it (build, Leiden through graspologic-native, cohesion, god nodes, surprising
-  connections), and core/math/probability_theory.py's Student's t
-  (scipy.special.stdtrit), whose value it compares with the tables';
+  connections);
 - none of it loaded a pruned subpackage, or graphify.extract, the one graphify module
   that imports the tree-sitter grammars pybuild leaves out (PRD-262 row #11).
 
@@ -32,7 +31,6 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-import math
 import os
 import sys
 from typing import Callable, List, Tuple
@@ -52,10 +50,6 @@ APP_IMPORT_ENV = {
     "AUTH_EDITION": "local",
     "DEFAULT_WORKSPACE_ID": "00000000-0000-0000-0000-0000000000c1",
 }
-# Student's t, 97.5 % quantile with 4 degrees of freedom: 2.776 in every table.
-T_975_DF4 = 2.7764451051977987
-SAMPLE = (10.0, 12.0, 9.0, 11.0, 13.0)
-TOLERANCE = 1e-9
 # Two cliques joined by one edge: two communities whatever the seed.
 CLIQUE_A, CLIQUE_B = ("alpha", "bravo", "charlie", "delta"), ("echo", "foxtrot", "golf", "hotel")
 
@@ -116,18 +110,6 @@ def knowledge_graph_problems() -> List[str]:
     return [] if found == expected else [f"Leiden found {found}, not the two cliques {expected}"]
 
 
-def statistics_problems() -> List[str]:
-    """core.math's confidence interval for a small sample uses Student's t from scipy.special."""
-    from core.math.probability_theory import ProbabilityTheory
-
-    interval = ProbabilityTheory.calculate_confidence_interval(list(SAMPLE), confidence_level=0.95)
-    margin = (interval.upper_bound - interval.lower_bound) / 2
-    expected = T_975_DF4 * interval.standard_error
-    if math.isclose(margin, expected, rel_tol=TOLERANCE):
-        return []
-    return [f"the 95 % interval of {SAMPLE} has margin {margin}, not t(0.975, 4) x SE = {expected}"]
-
-
 def loaded_problems() -> List[str]:
     """Whatever ran, no pruned subpackage and no NEVER_LOADED module was imported."""
     loaded = [f"scipy.{name}" for name in PRUNED if f"scipy.{name}" in sys.modules]
@@ -138,7 +120,7 @@ def loaded_problems() -> List[str]:
 CHECKS: Tuple[Tuple[str, Callable[[], List[str]]], ...] = (
     ("subpackages", subpackage_problems), ("graphify dedup", dedup_problems),
     ("code graph pagerank", pagerank_problems), ("Knowledge Graph", knowledge_graph_problems),
-    ("Student's t", statistics_problems), ("never loaded", loaded_problems),
+    ("never loaded", loaded_problems),
 )
 
 

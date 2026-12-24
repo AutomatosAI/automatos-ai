@@ -44,7 +44,6 @@ def _load(name: str, rel_path: str):
 # inside UnifiedMemoryService methods when loaded via importlib.
 _mock_config_obj = MagicMock()
 _mock_config_obj.MEMORY_SESSION_TTL_SECONDS = 86400
-_mock_config_obj.MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS = 3600
 _mock_config_obj.MEMORY_CACHE_TTL_SECONDS = 300
 _mock_config_obj.MEMORY_DECAY_RATE = 0.004  # PRD-154 S3: week-scale (was 0.1/hr)
 _mock_config_obj.MEMORY_DECAY_ARCHIVE_THRESHOLD = 0.3

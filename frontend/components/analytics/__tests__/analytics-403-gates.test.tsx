@@ -31,7 +31,6 @@ vi.mock('@/lib/api-client', () => ({
     request: requestMock,
     getAgents: vi.fn().mockResolvedValue([]),
     getWorkflowStatsDashboard: vi.fn().mockResolvedValue(null),
-    getAnalyticsOverview: vi.fn().mockResolvedValue(null),
   },
   getAdminWorkspaceOverride: () => null,
   setAdminWorkspaceOverride: vi.fn(),

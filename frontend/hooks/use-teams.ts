@@ -9,12 +9,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import apiClient from '../lib/api-client'
 
-export interface Team {
-  id: number
-  name: string
-  normalized_name: string
-}
-
 export const teamQueryKeys = {
   teams: ['teams'] as const,
   documentTeamCounts: ['documents', 'team-counts'] as const,

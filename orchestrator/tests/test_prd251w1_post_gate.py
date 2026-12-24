@@ -727,7 +727,6 @@ NOT_AGENT_POSTING_PATHS = {
     ("core/credentials/integration_bridges/shopify.py", "shopify_access_token"): "Shopify credential probe",
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._execute_via_rest_api"): "cloud file download",
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"): "cloud file download",
-    ("services/composio_api_service.py", "ComposioAPIService.execute_action"): "v2 REST service; no importers",
     ("api/workspace_github.py", "list_github_repos"): "lists the workspace's GitHub repos",
     ("modules/tools/composio_tool_router.py", "ComposioToolRouter.execute_tool"):
         "the Tool Router meta-tool path; UnifiedToolExecutor never dispatches to it",

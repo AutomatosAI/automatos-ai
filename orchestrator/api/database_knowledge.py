@@ -15,8 +15,7 @@ from pydantic import BaseModel
 from core.database.database import get_db
 from core.models.database_knowledge import (
     DatabaseKnowledgeSourceCreate,
-    DatabaseQueryRequest,
-    QueryTemplateExecute
+    DatabaseQueryRequest
 )
 from modules.nl2sql import DatabaseKnowledgeService, NaturalLanguageToSQLService
 from modules.nl2sql.query_audit import SQL, recorded_query
@@ -315,19 +314,10 @@ def get_schema(
 ):
     """
     Get database schema metadata.
+
+    ``use_cache`` changes nothing: the schema is always read from the source's row. It stays
+    accepted for the callers that send it.
     """
-    _, cache, _ = get_services()
-    
-    # Try cache first
-    if use_cache:
-        try:
-            cached = cache.get_cached_schema(source_id, tenant_id=str(ctx.workspace_id))
-            if cached:
-                return cached
-        except Exception:
-            # Cache service optional; ignore on failure
-            pass
-    
     # Load from DB
     source: Optional[DatabaseKnowledgeSource] = db.query(DatabaseKnowledgeSource).filter(DatabaseKnowledgeSource.workspace_id == ctx.workspace_id).filter(
         DatabaseKnowledgeSource.id == source_id
@@ -777,7 +767,7 @@ async def get_cache_statistics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
     """
-    The caller's workspace's cache statistics, under the key the schema cache counts them by.
+    The caller's workspace's cache statistics, read under its own id.
     """
     _, cache, _ = get_services()
 

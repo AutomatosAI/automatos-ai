@@ -71,7 +71,6 @@ The system utilizes Redis for several specialized memory and awareness caches:
 | Cache Type | Config Variable | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | **L1 Session** | `MEMORY_SESSION_TTL_SECONDS` | 86400 (24h) | TTL for active conversation focus [orchestrator/config.py:85-85]() |
-| **Consolidation**| `MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS` | 3600 (1h) | Window to move L1 -> L2 after session end [orchestrator/config.py:87-87]() |
 | **Search Cache** | `MEMORY_CACHE_TTL_SECONDS` | 300 (5m) | Caching durable-store search results [orchestrator/config.py:89-89]() |
 | **Awareness** | `MEMORY_AWARENESS_CACHE_TTL_SECONDS` | 600 (10m) | Workspace capability map caching [orchestrator/config.py:102-102]()
 

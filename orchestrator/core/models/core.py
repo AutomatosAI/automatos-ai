@@ -742,11 +742,6 @@ class AgentType(str, Enum):
     DATA_ANALYST = "data_analyst"
     INFRASTRUCTURE_MANAGER = "infrastructure_manager"
 
-class SkillType(str, Enum):
-    COGNITIVE = "cognitive"
-    TECHNICAL = "technical"
-    COMMUNICATION = "communication"
-
 class SkillCategory(str, Enum):
     DEVELOPMENT = "development"
     SECURITY = "security"
@@ -840,20 +835,6 @@ class AgentResponse(BaseModel):
     # F244: why the agent can't run now (the AI credit ran out, no CLI host online); None when it can.
     unavailable: Optional[str] = None
 
-class SkillCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    skill_type: SkillType
-    implementation: Optional[str] = None
-    parameters: Optional[Dict[str, Any]] = None
-
-class SkillUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    implementation: Optional[str] = None
-    parameters: Optional[Dict[str, Any]] = None
-    is_active: Optional[bool] = None
-
 class SkillResponse(BaseModel):
     id: int
     name: str
@@ -866,61 +847,6 @@ class SkillResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     created_by: Optional[str] = ""
-
-class WorkflowCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    goal: Optional[str] = Field(None, description="High-level objective of the workflow (overrides description if provided)")
-    context: Optional[Dict[str, Any]] = Field(None, description="Additional context for workflow execution (e.g., codegraph_project, pr_number, git_url)")
-    workflow_definition: Dict[str, Any] = Field(default_factory=dict)
-    agent_ids: Optional[List[int]] = []
-    owner: Optional[str] = None
-    tags: Optional[List[str]] = []
-    default_policy_id: Optional[str] = None
-
-class WorkflowUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    workflow_definition: Optional[Dict[str, Any]] = None
-    status: Optional[WorkflowStatus] = None
-    agent_ids: Optional[List[int]] = None
-    owner: Optional[str] = None
-    tags: Optional[List[str]] = None
-    default_policy_id: Optional[str] = None
-
-class WorkflowResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str]
-    goal: Optional[str] = None
-    context: Optional[Dict[str, Any]] = None
-    workflow_definition: Dict[str, Any]
-    status: str
-    owner: Optional[str]
-    tags: Optional[List[str]]
-    default_policy_id: Optional[str]
-    created_at: datetime
-    updated_at: datetime
-    created_by: Optional[str] = None
-    agents: List[Dict[str, Any]] = []
-    last_execution: Optional[Dict[str, Any]] = None  # Latest execution summary
-
-class WorkflowExecutionCreate(BaseModel):
-    workflow_id: int
-    agent_id: int
-    input_data: Optional[Dict[str, Any]] = None
-
-class WorkflowExecutionResponse(BaseModel):
-    id: int
-    workflow_id: int
-    agent_id: int
-    status: str
-    input_data: Optional[Dict[str, Any]]
-    output_data: Optional[Dict[str, Any]]
-    execution_log: Optional[str]
-    started_at: datetime
-    completed_at: Optional[datetime]
-    error_message: Optional[str]
 
 class DocumentUploadResponse(BaseModel):
     document_id: int
@@ -1119,69 +1045,6 @@ class User(UserSystemRoleColumns, Base):  # PRD-277 US-203: users.system_role
     
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
-
-# Enhanced Pydantic Models for new functionality
-
-class TaskCreate(BaseModel):
-    title: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    owner_id: int
-    importance: Optional[float] = 0.5
-
-class TaskUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
-    importance: Optional[float] = None
-    
-class TaskResponse(BaseModel):
-    id: int
-    title: str
-    description: Optional[str]
-    status: str
-    owner_id: int
-    importance: float
-    tools: Optional[List[str]]
-    reasoning: Optional[Dict[str, Any]]
-    created_at: datetime
-    updated_at: datetime
-
-class MemoryItemCreate(BaseModel):
-    session_id: str
-    content: Dict[str, Any]
-    memory_type: str = "working_data"
-    importance: Optional[float] = 0.5
-    tags: Optional[List[str]] = []
-
-class MemoryItemResponse(BaseModel):
-    id: str
-    session_id: str
-    content: Dict[str, Any]
-    memory_type: str
-    memory_level: str
-    importance: float
-    access_count: int
-    tags: Optional[List[str]]
-    created_at: datetime
-    last_access: datetime
-
-class ExternalKnowledgeCreate(BaseModel):
-    content: Dict[str, Any]
-    source: str = "external"
-    knowledge_metadata: Optional[Dict[str, Any]] = None
-
-class ExternalKnowledgeResponse(BaseModel):
-    id: int
-    content: Dict[str, Any]
-    source: str
-    knowledge_metadata: Optional[Dict[str, Any]]
-    access_count: int
-    created_at: datetime
-
-class WebSocketMessage(BaseModel):
-    type: str
-    data: Dict[str, Any]
-    timestamp: datetime = Field(default_factory=datetime.now)
 
 # PRD-142 Wave 5 (WS-AA): the evaluation/benchmark/component-metrics/
 # integration-analysis models were verified dead and removed; their tables

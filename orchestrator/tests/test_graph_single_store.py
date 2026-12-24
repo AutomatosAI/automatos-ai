@@ -11,12 +11,10 @@ restart* — with **one canonical store** (`workspace_graphs`). The
   > orders, customers, or FBT relations.
 
 The audit at PRD-142 §4 named the referencer set to verify
-(``init_database.py``, ``core/services/analytics_engine.py``,
+(``core/services/analytics_engine.py``,
 ``api/system.py``, ``api/execution_history.py``,
 ``modules/memory/storage/knowledge_system.py``). Confirmed 2026-06-06:
 
-* ``init_database.py`` only lists ``knowledge_nodes``/``knowledge_edges``
-  in a critical-tables verification dict — never writes them.
 * ``core/services/analytics_engine.py`` issues SELECT-only ``COUNT(*)``
   reads against ``knowledge_nodes`` for the learning-tile metric — no
   writes.
@@ -105,7 +103,6 @@ ANALYTICS_ENGINE_PY = ORCH_ROOT / "core" / "services" / "analytics_engine.py"
 SHOPIFY_PY = ORCH_ROOT / "api" / "shopify.py"
 SYSTEM_PY = ORCH_ROOT / "api" / "system.py"
 EXEC_HISTORY_PY = ORCH_ROOT / "api" / "execution_history.py"
-INIT_DB_PY = ORCH_ROOT / "core" / "database" / "init_database.py"
 
 
 # ===========================================================================
@@ -146,7 +143,6 @@ class TestMoatBoundary:
             ANALYTICS_ENGINE_PY,
             SYSTEM_PY,
             EXEC_HISTORY_PY,
-            INIT_DB_PY,
             GRAPH_STORAGE_PY,
         ],
         ids=[
@@ -155,7 +151,6 @@ class TestMoatBoundary:
             "core_services_analytics_engine",
             "api_system",
             "api_execution_history",
-            "core_database_init_database",
             "core_graph_storage",
         ],
     )

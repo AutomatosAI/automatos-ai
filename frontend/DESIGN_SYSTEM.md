@@ -634,7 +634,7 @@ Light theme must be clean, high-contrast, and clearly readable.
 
 ## 21. Shared Components
 
-Six reusable shared components live in `frontend/components/shared/`. These encapsulate the most commonly repeated UI patterns across pages so that every instance is brand-consistent by default. **Always prefer these over hand-rolling the same layout.**
+Five reusable shared components live in `frontend/components/shared/`. These encapsulate the most commonly repeated UI patterns across pages so that every instance is brand-consistent by default. **Always prefer these over hand-rolling the same layout.**
 
 Import them from the barrel export:
 
@@ -645,7 +645,6 @@ import {
   PageHeader,
   StatsBar,
   FilterTabs,
-  ItemCard,
 } from '@/components/shared';
 ```
 
@@ -863,60 +862,6 @@ Wraps the shadcn `Tabs` component with consistent `TabsList` styling and a trail
 
 ---
 
-### 21.6 ItemCard (`item-card.tsx`)
-
-Slot-based card for grid/list items. Enforces consistent card structure across all item listings (agents, tools, workflows, documents, etc.).
-
-**Props**
-
-| Prop | Type | Default | Description |
-|------|------|---------|-------------|
-| `icon` | `ReactNode` | — | Top-left icon or avatar |
-| `title` | `ReactNode` | — | Card title |
-| `subtitle` | `ReactNode` | — | Muted subtitle below title |
-| `titleBadges` | `ReactNode` | — | Badges rendered inline after the title |
-| `description` | `ReactNode` | — | Body description text |
-| `meta` | `ReactNode` | — | Metadata row (dates, counts, etc.) |
-| `actions` | `ReactNode` | — | Footer action buttons |
-| `children` | `ReactNode` | — | Arbitrary extra content before actions |
-| `animated` | `boolean` | `true` | Enables Framer Motion entrance animation |
-| `animationDelay` | `number` | `0` | Stagger delay in seconds for grid animations |
-| `onClick` | `() => void` | — | Makes the entire card clickable |
-
-**Styling**
-
-- Uses `glass-card card-glow` classes
-- `CardHeader` with `pb-3` for tighter spacing
-- `Separator` rendered before the actions slot
-- Hover: orange glow intensifies (inherited from `glass-card`)
-- When `onClick` is provided, card gets `cursor-pointer` and `group` class for nested hover effects
-
-**Usage**
-
-```tsx
-<ItemCard
-  icon={<RefreshCw className="h-5 w-5 text-[hsl(var(--agent))]" />}
-  title="Research Agent"
-  titleBadges={<StatusBadge status="success" dot size="sm">Active</StatusBadge>}
-  subtitle="Agent routine"
-  description="Check the overnight sources and post anything new."
-  meta={<span className="text-xs text-muted-foreground">Every 1h · Last ran 12m ago</span>}
-  actions={
-    <>
-      <Button variant="ghost" size="sm">History</Button>
-      <Button variant="ghost" size="sm">Pause</Button>
-    </>
-  }
-  animationDelay={0.1}
-/>
-```
-
-An agent itself is not edited from a card: its card opens the agent's page, `/agents/<id>`.
-
-**Rule:** Use for all grid/list item cards to enforce consistent card structure. Do not hand-build card layouts with raw `Card` + `CardHeader` + `CardContent` when this component fits.
-
----
-
 ### 21.7 UI-State Primitives (`empty-state` · `loading-state` · `error-state` · `delete-confirmation`)
 
 The four canonical UI-state surfaces (PRD-169 S2). Every focus surface uses **these** — do not hand-roll "no results" blocks, spinners, "failed to load" cards, or `window.confirm()` delete flows.
@@ -1021,7 +966,6 @@ The product vocabulary. The UI and any agent-authored copy **must** use the left
 | `components/shared/page-header.tsx` | PageHeader component |
 | `components/shared/stats-bar.tsx` | StatsBar component |
 | `components/shared/filter-tabs.tsx` | FilterTabs component |
-| `components/shared/item-card.tsx` | ItemCard component |
 | `components/shared/empty-state.tsx` | EmptyState primitive (§21.7) |
 | `components/shared/loading-state.tsx` | LoadingState primitive (§21.7) |
 | `components/shared/error-state.tsx` | ErrorState primitive (§21.7) |

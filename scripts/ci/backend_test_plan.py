@@ -20,7 +20,7 @@ ran all 14,181 tests in one process, for every PR, a README included. It took
   shards together run every selected file once.
 * ``durations`` rebuilds ``backend_test_durations.json`` from a ``pytest -v`` CI
   log on stdin (``gh api repos/<repo>/actions/jobs/<id>/logs``). A file missing
-  from the record weighs the median, so a stale record only skews the balance.
+  from the record weighs the mean, so a stale record only skews the balance.
 
 Push to main and a manual run always take ``full``.
 """
@@ -122,7 +122,9 @@ def named_by(keyword: str) -> "re.Pattern[str]":
 
 def balance(files: List[str], seconds: Dict[str, float], count: int) -> List[List[str]]:
     """``files`` in ``count`` shards of near-equal recorded seconds, each shard sorted."""
-    default = statistics.median(seconds.values()) if seconds else 1.0
+    # The mean, not the median: most files take a fraction of a second and a few take
+    # most of the time, so the median would add new files to a shard almost for free.
+    default = statistics.fmean(seconds.values()) if seconds else 1.0
     weight = {name: seconds.get(name, default) for name in files}
     shards: List[List[str]] = [[] for _ in range(count)]
     loads = [0.0] * count

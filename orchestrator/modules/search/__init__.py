@@ -33,13 +33,7 @@ from .optimization.context_optimizer import (
 from core.math import (
     InformationTheory,
     VectorOperations,
-    OptimizationAlgorithms,
-    DistanceMetrics,
-    GraphTheory,
-    ProbabilityTheory,
-    ConfidenceInterval,
     StatisticalAnalysis,
-    TrendAnalysis,
 )
 
 __all__ = [
@@ -56,11 +50,5 @@ __all__ = [
     # Mathematical Foundations
     "InformationTheory",
     "VectorOperations",
-    "OptimizationAlgorithms",
-    "DistanceMetrics",
-    "GraphTheory",
-    "ProbabilityTheory",
-    "ConfidenceInterval",
     "StatisticalAnalysis",
-    "TrendAnalysis",
 ]

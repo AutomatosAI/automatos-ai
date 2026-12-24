@@ -1,6 +1,5 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
-import type { UIMessage } from '@ai-sdk/react'
 import type { DashboardDraft, PageMessage } from '@/lib/dashboards/types'
 
 /**
@@ -177,24 +176,12 @@ export interface MessageMetadata {
 }
 
 /**
- * Custom UI data types for streaming
+ * A chat message: its id, who wrote it, its parts, and what the turn that wrote it did
  */
-export interface CustomUIDataTypes {
-  textDelta?: string
-  codeDelta?: string
-  documentDelta?: string
-  imageDelta?: string
-  artifact?: Artifact
-  usage?: AppUsage
-  codeSnippets?: CodeSnippet[]
-  documents?: DocumentReference[]
-  database_results?: DatabaseResult[]
-}
-
-/**
- * Extended chat message with custom types
- */
-export type ChatMessage = UIMessage<MessageMetadata> & {
+export type ChatMessage = {
+  id: string
+  role: 'system' | 'user' | 'assistant'
+  metadata?: MessageMetadata
   parts: MessagePart[]
   codeSnippets?: CodeSnippet[]
   documents?: DocumentReference[]
@@ -426,15 +413,6 @@ export interface Vote {
 }
 
 /**
- * Attachment type
- */
-export interface Attachment {
-  name: string
-  contentType: string
-  url: string
-}
-
-/**
  * Suggestion for document editing
  */
 export interface Suggestion {
@@ -445,108 +423,6 @@ export interface Suggestion {
   description: string
   isResolved: boolean
   createdAt: string
-}
-
-/**
- * Chat request payload
- */
-export interface ChatRequest {
-  id?: string
-  message: {
-    role: 'user' | 'assistant'
-    parts: MessagePart[]
-  }
-  selectedChatModel?: string
-  selectedVisibilityType?: VisibilityType
-  // PRD-221 S5: structured page context — references, not payloads. Mirrors
-  // the backend allow-list (services/page_context.py). NEVER carries role or
-  // permission fields; the server derives authz itself.
-  context?: {
-    page?: string
-    route?: string
-    tab?: string
-    selected?: { type: string; id: string }
-    filters?: Record<string, string>
-    visible_ids?: string[]
-  }
-}
-
-/**
- * Chat response payload
- */
-export interface ChatResponse {
-  message: ChatMessage
-  chat?: Chat
-  usage?: AppUsage
-}
-
-/**
- * Stream data types
- */
-export interface StreamData {
-  type: 'text-delta' | 'code-delta' | 'artifact' | 'usage' | 'tool-result'
-  data: any
-}
-
-// ---------------------------------------------------------------------------
-// US-015: SSE Widget Events
-// ---------------------------------------------------------------------------
-
-/**
- * A memory record surfaced from the backend memory system.
- */
-export interface MemorySummary {
-  id: string
-  memory: string
-  tier: 'global' | 'agent' | string
-}
-
-/**
- * Payload of the `memory-injected` SSE data event.
- * Emitted when relevant memories are retrieved and injected into the LLM context.
- */
-export interface MemoryInjectedEvent {
-  memories: MemorySummary[]
-  totalMatched: number
-}
-
-/**
- * Payload of the `memory-stored` SSE data event.
- * Emitted after a conversation exchange is persisted to memory.
- */
-export interface MemoryStoredEvent {
-  memory: {
-    userMessage: string
-    assistantResponse: string
-    chatId?: string
-  }
-  reason: string
-}
-
-/**
- * Payload of the `workflow-update` SSE data event.
- * Emitted when a workflow execution changes state.
- */
-export interface WorkflowUpdateEvent {
-  workflowId: string
-  status: string
-  currentStep?: string
-  progress?: number
-}
-
-/**
- * Model information
- */
-export interface Model {
-  id: string
-  name: string
-  provider: string
-  description?: string
-  contextWindow?: number
-  pricing?: {
-    input: number
-    output: number
-  }
 }
 
 /**

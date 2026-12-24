@@ -19,7 +19,7 @@ from core.composio.workspace_apps import active_app_names, agent_assigned_apps
 from services.new_agent_start import new_agent_model_within_limit  # PRD-287 D23, US-401, US-404
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
-    SkillCreate, SkillUpdate, SkillResponse,
+    SkillResponse,
     AgentStatus, AgentType
 )
 # Import hybrid auth (supports both Clerk JWT and API key)

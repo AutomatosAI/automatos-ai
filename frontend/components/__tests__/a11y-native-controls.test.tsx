@@ -118,30 +118,6 @@ vi.mock('@/hooks/use-unified-analytics', () => ({
   useComposioErrors: () => ({ data: [], isLoading: false }),
 }))
 
-const loadWorkspaceMock = vi.fn()
-vi.mock('@/stores/workspace-store', () => ({
-  useWorkspaceStore: (selector: (s: any) => any) =>
-    selector({
-      savedWorkspaces: [
-        {
-          id: 'ws-1',
-          name: 'Engineering HQ',
-          description: 'Core team workspace',
-          layout_mode: 'grid',
-          updated_at: '2026-12-01T10:00:00Z',
-        },
-      ],
-      currentWorkspaceId: 'ws-1',
-      isLoading: false,
-      loadWorkspaces: vi.fn(),
-      fetchWorkspaces: vi.fn(),
-      loadWorkspace: loadWorkspaceMock,
-      createWorkspace: vi.fn(),
-      renameWorkspace: vi.fn(),
-      deleteWorkspace: vi.fn(),
-    }),
-}))
-
 vi.mock('@/hooks/use-api-file-download', () => ({
   useApiFileDownload: () => ({
     download: vi.fn(),
@@ -150,7 +126,6 @@ vi.mock('@/hooks/use-api-file-download', () => ({
 }))
 
 import { EditorTabs } from '@/components/widgets/CodingCanvasWidget/EditorTabs'
-import { WorkspaceManager } from '@/components/workspace/WorkspaceManager'
 import { EmailViewer } from '@/components/widgets/EmailWidget/EmailViewer'
 import { MissionsBody } from '@/components/assignments/studio/missions-body'
 import { PlaybooksBody } from '@/components/assignments/studio/playbooks-body'
@@ -169,7 +144,6 @@ describe('Accessible native interactive controls', () => {
   beforeEach(() => {
     pushMock.mockReset()
     executePlaybookMock.mockReset()
-    loadWorkspaceMock.mockReset()
   })
 
   it('EditorTabs renders semantic tablist, native tab buttons, and sibling close buttons', async () => {
@@ -203,20 +177,6 @@ describe('Accessible native interactive controls', () => {
     closeBtn.focus()
     await user.keyboard(' ')
     expect(onCloseTab).toHaveBeenCalledWith('a.ts')
-  })
-
-  it('WorkspaceManager uses a primary native button and sibling actions menu trigger without nesting', async () => {
-    const user = userEvent.setup()
-    const { container } = render(<WorkspaceManager />)
-
-    assertNoNestedInteractive(container)
-    const openBtn = screen.getByRole('button', { name: /^Engineering HQ/i })
-    openBtn.focus()
-    await user.keyboard('{Enter}')
-    expect(loadWorkspaceMock).toHaveBeenCalledWith('ws-1')
-
-    const menuTrigger = screen.getByRole('button', { name: 'Workspace actions for Engineering HQ' })
-    expect(menuTrigger).toBeInTheDocument()
   })
 
   it('EmailViewer renders attachment primary button and sibling download button without nesting', () => {

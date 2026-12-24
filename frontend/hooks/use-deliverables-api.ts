@@ -6,7 +6,6 @@
  *
  * Endpoints:
  *   GET    /api/deliverables              list (paginated via offset)
- *   GET    /api/deliverables/stats        aggregate counts
  *   GET    /api/deliverables/{id}         single deliverable (?include_content=)
  *   DELETE /api/deliverables/{id}         soft delete
  *
@@ -98,18 +97,6 @@ export interface DeliverableDetailResponse {
   error?: string
 }
 
-export interface DeliverableStats {
-  success: boolean
-  total: number
-  by_type: Record<string, number>
-  by_agent: Array<{
-    agent_id: number | null
-    agent_name: string
-    count: number
-  }>
-  error?: string
-}
-
 export interface FilterState {
   artifact_type: string | null
   source_type: string | null
@@ -195,8 +182,6 @@ export const deliverableQueryKeys = {
     ['deliverables', workspaceId, 'list', filters] as const,
   detail: (workspaceId: string | null, id: string, includeContent: boolean) =>
     ['deliverables', workspaceId, 'detail', id, includeContent] as const,
-  stats: (workspaceId: string | null) =>
-    ['deliverables', workspaceId, 'stats'] as const,
 }
 
 // ============= QUERY HOOKS =============
@@ -270,25 +255,10 @@ export function useDeliverable(
   })
 }
 
-/**
- * Fetch aggregate stats for the gallery (total, by_type, by_agent).
- */
-export function useDeliverableStats() {
-  const { workspaceId } = useWorkspace()
-
-  return useQuery<DeliverableStats>({
-    queryKey: deliverableQueryKeys.stats(workspaceId),
-    enabled: !!workspaceId,
-    queryFn: () =>
-      apiClient.request<DeliverableStats>('/api/deliverables/stats'),
-    staleTime: 30_000,
-  })
-}
-
 // ============= MUTATION HOOKS =============
 
 /**
- * Soft-delete a deliverable. Invalidates list + stats so the Gallery updates.
+ * Soft-delete a deliverable. Invalidates the list so the Gallery updates.
  */
 export function useDeleteDeliverable() {
   const { workspaceId } = useWorkspace()

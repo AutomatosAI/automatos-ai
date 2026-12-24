@@ -12,6 +12,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,10 +49,13 @@ def test_shards_carry_near_equal_recorded_seconds():
     assert max(loads) - min(loads) <= max(SECONDS.values())
 
 
-def test_a_file_with_no_record_weighs_the_median():
-    shards = plan.balance(["tests/new.py", "tests/a.py", "tests/b.py"], {"tests/a.py": 10.0, "tests/b.py": 2.0}, 2)
+def test_a_file_with_no_record_weighs_the_mean():
+    """Mean 4 s, median 1 s: the new file outweighs both short ones, so they share the other shard."""
+    seconds = {"tests/slow.py": 10.0, "tests/a.py": 1.0, "tests/b.py": 1.0}
 
-    assert shards == [["tests/a.py"], ["tests/b.py", "tests/new.py"]]
+    shards = plan.balance(["tests/new.py", "tests/a.py", "tests/b.py"], seconds, 2)
+
+    assert shards == [["tests/new.py"], ["tests/a.py", "tests/b.py"]]
 
 
 @pytest.mark.parametrize(
@@ -152,3 +156,28 @@ def test_plan_prints_one_shard_of_the_selected_files(capsys):
     printed = capsys.readouterr().out.split()
     expected = plan.balance(plan.select(TEST_FILES, []), SECONDS, 3)[1]
     assert printed == expected
+
+
+def _test_jobs() -> dict:
+    return yaml.safe_load((_ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_only_the_shards_run_the_backend_test_files():
+    """A second job that names a file in tests/ repeats what a shard has already run."""
+    repeats = {
+        name for name, job in _test_jobs().items() if name != "orchestrator-tests-shard"
+        and ((job.get("defaults") or {}).get("run") or {}).get("working-directory") == "orchestrator"
+        for step in job["steps"] if "pytest tests" in step.get("run", "")
+    }
+
+    assert repeats == set()
+
+
+def test_the_evals_print_their_numbers_once_on_a_full_run_and_fail_nothing():
+    step = next(s for s in _test_jobs()["orchestrator-tests-shard"]["steps"] if "evals." in s.get("run", ""))
+
+    for name in ("operating_graph_uplift", "memory_recall", "retrieval_recall", "graphiti_vs_baseline"):
+        assert f"python -m evals.{name}" in step["run"]
+        assert (_ROOT / "orchestrator" / "evals" / f"{name}.py").is_file()
+    assert step["continue-on-error"] is True
+    assert "matrix.shard == 0" in step["if"] and "backend_mode == 'full'" in step["if"]

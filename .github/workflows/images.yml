@@ -30,7 +30,8 @@ name: images
 #   into one multi-arch index and signs it with cosign (keyless, through
 #   GitHub OIDC).
 # - media-render (PRD-262 US-054) builds for amd64 and arm64, on pull requests
-#   that touch it and on main, and is pushed only to the job's registry, never
+#   that touch it, on a push to main that changes it (the changes job, below) and on
+#   every weekly, manual and `v*` run, and is pushed only to the job's registry, never
 #   published: it carries GPL-3.0 espeak-ng and phonemizer and GPL x264, and
 #   Railway builds it itself (§9-Q6). It is too big for the GHA cache, so its
 #   cache is a private GHCR ref, ghcr.io/<owner>/automatos-media-render:
@@ -40,9 +41,9 @@ name: images
 #   report only (`scan_report_only`) until its first findings are fixed or
 #   allowlisted.
 # - voice-tts (Auto's server voice, Kokoro and LAME) builds for amd64 and arm64,
-#   on pull requests that touch it and on main, and like media-render is pushed
-#   only to the job's registry, never published (GPL-3.0 espeak-ng and
-#   phonemizer); Railway builds it itself. It keeps the GHA cache.
+#   on the same runs as media-render, and like it is pushed only to the job's
+#   registry, never published (GPL-3.0 espeak-ng and phonemizer); Railway builds it
+#   itself. It keeps the GHA cache.
 # - Every build reports its size, its layers (with the Dockerfile instruction
 #   and the heaviest paths of each) and its update delta, the MB an existing
 #   user downloads to move from `edge` to it, in the step summary and as a
@@ -222,8 +223,11 @@ jobs:
   # Which images this run builds, as the build job's matrix
   # (scripts/ci/image_matrix.py). A PR builds the images whose `inputs` it
   # touches, on both arches, or every image when it touches a SHARED_INPUTS
-  # path; a push, a schedule or a manual run builds every image. If the PR's
-  # file list can't be read, every image builds: a gap here only costs time.
+  # path; a tag, a schedule or a manual run builds every image. A push to main
+  # builds every published image, and one that is never published (media-render,
+  # voice-tts) only when it changed since the last push whose run succeeded, so a push
+  # that replaced a waiting one, or that follows a failed run, still builds what those
+  # changed. If a file list can't be read, every image builds: a gap here only costs time.
   # A schedule run also gets its `weekly-<yyyymmdd>` tag here, from the run's
   # created_at (actions: read), which smoke-images.yml reads too.
   changes:
@@ -437,6 +441,23 @@ jobs:
               --no-cache "$NO_CACHE" --local-registry "$LOCAL_REGISTRY" --version "$BUILD_VERSION" \
               "${weekly[@]}" "$@" | tee -a "$GITHUB_OUTPUT"
           }
+          # GitHub's compare of main at its last successful push run with this commit: the
+          # status, then the files (at most 300, so a longer list is not trusted). Anything
+          # but `ahead` (a re-run of an older commit, a rewritten main) is not trusted either.
+          since_last_success() {
+            local base
+            base=$(gh api "repos/$REPO/actions/workflows/images.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') && [ -n "$base" ] || return 1
+            gh api "repos/$REPO/compare/$base...$GITHUB_SHA" \
+              --jq '.status, (.files[] | .filename, (.previous_filename // empty))'
+          }
+          if [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if changed=$(since_last_success) && [ "$(head -n 1 <<< "$changed")" = "ahead" ] \
+                && [ "$(wc -l <<< "$changed")" -le 300 ]; then
+              tail -n +2 <<< "$changed" | pick --published; exit 0
+            fi
+            echo "::warning::what changed since the last successful run could not be read: every image builds"
+          fi
           if [ "$EVENT" != "pull_request" ]; then pick --every < /dev/null; exit 0; fi
           if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
             echo "::warning::the PR's file list could not be read: every image builds"
@@ -758,7 +779,7 @@ jobs:
       # PRD-262 row #17: pybuild deletes the scipy subpackages no code path loads. In the
       # same image the kept ones import, every path by which the code reaches scipy runs
       # (datasketch's MinHashLSH, graphify's dedup, the code graph's pagerank, the
-      # Knowledge Graph's Leiden chain, core.math's Student's t), and none of it loads a
+      # Knowledge Graph's Leiden chain), and none of it loads a
       # deleted subpackage or graphify.extract (scripts/ci/image_scipy.py). Same
       # conditions as the step above; test.yml's prod-image-parity runs it on the Railway
       # build.

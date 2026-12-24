@@ -5,7 +5,7 @@
  * using Maximal Marginal Relevance (MMR) for diversity
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 
 export interface RAGChunk {
@@ -43,29 +43,6 @@ export interface RAGRetrievalParams {
   max_chunks?: number
   max_tokens?: number
   diversity?: number
-}
-
-/**
- * Hook for performing RAG retrieval
- */
-export function useRAGRetrieval(
-  params: RAGRetrievalParams | null,
-  options?: {
-    enabled?: boolean
-  }
-) {
-  return useQuery({
-    queryKey: ['rag', 'retrieve', params],
-    queryFn: async () => {
-      if (!params || !params.query) {
-        throw new Error('Query is required for RAG retrieval')
-      }
-      return apiClient.ragRetrieve(params) as Promise<RAGRetrievalResponse>
-    },
-    enabled: options?.enabled !== false && !!params?.query,
-    staleTime: 30000,
-    retry: 2,
-  })
 }
 
 /**

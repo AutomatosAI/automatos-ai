@@ -14,8 +14,6 @@
 * The heartbeat config: the GET answers no ``channel_id`` even when the stored block holds one; a PUT that
   still sends one is accepted (the payload ignores an undeclared field) and stores the settings it sent
   without it, and the agent's other configuration is kept.
-* The registry's availability arithmetic gives the numbers it gave before: a full load of 5 tasks for every
-  agent, whatever attribute an agent object carries.
 * The seeds and the agents module pass none of the three.
 
 No database: the routes are called with doubles of the session, as the neighbouring suites call them.
@@ -278,22 +276,7 @@ def test_a_put_that_still_sends_channel_id_is_accepted_and_stores_the_rest_witho
     assert scheduled == [saved["heartbeat"]]
 
 
-# --------------------------------------------------------------------------- the registry, seeds and factory
-
-
-@pytest.mark.parametrize("running, workload, available", [(0, 0.0, True), (3, 0.6, True), (4, 0.8, False),
-                                                          (7, 1.0, False)])
-def test_availability_counts_a_full_load_of_five_for_every_agent(running, workload, available):
-    registry_module = _real("modules.agents.registry.agent_registry")
-    db = MagicMock()
-    db.query.return_value.filter.return_value.count.return_value = running
-    db.query.return_value.filter.return_value.first.return_value = NS(status="active", max_concurrent_tasks=2)
-
-    answer = registry_module.AgentRegistry(db)._get_agent_availability(AGENT_ID)
-
-    assert registry_module.AGENT_TASK_CAPACITY == 5
-    assert answer == {"status": "active", "current_tasks": running, "max_concurrent": 5,
-                      "workload": workload, "is_available": available}
+# --------------------------------------------------------------------------- the seeds and the agents module
 
 
 @pytest.mark.parametrize("script", ["seed_starter_agents.py", "seed_marketplace_agents_v2.py"])

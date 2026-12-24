@@ -761,21 +761,6 @@ async def test_the_cloud_file_rest_download_refuses_before_any_request(settings_
     downloader._get_api_key.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_the_v2_api_service_refuses_before_the_http_call(settings_db):
-    from services.composio_api_service import ComposioAPIService, ComposioConfig
-
-    service = ComposioAPIService(ComposioConfig(api_key="k"))
-    service._client = MagicMock(name="httpx")
-    service._client.post = AsyncMock(name="post")
-
-    result = await service.execute_action("entity-1", BILLING, {})
-
-    assert result["success"] is False and result["error_type"] == "action_denied"
-    _assert_blocked(result["error"])
-    service._client.post.assert_not_called()
-
-
 # ---------------------------------------------------------------------------
 # The inventory: every execution site found in the source calls the ONE helper
 # ---------------------------------------------------------------------------
@@ -802,7 +787,6 @@ DIRECT = {
     ("api/shopify.py", "_orders_sync_impl"),
     ("core/credentials/integration_bridges/shopify.py", "shopify_access_token"),
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._execute_via_rest_api"),
-    ("services/composio_api_service.py", "ComposioAPIService.execute_action"),
 }
 # Sites that run an action only through ComposioClient.execute_action (DIRECT).
 VIA_CLIENT = {

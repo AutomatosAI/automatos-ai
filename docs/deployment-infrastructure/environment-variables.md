@@ -249,7 +249,6 @@ Sources: [orchestrator/reports/config-surface.json:1-3](), [orchestrator/reports
 | Variable | Default | Purpose described in configuration |
 |---|---:|---|
 | `MEMORY_SESSION_TTL_SECONDS` | `86400` | TTL for active sessions. [orchestrator/config.py:96-101]() |
-| `MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS` | `3600` | TTL after `end_session()` for the consolidation window. [orchestrator/config.py:99-103]() |
 | `MEMORY_CACHE_TTL_SECONDS` | `300` | TTL for durable-store search-result caching in Redis. [orchestrator/config.py:102-104]() |
 | `CONTEXT_BUDGET_SESSION` | `500` | Session-source fallback budget in tokens. [orchestrator/config.py:104-109]() |
 | `CONTEXT_BUDGET_LONG_TERM` | `800` | Long-term-source fallback budget in tokens. [orchestrator/config.py:104-110]() |

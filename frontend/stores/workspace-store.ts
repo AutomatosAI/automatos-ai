@@ -11,7 +11,6 @@ import type {
   Widget,
   WidgetPosition,
   WidgetSize,
-  LayoutMode,
   GridConfig,
 } from '@/components/widgets/types'
 import {
@@ -29,7 +28,6 @@ interface WorkspaceState {
   activeWidgetId: string | null
 
   // Layout
-  layoutMode: LayoutMode
   gridConfig: GridConfig
   positions: Record<string, WidgetPosition>
   sizes: Record<string, WidgetSize>
@@ -40,7 +38,6 @@ interface WorkspaceState {
   widgetsInContext: string[] // Widget IDs mentioned in chat
 
   // UI state
-  isWidgetTrayOpen: boolean
   selectedWidgetForContext: string | null
 
   // Persistence tracking
@@ -64,9 +61,6 @@ interface WorkspaceActions {
   sendToBack: (id: string) => void
 
   // Layout
-  setLayoutMode: (mode: LayoutMode) => void
-  updatePosition: (id: string, position: WidgetPosition) => void
-  updateSize: (id: string, size: WidgetSize) => void
   resetLayout: () => void
 
   // Chat panel
@@ -77,10 +71,6 @@ interface WorkspaceActions {
   addToContext: (widgetId: string) => void
   removeFromContext: (widgetId: string) => void
   clearContext: () => void
-
-  // Tray
-  toggleWidgetTray: () => void
-  setWidgetTrayOpen: (open: boolean) => void
 
   // From tool results
   handleToolResult: (
@@ -161,14 +151,12 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
       widgets: {},
       widgetIds: [],
       activeWidgetId: null,
-      layoutMode: 'grid',
       gridConfig: DEFAULT_GRID_CONFIG,
       positions: {},
       sizes: {},
       chatPanelWidth: 400,
       isChatCollapsed: false,
       widgetsInContext: [],
-      isWidgetTrayOpen: true,
       selectedWidgetForContext: null,
       isDirty: false,
       lastSaved: null,
@@ -288,24 +276,6 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
       },
 
       // Layout
-      setLayoutMode: (mode) => {
-        set({ layoutMode: mode, isDirty: true })
-      },
-
-      updatePosition: (id, position) => {
-        set((state) => ({
-          positions: { ...state.positions, [id]: position },
-          isDirty: true,
-        }))
-      },
-
-      updateSize: (id, size) => {
-        set((state) => ({
-          sizes: { ...state.sizes, [id]: size },
-          isDirty: true,
-        }))
-      },
-
       resetLayout: () => {
         const state = get()
         const newPositions: Record<string, WidgetPosition> = {}
@@ -354,15 +324,6 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
 
       clearContext: () => {
         set({ widgetsInContext: [] })
-      },
-
-      // Tray
-      toggleWidgetTray: () => {
-        set((state) => ({ isWidgetTrayOpen: !state.isWidgetTrayOpen }))
-      },
-
-      setWidgetTrayOpen: (open) => {
-        set({ isWidgetTrayOpen: open })
       },
 
       // Tool result handling
@@ -415,10 +376,8 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         // Persist layout preferences
-        layoutMode: state.layoutMode,
         chatPanelWidth: state.chatPanelWidth,
         isChatCollapsed: state.isChatCollapsed,
-        isWidgetTrayOpen: state.isWidgetTrayOpen,
         gridConfig: state.gridConfig,
         // Note: Widget data is NOT persisted by default
         // This can be enabled in Phase 3 for workspace persistence
@@ -426,32 +385,3 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
     }
   )
 )
-
-/**
- * Selector hooks for common state slices
- */
-export const useWidgets = () => useWorkspaceStore((state) => state.widgets)
-export const useWidgetIds = () => useWorkspaceStore((state) => state.widgetIds)
-export const useActiveWidgetId = () => useWorkspaceStore((state) => state.activeWidgetId)
-export const useLayoutMode = () => useWorkspaceStore((state) => state.layoutMode)
-export const useIsChatCollapsed = () => useWorkspaceStore((state) => state.isChatCollapsed)
-export const useChatPanelWidth = () => useWorkspaceStore((state) => state.chatPanelWidth)
-export const useIsWidgetTrayOpen = () => useWorkspaceStore((state) => state.isWidgetTrayOpen)
-
-/**
- * Get a specific widget by ID
- */
-export const useWidget = (id: string) =>
-  useWorkspaceStore((state) => state.widgets[id])
-
-/**
- * Get widget position
- */
-export const useWidgetPosition = (id: string) =>
-  useWorkspaceStore((state) => state.positions[id])
-
-/**
- * Get widget size
- */
-export const useWidgetSize = (id: string) =>
-  useWorkspaceStore((state) => state.sizes[id])

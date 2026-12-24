@@ -83,17 +83,26 @@ describe('request() and the Cloud install gate', () => {
     expect(init?.method).toBe('GET')
   })
 
-  it('reaches the gate from the named install methods with their bodies', async () => {
+  it('reaches the gate from the named install methods', async () => {
     stubFetch()
     gate.mockReturnValue(undefined)
 
-    await apiClient.enablePlugin('ws-1', 'plugin-1')
+    await apiClient.installMarketplaceItem(7)
     await apiClient.installRecipeFromMarketplace(12)
 
-    expect(gate).toHaveBeenNthCalledWith(1, '/api/workspaces/ws-1/plugins', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ plugin_id: 'plugin-1' }),
-    }), apiClient)
+    expect(gate).toHaveBeenNthCalledWith(1, INSTALL_PATH, expect.objectContaining({ method: 'POST' }), apiClient)
     expect(gate).toHaveBeenNthCalledWith(2, '/api/workflow-recipes/install/12', expect.objectContaining({ method: 'POST' }), apiClient)
+  })
+
+  it('gives the gate the body too, where a plugin call names its plugin', async () => {
+    stubFetch()
+    gate.mockReturnValue(undefined)
+
+    await apiClient.post('/api/workspaces/ws-1/plugins', { plugin_id: 'plugin-1' })
+
+    expect(gate).toHaveBeenCalledWith('/api/workspaces/ws-1/plugins', expect.objectContaining({
+      method: 'POST', body: { plugin_id: 'plugin-1' },
+    }), apiClient)
   })
 
   it('attaches X-Automatos-Cloud-Review-Token when the gate resolves a token, preserving auth and content headers', async () => {

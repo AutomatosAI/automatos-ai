@@ -48,7 +48,7 @@ These tests pin the W3-S9 hardening contract:
 
 The tests deliberately operate at the *unit* level via source-text
 inspection + targeted importlib loads — full integration of the service
-would drag sqlparse, the LLM provider, the credential decryption chain,
+would drag the LLM provider, the credential decryption chain,
 and the audit service into the unit suite. Mirrors the W3-S6 / W3-S7 /
 W3-S8 patterns.
 """
@@ -68,7 +68,7 @@ import pytest
 
 # ---------------------------------------------------------------------------
 # Paths to the surfaces we pin without importing them through the heavy
-# ``modules.nl2sql`` package __init__ (which eagerly loads sqlparse, RAG,
+# ``modules.nl2sql`` package __init__ (which eagerly loads RAG,
 # benchmarks, intelligence, etc).
 # ---------------------------------------------------------------------------
 
@@ -433,16 +433,6 @@ def _load_service_module():
             stub.__path__ = [str(ORCH_ROOT / _pkg.replace(".", "/"))]
             sys.modules[_pkg] = stub
 
-    # sqlparse — stub kept defensively (PRD-199 S5 deleted the legacy limb
-    # that was service.py's only sqlparse consumer; the import is gone).
-    if "sqlparse" not in sys.modules:
-        sp = types.ModuleType("sqlparse")
-        sp.parse = lambda *_a, **_k: [MagicMock()]
-        sp.sql = types.ModuleType("sqlparse.sql")
-        sp.sql.Identifier = MagicMock
-        sys.modules["sqlparse"] = sp
-        sys.modules["sqlparse.sql"] = sp.sql
-
     # Heavy sibling modules service.py imports at the top.
     stub_targets = {
         "core.credentials.resolver": {"CredentialResolver": MagicMock},
@@ -509,7 +499,6 @@ def _load_service_module():
         for n in (
             "DatabaseKnowledgeSourceCreate",
             "DatabaseQueryRequest",
-            "QueryTemplateExecute",
             "DatabaseQueryAudit",
         ):
             setattr(mod, n, MagicMock())

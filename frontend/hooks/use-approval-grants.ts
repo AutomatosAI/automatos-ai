@@ -18,14 +18,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
-import type { ApprovalGrant, ApprovalGrantsResponse } from '@/lib/api-client'
-
-// The single ApprovalGrant record + decision-response types (moved here from the
-// deleted use-approval-grants-api.ts so its consumers keep one import surface).
-export type ApprovalGrantRecord = ApprovalGrant
-export interface ApprovalGrantResponse {
-  grant: ApprovalGrant
-}
+import type { ApprovalGrantsResponse } from '@/lib/api-client'
 
 export const approvalGrantsQueryKeys = {
   all: ['approval-grants'] as const,

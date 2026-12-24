@@ -163,6 +163,20 @@ def test_each_change_builds_the_images_that_read_it(path, names):
     assert picker.selected(IMAGES, SHARED, [path], every=False) == names
 
 
+PUBLISHED = ["api", "frontend", "enterprise-frontend", "workspace-worker"]
+
+
+@pytest.mark.parametrize("files,names", [
+    ([], PUBLISHED),
+    (["orchestrator/main.py", "frontend/app/page.tsx"], PUBLISHED),
+    (["services/voice-tts/server.py"], [*PUBLISHED, "voice-tts"]),
+    (["services/media-render/Dockerfile"], [*PUBLISHED, "media-render"]),
+    ([".grype.yaml"], EVERY_IMAGE),
+])
+def test_a_push_to_main_builds_every_published_image_and_the_others_only_when_they_changed(files, names):
+    assert picker.selected(IMAGES, SHARED, files, every=False, published=True) == names
+
+
 def test_a_push_publishes_every_published_image_to_ghcr():
     entries = _pick([], publish=True, every=True)
     assert len(entries) == sum(len(image["arches"]) for image in IMAGES)

@@ -189,7 +189,7 @@ def test_every_ci_list_that_mirrors_the_image_has_the_fonts_and_no_ghostscript()
     lists = _ci_package_lists()
     where = [name.split()[0] for name, _ in lists]
 
-    assert where.count("test.yml") == 4 and "nl2sql-eval-scheduled.yml" in where, where
+    assert where.count("test.yml") == 3 and "nl2sql-eval-scheduled.yml" in where, where
     assert ".oss-scanner/Dockerfile" in where
     for name, packages in lists:
         assert "fonts-urw-base35" in packages, name
@@ -250,7 +250,8 @@ def test_ci_lays_out_the_helvetica_fixture_in_edge_and_in_the_new_image():
     step = _after_the_api_build(lambda step: "image_pdf_fixture.py" in step.get("run", ""))
     run = step["run"]
     assert step["env"]["EDGE"] == EDGE
-    assert step["if"] == "github.event_name == 'pull_request'", "on main, edge is the image the push replaces"
+    assert step["if"] == ("github.event_name == 'pull_request' && needs.changes.outputs.parity_backend == 'true'"), (
+        "on main, edge is the image the push replaces")
     assert 'docker pull --quiet "$EDGE"' in run
     assert ("docker run --rm -i --network none -w /app --entrypoint python parity-be - html "
             '< scripts/ci/image_pdf_fixture.py > "$out/page.txt"') in run, "the new image writes the page once"

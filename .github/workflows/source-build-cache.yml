@@ -1,0 +1,93 @@
+name: source-build-cache
+
+# PRD-262 US-039: does a source rebuild after a one-line change reuse the frontend's npm
+# install and the backend's pip install? It builds both, changes a line of each and
+# rebuilds, once after a plain `docker builder prune -f` (what make clean ran before,
+# recorded) and once after `make clean` itself (a week of build cache kept), which must
+# leave both installs CACHED (scripts/ci/build-cache-experiment.sh). The layer cache only:
+# no Railway-built Dockerfile has a BuildKit cache mount (PRD-262 §10).
+#
+# It runs when something that can change the answer does: what the two Dockerfiles read up
+# to their install, what compose and `make clean` do, or the experiment itself. A change to
+# the application, its migrations or its seeds cannot, so it starts none of these builds.
+# NON-REQUIRED.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "docker-compose.yml"
+      - "envs/*.defaults"
+      - "Makefile"
+      - "orchestrator/Dockerfile"
+      - "orchestrator/.dockerignore"
+      - "orchestrator/requirements.lock"
+      - "orchestrator/scripts/split_lock.py"
+      - "frontend/Dockerfile"
+      - "frontend/.dockerignore"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "frontend/.npmrc"
+      - "scripts/ci/build-cache-experiment.sh"
+      - "scripts/ci/build_cache.py"
+      - "scripts/ci/build_context.py"
+      - ".github/workflows/source-build-cache.yml"
+  pull_request:
+    # release/** too: a patch's pull request runs what main's does (docs/deployment-infrastructure/patching-a-release.md).
+    branches:
+      - main
+      - "release/**"
+    paths:
+      - "docker-compose.yml"
+      - "envs/*.defaults"
+      - "Makefile"
+      - "orchestrator/Dockerfile"
+      - "orchestrator/.dockerignore"
+      - "orchestrator/requirements.lock"
+      - "orchestrator/scripts/split_lock.py"
+      - "frontend/Dockerfile"
+      - "frontend/.dockerignore"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "frontend/.npmrc"
+      - "scripts/ci/build-cache-experiment.sh"
+      - "scripts/ci/build_cache.py"
+      - "scripts/ci/build_context.py"
+      - ".github/workflows/source-build-cache.yml"
+
+# A newer push to a pull request cancels its older run; a run on main always finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  source-build-cache:
+    name: Source rebuild reuses the npm and pip installs after make clean (non-required)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, prune, change a line, rebuild
+        env:
+          BUILD_CACHE_OUT_DIR: ${{ runner.temp }}/build-cache
+        run: bash scripts/ci/build-cache-experiment.sh
+
+      # The three build logs and the two arms' records, pass or fail.
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-build-cache
+          path: ${{ runner.temp }}/build-cache/
+          if-no-files-found: warn
+          retention-days: 30

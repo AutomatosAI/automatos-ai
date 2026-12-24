@@ -1,10 +1,11 @@
 /**
- * PRD-277 US-502, US-503 — in enterprise the chat box's POST and the document upload get the
- * session from the session fetch (lib/enterprise/session-fetch.ts), not from code of their own.
+ * PRD-277 US-502, US-503 — in enterprise the chat box's POST and the document upload carry the
+ * session without code of their own.
  *
- * Both call the page's `fetch` themselves: useChat posts to the web app's `/api/chat`, and
- * `apiClient.uploadDocument` to `/api/documents/upload` (relative, as the enterprise build calls the
- * API). Here the real wrapper is put over that `fetch`, as EnterpriseSessionProvider puts it over
+ * useChat calls the page's `fetch` itself, to the web app's `/api/chat`, and gets the session from the
+ * session fetch (lib/enterprise/session-fetch.ts). `apiClient.uploadDocument` goes through
+ * `apiClient.request` to `/api/documents/upload` (relative, as the enterprise build calls the API).
+ * Here the real wrapper is put over that `fetch`, as EnterpriseSessionProvider puts it over
  * `window.fetch` (enterprise-session-pages.test.tsx proves the provider does), and only the network
  * behind it is a double:
  *   - the chat POST and the upload carry the cross-site header and go with credentials;
@@ -85,7 +86,7 @@ afterEach(() => {
   toasts.error.mockClear()
 })
 
-describe('requests made outside apiClient, in enterprise', () => {
+describe('the chat POST and the document upload, in enterprise', () => {
   it('the chat POST carries the cross-site header and goes with credentials', async () => {
     const backend = pageWithSessionFetch(chatStream)
     const { result } = renderHook(() => useChat({ id: 'c1' }))

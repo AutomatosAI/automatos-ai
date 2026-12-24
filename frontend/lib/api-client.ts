@@ -126,13 +126,6 @@ interface ApiError {
 // PRD-142 Wave 0 — "Is it working?" dashboard tiles. Shapes mirror the
 // analytics_real.py endpoints exactly; the request() helper returns the
 // parsed JSON body directly (no ApiResponse envelope on these routes).
-export interface ActivationMetric {
-  activated: number
-  total_workspaces: number
-  rate: number
-  generated_at: string
-}
-
 export interface MissionSuccessRateMetric {
   value: number
   trend: number
@@ -1741,14 +1734,6 @@ class ApiClient {
     return this.request('/api/system/health')
   }
 
-  async getSystemMetrics() {
-    return this.request('/api/system/metrics')
-  }
-
-  async getApiHealth() {
-    return this.request('/api/health/endpoints')
-  }
-
   // ===== PRD-233 S6 Local profile (GET both editions, PUT local only) =====
   async getProfile(): Promise<ProfileResponse> {
     return this.request<ProfileResponse>('/api/profile')
@@ -1758,17 +1743,6 @@ class ApiClient {
     return this.request<ProfileResponse>('/api/profile', {
       method: 'PUT',
       body: JSON.stringify(data),
-    })
-  }
-
-  async getSystemConfig() {
-    return this.request('/api/system/config')
-  }
-
-  async updateSystemConfig(data: any) {
-    return this.request('/api/system/config', {
-      method: 'PUT',
-      body: JSON.stringify(data)
     })
   }
 
@@ -1785,29 +1759,6 @@ class ApiClient {
         description: 'Updated via system configs interface'
       })
     })
-  }
-
-  async getSystemRAG() {
-    return this.request('/api/system/rag')
-  }
-
-  async updateSystemRAG(data: any) {
-    return this.request('/api/system/rag', {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async getSystemRAGConfig(id: string) {
-    return this.request(`/api/system/rag/${id}`)
-  }
-
-  async testSystemRoute() {
-    return this.request('/api/system/test-route')
-  }
-
-  async getSystemAgentTypes() {
-    return this.request('/api/system/agent-types')
   }
 
   async getSystemAgentStatistics() {
@@ -1846,32 +1797,6 @@ class ApiClient {
   async deleteAgent(id: string) {
     return this.request(`/api/agents/${id}`, {
       method: 'DELETE'
-    })
-  }
-
-  async getAvailableAgents() {
-    return this.request('/api/agents/available')
-  }
-
-  async getAgentSkills(agentId: string) {
-    return this.request(`/api/agents/${agentId}/skills`)
-  }
-
-  async updateAgentSkills(agentId: string, skills: any[]) {
-    return this.request(`/api/agents/${agentId}/skills`, {
-      method: 'PUT',
-      body: JSON.stringify(skills)
-    })
-  }
-
-  async getAgentPatterns(agentId: string) {
-    return this.request(`/api/agents/${agentId}/patterns`)
-  }
-
-  async updateAgentPatterns(agentId: string, patterns: any[]) {
-    return this.request(`/api/agents/${agentId}/patterns`, {
-      method: 'PUT',
-      body: JSON.stringify(patterns)
     })
   }
 
@@ -1924,10 +1849,6 @@ class ApiClient {
     })
   }
 
-  async checkMarketplaceUpdates() {
-    return this.request('/api/marketplace/updates')
-  }
-
   async toggleMarketplaceFeatured(itemId: number, itemType: string) {
     return this.request(`/api/marketplace/items/${itemId}/toggle-featured?type=${encodeURIComponent(itemType)}`, {
       method: 'POST'
@@ -1943,69 +1864,14 @@ class ApiClient {
     return this.request(`/api/workflows/${workflowId}`)
   }
 
-  async createWorkflow(data: any) {
-    return this.request('/api/workflows', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async getActiveWorkflows() {
-    return this.request<{
-      active_workflows: any[];
-      recipe_runs: any[];
-      total_active: number;
-      total_recipe_runs: number;
-      system_load: number;
-      last_updated: string;
-    }>('/api/workflows/active')
-  }
-
   async getWorkflowStatsDashboard() {
     return this.request('/api/workflows/stats/dashboard')
-  }
-
-  async getWorkflowLiveProgress(workflowId: string) {
-    return this.request(`/api/workflows/${workflowId}/live-progress`)
-  }
-
-  async executeWorkflowAdvanced(workflowId: string, data: any) {
-    return this.request(`/api/workflows/${workflowId}/execute-advanced`, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
   }
 
   async executeWorkflow(workflowId: string, data: any) {
     return this.request(`/api/workflows/${workflowId}/execute`, {
       method: 'POST',
       body: JSON.stringify(data)
-    })
-  }
-
-  async executeWorkflowDirect(data: any) {
-    return this.request('/api/workflows/execute', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async deleteWorkflow(workflowId: number) {
-    return this.request(`/api/workflows/${workflowId}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async duplicateWorkflow(workflowId: number, data?: any) {
-    return this.request(`/api/workflows/${workflowId}/duplicate`, {
-      method: 'POST',
-      body: data ? JSON.stringify(data) : undefined
-    })
-  }
-
-  async cleanupOldWorkflows(days: number = 30) {
-    return this.request(`/api/workflows/cleanup/old?days=${days}`, {
-      method: 'DELETE'
     })
   }
 
@@ -2024,71 +1890,6 @@ class ApiClient {
     return this.request(`/api/workflows/executions/${executionId}/cancel`, {
       method: 'POST'
     })
-  }
-
-  async getRecommendedWorkflowTemplates() {
-    return this.request('/api/workflows/templates/recommended')
-  }
-
-  // Workflow Templates CRUD endpoints
-  async listWorkflowTemplates(params?: {
-    category?: string
-    difficulty?: string
-    is_featured?: boolean
-    is_public?: boolean
-    search?: string
-    skip?: number
-    limit?: number
-    sort_by?: string
-  }) {
-    const queryParams = new URLSearchParams()
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value))
-        }
-      })
-    }
-    const query = queryParams.toString()
-    return this.request(`/api/workflow-templates${query ? '?' + query : ''}`)
-  }
-
-  async getWorkflowTemplateById(templateId: string) {
-    return this.request(`/api/workflow-templates/${templateId}`)
-  }
-
-  async createWorkflowTemplate(templateData: any) {
-    return this.request('/api/workflow-templates', {
-      method: 'POST',
-      body: JSON.stringify(templateData)
-    })
-  }
-
-  async updateWorkflowTemplate(templateId: string, templateData: any) {
-    return this.request(`/api/workflow-templates/${templateId}`, {
-      method: 'PUT',
-      body: JSON.stringify(templateData)
-    })
-  }
-
-  async deleteWorkflowTemplate(templateId: string) {
-    return this.request(`/api/workflow-templates/${templateId}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async recordTemplateUsage(templateId: string) {
-    return this.request(`/api/workflow-templates/${templateId}/use`, {
-      method: 'POST'
-    })
-  }
-
-  async getFeaturedTemplates(limit?: number) {
-    return this.request(`/api/workflow-templates/featured/list${limit ? '?limit=' + limit : ''}`)
-  }
-
-  async getTemplateCategories() {
-    return this.request('/api/workflow-templates/categories/list')
   }
 
   // ===== WORKFLOW RECIPES ENDPOINTS =====
@@ -2143,14 +1944,6 @@ class ApiClient {
     return this.request(`/api/workflow-recipes/${recipeId}/use`, {
       method: 'POST'
     })
-  }
-
-  async getFeaturedRecipes(limit?: number) {
-    return this.request(`/api/workflow-recipes/featured/list${limit ? '?limit=' + limit : ''}`)
-  }
-
-  async getRecipeCategories() {
-    return this.request('/api/workflow-recipes/categories/list')
   }
 
   // Marketplace recipe endpoints
@@ -2252,11 +2045,6 @@ class ApiClient {
     return this.request('/api/code-graph/projects')
   }
 
-  /** Get project details */
-  async codegraphGetProject(projectId: number) {
-    return this.request(`/api/code-graph/projects/${projectId}`)
-  }
-
   /** Delete a project */
   async codegraphDeleteProject(projectId: number) {
     return this.request(`/api/code-graph/projects/${projectId}`, {
@@ -2293,11 +2081,6 @@ class ApiClient {
   /** Get architecture analysis for a project */
   async codegraphGetArchitecture(projectId: number) {
     return this.request(`/api/code-graph/projects/${projectId}/architecture`)
-  }
-
-  /** Health check */
-  async codegraphHealth() {
-    return this.request('/api/code-graph/health')
   }
 
   // ===== KNOWLEDGE GRAPH ENDPOINTS =====
@@ -2344,68 +2127,11 @@ class ApiClient {
     formData.append('file', file)
     formData.append('merge', String(merge))
 
-    // Use raw fetch (same pattern as uploadDocument) — this.request() has
-    // Content-Type issues with FormData and may route through Next.js proxy.
-    const headers: any = { ...this.defaultHeaders }
-    delete headers['Content-Type'] // Let browser set multipart/form-data with boundary
-
-    if (typeof window !== 'undefined') {
-      const workspaceId = _adminWorkspaceOverride || localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (workspaceId) headers['X-Workspace-ID'] = workspaceId
-    }
-
-    if (this.getClerkToken) {
-      try {
-        const token = await this.getClerkToken()
-        if (token) headers['Authorization'] = `Bearer ${token}`
-      } catch (error) {
-        console.warn('[GraphImport] Failed to get Clerk token:', error)
-      }
-    }
-
-    const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || ''
-    const url = `${BACKEND_URL}/api/knowledge/graph/import`
-    console.log('[GraphImport] Uploading to:', url, 'file:', file.name, file.size, 'bytes')
-
-    const response = await fetch(url, withSession({
-      method: 'POST',
-      headers,
-      body: formData,
-    }))
-
-    console.log('[GraphImport] Response:', response.status, response.statusText)
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error('[GraphImport] Error:', errorText)
-      throw new Error(errorText || `HTTP ${response.status}`)
-    }
-
-    return response.json()
+    return this.request('/api/knowledge/graph/import', { method: 'POST', body: formData })
   }
 
   async buildBusinessGraph() {
-    const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || ''
-    const url = `${BACKEND_URL}/api/knowledge/graph/build`
-
-    const headers: any = { ...this.defaultHeaders }
-    if (typeof window !== 'undefined') {
-      const workspaceId = _adminWorkspaceOverride || localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (workspaceId) headers['X-Workspace-ID'] = workspaceId
-    }
-    if (this.getClerkToken) {
-      try {
-        const token = await this.getClerkToken()
-        if (token) headers['Authorization'] = `Bearer ${token}`
-      } catch (_) {}
-    }
-
-    const response = await fetch(url, withSession({ method: 'POST', headers }))
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(errorText || `HTTP ${response.status}`)
-    }
-    return response.json()
+    return this.request('/api/knowledge/graph/build', { method: 'POST' })
   }
 
   // ===== ATTACHMENT ENDPOINTS (PRD-127: Ephemeral Attachments) =====
@@ -2424,50 +2150,7 @@ class ApiClient {
     const formData = new FormData()
     formData.append('file', file)
 
-    // Use fetch directly for file upload (don't use this.request which sets Content-Type)
-    const headers: Record<string, string> = { ...this.defaultHeaders }
-    delete headers['Content-Type'] // Let browser set multipart/form-data with boundary
-
-    // Inject Workspace ID from LocalStorage
-    if (typeof window !== 'undefined') {
-      const workspaceId = _adminWorkspaceOverride || localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (workspaceId) {
-        headers['X-Workspace-ID'] = workspaceId
-      }
-    }
-
-    // Add Clerk JWT token if available
-    if (this.getClerkToken) {
-      try {
-        const token = await this.getClerkToken()
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`
-        }
-      } catch {
-        // Token retrieval failed — continue without auth
-      }
-    }
-
-    // Upload directly to backend, bypassing Next.js proxy
-    const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || ''
-    const url = `${BACKEND_URL}/api/attachments`
-
-    const response = await fetch(url, withSession({
-      method: 'POST',
-      headers,
-      body: formData,
-    }))
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(`Attachment upload failed (${response.status}): ${errorText || response.statusText}`)
-    }
-
-    return response.json()
-  }
-
-  async getAttachment(attachmentId: string) {
-    return this.request(`/api/attachments/${attachmentId}`)
+    return this.request('/api/attachments', { method: 'POST', body: formData })
   }
 
   async deleteAttachment(attachmentId: string) {
@@ -2476,13 +2159,6 @@ class ApiClient {
 
   // ===== DOCUMENT ENDPOINTS =====
   async uploadDocument(file: File, metadata?: any) {
-    console.log('[Upload] Starting document upload:', {
-      filename: file.name,
-      size: file.size,
-      type: file.type,
-      metadata: metadata
-    })
-
     const formData = new FormData()
     formData.append('file', file)
 
@@ -2501,73 +2177,13 @@ class ApiClient {
       }
     }
 
-    // Use fetch directly for file upload (don't use this.request which sets Content-Type)
-    const headers: any = { ...this.defaultHeaders }
-    delete headers['Content-Type'] // Let browser set multipart/form-data with boundary
-
-    // Inject Workspace ID from LocalStorage (same as request method)
-    if (typeof window !== 'undefined') {
-      const workspaceId = _adminWorkspaceOverride || localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (workspaceId) {
-        headers['X-Workspace-ID'] = workspaceId
-        console.log('[Upload] 🏢 Injected workspace context:', workspaceId)
-      }
-    }
-
-    // Add Clerk JWT token if available
-    if (this.getClerkToken) {
-      try {
-        const token = await this.getClerkToken()
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`
-          console.log('[Upload] 🔐 Added Clerk JWT to upload request')
-        }
-      } catch (error) {
-        console.warn('[Upload] ⚠️ Failed to get Clerk token:', error)
-      }
-    }
-
-    // CRITICAL: Upload must go DIRECTLY to backend, bypassing Next.js proxy
-    const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || ''
-    const url = `${BACKEND_URL}/api/documents/upload`
-    console.log('[Upload] Uploading DIRECTLY to backend:', url)
-    console.log('[Upload] FormData entries:', Array.from(formData.entries()).map(([k, v]) => [k, typeof v === 'string' ? v : 'File']))
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: headers,
-      body: formData
-    })
-
-    console.log('[Upload] Response status:', response.status, response.statusText)
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error('[Upload] Error response:', errorText)
-      throw new Error(`Upload failed (${response.status}): ${errorText || response.statusText}`)
-    }
-
-    const data = await response.json()
-    console.log('[Upload] Success! Response data:', data)
-    return data
-  }
-
-  async preprocessDocument(documentId: string) {
-    // Backend expects GET, not POST
-    return this.request(`/api/documents/${documentId}/preprocess`, {
-      method: 'GET'
-    })
+    return this.request<any>('/api/documents/upload', { method: 'POST', body: formData })
   }
 
   async getDocuments(team?: string) {
     // PRD-158 S3: optional server-side team filter.
     const qs = team ? `?team=${encodeURIComponent(team)}` : ''
     return this.request(`/api/documents/${qs}`)
-  }
-
-  // PRD-157 S6: real processing-queue status (replaces the FALLBACK_DATA placebo).
-  async getProcessingQueue() {
-    return this.request('/api/documents/queue/status')
   }
 
   // PRD-158: Teams entity.
@@ -2602,17 +2218,6 @@ class ApiClient {
     })
   }
 
-  async getDocument(id: string) {
-    return this.request(`/api/documents/${id}`)
-  }
-
-  async updateDocument(id: string, data: any) {
-    return this.request(`/api/documents/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    })
-  }
-
   async deleteDocument(id: string) {
     return this.request(`/api/documents/${id}`, {
       method: 'DELETE'
@@ -2625,98 +2230,12 @@ class ApiClient {
     })
   }
 
-  async getDocumentContent(id: string) {
-    return this.request(`/api/documents/${id}/content`)
-  }
-
-  async semanticSearch(query: string, options: { limit?: number; min_similarity?: number } = {}) {
-    const params = new URLSearchParams({
-      query,
-      limit: String(options.limit ?? 10),
-      min_similarity: String(options.min_similarity ?? 0.7)
-    })
-    return this.request(`/api/documents/search?${params}`, {
-      method: 'POST'
-    })
-  }
-
   async ragRetrieve(params: { query: string; max_chunks?: number; max_tokens?: number; diversity?: number }) {
     const searchParams = new URLSearchParams({ query: params.query })
     if (params.max_chunks != null) searchParams.set('max_chunks', String(params.max_chunks))
     if (params.max_tokens != null) searchParams.set('max_tokens', String(params.max_tokens))
     if (params.diversity != null) searchParams.set('diversity', String(params.diversity))
     return this.request(`/api/documents/rag/retrieve?${searchParams}`, { method: 'POST' })
-  }
-
-  // ===== SKILLS ENDPOINTS =====
-  async getSkills() {
-    const skills = await this.request('/api/v1/skills') as any[]
-    // Add default difficulty field if missing
-    return skills.map((skill: any) => ({
-      ...skill,
-      difficulty: skill.difficulty || 'intermediate' // Default difficulty
-    }))
-  }
-
-  async createSkill(data: any) {
-    return this.request('/api/skills/single', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async getSkill(id: string) {
-    return this.request(`/api/skills/${id}`)
-  }
-
-  async updateSkill(id: string, data: any) {
-    return this.request(`/api/skills/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async deleteSkill(id: string) {
-    return this.request(`/api/skills/${id}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async getSkillCategories() {
-    return this.request('/api/skills/categories')
-  }
-
-  async createSkillsBulk(skillsData: any[]) {
-    return this.request('/api/skills/bulk', {
-      method: 'POST',
-      body: JSON.stringify(skillsData)
-    })
-  }
-
-  async getAgentSkillsFromSkillsAPI(agentId: string) {
-    return this.request(`/api/v1/skills/agents/${agentId}/skills`)
-  }
-
-  async addSkillToAgent(agentId: string, skillId: string) {
-    return this.request(`/api/v1/skills/agents/${agentId}/skills`, {
-      method: 'POST',
-      body: JSON.stringify([parseInt(skillId)])
-    })
-  }
-
-  async removeSkillFromAgent(agentId: string, skillId: string) {
-    return this.request(`/api/v1/skills/agents/${agentId}/skills?skill_ids=${skillId}`, {
-      method: 'DELETE'
-    })
-  }
-
-  // ===== ANALYTICS ENDPOINTS =====
-  async getPerformanceEnhancements() {
-    return this.request('/api/analytics/performance/all-enhancements')
-  }
-
-  async getAnalyticsMetrics() {
-    return this.request('/api/analytics/metrics')
   }
 
   // ===== TOOLS / INTEGRATIONS ENDPOINTS =====
@@ -2770,59 +2289,12 @@ class ApiClient {
   }
 
   // ===== LEGACY METHODS (for backward compatibility) =====
-  // These methods now properly throw errors so mock fallback system handles them
-  async getSystemActivities(limit = 10) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/system/activities?limit=${limit}`)
-  }
-
-  async getAgentStats(id: string) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/agents/${id}/stats`)
-  }
-
-  async startAgent(id: string) {
-    // Agent "start/stop" is a status toggle on the record — no dedicated
-    // route exists (and never did). Reuse the canonical PUT /api/agents/{id}.
-    return this.updateAgent(id, { status: 'active' })
-  }
-
-  async stopAgent(id: string) {
-    return this.updateAgent(id, { status: 'inactive' })
-  }
-
   async getDocumentAnalytics() {
     // Will use mock fallback automatically if endpoint fails
     return this.request('/api/documents/analytics')
   }
 
-  async runWorkflow(id: string, inputs?: any) {
-    return this.executeWorkflow(id, inputs || {})
-  }
-
-  async getWorkflowTemplates() {
-    return this.getRecommendedWorkflowTemplates()
-  }
-
-  async getPerformanceAnalytics(timeRange: string) {
-    // Use existing /api/system/metrics with timeRange parameter
-    return this.request(`/api/system/metrics?timeRange=${timeRange}`)
-  }
-
-  async getUsageAnalytics(timeRange: string) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/usage/analytics?timeRange=${timeRange}`)
-  }
-
-  async getAllMetrics() {
-    return this.request('/api/metrics/all')
-  }
-
   // ===== PRD-142 Wave 0 "Is it working?" tiles =====
-  async getActivationMetrics(): Promise<ActivationMetric> {
-    return this.request<ActivationMetric>('/api/analytics/activation')
-  }
-
   async getMissionSuccessRate(): Promise<MissionSuccessRateMetric> {
     return this.request<MissionSuccessRateMetric>('/api/analytics/dashboard/success-rate')
   }
@@ -2861,89 +2333,8 @@ class ApiClient {
     return this.request<CommerceIntegrityMetric>('/api/analytics/commerce-integrity')
   }
 
-  async getAgentAnalytics(timeRange: string) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/agents/analytics?timeRange=${timeRange}`)
-  }
-
-  async getSettings() {
-    return this.getSystemConfig()
-  }
-
-  async updateSettings(data: any) {
-    return this.updateSystemConfig(data)
-  }
-
-  async testChat() {
-    return this.testSystemRoute()
-  }
-
   async processDocument(documentId: string) {
     return this.reprocessDocument(documentId)
-  }
-
-  // Analytics methods that return null if not implemented
-  async getAnalyticsOverview() {
-    // /api/documents/analytics — total_documents, total_storage_mb, status and
-    // type distributions (the old '/overview' path never existed: 404 on every load)
-    try {
-      return await this.request('/api/documents/analytics')
-    } catch {
-      return null
-    }
-  }
-
-  async getSearchPatterns() {
-    try {
-      return await this.request('/api/documents/analytics/search-patterns')
-    } catch {
-      return null
-    }
-  }
-
-  async getProcessingPipeline() {
-    try {
-      return await this.request('/api/documents/processing/pipeline')
-    } catch {
-      return null
-    }
-  }
-
-  async getLiveProcessingJobs() {
-    try {
-      return await this.request('/api/documents/processing/live')
-    } catch {
-      return null
-    }
-  }
-
-  async reprocessAllDocuments() {
-    try {
-      return await this.request('/api/documents/reprocess-all', {
-        method: 'POST'
-      })
-    } catch {
-      return null
-    }
-  }
-
-  async getDocumentChunks(documentId: string) {
-    try {
-      return await this.request(`/api/documents/${documentId}/chunks`)
-    } catch {
-      return null
-    }
-  }
-
-  async searchDocument(documentId: string, query: string) {
-    try {
-      return await this.request(`/api/documents/${documentId}/search`, {
-        method: 'POST',
-        body: JSON.stringify({ query })
-      })
-    } catch {
-      return null
-    }
   }
 
   // ===== MARKETPLACE PLUGINS ENDPOINTS =====
@@ -2967,190 +2358,9 @@ class ApiClient {
     return this.request(`/api/marketplace/plugins${qs ? `?${qs}` : ''}`)
   }
 
-  async getPluginDetail(pluginId: string) {
-    return this.request(`/api/marketplace/plugins/${pluginId}`)
-  }
-
-  async getPluginContent(pluginId: string) {
-    return this.request(`/api/marketplace/plugins/${pluginId}/content`)
-  }
-
-  async listPluginCategories() {
-    return this.request('/api/marketplace/plugins/categories')
-  }
-
-  async getWorkspacePlugins(workspaceId: string) {
-    return this.request(`/api/workspaces/${workspaceId}/plugins`)
-  }
-
-  async enablePlugin(workspaceId: string, pluginId: string) {
-    return this.request(`/api/workspaces/${workspaceId}/plugins`, {
-      method: 'POST',
-      body: JSON.stringify({ plugin_id: pluginId })
-    })
-  }
-
-  async disablePlugin(workspaceId: string, pluginId: string) {
-    return this.request(`/api/workspaces/${workspaceId}/plugins/${pluginId}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async getAgentPlugins(agentId: string) {
-    return this.request(`/api/agents/${agentId}/plugins`)
-  }
-
-  async updateAgentPlugins(agentId: string, pluginIds: string[]) {
-    return this.request(`/api/agents/${agentId}/plugins`, {
-      method: 'PUT',
-      body: JSON.stringify({ plugin_ids: pluginIds })
-    })
-  }
-
-  // ===== ADMIN PLUGIN MANAGEMENT ENDPOINTS =====
-
-  async uploadPlugin(formData: FormData) {
-    // Use raw fetch for multipart upload — don't set Content-Type header
-    const headers = await this.getAuthHeaders()
-    const url = `${this.baseUrl}/api/admin/plugins/upload`
-    const response = await fetch(url, withSession({
-      method: 'POST',
-      headers,
-      body: formData
-    }))
-    if (!response.ok) {
-      let detail = response.statusText
-      try {
-        const errorBody = await response.json()
-        if (errorBody?.detail) {
-          detail = typeof errorBody.detail === 'string' ? errorBody.detail : JSON.stringify(errorBody.detail)
-        }
-      } catch { /* not JSON */ }
-      throw new Error(detail || `HTTP ${response.status}`)
-    }
-    return response.json()
-  }
-
-  async approvePlugin(pluginId: string) {
-    return this.request(`/api/admin/plugins/${pluginId}/approve`, {
-      method: 'POST'
-    })
-  }
-
-  async rejectPlugin(pluginId: string, reason: string) {
-    return this.request(`/api/admin/plugins/${pluginId}/reject`, {
-      method: 'POST',
-      body: JSON.stringify({ reason })
-    })
-  }
-
-  async getScanResults(pluginId: string) {
-    return this.request(`/api/admin/plugins/${pluginId}/scan`)
-  }
-
-  async getPendingPlugins(page: number = 1, limit: number = 20) {
-    return this.request(`/api/admin/plugins/pending?page=${page}&limit=${limit}`)
-  }
-
-  // ===== PERSONA ENDPOINTS =====
-
-  async listPersonas(params?: { category?: string; scope?: string }) {
-    const q = new URLSearchParams()
-    if (params?.category) q.append('category', params.category)
-    if (params?.scope) q.append('scope', params.scope)
-    const qs = q.toString()
-    return this.request(`/api/personas${qs ? '?' + qs : ''}`)
-  }
-
-  async getPersona(personaId: string) {
-    return this.request(`/api/personas/${personaId}`)
-  }
-
-  async createWorkspacePersona(workspaceId: string, data: {
-    name: string
-    description?: string
-    system_prompt: string
-    voice_description?: string
-    category?: string
-    suggested_temperature?: number
-  }) {
-    return this.request(`/api/workspaces/${workspaceId}/personas`, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async updateWorkspacePersona(workspaceId: string, personaId: string, data: {
-    name?: string
-    description?: string
-    system_prompt?: string
-    voice_description?: string
-    category?: string
-    suggested_temperature?: number
-  }) {
-    return this.request(`/api/workspaces/${workspaceId}/personas/${personaId}`, {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async deleteWorkspacePersona(workspaceId: string, personaId: string) {
-    return this.request(`/api/workspaces/${workspaceId}/personas/${personaId}`, {
-      method: 'DELETE'
-    })
-  }
-
-  async getAgentPersona(agentId: number) {
-    return this.request(`/api/agents/${agentId}/persona`)
-  }
-
-  async setAgentPersona(agentId: number, data: {
-    persona_id?: string | null
-    custom_prompt?: string | null
-    use_custom?: boolean
-  }) {
-    return this.request(`/api/agents/${agentId}/persona`, {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    })
-  }
-
-  // ===== MULTI-AGENT ENDPOINTS (Working ✅) =====
-  async getMultiAgentHealth() {
-    return this.request('/api/multi-agent/health')
-  }
-
-  async coordinateAgents(data: { agents: string[], task: any, strategy?: string }) {
-    return this.request('/api/multi-agent/coordination/coordinate', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async collaborativeReasoning(data: { problem: string, agents: string[], strategy?: string }) {
-    return this.request('/api/multi-agent/reasoning/collaborative', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async getOptimizationStatistics() {
-    return this.request('/api/multi-agent/optimization/statistics')
-  }
-
-  // ===== MEMORY ENDPOINTS =====
-  async getMemoryStats() {
-    return this.request('/api/v1/memory/stats/real')  // REAL data from database!
-  }
-
   // PRD-192 S6: the PRD-56 workspace-task client methods (submit/list/get/
   // cancel against the deleted tasks router) were removed with the backend —
   // zero component/hook callers existed (grep-proven).
-
-  async getWorkspaceFiles(workspaceId: string, path?: string) {
-    const qs = path ? `?path=${encodeURIComponent(path)}` : ''
-    return this.request(`/api/workspaces/${workspaceId}/files${qs}`)
-  }
 
   async getWorkspaceFileContent(workspaceId: string, path: string) {
     return this.request(`/api/workspaces/${workspaceId}/files/content?path=${encodeURIComponent(path)}`)
@@ -3181,26 +2391,6 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ repo_url: repoUrl, ...(branch ? { branch } : {}) }),
     })
-  }
-
-  // ===== ORCHESTRATOR ENDPOINTS (Working ✅) =====
-  async submitTask(data: { task_description: string, priority?: string, context?: any }) {
-    return this.request('/api/orchestrator/task/submit', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  async executePhase(data: { phase: string, agents: string[], execution_type?: string }) {
-    return this.request('/api/orchestrator/execute-phase', {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
-  // ===== EVALUATION ENDPOINTS (Working ✅) =====
-  async getPerformanceMetrics() {
-    return this.request('/api/evaluation/performance-metrics')
   }
 
   // ===== ASSIGNMENTS ENDPOINTS =====
@@ -3404,10 +2594,6 @@ class ApiClient {
 
   async createSocialPost(input: CreateSocialPostInput): Promise<SocialPost> {
     return this.request<SocialPost>('/api/socials/posts', { method: 'POST', body: JSON.stringify(input) })
-  }
-
-  async getSocialPost(postId: string): Promise<SocialPost> {
-    return this.request<SocialPost>(`/api/socials/posts/${postId}`)
   }
 
   async updateSocialPost(postId: string, changes: UpdateSocialPostInput): Promise<SocialPost> {

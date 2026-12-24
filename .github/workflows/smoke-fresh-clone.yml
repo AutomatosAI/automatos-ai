@@ -70,12 +70,9 @@ name: smoke-fresh-clone
 # PRD-262 US-039 — the smoke runs `make build` itself, which starts postgres, redis and
 # minio before it builds. From Docker's events, postgres must turn healthy before the
 # backend's image is built (scripts/ci/smoke_build_overlap.py), and compose, not the
-# smoke, starts the frontend, so it must start within 3 s of a healthy backend. The
-# source-build-cache job shows whether a rebuild after a one-line change reuses the npm
-# and pip installs: after a plain `docker builder prune -f` it records them, and after
-# `make clean` (a week of build cache kept) it needs both CACHED
-# (scripts/ci/build-cache-experiment.sh). It does not run nightly: only a push or pull
-# request changes what it measures.
+# smoke, starts the frontend, so it must start within 3 s of a healthy backend. Whether a
+# rebuild after a one-line change reuses the npm and pip installs has its own workflow,
+# source-build-cache.yml.
 #
 # PRD-262 US-002 — it also measures the first run for the boot bars in PRD-262 §8:
 # the fresh boot and two warm restarts of the backend to /health 200 and to
@@ -155,8 +152,6 @@ on:
       - "scripts/ci/smoke_images.py"
       - "scripts/ci/smoke_images_report.py"
       - "scripts/ci/smoke_build_overlap.py"
-      - "scripts/ci/build-cache-experiment.sh"
-      - "scripts/ci/build_cache.py"
       - "scripts/stack_images.py"
       - "scripts/stack_env.sh"
       - "scripts/stack_docker_floor.sh"
@@ -212,8 +207,6 @@ on:
       - "scripts/ci/smoke_images.py"
       - "scripts/ci/smoke_images_report.py"
       - "scripts/ci/smoke_build_overlap.py"
-      - "scripts/ci/build-cache-experiment.sh"
-      - "scripts/ci/build_cache.py"
       - "scripts/stack_images.py"
       - "scripts/stack_env.sh"
       - "scripts/stack_docker_floor.sh"
@@ -314,38 +307,5 @@ jobs:
         with:
           name: smoke-egress-${{ matrix.egress }}
           path: ${{ runner.temp }}/smoke-egress/
-          if-no-files-found: warn
-          retention-days: 30
-
-  # PRD-262 US-039: a source rebuild after a one-line change, once after a plain
-  # `docker builder prune -f` (what make clean ran before, recorded) and once after
-  # `make clean` itself (a week of build cache kept), which must leave the frontend's npm
-  # install and the backend's pip install CACHED. The layer cache only: no Railway-built
-  # Dockerfile has a BuildKit cache mount (PRD-262 §10). Not nightly: only a push or a pull
-  # request changes the Makefile or the Dockerfiles it measures.
-  source-build-cache:
-    name: Source rebuild reuses the npm and pip installs after make clean (non-required)
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build, prune, change a line, rebuild
-        env:
-          BUILD_CACHE_OUT_DIR: ${{ runner.temp }}/build-cache
-        run: bash scripts/ci/build-cache-experiment.sh
-
-      # The three build logs and the two arms' records, pass or fail.
-      - name: Upload the build logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: source-build-cache
-          path: ${{ runner.temp }}/build-cache/
           if-no-files-found: warn
           retention-days: 30

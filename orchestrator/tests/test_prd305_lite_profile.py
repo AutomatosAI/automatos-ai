@@ -186,7 +186,6 @@ def test_boot_and_worker_handler_modules_do_not_import_lite_excluded():
         "import modules.codegraph.ranking.pagerank_ranker\n"
         "import modules.codegraph.analysis.architecture_analyzer\n"
         "import core.image_read\n"
-        "import core.math.probability_theory\n"
         "import api.system\n"
         "import api.settings_overview\n"
         "import core.jobs.worker\n"

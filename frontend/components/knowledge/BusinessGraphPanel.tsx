@@ -95,38 +95,7 @@ export function BusinessGraphPanel() {
     setImporting(true)
     setImportError(null)
     try {
-      // Inline fetch — bypass apiClient entirely, copy uploadDocument exactly
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('merge', String(merge))
-
-      const headers: Record<string, string> = {}
-
-      // Workspace ID from localStorage (same as uploadDocument)
-      const wsId = localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (wsId) headers['X-Workspace-ID'] = wsId
-
-      // Clerk auth (same as uploadDocument)
-      try {
-        const token = await (apiClient as any).getClerkToken?.()
-        if (token) headers['Authorization'] = `Bearer ${token}`
-      } catch (_) {}
-
-      const BACKEND = process.env.NEXT_PUBLIC_API_URL || ''
-      const url = `${BACKEND}/api/knowledge/graph/import`
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: formData,
-      })
-
-      if (!response.ok) {
-        const text = await response.text()
-        throw new Error(text || `HTTP ${response.status}`)
-      }
-
-      await response.json()
+      await apiClient.importBusinessGraph(file, merge)
       queryClient.invalidateQueries({ queryKey: ['business-graph'] })
     } catch (err: any) {
       const msg = err?.message || String(err) || 'Import failed'

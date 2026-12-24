@@ -153,7 +153,7 @@ def mark_pdf(path: str, term: str) -> None:
     from pypdf.generic import DecodedStreamObject, NameObject
 
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(Path(path).read_bytes())))
-    catalogue = writer._root_object  # the document catalogue (pypdf 4 to 6 all name it so)
+    catalogue = writer._root_object  # the document catalogue (pypdf's private name for it, the same in 7)
     current = catalogue.get(_PDF_METADATA)
     packet = xmp_packet(term, current.get_object().get_data() if current is not None else None)
     if packet is None:
