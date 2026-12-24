@@ -136,6 +136,38 @@ describe('the Run dialog’s "Wait for me"', () => {
   })
 })
 
+describe('the Run dialog asks for what the Playbook needs (PRD-319 US-109)', () => {
+  const inputs = {
+    cafe: { type: 'string', required: true, description: "The café's name" },
+    seats: { type: 'number', default: 12 },
+  }
+
+  it('shows a form with the defaults filled in, and sends input_data', async () => {
+    server.playbook = { ...onboarding(), inputs }
+    withQueries(<RunPlaybookDialog address="102" onClose={vi.fn()} />)
+    await loadedSwitch()
+
+    expect(screen.getByRole('spinbutton', { name: /seats/ })).toHaveValue(12)
+    expect(screen.getByText(/A timer uses the defaults/)).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: /cafe/ }), { target: { value: 'Blue Door' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+
+    await waitFor(() => expect(server.runs.map((run) => run.body)).toEqual(
+      [{ input_data: { cafe: 'Blue Door', seats: 12 }, wait_for_me: false }]))
+  })
+
+  it('names a required input left empty, and starts nothing', async () => {
+    server.playbook = { ...onboarding(), inputs: JSON.stringify(inputs) }
+    withQueries(<RunPlaybookDialog address="102" onClose={vi.fn()} />)
+    await loadedSwitch()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+
+    expect(screen.getByText('cafe is required.')).toBeInTheDocument()
+    expect(server.runs).toEqual([])
+  })
+})
+
 describe('the hub opens it for ?tab=playbooks&id=', () => {
   it('opens the dialog for the playbook at the address, by its number too (F277)', async () => {
     nav.search = 'tab=playbooks&id=102'

@@ -28,7 +28,7 @@ import { agentHref } from '@/lib/agents/agent-address'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/shared/status-badge'
 import type { StatusVariant } from '@/components/shared/status-badge'
-import { useExecutePlaybook } from '@/hooks/use-playbook-api'
+import { useRunAgain } from './use-run-again'
 import { useCanAct } from '@/components/command-center/use-can-act'
 import type { ActivityFeedItem, ActivityStepProgress } from '@/hooks/use-activity-api'
 
@@ -297,7 +297,7 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
   const TypeIcon = typeConfig.icon
   const logEntries = generateLogEntries(item)
 
-  const executeRecipe = useExecutePlaybook()
+  const rerun = useRunAgain(item)
   // PRD-292 §4.10: a viewer reads the run; Re-run and Edit are not drawn.
   const canAct = useCanAct()
 
@@ -307,21 +307,6 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
     } else {
       router.push('/command-center')
     }
-  }
-
-  const handleReRun = () => {
-    if (item.type !== 'recipe' || !item.source_id) return
-    executeRecipe.mutate(
-      { playbookId: item.source_id },
-      {
-        onSuccess: () => {
-          toast.success('Playbook execution started')
-        },
-        onError: () => {
-          toast.error('Failed to start playbook execution')
-        },
-      }
-    )
   }
 
   const handleEdit = () => {
@@ -490,11 +475,11 @@ export function ExecutionDetail({ item, onClose }: ExecutionDetailProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={handleReRun}
-              disabled={executeRecipe.isLoading}
+              onClick={rerun.runAgain}
+              disabled={rerun.isLoading}
               className="text-xs min-h-[44px] sm:min-h-0 justify-center"
             >
-              {executeRecipe.isLoading ? (
+              {rerun.isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
               ) : (
                 <Play className="w-3.5 h-3.5 mr-1.5" />

@@ -149,6 +149,15 @@ async def _admitted(db: Session, workspace_id: Any) -> None:
                                                      "limits": concurrency.limits})
 
 
+def _kept_on_rerun(original: Any, triggered_by: str, run_mark: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """``run_mark`` plus, on a person's own rerun, the "wait for me" the original run asked for. Only the wait is
+    carried: a rerun never switches off a check the playbook asks for now."""
+    from services.watch_rerun import TRIGGERED_BY_HUMAN
+
+    asked = (original.execution_metadata or {}).get(WAIT_FOR_ME) is True
+    return {**(run_mark or {}), WAIT_FOR_ME: True} if asked and triggered_by == TRIGGERED_BY_HUMAN else run_mark
+
+
 async def start_rerun(db: Session, workspace_id: Any, recipe_address: str, execution_address: str,
                       raw_overrides: Any, *, triggered_by: str,
                       run_mark: Optional[Dict[str, Any]] = None) -> Rerun:
@@ -170,7 +179,7 @@ async def start_rerun(db: Session, workspace_id: Any, recipe_address: str, execu
                                          target_id=original.execution_id)
     outcome = await request_rerun(db, workspace_id=workspace_id, recipe=recipe, original=original,
                                   step_overrides=step_overrides, triggered_by=triggered_by, watch=watch,
-                                  run_mark=run_mark)
+                                  run_mark=_kept_on_rerun(original, triggered_by, run_mark))
     db.commit()  # ask-path rows (grant / watch park) are flush-only
     return Rerun(outcome, original, step_overrides)
 

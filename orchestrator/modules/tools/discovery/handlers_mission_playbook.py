@@ -1,12 +1,12 @@
 """PRD-299 wave 4: ``platform_save_mission_as_playbook`` (``POST /api/missions/{mission_id}/save-as-routine``).
 
-A completed Mission's steps become a reusable Playbook's, with its goal as a ``{goal}`` input, through the
+A completed Mission's steps become a reusable Playbook's, with its goal as a ``{{goal}}`` input, through the
 route's own function (``services.mission_to_playbook.save_mission_as_playbook``). The Mission is named by its id,
 its card's number (#0188) or its title when one Mission has it; on a server key's turn a number or a title only
 for a key that also holds ``tasks:read``. The call is checked as the route checks its body (a name of at most 255
 characters, a description of at most 2,000, at most 20 tags), and on a key's turn by the key's rule
-(``mission_playbook_key_writes``). The answer is ``{success, template_id, playbook_id, name, task_count}``; a
-failure reads as one fixed sentence (the detail is in the log). On a person's chat turn the save waits for their
+(``mission_playbook_key_writes``). The answer is ``{success, template_id, playbook_id, name, task_count,
+steps_without_agent}``; a failure reads as one fixed sentence (the detail is in the log). On a person's chat turn the save waits for their
 click, as ``platform_create_playbook`` does (``owner_only``).
 """
 from __future__ import annotations

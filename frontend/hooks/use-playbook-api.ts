@@ -119,6 +119,27 @@ export function useExecutePlaybook() {
   })
 }
 
+export interface PlaybookRerunAnswer {
+  status: 'started' | 'awaiting_approval'
+  recipe_execution_id: string | null
+}
+
+// Run one run again, with its own inputs, through the workspace's approval rule (PRD-319 US-109).
+export function useRerunPlaybook() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ playbookId, executionId }: { playbookId: string; executionId: string }) =>
+      apiClient.request<PlaybookRerunAnswer>(
+        `/api/workflow-recipes/${encodeURIComponent(playbookId)}/executions/${encodeURIComponent(executionId)}/rerun`,
+        { method: 'POST', body: JSON.stringify({}) },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
+    },
+  })
+}
+
 // Record playbook usage mutation
 export function useRecordPlaybookUsage() {
   const queryClient = useQueryClient()

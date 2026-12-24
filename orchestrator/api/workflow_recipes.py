@@ -238,7 +238,7 @@ def _list_workflow_recipes_sorted(query, sort_by: str):
 def list_workflow_recipes(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     is_featured: Optional[bool] = None,
-    is_public: Optional[bool] = True,
+    is_public: Optional[bool] = None,
     search: Optional[str] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
@@ -250,7 +250,7 @@ def list_workflow_recipes(
 
     Query Parameters:
     - is_featured: Show only featured recipes
-    - is_public: Show only public recipes (default: true)
+    - is_public: Show only public (true) or private (false) recipes (default: no filter)
     - search: Search in name and description
     - skip: Number of records to skip for pagination
     - limit: Maximum number of records to return (1-100)

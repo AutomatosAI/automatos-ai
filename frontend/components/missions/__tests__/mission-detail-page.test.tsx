@@ -17,8 +17,16 @@ const storeMock = vi.hoisted(() => ({
   setSelectedTaskId: vi.fn(),
 }))
 
+const nav = vi.hoisted(() => ({ push: vi.fn() }))
+const saveMock = vi.hoisted(() => ({
+  answer: {} as Record<string, unknown>,
+}))
+const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+
+vi.mock('sonner', () => ({ toast: toastMock }))
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: nav.push }),
 }))
 
 vi.mock('@/hooks/use-below-width', () => ({
@@ -36,7 +44,10 @@ vi.mock('@/hooks/use-missions-api', () => ({
   useCancelMission: () => ({ mutate: vi.fn(), isLoading: false }),
   useApproveMission: () => ({ mutate: vi.fn(), isLoading: false }),
   useRejectMission: () => ({ mutate: vi.fn(), isLoading: false }),
-  useSaveAsRoutine: () => ({ mutate: vi.fn(), isLoading: false }),
+  useSaveAsRoutine: () => ({
+    mutate: (_vars: unknown, options: { onSuccess: (data: unknown) => void }) => options.onSuccess(saveMock.answer),
+    isLoading: false,
+  }),
   useReplanMission: () => ({ mutate: vi.fn(), isLoading: false }),
   useRerunMission: () => ({ mutate: vi.fn(), isLoading: false }),
   useUpdateMissionSettings: () => ({ mutate: vi.fn(), isLoading: false }),
@@ -203,5 +214,42 @@ describe('MissionDetailPage error states and mobile layout', () => {
 
     expect(screen.getByTestId('resizable-panel-group')).toBeInTheDocument()
     expect(screen.queryByTestId('mission-mobile-layout')).not.toBeInTheDocument()
+  })
+})
+
+function saveAsPlaybook() {
+  fireEvent.click(screen.getByRole('button', { name: 'Save as Playbook' }))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Weekly' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Playbook' }))
+}
+
+const SAVED = { template_id: 'mission-weekly', playbook_id: 42, name: 'Weekly', task_count: 1, steps_without_agent: [] }
+
+describe('saving a Mission as a Playbook', () => {
+  beforeEach(() => {
+    saveMock.answer = SAVED
+    toastMock.success.mockReset()
+    nav.push.mockReset()
+  })
+
+  it('says it was saved and links to the Playbook', () => {
+    render(<MissionDetailPage missionId="mission-123" />)
+    saveAsPlaybook()
+
+    expect(toastMock.success).toHaveBeenCalledTimes(1)
+    const [message, options] = toastMock.success.mock.calls[0]
+    expect(message).toBe('Playbook "Weekly" saved with 1 step')
+    expect(options.action.label).toBe('Open Playbook')
+    options.action.onClick()
+    expect(nav.push).toHaveBeenCalledWith('/assignments?tab=playbooks&id=42')
+  })
+
+  it('names the steps left without an agent', () => {
+    saveMock.answer = { ...SAVED, task_count: 4, steps_without_agent: [2, 3] }
+    render(<MissionDetailPage missionId="mission-123" />)
+    saveAsPlaybook()
+
+    const [, options] = toastMock.success.mock.calls[0]
+    expect(options.description).toBe('Steps 2 and 3 have no agent. Choose one for each before you run it.')
   })
 })
