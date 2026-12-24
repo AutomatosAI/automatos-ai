@@ -467,6 +467,22 @@ def test_a_new_vector_size_lets_every_project_be_indexed_again(
         assert _map(new_session, pid) == NEW_MAP and _without_vector(new_session, pid) == 0
 
 
+def test_a_run_that_changed_nothing_does_not_hide_that_another_run_cleared_its_vectors(
+        new_session, spaces, repository, embedding_column):
+    ours, theirs = (_project_with_vectors(new_session, ws) for ws in (spaces.own, spaces.other))
+    s = new_session()
+    s.execute(text("UPDATE codegraph_projects SET status = 'indexing' WHERE id = :p"), {"p": theirs})  # under way
+    s.commit()
+    s.close()
+    repository(APP, [*NEW_VECTOR, 0.7])
+    asyncio.run(_reindex(new_session, spaces.own, ours))
+
+    map_store.write_map(map_store.MapChange(
+        project_id=theirs, files=[], symbols=[], vectors=[], vector_size=len(OLD_VECTOR), relationships=[],
+        gone_paths=[], total_files=1, started_at=0.0, replace_all=False))
+    assert _map(new_session, theirs).status == "pending" and _without_vector(new_session, theirs) == 2
+
+
 def test_after_a_new_vector_size_an_agents_re_index_reads_the_unchanged_files_too(
         new_session, spaces, repository, embedding_column):
     ours, theirs = (_project(new_session, ws) for ws in (spaces.own, spaces.other))

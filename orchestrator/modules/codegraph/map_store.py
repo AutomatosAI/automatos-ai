@@ -238,7 +238,8 @@ def _link(found: Mapping[str, Any], by_qualified_name: Mapping[str, int],
 
 
 def _finish_project(db: Session, change: MapChange) -> Tuple[int, int]:
-    """Mark the project ``active`` with its new counts; its symbol and link counts."""
+    """Write the project's new counts, and return them. It is ``active``, or still ``pending`` when another
+    project's resize cleared some of its vectors during this run: the next run reads those files again."""
     project = {"pid": change.project_id}
     symbols = db.execute(
         text("SELECT COUNT(*) FROM codegraph_symbols WHERE project_id = :pid"), project).scalar()
@@ -247,7 +248,10 @@ def _finish_project(db: Session, change: MapChange) -> Tuple[int, int]:
     db.execute(
         text("""
             UPDATE codegraph_projects
-            SET status = 'active', total_files = :files, total_symbols = :symbols,
+            SET status = CASE WHEN EXISTS (
+                    SELECT 1 FROM codegraph_files WHERE project_id = :pid AND file_hash IS NULL
+                ) THEN 'pending' ELSE 'active' END,
+                total_files = :files, total_symbols = :symbols,
                 total_relationships = :links, last_indexed = NOW(),
                 index_duration_seconds = :duration, updated_at = NOW()
             WHERE id = :pid

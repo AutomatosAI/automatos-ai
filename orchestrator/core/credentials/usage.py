@@ -128,7 +128,7 @@ def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> L
 _SSH_TYPES = frozenset({"ssh_credentials", "sshPassword", "sftp"})
 _MODEL_TYPES = frozenset({"openai_api", "anthropic_api", "huggingface_api", "aws_bedrock_api", "xai_api"})
 _TYPE_USE_LABELS = {
-    "github_app": ("Workspace Git (GitHub App)", "/tools"),
+    "github_app": ("Workspace Git and code maps (GitHub App)", "/tools"),
     "shopifyAccessTokenApi": ("Shopify connection", "/tools"),
     "shopifyOAuth2Api": ("Shopify connection", "/tools"),
     "linkedInCommunityManagementOAuth2Api": ("LinkedIn image uploads", "/tools"),
