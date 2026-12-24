@@ -4,13 +4,15 @@ The three timers (Playbook schedules, scheduled tasks and check-ins) ask :func:`
 place of the credit rule itself. It answers as the rule does, and the first refusal of an outage sends the
 workspace one notice. What may be paid for is the rule's alone (``services.credits.routing``).
 
-The memory is one set for the process, ready again once any timer finds the work allowed, so a restart may
-repeat a notice once.
+The memory is one set for the process, ready again once any timer finds the work allowed. A process that has not
+told the workspace (another web worker, or one just started) sends nothing while the notice is still unread.
 """
 from __future__ import annotations
 
 import logging
 from typing import Any, Set
+
+from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,11 @@ TRIAL_REASON = "The trial pays for work you start, not for timers."
 USED_UP_REASON = "Your credits are used up, so timers do not run."
 CAP_REASON = "This workspace has reached its monthly credit limit, so timers do not run."
 OWN_KEY_WAY_OUT = "Add your own AI key in Settings > Models."
+
+# The predicate of ix_notifications_unread_ws (alembic prd128), so the read is one indexed probe.
+_UNREAD = text(
+    "SELECT 1 FROM notifications WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event "
+    "AND read_at IS NULL AND dismissed_at IS NULL LIMIT 1")
 
 # The workspaces already told of the outage they are in.
 _told: Set[str] = set()
@@ -65,6 +72,8 @@ async def _send(workspace_id: str) -> None:
 
         db = SessionLocal()
         try:
+            if db.execute(_UNREAD, {"ws": workspace_id, "event": EVENT_TYPE}).first():
+                return
             sent = await NotificationDispatcher(db, workspace_id).dispatch(
                 event_type=EVENT_TYPE, title=TITLE, message=_message(db, workspace_id),
                 link_type="model_key", status="warning",
