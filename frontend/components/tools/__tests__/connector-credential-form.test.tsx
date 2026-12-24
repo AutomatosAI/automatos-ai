@@ -55,11 +55,19 @@ describe('ConnectorCredentialForm', () => {
     expect(onCreated).toHaveBeenCalledWith('acme-gh')
   })
 
-  it('switches fields cleanly when choosing mtls_client_cert', () => {
+  it('offers only kinds with a real use (no unused mTLS or AWS IAM) and switches fields cleanly for http_basic_auth (PRD-318 US-303.4)', () => {
     render(<ConnectorCredentialForm onCreated={vi.fn()} onCancel={vi.fn()} />)
-    fireEvent.change(screen.getByLabelText('Connection Type'), { target: { value: 'mtls_client_cert' } })
-    expect(screen.getByLabelText('Client Certificate (PEM)')).toBeInTheDocument()
-    expect(screen.getByLabelText('Client Private Key (PEM)')).toBeInTheDocument()
+    const select = screen.getByLabelText('Connection Type') as HTMLSelectElement
+    const values = Array.from(select.options).map((o) => o.value)
+    expect(values).toEqual(['github_app', 'generic_api', 'http_basic_auth'])
+    expect(values).not.toContain('github_api')
+    expect(values).not.toContain('mtls_client_cert')
+    expect(values).not.toContain('aws_iam_workload_identity')
+
+    fireEvent.change(select, { target: { value: 'http_basic_auth' } })
+    expect(screen.getByLabelText(/Base URL/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Username \/ Email/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Password \/ API Token/i)).toBeInTheDocument()
   })
 
   it('does not toggle key masking when clicking the Private Key label text', () => {

@@ -213,7 +213,7 @@ def _resolve_stored_ssh_credential(
         return None, {"success": False, "error": "Credential lookup failed", "tool": tool_name}
     return {
             "password": cred_data.get("password"),
-            "private_key": cred_data.get("private_key"),
+            "private_key": cred_data.get("private_key") or cred_data.get("privateKey"),
             "username": cred_data.get("username"),
             "host": cred_data.get("host"),
             "port": cred_data.get("port"),
