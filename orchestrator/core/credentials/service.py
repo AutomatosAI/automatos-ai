@@ -752,6 +752,10 @@ class CredentialStore:
     ) -> CredentialTestResponse:
         from core.credentials.tester import has_real_test
 
+        if cred_type.name == "github_app" and credential.test_status == "expired":
+            from core.credentials.github_app_recheck import recheck_github_app
+
+            return await recheck_github_app(decrypted_data, source_kind=source_kind)
         if not has_real_test(cred_type.name):
             return self._untested_type_response(credential, cred_type, source_kind)
         return await self._perform_credential_test(cred_type, decrypted_data)

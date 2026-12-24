@@ -9,7 +9,8 @@ DNS-pinned HTTPS (``web_access.resolve_outbound_async(url, purpose="partner")``)
 - Enforces ``allowed_repositories`` unconditionally
 - Caches minted tokens for at most 45 minutes (2700s), isolated by tenant + credential + key fingerprint
 - Writes a fail-closed ``credential_audit_logs`` row before returning a token
-- Transitions the credential to ``expired`` (PRD-286 ``notify_expired``) on 401/403/404 revocation
+- Transitions the credential to ``expired`` (PRD-286 ``notify_expired``) on 401/403/404 revocation,
+  and takes the mark off when GitHub next grants a token
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import jwt
 
 from core.credentials.drivers.audit import (
     DriverAuditError,
+    clear_credential_expired,
     mark_credential_expired,
     record_driver_audit,
 )
@@ -41,6 +43,7 @@ EXPIRY_SAFETY_MARGIN_SECONDS = 120
 REQUEST_TIMEOUT_SECONDS = 15.0
 FORBIDDEN_PERMISSIONS = frozenset({"workflows"})
 REVOCATION_STATUS_CODES = frozenset({401, 403, 404})
+ACCEPTED_AGAIN_MESSAGE = "GitHub accepts this app again."
 
 
 class GitHubAppError(RuntimeError):
@@ -329,19 +332,45 @@ async def _handle_mint_response(
     )
 
 
+def _app_headers(app_id: str, private_key_pem: str) -> Dict[str, str]:
+    return {
+        "Authorization": f"Bearer {build_app_jwt(app_id, private_key_pem)}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Automatos-Connector/1.0",
+    }
+
+
+def _installation_id(raw: Any) -> str:
+    inst_id = str(raw or "").strip()
+    if not inst_id.isdigit():
+        raise GitHubAppError("GitHub App installation_id must be numeric.")
+    return inst_id
+
+
+async def check_installation(
+    fields: Mapping[str, Any], *, transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> None:
+    """Ask GitHub whether it accepts this App and installation. No token is minted; raises when it does not."""
+    base = normalize_api_base_url(fields.get("api_base_url"))
+    inst_id = _installation_id(fields.get("installation_id"))
+    headers = _app_headers(fields.get("app_id"), fields.get("private_key_pem"))
+    resp = await _send_github_request("GET", f"{base}/app/installations/{inst_id}", headers, None, transport)
+    if resp.status_code in REVOCATION_STATUS_CODES:
+        raise GitHubAppRevokedError(f"GitHub does not accept App installation {inst_id} (HTTP {resp.status_code}).")
+    if not 200 <= resp.status_code < 300:
+        raise GitHubAppError(f"GitHub could not check the App installation (HTTP {resp.status_code}).")
+    if resp.json().get("suspended_at"):
+        raise GitHubAppRevokedError(f"GitHub App installation {inst_id} is suspended on GitHub.")
+
+
 def _mint_request_payload(
     app_id: str,
     private_key_pem: str,
     repo_names: Tuple[str, ...],
     validated_perms: Mapping[str, str],
 ) -> Tuple[Dict[str, str], Dict[str, Any]]:
-    app_jwt = build_app_jwt(app_id, private_key_pem)
-    headers = {
-        "Authorization": f"Bearer {app_jwt}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "Automatos-Connector/1.0",
-    }
+    headers = _app_headers(app_id, private_key_pem)
     body: Dict[str, Any] = {"permissions": dict(validated_perms)}
     if repo_names:
         body["repositories"] = list(repo_names)
@@ -371,6 +400,7 @@ async def _mint_and_audit(
     )
     audit_meta = {"api_base_url": base, "repositories": list(repo_names), "permissions": minted.permissions, "cached": False}
     _audit_mint(db, credential, user_id=user_id, success=True, error_message=None, metadata=audit_meta)
+    clear_credential_expired(db, credential=credential, message=ACCEPTED_AGAIN_MESSAGE)
     return minted
 
 
@@ -394,9 +424,7 @@ async def mint_installation_token(
 ) -> MintedGitHubToken:
     """Mint (or return cached <=45 min) minimal-permission GitHub App installation token."""
     base = normalize_api_base_url(api_base_url)
-    inst_id = str(installation_id or "").strip()
-    if not inst_id.isdigit():
-        raise GitHubAppError("GitHub App installation_id must be numeric.")
+    inst_id = _installation_id(installation_id)
     validated_perms = _validate_permissions(permissions)
     repo_names = _normalize_repositories(
         repository, repositories, allowed_repositories, validated_perms,

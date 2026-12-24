@@ -19,8 +19,6 @@ from typing import Dict, Any, Optional, List, Sequence
 from uuid import UUID
 from datetime import datetime, timezone
 import time
-import re
-from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -589,78 +587,20 @@ class ComposioToolExecutor:
                         or 0
                     )
 
-                    # Build ranked suggestions from cache (generic, no app-specific mapping).
-                    dangerous_tokens = (
-                        "archive",
-                        "delete",
-                        "remove",
-                        "revoke",
-                        "clear",
-                        "close",
-                        "disable",
-                        "ban",
-                        "kick",
-                        "destroy",
-                        "drop",
-                        "purge",
-                        "terminate",
+                    # PRD-318 US-101: a near miss of a switched-off action is refused, not sent to the runner-up.
+                    from core.composio.action_match import nearest_action
+                    from core.composio.workspace_action_switches import disabled_actions_for_app, disabled_refusal
+
+                    match = nearest_action(
+                        self.db, app_name, raw_action, disabled_actions_for_app(self.db, workspace_id, app_name),
                     )
-
-                    def _tokenize(s: str) -> set[str]:
-                        s = (s or "").lower()
-                        # Split on underscores/hyphens too (GMAIL_LIST_EMAILS -> gmail list emails)
-                        s = re.sub(r"[^a-z0-9_\\s\\-]", " ", s)
-                        s = s.replace("-", " ").replace("_", " ")
-                        return {t for t in s.split() if t}
-
-                    req_tokens = _tokenize(raw_action)
-                    read_verbs = {"list", "get", "fetch", "search", "read", "retrieve", "lookup"}
-                    write_verbs = {"send", "post", "create", "update", "delete", "remove", "archive", "add", "set", "invite", "write"}
-                    req_kind = "read" if (req_tokens & read_verbs) else ("write" if (req_tokens & write_verbs) else "unknown")
-
-                    # PRD-318 US-101: never suggest or auto-map workspace switched-off actions.
-                    from core.composio.workspace_action_switches import (
-                        disabled_actions_for_app,
-                        is_action_disabled,
-                    )
-
-                    disabled_for_suggestions = disabled_actions_for_app(self.db, workspace_id, app_name)
-
-                    # Pull a bounded number of candidates for scoring.
-                    rows = (
-                        self.db.query(
-                            ComposioActionCache.action_name,
-                            ComposioActionCache.action_slug,
-                            ComposioActionCache.description,
-                        )
-                        .filter(ComposioActionCache.app_name == app_name)
-                        .limit(600)
-                        .all()
-                    )
-
-                    scored: list[tuple[int, float, str, str]] = []
-                    for name, slug, desc in rows:
-                        name = str(name or "")
-                        if not name:
-                            continue
-                        if is_action_disabled(disabled_for_suggestions, app_name, name, slug):
-                            continue
-                        hay = f"{name} {slug or ''} {desc or ''}"
-                        hay_l = hay.lower()
-                        if any(tok in hay_l for tok in dangerous_tokens):
-                            continue
-
-                        # Combined similarity: token overlap + sequence ratio.
-                        hay_tokens = _tokenize(hay)
-                        overlap = len(req_tokens & hay_tokens)
-                        ratio = SequenceMatcher(None, raw_action.lower(), name.lower()).ratio()
-                        scored.append((overlap, ratio, name, (desc or "")[:160]))
-
-                    scored.sort(key=lambda x: (-x[0], -x[1], x[2]))
-                    suggestions = [
-                        {"action": n, "description": d}
-                        for _, _, n, d in scored[:10]
-                    ]
+                    if match.switched_off:
+                        return {
+                            **disabled_refusal(app_name, match.switched_off.name),
+                            "data": None,
+                            "execution_time_ms": int((time.time() - start_time) * 1000),
+                        }
+                    suggestions = match.suggestions
 
                     examples_clause = ""
                     if suggestions:
@@ -668,16 +608,11 @@ class ComposioToolExecutor:
                         if examples:
                             examples_clause = f" Examples of mapped actions: {examples}"
 
-                    # Auto-map if top suggestion has high confidence (ratio > 0.7 AND token overlap > 0)
-                    auto_mapped_from: Optional[str] = None
-                    auto_selected_action: Optional[str] = None
-
-                    if scored and scored[0][0] > 0 and scored[0][1] > 0.7:
-                        auto_selected_action = scored[0][2]
-                        auto_mapped_from = raw_action
+                    if match.run:
+                        auto_selected_action = match.run.name
                         logger.info(
                             f"[composio_exec] Auto-mapped '{raw_action}' → '{auto_selected_action}' "
-                            f"(overlap={scored[0][0]}, ratio={scored[0][1]:.2f})"
+                            f"(overlap={match.run.overlap}, ratio={match.run.ratio:.2f})"
                         )
                         action_upper = auto_selected_action.upper()
                         # Re-query to get the mapped record for downstream use
