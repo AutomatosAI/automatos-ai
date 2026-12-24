@@ -71,13 +71,6 @@ def _notices(new_session, ws):
     return rows
 
 
-def _read_the_notices(new_session, ws):
-    s = new_session()
-    s.execute(text("UPDATE notifications SET read_at = NOW() WHERE workspace_id = CAST(:w AS uuid)"), {"w": ws})
-    s.commit()
-    s.close()
-
-
 def _playbook_timer(new_session, ws):
     from services.playbook_scheduler import PlaybookSchedulerService
 
@@ -128,7 +121,6 @@ def test_one_notice_per_outage_and_a_later_outage_gives_a_new_one(credit, new_se
         _on_the_loop(caller, new_session, ws)
     assert len(_notices(new_session, ws)) == 1
 
-    _read_the_notices(new_session, ws)
     credit.allowed = True
     assert _on_the_loop(_playbook_timer, new_session, ws) is False
     credit.allowed = False
@@ -144,6 +136,20 @@ def test_another_worker_sends_nothing_while_the_notice_is_unread(credit, new_ses
 
     assert _on_the_loop(caller, new_session, ws) is True
     assert len(_notices(new_session, ws)) == 1
+
+
+def test_a_recovery_that_cannot_mark_the_notice_read_still_lets_the_work_run(credit, new_session, ws, monkeypatch):
+    from core.database import database
+
+    _on_the_loop(_playbook_timer, new_session, ws)
+    credit.allowed = True
+
+    def no_session():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(database, "SessionLocal", no_session)
+
+    assert _on_the_loop(_scheduled_task, new_session, ws) is False
 
 
 def test_a_local_install_never_sends_it(credit, new_session, ws, monkeypatch):

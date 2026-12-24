@@ -4,8 +4,10 @@ The three timers (Playbook schedules, scheduled tasks and check-ins) ask :func:`
 place of the credit rule itself. It answers as the rule does, and the first refusal of an outage sends the
 workspace one notice. What may be paid for is the rule's alone (``services.credits.routing``).
 
-The memory is one set for the process, ready again once any timer finds the work allowed. A process that has not
-told the workspace (another web worker, or one just started) sends nothing while the notice is still unread.
+The memory is one set for the process, ready again once any timer finds the work allowed, which also marks the
+workspace's unread notice read: it is no longer true. A process that has not told the workspace (another web worker,
+or one just started) sends nothing while the notice is still unread. If a restart during an outage loses the memory
+and the old notice stays unread, the next outage may send nothing.
 """
 from __future__ import annotations
 
@@ -28,6 +30,10 @@ _UNREAD = text(
     "SELECT 1 FROM notifications WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event "
     "AND read_at IS NULL AND dismissed_at IS NULL LIMIT 1")
 
+_MARK_READ = text(
+    "UPDATE notifications SET read_at = NOW() WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event "
+    "AND read_at IS NULL AND dismissed_at IS NULL")
+
 # The workspaces already told of the outage they are in.
 _told: Set[str] = set()
 
@@ -41,11 +47,27 @@ def background_allowed_or_say(db: Any, workspace_id: Any) -> bool:
     from services.credits.routing import background_allowed
 
     allowed = background_allowed(db, workspace_id)
-    if allowed:
-        _told.discard(str(workspace_id))
-    else:
+    if not allowed:
         _say_once(str(workspace_id))
+    elif str(workspace_id) in _told:  # any other allowed run costs nothing
+        _told.discard(str(workspace_id))
+        _mark_read(str(workspace_id))
     return allowed
+
+
+def _mark_read(workspace_id: str) -> None:
+    """The outage is over: its notice, if still unread, is marked read, in a session of its own."""
+    try:
+        from core.database.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            db.execute(_MARK_READ, {"ws": workspace_id, "event": EVENT_TYPE})
+            db.commit()
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — a notice never stops or starts a run
+        logger.exception("[unpaid-work] the notice for workspace %s was not marked read", workspace_id)
 
 
 def _say_once(workspace_id: str) -> None:
