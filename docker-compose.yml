@@ -82,6 +82,10 @@
 #   override; orchestrator/tests/test_prd262_self_host_docs.py holds it to this file.
 # =============================================================================
 
+# Every container's log is capped: Docker's default driver keeps all of it, and a full
+# disk stops Postgres. Another driver goes in a compose override file.
+x-logging: &logging {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
 services:
   # ===========================================================================
   # PostgreSQL Database with pgvector
@@ -89,6 +93,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     container_name: automatos_postgres
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
@@ -119,6 +124,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: automatos_redis
+    logging: *logging
     restart: unless-stopped
     # PRD-70 FIX-05: Disable dangerous Redis commands to prevent data wipe if exposed.
     # Note: CONFIG rename breaks redis-cli CONFIG commands — acceptable for production.
@@ -167,6 +173,7 @@ services:
   minio-volume-owner:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: automatos_minio_volume_owner
+    logging: *logging
     restart: "no"
     user: "0:0"
     network_mode: none
@@ -208,6 +215,7 @@ services:
     # and Dependabot moves the digest weekly (.github/dependabot.yml, PRD-262).
     image: cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
     container_name: automatos_minio
+    logging: *logging
     restart: unless-stopped
     # No user: key. MinIO runs as the image's own user, uid 65532, never root
     # (PRD-262 US-041); minio-volume-owner, above, re-owns a volume root wrote first.
@@ -248,6 +256,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
     container_name: automatos_qdrant
+    logging: *logging
     restart: unless-stopped
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${QDRANT_PORT:-6333}:6333"
@@ -272,7 +281,11 @@ services:
       # and mounts the source, the entrypoint and the healthcheck.
       target: production
     container_name: automatos_backend
+    logging: *logging
     restart: unless-stopped
+    # A stopping backend gives open requests 5 s, its running jobs 4.5 s and the queued tool signals 5 s.
+    # Docker's own limit is 10 s; past this one it kills the backend.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -490,6 +503,7 @@ services:
       labels:
         org.opencontainers.image.revision: ${AUTOMATOS_REVISION:-unknown}
     container_name: automatos_frontend
+    logging: *logging
     restart: unless-stopped
     depends_on:
       backend:
@@ -542,7 +556,11 @@ services:
       labels:
         org.opencontainers.image.revision: ${AUTOMATOS_REVISION:-unknown}
     container_name: automatos_workspace_worker
+    logging: *logging
     restart: unless-stopped
+    # A stopping worker finishes the tasks and requests it runs, a clone among them, then exits.
+    # Docker's own limit is 10 s; past this one it kills the worker with whatever still runs.
+    stop_grace_period: 1m
     # PRD-280 US-201: the image starts as uid 1000; compose starts it as root on purpose. The
     # entrypoint then takes your deliverables folder's owner when uid 1000 cannot write it (a
     # Linux host whose user is another uid) and re-owns the volume, before it drops to the
@@ -644,6 +662,7 @@ services:
       context: ./services/media-render
       dockerfile: Dockerfile
     container_name: automatos_media_render
+    logging: *logging
     restart: unless-stopped
     profiles: ["media"]
     environment:
@@ -689,6 +708,7 @@ services:
     build:
       context: ./services/voice-tts
     container_name: automatos_voice_tts
+    logging: *logging
     restart: unless-stopped
     profiles: ["voice"]
     environment:
@@ -712,6 +732,7 @@ services:
   sandbox-runner:
     build: {context: ./services/sandbox-runner, dockerfile: Dockerfile}
     container_name: automatos_sandbox_runner
+    logging: *logging
     restart: unless-stopped
     profiles: ["sandbox"]
     group_add: ["${SANDBOX_DOCKER_GID:-0}"]
@@ -742,6 +763,7 @@ services:
   adminer:
     image: adminer:latest@sha256:037125c2bc4836b4917d4fd08a16f817eac2848778c4e9aab87a8340aef08dfd
     container_name: automatos_adminer
+    logging: *logging
     restart: unless-stopped
     profiles: ["all"]
     depends_on:
@@ -762,6 +784,7 @@ services:
   searxng:
     image: docker.io/searxng/searxng:latest@sha256:8bdd9aa136b2dc3b9332cf24714fa34a375b8a1949a1201ec900c24d7378596e
     container_name: automatos_searxng
+    logging: *logging
     restart: unless-stopped
     profiles: ["search"]
     environment:

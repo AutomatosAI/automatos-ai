@@ -58,18 +58,6 @@ PLAN_TOOLS = frozenset({"ExitPlanMode"})
 _PATH_KEYS = ("file_path", "notebook_path", "path")
 
 
-def subject_of_input(tool_input: Any) -> Optional[str]:
-    """The one thing a Claude tool call is about — a command, a path, a pattern.
-    Never the whole tool input."""
-    if not isinstance(tool_input, dict):
-        return None
-    for key in ("command", "file_path", "notebook_path", "path", "pattern", "url", "query"):
-        value = tool_input.get(key)
-        if value:
-            return str(value)[:200]
-    return None
-
-
 # ── settings + trust (Claude Code's own state) ──────────────────────────────
 
 def build_settings(preset: CliPreset, *, python: Optional[str] = None,
@@ -294,9 +282,9 @@ class ClaudeAdapter(PresetAdapter):
         the sandbox refuses to open. A dev-box session also reaches GitHub."""
         if self.sandbox is None or not self.sandbox.enabled:
             return None
-        from ..policy import platform_secret_roots  # policy imports the adapters' base
+        from ..policy import protected_platform_roots  # policy imports the adapters' base
         off_limits = (ctx.state_dir,) if ctx.state_dir else ()
-        return claude_settings(self.sandbox, secret_roots=platform_secret_roots(), off_limits=off_limits,
+        return claude_settings(self.sandbox, secret_roots=protected_platform_roots(), off_limits=off_limits,
                                github=ctx.dev_box)
 
     def prepare(self, ctx: LaunchContext) -> Prepared:
@@ -373,5 +361,5 @@ __all__ = [
     "MCP_SERVER_NAME", "MCP_TOOL_PREFIX", "SHELL_TOOLS", "SUBAGENT_TOOLS", "WEB_SUBAGENTS", "WEB_TOOLS",
     "build_mcp_config", "write_mcp_config",
     "build_settings", "claude_state_path", "has_completed_onboarding", "is_directory_trusted",
-    "read_claude_state", "record_directory_trust", "subject_of_input", "write_settings",
+    "read_claude_state", "record_directory_trust", "write_settings",
 ]

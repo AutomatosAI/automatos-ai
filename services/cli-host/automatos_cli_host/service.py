@@ -21,7 +21,13 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .config import HostConfig
+from .config import (
+    DEFAULT_ASK_TIMEOUT_SECONDS,
+    DEFAULT_POLL_SECONDS,
+    DEFAULT_SESSION_TIMEOUT_SECONDS,
+    DEFAULT_STARTUP_TIMEOUT_SECONDS,
+    HostConfig,
+)
 from .lifecycle import request_restart
 from .sandbox import DEFAULT_ALLOWED_DOMAINS, SessionSandbox
 
@@ -46,6 +52,18 @@ def _sandbox_argv(sandbox: SessionSandbox) -> List[str]:
     return [arg for domain in extra for arg in ("--session-allow-domain", domain)]
 
 
+def _loop_argv(cfg: HostConfig) -> List[str]:
+    """How long the host waits, where that is not the default, and how much it logs."""
+    timings = (
+        ("--session-timeout", cfg.session_timeout_seconds, DEFAULT_SESSION_TIMEOUT_SECONDS),
+        ("--ask-timeout", cfg.ask_timeout, DEFAULT_ASK_TIMEOUT_SECONDS),
+        ("--startup-timeout", cfg.startup_timeout_seconds, DEFAULT_STARTUP_TIMEOUT_SECONDS),
+        ("--poll-seconds", cfg.poll_seconds, DEFAULT_POLL_SECONDS),
+    )
+    argv = [arg for flag, value, default in timings if value != default for arg in (flag, str(value))]
+    return [*argv, "--verbose"] if cfg.verbose else argv
+
+
 def service_argv(cfg: HostConfig, passthrough: Optional[List[str]] = None) -> List[str]:
     """The exact command the service runs — the same host, same directories."""
     argv = [sys.executable, "-m", "automatos_cli_host", "--url", cfg.url, "--dir", str(cfg.state_dir), "--name", cfg.name]
@@ -68,6 +86,7 @@ def service_argv(cfg: HostConfig, passthrough: Optional[List[str]] = None) -> Li
     if cfg.dev_box:
         argv.append("--dev-box")
     argv += _sandbox_argv(cfg.session_sandbox)
+    argv += _loop_argv(cfg)
     argv += list(passthrough or [])
     return argv
 

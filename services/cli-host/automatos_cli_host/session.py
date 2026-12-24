@@ -48,7 +48,7 @@ from .brand_files import brand_files_note, write_brand_files
 from .config import HostConfig
 from .env import build_session_env, hook_pythonpath
 from .permission_modes import MODE_EDITS, MODE_PLAN, PLAN_EVENT, PLAN_WITH_OPERATOR, plan_text, save_plan, session_mode
-from .policy import PLAN_BASH_ALLOW, Decision, PolicyContext, bash_allowlist_from_config, decide, platform_secret_roots
+from .policy import PLAN_BASH_ALLOW, Decision, PolicyContext, bash_allowlist_from_config, decide, protected_platform_roots
 from .permission_request import PERMISSION_REQUEST_REJUDGE, AllowedCalls, request_of
 from .permission_request import answer as permission_answer
 from .ptyproc import KILL, TERMINATE, PtyChild
@@ -559,7 +559,7 @@ class Session:
             session_tools=tuple(session_tools.get("names") or ()) if session_tools else (),
             # F042: the platform's own .env / credential key and this host's state
             # (its token) are out of reach, whatever folder the ticket runs in.
-            secret_roots=platform_secret_roots(),
+            secret_roots=protected_platform_roots(),
             off_limits=(Path(self.cfg.state_dir).expanduser(),),
             dev_box=rules,
         )
@@ -732,11 +732,11 @@ class Session:
         if status == "error":
             # F083: the CLI's plan window closed. That is a pause — the ticket goes
             # back to the queue and the host stops claiming for this CLI — not a
-            # failed attempt, and never "check your key". An API error is judged by
-            # its own words alone: earlier output that mentions a limit is not one.
-            said = (self.turn_failure or "") if exit_reason == turn_end.API_ERROR else (
-                bytes(self.output_tail).decode("utf-8", "replace")[-4000:] + "\n" + (text or ""))
-            if exit_reason == turn_end.PARKED_AT_LIMIT or usage_limit.is_usage_limit(said):
+            # failed attempt, and never "check your key".
+            said = usage_limit.limit_words(
+                failure=(self.turn_failure or "") if exit_reason == turn_end.API_ERROR else None,
+                screen=tail[-4000:], parked=exit_reason == turn_end.PARKED_AT_LIMIT)
+            if said is not None:
                 until, known = usage_limit.pause(said, _local_now())
                 status, error, resets = "usage_limit", usage_limit.describe(self.cli, until, known), until.isoformat()
         files = [] if ungated else [*self.files_touched, *self._land_deliverables(cwd)]

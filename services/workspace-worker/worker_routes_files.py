@@ -7,6 +7,8 @@ route (``workspace_manager.SENSITIVE_NAMES``, F178).
 from __future__ import annotations
 
 import mimetypes
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from starlette.responses import FileResponse
 
@@ -15,6 +17,7 @@ from workspace_manager import SecurityError, is_sensitive_name
 
 MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
 MAX_DIR_ENTRIES = 500
+GREP_FAULT = 2    # grep's exit code for a pattern or a file it could not read
 
 # Language detection map (Monaco-compatible)
 _lang_map = {
@@ -32,8 +35,28 @@ _lang_map = {
 
 
 def _guess_language(filename: str) -> str:
-    from pathlib import Path as P
-    return _lang_map.get(P(filename).suffix.lower(), "plaintext")
+    return _lang_map.get(Path(filename).suffix.lower(), "plaintext")
+
+
+def _listed(item: Path, ws_dir: Path) -> List[Dict[str, Any]]:
+    """``item`` as the listing shows it; nothing when it was deleted since the folder was read.
+
+    A link whose target is missing, or that loops, is shown with the link's own details.
+    """
+    try:
+        stat = item.stat()
+    except OSError:
+        try:
+            stat = item.lstat()
+        except FileNotFoundError:
+            return []
+    return [{
+        "name": item.name,
+        "path": str(item.relative_to(ws_dir)),
+        "type": "directory" if item.is_dir() else "file",
+        "size": stat.st_size if item.is_file() else 0,
+        "modified_at": stat.st_mtime,
+    }]
 
 
 async def list_files_handler(request):
@@ -44,13 +67,12 @@ async def list_files_handler(request):
     even before any mission has run.
     """
     volume_path = worker_http_of(request).volume_path
-    from pathlib import Path as P
 
     ws_manager, refused = open_workspace(request)
     if refused is not None:
         return refused
     rel_path = request.query_params.get("path", ".")
-    ws_dir = P(volume_path) / ws_manager.workspace_id
+    ws_dir = Path(volume_path) / ws_manager.workspace_id
 
     try:
         target = ws_manager.resolve_safe_path(rel_path)
@@ -78,15 +100,7 @@ async def list_files_handler(request):
             if i >= MAX_DIR_ENTRIES:
                 truncated = True
                 break
-            stat = item.stat()
-            rel = str(item.relative_to(ws_dir))
-            entries.append({
-                "name": item.name,
-                "path": rel,
-                "type": "directory" if item.is_dir() else "file",
-                "size": stat.st_size if item.is_file() else 0,
-                "modified_at": stat.st_mtime,
-            })
+            entries.extend(_listed(item, ws_dir))
     except PermissionError:
         return json_response({"error": "Permission denied"}, status=403)
 
@@ -190,6 +204,24 @@ def _parse_grep_matches(stdout: str, max_results: int) -> list[dict]:
     return matches
 
 
+def _grep_failure(result: Dict[str, Any]) -> Optional[str]:
+    """Why a search found nothing it could vouch for, or None when its answer stands.
+
+    grep exits 0 with matches, 1 with none and 2 after a fault: a pattern it cannot read
+    (said on stderr) or a file it cannot open (kept quiet, and no reason to refuse the
+    search). Any other code is a search that was stopped. Matches already found are given.
+    """
+    if result.get("error"):
+        return str(result["error"])
+    exit_code = result.get("exit_code")
+    if exit_code in (0, 1) or result.get("stdout"):
+        return None
+    said = [line for line in str(result.get("stderr") or "").splitlines() if not line.startswith("grep: warning:")]
+    if exit_code == GREP_FAULT:
+        return "\n".join(said) or None
+    return "\n".join(said) or "The search was stopped before it finished"
+
+
 async def grep_handler(request):
     """GET /workspaces/{workspace_id}/files/grep — search file contents."""
     from executor import WorkspaceToolExecutor
@@ -208,15 +240,6 @@ async def grep_handler(request):
 
     executor = WorkspaceToolExecutor(ws_manager)
 
-    # Build grep command
-    cmd_parts = ["grep", "-rn"]
-    if include:
-        cmd_parts.extend(["--include", include])
-    cmd_parts.extend(["--", pattern, "."])
-
-    import shlex
-    cmd = " ".join(shlex.quote(p) for p in cmd_parts)
-
     try:
         search_target = ws_manager.resolve_safe_path(search_path)   # refuses a path outside the workspace
     except SecurityError:
@@ -225,9 +248,15 @@ async def grep_handler(request):
     if ws_manager.is_sensitive_path(search_target):
         return json_response({"error": "Access denied"}, status=403)
 
-    result = await executor.execute_command(cmd, timeout=30, cwd=search_path)
+    if not search_target.is_dir():
+        return json_response({"error": f"Not a directory: {search_path}"}, status=400)
+
+    result = await executor.search_files(pattern, include=include, path=search_path)
     if result.get("sandbox_unavailable"):
         return json_response(result, status=503)
+    failure = _grep_failure(result)
+    if failure:
+        return json_response({"error": failure}, status=400)
 
     stdout = result.get("stdout") or ""
     matches = _parse_grep_matches(stdout, max_results) if stdout else []

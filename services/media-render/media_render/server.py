@@ -24,7 +24,9 @@ without one (boot.token_problems).
 
 POST /render answers once the job is staged, spoken, mixed and checked. A
 composition `hyperframes check` refuses gets 422 with the findings and never
-renders. A bundle with a ``preview`` gets snapshot frames and a short reel
+renders. A caller that closes the connection before the answer (its own timeout)
+has its job dropped before the check, or before the render. A bundle with a
+``preview`` gets snapshot frames and a short reel
 instead of the full render (US-106), through the same check and the same
 slots. A checked job waits for a render slot: two at once overall, one per
 workspace, first come first served (lanes.py). Staging and the check have
@@ -83,6 +85,8 @@ SHA256_HEADER = "X-Content-SHA256"
 MANIFEST_HEADER = "X-C2PA-Manifest-Id"
 SOURCE_TYPE_HEADER = "X-Digital-Source-Type"
 JPEG_SUFFIX = ".jpg"
+# The error of a job whose caller hung up before POST /render answered.
+CALLER_GONE = "caller_gone"
 
 
 @dataclass
@@ -150,8 +154,16 @@ def _fail(state: ServiceState, job_id: str, code: str, message: str, detail: Opt
     return state.store.finish(job_id, FAILED, error=error)
 
 
-async def _prepare_and_check(state: ServiceState, job: Job) -> CheckOutcome:
-    """Stage, speak, mix and check the job inside the check lane."""
+def _require_caller(request: web.Request) -> None:
+    """Stop a job whose caller closed the connection. It never learned the job's id, so nobody
+    would fetch the file, and the job would hold its workspace's slot while a retry waits."""
+    if request.transport is None or request.transport.is_closing():
+        raise PipelineError(CALLER_GONE, "the caller closed the connection before the render was accepted", status=408)
+
+
+async def _prepare_and_check(state: ServiceState, job: Job, request: web.Request) -> CheckOutcome:
+    """Stage, speak, mix and check the job inside the check lane, while its caller is there to
+    be answered: looked at when the job's turn comes, and again once it is checked."""
     granted = state.check_lane.submit(job.id, job.workspace_id)
     try:
         await granted
@@ -162,7 +174,10 @@ async def _prepare_and_check(state: ServiceState, job: Job) -> CheckOutcome:
             state.check_lane.release(job.workspace_id)
         raise
     try:
-        return await state.pipeline.prepare_and_check(job)
+        _require_caller(request)
+        outcome = await state.pipeline.prepare_and_check(job)
+        _require_caller(request)
+        return outcome
     finally:
         state.check_lane.release(job.workspace_id)
 
@@ -263,7 +278,7 @@ async def post_render(request: web.Request) -> web.Response:
     job = state.store.create(bundle)
     logger.info("render %s accepted for workspace %s (%s)", job.id, bundle.workspace_id, bundle.reference or "-")
     try:
-        outcome = await _prepare_and_check(state, job)
+        outcome = await _prepare_and_check(state, job, request)
     except PipelineError as exc:
         remove_working_files(_fail(state, job.id, exc.code, str(exc), exc.detail), keep_outputs=False)
         return _error(exc.status, exc.code, str(exc), id=job.id)

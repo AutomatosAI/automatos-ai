@@ -198,6 +198,62 @@ def test_the_render_queue_is_first_come_first_served_across_workspaces(settings)
     asyncio.run(go())
 
 
+class HeldCheck(StubPipeline):
+    """Each check holds the check lane until its ``check:<reference>`` gate opens."""
+
+    async def prepare_and_check(self, job):
+        outcome = await super().prepare_and_check(job)
+        await self.gate(f"check:{job.bundle.reference}").wait()
+        return outcome
+
+
+async def hang_up(client, request):
+    """Drop ``request`` as a caller's timeout does, once the service has seen the connection close."""
+    server = client.server.runner.server
+    # The test server cancels a handler whose caller left; web.run_app, which runs the service, does not.
+    server.handler_cancellation = False
+    open_connections = len(server.connections)
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+    await settle(lambda: len(server.connections) < open_connections)
+
+
+def test_a_caller_that_hung_up_while_waiting_is_neither_checked_nor_rendered(settings):
+    async def go():
+        pipeline = HeldCheck()
+        async with serve(replace(settings, max_concurrent_checks=1), pipeline) as client:
+            store = client.app[STATE].store
+            first = asyncio.create_task(post(client, bundle("ws-a", reference="first")))
+            await settle(lambda: pipeline.checked == ["first"])
+            second = asyncio.create_task(post(client, bundle("ws-b", reference="second")))
+            await settle(lambda: store.active_count("ws-b") == 1)
+            await hang_up(client, second)
+            pipeline.gate("check:first").set()
+            assert (await first)[0] == 202
+            await settle(lambda: store.active_count("ws-b") == 0)
+            assert pipeline.checked == ["first"], "nobody would fetch the second render"
+            pipeline.gate("first").set()
+            await settle(lambda: "first" in pipeline.started and not pipeline.running)
+            assert pipeline.started == ["first"]
+
+    asyncio.run(go())
+
+
+def test_a_caller_that_hung_up_during_the_check_gets_no_render(settings):
+    async def go():
+        pipeline = HeldCheck()
+        async with serve(settings, pipeline) as client:
+            store = client.app[STATE].store
+            only = asyncio.create_task(post(client, bundle("ws-a", reference="only")))
+            await settle(lambda: pipeline.checked == ["only"])
+            await hang_up(client, only)
+            pipeline.gate("check:only").set()
+            await settle(lambda: store.active_count("ws-a") == 0)
+            assert pipeline.started == []
+
+    asyncio.run(go())
+
+
 def test_bad_requests_are_refused_before_any_work(settings):
     async def go():
         pipeline = StubPipeline()

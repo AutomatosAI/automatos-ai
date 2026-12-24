@@ -54,13 +54,6 @@ def save_host_identity(path: Path, *, host_id: str, token: str, workspace_id: st
     _write_private_json(path, {"host_id": host_id, "token": token, "workspace_id": workspace_id, "url": url})
 
 
-def forget_host_identity(path: Path) -> None:
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-
-
 # ── allowlist ────────────────────────────────────────────────────────────────
 
 def load_allowlist(path: Path) -> List[str]:
@@ -96,3 +89,9 @@ def load_process_table(path: Path) -> Dict[str, Dict[str, Any]]:
 
 def save_process_table(path: Path, table: Dict[str, Dict[str, Any]]) -> None:
     _write_private_json(path, table)
+
+
+# ── results the backend refused ──────────────────────────────────────────────
+
+def save_refused_result(path: Path, payload: Dict[str, Any]) -> None:
+    _write_private_json(path, payload)

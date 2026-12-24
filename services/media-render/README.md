@@ -182,6 +182,8 @@ Adding a track is the owner's call (PRD-251 open question 5): add its entry with
 
 **Admission** comes before the queue. A job counts from the moment `POST /render` accepts it until it ends, whether it is checking, queued or rendering. The service holds at most `MEDIA_RENDER_MAX_ACTIVE_JOBS` of them (past it, 503 `busy`), and one workspace at most `MEDIA_RENDER_MAX_ACTIVE_JOBS_PER_WORKSPACE` (past it, 429 `workspace_busy` for that workspace alone), so one workspace's burst never takes every slot and shuts the others out (P251W1-RVW-4). The orchestrator waits out either one for its `Retry-After`, within the render's deadline (`core/media_render_client.submit_when_free`).
 
+**A caller that hangs up** before `POST /render` answers (its timeout passed while the job waited for the check) never learned the job's id. Its job is dropped when its turn to be checked comes, or after the check if that was already running, and never renders.
+
 Staging and the check run in their own lane, `MEDIA_RENDER_MAX_CONCURRENT_CHECKS`.
 
 ## The media assets image

@@ -155,6 +155,43 @@ def test_a_grant_opens_a_shell_in_the_directory_and_the_output_streams_back(tmp_
         server.stop()
 
 
+def _output_until(s: socket.socket, marker: bytes, seconds: float) -> bytes:
+    """What the terminal printed until ``marker`` stood on a line of its own, the socket closed or time ran out."""
+    reader, seen, deadline = ts.FrameReader(), b"", time.time() + seconds
+    while not re.search(rb"(^|\n)" + marker + rb"\r?\n", seen) and time.time() < deadline:
+        try:
+            data = s.recv(65536)
+        except socket.timeout:
+            continue
+        if not data:
+            break
+        seen += b"".join(payload for opcode, payload in reader.feed(data) if opcode == ts.OPCODE_BINARY)
+    return seen
+
+
+def test_a_terminal_that_keeps_printing_stays_open_and_a_silent_one_times_out(tmp_path):
+    """Only keystrokes counted: a session at work was killed at the idle limit because its
+    operator watched without typing."""
+    server = ts.TerminalServer([str(tmp_path)], str(tmp_path), shell="/bin/sh", idle_timeout=3)
+    port = server.start()
+    try:
+        server.admit([{"token": "busy", "cwd": str(tmp_path), "expires_at": time.time() + 60}])
+        s = _handshake(port, "busy")
+        assert _read_response(s).startswith(b"HTTP/1.1 101")
+        s.settimeout(1)
+        work = b"for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo tick; sleep 0.5; done; echo WORK_DONE\r"
+        s.sendall(_client_frame(work, ts.OPCODE_BINARY))
+        seen = _output_until(s, b"WORK_DONE", 30)            # 6 s of work with nothing typed
+        assert re.search(rb"(^|\n)WORK_DONE\r?\n", seen), seen
+        deadline = time.time() + 15
+        while server.active and time.time() < deadline:      # now silent at its prompt
+            time.sleep(0.1)
+        assert server.active == 0
+        s.close()
+    finally:
+        server.stop()
+
+
 def test_an_unknown_or_reused_grant_and_a_foreign_origin_are_refused(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()

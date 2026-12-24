@@ -11,6 +11,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
+from automatos_cli_host import state
 from automatos_cli_host.config import HostConfig
 from automatos_cli_host.host import Host, HostRefused
 
@@ -149,6 +150,32 @@ def test_once_cycle_pairs_claims_runs_and_reports(short_tmp, fake_home, env_clea
     pair_call = next(c for c in backend.calls if c[1].endswith("/pair"))
     assert set(pair_call[2]) == {"code", "name", "capabilities"}
     assert (short_tmp / "state" / "sessions.json").read_text().strip() == "{}"  # table cleared
+
+
+def test_the_host_announces_every_folder_it_allows_and_its_terminal_opens_in_the_default_root(
+        short_tmp, fake_home, env_clean):
+    """Only this run's --allow folders were announced, so a folder saved by an earlier run
+    was refused in Settings; and the terminal took the first folder as its default root."""
+    base = short_tmp.resolve()
+    earlier, now, deliverables = base / "a-earlier", base / "b-now", base / "deliverables"
+    for folder in (earlier, now, deliverables):
+        folder.mkdir()
+    backend = FakeBackend(now)
+    cfg = _cfg(short_tmp, backend.url, allow_dirs=[now], default_root=deliverables)
+    state.save_allowlist(cfg.allowlist_path, [str(earlier)])
+    host = Host(cfg)
+    try:
+        host.prepare()
+        everything = {str(earlier), str(now), str(deliverables)}
+        paired = next(c for c in backend.calls if c[1].endswith("/pair"))
+        assert set(paired[2]["capabilities"]["allow_dirs"]) == everything
+        assert set(host.capabilities()["allow_dirs"]) == everything
+        assert host.terminal.default_root == host.default_root == str(deliverables)
+    finally:
+        host.hooks.stop()
+        if host.terminal is not None:
+            host.terminal.stop()
+        backend.close()
 
 
 def test_a_cluster_backend_gets_the_sessions_files_before_the_result(short_tmp, fake_home, env_clean, monkeypatch):

@@ -271,10 +271,12 @@ def test_codex_rollout_reader_takes_the_last_cumulative_record(tmp_path):
     ]
     p.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
     u = read_rollout_usage(p)
-    assert u["input_tokens"] == 30 and u["output_tokens"] == 8 and u["total_tokens"] == 38   # the last cumulative, never a sum
+    # the last cumulative, never a sum; its 30 input tokens include the 12 cached ones, booked apart
+    assert u["input_tokens"] == 18 and u["output_tokens"] == 8 and u["total_tokens"] == 26
     assert u["cache_read_input_tokens"] == 12 and u["reasoning_output_tokens"] == 4
     assert u["model"] == "gpt-5.5-mini" and u["assistant_messages"] == 2
-    assert u["per_model"]["gpt-5.5"]["input_tokens"] == 10 and u["per_model"]["gpt-5.5-mini"]["input_tokens"] == 20
+    assert u["per_model"]["gpt-5.5"]["input_tokens"] == 8 and u["per_model"]["gpt-5.5-mini"]["input_tokens"] == 10
+    assert u["per_model"]["gpt-5.5"]["cache_read_input_tokens"] == 2 and u["per_model"]["gpt-5.5-mini"]["cache_read_input_tokens"] == 10
     assert "usd" not in json.dumps(u)
     assert last_agent_message(p) == "final answer"
     assert find_rollout(home, "abc") == p and find_rollout(home, "zzz") is None

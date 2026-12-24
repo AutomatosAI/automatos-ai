@@ -32,7 +32,6 @@ and are copied into the private directory before git reads them.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import shutil
@@ -41,6 +40,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from bounded_process import run_bounded
 from worker_config import sandbox_git_transfer_max_bytes
 from workspace_manager import CREDENTIAL_GITCONFIG, CREDENTIAL_SSH_DIR, WorkspaceManager
 
@@ -104,21 +104,16 @@ async def run_host_git(
 ) -> Dict[str, object]:
     """Run hardened git on the worker; never raises for a git failure (exit code says)."""
     ws.private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    proc = await asyncio.create_subprocess_exec(
-        *hardened_git_argv(args, allow_local=allow_local),
-        cwd=str(ws.private_root), env=hardened_git_env(ws),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    done = await run_bounded(
+        hardened_git_argv(args, allow_local=allow_local),
+        cwd=str(ws.private_root), env=hardened_git_env(ws), timeout=timeout,
     )
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+    if done.timed_out:
         return {"exit_code": -1, "stdout": "", "stderr": f"git timed out after {timeout}s"}
     return {
-        "exit_code": proc.returncode,
-        "stdout": out[:_MAX_GIT_OUTPUT].decode("utf-8", errors="replace"),
-        "stderr": err[:_MAX_GIT_OUTPUT].decode("utf-8", errors="replace"),
+        "exit_code": done.exit_code,
+        "stdout": done.stdout[:_MAX_GIT_OUTPUT].decode("utf-8", errors="replace"),
+        "stderr": done.stderr[:_MAX_GIT_OUTPUT].decode("utf-8", errors="replace"),
     }
 
 

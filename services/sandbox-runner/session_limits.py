@@ -100,7 +100,7 @@ async def reap_idle_sessions(backend: Any, tracker: WorkspaceSessionTracker) -> 
     for session_id in tracker.idle_sessions():
         try:
             await backend.destroy_session(session_id)
-        except (RuntimeError, ValueError):
+        except Exception:  # a network or OS error too: the reaper must outlive any one session
             logger.exception("Idle teardown of sandbox session %s failed; retrying next pass", session_id)
             continue
         tracker.forget(session_id)

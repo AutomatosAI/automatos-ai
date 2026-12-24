@@ -70,6 +70,12 @@ spec:
             - name: HOME
               value: /home/automatos
             {{- end }}
+            {{- if not (hasKey .Values.config "UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN") }}
+            # Seconds a stopping API gives open connections. The browser's event streams never close by themselves:
+            # without a limit the pod is killed waiting for them, before its running jobs are ended.
+            - name: UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN
+              value: "5"
+            {{- end }}
             # Last, so a `config` entry of the same name cannot turn it off.
             - name: AUTOMATOS_SKIP_MIGRATIONS
               value: "true"

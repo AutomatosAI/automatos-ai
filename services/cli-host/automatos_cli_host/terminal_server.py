@@ -50,7 +50,21 @@ from .session import assert_args_honour_invariant
 from .transcript import empty_usage, usage_delta
 
 
-def _pump_output(proc: PtyChild, conn: socket.socket, closed: threading.Event) -> None:
+class _Activity:
+    """When a terminal last did something: the operator typed, or its program printed.
+    The input and the output threads both mark it."""
+
+    def __init__(self) -> None:
+        self._last = time.monotonic()
+
+    def mark(self) -> None:
+        self._last = time.monotonic()
+
+    def idle_seconds(self) -> float:
+        return time.monotonic() - self._last
+
+
+def _pump_output(proc: PtyChild, conn: socket.socket, closed: threading.Event, activity: _Activity) -> None:
     """The terminal's output to the operator's socket, until either side ends."""
     try:
         while not closed.is_set():
@@ -60,6 +74,7 @@ def _pump_output(proc: PtyChild, conn: socket.socket, closed: threading.Event) -
                 break
             if not chunk:
                 break
+            activity.mark()
             try:
                 conn.sendall(encode_frame(chunk, OPCODE_BINARY))
             except OSError:
@@ -540,10 +555,11 @@ class TerminalServer:
                 launched: Optional[Dict[str, Any]]) -> None:
         proc = spawn_on_pty(command, cwd=cwd, env=self._bridge_env(grant, launched), rows=DEFAULT_ROWS, cols=DEFAULT_COLS)
         self._opened(proc, cwd, grant, launched)
-        closed = threading.Event()
-        threading.Thread(target=_pump_output, args=(proc, conn, closed), daemon=True, name="automatos-terminal-out").start()
+        closed, activity = threading.Event(), _Activity()
+        threading.Thread(target=_pump_output, args=(proc, conn, closed, activity), daemon=True,
+                         name="automatos-terminal-out").start()
         try:
-            self._pump_input(conn, proc, closed, cwd)
+            self._pump_input(conn, proc, closed, cwd, activity)
         finally:
             closed.set()
             self._closed(conn, proc, cwd, grant, launched)
@@ -568,13 +584,14 @@ class TerminalServer:
         else:
             log.info("terminal opened in %s (pid %s%s)", cwd, proc.pid, f", ticket {grant.task_id}" if grant.task_id else "")
 
-    def _pump_input(self, conn: socket.socket, proc: PtyChild, closed: threading.Event, cwd: Path) -> None:
-        """The operator's keystrokes and resizes into the terminal, until it closes, idles out or exits."""
+    def _pump_input(self, conn: socket.socket, proc: PtyChild, closed: threading.Event, cwd: Path,
+                    activity: _Activity) -> None:
+        """The operator's keystrokes and resizes into the terminal, until it closes, exits or
+        idles out: nothing typed and nothing printed, so a session at work stays open."""
         reader = FrameReader()
         conn.settimeout(1.0)
-        last_input = time.time()
         while not closed.is_set() and proc.poll() is None:
-            if time.time() - last_input > self._idle_timeout:
+            if activity.idle_seconds() > self._idle_timeout:
                 log.info("terminal in %s idle for %ss — closing", cwd, int(self._idle_timeout))
                 return
             try:
@@ -586,7 +603,7 @@ class TerminalServer:
             if not data:
                 return
             if self._apply_frames(reader.feed(data), conn, proc, closed):
-                last_input = time.time()
+                activity.mark()
 
     def _apply_frames(self, frames, conn: socket.socket, proc: PtyChild, closed: threading.Event) -> bool:
         """Apply the frames that arrived; True when any of them was the operator's input."""

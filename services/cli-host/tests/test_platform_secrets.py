@@ -134,5 +134,5 @@ def test_without_secret_roots_nothing_changes_for_bash(layout):
 
 
 def test_this_host_finds_the_checkout_it_runs_from():
-    [root] = policy.platform_secret_roots()
+    [root] = policy.protected_platform_roots()
     assert (root / "orchestrator").is_dir() and (root / "services" / "cli-host").is_dir()

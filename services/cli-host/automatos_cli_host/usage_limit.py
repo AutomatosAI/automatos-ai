@@ -36,6 +36,23 @@ _LIMIT = re.compile(
     r"|\"subtype\"\s*:\s*\"[^\"]*(?:error[^\"]*limit|rate_limit)",
     re.IGNORECASE,
 )
+# The same limits in the CLIs' own full sentences and reason codes. A session's terminal
+# also shows what the model wrote and what its tools printed, where "rate limit" is often
+# the subject of the work, so only these are read as a limit there; a quoted sentence is
+# text about a limit, not the notice.
+_NOTICE = re.compile(
+    r"(?<![\"'“‘`])\byou(?:['’]ve|\s+have)\s+(?:"
+    r"(?:hit|reached)\s+your\s+(?:[\w'’-]+\s+){0,3}limit\b"
+    r"|been\s+rate\s+limited\s+on\s+the\s+current\s+model"
+    r"|run\s+out\s+of\s+(?:your\s+)?(?:included\s+)?AI\s+credits"
+    r"|used\s+your\s+included\s+AI\s+credits"
+    r"|exhausted\s+your\s+quota\s+on\s+this\s+model)"
+    r"|(?<![\"'“‘`])\byour\s+session\s+rate\s+limit\s+was\s+reached"
+    r"|\b(?:usage|hour|weekly)\s+limit\s+reached\b.{0,80}?\bresets?\s+(?:at\s+)?(?:[a-z]{3,9}\s+)?\d"
+    r"|\bAPI\s+Error:\s*(?:429|529)\b"
+    r"|(?<![A-Za-z0-9])(?:MODEL|STOP_REASON)_(?:QUOTA_EXHAUSTED|RATE_LIMITED)(?![A-Za-z0-9_])",
+    re.IGNORECASE | re.DOTALL,
+)
 _TRY_AGAIN = re.compile(r"try again in\s+(\d+)\s*(minute|min|hour|hr)", re.IGNORECASE)
 # Claude Code's weekly limit names the day as well ("resets Nov 20, 9am (Europe/Berlin)").
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -76,6 +93,21 @@ RECHECK_SECONDS = 15 * 60
 
 def is_usage_limit(text: str) -> bool:
     return bool(text) and bool(_LIMIT.search(text) or is_parked(text))
+
+
+def is_limit_notice(screen: str) -> bool:
+    """A session's terminal shows its CLI's own notice that the usage window closed."""
+    return bool(screen) and bool(_NOTICE.search(_ESCAPES.sub(" ", screen)) or is_parked(screen))
+
+
+def limit_words(*, failure: Optional[str], screen: str, parked: bool) -> Optional[str]:
+    """The words that say why a failed turn was a closed usage window, or ``None`` when it
+    was not one. ``failure`` is the API error that ended the turn, judged by its own words
+    alone; any other end is judged by ``screen``, the end of the terminal's output, unless
+    the host already saw the CLI ``parked`` at its limit."""
+    if failure is not None:
+        return failure if is_usage_limit(failure) else None
+    return screen if parked or is_limit_notice(screen) else None
 
 
 def is_parked(text: str) -> bool:
