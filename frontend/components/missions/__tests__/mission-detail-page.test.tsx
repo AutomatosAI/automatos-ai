@@ -19,7 +19,7 @@ const storeMock = vi.hoisted(() => ({
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
 const saveMock = vi.hoisted(() => ({
-  answer: { template_id: 'mission-weekly', playbook_id: 42, name: 'Weekly', task_count: 1 } as Record<string, unknown>,
+  answer: {} as Record<string, unknown>,
 }))
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
@@ -223,8 +223,11 @@ function saveAsPlaybook() {
   fireEvent.click(screen.getByRole('button', { name: 'Save Playbook' }))
 }
 
+const SAVED = { template_id: 'mission-weekly', playbook_id: 42, name: 'Weekly', task_count: 1, steps_without_agent: [] }
+
 describe('saving a Mission as a Playbook', () => {
   beforeEach(() => {
+    saveMock.answer = SAVED
     toastMock.success.mockReset()
     nav.push.mockReset()
   })
@@ -239,5 +242,14 @@ describe('saving a Mission as a Playbook', () => {
     expect(options.action.label).toBe('Open Playbook')
     options.action.onClick()
     expect(nav.push).toHaveBeenCalledWith('/assignments?tab=playbooks&id=42')
+  })
+
+  it('names the steps left without an agent', () => {
+    saveMock.answer = { ...SAVED, task_count: 4, steps_without_agent: [2, 3] }
+    render(<MissionDetailPage missionId="mission-123" />)
+    saveAsPlaybook()
+
+    const [, options] = toastMock.success.mock.calls[0]
+    expect(options.description).toBe('Steps 2 and 3 have no agent. Choose one for each before you run it.')
   })
 })

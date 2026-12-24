@@ -1247,6 +1247,7 @@ class SaveAsRoutineResponse(BaseModel):
     playbook_id: int
     name: str
     task_count: int
+    steps_without_agent: List[int]
 
 
 @router.post("/{mission_id}/save-as-routine", status_code=201, dependencies=[Depends(require_workspace_permission("missions:create"))])
@@ -1262,8 +1263,7 @@ def save_as_routine(
 
     try:
         made = {"name": body.name, "description": body.description, "tags": body.tags or [],
-                # F133: the person who saved it; its later edits are checked against them.
-                "created_by": ctx.user.id or "unknown", "created_by_user_id": resolve_user_pk(db, ctx)}
+                "created_by": ctx.user.id or "unknown", "created_by_user_id": resolve_user_pk(db, ctx)}  # F133: saver
         saved = save_mission_as_playbook(db, ctx.workspace_id, mission_id, made)
         if not saved.get("success"):
             raise HTTPException(status_code=saved["status"], detail=saved["error"])

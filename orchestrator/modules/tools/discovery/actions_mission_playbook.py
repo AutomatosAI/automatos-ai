@@ -10,7 +10,7 @@ def register_mission_playbook_actions(registry: ActionRegistry) -> None:
         name="platform_save_mission_as_playbook",
         description=(
             "Save a completed Mission as a reusable Playbook: its steps and their order become the Playbook's "
-            "steps, with the Mission's goal turned into a {goal} input. Give the Playbook a name, and optionally "
+            "steps, with the Mission's goal turned into a {{goal}} input. Give the Playbook a name, and optionally "
             "a description and tags."
         ),
         category="playbooks",

@@ -5,7 +5,7 @@ workspace with a completed Mission of its own:
 
 - a key holding playbooks:write and missions:read saves the completed Mission as a Playbook recorded as the key's
   (``created_by`` its ``sdk:<key id>``, no person), with the service's fixed run settings, the Mission's steps in
-  order and its goal as ``{goal}``;
+  order and its goal as ``{{goal}}``;
 - without missions:read it is refused, and nothing is saved;
 - a running Mission, another workspace's Mission, a 256-character name and a step prompt longer than a key's
   Playbook step are refused, and nothing is saved;
@@ -24,6 +24,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 
+from core.models.core import Agent
 from modules.tools.discovery.handlers_mission_playbook import NUMBER_NEEDS_TASKS
 from modules.tools.discovery.mission_playbook_key_writes import NEEDS_MISSIONS_READ
 from services.mission_to_playbook import DEFAULT_DESCRIPTION, EXECUTION_CONFIG, NO_TASKS, NOT_COMPLETED, NOT_FOUND
@@ -36,7 +37,7 @@ SAVE = "platform_save_mission_as_playbook"
 SAVER = ("mcp:connect", "playbooks:write", "missions:read")
 WITH_TASKS = SAVER + ("tasks:read",)
 NO_MISSIONS = ("mcp:connect", "playbooks:write")
-TABLES = ("tool_execution_logs", "workflow_recipes", "board_tasks", "orchestration_runs", "sdk_api_keys")
+TABLES = ("tool_execution_logs", "workflow_recipes", "agents", "board_tasks", "orchestration_runs", "sdk_api_keys")
 STEPS = (("Draft the offer", "completed", None), ("Agree the salary", "completed", None))
 PLAYBOOKS = "SELECT count(*) FROM workflow_recipes WHERE workspace_id = CAST(:w AS uuid)"
 ROW = ("SELECT name, created_by, created_by_user_id, execution_config, inputs, steps, tags, schedule_config "
@@ -116,7 +117,7 @@ def test_a_key_saves_a_completed_mission_as_a_playbook_recorded_as_the_keys(floo
     assert (row["created_by"], row["created_by_user_id"]) == (principal, None)
     assert row["execution_config"] == EXECUTION_CONFIG and row["schedule_config"] in (None, {})
     assert list(row["inputs"]) == ["goal"] and row["tags"] == ["hiring"]
-    assert [step["prompt_template"] for step in row["steps"]] == ["Write up the offer for: {goal}"] * 2
+    assert [step["prompt_template"] for step in row["steps"]] == ["Write up the offer for: {{goal}}"] * 2
 
 
 def test_without_missions_read_a_key_is_refused(floor):
@@ -195,6 +196,111 @@ def test_on_a_persons_chat_the_save_is_owner_only_and_its_card_names_the_mission
     assert lines[1:] == ["- playbook: Chef", "- tags: hiring"]
 
 
+def _agent(floor, workspace_id, name, status="active"):
+    s = floor.new_session()
+    try:
+        agent = Agent(name=name, agent_type="custom", status=status, workspace_id=UUID(workspace_id))
+        s.add(agent)
+        s.commit()
+        return agent.id
+    finally:
+        s.close()
+
+
+def _staff(floor, *agent_ids):
+    """Each step of the completed Mission, in order, assigned to the next of ``agent_ids``."""
+    s = floor.new_session()
+    try:
+        for sequence, agent_id in enumerate(agent_ids, 1):
+            s.execute(text("UPDATE orchestration_tasks SET assigned_agent_id = :a WHERE run_id = CAST(:r AS uuid) "
+                           "AND sequence_number = :n"), {"a": agent_id, "r": floor.done, "n": sequence})
+        s.commit()
+    finally:
+        s.close()
+
+
+def _delete_agent(floor, agent_id):
+    s = floor.new_session()
+    try:
+        s.execute(text("DELETE FROM agents WHERE id = :a"), {"a": agent_id})
+        s.commit()
+    finally:
+        s.close()
+
+
+def _saved(floor, name="Chef"):
+    from modules.tools.discovery.handlers_mission_playbook import save_mission_as_playbook
+
+    s = floor.new_session()
+    try:
+        answer = asyncio.run(save_mission_as_playbook(s, UUID(floor.ws), {"mission_id": floor.done, "name": name}))
+    finally:
+        s.close()
+    assert answer["success"] is True, answer
+    return answer
+
+
+def test_the_steps_keep_their_agents_and_the_playbook_runs_with_no_edit(floor):
+    from api.playbook_run_start import runnable_playbook
+    from core.services.playbook_inputs import contract_of, missing_inputs, with_defaults
+
+    cook, host = _agent(floor, floor.ws, "Cook"), _agent(floor, floor.ws, "Host")
+    _staff(floor, cook, host)
+
+    answer = _saved(floor)
+
+    assert answer["steps_without_agent"] == []
+    assert [step["agent_id"] for step in _row(floor, answer["playbook_id"])["steps"]] == [cook, host]
+    s = floor.new_session()
+    try:
+        playbook = runnable_playbook(s, UUID(floor.ws), str(answer["playbook_id"]))
+        contract = contract_of(playbook)
+        assert missing_inputs(contract, with_defaults(contract, {})) == []
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("whose, status", [("ws", "inactive"), ("ws", "paused"), ("other", "active"),
+                                           ("deleted", "active")])
+def test_an_agent_that_is_not_active_here_is_not_kept_and_its_step_is_named(floor, whose, status):
+    cook = _agent(floor, floor.ws, "Cook")
+    gone = _agent(floor, floor.ws if whose == "deleted" else getattr(floor, whose), "Gone", status)
+    _staff(floor, cook, gone)
+    if whose == "deleted":
+        _delete_agent(floor, gone)
+
+    answer = _saved(floor)
+
+    assert answer["steps_without_agent"] == [2]
+    assert [step["agent_id"] for step in _row(floor, answer["playbook_id"])["steps"]] == [cook, None]
+
+
+def test_steps_a_new_plan_replaced_are_left_out(floor):
+    s = floor.new_session()
+    try:
+        s.execute(text("UPDATE orchestration_tasks SET state = 'skipped', failure_reason_code = 'replaced_by_replan' "
+                       "WHERE run_id = CAST(:r AS uuid) AND sequence_number = 1"), {"r": floor.done})
+        s.commit()
+    finally:
+        s.close()
+
+    answer = _saved(floor)
+
+    assert (answer["task_count"], answer["steps_without_agent"]) == (1, [1])
+    assert [step["order"] for step in _row(floor, answer["playbook_id"])["steps"]] == [1]
+
+
+def test_the_goal_fills_the_prompt_and_is_the_inputs_default(floor):
+    from core.services.playbook_placeholders import fill_step_placeholders
+
+    row = _row(floor, _saved(floor)["playbook_id"])
+
+    goal = "Hire the new head chef 101"
+    assert row["inputs"] == {"goal": {"type": "string", "required": True, "default": goal}}
+    filled = fill_step_placeholders(row["steps"][0]["prompt_template"], {"goal": goal})
+    assert filled == f"Write up the offer for: {goal}"
+
+
 def test_the_rest_route_answers_as_before(floor, monkeypatch):
     from api.missions import SaveAsRoutineRequest, save_as_routine
 
@@ -206,6 +312,7 @@ def test_the_rest_route_answers_as_before(floor, monkeypatch):
     finally:
         s.close()
     assert (saved.template_id, saved.name, saved.task_count) == ("mission-chef-w4b-route", "Chef W4B route", 2)
+    assert saved.steps_without_agent == [1, 2]  # the seeded Mission's steps were never staffed
     s = floor.new_session()
     try:
         row = s.execute(text("SELECT created_by, tags FROM workflow_recipes WHERE template_id = 'mission-chef-w4b-route'"))

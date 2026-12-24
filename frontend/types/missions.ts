@@ -177,6 +177,8 @@ export interface SaveAsRoutineResponse {
   playbook_id: number
   name: string
   task_count: number
+  /** The steps saved with no agent, by number: a run is refused until each has one. */
+  steps_without_agent: number[]
 }
 
 // ── Frontend Display Helpers ──────────────────────────────────
