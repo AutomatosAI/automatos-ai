@@ -27,6 +27,7 @@ from consumers.chatbot.chat_history import (
 from consumers.chatbot.chat_titles import UNTITLED_CHAT as _UNTITLED_CHAT, first_words, has_its_starting_title
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
+from consumers.chatbot.turn_work import ends_its_tasks
 from api.chat_dispatch import (
     TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before,
 )
@@ -49,7 +50,7 @@ from core.utils.timestamps import utc_iso
 from services.board_events import notify_chat_event
 from services.chat_agent_switch import record_agent_switch
 from services.chat_answered_by import answered_by
-from services.chat_turns import get_turn_registry, run_detached_turn
+from services.chat_turns import asked_now, get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
 from services.dashboards.held import held_dashboard_of  # PRD-300: the change waiting on the open dashboard
 from services.rooms.access import personal_chat, personal_chat_or_none
@@ -373,7 +374,7 @@ async def _produce_turn(turn: _Turn):
     task_db = SessionLocal()
     try:
         service = StreamingChatService(task_db, workspace_id=turn.workspace_id)
-        async with get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"):
+        async with get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"), ends_its_tasks():
             turn_clock.mark(turn_clock.MARK_LOCKED)
             messages = turn_history(ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
                                     turn.message_id, recent=spoken_window(turn.spoken_mode))
@@ -419,6 +420,7 @@ async def stream_chat(
 @answers_a_repeated_key_once  # PRD-274 W1: a key's Idempotency-Key runs its turn once; a repeat is answered
 async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, idempotency_key: Optional[str] = None):
     """The route's turn; ``idempotency_key`` is read by its wrapper only."""
+    asked_now()  # a Stop from here on is for this turn
     request = with_its_agents_id(db, ctx, request)  # a key names its agent by UUID; from here, an integer id
     chat_service = ChatService(db)
     # F145: an admin_only tool is an admin's when the call is made for an active

@@ -53,6 +53,7 @@ from consumers.chatbot.model_history import is_failed_turn_note
 from consumers.chatbot.streaming import get_streaming_handler
 from consumers.chatbot.turn_errors import STOPPED, UNFINISHED, TurnError
 from consumers.chatbot.turn_notes import save_turn_note
+from consumers.chatbot.turn_work import ends_its_tasks
 from core.database.database import SessionLocal
 from core.models.core import Agent, Chat, Message
 from core.models.end_users import consent_record_id, record_held
@@ -440,7 +441,7 @@ def _busy_notes(db: Any, plan: RoomTurnPlan, progress: Progress) -> None:
 
 async def _held_turn(db: Any, plan: RoomTurnPlan, call: AgentCall, progress: Progress) -> AsyncIterator[str]:
     """One agent's frames, the room's lock held for its turn alone."""
-    async with holding_the_room(plan):
+    async with holding_the_room(plan), ends_its_tasks():
         async for chunk in one_agent(db, plan, call, progress):
             yield chunk
 

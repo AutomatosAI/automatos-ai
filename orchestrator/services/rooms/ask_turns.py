@@ -19,6 +19,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import Any, AsyncIterator, Awaitable, Callable
 
+from consumers.chatbot.turn_work import ends_its_tasks
 from services.rooms import turns as room_turns
 
 Ready = Callable[[], Awaitable[bool]]
@@ -35,7 +36,7 @@ async def one_asked_turn(plan: room_turns.RoomTurnPlan, progress: room_turns.Pro
     Nothing runs when ``ready`` answers False. ``RoomBusy`` when the lock could not be had."""
     db = room_turns.SessionLocal()
     try:
-        async with _the_room(plan, held=held):
+        async with _the_room(plan, held=held), ends_its_tasks():
             if not await ready():
                 return
             async for chunk in room_turns.one_agent(db, plan, plan.agents[0], progress):
