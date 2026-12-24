@@ -18,11 +18,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from config import config
 from services.playbook_breaker import open_breakers
 from services.playbook_scheduler import is_live_cron
+from services.unpaid_work_notice import OWN_KEY_WAY_OUT
 
 logger = logging.getLogger(__name__)
 
 ON, OFF, HELD, UNPAID = "on", "off", "held", "unpaid"
-UNPAID_NOTE = "Unpaid: scheduled work is not running. Add your own AI key in Settings > Models."
+UNPAID_NOTE = "Unpaid: scheduled work is not running."
 
 
 def schedule_state(schedule_config: Any, *, held: bool, paid: bool) -> str:
@@ -38,6 +39,13 @@ def held_note(threshold: int) -> str:
     """Why a held timer does not run, and what starts it again."""
     failed = "the last run failed" if threshold == 1 else f"the last {threshold} runs failed"
     return f"Held: {failed}. Run it now; if it works, the timer starts again."
+
+
+def unpaid_note() -> str:
+    """Why an unpaid timer does not run, with the way out where this install reads a workspace's own key."""
+    from core.llm.key_resolver import own_keys_readable
+
+    return f"{UNPAID_NOTE} {OWN_KEY_WAY_OUT}" if own_keys_readable() else UNPAID_NOTE
 
 
 def schedule_states(db: Any, workspace_id: Any, playbooks: Sequence[Any]) -> Dict[int, str]:
@@ -81,5 +89,5 @@ def _shown(state: Optional[str]) -> Dict[str, Any]:
     if state == HELD:
         note = held_note(config.PLAYBOOK_BREAKER_THRESHOLD)
     elif state == UNPAID:
-        note = UNPAID_NOTE
+        note = unpaid_note()
     return {"schedule_state": state, "schedule_note": note}

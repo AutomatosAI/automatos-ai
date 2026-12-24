@@ -185,3 +185,50 @@ def test_the_notice_says_schedule_held(paid, monkeypatch):
         NS(commit=lambda: None), NS(id=4, name="Digest", workspace_id=uuid.uuid4()), threshold=3))
 
     assert (sent[0]["title"], sent[0]["message"]) == ("Schedule held: Digest", HELD_NOTE)
+
+
+def test_the_daily_brief_leaves_out_held_and_unpaid_playbooks(monkeypatch):
+    from datetime import timezone
+
+    from services.activity_service import ActivityService
+    from services.brief.today import today_rows
+
+    items = [{"id": f"recipe-{state}", "type": "recipe", "name": str(state), "schedule_state": state,
+              "next_run_at": "2026-12-24T09:00:00+00:00"} for state in ("on", "held", "unpaid")]
+    items.append({"id": "task-1", "type": "task", "name": "Call", "next_run_at": "2026-12-24T10:00:00+00:00"})
+    monkeypatch.setattr(ActivityService, "get_schedule", lambda self, **_kwargs: {"scheduled": items})
+
+    count, rows = today_rows(None, uuid.uuid4(), datetime(2026, 12, 24).date(), timezone.utc, "en")
+
+    assert (count, [r.title for r in rows]) == (2, ["on", "Call"])
+
+
+def test_a_playbook_reads_no_more_runs_than_the_breaker_counts(paid, new_session, ws, engine):
+    playbook = _playbook(new_session, ws, runs=("completed",) * 5 + ("failed",) * 3)
+    off = _playbook(new_session, ws, "b", schedule=OFF, runs=("failed",) * 3)
+    asked = []
+
+    def count(_conn, _cursor, statement, parameters, *_rest):
+        if "recipe_executions" in statement:
+            asked.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        listed = _listed(new_session, ws)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    assert (listed[playbook][0], listed[off][0]) == ("held", "off")
+    [(statement, parameters)] = asked
+    assert "LATERAL" in statement and "LIMIT" in statement
+    assert off not in [value for value in parameters.values() if isinstance(value, int)]
+
+
+def test_the_unpaid_words_offer_a_key_only_where_one_is_read(paid, new_session, ws, monkeypatch):
+    from core.llm import key_resolver
+
+    playbook = _playbook(new_session, ws)
+    paid.allowed = False
+    monkeypatch.setattr(key_resolver, "own_keys_readable", lambda: False)
+
+    assert _listed(new_session, ws)[playbook] == ("unpaid", "Unpaid: scheduled work is not running.")
