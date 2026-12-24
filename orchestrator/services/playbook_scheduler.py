@@ -346,9 +346,9 @@ class PlaybookSchedulerService:
         always can). Visible skip; a failed check fires the run, and the call-time
         credit gate still stops any platform call it makes."""
         try:
-            from services.credits.routing import background_allowed
+            from services.unpaid_work_notice import background_allowed_or_say
 
-            if not background_allowed(db, playbook.workspace_id):
+            if not background_allowed_or_say(db, playbook.workspace_id):
                 logger.warning(
                     "[PlaybookScheduler] Skipping playbook %d — workspace %s has nothing but the "
                     "trial to pay for background work",

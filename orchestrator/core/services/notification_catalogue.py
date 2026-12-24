@@ -97,6 +97,8 @@ EVENT_GROUPS: tuple[CatalogueGroup, ...] = (
         _ws("playbook_failed", "Playbook failed", "A Playbook run failed."),
         _ws("playbook_benched", "Playbook held back", "A scheduled Playbook was held back after repeated failures."),
         _ws("playbook_schedule_skipped", "Scheduled run skipped", "A scheduled Playbook run did not start."),
+        _ws("scheduled_work_unpaid", "Scheduled work not running",
+            "Timers are skipped because nothing can pay for them."),
     )),
     CatalogueGroup("socials", "Social posts", (
         _ws("social_post_published", "Post published", "A social post went out."),

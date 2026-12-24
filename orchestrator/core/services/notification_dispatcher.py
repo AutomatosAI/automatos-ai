@@ -105,6 +105,8 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # F132: a scheduled run that did not start (missed its grace, or the
         # workspace was at its run limit) -- it used to leave no trace at all.
         "playbook_schedule_skipped",
+        # PRD-319 US-104: timers skipped because nothing can pay for them; once per outage.
+        "scheduled_work_unpaid",
         # F197: the AI provider's account has credit again (the bell said it ran out).
         "credit_restored",
         # PRD-265: the workspace's Automatos credits are running low / have run out.

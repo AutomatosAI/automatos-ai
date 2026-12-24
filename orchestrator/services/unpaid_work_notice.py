@@ -1,0 +1,97 @@
+"""Scheduled work that nothing can pay for says so (PRD-319 US-104).
+
+The three timers (Playbook schedules, scheduled tasks and check-ins) ask :func:`background_allowed_or_say` in
+place of the credit rule itself. It answers as the rule does, and the first refusal of an outage sends the
+workspace one notice. What may be paid for is the rule's alone (``services.credits.routing``).
+
+The memory is one set for the process, ready again once any timer finds the work allowed, so a restart may
+repeat a notice once.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Set
+
+logger = logging.getLogger(__name__)
+
+EVENT_TYPE = "scheduled_work_unpaid"
+TITLE = "Scheduled work is not running"
+TRIAL_REASON = "The trial pays for work you start, not for timers."
+USED_UP_REASON = "Your credits are used up, so timers do not run."
+CAP_REASON = "This workspace has reached its monthly credit limit, so timers do not run."
+OWN_KEY_WAY_OUT = "Add your own AI key in Settings > Models."
+
+# The workspaces already told of the outage they are in.
+_told: Set[str] = set()
+
+
+def background_allowed_or_say(db: Any, workspace_id: Any) -> bool:
+    """``services.credits.routing.background_allowed``, and a notice when a workspace's timers stop.
+
+    A check that fails raises as before, for the caller to let the work run. A notice that fails is logged and
+    tried again at the next refusal; it never changes the answer.
+    """
+    from services.credits.routing import background_allowed
+
+    allowed = background_allowed(db, workspace_id)
+    if allowed:
+        _told.discard(str(workspace_id))
+    else:
+        _say_once(str(workspace_id))
+    return allowed
+
+
+def _say_once(workspace_id: str) -> None:
+    if workspace_id in _told:
+        return
+    try:
+        from core import editions
+        from services.notification_events.soon import send_soon
+
+        if not editions.current().billing:
+            return
+        _told.add(workspace_id)
+        send_soon(_send(workspace_id), what=EVENT_TYPE)
+    except Exception:  # noqa: BLE001 — a notice never stops or starts a run
+        _told.discard(workspace_id)
+        logger.exception("[unpaid-work] the notice for workspace %s was not sent", workspace_id)
+
+
+async def _send(workspace_id: str) -> None:
+    """Writes the notice in a session of its own and commits it: the dispatcher does not."""
+    try:
+        from core.database.database import SessionLocal
+        from core.services.notification_dispatcher import NotificationDispatcher
+
+        db = SessionLocal()
+        try:
+            sent = await NotificationDispatcher(db, workspace_id).dispatch(
+                event_type=EVENT_TYPE, title=TITLE, message=_message(db, workspace_id),
+                link_type="model_key", status="warning",
+            )
+            db.commit()
+        finally:
+            db.close()
+        if sent.get("undelivered"):
+            _told.discard(workspace_id)
+    except Exception:  # noqa: BLE001 — a notice never stops or starts a run
+        _told.discard(workspace_id)
+        logger.exception("[unpaid-work] the notice for workspace %s was not sent", workspace_id)
+
+
+def _message(db: Any, workspace_id: str) -> str:
+    """Why the timers stopped, and the way out this install has."""
+    from core.llm.key_resolver import own_keys_readable
+
+    reason = _reason(db, workspace_id)
+    return f"{reason} {OWN_KEY_WAY_OUT}" if own_keys_readable() else reason
+
+
+def _reason(db: Any, workspace_id: str) -> str:
+    from services.credits.routing import can_pay, workspace_funding
+
+    if can_pay(workspace_funding(db, workspace_id, background=True), 1):
+        return CAP_REASON  # the credits are there: only a product's monthly cap stops it
+    if can_pay(workspace_funding(db, workspace_id), 1):
+        return TRIAL_REASON
+    return USED_UP_REASON
