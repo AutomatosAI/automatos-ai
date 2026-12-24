@@ -75,7 +75,10 @@ export function PlaybookCard({ playbook, onRun, actions }: PlaybookCardProps) {
         </div>
         {featured && <span className="badge-feat">★ Featured</span>}
         {playbook.description && <div className="desc">{playbook.description}</div>}
-        {playbook.schedule_note && <div className="desc">{playbook.schedule_note}</div>}
+        {playbook.schedule_note && (
+          // The way out is the end of the sentence, so it is never cut short as a description is.
+          <div className="desc" style={{ WebkitLineClamp: 'none' }}>{playbook.schedule_note}</div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="trigger">
             <TrigIcon style={{ width: 10, height: 10 }} />
