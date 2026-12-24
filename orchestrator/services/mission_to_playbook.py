@@ -64,18 +64,29 @@ def _dependency_map(dependencies: Sequence[Any]) -> Dict[str, List[str]]:
     return found
 
 
+def _goal_pattern(goal: str) -> Optional[re.Pattern]:
+    """Matches ``goal`` where it stands alone, not inside another word; None when there is no goal to match."""
+    return re.compile(rf"(?<!\w){re.escape(goal)}(?!\w)") if goal.strip() else None
+
+
+def _marked(text: str, pattern: Optional[re.Pattern]) -> str:
+    """``text`` with the goal written as ``GOAL_MARK``."""
+    return pattern.sub(lambda _: GOAL_MARK, text) if pattern else text
+
+
 def extract_routine_template(tasks: Sequence[Any], dependencies: Sequence[Any], goal: str) -> Dict[str, Any]:
     """The Playbook's definition from a completed Mission's steps: each step's title and description with the
     goal written as ``{{goal}}``, numbered in the Mission's order, waiting for the steps it waited for."""
     dep_map = _dependency_map(dependencies)
+    goal_said = _goal_pattern(goal)
     ordered = sorted(tasks, key=lambda t: t.sequence_number)
     temp_ids = {str(task.id): f"task_{idx}" for idx, task in enumerate(ordered, 1)}
     templates = [{
         "temp_id": temp_ids[str(task.id)],
         "sequence": idx,
         "agent_role": task.agent_role or DEFAULT_ROLE,
-        "title_pattern": (task.title or "").replace(goal, GOAL_MARK),
-        "description_pattern": (task.description or "").replace(goal, GOAL_MARK),
+        "title_pattern": _marked(task.title or "", goal_said),
+        "description_pattern": _marked(task.description or "", goal_said),
         "required_tools": [],
         "verification_criteria": task.verification_criteria or [],
         "dependencies": [temp_ids[dep] for dep in dep_map.get(str(task.id), []) if dep in temp_ids],

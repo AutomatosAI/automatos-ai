@@ -301,6 +301,24 @@ def test_the_goal_fills_the_prompt_and_is_the_inputs_default(floor):
     assert filled == f"Write up the offer for: {goal}"
 
 
+def _marked(goal, said):
+    """``said`` as a saved step's prompt holds it, for a Mission with ``goal``."""
+    from services.mission_to_playbook import extract_routine_template
+
+    task = NS(id=1, sequence_number=1, agent_role=None, title=said, description=said, verification_criteria=None)
+    return extract_routine_template([task], [], goal)["task_templates"][0]["description_pattern"]
+
+
+@pytest.mark.parametrize("goal, said, marked", [
+    ("report", "Write the report on reporting, report.", "Write the {{goal}} on reporting, {{goal}}."),
+    ("cost (\\1)", "Cut cost (\\1) now", "Cut {{goal}} now"),
+    ("", "Draft the offer", "Draft the offer"),
+    ("   ", "Draft   the offer", "Draft   the offer"),
+])
+def test_the_goal_is_replaced_only_where_it_stands_alone(goal, said, marked):
+    assert _marked(goal, said) == marked
+
+
 def test_the_rest_route_answers_as_before(floor, monkeypatch):
     from api.missions import SaveAsRoutineRequest, save_as_routine
 
