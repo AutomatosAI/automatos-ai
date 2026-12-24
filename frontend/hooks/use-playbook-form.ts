@@ -127,6 +127,9 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
     ...(data.schedule_config.type === 'cron' && data.schedule_config.cron_expression
       ? { cron_expression: data.schedule_config.cron_expression }
       : {}),
+    ...(data.schedule_config.type === 'cron' && data.schedule_config.enabled !== undefined
+      ? { enabled: data.schedule_config.enabled }
+      : {}),
     ...(data.schedule_config.type === 'trigger'
       ? { trigger_config: data.schedule_config.trigger_config || {} }
       : {}),

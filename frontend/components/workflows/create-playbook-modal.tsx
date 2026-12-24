@@ -65,6 +65,8 @@ export interface PlaybookFormValues {
     cron_expression: string
     trigger_config: Record<string, unknown>
     webhook_id?: string
+    /** False while the timer is off; absent means on. */
+    enabled?: boolean
   }
 }
 

@@ -20,7 +20,8 @@ export function describeTrigger(playbook: Pick<PlaybookLike, 'schedule_config' |
   const type = (schedule?.type || playbook.trigger_type || 'manual').toLowerCase()
   if (type === 'cron') {
     const cron = schedule?.cron_expression
-    return { label: cron ? scheduleInWords(cron, schedule?.timezone) : 'scheduled', kind: 'cron' }
+    const time = cron ? scheduleInWords(cron, schedule?.timezone) : 'scheduled'
+    return { label: schedule?.enabled === false ? `Off · ${time}` : time, kind: 'cron' }
   }
   if (EVENT_TYPES.has(type)) return { label: schedule?.trigger_config?.event || 'triggered', kind: 'trigger' }
   return { label: 'manual', kind: 'manual' }

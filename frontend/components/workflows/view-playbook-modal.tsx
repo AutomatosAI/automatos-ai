@@ -419,6 +419,7 @@ export function ViewPlaybookModal({
                         </Badge>
                         {recipe.schedule_config?.cron_expression && (
                           <div className="mt-2 text-foreground">
+                            {recipe.schedule_config.enabled === false && 'Off · '}
                             {scheduleInWords(recipe.schedule_config.cron_expression, recipe.schedule_config.timezone)}
                           </div>
                         )}

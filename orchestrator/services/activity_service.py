@@ -39,6 +39,7 @@ from services.activity_status_filter import (
 )
 from services import agent_latest_deliverable
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
+from services.playbook_scheduler import is_live_cron
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
 from services.tool_call_markup import as_written
@@ -1060,11 +1061,9 @@ class ActivityService:
         items: List[Dict[str, Any]] = []
         for tpl in templates:
             sc = tpl.schedule_config if isinstance(tpl.schedule_config, dict) else {}
-            if sc.get("type") != "cron":
+            if not is_live_cron(sc) or not is_valid_cron(sc["cron_expression"]):
                 continue
-            cron = sc.get("cron_expression")
-            if not is_valid_cron(cron):
-                continue
+            cron = sc["cron_expression"]
             tz = sc.get("timezone") or "UTC"
             active_hours = sc.get("active_hours")
             nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours)

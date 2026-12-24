@@ -129,6 +129,16 @@ describe('an edit keeps what the editor does not show', () => {
   })
 })
 
+/** PRD-319 US-103: the editor's "Timer is on" switch saves `enabled`. */
+describe('the timer switch', () => {
+  it.each([true, false])('saves enabled: %s', async (enabled) => {
+    const body = await saved(inTheEditor({
+      schedule_config: { type: 'cron', cron_expression: '25 20 * * *', trigger_config: {}, enabled },
+    }))
+    expect(body.schedule_config).toMatchObject({ enabled, timezone: 'Europe/London' })
+  })
+})
+
 /**
  * PRD-298 US-201: a step's review gate goes to and from the editor in the API's shape
  * (`review_gate: { send_back_to, max_loops }`, no key at all on a step without one), and the

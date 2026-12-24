@@ -22,13 +22,15 @@ export interface PlaybookLike {
    *   { type: 'manual' | 'cron' | 'trigger',
    *     cron_expression?: string,
    *     timezone?: string,  // the zone it runs in; none is UTC
-   *     trigger_config?: { event?: string; webhook_id?: string } }
+   *     trigger_config?: { event?: string; webhook_id?: string },
+   *     enabled?: boolean }  // false: the timer is off
    */
   schedule_config?: {
     type?: string
     cron_expression?: string
     timezone?: string | null
     trigger_config?: { event?: string; webhook_id?: string } | null
+    enabled?: boolean
   } | null
   trigger_type?: string | null
   /** A platform Playbook: it can be run and viewed, never edited or deleted. */
