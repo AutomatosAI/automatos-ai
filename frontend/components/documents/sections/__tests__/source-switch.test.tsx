@@ -15,7 +15,7 @@ function answers() {
   return { read, of: (source: number) => waiting.get(source)! }
 }
 
-beforeEach(() => request.mockReset())
+beforeEach(() => { request.mockReset() })  // braces: vitest calls a function given back as this hook's clean-up
 afterEach(cleanup)
 
 describe('switching the database source while the first one is slow', () => {

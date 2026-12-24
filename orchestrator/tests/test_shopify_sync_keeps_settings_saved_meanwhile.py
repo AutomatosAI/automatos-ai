@@ -206,14 +206,14 @@ async def test_a_catalogue_published_while_the_old_pairs_are_removed_is_kept(mon
         renamed.nodes["shopify_product_9001"]["label"] = "Renamed Lamp"
         stored["graph"] = renamed
 
-    def _merging_reads_what_is_stored():
-        merging._cache[workspace.id] = stored["graph"].copy()
-        return merging
+    async def _what_is_stored(_ws: Any):
+        return stored["graph"].copy()
 
     cleaning._export_graph = merging._export_graph = _store
     cleaning._prune_history = _a_catalogue_sync_renames_the_lamp  # the last step of the clean-up's publish
-    services = iter([lambda: cleaning, _merging_reads_what_is_stored])
-    monkeypatch.setattr(graph_service_mod, "GraphifyService", lambda: next(services)())
+    merging._graphs.current = _what_is_stored
+    services = iter([cleaning, merging])
+    monkeypatch.setattr(graph_service_mod, "GraphifyService", lambda: next(services))
 
     await _run("orders", workspace, db)
 

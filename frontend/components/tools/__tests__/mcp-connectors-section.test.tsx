@@ -179,7 +179,7 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
   it('does not add a server under a name that is taken, and keeps what was typed', async () => {
     getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
 
-    render(<McpBlock />)
+    drawWithQueries(<McpBlock />)
     await screen.findByLabelText('Edit MCP wgercatalogue')
     fireEvent.click(screen.getByText(PAGE_ADD))
     fireEvent.change(screen.getByPlaceholderText('e.g. githubmcp'), { target: { value: 'WgerCatalogue' } })

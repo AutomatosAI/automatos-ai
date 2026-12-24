@@ -62,25 +62,28 @@ function fieldsToSchema(fields: InputField[]): string {
 export function PlaybookInputBuilder({ value, onChange, onValidation, hasTrigger }: PlaybookInputBuilderProps) {
   const [fields, setFields] = React.useState<InputField[]>(() => parseInputsSchema(value))
 
-  // Sync incoming value prop -> local fields when parent updates value externally
-  React.useEffect(() => {
-    const incoming = parseInputsSchema(value)
-    if (JSON.stringify(incoming) !== JSON.stringify(fields)) {
-      setFields(incoming)
-    }
-  }, [value]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** The schema this form sent last: when it comes back as `value`, the fields already show it. */
+  const sent = React.useRef<string | null>(null)
 
-  // Sync back to parent
+  // A value from outside: the Playbook opened for an edit is loaded once the editor is on the page.
   React.useEffect(() => {
-    const schema = fieldsToSchema(fields)
-    onChange(schema)
-    // Validate: all fields must have a name
-    const valid = fields.every(f => f.name.trim().length > 0)
-    onValidation?.(valid)
+    if (value !== sent.current) setFields(parseInputsSchema(value))
+  }, [value])
+
+  React.useEffect(() => {
+    onValidation?.(fields.every(f => f.name.trim().length > 0))
   }, [fields]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Sent up only when the person changes a field: a write as the form opens would empty the Playbook being loaded. */
+  const change = (next: InputField[]) => {
+    const schema = fieldsToSchema(next)
+    sent.current = schema
+    setFields(next)
+    onChange(schema)
+  }
+
   const addField = () => {
-    setFields([...fields, {
+    change([...fields, {
       name: '',
       type: 'string',
       description: '',
@@ -90,11 +93,11 @@ export function PlaybookInputBuilder({ value, onChange, onValidation, hasTrigger
   }
 
   const removeField = (index: number) => {
-    setFields(fields.filter((_, i) => i !== index))
+    change(fields.filter((_, i) => i !== index))
   }
 
   const updateField = (index: number, updates: Partial<InputField>) => {
-    setFields(fields.map((f, i) => i === index ? { ...f, ...updates } : f))
+    change(fields.map((f, i) => i === index ? { ...f, ...updates } : f))
   }
 
   return (

@@ -2,6 +2,8 @@
  * Adding a connector whose name is already installed changes nothing: the server would put the new pack, its
  * connection and its agents in place of the installed one. An edit of the installed connector still saves.
  */
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,6 +14,7 @@ import { CONNECTIONS_PATH, PACKS_PATH, connection, pack } from './tools-world'
 const get = vi.hoisted(() => vi.fn())
 const put = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: { get, put, getAgents: () => Promise.resolve([]) } }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 function starter(name: string): StarterPackView {
@@ -24,7 +27,9 @@ function starter(name: string): StarterPackView {
 const installed = pack({ name: 'orders', agents: [1, 2], pack: { name: 'orders' } })
 
 async function openConnectors() {
-  const { result } = renderHook(() => useCustomConnectors(true))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const { result } = renderHook(() => useCustomConnectors(true), { wrapper })
   await waitFor(() => expect(result.current.packs).toHaveLength(1))
   return result
 }

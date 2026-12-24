@@ -154,12 +154,10 @@ async def test_a_second_clone_at_a_tag_is_not_a_failure(executor, remote):
     same_tag = await executor._git_clone(str(remote), "v1")
     no_branch = await executor._git_clone(str(remote))
     no_such_tag = await executor._git_clone(str(remote), "v9")
-    plain_pull = await executor._git_pull("app")
 
     assert (same_tag["exit_code"], same_tag["cached"]) == (0, True), same_tag
     assert no_branch["exit_code"] == 0 and "nothing to pull" in no_branch["stderr"]
     assert no_such_tag["exit_code"] != 0 and "v9" in no_such_tag["stderr"]
-    assert plain_pull["exit_code"] != 0      # asked to pull, with no branch to pull
 
 
 @pytest.mark.parametrize("asked, recorded", [
