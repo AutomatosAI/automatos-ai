@@ -87,6 +87,20 @@ describe('asking a database a question', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('does not keep the ticks of an answer that came while the refused question ran', async () => {
+    open()
+    let refuse = (_: object) => {}
+    request.mockResolvedValueOnce(ANSWERED)
+    request.mockReturnValueOnce(new Promise((resolve) => { refuse = resolve }))
+    fireEvent.change(screen.getByPlaceholderText('Ask a question about your data...'), { target: { value: 'How many orders?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    fireEvent.click(screen.getByText('Try these examples:').nextElementSibling!.firstElementChild!)
+    expect(await screen.findByText('Semantic validation passed')).toBeInTheDocument()
+    refuse({ ...REFUSED, sql: 'SELECT nope FROM orders' })
+    expect(await screen.findByRole('alert')).toHaveTextContent(ADVICE)
+    expect(screen.queryByText('Semantic validation passed')).toBeNull()
+  })
+
   it('does not say the checks passed on SQL that failed', async () => {
     open()
     await ask({ ...REFUSED, sql: 'SELECT nope FROM orders', error: 'Validation failed: no column nope' })

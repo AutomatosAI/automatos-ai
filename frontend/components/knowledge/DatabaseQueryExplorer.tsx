@@ -134,6 +134,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       // A question that failed is answered with HTTP 200, success: false and the reason.
       if (!data.success) {
         setQueryResult(null)
+        setValidationResult(null)
         setQueryError(data.error || 'Failed to execute query')
         return
       }
