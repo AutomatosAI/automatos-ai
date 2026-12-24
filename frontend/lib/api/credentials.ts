@@ -105,6 +105,7 @@ export interface CredentialUpdateRequest {
 
 export interface CredentialTestResponse {
   success: boolean
+  status?: 'passed' | 'failed' | 'not_tested' | 'expired' | null
   message: string
   details?: Record<string, any>
   tested_at: string

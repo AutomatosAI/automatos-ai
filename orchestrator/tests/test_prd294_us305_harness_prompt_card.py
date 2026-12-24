@@ -57,8 +57,8 @@ def _rx(evidence=None) -> dict:
 def test_the_card_names_the_failed_cases_the_model_and_the_link_to_the_evidence():
     lines = card.card_lines(_evidence())
 
-    assert lines[0] == (f"Evidence: 1 of 3 cases failed on version 1, on {ROUTE_LABEL}, in the re-test after its "
-                        f"model changed. Its result: /settings/prompts?prompt={SLUG}&run={EVIDENCE_RUN}")
+    assert lines[0] == (f"Evidence: 1 of 3 cases failed on version 1, on {ROUTE_LABEL}, in a run the system started "
+                        f"on the same words. Its result: /settings/prompts?prompt={SLUG}&run={EVIDENCE_RUN}")
     assert lines[1] == f"- case 1: {WHY_FAILED}"
 
 

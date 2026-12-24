@@ -93,6 +93,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('without a voice toolkit', () => {
   it('offers Kokoro only, and links Fish Audio and ElevenLabs to the Composio connect flow', async () => {
+    const popup = { closed: false, close: vi.fn(), location: { href: 'about:blank' } }
+    vi.stubGlobal('open', vi.fn(() => popup))
     server.sources = [KOKORO, source('elevenlabs', 'ElevenLabs', 'connect'), source('fish_audio', 'Fish Audio', 'connect')]
     render(wrap(<SocialsVoicePicker post={post()} editable />))
 
@@ -103,16 +105,14 @@ describe('without a voice toolkit', () => {
 
     const connect = screen.getByRole('button', { name: 'Connect Fish Audio' })
     expect(screen.getByRole('button', { name: 'Connect ElevenLabs' })).toBeInTheDocument()
+    await waitFor(() => expect(connect).not.toBeDisabled())
     fireEvent.click(connect)
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
     const [path, body] = api.post.mock.calls[0]
     expect(path).toBe('/api/composio/connect/FISH_AUDIO')
     expect(body).toEqual({ callback_url: `${window.location.origin}/tools/callback?connected=FISH_AUDIO` })
-    await waitFor(() =>
-      expect(window.open).toHaveBeenCalledWith(
-        'https://connect.composio.dev/link/FISH_AUDIO', 'Connect Fish Audio', expect.any(String),
-      ),
-    )
+    expect(window.open).toHaveBeenCalledWith('about:blank', 'Connect Fish Audio', expect.any(String))
+    await waitFor(() => expect(popup.location.href).toBe('https://connect.composio.dev/link/FISH_AUDIO'))
     expect(api.updateSocialPost).not.toHaveBeenCalled()
   })
 

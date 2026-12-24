@@ -82,11 +82,7 @@ function StarterPacks({ state }: StateOnly) {
         <button
           key={starter.id}
           type="button"
-          onClick={() => {
-            state.setPackJson(JSON.stringify(starter.pack, null, 2))
-            state.setShowEditor(true)
-            state.setStatusMsg(`Loaded starter pack "${starter.title}" (${starter.schema}).`)
-          }}
+          onClick={() => state.loadStarter(starter)}
           className="rounded-full border border-border px-2.5 py-0.5 hover:bg-muted"
         >
           Load {starter.title}
@@ -97,10 +93,15 @@ function StarterPacks({ state }: StateOnly) {
 }
 
 function ConnectorForm({ state }: StateOnly) {
+  const activeConnections = state.connections.filter(
+    (c) => c.pack_compatible !== false && (c.health !== 'disabled' || String(c.id) === state.selectedCredId),
+  )
   return (
     <FormFrame id={ADD_FORMS.connector}>
       <ConnectorPackEditor
-        connections={state.connections.filter((c) => c.pack_compatible !== false)}
+        connections={activeConnections}
+        agents={state.agents}
+        editingPack={state.editingPack}
         packJson={state.packJson}
         selectedCredId={state.selectedCredId}
         agentIdsInput={state.agentIdsInput}
@@ -109,7 +110,7 @@ function ConnectorForm({ state }: StateOnly) {
         onSelectedCredChange={state.setSelectedCredId}
         onAgentIdsChange={state.setAgentIdsInput}
         onInstall={() => void state.handleInstall()}
-        onCancel={() => state.setShowEditor(false)}
+        onCancel={state.cancelEditor}
       />
     </FormFrame>
   )
@@ -137,10 +138,13 @@ export function CustomConnectorsSection({ state, opening, onAddConnector, onAddC
         {state.showEditor && <ConnectorForm state={state} />}
         <ConnectorInstalledPacks
           packs={state.packs}
+          connections={state.connections}
           busy={state.busy}
           dryRunArgs={state.dryRunArgs}
           onDryRunArgsChange={state.setDryRunArgs}
           onDryRun={(p) => void state.handleDryRun(p)}
+          onEdit={state.startEdit}
+          onAttachCredential={state.handleAttachCredential}
           onRemove={state.handleRemove}
           onAdd={state.showEditor ? null : onAddConnector}
         />

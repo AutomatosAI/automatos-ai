@@ -16,7 +16,7 @@ and the rest of the configuration is kept as it was.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Mapping
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Type
 from uuid import UUID
 
 from modules.tools.mcp_out.registry import AGENT_CONFIG_KEY, McpConfigError
@@ -38,6 +38,27 @@ def _workspace_agents(db: Any, workspace_id: Any, agent_ids: Iterable[int]) -> L
     return query.with_for_update().all()
 
 
+def checked_agents_for_grant(
+    db: Any,
+    workspace_id: Any,
+    agent_ids: Iterable[int],
+    *,
+    already: Iterable[int] = (),
+    error_cls: Type[Exception] = McpConfigError,
+    missing_message: str = "These agent ids name no agent of this workspace: {ids}.",
+) -> Dict[int, Any]:
+    """Shared dual-grant lookup (PRD-295 MCP-Out · PRD-318 US-102): lock and return the workspace's
+    agents named by ``agent_ids``. Raises ``error_cls`` when any newly listed id names no agent of
+    this workspace; previously stored ids whose agent was since deleted are dropped cleanly."""
+    wanted = sorted(set(agent_ids))
+    found = {int(agent.id): agent for agent in _workspace_agents(db, workspace_id, wanted)}
+    stored = set(already)
+    missing = [agent_id for agent_id in wanted if agent_id not in found and agent_id not in stored]
+    if missing:
+        raise error_cls(missing_message.format(ids=", ".join(str(i) for i in missing), missing=missing))
+    return found
+
+
 def checked_workspace_agents(
     db: Any, workspace_id: Any, agent_ids: Iterable[int], *, already: Iterable[int] = (),
 ) -> Dict[int, Any]:
@@ -45,31 +66,92 @@ def checked_workspace_agents(
     agent of this workspace (another workspace's agent reads the same as a missing one). An id the server
     ``already`` listed whose agent is gone (deleted since) is dropped without a refusal, so the form can
     still be saved."""
-    wanted = sorted(set(agent_ids))
-    found = {int(agent.id): agent for agent in _workspace_agents(db, workspace_id, wanted)}
-    stored = set(already)
-    missing = [str(agent_id) for agent_id in wanted if agent_id not in found and agent_id not in stored]
-    if missing:
-        raise McpConfigError("These agent ids name no agent of this workspace: " + ", ".join(missing) + ".")
-    return found
+    return checked_agents_for_grant(db, workspace_id, agent_ids, already=already, error_cls=McpConfigError)
 
 
-def _names_this_server(entry: Any, server_name: str) -> bool:
-    """``entry`` of an agent's list names ``server_name``, as ``granted_mcp_servers`` reads it."""
-    return isinstance(entry, str) and entry.strip().lower() == server_name
+def _names_entry(entry: Any, entry_name: str, *, case_insensitive: bool = True) -> bool:
+    if not isinstance(entry, str):
+        return False
+    left = entry.strip().lower() if case_insensitive else entry.strip()
+    right = entry_name.strip().lower() if case_insensitive else entry_name.strip()
+    return left == right
 
 
-def _set_server(agent: Any, server_name: str, *, granted: bool) -> None:
-    """Give ``agent``'s configuration a new ``mcp_servers`` list that names ``server_name`` once when
+def _set_config_list_entry(
+    agent: Any,
+    config_key: str,
+    entry_name: str,
+    *,
+    granted: bool,
+    case_insensitive: bool = True,
+) -> None:
+    """Replace ``agent.configuration[config_key]`` with a new list holding ``entry_name`` once when
     ``granted`` and not at all otherwise; every other entry and key is kept. Unchanged lists are left."""
     configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
-    raw = configuration.get(AGENT_CONFIG_KEY)
+    raw = configuration.get(config_key)
     listed = list(raw) if isinstance(raw, (list, tuple)) else []
-    others = [entry for entry in listed if not _names_this_server(entry, server_name)]
-    wanted = [*others, server_name] if granted else others
+    others = [entry for entry in listed if not _names_entry(entry, entry_name, case_insensitive=case_insensitive)]
+    wanted = [*others, entry_name] if granted else others
     if wanted == listed and isinstance(raw, list):
         return
-    agent.configuration = {**configuration, AGENT_CONFIG_KEY: wanted}
+    agent.configuration = {**configuration, config_key: wanted}
+
+
+def sync_agent_config_grants(
+    db: Any,
+    workspace_id: Any,
+    *,
+    config_key: str,
+    entry_name: str,
+    agents: Mapping[int, Any],
+    previous_ids: Iterable[int],
+    max_per_agent: Optional[int] = None,
+    error_cls: Type[Exception] = McpConfigError,
+    item_noun: str = "items",
+    case_insensitive: bool = True,
+) -> None:
+    """Shared dual-grant write (PRD-295 · PRD-318 US-102): validate ``max_per_agent`` across all
+    target agents first (writing nothing on refusal), then add ``entry_name`` to ``agents`` and
+    remove it from any agent in ``previous_ids`` no longer listed. Rides the caller's transaction."""
+    if max_per_agent is not None:
+        for agent in agents.values():
+            cfg = agent.configuration if isinstance(agent.configuration, Mapping) else {}
+            raw = cfg.get(config_key)
+            listed = [e for e in raw if isinstance(e, str)] if isinstance(raw, (list, tuple)) else []
+            already_has = any(_names_entry(e, entry_name, case_insensitive=case_insensitive) for e in listed)
+            unique_count = len(dict.fromkeys(e.strip().lower() if case_insensitive else e.strip() for e in listed))
+            if not already_has and unique_count >= max_per_agent:
+                agent_label = str(getattr(agent, "name", "") or f"Agent #{agent.id}")
+                raise error_cls(
+                    f"Agent '{agent_label}' already has {max_per_agent} {item_noun} (the maximum); "
+                    f"remove one before adding '{entry_name}'."
+                )
+
+    for agent in agents.values():
+        _set_config_list_entry(agent, config_key, entry_name, granted=True, case_insensitive=case_insensitive)
+    dropped = set(previous_ids) - set(agents)
+    for agent in _workspace_agents(db, workspace_id, dropped):
+        _set_config_list_entry(agent, config_key, entry_name, granted=False, case_insensitive=case_insensitive)
+
+
+def revoke_agent_config_grant(
+    db: Any,
+    workspace_id: Any,
+    *,
+    config_key: str,
+    entry_name: str,
+    case_insensitive: bool = True,
+) -> None:
+    """Take ``entry_name`` off ``configuration[config_key]`` on every agent of the workspace."""
+    from core.models import Agent
+
+    for agent in db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id)).with_for_update().all():
+        configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
+        raw = configuration.get(config_key)
+        if isinstance(raw, (list, tuple)) and any(
+            _names_entry(entry, entry_name, case_insensitive=case_insensitive) for entry in raw
+        ):
+            _set_config_list_entry(agent, config_key, entry_name, granted=False, case_insensitive=case_insensitive)
 
 
 def grant_server_to_agents(
@@ -81,22 +163,31 @@ def grant_server_to_agents(
 ) -> None:
     """Name ``server_name`` on each of ``agents`` (``checked_workspace_agents``' answer) and take it off
     each agent of the workspace in ``previous_ids`` that ``agents`` no longer holds."""
-    for agent in agents.values():
-        _set_server(agent, server_name, granted=True)
-    dropped = set(previous_ids) - set(agents)
-    for agent in _workspace_agents(db, workspace_id, dropped):
-        _set_server(agent, server_name, granted=False)
+    sync_agent_config_grants(
+        db,
+        workspace_id,
+        config_key=AGENT_CONFIG_KEY,
+        entry_name=server_name,
+        agents=agents,
+        previous_ids=previous_ids,
+    )
 
 
 def revoke_server_from_agents(db: Any, workspace_id: Any, server_name: str) -> None:
     """Take ``server_name`` off every agent of the workspace that lists it."""
-    from core.models import Agent
+    revoke_agent_config_grant(
+        db,
+        workspace_id,
+        config_key=AGENT_CONFIG_KEY,
+        entry_name=server_name,
+    )
 
-    for agent in db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id)).with_for_update().all():
-        configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
-        raw = configuration.get(AGENT_CONFIG_KEY)
-        if isinstance(raw, (list, tuple)) and any(_names_this_server(entry, server_name) for entry in raw):
-            _set_server(agent, server_name, granted=False)
 
-
-__all__ = ["checked_workspace_agents", "grant_server_to_agents", "revoke_server_from_agents"]
+__all__ = [
+    "checked_agents_for_grant",
+    "checked_workspace_agents",
+    "grant_server_to_agents",
+    "revoke_agent_config_grant",
+    "revoke_server_from_agents",
+    "sync_agent_config_grants",
+]

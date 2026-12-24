@@ -1,17 +1,16 @@
 'use client'
 
 /**
- * PRD-286 Wave 2 — the one way the web app connects an app. The Tools page's cards and details
- * popup and the inline connect card in chat (components/onboarding/connect-app-card.tsx) all use it.
+ * PRD-286 Wave 2 & PRD-318 US-201 — the one way the web app connects an app. The Tools page's
+ * cards and details popup, the agent Tools tab, the inline connect card in chat, and Socials
+ * all use it.
  *
- * Taken from that card (PRD-222 US-019): `POST /api/composio/connect/{app}` (useInitiateConnection),
- * then the provider's sign-in in a window. The callback page (app/tools/callback/page.tsx) settles
- * the sign-in with the backend and posts `COMPOSIO_CONNECTED` to this window; a poll notices the
- * window closing and asks whether the app is connected now. An empty `redirect_url` in the answer
- * means connected now (an app with no sign-in, or one Composio still holds a live account for):
- * no window opens.
- *
- * Every connect ends in exactly one outcome, handed to `onSettled`; the caller says it its way.
+ * `POST /api/composio/connect/{app}` (useInitiateConnection), then the provider's sign-in in a
+ * window. The callback page (app/tools/callback/page.tsx) settles the sign-in with the backend
+ * and posts `COMPOSIO_CONNECTED` to this window; a poll notices the window closing and asks
+ * whether the app is connected now. After GIVE_UP_MS (10 minutes) with the window still open,
+ * the connect settles as `slow` ("Still waiting for the sign-in") while still accepting a late
+ * success message or a focus check when the person returns to the page.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
@@ -25,19 +24,20 @@ export const CALLBACK_PATH = '/tools/callback'
 const WINDOW_WIDTH = 600
 const WINDOW_HEIGHT = 700
 const CLOSED_POLL_MS = 1000
-/** A window still open after this long is treated as closed: the connect settles (connected, or
- * the sign-in did not finish), so no timer outlives a forgotten sign-in and Connect works again. */
-const GIVE_UP_MS = 5 * 60 * 1000
+/** Wait the sign-in link's full 10 minutes before settling a still-open window as `slow`. */
+export const GIVE_UP_MS = 10 * 60 * 1000
 const BLANK_PAGE = 'about:blank'
 const START_FAILED = 'The connection could not start. Try again.'
 
 export type ConnectOutcome =
-  /** Connected: the callback said so, the route answered with no sign-in, or the list says so after the window closed. */
+  /** Connected: the callback said so, the route answered with no sign-in, or the list says so after close/focus. */
   | { readonly kind: 'connected' }
   /** The callback said the sign-in ended without connecting. */
   | { readonly kind: 'ended' }
   /** The window closed and the app is still not connected. */
   | { readonly kind: 'unfinished' }
+  /** Ten minutes passed while the sign-in window is still open; late success is still accepted. */
+  | { readonly kind: 'slow' }
   /** The browser blocked the window, so this page went to the sign-in itself. */
   | { readonly kind: 'redirected' }
   /** The browser blocked the window and the caller said never to leave the page (`whenBlocked: 'say-so'`). */
@@ -48,27 +48,17 @@ export type ConnectOutcome =
 const CONNECTED: ConnectOutcome = { kind: 'connected' }
 const ENDED: ConnectOutcome = { kind: 'ended' }
 const UNFINISHED: ConnectOutcome = { kind: 'unfinished' }
+const SLOW: ConnectOutcome = { kind: 'slow' }
 const REDIRECTED: ConnectOutcome = { kind: 'redirected' }
 const BLOCKED: ConnectOutcome = { kind: 'blocked' }
 
-/**
- * How the sign-in window opens. `blank-first` opens an empty window on the click itself, so no
- * pop-up blocker stops it, and goes to the sign-in in this window when it was blocked anyway (the
- * Tools page). `after-answer` opens the sign-in once the route answers (the inline card).
- */
 export type WindowMode = 'blank-first' | 'after-answer'
-
-/**
- * What a blocked sign-in window does. `go-there` (the default) sends this page to the sign-in in
- * `blank-first` mode. `say-so` never leaves the page (a form there may be unsaved: the agent Tools
- * tab) and settles the connect as `blocked`, so the caller can ask for pop-ups to be allowed.
- */
 export type WhenBlocked = 'go-there' | 'say-so'
 
 export interface ConnectAppOptions {
   readonly windowMode: WindowMode
   readonly whenBlocked?: WhenBlocked
-  /** Whether the app is connected now; asked once the window closes. */
+  /** Whether the app is connected now; asked on close, timeout, or returning focus. */
   readonly checkConnected: (app: string) => Promise<boolean>
   readonly onSettled: (app: string, outcome: ConnectOutcome, label: string) => void
 }
@@ -76,6 +66,8 @@ export interface ConnectAppOptions {
 export interface ConnectAppControl {
   /** The app whose connect is under way, or null. */
   readonly connecting: string | null
+  /** True after a `slow` timeout while still listening for a late sign-in completion. */
+  readonly waitingLate: boolean
   /** Connects `app` (its name, e.g. GMAIL); `label` names it to the person. One at a time. */
   readonly connect: (app: string, label: string) => void
 }
@@ -83,24 +75,25 @@ export interface ConnectAppControl {
 interface Pending {
   readonly app: string
   readonly label: string
+  readonly started: boolean
   readonly stop: () => void
 }
 
+interface LateWatch {
+  readonly app: string
+  readonly label: string
+}
+
 type Initiate = (args: { appName: string; callbackUrl: string }) => Promise<{ redirect_url?: string } | null | undefined>
-
-/** `gone`: the component went away while the route answered; nothing opens and nothing settles. */
 type Started = { readonly kind: 'window'; readonly popup: Window | null } | { readonly kind: 'gone' } | ConnectOutcome
-
 const GONE: Started = { kind: 'gone' }
 
 interface SignInRequest {
   readonly app: string
   readonly label: string
-  /** The window opened on the click (`blank-first`), or null. */
   readonly blank: Window | null
   readonly mode: WindowMode
   readonly whenBlocked: WhenBlocked
-  /** False once the component that asked is gone. */
   readonly alive: () => boolean
 }
 
@@ -119,8 +112,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : START_FAILED
 }
 
-/** Asks the route, then opens (or reuses) the sign-in window; never throws. When the component is
- * gone by the time the route answers, no window opens and the blank one is closed. */
 async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBlocked, alive }: SignInRequest): Promise<Started> {
   try {
     const answer = await initiate({ appName: app, callbackUrl: connectCallbackUrl(app) })
@@ -138,7 +129,6 @@ async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBl
       return !popup && whenBlocked === 'say-so' ? BLOCKED : { kind: 'window', popup }
     }
     if (!blank || blank.closed) {
-      // say-so: the person closed the blank window while the route answered
       if (whenBlocked === 'say-so') return BLOCKED
       window.location.href = url
       return REDIRECTED
@@ -151,8 +141,8 @@ async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBl
   }
 }
 
-/** Calls `onClosed` once the window is closed (or never opened), or once GIVE_UP_MS has passed. */
-function watchUntilClosed(popup: Window | null, onClosed: () => void): () => void {
+/** Calls `onClosed` when the window closes, or `onTimedOut` after GIVE_UP_MS if still open. */
+function watchSignInWindow(popup: Window | null, onClosed: () => void, onTimedOut: () => void): () => void {
   const poll = setInterval(() => {
     if (popup && !popup.closed) return
     stop()
@@ -160,7 +150,8 @@ function watchUntilClosed(popup: Window | null, onClosed: () => void): () => voi
   }, CLOSED_POLL_MS)
   const limit = setTimeout(() => {
     stop()
-    onClosed()
+    if (popup && !popup.closed) onTimedOut()
+    else onClosed()
   }, GIVE_UP_MS)
   function stop() {
     clearInterval(poll)
@@ -169,29 +160,66 @@ function watchUntilClosed(popup: Window | null, onClosed: () => void): () => voi
   return stop
 }
 
-/** The callback page's message, for the app being connected (or naming none), settles it. */
+/** Handles callback messages for the active sign-in AND late callbacks after a `slow` timeout. */
 function useConnectedMessage(
   pending: MutableRefObject<Pending | null>,
+  late: MutableRefObject<LateWatch | null>,
   settle: (app: string, outcome: ConnectOutcome) => void,
+  settleLate: (watch: LateWatch, outcome: ConnectOutcome) => void,
 ) {
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as ComposioConnectedMessage | null
       if (event.origin !== window.location.origin || data?.type !== CONNECTED_MESSAGE) return
-      const app = pending.current?.app
       const named = (data.app || '').toUpperCase()
-      if (!app || (named && named !== app.toUpperCase())) return
-      settle(app, isComposioConnectSuccess(data) ? CONNECTED : ENDED)
+      const current = pending.current
+      if (current && (!named || named === current.app.toUpperCase())) {
+        settle(current.app, isComposioConnectSuccess(data) ? CONNECTED : ENDED)
+        return
+      }
+      const lateWatch = late.current
+      if (lateWatch && (!named || named === lateWatch.app.toUpperCase())) {
+        settleLate(lateWatch, isComposioConnectSuccess(data) ? CONNECTED : ENDED)
+      }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [pending, settle])
+  }, [pending, late, settle, settleLate])
 }
 
-export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
-  const initiate = useInitiateConnection().mutateAsync
+/** Re-checks when the person returns focus to this page while a sign-in is open or recently timed out. */
+function useFocusRecheck(
+  pending: MutableRefObject<Pending | null>,
+  late: MutableRefObject<LateWatch | null>,
+  checkConnected: (app: string) => Promise<boolean>,
+  settle: (app: string, outcome: ConnectOutcome) => void,
+  settleLate: (watch: LateWatch, outcome: ConnectOutcome) => void,
+) {
+  useEffect(() => {
+    function onFocus() {
+      const current = pending.current
+      if (current) {
+        if (!current.started) return
+        void checkConnected(current.app).then((now) => { if (now) settle(current.app, CONNECTED) }, () => undefined)
+        return
+      }
+      const lateWatch = late.current
+      if (!lateWatch) return
+      void checkConnected(lateWatch.app).then((now) => {
+        if (!now || late.current !== lateWatch) return
+        settleLate(lateWatch, CONNECTED)
+      }, () => undefined)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [pending, late, checkConnected, settle, settleLate])
+}
+
+function useConnectState(onSettled: ConnectAppOptions['onSettled']) {
   const [connecting, setConnecting] = useState<string | null>(null)
+  const [waitingLate, setWaitingLate] = useState(false)
   const pending = useRef<Pending | null>(null)
+  const late = useRef<LateWatch | null>(null)
   const mounted = useRef(false)
 
   const settle = useCallback((app: string, outcome: ConnectOutcome) => {
@@ -200,7 +228,16 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConne
     current.stop()
     pending.current = null
     setConnecting(null)
+    late.current = outcome.kind === 'slow' ? { app, label: current.label } : null
+    setWaitingLate(outcome.kind === 'slow')
     onSettled(app, outcome, current.label)
+  }, [onSettled])
+
+  const settleLate = useCallback((watch: LateWatch, outcome: ConnectOutcome) => {
+    if (late.current !== watch) return
+    late.current = null
+    setWaitingLate(false)
+    onSettled(watch.app, outcome, watch.label)
   }, [onSettled])
 
   useEffect(() => {
@@ -209,35 +246,47 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConne
       mounted.current = false
       pending.current?.stop()
       pending.current = null
+      late.current = null
     }
   }, [])
-  useConnectedMessage(pending, settle)
 
-  const afterClose = useCallback((app: string) => {
-    checkConnected(app).then(
-      (now) => settle(app, now ? CONNECTED : UNFINISHED),
-      () => settle(app, UNFINISHED),
-    )
+  return { connecting, setConnecting, waitingLate, setWaitingLate, pending, late, mounted, settle, settleLate }
+}
+
+export function useConnectApp({ windowMode, whenBlocked = 'go-there', checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
+  const initiate = useInitiateConnection().mutateAsync
+  const state = useConnectState(onSettled)
+  const { pending, late, mounted, settle, settleLate, setConnecting, setWaitingLate } = state
+
+  useConnectedMessage(pending, late, settle, settleLate)
+  useFocusRecheck(pending, late, checkConnected, settle, settleLate)
+
+  const checkOutcome = useCallback((app: string, fallback: ConnectOutcome) => {
+    checkConnected(app).then((now) => settle(app, now ? CONNECTED : fallback), () => settle(app, fallback))
   }, [checkConnected, settle])
 
   const connect = useCallback(async (app: string, label: string) => {
     if (pending.current) return
+    late.current = null
+    setWaitingLate(false)
     const blank = windowMode === 'blank-first' ? openSignInWindow(BLANK_PAGE, label) : null
-    // Blocked, and this page must not leave: say so before any sign-in starts on the server.
     if (windowMode === 'blank-first' && whenBlocked === 'say-so' && (!blank || blank.closed)) {
       return onSettled(app, BLOCKED, label)
     }
-    pending.current = { app, label, stop: () => undefined }
+    pending.current = { app, label, started: false, stop: () => undefined }
     setConnecting(app)
     const request = { app, label, blank, mode: windowMode, whenBlocked, alive: () => mounted.current }
     const started = await startSignIn(initiate, request)
     if (started.kind === 'gone') return
     if (started.kind !== 'window') return settle(app, started)
-    const stop = watchUntilClosed(started.popup, () => afterClose(app))
     const current = pending.current
-    if (current && current.app === app) pending.current = { ...current, stop }
-    else stop()
-  }, [windowMode, whenBlocked, initiate, settle, afterClose, onSettled])
+    if (!current || current.app !== app) {
+      started.popup?.close()
+      return
+    }
+    const stop = watchSignInWindow(started.popup, () => checkOutcome(app, UNFINISHED), () => checkOutcome(app, SLOW))
+    pending.current = { ...current, started: true, stop }
+  }, [windowMode, whenBlocked, initiate, settle, checkOutcome, onSettled, pending, late, mounted, setConnecting, setWaitingLate])
 
-  return { connecting, connect }
+  return { connecting: state.connecting, waitingLate: state.waitingLate, connect }
 }

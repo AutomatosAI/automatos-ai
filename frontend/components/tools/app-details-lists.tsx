@@ -18,6 +18,7 @@ import { Switch } from '@/components/ui/switch'
 import type { AppTrigger } from '@/lib/tools/app-types'
 import { formatAuthScheme } from './app-view'
 import type { AppView } from './app-view'
+import { AGENTS_CANNOT_USE_ACTION, LEGACY_SWITCHES_REVIEW, NEW_ACTIONS_START_ON } from './copy'
 import type { AppActionsState } from './use-app-actions'
 
 type DetailsTab = 'features' | 'triggers'
@@ -92,6 +93,14 @@ function FeatureList({ connected, editable, state }: FeatureListProps) {
   const allOn = state.actions.length > 0 && state.actions.every((a) => a.enabled)
   return (
     <div className="flex flex-col">
+      {connected && state.legacySwitchesUnreviewed && (
+        <p data-testid="legacy-switches-review" role="status" className="mb-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
+          {LEGACY_SWITCHES_REVIEW}
+        </p>
+      )}
+      {connected && (
+        <p className="mb-3 text-xs text-muted-foreground">{NEW_ACTIONS_START_ON}</p>
+      )}
       <div className="flex items-center gap-4 mb-4">
         <ListSearch placeholder="Search features..." value={query} onChange={setQuery} />
         {editable && state.actions.length > 0 && (
@@ -111,6 +120,9 @@ function FeatureList({ connected, editable, state }: FeatureListProps) {
                 {action.display_name || action.name}
               </div>
               {action.description && <div className="text-xs text-muted-foreground truncate">{action.description}</div>}
+              {connected && !action.enabled && (
+                <div className="text-xs text-muted-foreground mt-0.5">{AGENTS_CANNOT_USE_ACTION}</div>
+              )}
             </div>
             {connected && (
               <Switch

@@ -65,6 +65,7 @@ AUDIT_ACTIONS = {
     CHANGE_RESET: "prompts:reset",
     CHANGE_HARNESS: "prompts:harness",
 }
+AUDIT_CLEAR_NOTE = "prompts:clear_note"
 # Make live records a person's own change, or a HARNESS proposal a system admin approved (PRD-294 §4.7).
 MAKE_LIVE_ACTIONS = (CHANGE_MAKE_LIVE, CHANGE_HARNESS)
 AUDIT_RESOURCE = "system_prompt"
@@ -76,6 +77,7 @@ VERSION_NOT_FOUND = "Version not found."
 ONLY_A_DRAFT_GOES_LIVE = "Only a draft can be made live. To return to an earlier version, roll back to it."
 ONLY_AN_EARLIER_VERSION = "Roll back returns to an earlier version: this one is live, or still a draft."
 ONLY_A_DRAFT_IS_DELETED = "Only a draft can be deleted. Live and archived versions are the prompt's history."
+ONLY_HARNESS_NOTE_CLEARED = "Only a note written by HARNESS can be cleared."
 DRAFT_BEING_TESTED = "This draft is being tested, so it cannot be deleted until its test run ends."
 CONCURRENT_CHANGE = "Someone changed this prompt at the same moment. Reload and try again."
 CHANGE_NOT_RECORDED = "Nothing was changed: the change could not be recorded. Try again."
@@ -149,24 +151,25 @@ def _checked(slug: str, text: str) -> None:
 
 
 def _add_version(db: Session, prompt: SystemPrompt, content: str, change_note: Optional[str],
-                 author: str) -> SystemPromptVersion:
+                 author: str, *, aim: Optional[Mapping[str, Any]] = None) -> SystemPromptVersion:
     highest = (db.query(func.max(SystemPromptVersion.version_number))
                .filter(SystemPromptVersion.prompt_id == prompt.id).scalar())
     version = SystemPromptVersion(prompt_id=prompt.id, version_number=(highest or 0) + 1, content=content,
-                                  change_note=change_note, status=VERSION_DRAFT, created_by=author)
+                                  change_note=change_note, aim=dict(aim) if aim is not None else None,
+                                  status=VERSION_DRAFT, created_by=author)
     db.add(version)
     db.flush()
     return version
 
 
 def save_draft(db: Session, prompt_id: UUID, content: str, change_note: Optional[str],
-               author: Union[int, str]) -> SystemPromptVersion:
+               author: Union[int, str], *, aim: Optional[Mapping[str, Any]] = None) -> SystemPromptVersion:
     """A new draft of the prompt, checked first; nothing is stored when the text is refused. ``author`` is the
     person's ``users.id``, or a system author such as HARNESS's (``harness_prompt_evidence.HARNESS_AUTHOR``)."""
     prompt = find_prompt(db, prompt_id, lock=True)
     _checked(prompt.slug, content)
     try:
-        version = _add_version(db, prompt, content, change_note, str(author))
+        version = _add_version(db, prompt, content, change_note, str(author), aim=aim)
         db.commit()
     except IntegrityError as clash:
         db.rollback()
@@ -295,8 +298,42 @@ def delete_draft(db: Session, prompt_id: UUID, version_id: UUID) -> None:
     db.commit()
 
 
+def clear_harness_note(
+    db: Session,
+    prompt_id: UUID,
+    version_id: UUID,
+    who: admin_audit.AdminRequest,
+) -> SystemPromptVersion:
+    """Clear ``change_note`` and ``aim`` on a HARNESS-authored version (draft, live, or archived; PRD-317 US-105).
+
+    Refuses any version whose ``created_by`` is not ``system:harness`` (including seeded versions, whose notes
+    tell the seed not to reset a kept prompt). Writes an audit row with the slug and version number only—never
+    the old note or aim text.
+    """
+    from services.harness_prompt_evidence import HARNESS_AUTHOR
+
+    prompt = find_prompt(db, prompt_id, lock=True)
+    version = find_version(db, prompt_id, version_id)
+    if version.created_by != HARNESS_AUTHOR:
+        raise PromptChangeRefused(CONFLICT, ONLY_HARNESS_NOTE_CLEARED)
+    slug, version_number, target_id = prompt.slug, version.version_number, version.id
+    version.change_note = None
+    version.aim = None
+    db.flush()
+    details = {"slug": slug, "version_number": version_number}
+    entry = admin_audit.record(db, who, action=AUDIT_CLEAR_NOTE, resource_type=AUDIT_RESOURCE,
+                               resource_id=prompt.id, details=details)
+    if entry is None:
+        logger.error("Prompt %s: version %s note was not cleared, the change could not be recorded",
+                     slug, version_number)
+        raise PromptChangeRefused(UNAVAILABLE, CHANGE_NOT_RECORDED)
+    logger.info("Prompt %s: cleared HARNESS note on version %s by users.id=%s", slug, version_number, who.user_id)
+    return db.query(SystemPromptVersion).filter(SystemPromptVersion.id == target_id).one()
+
+
 __all__ = [
-    "AUDIT_ACTIONS", "AUDIT_RESOURCE", "DRAFT_BEING_TESTED", "LIVE_VERSION_MOVED", "MAKE_LIVE_ACTIONS", "TEST_RUN_ID",
-    "WITHOUT_TEST", "PromptChangeRefused", "Proposed", "delete_draft", "find_prompt", "find_version",
+    "AUDIT_ACTIONS", "AUDIT_CLEAR_NOTE", "AUDIT_RESOURCE", "DRAFT_BEING_TESTED", "LIVE_VERSION_MOVED",
+    "MAKE_LIVE_ACTIONS", "ONLY_HARNESS_NOTE_CLEARED", "TEST_RUN_ID", "WITHOUT_TEST", "PromptChangeRefused",
+    "Proposed", "clear_harness_note", "delete_draft", "find_prompt", "find_version",
     "live_version", "make_live", "reset_to_default", "roll_back", "save_draft",
 ]

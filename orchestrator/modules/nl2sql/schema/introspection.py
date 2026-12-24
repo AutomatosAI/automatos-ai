@@ -9,7 +9,7 @@ from datetime import datetime, date, time as time_of_day, timedelta
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from ..connection import build_guarded_db_connection
+from ..connection import build_guarded_db_connection, wrap_postgres_ssl_error
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,14 @@ class DatabaseIntrospectionService:
             "stats": {}
         }
 
-        with self.engine.connect() as conn:
+        try:
+            conn_cm = self.engine.connect()
+        except Exception as err:  # noqa: BLE001
+            ssl_err = wrap_postgres_ssl_error(err, self.credential, self.dialect)
+            if ssl_err is not None:
+                raise ssl_err from err
+            raise
+        with conn_cm as conn:
             if self.dialect == "postgres":
                 tables = conn.execute(text(
                     """

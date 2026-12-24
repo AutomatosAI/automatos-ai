@@ -91,7 +91,7 @@ WS = uuid.UUID("00000000-0000-0000-0000-0000000203a1")
 OTHER_WS = uuid.UUID("00000000-0000-0000-0000-0000000203a2")
 WS_OFF = uuid.UUID("00000000-0000-0000-0000-0000000203a3")
 CREATED = datetime(2026, 9, 29, 9, 0)
-X_NOTE = "Composio removed its managed X credentials in February 2026 — connect X with your own X API app in Composio"
+X_NOTE = "Managed X credentials are no longer provided — connect X with your own X API app on Tools & Integrations"
 # The stale and URL-pull slugs the story names: never usable, only ever refused.
 NEVER_USABLE = (
     "TWITTER_CREATE_TWEET", "INSTAGRAM_CREATE_MEDIA_CONTAINER", "INSTAGRAM_CREATE_POST",

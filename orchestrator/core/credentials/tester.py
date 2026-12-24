@@ -17,14 +17,104 @@ import redis
 import paramiko
 import json
 import logging
-from typing import Dict, Any, Optional
-from datetime import datetime
+from typing import Dict, Any, Optional, Tuple
+from datetime import datetime, timezone
 
-from core.credentials.destinations import connect_address, http_destination, postgres_tls, ssh_socket
+from core.credentials.destinations import (
+    connect_address,
+    explain_postgres_ssl_error,
+    http_destination,
+    normalize_postgres_ssl,
+    postgres_tls,
+    ssh_socket,
+)
 from core.llm.defaults import ANTHROPIC_KEY_PROBE_MODEL
 from core.security.web_access import operator_host_async
 
 logger = logging.getLogger(__name__)
+
+# PRD-318 US-104: the 18 seeded types (plus legacy alias ``postgreSql``) with a real live check.
+REAL_TESTABLE_TYPES = frozenset({
+    "openai_api",
+    "anthropic_api",
+    "postgres_credentials",
+    "postgres",
+    "postgreSql",
+    "redis_credentials",
+    "redis",
+    "github_api",
+    "ssh_credentials",
+    "generic_api",
+    "slack_api",
+    "slackApi",
+    "discord_webhook",
+    "telegram_api",
+    "mysql_credentials",
+    "mySql",
+    "huggingface_api",
+    "xai_api",
+    "linkedInCommunityManagementOAuth2Api",
+})
+TELEMETRY_CREDENTIAL_TYPES = frozenset({
+    "telemetry_bearer_token",
+    "telemetry_basic_auth",
+    "telemetry_custom_header",
+})
+NO_TEST_MESSAGE = "Not tested: there is no test for this type"
+VAULT_ONLY_MESSAGE = "Read from the vault; sign-in not tested"
+TELEMETRY_TEST_MESSAGE = "Not tested: test the telemetry datasource that uses this credential."
+RESOLVE_FAILED_PREFIX = "Failed to resolve credential:"
+OAUTH_AUTHORIZED_MESSAGE = "OAuth connection authorized"
+
+
+def has_real_test(credential_type: Optional[str]) -> bool:
+    """True only for credential types with an implemented live check in ``CredentialTester``."""
+    return bool(credential_type and credential_type in REAL_TESTABLE_TYPES)
+
+
+def is_telemetry_credential_type(credential_type: Optional[str]) -> bool:
+    """True for telemetry datasource credential types whose real check runs on the datasource."""
+    return bool(credential_type and credential_type in TELEMETRY_CREDENTIAL_TYPES)
+
+
+def is_credential_expired(cred: Any, now: Optional[datetime] = None) -> bool:
+    """True when ``cred.expires_at`` is in the past (handles naive and aware timestamps)."""
+    expires_at = getattr(cred, "expires_at", None)
+    if not isinstance(expires_at, datetime):
+        return False
+    ref = now or datetime.utcnow()
+    exp_naive = expires_at.astimezone(timezone.utc).replace(tzinfo=None) if expires_at.tzinfo else expires_at
+    ref_naive = ref.astimezone(timezone.utc).replace(tzinfo=None) if ref.tzinfo else ref
+    return exp_naive < ref_naive
+
+
+def effective_test_state(cred: Any, credential_type: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Truthful ``(test_status, test_message)`` for reads (PRD-318 US-104.1).
+
+    For types with no real test, stale ``passed`` or ``failed`` stored by the old Test is
+    ignored and read back as ``not_tested``, unless it is a failed read of the secret,
+    an expired token, or a completed OAuth sign-in.
+    """
+    raw_status = getattr(cred, "test_status", None)
+    raw_message = getattr(cred, "test_message", None)
+    norm = str(raw_status or "").strip().lower()
+    msg = str(raw_message or "")
+
+    if norm == "expired":
+        return "expired", raw_message
+    if has_real_test(credential_type):
+        return raw_status, raw_message
+    if norm == "failed" and msg.startswith(RESOLVE_FAILED_PREFIX):
+        return "failed", raw_message
+    if (
+        norm == "passed"
+        and credential_type == "oauth2_app_connection"
+        and (not msg or msg == OAUTH_AUTHORIZED_MESSAGE)
+    ):
+        return "passed", raw_message
+    if norm == "not_tested":
+        return "not_tested", raw_message
+    return "not_tested", None
 
 
 class CredentialTester:
@@ -42,8 +132,8 @@ class CredentialTester:
             await self.session.close()
     
     async def test_credential(self, credential_type: str, credential_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Test a credential based on its type"""
-        
+        """Test a credential based on its type (only real checks run; untested types return not_tested)."""
+
         test_methods = {
             'openai_api': self._test_openai,
             'anthropic_api': self._test_anthropic,
@@ -59,38 +149,21 @@ class CredentialTester:
             'slackApi': self._test_slack,  # Alias for n8n-style Slack credential name
             'discord_webhook': self._test_discord_webhook,
             'telegram_api': self._test_telegram,
-            'aws_credentials': self._test_aws,
-            'azure_credentials': self._test_azure,
-            'google_cloud_credentials': self._test_google_cloud,
-            'stripe_api': self._test_stripe,
-            'paypal_api': self._test_paypal,
-            'salesforce_oauth2': self._test_salesforce,
-            'hubspot_api': self._test_hubspot,
-            'datadog_api': self._test_datadog,
-            'elasticsearch_credentials': self._test_elasticsearch,
-            'mongodb_credentials': self._test_mongodb,
             'mysql_credentials': self._test_mysql,
             'mySql': self._test_mysql,  # Alias for n8n mysql type
-            'docker_credentials': self._test_docker,
-            'kubernetes_credentials': self._test_kubernetes,
-            'sendgrid_api': self._test_sendgrid,
-            'twilio_api': self._test_twilio,
-            'gitlab_api': self._test_gitlab,
             'huggingface_api': self._test_huggingface,
-            'oauth2_token': self._test_oauth2_token,
-            'http_basic_auth': self._test_http_basic_auth,
-            's3_credentials': self._test_s3,
             'xai_api': self._test_xai,
             'linkedInCommunityManagementOAuth2Api': self._test_linkedin_community,
         }
-        
+
         if credential_type not in test_methods:
             return {
                 'success': False,
-                'message': f'No test method available for credential type: {credential_type}',
-                'details': {'error': 'unsupported_type'}
+                'status': 'not_tested',
+                'message': NO_TEST_MESSAGE,
+                'details': {'error': 'unsupported_type', 'sign_in_tested': False},
             }
-        
+
         try:
             return await test_methods[credential_type](credential_data)
         except Exception as e:
@@ -203,8 +276,7 @@ class CredentialTester:
         database = data.get('database')
         user = data.get('user')
         password = data.get('password')
-        ssl_mode = data.get('ssl_mode') or data.get('ssl') or 'prefer'  # disable, allow, prefer, require, verify-ca, verify-full
-        allow_unauthorized = data.get('allowUnauthorizedCerts', False)
+        ssl_mode, allow_unauthorized = normalize_postgres_ssl(data)
         
         if not all([host, database, user, password]):
             return {'success': False, 'message': 'Host, database, user, and password are required'}
@@ -238,10 +310,11 @@ class CredentialTester:
                 }
             }
         except Exception as e:
+            ssl_reason = explain_postgres_ssl_error(e, ssl_mode, allow_unauthorized)
             return {
                 'success': False,
-                'message': f'PostgreSQL connection failed: {str(e)}',
-                'details': {'error': str(e)}
+                'message': ssl_reason or f'PostgreSQL connection failed: {str(e)}',
+                'details': {'error': str(e), 'ssl_mode': ssl_mode}
             }
     
     async def _test_redis(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -536,56 +609,10 @@ class CredentialTester:
                     'details': {'status_code': response.status, 'error': error_text}
                 }
     
-    # Placeholder methods for other credential types
-    async def _test_aws(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'AWS credential testing not yet implemented'}
-    
-    async def _test_azure(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Azure credential testing not yet implemented'}
-    
-    async def _test_google_cloud(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Google Cloud credential testing not yet implemented'}
-    
-    async def _test_stripe(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Stripe credential testing not yet implemented'}
-    
-    async def _test_paypal(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'PayPal credential testing not yet implemented'}
-    
-    async def _test_salesforce(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Salesforce credential testing not yet implemented'}
-    
-    async def _test_hubspot(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'HubSpot credential testing not yet implemented'}
-    
-    async def _test_datadog(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Datadog credential testing not yet implemented'}
-    
-    async def _test_elasticsearch(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Elasticsearch credential testing not yet implemented'}
-    
-    async def _test_mongodb(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'MongoDB credential testing not yet implemented'}
-    
     async def _test_mysql(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test a MySQL connection, opened the way a MySQL database source opens it."""
         from modules.nl2sql.connection import mysql_connection_test
         return await asyncio.to_thread(mysql_connection_test, data)
-    
-    async def _test_docker(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Docker credential testing not yet implemented'}
-    
-    async def _test_kubernetes(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Kubernetes credential testing not yet implemented'}
-    
-    async def _test_sendgrid(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'SendGrid credential testing not yet implemented'}
-    
-    async def _test_twilio(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'Twilio credential testing not yet implemented'}
-    
-    async def _test_gitlab(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'GitLab credential testing not yet implemented'}
     
     async def _test_huggingface(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test Hugging Face API credentials"""
@@ -677,15 +704,6 @@ class CredentialTester:
                 'message': f'Hugging Face API test failed: {str(e)}',
                 'details': {'error': str(e), 'type': type(e).__name__}
             }
-    
-    async def _test_oauth2_token(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'OAuth2 token testing not yet implemented'}
-    
-    async def _test_http_basic_auth(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'HTTP Basic Auth testing not yet implemented'}
-    
-    async def _test_s3(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'S3 credential testing not yet implemented'}
     
     async def _test_linkedin_community(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Test LinkedIn Community Management API credentials"""

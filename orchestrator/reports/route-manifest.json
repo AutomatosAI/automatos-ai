@@ -1,5 +1,5 @@
 {
-  "route_count": 1219,
+  "route_count": 1220,
   "routes": [
     {
       "method": "GET",
@@ -216,6 +216,10 @@
     {
       "method": "POST",
       "path": "/api/admin/prompts/{prompt_id}/versions/{version_id}/activate"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/prompts/{prompt_id}/versions/{version_id}/note"
     },
     {
       "method": "GET",

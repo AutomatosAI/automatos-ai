@@ -13,7 +13,7 @@ import hmac
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -386,7 +386,9 @@ def connected(
 @router.get("/{app_name}/actions")
 def app_actions(
     app_name: str,
+    response: Response,
     search: Optional[str] = Query(None),
+    include_meta: bool = Query(False),
     # NOTE: Many apps (e.g., GitHub) exceed 500 actions.
     # Default higher so UI can show "all actions" without implementing pagination first.
     limit: int = Query(5000, ge=1, le=20000),
@@ -394,10 +396,14 @@ def app_actions(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Get actions for an app with enabled state for this workspace."""
+    """Get actions for an app with enabled state for this workspace (PRD-318 US-101)."""
+    from core.composio.workspace_action_switches import (
+        LEGACY_REVIEW_HEADER,
+        disabled_actions_from_config,
+        has_legacy_unreviewed_switches,
+    )
     from core.models.tool_assignments import WorkspaceToolConfig
 
-    # DB-backed: read from composio_actions_cache (populated by /api/tools/sync)
     q = db.query(ComposioActionCache).filter(ComposioActionCache.app_name == app_name.upper())
     if search:
         st = f"%{search}%"
@@ -407,30 +413,39 @@ def app_actions(
             | (ComposioActionCache.description.ilike(st))
         )
 
-    clean_tool_id = app_name.lower()
     config = (
         db.query(WorkspaceToolConfig)
-        .filter(WorkspaceToolConfig.workspace_id == ctx.workspace_id, WorkspaceToolConfig.tool_id == clean_tool_id)
+        .filter(WorkspaceToolConfig.workspace_id == ctx.workspace_id, WorkspaceToolConfig.tool_id == app_name.lower())
         .first()
     )
-    enabled_actions = set()
-    if config and config.configuration:
-        enabled_actions = set(config.configuration.get("enabled_actions", []))
+    disabled_actions = disabled_actions_from_config(config, app_name)
+    legacy_review = has_legacy_unreviewed_switches(config)
+    if legacy_review:
+        response.headers[LEGACY_REVIEW_HEADER] = "true"
 
     rows = q.order_by(ComposioActionCache.action_name.asc()).offset(offset).limit(limit).all()
-    out: List[Dict[str, Any]] = []
-    for a in rows:
-        out.append(
-            {
-                "name": a.action_name,
-                "display_name": a.display_name,
-                "description": a.description,
-                "app_name": a.app_name,
-                "parameters": a.parameters or {},
-                "enabled": a.action_name in enabled_actions,
-            }
-        )
+    out: List[Dict[str, Any]] = [
+        _app_action_row(a, app_name, disabled_actions, legacy_review) for a in rows
+    ]
+    if include_meta:
+        return {"actions": out, "legacy_switches_unreviewed": legacy_review, "disabled_actions": sorted(disabled_actions)}
     return out
+
+
+def _app_action_row(a: ComposioActionCache, app_name: str, disabled_actions: set[str], legacy_review: bool) -> Dict[str, Any]:
+    from core.composio.workspace_action_switches import is_action_disabled
+
+    row: Dict[str, Any] = {
+        "name": a.action_name,
+        "display_name": a.display_name,
+        "description": a.description,
+        "app_name": a.app_name,
+        "parameters": a.parameters or {},
+        "enabled": not is_action_disabled(disabled_actions, app_name, a.action_name),
+    }
+    if legacy_review:
+        row["legacy_switches_unreviewed"] = True
+    return row
 
 
 @router.get("/{app_name}/triggers")
@@ -460,35 +475,51 @@ def save_app_actions(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Persist enabled actions for an app in this workspace."""
+    """Persist switched-off actions (``disabled_actions``) for an app in this workspace (PRD-318 US-101)."""
+    from core.composio.workspace_action_switches import (
+        DISABLED_ACTIONS_KEY,
+        LEGACY_ENABLED_ACTIONS_KEY,
+        resolve_disabled_actions_payload,
+    )
     from core.models.tool_assignments import WorkspaceToolConfig
 
-    enabled_actions = payload.get("actions", []) or []
+    app_upper = app_name.upper()
     clean_tool_id = app_name.lower()
+    cached_rows = db.query(ComposioActionCache.action_name).filter(ComposioActionCache.app_name == app_upper).all()
+    try:
+        disabled_actions, enabled_count = resolve_disabled_actions_payload(
+            app_upper, payload, (name for (name,) in cached_rows if name)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     config = (
         db.query(WorkspaceToolConfig)
         .filter(WorkspaceToolConfig.workspace_id == ctx.workspace_id, WorkspaceToolConfig.tool_id == clean_tool_id)
         .first()
     )
-
     if not config:
-        config = WorkspaceToolConfig(
+        db.add(WorkspaceToolConfig(
             workspace_id=ctx.workspace_id,
             tool_id=clean_tool_id,
             display_name=app_name,
             enabled=True,
-            configuration={"enabled_actions": enabled_actions},
-        )
-        db.add(config)
+            configuration={DISABLED_ACTIONS_KEY: disabled_actions},
+        ))
     else:
         current_config = dict(config.configuration or {})
-        current_config["enabled_actions"] = enabled_actions
+        current_config[DISABLED_ACTIONS_KEY] = disabled_actions
+        current_config.pop(LEGACY_ENABLED_ACTIONS_KEY, None)
         config.configuration = current_config
         config.enabled = True
 
     db.commit()
-    return {"status": "success", "enabled_count": len(enabled_actions), "app_name": app_name.upper()}
+    return {
+        "status": "success",
+        "enabled_count": enabled_count,
+        "disabled_count": len(disabled_actions),
+        "app_name": app_upper,
+    }
 
 
 @router.get("")

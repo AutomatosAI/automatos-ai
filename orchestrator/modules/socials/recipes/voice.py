@@ -225,7 +225,7 @@ def _why_unavailable(recipe: VoiceRecipe, caps: MediaCapabilities) -> Optional[s
     if caps.problem:
         return caps.problem
     if recipe.toolkit not in caps.connected:
-        return f"{recipe.label} is not connected in this workspace: connect it in Composio, or choose Kokoro."
+        return f"{recipe.label} is not connected in this workspace: connect it on Tools & Integrations, or choose Kokoro."
     if not caps.actions(recipe.toolkit, TTS):
         return (
             f"{recipe.label}'s speech action is not available here (not on the Socials media allowlist, "
@@ -234,7 +234,7 @@ def _why_unavailable(recipe: VoiceRecipe, caps: MediaCapabilities) -> Optional[s
     if recipe.credit_billed and not caps.actions(recipe.toolkit, BALANCE):
         return (
             f"{recipe.label} bills credit, and its balance action is not available here, so what it spends "
-            "could not be booked: sync its actions in Composio, or choose Kokoro."
+            "could not be booked: sync its actions on Tools & Integrations, or choose Kokoro."
         )
     return None
 

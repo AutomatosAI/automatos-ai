@@ -18,6 +18,12 @@ export interface PackToolInfo {
   operations: string[]
 }
 
+export interface PackAgentDetail {
+  id: number
+  name: string
+  reaching: boolean
+}
+
 export interface InstalledPackView {
   name: string
   title: string
@@ -26,7 +32,14 @@ export interface InstalledPackView {
   auth_driver?: string
   description: string
   credential_id: number | null
+  credential_name?: string | null
+  credential_missing?: boolean
+  module_id?: string | null
+  module_name?: string | null
+  pack?: Record<string, unknown> | null
   agents: number[]
+  agent_details?: PackAgentDetail[]
+  not_reaching_agents?: Array<{ id: number; name: string }>
   tools: PackToolInfo[]
   operation_details?: PackOperationDetail[]
 }
@@ -37,7 +50,7 @@ export interface ConnectorConnectionView {
   driver: string
   driver_label: string
   pack_compatible?: boolean
-  health: 'connected' | 'expired' | 'needs_test' | 'disabled'
+  health: 'connected' | 'failed' | 'expired' | 'needs_test' | 'disabled'
   test_status?: string | null
   test_message?: string | null
 }
@@ -58,6 +71,7 @@ export const HEALTH_BADGE: Record<
   { label: string; cls: string }
 > = {
   connected: { label: 'Connected', cls: 'bg-success/15 text-success' },
+  failed: { label: 'Failed', cls: 'bg-destructive/15 text-destructive' },
   expired: { label: 'Expired', cls: 'bg-destructive/15 text-destructive' },
   needs_test: { label: 'Not tested', cls: 'bg-warning/15 text-warning' },
   disabled: { label: 'Disabled', cls: 'bg-muted text-muted-foreground' },

@@ -25,6 +25,7 @@ from core.models.credentials import (
     CredentialResponse,
     CredentialTestResponse,
     CredentialAuditLogResponse,
+    CredentialUse,
 )
 from core.credentials.service import (
     CredentialStore,
@@ -248,6 +249,9 @@ def _build_credential_response(
         store, cred, cred_type, source_kind, ext_cfg, include_detail
     )
     used_by = list_credential_usages(store.db, cred.id, cred.workspace_id) if include_detail else []
+    from core.credentials.tester import effective_test_state
+
+    eff_status, eff_message = effective_test_state(cred, cred_type.name)
 
     return CredentialResponse(
         id=cred.id,
@@ -263,8 +267,8 @@ def _build_credential_response(
         is_active=cred.is_active,
         expires_at=cred.expires_at,
         last_tested=cred.last_tested,
-        test_status=cred.test_status,
-        test_message=cred.test_message,
+        test_status=eff_status,
+        test_message=eff_message,
         created_by=cred.created_by,
         created_at=cred.created_at,
         updated_at=cred.updated_at,
@@ -596,6 +600,22 @@ async def update_credential(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _delete_conflict_message(used_by: List[CredentialUse]) -> str:
+    """User-facing 409 conflict explanation tailored to the referencing resource kinds."""
+    if any(u.kind == "database_knowledge" for u in used_by):
+        return (
+            "This credential is used by a database source. Deleting it permanently deletes "
+            "that database source and its metrics, dimensions, saved query templates, "
+            "training examples, benchmark results and query history, and detaches any other connections."
+        )
+    if any(u.kind == "telemetry_datasource" for u in used_by):
+        return (
+            "This credential is used by a telemetry datasource. Deleting it detaches that "
+            "datasource and blanks only the dashboard tiles that use it."
+        )
+    return "This credential is currently used by active connections. Confirm again to detach them and delete it."
+
+
 @router.delete("/{credential_id}", dependencies=MANAGERS_STEP_UP)
 def delete_credential(
     credential_id: int,
@@ -629,14 +649,8 @@ def delete_credential(
     except HTTPException:
         raise
     except CredentialInUseError as e:
+        msg = _delete_conflict_message(e.used_by)
         has_db_knowledge = any(u.kind == "database_knowledge" for u in e.used_by)
-        msg = (
-            "Credential is referenced by active resources including Database Knowledge Sources. "
-            "Passing ?force=true will permanently delete those Database Knowledge Sources and their "
-            "NL2SQL artifacts, and detach all other references."
-            if has_db_knowledge
-            else "Credential is currently referenced by active resources. Pass ?force=true to detach and delete."
-        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={

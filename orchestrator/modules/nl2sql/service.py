@@ -31,7 +31,7 @@ from modules.rag import RAGService
 from modules.search.services.context_engineering_service import ContextEngineeringService
 
 # Module-internal imports
-from .connection import BlockedDatabaseHostError, build_guarded_db_connection
+from .connection import BlockedDatabaseHostError, DatabaseSSLError, build_guarded_db_connection, wrap_postgres_ssl_error
 from .query_audit import QUESTION, TEMPLATE, VALUES, recorded_query
 from .query.nl2sql_service import NaturalLanguageToSQLService
 from .query.validator import SQLValidator, parser_dialect
@@ -258,7 +258,14 @@ class DatabaseKnowledgeService:
         came_from = QUESTION if params is None else TEMPLATE
         engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         try:
-            with recorded_query(source, came_from) as query, engine.connect() as conn:
+            try:
+                conn_cm = engine.connect()
+            except Exception as err:  # noqa: BLE001 — translate connect-time SSL refusals only
+                ssl_err = wrap_postgres_ssl_error(err, credentials, source.dialect)
+                if ssl_err is not None:
+                    raise ssl_err from err
+                raise
+            with recorded_query(source, came_from) as query, conn_cm as conn:
                 timeout_sql = self._statement_timeout_sql(source.dialect, timeout_s)
                 if timeout_sql:
                     conn.execute(text(timeout_sql))
@@ -597,7 +604,7 @@ class DatabaseKnowledgeService:
                     "confidence": confidence_data,
                 }
 
-            except BlockedDatabaseHostError as e:
+            except (BlockedDatabaseHostError, DatabaseSSLError) as e:
                 _emit_nl2sql_primitive(_emit_ws_id, success=False, detail=str(e))
                 return {
                     "success": False,
@@ -977,6 +984,10 @@ class DatabaseKnowledgeService:
             columns, rows = await asyncio.to_thread(
                 self._run_sql_with_guards, source, credentials, validated_sql, params=parameters
             )
+        except (BlockedDatabaseHostError, DatabaseSSLError) as e:
+            logger.error(f"Template {template_id} execution refused: {e}")
+            return {"success": False, "error": str(e),
+                    "data": [], "columns": [], "row_count": 0}
         except Exception as e:  # noqa: BLE001
             logger.error(f"Template {template_id} execution failed: {e}")
             return {"success": False, "error": "Template execution failed",

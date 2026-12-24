@@ -132,7 +132,7 @@ export function BrandAiTools({ canEdit, opening }: { canEdit: boolean; opening: 
   return (
     <SettingsCard
       testId="brand-card-tools" title={AI_TOOLS} summary={summaryOf(socialsOn, tools)} unsaved={draft?.unsaved} {...opening}
-      description={`Templates and Kokoro are free and built in. Paid tools use your own account, connected in Composio. This card is saved on its own, with ${SAVE_AI_TOOLS}.`}
+      description={`Templates and Kokoro are free and built in. Paid tools use your own account, connected on Tools & Integrations. This card is saved on its own, with ${SAVE_AI_TOOLS}.`}
     >
       <section aria-label={AI_TOOLS} className="flex flex-col gap-3">
         {!socialsOn && <p className="text-sm text-muted-foreground">{SOCIALS_OFF_NOTE}</p>}

@@ -23,7 +23,11 @@ deploy/kind/enterprise/enterprise.sh expose
 
 No model key is set. Add one in **Settings → Models** before you talk to an agent. Model calls cost what they always cost.
 
-These features are off by default in Automatos and on here, to be tested: dashboards and their live telemetry, rooms, interview cards, the MCP server, partner tools and products. `values.yaml` lists them.
+Every feature this install can run is on here, to be tested, whatever its default in Automatos: `values.yaml` lists them, and the few that are left off with the reason. Three things to know:
+
+- **The policy engine enforces.** An action that is destructive, publishes something or reaches an outside service waits for a person's approval, unless the workspace's own policy or autonomy level lets it through.
+- **It calls Automatos's own services,** which an enterprise install does not do by default: the list of withdrawn themes, and the catalogue when an admin starts a Sync with Automatos Cloud.
+- **Connected apps need a key.** Put it in the file `secrets/automatos/automatos-secrets/COMPOSIO_API_KEY` of the folder below, run `up` again, then restart the API to read it: `kubectl -n automatos rollout restart deploy/automatos-api`, with `KUBECONFIG` set to the `kubeconfig` in that folder.
 
 ## Day to day
 

@@ -28,6 +28,7 @@ ROUTES = {
     ("GET", f"{BASE}/{{prompt_id}}/changes"), ("POST", f"{BASE}/{{prompt_id}}/versions"),
     ("POST", f"{BASE}/{{prompt_id}}/versions/{{version_id}}/activate"), ("POST", f"{BASE}/{{prompt_id}}/rollback"),
     ("POST", f"{BASE}/{{prompt_id}}/reset"), ("DELETE", f"{BASE}/{{prompt_id}}/versions/{{version_id}}"),
+    ("DELETE", f"{BASE}/{{prompt_id}}/versions/{{version_id}}/note"),
 }
 
 
@@ -43,6 +44,7 @@ def _calls(api, prompt_id):  # noqa: F811
         client.post(f"{root}/rollback", json={"version_id": earlier, "reason": REASON}),
         client.post(f"{root}/reset", json={"reason": REASON}),
         client.delete(f"{root}/versions/{draft}"),
+        client.delete(f"{root}/versions/{draft}/note"),
     ]
 
 

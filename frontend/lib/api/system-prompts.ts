@@ -19,11 +19,17 @@ function at(promptId: string): string {
   return promptId.startsWith('/') ? promptId : `${BASE}/${promptId}`
 }
 
+export interface PromptVersionAim {
+  problem: string
+  predicted: string[]
+}
+
 export interface PromptVersion {
   id: string
   version_number: number
   content: string
   change_note: string | null
+  aim?: PromptVersionAim | null
   status: 'draft' | 'active' | 'archived'
   created_by: string | null
   /** The display name of the person who saved it; null when the system did, or the person no longer exists. */
@@ -142,6 +148,10 @@ export function deleteDraft(promptId: string, versionId: string): Promise<null> 
   return apiClient.request<null>(`${at(promptId)}/versions/${versionId}`, { method: 'DELETE' })
 }
 
+export function clearHarnessNote(promptId: string, versionId: string): Promise<PromptVersion> {
+  return apiClient.request<PromptVersion>(`${at(promptId)}/versions/${versionId}/note`, { method: 'DELETE' })
+}
+
 /**
  * A prompt's test case (PRD-294 §4.5). `input` holds the values the code fills in, by placeholder
  * name; for a section of Auto's prompt, `message` is the chat message. At least one check is required.
@@ -188,6 +198,8 @@ export interface PromptTestAnswer {
   passed: boolean
   /** The one sentence of a case whose model call failed (it then has no checks). */
   error: string | null
+  /** True when the model stopped at its output limit (PRD-317 §5.1). */
+  cut?: boolean
   checks: PromptTestCheckResult[]
 }
 

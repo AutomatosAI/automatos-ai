@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Mapping, Optional
+from typing import Any, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -45,10 +45,12 @@ WATCH_RUN_GAP = timedelta(days=6)
 GONE = "the prompt, or a version this change names, is no longer there"
 NOT_LIVE = "version {applied} is no longer live, so there is nothing to judge"
 WAITING = "no weekly re-run of its cases has finished yet"
+NONE_JUDGED = "in {runs} weekly re-run(s), none of the {excluded} case run(s) could be judged"
 HELD = ("in {runs} weekly re-run(s), version {applied} passed {applied_passed} of {cases} case runs and "
         "version {replaced}, which it replaced, passed {replaced_passed}: held up")
 FELL = ("in {runs} weekly re-run(s), version {applied} passed {applied_passed} of {cases} case runs and "
         "version {replaced}, which it replaced, passed {replaced_passed}")
+WATCH_NOTES = " ({applied_cut} cut off on version {applied}, {replaced_cut} on version {replaced}; {excluded} left out)"
 SUGGESTED = "HARNESS suggests rolling it back to version {replaced} (see the suggested changes)"
 SETTLED = "an earlier card to undo it is {state}"
 EXPECTED = "{name} passes its cases as version {replaced} did"
@@ -67,12 +69,15 @@ class Watched:
 
 @dataclass(frozen=True)
 class Tally:
-    """The finished watch runs of one change, summed: case runs and passes by each version."""
+    """The finished watch runs of one change, summed: counted case runs, passes, cut-offs and exclusions."""
 
     runs: int
     cases: int
     applied_passed: int
     replaced_passed: int
+    applied_cut: int = 0
+    replaced_cut: int = 0
+    excluded: int = 0
 
     @property
     def fell(self) -> bool:
@@ -120,12 +125,39 @@ def watch_runs(db: Session, watched: Watched, since: datetime) -> List[SystemPro
             .order_by(SystemPromptTestRun.started_at).all())
 
 
+def _score_entry(entry: Any) -> Tuple[int, int, int, int, int, int]:
+    """(cases, applied_passed, replaced_passed, applied_cut, replaced_cut, excluded) for one result entry."""
+    from core.services.prompt_answers import CUT, unusable_reason
+
+    if not isinstance(entry, Mapping):
+        return 0, 0, 0, 0, 0, 1
+    draft, live = entry.get("draft"), entry.get("live")
+    d_reason, l_reason = unusable_reason(draft), unusable_reason(live)
+    if (d_reason not in (None, CUT)) or (l_reason not in (None, CUT)) or (d_reason == CUT and l_reason == CUT):
+        return 0, 0, 0, 0, 0, 1
+    if d_reason == CUT:
+        return 1, 0, int(bool(live.get("passed"))), 1, 0, 0
+    if l_reason == CUT:
+        return 1, int(bool(draft.get("passed"))), 0, 0, 1, 0
+    return 1, int(bool(draft.get("passed"))), int(bool(live.get("passed"))), 0, 0, 0
+
+
 def tally(runs: List[SystemPromptTestRun]) -> Tally:
-    """The finished runs' case runs and each version's passes."""
-    done = [run for run in runs if run.state == RUN_DONE and (run.cases_run or 0) > 0]
-    return Tally(runs=len(done), cases=sum(int(run.cases_run) for run in done),
-                 applied_passed=sum(int(run.draft_passed or 0) for run in done),
-                 replaced_passed=sum(int(run.live_passed or 0) for run in done))
+    """The finished runs' counted case runs, passes, one-sided cut-offs and exclusions (PRD-317 §5.1)."""
+    done = [run for run in runs if run.state == RUN_DONE and ((run.cases_run or 0) > 0 or bool(run.results))]
+    totals = [0, 0, 0, 0, 0, 0]
+    for run in done:
+        raw_results = getattr(run, "results", None)
+        if not isinstance(raw_results, (list, tuple)) or len(raw_results) == 0:
+            totals[0] += int(run.cases_run or 0)
+            totals[1] += int(run.draft_passed or 0)
+            totals[2] += int(run.live_passed or 0)
+            continue
+        for entry in raw_results:
+            for idx, delta in enumerate(_score_entry(entry)):
+                totals[idx] += delta
+    return Tally(runs=len(done), cases=totals[0], applied_passed=totals[1], replaced_passed=totals[2],
+                 applied_cut=totals[3], replaced_cut=totals[4], excluded=totals[5])
 
 
 def _rollback(row: HarnessTaskLedger, watched: Watched, counted: Tally, why: str) -> hc.Proposal:
@@ -157,12 +189,17 @@ def judge(db: Session, row: HarnessTaskLedger, settled: Optional[str]) -> Any:
     counted = tally(watch_runs(db, watched, row.applied_at))
     if counted.runs == 0:
         return judged(False, WAITING)
+    if counted.cases == 0:
+        return judged(False, NONE_JUDGED.format(runs=counted.runs, excluded=counted.excluded))
     figures = {"runs": counted.runs, "cases": counted.cases, "applied": watched.applied.version_number,
                "replaced": watched.replaced.version_number, "applied_passed": counted.applied_passed,
-               "replaced_passed": counted.replaced_passed}
+               "replaced_passed": counted.replaced_passed, "applied_cut": counted.applied_cut,
+               "replaced_cut": counted.replaced_cut, "excluded": counted.excluded}
+    notes = (WATCH_NOTES.format(**figures)
+             if (counted.applied_cut or counted.replaced_cut or counted.excluded) else "")
     if not counted.fell:
-        return judged(True, HELD.format(**figures))
-    fell = FELL.format(**figures)
+        return judged(True, HELD.format(**figures) + notes)
+    fell = FELL.format(**figures) + notes
     if settled is not None:
         return judged(True, f"{fell}; {SETTLED.format(state=settled)}")
     return judged(True, f"{fell}; {SUGGESTED.format(replaced=figures['replaced'])}",

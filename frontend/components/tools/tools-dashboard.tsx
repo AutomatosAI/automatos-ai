@@ -24,6 +24,7 @@ import { AddMenu, addItemsOf } from './add-menu'
 import type { AddItem } from './add-menu'
 import type { AppView } from './app-view'
 import { ALL_APPS_ID, CatalogueSection } from './catalogue-section'
+import { ConnectCallbackNotice } from './connect-callback-notice'
 import { SEARCH_APPS } from './copy'
 import { DeveloperBlocks } from './developer-blocks'
 import { DisconnectDialog } from './disconnect-dialog'
@@ -152,6 +153,7 @@ function ToolsModals({ model }: { model: ToolsPageModel }) {
       <DisconnectDialog app={dialogs.disconnecting} onClose={dialogs.closeDisconnect} />
       <Suspense fallback={null}>
         <LinkedAppOpener find={lists.find} ready={!lists.workspaceLoading} open={dialogs.openDetails} />
+        <ConnectCallbackNotice find={lists.find} ready={!lists.workspaceLoading} />
       </Suspense>
     </>
   )

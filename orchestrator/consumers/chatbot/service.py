@@ -2171,6 +2171,16 @@ class StreamingChatService:
 
             suggestions: List[str] = []
             if q_tokens and allowed_apps:
+                from core.composio.workspace_action_switches import (
+                    disabled_actions_by_app,
+                    is_action_disabled,
+                )
+
+                disabled_by_app = (
+                    disabled_actions_by_app(self.db, self.workspace_id, allowed_apps)
+                    if self.workspace_id
+                    else {}
+                )
                 for app in allowed_apps[:12]:
                     token_filters = []
                     for tok in q_tokens:
@@ -2184,8 +2194,9 @@ class StreamingChatService:
                         .limit(12)
                         .all()
                     )
+                    app_disabled = disabled_by_app.get(app.upper(), set())
                     for (action_name,) in rows:
-                        if action_name:
+                        if action_name and not is_action_disabled(app_disabled, app, action_name):
                             suggestions.append(str(action_name))
                     if len(suggestions) >= 12:
                         break

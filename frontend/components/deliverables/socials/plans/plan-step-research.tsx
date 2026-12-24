@@ -19,7 +19,7 @@ type SourceKey = keyof Omit<PlanDraft['sources'], 'notes'>
 const SOURCES: ReadonlyArray<{ key: SourceKey; name: string; what: string }> = [
   { key: 'knowledge', name: 'Knowledge', what: 'All documents in this workspace' },
   { key: 'deliverables', name: 'Deliverables', what: 'Blog posts and reports' },
-  { key: 'github', name: 'GitHub', what: 'README, docs, releases and merged pull requests, when connected in Composio' },
+  { key: 'github', name: 'GitHub', what: 'README, docs, releases and merged pull requests, when connected on Tools & Integrations' },
   { key: 'website', name: 'Website', what: 'The site in your brand kit' },
 ]
 export const BANK_NOTE = 'New releases and documents join the bank. A topic that has been used is not repeated unless you pin it.'

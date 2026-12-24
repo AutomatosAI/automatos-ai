@@ -23,6 +23,8 @@ export const NO_CATALOGUE_MATCH = 'No apps found.'
 export const SEARCH_APPS = 'Search apps…'
 
 export const SIGN_IN_UNFINISHED = 'The sign-in did not finish'
+export const SIGN_IN_STILL_WAITING = 'Still waiting for the sign-in'
+export const SIGN_IN_NOT_SETTLED = 'Sign-in not settled yet'
 export const CONNECT_FAILED = 'Could not connect'
 export const DISCONNECTED = 'Disconnected'
 export const NOT_DISCONNECTED = 'Not disconnected'
@@ -31,6 +33,11 @@ export const APP_NOT_FOUND = 'App not found'
 export const LAST_SYNCED = 'Last synced'
 export const SYNC = 'Sync'
 export const SYNCING = 'Syncing…'
+
+/** PRD-318 US-101 (D4, D5, Q3): app action switches copy. */
+export const LEGACY_SWITCHES_REVIEW = 'These switches were saved before they had any effect. Agents can use every action. Review and save.'
+export const AGENTS_CANNOT_USE_ACTION = 'Agents cannot use this'
+export const NEW_ACTIONS_START_ON = 'Switched-off actions cannot be used by agents. New actions added later start on.'
 
 /** A `/tools?app=<slug>` link that names no app. */
 export function appNotFoundMessage(slug: string): string {
@@ -46,6 +53,16 @@ export function appCount(total: number | undefined): string {
 /** After a sign-in window closed without connecting. */
 export function unfinishedMessage(label: string): string {
   return `The ${label} sign-in window closed before it finished. Press Connect to try again.`
+}
+
+/** Ten minutes passed while the sign-in window is still open. */
+export function stillWaitingMessage(label: string): string {
+  return `Still waiting for the ${label} sign-in. Finish in the sign-in window, or press Connect to try again.`
+}
+
+/** Returned from a full-page sign-in redirect before the provider settled. */
+export function notSettledMessage(label: string): string {
+  return `${label}'s sign-in has not settled yet. Refresh in a moment or press Connect to try again.`
 }
 
 /** "Needed by Research Assistant, Writer". */

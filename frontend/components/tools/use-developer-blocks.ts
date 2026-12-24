@@ -83,7 +83,7 @@ export function useDeveloperBlocks(partnerToolsEnabled: boolean | null | undefin
       datasources: opening(datasourcesCard), sandboxes: opening(sandboxesCard),
     },
     add: {
-      connector: addIn(connectorsCard, () => connectors.setShowEditor(true), ADD_FORMS.connector),
+      connector: addIn(connectorsCard, connectors.openAddForm, ADD_FORMS.connector),
       connection: addIn(connectorsCard, () => connectors.setShowNewConnection(true), ADD_FORMS.connection),
       server: addIn(serversCard, servers.openAddForm, ADD_FORMS.server),
       datasource: addIn(datasourcesCard, datasources.openAddForm, ADD_FORMS.datasource),

@@ -61,7 +61,7 @@ export function RepoSelector({
         setRepos(typed.repos || [])
       })
       .catch((err: Error) => {
-        setError(err.message || 'Failed to load repos. Is GitHub connected via Composio?')
+        setError(err.message || 'Failed to load repos. Connect GitHub on Tools & Integrations.')
       })
       .finally(() => setIsLoading(false))
   }, [open, workspaceId])
@@ -135,9 +135,14 @@ export function RepoSelector({
 
           {!isLoading && !error && filtered.length === 0 && (
             <div className="p-4 text-sm text-muted-foreground text-center">
-              {repos.length === 0
-                ? 'No repos found. Connect GitHub via Settings > Composio first.'
-                : 'No repos match your filter.'}
+              {repos.length === 0 ? (
+                <>
+                  No repos found. Connect GitHub on{' '}
+                  <a href="/tools?app=github" className="underline hover:text-foreground">Tools &amp; Integrations</a> first.
+                </>
+              ) : (
+                'No repos match your filter.'
+              )}
             </div>
           )}
 

@@ -52,5 +52,5 @@ export async function handleComposioConnectedMessage(
     await queryClient.invalidateQueries({ queryKey: ['tools'] })
     await queryClient.refetchQueries({ queryKey: ['tools'] })
     await queryClient.invalidateQueries({ queryKey: ['composio', 'connections'] })
-    toast('Connected!', { description: `${appLabel} is now connected and ready to use.` })
+    toast('Connected!', { description: `${appLabel} is connected.` })
 }

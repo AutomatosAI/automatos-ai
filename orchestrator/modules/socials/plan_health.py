@@ -26,7 +26,7 @@ WEEK_DAYS = 7
 BATCHES_AHEAD = 2
 DAYS_AHEAD = {plans.DAILY: BATCHES_AHEAD, plans.WEEKLY: BATCHES_AHEAD * WEEK_DAYS, plans.MONTHLY: plans.MAX_WINDOW_DAYS}
 RESEARCH, CADENCE, CONNECT, AI_TOOLS = "research", "cadence", "connect", "ai_tools"
-ACTION_LABELS = {RESEARCH: "Research again", CADENCE: "Add a video row", CONNECT: "Connect it in Composio", AI_TOOLS: "AI tools and caps"}
+ACTION_LABELS = {RESEARCH: "Research again", CADENCE: "Add a video row", CONNECT: "Connect on Tools & Integrations", AI_TOOLS: "AI tools and caps"}
 
 
 @dataclass(frozen=True)

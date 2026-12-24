@@ -1,9 +1,13 @@
 'use client'
 
-import type { ConnectorConnectionView } from './connector-types'
+import type { ConnectorConnectionView, InstalledPackView } from './connector-types'
+import { McpAgentsField } from './mcp-agents-field'
+import { parseAgentIdsInput, type McpWorkspaceAgent } from './mcp-connector-types'
 
 interface Props {
   connections: ConnectorConnectionView[]
+  agents?: readonly McpWorkspaceAgent[]
+  editingPack?: InstalledPackView | null
   packJson: string
   selectedCredId: string
   agentIdsInput: string
@@ -15,8 +19,29 @@ interface Props {
   onCancel: () => void
 }
 
+function agentsSaveWillAdd(
+  editingPack: InstalledPackView | null | undefined,
+  agentIdsInput: string,
+  agents: readonly McpWorkspaceAgent[],
+): string[] {
+  if (!editingPack) return []
+  const { ids } = parseAgentIdsInput(agentIdsInput)
+  const alreadyReaching = new Set(
+    (editingPack.agent_details ?? []).filter((a) => a.reaching).map((a) => a.id),
+  )
+  const namesById = new Map<number, string>()
+  for (const a of agents) namesById.set(a.id, a.name)
+  for (const a of editingPack.agent_details ?? []) namesById.set(a.id, a.name)
+  const hasKnownAgents = namesById.size > 0
+  return ids
+    .filter((id) => !alreadyReaching.has(id) && (!hasKnownAgents || namesById.has(id)))
+    .map((id) => namesById.get(id) ?? `Agent #${id}`)
+}
+
 export function ConnectorPackEditor({
   connections,
+  agents = [],
+  editingPack = null,
   packJson,
   selectedCredId,
   agentIdsInput,
@@ -27,36 +52,45 @@ export function ConnectorPackEditor({
   onInstall,
   onCancel,
 }: Props) {
+  const { invalidTokens } = parseAgentIdsInput(agentIdsInput)
+  const willAdd = agentsSaveWillAdd(editingPack, agentIdsInput, agents)
+
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-background p-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-xs">
-          <span className="font-medium">Connection Credential</span>
-          <select
-            aria-label="Connection Credential"
-            value={selectedCredId}
-            onChange={(e) => onSelectedCredChange(e.target.value)}
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
-          >
-            <option value="">Select a credential…</option>
-            {connections.map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {c.name} ({c.driver})
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs">
-          <span className="font-medium">Assigned Agent IDs (comma-separated)</span>
-          <input
-            type="text"
-            value={agentIdsInput}
-            onChange={(e) => onAgentIdsChange(e.target.value)}
-            placeholder="e.g. 1, 2"
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
-          />
-        </label>
-      </div>
+    <div className="space-y-3 rounded-lg border border-border bg-background p-4" data-testid="connector-pack-editor">
+      {editingPack && (
+        <div className="text-xs font-medium text-foreground">
+          Editing connector: {editingPack.title}
+        </div>
+      )}
+      <label className="block space-y-1 text-xs">
+        <span className="font-medium">Connection Credential</span>
+        <select
+          aria-label="Connection Credential"
+          value={selectedCredId}
+          onChange={(e) => onSelectedCredChange(e.target.value)}
+          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+        >
+          <option value="">Select a credential…</option>
+          {connections.map((c) => (
+            <option key={c.id} value={String(c.id)}>
+              {c.name} ({c.driver})
+            </option>
+          ))}
+        </select>
+      </label>
+      <McpAgentsField
+        agentsInput={agentIdsInput}
+        agents={agents}
+        onChange={onAgentIdsChange}
+        label="Agents that may use this connector"
+        help="Saving gives each listed agent this connector's tools, and takes them from an agent you remove."
+        emptyWarning="No agents listed: no agent can use this connector until you add one."
+      />
+      {willAdd.length > 0 && (
+        <p role="status" data-testid="connector-save-will-add" className="text-xs font-medium text-warning">
+          Save will grant this connector to: {willAdd.join(', ')}.
+        </p>
+      )}
       <label className="block space-y-1 text-xs">
         <span className="font-medium">Pack JSON (v1 or v2)</span>
         <textarea
@@ -71,11 +105,11 @@ export function ConnectorPackEditor({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || invalidTokens.length > 0}
           onClick={onInstall}
           className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
         >
-          {busy ? 'Saving…' : 'Save & Install Pack'}
+          {busy ? 'Saving…' : editingPack ? 'Save changes' : 'Save & Install Pack'}
         </button>
         <button
           type="button"

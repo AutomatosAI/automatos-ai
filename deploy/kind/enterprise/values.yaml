@@ -3,8 +3,11 @@
 #
 # As an enterprise install in a cloud: ENVIRONMENT=production (the chart's default), the
 # worker in a namespace of its own, the database's certificate checked, a proxy in front
-# in place of the chart's Ingress. The features and the module under config are off by default,
-# and switched on here to be tested; other switches in orchestrator/config.py go there too.
+# in place of the chart's Ingress. Every feature this install can run is switched on here to be
+# tested, and off by default in Automatos; a new one's switch goes under config too. Left off, as
+# they cannot work here: CLI_RUNTIME_ENABLED (local edition only), S3_VECTORS_ENABLED (AWS only),
+# ENTERPRISE_CODING_SANDBOXES_ENABLED (sandboxRunner in the chart's values says why) and
+# OTEL_ENABLED (there is no collector). PROMPT_REQUIRE_PASSING_EVAL is a lock, not a feature.
 # Not as one: object storage is MinIO reached with a key pair, and documents are searched
 # in PostgreSQL (pgvector), not in a cloud's search index.
 existingSecret: automatos-secrets
@@ -12,6 +15,10 @@ existingSecret: automatos-secrets
 edition:
   authEdition: enterprise
   enterprise:
+    hostedServices:  # Sync with Automatos Cloud, and what it brings
+      themeRevocations: true
+      cloudSync: true
+      cloudItems: true
     clientIpHeader: X-Forwarded-For
     clientIpProxyCount: 1  # the gateway (edge.yaml)
     oidc:
@@ -24,13 +31,40 @@ database:
   caConfigMap: install-ca
 
 config:
+  # What people and agents can use.
+  CALIBRATION_ENABLED: "true"
   DASHBOARDS_ENABLED: "true"
   DASHBOARD_TELEMETRY_ENABLED: "true"
   GRILL_ME_CARDS_ENABLED: "true"
+  LEAN_TURNS_ENABLED: "true"
   MCP_SERVER_ENABLED: "true"
+  MEMORY_AUDIENCE_ENABLED: "true"
+  MEMORY_PROFILES_ENABLED: "true"
   PARTNER_TOOLS_ENABLED: "true"
+  ENTERPRISE_PARTNER_WRITES_ENABLED: "true"
+  PROACTIVE_MODE_DEFAULT: live  # Auto acting on its own, where a workspace switches it on
   PRODUCTS_ENABLED: "true"
   ROOMS_ENABLED: "true"
+  SUGGESTION_PUSH_ENABLED: "true"
+  # Connected apps. They work once the Secret holds COMPOSIO_API_KEY.
+  ENTERPRISE_CALLS_COMPOSIO: "true"
+  # A person's Approve merges the ticket's pull request, in the repositories named in
+  # TICKET_APPROVE_MERGES_PR_REPOS (none here, so nothing merges).
+  ENTERPRISE_CORE_PR_MERGE_ENABLED: "true"
+  TICKET_APPROVE_MERGES_PR: "true"
+  # What governs them: the policy engine enforcing, HARNESS's approval cards, the check of each
+  # image, video and voice request, and the weekly run of the prompts' test cases.
+  AUTOMATOS_POLICY_PLANE: "on"
+  GENERATION_GUARD_READ_ENABLED: "true"
+  HARNESS_SELF_MANAGEMENT_ENABLED: "true"
+  PROMPT_EVAL_DRIFT_SWEEP_ENABLED: "true"
+  # Replies shown and spoken as they are written, and fewer repeated calls in a chat turn.
+  ANTHROPIC_STREAMING: all
+  SPOKEN_MODE_NARRATION_AS_SPOKEN: "true"
+  SPOKEN_MODE_UNIT_ENDS: "true"
+  CHAT_EARLY_LOOKUPS: "true"
+  LLM_CLIENT_REUSE: "true"
+  TURN_EMBED_ONCE: "true"
   MODULES_ALLOWED: automatos.war-room
   S3_ENDPOINT_URL: http://minio.automatos-stores.svc.cluster.local:9000
   S3_USE_PATH_STYLE: "true"

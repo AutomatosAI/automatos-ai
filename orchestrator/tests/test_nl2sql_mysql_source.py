@@ -88,7 +88,8 @@ def test_no_certificate_is_asked_for_when_ssl_is_off(local_edition, setting):
 def test_a_mysql_session_is_read_only_and_a_postgres_one_is_as_before(local_edition):
     mysql = build_guarded_db_connection(CREDENTIALS, "mysql")
     assert mysql.connect_args["init_command"] == "SET SESSION TRANSACTION READ ONLY"
-    assert build_guarded_db_connection(CREDENTIALS, "postgresql").connect_args == {}
+    pg_args = build_guarded_db_connection(CREDENTIALS, "postgresql").connect_args
+    assert pg_args == {"sslmode": "prefer"}
 
 
 def test_binary_values_arrive_as_text_and_a_bit_as_a_number(local_edition):

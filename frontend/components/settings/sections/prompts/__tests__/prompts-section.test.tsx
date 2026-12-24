@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({
   listPrompts: vi.fn(), listCategories: vi.fn(), getPrompt: vi.fn(), listVersions: vi.fn(), listChanges: vi.fn(),
   saveDraft: vi.fn(), makeLive: vi.fn(), rollBack: vi.fn(), resetToDefault: vi.fn(), deleteDraft: vi.fn(),
+  clearHarnessNote: vi.fn(),
   compareVersions: vi.fn(), listTestCases: vi.fn(), addTestCase: vi.fn(), editTestCase: vi.fn(), deleteTestCase: vi.fn(),
   estimateTestRun: vi.fn(), startTestRun: vi.fn(), listTestRuns: vi.fn(), getTestRun: vi.fn(),
 }))
@@ -71,6 +72,7 @@ function serve({ latestRun = RUN_DONE as typeof RUN_DONE | null } = {}) {
   api.getTestRun.mockResolvedValue(runWith({}))
   api.addTestCase.mockResolvedValue(CASE)
   api.deleteTestCase.mockResolvedValue(null)
+  api.clearHarnessNote.mockResolvedValue({ ...versionsWith(null)[0], change_note: null, aim: null })
 }
 
 function renderSection({ search = '', extra }: { search?: string; extra?: ReactNode } = {}) {
@@ -611,5 +613,42 @@ describe('an opened prompt, typing while a draft save is out', () => {
     expect(api.saveDraft).toHaveBeenCalledWith('p1', SENT_TEXT, null)
     await waitFor(() => expect(screen.getByLabelText('Text')).toHaveValue(SINCE_TEXT))
     expect(screen.getByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeInTheDocument()
+  })
+})
+
+describe('HARNESS note clearing (PRD-317 US-105)', () => {
+  it('shows Clear this note only on HARNESS-authored versions with a note or aim, notes the card keeps its copy, and clears after confirmation', async () => {
+    const base = versionsWith(null)
+    const harnessLive = {
+      ...base[1],
+      created_by: 'system:harness',
+      created_by_name: null,
+      change_note: 'Lists are squeezed: allows lists (HARNESS, from test run r1)',
+      aim: { problem: 'Lists are squeezed', predicted: ['c1'] },
+    }
+    const seededOlder = {
+      ...base[2],
+      created_by: 'system',
+      created_by_name: null,
+      change_note: 'Seeded from the prompt contract',
+      aim: null,
+    }
+    api.listVersions.mockResolvedValue([base[0], harnessLive, seededOlder])
+    await openIdentity()
+
+    // Seeded & person versions do NOT get Clear this note.
+    expect(within(screen.getByTestId('version-13')).queryByRole('button', { name: 'Clear this note' })).toBeNull()
+    expect(within(screen.getByTestId('version-11')).queryByRole('button', { name: 'Clear this note' })).toBeNull()
+
+    // Live HARNESS version shows Clear this note and the Approvals card copy notice.
+    const liveRow = within(screen.getByTestId('version-12'))
+    expect(liveRow.getByText(/Any Approvals card already raised keeps its own copy/)).toBeInTheDocument()
+    fireEvent.click(liveRow.getByRole('button', { name: 'Clear this note' }))
+
+    const dialog = within(await screen.findByTestId('confirm-with-tick'))
+    expect(dialog.getByText(/more people can read Approvals than Settings, Prompts/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('checkbox'))
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Clear this note' })) })
+    await waitFor(() => expect(api.clearHarnessNote).toHaveBeenCalledWith('p1', harnessLive.id))
   })
 })

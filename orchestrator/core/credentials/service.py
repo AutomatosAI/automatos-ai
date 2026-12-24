@@ -485,9 +485,12 @@ class CredentialStore:
             raise CredentialNotFoundError(f"Credential {credential_id} not found")
 
         usages = list_credential_usages(self.db, credential_id, credential.workspace_id)
-        if usages and not force:
-            raise CredentialInUseError(usages)
-        if usages and force:
+        from core.credentials.usage import is_blocking_usage
+
+        blocking = [u for u in usages if is_blocking_usage(u)]
+        if blocking and not force:
+            raise CredentialInUseError(blocking)
+        if blocking and force:
             force_detach_credential_usages(self.db, credential_id, credential.workspace_id)
 
         cred_name = credential.name
@@ -689,23 +692,68 @@ class CredentialStore:
             use_cache=False,
         )
 
+    def _untested_type_response(
+        self,
+        credential: Credential,
+        cred_type: CredentialType,
+        source_kind: str,
+    ) -> CredentialTestResponse:
+        from core.credentials.tester import (
+            NO_TEST_MESSAGE,
+            OAUTH_AUTHORIZED_MESSAGE,
+            TELEMETRY_TEST_MESSAGE,
+            VAULT_ONLY_MESSAGE,
+            effective_test_state,
+            is_telemetry_credential_type,
+        )
+
+        eff_status, eff_msg = effective_test_state(credential, cred_type.name)
+        if eff_status == "expired":
+            return CredentialTestResponse(
+                success=False,
+                status="expired",
+                message=eff_msg or "Credential has expired; reconnect or replace it.",
+                details={"source_kind": source_kind, "sign_in_tested": False},
+                tested_at=datetime.utcnow(),
+            )
+        if cred_type.name == "oauth2_app_connection" and eff_status == "passed":
+            return CredentialTestResponse(
+                success=True,
+                status="passed",
+                message=eff_msg or OAUTH_AUTHORIZED_MESSAGE,
+                details={"source_kind": source_kind, "oauth_authorized": True, "sign_in_tested": False},
+                tested_at=datetime.utcnow(),
+            )
+        is_telemetry = is_telemetry_credential_type(cred_type.name)
+        extra = {"test_at_href": "/tools#telemetry-datasources"} if is_telemetry else {}
+        if source_kind != SOURCE_INTERNAL:
+            return CredentialTestResponse(
+                success=True,
+                status="not_tested",
+                message=VAULT_ONLY_MESSAGE,
+                details={"source_kind": source_kind, "vault_read": True, "sign_in_tested": False, **extra},
+                tested_at=datetime.utcnow(),
+            )
+        msg = TELEMETRY_TEST_MESSAGE if is_telemetry else NO_TEST_MESSAGE
+        return CredentialTestResponse(
+            success=False,
+            status="not_tested",
+            message=msg,
+            details={"source_kind": source_kind, "sign_in_tested": False, **extra},
+            tested_at=datetime.utcnow(),
+        )
+
     async def _run_credential_type_test(
         self,
+        credential: Credential,
         cred_type: CredentialType,
         source_kind: str,
         decrypted_data: Dict[str, Any],
     ) -> CredentialTestResponse:
-        if cred_type.name in ("telemetry_bearer_token", "telemetry_basic_auth", "telemetry_custom_header"):
-            return CredentialTestResponse(
-                success=bool(decrypted_data),
-                message=(
-                    f"Resolved telemetry credential via {source_kind} ({len(decrypted_data)} field(s) present)"
-                    if decrypted_data
-                    else "Telemetry credential has no populated fields"
-                ),
-                details={"source_kind": source_kind, "fields_present": sorted(decrypted_data.keys())},
-                tested_at=datetime.utcnow(),
-            )
+        from core.credentials.tester import has_real_test
+
+        if not has_real_test(cred_type.name):
+            return self._untested_type_response(credential, cred_type, source_kind)
         return await self._perform_credential_test(cred_type, decrypted_data)
 
     async def test_credential(
@@ -714,6 +762,8 @@ class CredentialStore:
         user_id: Optional[str] = None,
     ) -> CredentialTestResponse:
         """Test a credential (internal encrypted or external secret source)."""
+        from core.credentials.tester import RESOLVE_FAILED_PREFIX
+
         credential = self.get_credential(credential_id)
         if not credential:
             raise CredentialNotFoundError(f"Credential {credential_id} not found")
@@ -725,7 +775,7 @@ class CredentialStore:
         except Exception as e:  # noqa: BLE001
             credential.last_tested = datetime.utcnow()
             credential.test_status = "failed"
-            credential.test_message = f"Failed to resolve credential: {e}"
+            credential.test_message = f"{RESOLVE_FAILED_PREFIX} {e}"
             self._create_audit_log(
                 credential=credential,
                 action="tested",
@@ -737,25 +787,27 @@ class CredentialStore:
             self.db.commit()
             return CredentialTestResponse(
                 success=False,
-                message=f"Failed to resolve credential: {e}",
+                status="failed",
+                message=f"{RESOLVE_FAILED_PREFIX} {e}",
                 tested_at=datetime.utcnow(),
             )
 
-        test_result = await self._run_credential_type_test(cred_type, source_kind, decrypted_data)
+        test_result = await self._run_credential_type_test(credential, cred_type, source_kind, decrypted_data)
+        stored_status = test_result.status or ("passed" if test_result.success else "failed")
         credential.last_tested = datetime.utcnow()
-        credential.test_status = "passed" if test_result.success else "failed"
+        credential.test_status = stored_status
         credential.test_message = test_result.message
         self._create_audit_log(
             credential=credential,
             action="tested",
             user_id=user_id,
-            success=test_result.success,
-            error_message=None if test_result.success else test_result.message,
-            metadata={"test_result": test_result.details},
+            success=stored_status not in ("failed", "expired"),
+            error_message=test_result.message if stored_status in ("failed", "expired") else None,
+            metadata={"test_result": test_result.details, "test_status": stored_status},
         )
         self.db.commit()
         return test_result
-    
+
     async def _perform_credential_test(
         self,
         cred_type: CredentialType,
@@ -763,20 +815,22 @@ class CredentialStore:
     ) -> CredentialTestResponse:
         """
         Perform actual credential test using n8n-style validation.
-        
+
         Args:
             cred_type: Credential type definition
             decrypted_data: Decrypted credential values
-            
+
         Returns:
             Test result
         """
         try:
             async with CredentialTester() as tester:
                 result = await tester.test_credential(cred_type.name, decrypted_data)
-                
+                status = result.get("status") or ("passed" if result["success"] else "failed")
+
                 return CredentialTestResponse(
                     success=result['success'],
+                    status=status,
                     message=result['message'],
                     details=result.get('details', {}),
                     tested_at=datetime.utcnow()
@@ -785,6 +839,7 @@ class CredentialStore:
             logger.error(f"Credential test failed: {e}")
             return CredentialTestResponse(
                 success=False,
+                status="failed",
                 message=f"Test failed with error: {str(e)}",
                 details={'error': str(e)},
                 tested_at=datetime.utcnow()
@@ -871,6 +926,13 @@ class CredentialStore:
                 
                 if field_type == 'boolean' and not isinstance(value, bool):
                     raise CredentialValidationError(f"Field '{field_name}' must be a boolean")
+
+                if field_name == 'ssl_mode' and value is not None and value != '':
+                    from .destinations import normalize_postgres_ssl
+                    try:
+                        normalize_postgres_ssl({'ssl_mode': value}, strict=True)
+                    except ValueError as err:
+                        raise CredentialValidationError(str(err)) from err
     
     def _create_audit_log(
         self,

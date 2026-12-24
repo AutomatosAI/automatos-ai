@@ -17,7 +17,7 @@ import { useConnectApp } from '@/hooks/use-connect-app'
 import type { ConnectOutcome } from '@/hooks/use-connect-app'
 import { WORKSPACE_APPS_KEY } from '@/hooks/use-tools-api'
 import type { PickerApp } from './agent-tool'
-import { didNotFinish, nowConnected, popUpsBlocked } from './picker-copy'
+import { didNotFinish, nowConnected, popUpsBlocked, stillWaiting } from './picker-copy'
 
 export interface PickerNotice {
   readonly tone: 'done' | 'problem'
@@ -45,6 +45,8 @@ export function noticeFor(outcome: ConnectOutcome, label: string): PickerNotice 
       return { tone: 'problem', text: outcome.message }
     case 'blocked':
       return { tone: 'problem', text: popUpsBlocked(label) }
+    case 'slow':
+      return { tone: 'problem', text: stillWaiting(label) }
     case 'redirected':
       return null
   }

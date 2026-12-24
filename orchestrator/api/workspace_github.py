@@ -48,8 +48,7 @@ _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/\-]+$")
 
 _GITHUB_NOT_CONNECTED_MSG = (
     "GitHub is not connected for this workspace. "
-    "Install the GitHub tool and connect your GitHub account in "
-    "Workspace → Tools & Accounts before cloning a repo."
+    "Connect GitHub on Tools & Integrations before cloning a repo."
 )
 
 

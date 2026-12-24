@@ -58,7 +58,7 @@ function SaveChanges({ state, onSaved }: { state: AppActionsState; onSaved: () =
     }
   }
   return (
-    <Button size="sm" variant="outline" className="mr-8" onClick={save} disabled={saving || state.loading}>
+    <Button size="sm" variant="outline" className="mr-8" onClick={save} disabled={saving || !state.canSave}>
       Save Changes
     </Button>
   )
@@ -138,8 +138,7 @@ export function ToolDetailsModal({ app, onClose, ...actions }: ToolDetailsModalP
                   <Badge variant="outline" className="text-xs">{firstCategory(app)}</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground font-normal">
-                  Composio
-                  {app.connected && <>{' • '}<span className="text-[hsl(var(--success))]">Connected</span></>}
+                  {app.connected ? <span className="text-[hsl(var(--success))]">Connected</span> : 'Not connected'}
                 </p>
               </div>
             </DialogTitle>
