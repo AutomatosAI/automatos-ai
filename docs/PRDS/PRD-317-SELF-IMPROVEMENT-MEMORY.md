@@ -1,6 +1,6 @@
 # PRD-317: HARNESS remembers what it tried on a prompt, and how it went
 
-**Status:** Approved for Wave 1, Q1, Note PR, and US-201 (Dave, 23 Dec 2026 `/grill-me`; Wave 2/3 strictly gated by US-201 count per Q4)
+**Status:** Wave 1 (#2129), Q1 (#2130), US-201 (#2131), and Note & Clear (#2139) merged; **Wave 2/3 blocked on Q4 gate** (hosted baseline recorded 24 Dec 2026 — see §10)
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Grounded on:** `main @ dcbac846c`, read on 23 December 2026. Paths are under `orchestrator/` unless they start with `docs/` or `frontend/`.
 **Builds on:** PRD-294 (stored prompts, their tests, and HARNESS's prompt proposals), PRD-263 (HARNESS v2), PRD-307 Wave 3 (the weekly check, and the switch that asks for a passing test)
@@ -307,3 +307,38 @@ Decided by Dave on 23 December 2026 in `/grill-me`:
 | Q2 | Should a draft that breaks more cases than it fixes still raise a card? | **Decided: Yes** (Dave, 23 Dec 2026) — as today; the card now names what broke |
 | Q3 | Who pays for the comparison, and on which model? | **Decided: Default stands** (Dave, 23 Dec 2026) — the maintainer who runs it, on the install's default Auto model, after seeing the call count |
 | Q4 | Should the record be built even if US-201's rule is not met? | **Decided: No — strict gate** (Dave, 23 Dec 2026) — stop Wave 2/3 after `US-201` until hosted meets the ≥3 repeat-drafts rule |
+
+---
+
+## 10. Hosted Q4 gate baseline (24 December 2026) — Wave 2/3 blocked
+
+**Recorded on:** 24 December 2026 (`09:03 UTC`)
+**Target:** Hosted SaaS (`Automatos AI` → `production` → `automatos-ai-api`, deploy `2627941c` from `2026-12-24 03:34:32 UTC`)
+**Command:** `python -m evals.prompt_edit_record --count --json`
+
+### Recorded numbers
+
+| Field | Value |
+|---|---|
+| `harness_proposals_on` | `false` |
+| `harness_self_management_enabled` | `false` |
+| `weekly_check_enabled` | `false` |
+| `window_days` | `90` |
+| `harness_drafts_in_window` | `0` |
+| `repeat_drafts` | `0` (threshold: `>= 3`) |
+| `earlier_edits_other_model_only` | `0` |
+| `gate_met` | `false` |
+
+### Why Wave 2/3 is blocked
+
+1. **HARNESS prompt proposals are off on hosted SaaS:** `HARNESS_SELF_MANAGEMENT_ENABLED` is unset (defaults to `false`), and `PROMPT_EVAL_DRIFT_SWEEP_ENABLED` is also unset (`false`).
+2. **No repeat HARNESS drafts in the 90-day window:** `0` total HARNESS drafts and `0` repeat drafts against the `>= 3` threshold required by §6 and Q4.
+
+### How to unblock
+
+Per §6 and Q4, Wave 2 (`US-202`, `US-203`) and Wave 3 (`US-301`, `US-302`) stay paused until hosted SaaS meets the gate (next scheduled re-check: **24 March 2027**, or earlier once real drafts accumulate):
+
+1. Set `HARNESS_SELF_MANAGEMENT_ENABLED=true` on hosted `automatos-ai-api`.
+2. Ensure the install's default workspace HARNESS mode is set to `propose` (instead of `report_only`).
+3. *(Optional)* Set `PROMPT_EVAL_DRIFT_SWEEP_ENABLED=true` if automated Monday 05:00 UTC eval runs are desired to generate fresh evidence for the Monday 10:00 UTC HARNESS sweep.
+4. Once `>= 3` HARNESS drafts exist in a 90-day window on stored prompts that already have an earlier human or HARNESS edit, re-run `python -m evals.prompt_edit_record --count --json` and verify `gate_met: true` before starting Wave 2.
