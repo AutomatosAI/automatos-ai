@@ -25,8 +25,10 @@ wrapper the scheduler calls.
 from __future__ import annotations
 
 import logging
-from typing import List, Sequence
+from collections import defaultdict
+from typing import Dict, List, Sequence, Set
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import config
@@ -80,6 +82,42 @@ def _recent_terminal_statuses(db: Session, recipe_id: int, limit: int) -> List[s
         .all()
     )
     return [row.status for row in rows]
+
+
+def open_breakers(db: Session, recipe_ids: Sequence[int]) -> Set[int]:
+    """The playbooks among ``recipe_ids`` whose breaker is open, read in one query (a list of Playbooks,
+    PRD-319 US-105). The same runs and the same decision as :func:`breaker_is_open`, and it fails the same way."""
+    threshold = config.PLAYBOOK_BREAKER_THRESHOLD
+    if threshold <= 0 or not recipe_ids:
+        return set()
+    try:
+        statuses = _newest_terminal_statuses(db, recipe_ids, threshold)
+    except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive; never block on read error
+        logger.warning("[PlaybookBreaker] Could not read execution history for %d playbooks: %s", len(recipe_ids), exc)
+        return set()
+    return {recipe_id for recipe_id, newest in statuses.items() if is_breaker_open(newest, threshold)}
+
+
+def _newest_terminal_statuses(db: Session, recipe_ids: Sequence[int], limit: int) -> Dict[int, List[str]]:
+    """Each playbook's newest ``limit`` terminal statuses (in no order: all of them count alike)."""
+    from core.models.core import RecipeExecution
+    from services.playbook_owner_ask import ended_with_an_outcome
+
+    newest_first = func.row_number().over(
+        partition_by=RecipeExecution.recipe_id, order_by=RecipeExecution.started_at.desc())
+    ranked = (
+        db.query(RecipeExecution.recipe_id, RecipeExecution.status, newest_first.label("place"))
+        .filter(
+            RecipeExecution.recipe_id.in_(list(recipe_ids)),
+            RecipeExecution.status.in_(_TERMINAL_STATUSES),
+            ended_with_an_outcome(RecipeExecution),
+        )
+        .subquery()
+    )
+    statuses: Dict[int, List[str]] = defaultdict(list)
+    for row in db.query(ranked.c.recipe_id, ranked.c.status).filter(ranked.c.place <= limit).all():
+        statuses[row.recipe_id].append(row.status)
+    return statuses
 
 
 def breaker_is_open(db: Session, recipe_id: int) -> bool:

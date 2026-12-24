@@ -56,6 +56,9 @@ export interface Playbook {
   readonly steps: readonly Readonly<Record<string, unknown>>[]
   readonly inputs: unknown
   readonly schedule_config: Readonly<Record<string, unknown>> | null
+  /** Whether the timer runs: on, off, held or unpaid; null without a timer (PRD-319 US-105). */
+  readonly schedule_state?: 'on' | 'off' | 'held' | 'unpaid' | null
+  readonly schedule_note?: string | null
   readonly use_count: number | null
   readonly success_rate: number | null
   readonly quality_score: number | null

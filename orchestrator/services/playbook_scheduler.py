@@ -451,15 +451,13 @@ class PlaybookSchedulerService:
         try:
             from core.services.notification_dispatcher import NotificationDispatcher
 
+            from services.schedule_state import held_note
+
             dispatcher = NotificationDispatcher(db, str(playbook.workspace_id))
             await dispatcher.dispatch(
                 event_type="playbook_benched",
-                title=f"Playbook benched: {playbook.name}",
-                message=(
-                    f"The last {threshold} runs all failed, so scheduled runs "
-                    f"are paused. Fix the cause and run it manually once to "
-                    f"re-enable the schedule."
-                ),
+                title=f"Schedule held: {playbook.name}",
+                message=held_note(threshold),
                 link_type="playbook",
                 link_id=str(playbook.id),
                 status="warning",

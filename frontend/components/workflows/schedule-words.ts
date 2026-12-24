@@ -149,3 +149,12 @@ export function scheduleInWords(cron: string, zone?: string | null, readerZone: 
   const times = timesInWords(minute, hour)
   return when !== null && times !== null ? `${when} at ${times}${zoneInWords(zone || SERVER_ZONE, readerZone)}` : written
 }
+
+/** A Playbook's timer as the server answers it (orchestrator/services/schedule_state.py). */
+const STOPPED_WORDS: Readonly<Record<string, string>> = { off: 'Off', held: 'Held', unpaid: 'Unpaid' }
+
+/** `time`, after the word for a timer that does not run; `time` alone for one that is on. */
+export function timerLine(time: string, state?: string | null): string {
+  const word = state ? STOPPED_WORDS[state] : undefined
+  return word ? `${word} · ${time}` : time
+}

@@ -38,9 +38,21 @@ export function isDeadlineItem(item: Pick<ScheduleItem, 'type'>): boolean {
   return item.type === 'mission' || item.type === 'task_due'
 }
 
-/** A scheduled task the user paused (PRD-266 D27): it stays on the calendar, greyed. */
-export function isPausedItem(item: Pick<ScheduleItem, 'type' | 'paused'>): boolean {
-  return item.type === 'task' && item.paused === true
+type Stoppable = Pick<ScheduleItem, 'type' | 'paused' | 'schedule_state'>
+
+/**
+ * The word for an item that stays on the calendar, greyed, and will not run: a scheduled task the user paused
+ * (PRD-266 D27), or a Playbook whose timer is held or unpaid (PRD-319 US-105). Null for one that will run.
+ */
+export function stoppedWord(item: Stoppable): 'Paused' | 'Held' | 'Unpaid' | null {
+  if (item.type === 'task') return item.paused === true ? 'Paused' : null
+  if (item.schedule_state === 'held') return 'Held'
+  return item.schedule_state === 'unpaid' ? 'Unpaid' : null
+}
+
+/** Whether an item is greyed as one that will not run. */
+export function isPausedItem(item: Stoppable): boolean {
+  return stoppedWord(item) !== null
 }
 
 /**

@@ -56,3 +56,21 @@ describe("a Playbook's details", () => {
     expect(figures).toHaveTextContent('Quality82Excellent')
   })
 })
+
+describe("a stopped timer in a Playbook's details (PRD-319 US-105)", () => {
+  const timer = { type: 'cron', cron_expression: '0 9 * * *', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+
+  it.each([
+    ['held', 'Held', 'Held: the last 3 runs failed. Run it now; if it works, the timer starts again.'],
+    ['unpaid', 'Unpaid', 'Unpaid: scheduled work is not running. Add your own AI key in Settings > Models.'],
+  ])('says it is %s, and why', (schedule_state, word, schedule_note) => {
+    const page = opened({ ...DIGEST, schedule_config: timer, schedule_state, schedule_note })
+    expect(page.textContent).toContain(`${word} · Every day at 09:00`)
+    expect(screen.getByText(schedule_note)).toBeInTheDocument()
+  })
+
+  it('says a switched-off one is off', () => {
+    const page = opened({ ...DIGEST, schedule_config: timer, schedule_state: 'off' })
+    expect(page.textContent).toContain('Off · Every day at 09:00')
+  })
+})

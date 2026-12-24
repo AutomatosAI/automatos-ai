@@ -26,6 +26,7 @@ from core.models import WorkflowTemplate as WorkflowRecipe  # Aliased for transi
 from core.models import Agent
 from core.models.core import RecipeExecution
 from services.key_work_marks import keep_server_entries
+from services.schedule_state import with_schedule_state
 from core.models.composio import TriggerSubscription, ComposioEntity
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.scopes import PLAYBOOKS_EXECUTE
@@ -285,11 +286,10 @@ def list_workflow_recipes(
         # Apply sorting
         query = _list_workflow_recipes_sorted(query, sort_by)
 
-        # Apply pagination
         recipes = query.offset(skip).limit(limit).all()
 
         return {
-            "items": [recipe.to_dict() for recipe in recipes],
+            "items": with_schedule_state(db, ctx.workspace_id, recipes),
             "total": total,
             "skip": skip,
             "limit": limit
@@ -329,7 +329,7 @@ def get_workflow_recipe(
     shows (F277). Returns recipe data with agent details populated for each step."""
     try:
         recipe = playbook_at(db, ctx.workspace_id, recipe_id)
-        result = recipe.to_dict()
+        result = with_schedule_state(db, ctx.workspace_id, [recipe])[0]
         # Enrich steps with agent details (each step says its order, F292)
         result['steps'] = _enrich_steps_with_agents(result['steps'], db)
         return result

@@ -1,0 +1,187 @@
+"""PRD-319 US-105: a timer is on, off, held or unpaid, and the list, the details and the Calendar say the same.
+
+Off is asked first, then held (the breaker: the last runs all failed), then unpaid (nothing can pay for background
+work). The state is worked out from the runs; a list of Playbooks reads them once.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from types import SimpleNamespace as NS
+from uuid import UUID
+
+import pytest
+from sqlalchemy import event
+
+from config import config
+from services.credits import routing
+from tests.helpers_prd299 import drop_workspace, make_workspace
+from tests.helpers_prd299_w2_playbooks import seed_playbook
+
+DAILY = {"type": "cron", "cron_expression": "0 9 * * *", "timezone": "Europe/London"}
+OFF = {**DAILY, "enabled": False}
+HELD_NOTE = "Held: the last 3 runs failed. Run it now; if it works, the timer starts again."
+UNPAID_NOTE = "Unpaid: scheduled work is not running. Add your own AI key in Settings > Models."
+
+
+@pytest.fixture(scope="module")
+def engine():  # conftest's new_session binds to it
+    from sqlalchemy import create_engine
+
+    from core.database.database import get_database_url
+
+    eng = create_engine(get_database_url(), pool_pre_ping=True)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def paid(monkeypatch):
+    state = NS(allowed=True)
+    monkeypatch.setattr(config, "PLAYBOOK_BREAKER_THRESHOLD", 3)
+    monkeypatch.setattr(routing, "background_allowed", lambda db, ws: state.allowed)
+    return state
+
+
+@pytest.fixture
+def ws(new_session):
+    workspace = make_workspace(new_session, "prd319-us105")
+    yield workspace
+    drop_workspace(new_session, workspace, ("recipe_executions", "workflow_recipes"))
+
+
+def _playbook(new_session, ws, name="Digest", schedule=DAILY, runs=(), metadata=None):
+    """A Playbook and its runs, ``runs`` naming their statuses oldest first."""
+    from core.models.core import RecipeExecution
+
+    s = new_session()
+    playbook = seed_playbook(s, ws, name, [], schedule_config=schedule)
+    for n, status in enumerate(runs):
+        s.add(RecipeExecution(execution_id=f"exec-{uuid.uuid4().hex[:12]}", recipe_id=playbook,
+                              workspace_id=UUID(ws), status=status, execution_metadata=metadata,
+                              started_at=datetime(2026, 12, 1) + timedelta(hours=n)))
+    s.commit()
+    s.close()
+    return playbook
+
+
+def _listed(new_session, ws):
+    from api.workflow_recipes import list_workflow_recipes
+
+    answer = list_workflow_recipes(ctx=NS(workspace_id=UUID(ws)), is_featured=None, is_public=None, search=None,
+                                   skip=0, limit=100, sort_by="name", db=new_session())
+    return {p["id"]: (p["schedule_state"], p["schedule_note"]) for p in answer["items"]}
+
+
+def _details(new_session, ws, playbook):
+    from api.workflow_recipes import get_workflow_recipe
+
+    answer = get_workflow_recipe(str(playbook), ctx=NS(workspace_id=UUID(ws)), db=new_session())
+    return answer["schedule_state"], answer["schedule_note"]
+
+
+def _calendar(new_session, ws):
+    from services.activity_service import ActivityService
+
+    items = ActivityService(new_session(), UUID(ws)).get_schedule()["scheduled"]
+    return {i["playbook_id"]: (i["schedule_state"], i["schedule_note"]) for i in items if i["type"] == "recipe"}
+
+
+def test_the_three_screens_say_on_off_and_held(paid, new_session, ws):
+    on = _playbook(new_session, ws, "a", runs=("failed", "failed", "completed", "failed"))
+    off = _playbook(new_session, ws, "b", schedule=OFF, runs=("failed",) * 3)
+    held = _playbook(new_session, ws, "c", runs=("completed", "failed", "failed", "failed"))
+    by_hand = _playbook(new_session, ws, "d", schedule={"type": "manual"})
+
+    assert _listed(new_session, ws) == {
+        on: ("on", None), off: ("off", None), held: ("held", HELD_NOTE), by_hand: (None, None)}
+    assert _details(new_session, ws, held) == ("held", HELD_NOTE)
+    assert _details(new_session, ws, off) == ("off", None)
+    assert _calendar(new_session, ws) == {on: ("on", None), held: ("held", HELD_NOTE)}
+
+
+def test_unpaid_comes_after_off_and_held(paid, new_session, ws):
+    live = _playbook(new_session, ws, "a")
+    off = _playbook(new_session, ws, "b", schedule=OFF)
+    held = _playbook(new_session, ws, "c", runs=("failed",) * 3)
+    paid.allowed = False
+
+    listed = _listed(new_session, ws)
+
+    assert listed == {live: ("unpaid", UNPAID_NOTE), off: ("off", None), held: ("held", HELD_NOTE)}
+    assert _details(new_session, ws, live) == ("unpaid", UNPAID_NOTE)
+    assert _calendar(new_session, ws) == {live: ("unpaid", UNPAID_NOTE), held: ("held", HELD_NOTE)}
+
+
+def test_a_good_run_by_hand_clears_held_everywhere(paid, new_session, ws):
+    playbook = _playbook(new_session, ws, runs=("failed", "failed", "failed", "completed"))
+
+    assert _listed(new_session, ws)[playbook] == ("on", None)
+    assert _details(new_session, ws, playbook) == ("on", None)
+    assert _calendar(new_session, ws)[playbook] == ("on", None)
+
+
+def test_a_run_that_stopped_to_ask_is_not_a_failure(paid, new_session, ws):
+    from services.playbook_owner_ask import STOPPED_KEY
+
+    playbook = _playbook(new_session, ws, runs=("failed",) * 3, metadata={STOPPED_KEY: {"grant_id": 1}})
+
+    assert _listed(new_session, ws)[playbook] == ("on", None)
+
+
+def test_the_note_counts_as_the_setting_does_and_zero_holds_nothing(paid, new_session, ws, monkeypatch):
+    playbook = _playbook(new_session, ws, runs=("failed",))
+
+    monkeypatch.setattr(config, "PLAYBOOK_BREAKER_THRESHOLD", 1)
+    assert _listed(new_session, ws)[playbook] == (
+        "held", "Held: the last run failed. Run it now; if it works, the timer starts again.")
+    monkeypatch.setattr(config, "PLAYBOOK_BREAKER_THRESHOLD", 0)
+    assert _listed(new_session, ws)[playbook] == ("on", None)
+
+
+def test_a_credit_check_that_fails_reads_as_paid_for(paid, new_session, ws, monkeypatch):
+    def unreadable(db, workspace_id):
+        raise RuntimeError("no ledger")
+
+    monkeypatch.setattr(routing, "background_allowed", unreadable)
+    playbook = _playbook(new_session, ws)
+
+    assert _listed(new_session, ws)[playbook] == ("on", None)
+
+
+def test_fifty_playbooks_ask_once_for_their_runs(paid, new_session, ws, engine):
+    for n in range(50):
+        _playbook(new_session, ws, f"p{n:02}", runs=("failed",) * 3)
+    asked = []
+
+    def count(_conn, _cursor, statement, *_rest):
+        if "recipe_executions" in statement:
+            asked.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        listed = _listed(new_session, ws)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    assert [state for state, _ in listed.values()] == ["held"] * 50
+    assert len(asked) == 1
+
+
+def test_the_notice_says_schedule_held(paid, monkeypatch):
+    import asyncio
+
+    from core.services.notification_dispatcher import NotificationDispatcher
+    from services.playbook_scheduler import PlaybookSchedulerService
+
+    sent = []
+
+    async def record(self, **kwargs):
+        sent.append(kwargs)
+        return {"dispatched_to": []}
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", record)
+    asyncio.run(PlaybookSchedulerService()._notify_playbook_benched(
+        NS(commit=lambda: None), NS(id=4, name="Digest", workspace_id=uuid.uuid4()), threshold=3))
+
+    assert (sent[0]["title"], sent[0]["message"]) == ("Schedule held: Digest", HELD_NOTE)

@@ -10,7 +10,7 @@
  */
 import { Fragment, type ReactNode } from 'react'
 
-import { buildEventActions, isPausedItem, type EventActionDeps } from './calendar-actions'
+import { buildEventActions, isPausedItem, stoppedWord, type EventActionDeps } from './calendar-actions'
 import { EventMenu } from './calendar-event-menu'
 import { PAUSED_OPACITY, timeLabel, type CalEvent, type DayCell } from './calendar-model'
 import type { SocialReschedule } from './calendar-social-reschedule'
@@ -31,6 +31,7 @@ interface MonthCellProps {
 
 function MonthChip({ evt, past, actionDeps, social }: { evt: CalEvent; past: boolean; actionDeps: EventActionDeps; social?: SocialReschedule }) {
   const overdue = Boolean(evt.due) && evt.date.getTime() < Date.now()
+  const stopped = stoppedWord(evt.item)
   const paused = isPausedItem(evt.item)
   // A past day's chip fades; a paused one (PRD-266 D27) is at most its own dimness.
   const opacity = Math.min(past && !evt.due ? 0.5 : 1, paused ? PAUSED_OPACITY : 1)
@@ -46,7 +47,7 @@ function MonthChip({ evt, past, actionDeps, social }: { evt: CalEvent; past: boo
         title={evt.name}
       >
         <span className="t">{timeLabel(evt)}</span> {evt.due && <DueTag overdue={overdue} />}{' '}
-        {paused && <PausedTag />}
+        {stopped && <PausedTag word={stopped} />}
         <span className="n2">{evt.name}</span>
       </button>
     </EventMenu>
