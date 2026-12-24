@@ -99,3 +99,17 @@ def mark_credential_expired(
             notify_expired(workspace_id, app_name)
         except Exception:  # noqa: BLE001 — notice delivery never hides the expiry error
             logger.debug("notify_expired skipped for workspace %s app %s", workspace_id, app_name)
+
+
+def clear_credential_expired(db: Any, *, credential: Any, message: str) -> None:
+    """Take the ``expired`` mark off a credential its provider has just accepted; other states are kept."""
+    if db is None or getattr(credential, "test_status", None) != "expired":
+        return
+    try:
+        credential.test_status = "not_tested"
+        credential.test_message = message[:500]
+        credential.last_tested = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+    except Exception:  # noqa: BLE001 — the token is good; a mark that stays is cleared by the next one
+        db.rollback()
+        logger.warning("Could not clear expired status for credential %s", getattr(credential, "id", None))

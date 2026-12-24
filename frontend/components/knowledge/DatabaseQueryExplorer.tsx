@@ -48,6 +48,8 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
   /** The source whose Delete waits for a yes. */
   const [sourceToDelete, setSourceToDelete] = useState<{ id: number; name: string } | null>(null)
   const [validationResult, setValidationResult] = useState<any>(null)
+  /** Why the last question got no answer, as the server put it. */
+  const [queryError, setQueryError] = useState('')
   const [queryHistory, setQueryHistory] = useState<any[]>([])
   const [selectedSourceId, setSelectedSourceId] = useState(selectedSource?.id?.toString() || '')
   const [showVisualization, setShowVisualization] = useState(false)
@@ -75,6 +77,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       setGeneratedSQL('')
       setQueryResult(null)
       setValidationResult(null)
+      setQueryError('')
       setQuery('')
 
       // Notify parent to refresh sources list
@@ -112,7 +115,8 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
 
     setIsLoading(true)
     setValidationResult(null)
-    
+    setQueryError('')
+
     try {
       // Call the API to process natural language query
       const data = await apiClient.request<any>(`/api/knowledge/sources/database/${selectedSourceId}/query`, {
@@ -124,10 +128,20 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       })
 
       setGeneratedSQL(data.sql)
-      setQueryResult(data.data) // Backend returns 'data' not 'results'
-      setValidationResult({ valid: data.success })
       setConfidence(data.confidence || null)
       setQuery(queryToRun)
+
+      // A question that failed is answered with HTTP 200, success: false and the reason.
+      if (!data.success) {
+        setQueryResult(null)
+        setValidationResult(null)
+        setQueryError(data.error || 'Failed to execute query')
+        return
+      }
+
+      setQueryResult(data.data) // Backend returns 'data' not 'results'
+      setQueryError('') // an earlier question may have been refused while this one ran
+      setValidationResult({ valid: true })
 
       // Add to history
       setQueryHistory([
@@ -316,6 +330,14 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
           </div>
         </CardContent>
       </Card>
+
+      {queryError && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>The question could not be answered</AlertTitle>
+          <AlertDescription>{queryError}</AlertDescription>
+        </Alert>
+      )}
 
       {/* Generated SQL & Validation */}
       {generatedSQL && (
