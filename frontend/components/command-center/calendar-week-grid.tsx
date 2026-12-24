@@ -13,7 +13,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 
 import { toneFor } from './agent-tones'
-import { buildEventActions, isPausedItem, type EventActionDeps } from './calendar-actions'
+import { buildEventActions, isPausedItem, stoppedWord, type EventActionDeps } from './calendar-actions'
 import { EventMenu } from './calendar-event-menu'
 import { KIND_META, collapseCrowded, kindTone, layoutLanes, type Placed } from './calendar-kinds'
 import {
@@ -54,8 +54,8 @@ export function DueTag({ overdue }: { overdue: boolean }) {
   )
 }
 
-/** PRD-266 D27: a paused scheduled task says so in words beside its name, never by colour alone. */
-export function PausedTag() {
+/** PRD-266 D27: an item that will not run says so in words beside its name, never by colour alone. */
+export function PausedTag({ word }: { word: string }) {
   return (
     <span
       className="paused"
@@ -68,7 +68,7 @@ export function PausedTag() {
         color: PAUSED_TONE,
       }}
     >
-      Paused
+      {word}
     </span>
   )
 }
@@ -115,7 +115,7 @@ function GroupCard({ members, start, end, next, actionDeps }: GroupCardProps) {
   const top = (first.hour - START_HR) * HOUR_PX + (first.min / 60) * HOUR_PX
   const height = groupHeight(top, start, end, next)
   const groups = members.map((m) => ({
-    label: `${hhmm(m)} ${m.name}${isPausedItem(m.item) ? ' · Paused' : ''}`,
+    label: [`${hhmm(m)} ${m.name}`, stoppedWord(m.item)].filter(Boolean).join(' · '),
     actions: buildEventActions(m.item, actionDeps),
   }))
   return (
@@ -175,6 +175,7 @@ export function eventBox(evt: CalEvent, lane: number, lanes: number): CSSPropert
 function GridEvent({ evt, lane, lanes, actionDeps, social }: GridEventProps) {
   const tone = toneFor(evt.agent)
   const overdue = Boolean(evt.due) && evt.date.getTime() < Date.now()
+  const stopped = stoppedWord(evt.item)
   const paused = isPausedItem(evt.item)
   const kind = KIND_META[evt.item.type]?.label ?? evt.item.type
   return (
@@ -207,7 +208,7 @@ function GridEvent({ evt, lane, lanes, actionDeps, social }: GridEventProps) {
           )}
         </div>
         <div className="ttl">
-          {paused && <PausedTag />}
+          {stopped && <PausedTag word={stopped} />}
           {evt.name}
         </div>
       </button>

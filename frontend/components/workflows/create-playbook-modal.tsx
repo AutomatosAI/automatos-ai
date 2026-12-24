@@ -65,6 +65,8 @@ export interface PlaybookFormValues {
     cron_expression: string
     trigger_config: Record<string, unknown>
     webhook_id?: string
+    /** False while the timer is off; absent means on. */
+    enabled?: boolean
   }
 }
 
@@ -74,7 +76,8 @@ export type PlaybookFormStep = PlaybookFormValues['steps'][number]
 interface CreatePlaybookModalProps {
   open: boolean
   onClose: () => void
-  onSave?: (data: PlaybookFormValues) => void
+  /** Told of each save. `staysOpen`: the editor stays up to show a new webhook address, so the caller keeps it open. */
+  onSave?: (data: PlaybookFormValues, staysOpen?: boolean) => void
   initialData?: PlaybookFormValues
   recipeId?: string
   /** The stored Playbook's number, which its steps' versions are kept under (PRD-307). */
@@ -83,13 +86,27 @@ interface CreatePlaybookModalProps {
   onStepsChanged?: () => void
 }
 
+/** Whether the editor opened on a Playbook that already showed its webhook address. */
+function hadAddress(initialData?: PlaybookFormValues): boolean {
+  return initialData?.schedule_config.type === 'trigger' && !!initialData.schedule_config.webhook_id
+}
+
+/** The last step's button: save, update, or, once a new address is showing, Done. */
+function saveLabel({ isSubmitting, hasSaved, isDone }: { isSubmitting: boolean; hasSaved: boolean; isDone: boolean }) {
+  if (isSubmitting) return hasSaved ? 'Updating...' : 'Saving...'
+  if (isDone) return 'Done'
+  return hasSaved ? 'Update Playbook' : 'Save Playbook'
+}
+
 export function CreatePlaybookModal({
   open, onClose, onSave, initialData, recipeId, playbookRowId, onStepsChanged,
 }: CreatePlaybookModalProps) {
   const [currentStep, setCurrentStep] = React.useState(0)
   const [inputsValid, setInputsValid] = React.useState(true)
-  const { isSubmitting, lastSavedWebhookId, submitPlaybook, updatePlaybook } = usePlaybookForm()
+  const { isSubmitting, lastSavedWebhookId, submitPlaybook, updatePlaybook } = usePlaybookForm(open)
   const isEditMode = !!recipeId
+  /** The values as saved with a new webhook address; while the form still holds them, the button is Done. */
+  const [savedValues, setSavedValues] = React.useState<string | null>(null)
 
   const methods = useForm<PlaybookFormValues>({
     defaultValues: {
@@ -163,26 +180,25 @@ export function CreatePlaybookModal({
     }
   }
 
+  const isDone = savedValues !== null && savedValues === JSON.stringify(methods.watch())
+  const hasSaved = isEditMode || savedValues !== null
+
   const handleSave = async () => {
+    if (isDone) return handleClose()
     const data = methods.getValues()
-    if (isEditMode && recipeId) {
-      await updatePlaybook(recipeId, data, () => {
-        onSave?.(data)
-        handleClose()
-      })
-    } else {
-      await submitPlaybook(data, () => {
-        onSave?.(data)
-        // For trigger recipes, stay open so user can see/copy the webhook URL
-        if (data.schedule_config.type !== 'trigger') {
-          handleClose()
-        }
-      })
+    const saved = (webhookId?: string) => {
+      const addressIsNew = data.schedule_config.type === 'trigger' && !!webhookId && !hadAddress(initialData)
+      onSave?.(data, addressIsNew)
+      if (addressIsNew) setSavedValues(JSON.stringify(data))
+      else handleClose()
     }
+    if (isEditMode && recipeId) await updatePlaybook(recipeId, data, saved)
+    else await submitPlaybook(data, saved)
   }
 
   const handleClose = () => {
     setCurrentStep(0)
+    setSavedValues(null)
     methods.reset()
     onClose()
     if (stepVersions.changed) onStepsChanged?.()
@@ -356,7 +372,7 @@ export function CreatePlaybookModal({
                         ) : (
                           <Save className="w-4 h-4 mr-2" />
                         )}
-                        {isSubmitting ? (isEditMode ? 'Updating...' : 'Saving...') : (isEditMode ? 'Update Playbook' : 'Save Playbook')}
+                        {saveLabel({ isSubmitting, hasSaved, isDone })}
                       </Button>
                     </motion.div>
                   )}

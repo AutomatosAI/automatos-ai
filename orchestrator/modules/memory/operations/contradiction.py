@@ -44,12 +44,16 @@ def _created(m: Dict[str, Any]) -> str:
     return str(m.get("created_at") or (m.get("metadata") or {}).get("timestamp") or "")
 
 
-def similarity(a: str, b: str) -> float:
-    """Normalised text similarity in [0,1] (stdlib, no embeddings)."""
+def similar(a: str, b: str, threshold: float) -> bool:
+    """Whether the texts are at least ``threshold`` alike, in [0,1] (stdlib, no embeddings).
+
+    The clean-up asks this of every pair. Both quick ratios are upper bounds of the real one, so a
+    pair that cannot reach the threshold is dropped before the slow comparison."""
     a, b = a.lower().strip(), b.lower().strip()
     if not a or not b:
-        return 0.0
-    return SequenceMatcher(None, a, b).ratio()
+        return threshold <= 0.0
+    match = SequenceMatcher(None, a, b)
+    return match.real_quick_ratio() >= threshold and match.quick_ratio() >= threshold and match.ratio() >= threshold
 
 
 def _tokens(s: str) -> set:
@@ -67,7 +71,7 @@ def subject_overlap(a: str, b: str) -> float:
 def _is_near_dup(a_text: str, b_text: str, threshold: float = DEFAULT_DUP_THRESHOLD) -> bool:
     """Near-duplicate = highly similar AND a restatement. Any other pair is NOT merged: it goes
     to the contradiction stage, which keeps both unless one value replaced another."""
-    return similarity(a_text, b_text) >= threshold and restates(a_text, b_text)
+    return similar(a_text, b_text, threshold) and restates(a_text, b_text)
 
 
 @dataclass

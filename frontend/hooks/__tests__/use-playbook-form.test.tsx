@@ -129,6 +129,16 @@ describe('an edit keeps what the editor does not show', () => {
   })
 })
 
+/** PRD-319 US-103: the editor's "Timer is on" switch saves `enabled`. */
+describe('the timer switch', () => {
+  it.each([true, false])('saves enabled: %s', async (enabled) => {
+    const body = await saved(inTheEditor({
+      schedule_config: { type: 'cron', cron_expression: '25 20 * * *', trigger_config: {}, enabled },
+    }))
+    expect(body.schedule_config).toMatchObject({ enabled, timezone: 'Europe/London' })
+  })
+})
+
 /**
  * PRD-298 US-201: a step's review gate goes to and from the editor in the API's shape
  * (`review_gate: { send_back_to, max_loops }`, no key at all on a step without one), and the
@@ -201,5 +211,78 @@ describe('a review gate in the editor', () => {
     const done = await attempt(inTheEditor({ steps: formStepsFromApi(GATED) }))
     expect(done).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('Error Updating Playbook', { description: server.refuse })
+  })
+})
+
+/**
+ * PRD-319 US-107: the server answers a save with `recipe` (orchestrator/api/workflow_recipes.py), and the address of a
+ * webhook Playbook is in it. The form keeps the new Playbook, so a second save changes it and makes no other.
+ */
+describe('a new webhook Playbook', () => {
+  const MADE = 'weekly-instagram-posts-abc'
+  const created = { message: 'Recipe created successfully', recipe: {
+    id: 114, template_id: MADE, schedule_config: { type: 'trigger', trigger_config: {}, webhook_id: 'hook-made' } } }
+
+  it('returns its address, and a second save is an update', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url, 'http://app.test').pathname
+      calls.push(`${init?.method ?? 'GET'} ${path}`)
+      return answer(init?.method === 'PUT' ? { ...created, message: 'Recipe updated successfully.' } : created)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children)
+    const { result } = renderHook(() => usePlaybookForm(), { wrapper })
+    const values = inTheEditor({ schedule_config: { type: 'trigger', cron_expression: '', trigger_config: {} } })
+    const done = vi.fn()
+
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+
+    expect(result.current.lastSavedWebhookId).toBe('hook-made')
+    expect(done).toHaveBeenCalledWith('hook-made')
+
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+
+    expect(calls.filter((c) => c.startsWith('POST'))).toHaveLength(1)
+    expect(calls).toContain(`PUT /api/workflow-recipes/${MADE}`)
+  })
+})
+
+/** PRD-319 US-107: a save answered after the form closed belongs to a Playbook the form no longer holds. */
+describe('a save that is answered after the form closed', () => {
+  const answered = { message: 'Recipe created successfully', recipe: {
+    id: 114, template_id: 'first-abc', schedule_config: { type: 'trigger', trigger_config: {}, webhook_id: 'hook-first' } } }
+
+  it.each([
+    ['before the next one opens', false],
+    ['after the next one has opened', true],
+  ])('%s is not taken up, and the next new Playbook is made, not written over the first', async (_when, reopened) => {
+    const calls: string[] = []
+    const answers: Array<() => void> = []
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${new URL(url, 'http://app.test').pathname}`)
+      if (answers.length > 0) return Promise.resolve(answer(answered))
+      return new Promise<Response>((resolve) => answers.push(() => resolve(answer(answered))))
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children)
+    const { result, rerender } = renderHook(({ open }) => usePlaybookForm(open), { wrapper, initialProps: { open: true } })
+    const values = inTheEditor({ schedule_config: { type: 'trigger', cron_expression: '', trigger_config: {} } })
+    const done = vi.fn()
+
+    let first!: Promise<void>
+    act(() => { first = result.current.submitPlaybook(values, done) })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    rerender({ open: false })
+    if (reopened) rerender({ open: true })
+    await act(async () => { answers[0](); await first })
+    if (!reopened) rerender({ open: true })
+
+    expect(done).not.toHaveBeenCalled()
+    expect(result.current.lastSavedWebhookId).toBeNull()
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+    expect(calls.map((c) => c.split(' ')[0])).toEqual(['POST', 'POST'])
   })
 })

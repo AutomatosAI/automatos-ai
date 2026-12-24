@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreatePlaybook, useUpdatePlaybook } from './use-playbook-api'
 import { apiClient } from '@/lib/api-client'
 import { toast } from 'sonner'
@@ -127,6 +127,9 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
     ...(data.schedule_config.type === 'cron' && data.schedule_config.cron_expression
       ? { cron_expression: data.schedule_config.cron_expression }
       : {}),
+    ...(data.schedule_config.type === 'cron' && data.schedule_config.enabled !== undefined
+      ? { enabled: data.schedule_config.enabled }
+      : {}),
     ...(data.schedule_config.type === 'trigger'
       ? { trigger_config: data.schedule_config.trigger_config || {} }
       : {}),
@@ -228,8 +231,16 @@ function validateFormData(data: PlaybookFormValues): string | null {
 export interface UsePlaybookFormReturn {
   isSubmitting: boolean
   lastSavedWebhookId: string | null
-  submitPlaybook: (data: PlaybookFormValues, onSuccess?: () => void) => Promise<void>
-  updatePlaybook: (playbookId: string, data: PlaybookFormValues, onSuccess?: () => void) => Promise<void>
+  submitPlaybook: (data: PlaybookFormValues, onSuccess?: Saved) => Promise<void>
+  updatePlaybook: (playbookId: string, data: PlaybookFormValues, onSuccess?: Saved) => Promise<void>
+}
+
+/** Told of a save that worked, with the webhook address's id when the Playbook has one. */
+type Saved = (webhookId?: string) => void
+
+/** What the server's answer to a save says of the Playbook it saved. */
+interface SaveAnswer {
+  recipe?: { template_id?: string; schedule_config?: { webhook_id?: string } | null }
 }
 
 /** What a save says when it is done, or when it failed. */
@@ -261,37 +272,75 @@ function failureText(err: unknown, fallback: string): string {
   return fallback
 }
 
-/** Sends one save and says how it went; keeps the webhook id the server gives back. */
+/** Sends one save and says how it went; keeps what the server answered of the saved Playbook. */
 async function saveAndSay(
   data: PlaybookFormValues,
   send: () => Promise<unknown>,
   words: SaveWords,
-  keepWebhookId: (id: string) => void,
-  onSuccess?: () => void,
+  keep: (answer: SaveAnswer['recipe']) => void,
+  stillThisForm: () => boolean,
+  onSuccess?: Saved,
 ): Promise<void> {
   try {
-    const result = (await send()) as { playbook?: { schedule_config?: { webhook_id?: string } } } | null
-    const webhookId = result?.playbook?.schedule_config?.webhook_id
-    if (webhookId) keepWebhookId(webhookId)
+    const result = (await send()) as SaveAnswer | null
+    if (stillThisForm()) keep(result?.recipe)
     toast(words.done, { description: words.doneText(data.name) })
-    onSuccess?.()
+    if (stillThisForm()) onSuccess?.(result?.recipe?.schedule_config?.webhook_id)
   } catch (err: unknown) {
     toast.error(words.failed, { description: failureText(err, words.fallback) })
   }
 }
 
 /**
+ * The Playbook this form has saved: its webhook address's id, and, for a new one, the address a further save changes.
+ * Forgotten when the form closes, so the next new Playbook starts empty. Each opening and closing is counted, so an
+ * answer to a save started before is known as old (`sinceNow`).
+ */
+function useSavedPlaybook(open: boolean) {
+  const [webhookId, setWebhookId] = useState<string | null>(null)
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const opening = useRef(0)
+
+  useEffect(() => {
+    opening.current += 1
+    if (open) return
+    setWebhookId(null)
+    setCreatedId(null)
+  }, [open])
+
+  const keepWebhookId = useCallback((answer: SaveAnswer['recipe']) => {
+    const id = answer?.schedule_config?.webhook_id
+    if (id) setWebhookId(id)
+  }, [])
+  const keepCreated = useCallback((answer: SaveAnswer['recipe']) => {
+    keepWebhookId(answer)
+    if (answer?.template_id) setCreatedId(answer.template_id)
+  }, [keepWebhookId])
+
+  /** From now: whether the form has stayed as it is, neither closed nor opened again. */
+  const sinceNow = useCallback(() => {
+    const startedIn = opening.current
+    return () => opening.current === startedIn
+  }, [])
+
+  return { webhookId, createdId, keepWebhookId, keepCreated, sinceNow }
+}
+
+/**
  * Hook for managing playbook form submission.
  * Handles validation, API call, toast notifications, and query invalidation.
  */
-export function usePlaybookForm(): UsePlaybookFormReturn {
+export function usePlaybookForm(open = true): UsePlaybookFormReturn {
   const createPlaybookMutation = useCreatePlaybook()
   const updatePlaybookMutation = useUpdatePlaybook()
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [lastSavedWebhookId, setLastSavedWebhookId] = useState<string | null>(null)
+  const { webhookId, createdId, keepWebhookId, keepCreated, sinceNow } = useSavedPlaybook(open)
 
   const save = useCallback(
-    async (data: PlaybookFormValues, send: () => Promise<unknown>, words: SaveWords, onSuccess?: () => void) => {
+    async (
+      data: PlaybookFormValues, send: () => Promise<unknown>, words: SaveWords,
+      keep: (answer: SaveAnswer['recipe']) => void, onSuccess?: Saved,
+    ) => {
       const validationError = validateFormData(data)
       if (validationError) {
         toast.error('Validation Error', { description: validationError })
@@ -299,33 +348,36 @@ export function usePlaybookForm(): UsePlaybookFormReturn {
       }
       setIsSubmitting(true)
       try {
-        await saveAndSay(data, send, words, setLastSavedWebhookId, onSuccess)
+        await saveAndSay(data, send, words, keep, sinceNow(), onSuccess)
       } finally {
         setIsSubmitting(false)
       }
     },
-    []
-  )
-
-  const submitPlaybook = useCallback(
-    (data: PlaybookFormValues, onSuccess?: () => void) =>
-      save(data, () => createPlaybookMutation.mutateAsync(transformFormToApiPayload(data)), CREATED, onSuccess),
-    [createPlaybookMutation, save]
+    [sinceNow]
   )
 
   // F242: an edit is laid over the playbook's settings as they are stored now.
   const updatePlaybook = useCallback(
-    (playbookId: string, data: PlaybookFormValues, onSuccess?: () => void) =>
+    (playbookId: string, data: PlaybookFormValues, onSuccess?: Saved) =>
       save(data, async () => {
         const stored = (await apiClient.getWorkflowRecipeById(playbookId)) as StoredPlaybookConfigs | null
         return updatePlaybookMutation.mutateAsync({ playbookId, playbookData: editPayload(data, stored) })
-      }, UPDATED, onSuccess),
-    [updatePlaybookMutation, save]
+      }, UPDATED, keepWebhookId, onSuccess),
+    [updatePlaybookMutation, save, keepWebhookId]
+  )
+
+  // PRD-319 US-107: once the new Playbook exists, saving again changes it.
+  const submitPlaybook = useCallback(
+    (data: PlaybookFormValues, onSuccess?: Saved) =>
+      createdId
+        ? updatePlaybook(createdId, data, onSuccess)
+        : save(data, () => createPlaybookMutation.mutateAsync(transformFormToApiPayload(data)), CREATED, keepCreated, onSuccess),
+    [createdId, createPlaybookMutation, save, keepCreated, updatePlaybook]
   )
 
   return {
     isSubmitting,
-    lastSavedWebhookId,
+    lastSavedWebhookId: webhookId,
     submitPlaybook,
     updatePlaybook,
   }
