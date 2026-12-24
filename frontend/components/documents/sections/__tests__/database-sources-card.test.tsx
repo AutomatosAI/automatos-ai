@@ -47,4 +47,24 @@ describe('DatabaseSourcesCard', () => {
     renderCard('Never')
     expect(screen.getByText(/Last synced Never/)).toBeInTheDocument()
   })
+
+  it('hides Add Your First Database for non-admins and renders nothing while loading (PRD-318 D8)', () => {
+    render(
+      <DatabaseSourcesCard
+        sources={[]} loading={false} activeId={undefined} addPermission="no"
+        onSelect={vi.fn()} onSync={vi.fn()} onAdd={vi.fn()} onDelete={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Add/ })).toBeNull()
+    expect(screen.getByText('Ask an owner or admin to add a database.')).toBeInTheDocument()
+    cleanup()
+    render(
+      <DatabaseSourcesCard
+        sources={[]} loading={false} activeId={undefined} addPermission="unknown"
+        onSelect={vi.fn()} onSync={vi.fn()} onAdd={vi.fn()} onDelete={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Add/ })).toBeNull()
+    expect(screen.queryByText('Ask an owner or admin to add a database.')).toBeNull()
+  })
 })

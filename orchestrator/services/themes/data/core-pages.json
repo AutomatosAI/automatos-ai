@@ -14,7 +14,7 @@
     "components/chatbot/studio-chat-shell.tsx": "76a9957b33cb8256960ea16dcac49e082aed33ee8a87729ec9784c42d5161445",
     "components/command-center/command-center-shell.tsx": "6dcffe45690ddd1391386938e16c77a6410ee1c8aa423e1812ad687b6deba1e0",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",
-    "components/documents/document-management.tsx": "3f40fa93c0b1866de101f71356c10d687290a4fb1ea65b67d765c3c1a397ebe8",
+    "components/documents/document-management.tsx": "7b0e3e6de1440eb00e71a8546ac7c70acbd9937910e1ba787c083f80f5cf5aba",
     "components/playbooks/PlaybooksPanel.tsx": "1bb444d4ca5f96a7f855503f16c66ef1b69877261063a27ada75cd4242d41caa"
   }
 }

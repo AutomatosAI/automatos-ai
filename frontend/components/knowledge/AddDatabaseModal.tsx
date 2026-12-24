@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -14,8 +14,18 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Database, AlertCircle, CheckCircle, Loader2 } from 'lucide-react'
+import { Database, AlertCircle, CheckCircle, Loader2, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import type { Credential } from '@/lib/api/credentials'
+
+import {
+  credentialTypeLabel,
+  dialectForCredential,
+  errorReason,
+  filterDatabaseCredentials,
+  type DatabaseDialect,
+} from './database-credential-helpers'
+import { InlineCreateDbCredential } from './inline-create-db-credential'
 
 interface AddDatabaseModalProps {
   isOpen: boolean
@@ -26,19 +36,22 @@ interface AddDatabaseModalProps {
 export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModalProps) {
   const [step, setStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
-  const [credentials, setCredentials] = useState<any[]>([])
+  const [credentials, setCredentials] = useState<Credential[]>([])
+  const [creatingCredential, setCreatingCredential] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
   const [formData, setFormData] = useState({
     name: '',
     description: '',
     credential_id: '',
-    dialect: 'postgresql',
+    dialect: 'postgresql' as DatabaseDialect,
     options: {
       include_samples: true,
       include_stats: true,
       timezone: 'UTC'
     }
   })
-  const [testResult, setTestResult] = useState<any>(null)
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null)
+  const listEpochRef = useRef(0)
 
   useEffect(() => {
     if (isOpen) {
@@ -47,47 +60,57 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }, [isOpen])
 
   const fetchCredentials = async () => {
+    const epoch = ++listEpochRef.current
     try {
       // Use apiClient instead of fetch to handle authentication
       const { listAllCredentials } = await import('@/lib/api/list-all-credentials')
-      const data = await listAllCredentials({ active_only: true })
-      
-      // Filter for database credentials
-      const dbCreds = data.filter((cred: any) => {
-        const typeName = (cred.credential_type_name || '').toLowerCase()
-        const displayName = (cred.credential_type_display_name || '').toLowerCase()
-        const name = (cred.name || '').toLowerCase()
-        
-        return typeName.includes('postgres') || 
-               typeName.includes('mysql') || 
-               typeName.includes('redis') ||
-               typeName.includes('mongo') ||
-               displayName.includes('postgres') ||
-               displayName.includes('mysql') ||
-               displayName.includes('redis') ||
-               displayName.includes('mongo') ||
-               name.includes('postgres') ||
-               name.includes('mysql') ||
-               name.includes('database') ||
-               name.includes('db')
-      })
-      
-      console.log('Database credentials found:', dbCreds.length, dbCreds)
-      setCredentials(dbCreds)
-    } catch (error) {
-      console.error('Failed to fetch credentials:', error)
+      const raw = await listAllCredentials({ active_only: true })
+      if (epoch !== listEpochRef.current) return
+      setCredentials(filterDatabaseCredentials(raw))
+    } catch {
+      if (epoch !== listEpochRef.current) return
       setCredentials([])
     }
+  }
+
+  const handleSelectCredential = (credentialId: string) => {
+    const selected = credentials.find((c) => String(c.id) === credentialId)
+    const inferred = selected ? dialectForCredential(selected) : null
+    setTestResult(null)
+    setCreateError(null)
+    setFormData((prev) => ({
+      ...prev,
+      credential_id: credentialId,
+      dialect: inferred ?? prev.dialect,
+    }))
+  }
+
+  const handleCredentialCreated = (created: Credential) => {
+    listEpochRef.current += 1
+    const inferred = dialectForCredential(created)
+    setCredentials((prev) => {
+      const rest = prev.filter((c) => c.id !== created.id)
+      return [created, ...rest]
+    })
+    setCreatingCredential(false)
+    setTestResult(null)
+    setCreateError(null)
+    setFormData((prev) => ({
+      ...prev,
+      credential_id: String(created.id),
+      dialect: inferred ?? prev.dialect,
+    }))
   }
 
   const handleTest = async () => {
     setIsLoading(true)
     setTestResult(null)
+    setCreateError(null)
     
     try {
       const apiClient = (await import('@/lib/api-client')).default
       
-      const result = await apiClient.request(`/api/credentials/${formData.credential_id}/test`, {
+      const result = await apiClient.request<{ success?: boolean; message?: string }>(`/api/credentials/${formData.credential_id}/test`, {
         method: 'POST'
       })
       
@@ -101,33 +124,43 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
         })
         toast.error(result.message || 'Connection failed')
       }
-    } catch (error: any) {
-      setTestResult({ 
-        success: false, 
-        message: error.message || 'Failed to test connection'
+    } catch (error: unknown) {
+      const message = errorReason(error, 'Failed to test connection')
+      setTestResult({
+        success: false,
+        message
       })
-      toast.error(error.message || 'Failed to test connection')
+      toast.error(message)
     } finally {
       setIsLoading(false)
     }
   }
 
   const handleCreate = async () => {
+    const selected = credentials.find((c) => String(c.id) === formData.credential_id)
+    const expectedDialect = selected ? dialectForCredential(selected) : null
+    if (expectedDialect && expectedDialect !== formData.dialect) {
+      const msg = `Selected credential is for ${credentialTypeLabel(selected!)}, which does not match database type ${formData.dialect}.`
+      setCreateError(msg)
+      toast.error(msg)
+      return
+    }
     setIsLoading(true)
+    setCreateError(null)
     
     try {
       // Use apiClient for authenticated requests
       const apiClient = (await import('@/lib/api-client')).default
       
-      const source = await apiClient.request('/api/knowledge/sources/database/', {
+      const source = await apiClient.request<{ source_id?: number; id?: number }>('/api/knowledge/sources/database/', {
         method: 'POST',
-        body: {
+        body: JSON.stringify({
           name: formData.name,
           description: formData.description,
-          credential_id: parseInt(formData.credential_id),
+          credential_id: parseInt(formData.credential_id, 10),
           dialect: formData.dialect,
           ...formData.options
-        }
+        })
       })
       
       toast.success('Database source created successfully!')
@@ -138,14 +171,15 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
         setStep(3)
         await introspectSchema(sourceId)
       } else {
-        console.error('No source ID returned from create API:', source)
         toast.error('Source created but introspection failed - no ID returned')
       }
       
       onSuccess()
       handleClose()
-    } catch (error) {
-      toast.error('Failed to create database source')
+    } catch (error: unknown) {
+      const reason = errorReason(error, 'Failed to create database source')
+      setCreateError(reason)
+      toast.error(reason)
     } finally {
       setIsLoading(false)
     }
@@ -158,14 +192,16 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
         method: 'POST'
       })
       toast.success('Schema introspection complete!')
-    } catch (error) {
-      console.error('Failed to introspect schema:', error)
-      toast.error('Failed to introspect schema')
+    } catch (error: unknown) {
+      toast.error(errorReason(error, 'Failed to introspect schema'))
     }
   }
 
   const handleClose = () => {
+    listEpochRef.current += 1
     setStep(1)
+    setCreatingCredential(false)
+    setCreateError(null)
     setFormData({
       name: '',
       description: '',
@@ -182,7 +218,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={handleClose}>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleClose() }}>
       <DialogContent className="sm:max-w-[600px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -248,11 +284,25 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                 />
               </div>
 
-              <div>
-                <Label htmlFor="credential">Database Credential</Label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="credential">Database Credential</Label>
+                  {!creatingCredential && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setCreatingCredential(true)}
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+                      New sign-in
+                    </Button>
+                  )}
+                </div>
                 <Select 
                   value={formData.credential_id}
-                  onValueChange={(value) => setFormData({ ...formData, credential_id: value })}
+                  onValueChange={handleSelectCredential}
                 >
                   <SelectTrigger aria-label="Database credential">
                     <SelectValue placeholder="Select a credential" />
@@ -265,16 +315,32 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                     ) : (
                       credentials.map((cred) => (
                         <SelectItem key={cred.id} value={String(cred.id)}>
-                          {cred.name} ({cred.credential_type})
+                          {cred.name} ({credentialTypeLabel(cred)})
                         </SelectItem>
                       ))
                     )}
                   </SelectContent>
                 </Select>
-                {credentials.length === 0 && (
-                  <p className="text-sm text-muted-foreground mt-1">
-                    Create a database credential in Settings → Credentials first
+                {credentials.length === 0 && !creatingCredential && (
+                  <p className="text-xs text-muted-foreground">
+                    No PostgreSQL or MySQL sign-ins yet. Press{' '}
+                    <button
+                      type="button"
+                      onClick={() => setCreatingCredential(true)}
+                      className="underline hover:text-foreground"
+                    >
+                      New sign-in
+                    </button>{' '}
+                    to create one here.
                   </p>
+                )}
+                {creatingCredential && (
+                  <InlineCreateDbCredential
+                    defaultDialect={formData.dialect}
+                    defaultName={formData.name.trim() || undefined}
+                    onCreated={handleCredentialCreated}
+                    onCancel={() => setCreatingCredential(false)}
+                  />
                 )}
               </div>
 
@@ -282,7 +348,11 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                 <Label htmlFor="dialect">Database Type</Label>
                 <Select 
                   value={formData.dialect}
-                  onValueChange={(value) => setFormData({ ...formData, dialect: value })}
+                  onValueChange={(value) => {
+                    setTestResult(null)
+                    setCreateError(null)
+                    setFormData((prev) => ({ ...prev, dialect: value as DatabaseDialect }))
+                  }}
                 >
                   <SelectTrigger aria-label="Database dialect">
                     <SelectValue />
@@ -356,6 +426,13 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                     <AlertCircle className="h-4 w-4" />
                   )}
                   <AlertDescription>{testResult.message}</AlertDescription>
+                </Alert>
+              )}
+
+              {createError && (
+                <Alert variant="destructive">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription>{createError}</AlertDescription>
                 </Alert>
               )}
 

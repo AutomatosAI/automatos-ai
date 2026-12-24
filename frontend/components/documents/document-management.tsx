@@ -5,6 +5,7 @@ import { motion } from 'framer-motion'
 import { useInView } from 'react-intersection-observer'
 
 import { PageHeader } from '@/components/shared/page-header'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
 import { useAreaEntrance } from '@/hooks/use-area-entrance'
@@ -44,7 +45,13 @@ export function DocumentManagement() {
   const section = useKnowledgeSection()
   const isStudio = useIsStudio()
   const rowShown = !useSubEntriesDrawn()
-  const { workspace, canEdit } = useWorkspace()
+  const { workspace, canEdit, isLoading: workspaceLoading } = useWorkspace()
+  // PRD-318 D8: tri-state permission — fail closed once loaded when not owner/admin; render nothing while loading.
+  const databaseAddPermission: 'yes' | 'no' | 'unknown' = workspaceLoading
+    ? 'unknown'
+    : isWorkspaceManager(workspace?.role)
+      ? 'yes'
+      : 'no'
   // PRD-158 S3: page-level team filter (also the agent-eye-view scope). Kept across the sections' addresses.
   const [teamFilter, setTeamFilter] = useKeptTeamFilter(workspace?.id)
   const {
@@ -83,7 +90,15 @@ export function DocumentManagement() {
           titleAccent=""
           eyebrow={`${KNOWLEDGE_BASE_NAME} · what your agents know`}
           lede="Documents, code repositories, and references your agents can read. Add a source, scope who sees it, and your workforce becomes more accurate with every search."
-          actions={<KnowledgeHeadActions section={section} uploading={upload.uploading} canEdit={canEdit} onAdd={() => changeAdding(true)} />}
+          actions={
+            <KnowledgeHeadActions
+              section={section}
+              uploading={upload.uploading}
+              canEdit={canEdit}
+              databaseAddPermission={databaseAddPermission}
+              onAdd={() => changeAdding(true)}
+            />
+          }
         />
       </div>
 

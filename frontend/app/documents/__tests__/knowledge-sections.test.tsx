@@ -110,7 +110,9 @@ vi.mock('@/hooks/use-database-knowledge', () => ({
     deleteSource: vi.fn(), syncSchema: vi.fn(), getSchemaMetadata: vi.fn(), fetchSources: vi.fn(),
   }),
 }))
-vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ canEdit: true, workspace: { id: docs.workspaceId } }) }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspace: () => ({ canEdit: true, isLoading: false, workspace: { id: docs.workspaceId, role: 'owner' } }),
+}))
 // The section bodies, as markers: this test is about which one the address draws, not what they draw.
 vi.mock('@/components/knowledge/CodeGraphPanel', () => ({
   CodeGraphPanel: ({ indexOpen }: { indexOpen: boolean }) => <div data-testid="body-codegraph">{indexOpen && <div role="dialog" aria-label="Index a repository" />}</div>,

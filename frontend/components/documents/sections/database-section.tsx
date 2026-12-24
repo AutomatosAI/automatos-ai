@@ -4,10 +4,12 @@ import { useState } from 'react'
 
 import { AddDatabaseModal } from '@/components/knowledge/AddDatabaseModal'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDatabaseKnowledge } from '@/hooks/use-database-knowledge'
 
 import { DatabaseSourcesCard } from './database-sources-card'
+import type { DatabaseAddPermission } from './knowledge-head-actions'
 import { DATABASE_TAB_IDS, DEFAULT_DATABASE_TAB, DatabaseTabs } from './database-tabs'
 import { keptOneOf, useKeptChoice } from './use-kept-choice'
 
@@ -25,7 +27,13 @@ interface DatabaseSectionProps {
  * a move.
  */
 export function DatabaseSection({ adding, onAddingChange }: DatabaseSectionProps) {
-  const workspaceId = useWorkspace().workspace?.id
+  const { workspace, isLoading: workspaceLoading } = useWorkspace()
+  const workspaceId = workspace?.id
+  const addPermission: DatabaseAddPermission = workspaceLoading
+    ? 'unknown'
+    : isWorkspaceManager(workspace?.role)
+      ? 'yes'
+      : 'no'
   const {
     sources: databaseSources,
     templates,
@@ -52,6 +60,7 @@ export function DatabaseSection({ adding, onAddingChange }: DatabaseSectionProps
         sources={sources}
         loading={dbLoading}
         activeId={activeDbSource?.id}
+        addPermission={addPermission}
         onSelect={(id) => keepDbSourceId(String(id))}
         onSync={(id) => void syncSchema(id)}
         onAdd={() => onAddingChange(true)}
@@ -71,7 +80,7 @@ export function DatabaseSection({ adding, onAddingChange }: DatabaseSectionProps
 
       {/* Add Database Modal: the sources are fetched again after one is added */}
       <AddDatabaseModal
-        isOpen={adding}
+        isOpen={addPermission === 'yes' && adding}
         onClose={() => onAddingChange(false)}
         onSuccess={() => refreshDatabaseSources()}
       />

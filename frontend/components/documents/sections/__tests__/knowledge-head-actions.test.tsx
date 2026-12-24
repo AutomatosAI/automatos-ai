@@ -65,6 +65,16 @@ describe('the one main button', () => {
     expect(screen.getByRole('button', { name: 'Upload documents' })).toBeDisabled()
     expect(screen.getByTitle('Viewers have read-only access')).toBeInTheDocument()
   })
+
+  it('database section hides Add database for non-admins and renders nothing while loading (PRD-318 D8)', () => {
+    renderHead({ section: 'database', databaseAddPermission: 'no' })
+    expect(screen.queryByRole('button', { name: 'Add database' })).toBeNull()
+    expect(screen.getByText('Ask an owner or admin to add a database.')).toBeInTheDocument()
+    cleanup()
+    renderHead({ section: 'database', databaseAddPermission: 'unknown' })
+    expect(screen.queryByRole('button', { name: 'Add database' })).toBeNull()
+    expect(screen.queryByText('Ask an owner or admin to add a database.')).toBeNull()
+  })
 })
 
 describe('Import graph', () => {

@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { useDatabaseKnowledge } from '@/hooks/use-database-knowledge'
 import { dateValue } from '@/lib/dashboards/format'
 
+import { ASK_ADMIN_TO_ADD_DATABASE, type DatabaseAddPermission } from './knowledge-head-actions'
+
 export type DatabaseSource = ReturnType<typeof useDatabaseKnowledge>['sources'][number]
 
 interface DatabaseSourcesCardProps {
@@ -19,6 +21,8 @@ interface DatabaseSourcesCardProps {
   readonly onSync: (sourceId: number) => void
   /** Opens the dialog that adds the first one; the page's head adds the rest (PRD-315 4.13). */
   readonly onAdd: () => void
+  /** PRD-318 D8: only owners and admins may add a database ('unknown' while role loads). */
+  readonly addPermission?: DatabaseAddPermission
   readonly onDelete: (source: { id: number; name: string }) => void
 }
 
@@ -26,7 +30,16 @@ interface DatabaseSourcesCardProps {
  * The Database section's head card: the connected sources and the one chosen. When a source was last
  * read is written as "25 Feb, 16:02" by the formatter the dashboards use (PRD-315 2.10).
  */
-export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSync, onAdd, onDelete }: DatabaseSourcesCardProps) {
+export function DatabaseSourcesCard({
+  sources,
+  loading,
+  activeId,
+  onSelect,
+  onSync,
+  onAdd,
+  addPermission = 'yes',
+  onDelete,
+}: DatabaseSourcesCardProps) {
   return (
     <Card className="glass-card">
       <CardHeader>
@@ -47,12 +60,16 @@ export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSy
             <p className="text-muted-foreground mb-4">
               Connect your databases to query them with natural language
             </p>
-            <Button
-              onClick={onAdd}
-            >
-              <Database className="w-4 h-4 mr-2" />
-              Add Your First Database
-            </Button>
+            {addPermission === 'yes' ? (
+              <Button onClick={onAdd}>
+                <Database className="w-4 h-4 mr-2" />
+                Add Your First Database
+              </Button>
+            ) : addPermission === 'no' ? (
+              <p className="text-sm text-muted-foreground">
+                {ASK_ADMIN_TO_ADD_DATABASE}
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
