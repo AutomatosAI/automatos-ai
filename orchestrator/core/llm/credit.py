@@ -105,6 +105,7 @@ def plain_failure(error: Any, *, scheduled: bool = False, provider: Any = None) 
     if is_out_of_credit(text):
         return OUT_OF_CREDIT_SCHEDULED_TEXT if scheduled else OUT_OF_CREDIT_TEXT
     status = sdk_status(error) or provider_status(text)
+    provider = provider or getattr(error, "llm_provider", None)
     if status:
         return run_failure(int(status), provider=provider, text=text, known=from_model_provider(error))
     limited = rate_limit_run_failure(error)
