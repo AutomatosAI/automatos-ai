@@ -1,6 +1,6 @@
 # PRD-319: First run, recovery and Playbooks
 
-**Status:** Draft (24 Dec 2026). For review: no decision in section 5 is taken yet. Every finding was read in the code at `origin/main @ 70bf817bd`, and every line number was compared with `71db51bba` on 24 December. The nine decisions were also checked by running `7add7c410` (section 5.1). The other findings are from reading the code only.
+**Status:** Agreed, ready to build (24 Dec 2026). Every decision in section 5 and every question in section 11 is answered. Every finding was read in the code at `origin/main @ 70bf817bd`, and every line number was compared with `71db51bba` on 24 December. The nine decisions were also checked by running `7add7c410` (section 5.1). The other findings are from reading the code only.
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Type:** Correct what the product says, then join up what already exists. No new product area.
 **Repo:** `automatos-ai`
@@ -44,7 +44,7 @@ For whoever builds this. Read `AGENTS.md` first; it wins where the two differ.
 
 | Rule | What it means |
 |---|---|
-| **One story, one pull request** | About 400 changed lines or fewer, tests not counted. Branch from main. Sign off commits (`git commit -s`), stage named paths, never merge your own work. |
+| **One group, one pull request** | Stories that share files go in one pull request, in the groups under "What can run at the same time", to spare the CI runners. Each story has its own commits, named by its number, so it can be read and reverted alone. A story stays at about 400 changed lines or fewer, tests not counted. Branch from main. Sign off commits (`git commit -s`), stage named paths. Review the branch before it is opened; merge only on green, and only with a maintainer's yes. |
 | **A failing test first** | Each story names tests that must fail on today's main. Never weaken or skip a test. Where a test holds today's words on purpose, the story says so. |
 | **Check the line numbers** | They are right at `71db51bba`. If the code no longer matches "Today", stop and say so. |
 | **Do not grow the big files** | A file over 800 lines may not get longer. Put new code in a new file and call it. New functions stay under 50 lines (React components 150). Already over: `api/workflow_recipes.py`, `api/missions.py`, `api/recipe_executor.py`, `api/agents.py`, `api/workspaces.py`, `services/activity_service.py`, `services/heartbeat_service.py`, `services/scheduled_task_service.py`, `services/coordinator_service.py`, `services/onboarding_state.py`, `modules/coordination/dispatcher.py` (all in `orchestrator/`), `workflows/execution-kitchen.tsx` and `frontend/lib/api-client.ts`. Nearly: `notification_dispatcher.py` (777) and `chatbot/chat.tsx` (751). |
@@ -57,9 +57,9 @@ File paths start at `frontend/components/` unless they start with `frontend/`, `
 
 ## 5. Decisions
 
-None is taken yet. "Waits" is what must not start before the answer.
+All nine were taken as recommended on 24 December 2026, by Dave with Gerard. Where a story says "Maintainer's yes: D1" (or D2, D4, D5, D8), that yes is given, for what the row says and no more.
 
-| # | Question | Recommended | Waits |
+| # | Question | Decided | Covers |
 |---|---|---|---|
 | **D1. Maintainer** | An approval that expires leaves Needs you on purpose (F246). Its ticket stays blocked and nothing counts it. Count that ticket as Stuck? | Yes, while the approval can still be given. The expired approval itself stays uncounted. | US-206 |
 | **D2. Maintainer: spending** | Resuming a Mission that has spent 80% or more of its ceiling sets the ceiling to twice what was spent, without saying so. Show the new ceiling, let the person change it, and save it where the check reads it? Who may set it? | Yes. The form starts at the figure Resume would set today, so the default does not change. The same people who may resume today (`missions:execute`). | US-301 |
@@ -87,7 +87,7 @@ Checked on 24 December 2026 at `7add7c410`, on a throwaway local install with ma
 | D8 | Local server | **Confirmed.** No app: "Connect an app". One: "Connect a second app", not done. Two: done. |
 | D9 | Settings code | **Confirmed.** Owner and admin have Billing. Editor and viewer do not, and may read Models. |
 
-None of this changes a recommendation. It makes D1 and D6 more pressing.
+None of this changed a decision. It makes D1 and D6 more pressing.
 
 ## 6. Work
 
@@ -95,9 +95,9 @@ Listed by harm to a person divided by size, worst first. The number is also the 
 
 | Wave | Stories | Needs |
 |---|---|---|
-| **1. True again** | US-101 to US-109 | US-106 waits for pull request #2140. Nothing else is blocked. |
-| **2. Honest words** | US-201 to US-209 | D1 for US-206, D8 for one line of US-207. US-205 after US-106. |
-| **3. Join up** | US-301 to US-309 | D2 for US-301, D4 for US-304 (after US-301), D5 for US-309. |
+| **1. True again** | US-101 to US-109 | US-106 waits for pull request #2140. Nothing else waits. |
+| **2. Honest words** | US-201 to US-209 | US-205 after US-106. |
+| **3. Join up** | US-301 to US-309 | US-304 after US-301. US-307 after US-101 and US-109. |
 
 ### Wave 1: True again
 
@@ -141,7 +141,7 @@ Listed by harm to a person divided by size, worst first. The number is also the 
 - **Change:** First, Missions open `/missions/<id>` in both places. Then a new link type, `playbook_run`, holds `<playbook id>:<run id>` and opens the run; `playbook` means the Playbook, at `/assignments?tab=playbooks&id=<id>`. The page tables swap in one id, so the new type needs a few lines of code in both places, each half encoded on its own. An old notice is told apart by its id: a Playbook's is a number, a run's never is (`exec-…`, `webhook-…`), and that one opens the Playbooks tab. Load the Playbook before the failure notice, so the title is "Playbook failed: <name>".
 - **Done when:** Each of the notices sent at `recipe_executor.py:1921,1981,2317` and `playbook_scheduler.py:456,518` opens the right page from the bell, Slack and Telegram. (Classic shows the Playbooks tab for a Playbook until US-307.)
 - **Fails first:** `notifications/__tests__/notification-bell-links.test.ts` checks the exact address for most types, but for a Mission and a Playbook only that there is one: make it check those too. `orchestrator/tests/test_notification_links.py` compares the two tables: add the new type. A test that the failure title has the name.
-- **Leave alone:** The bell's row layout, which #2140 rewrites. `recipe_executor.py` may not grow. Rows already in the database are not changed. The phone app's links were not checked: say so in the pull request.
+- **Leave alone:** The bell's row layout, which #2140 rewrites. `recipe_executor.py` may not grow. Rows already in the database are not changed. The phone app reads a notice's `link_type` and `link_id`, never these addresses (`automatos-go`, `src/push/links/targets.ts`, read 24 December), so it is safe while `mission` keeps its name and the Mission's bare id. It has no Playbook screen: `playbook` opens nothing there today, and `playbook_run` will not either.
 
 **US-107. A webhook Playbook shows its address.** As someone connecting another service, I want the address after I save, and one Playbook. *Size S. Maintainer's yes: no.*
 - **Today:** The page reads `result.playbook` (`frontend/hooks/use-playbook-form.ts:274`); the server answers with `recipe` (`orchestrator/api/workflow_recipes.py:469,615`). So the address never shows. The new-Playbook form stays open to show it (`workflows/create-playbook-modal.tsx:177`), and pressing Save again makes a second Playbook.
@@ -275,7 +275,7 @@ Listed by harm to a person divided by size, worst first. The number is also the 
 
 **US-307. A Playbook has an address.** As someone looking at a run, I want to open the Playbook behind it. *Size M. Maintainer's yes: no. After US-101 and US-109.*
 - **Today:** "Edit Playbook" on a run opens the whole library (`activity/execution-detail.tsx:329`). The run page has no link to its Playbook (`workflows/execution-header.tsx`). `?tab=playbooks&id=` opens the Run dialog in Studio (`assignments/studio/assignments-hub.tsx:80`), and Classic ignores the id (`assignments/assignments-page.tsx:272`).
-- **Change:** Add `&view=details` and `&view=edit` to that address, read by both styles. Without `view`, the address does what it does today. The run's title and Edit use it. An id that is gone says so.
+- **Change:** Add `&view=details` and `&view=edit` to that address, read by both styles. Without `view`, the address does what it does today. The run's title and Edit use it, and so does the "saved" message from US-101, with `view=details`. Classic gets both views: the two styles already share the dialogs (`workflows/playbook-dialogs.tsx`). An id that is gone says so.
 - **Done when:** From a failed run, one click opens the right Playbook in both styles, and Back returns.
 - **Fails first:** `assignments/__tests__/run-playbook-dialog.test.tsx` (the old address still opens Run) and `workflows/__tests__/playbook-run-page.test.tsx`.
 - **Leave alone:** A viewer never gets the editor. Do not add a new page. `execution-kitchen.tsx`, which draws the run's title, may not grow.
@@ -300,7 +300,7 @@ Stories in one row share files: do them in that order, one at a time. Different 
 
 | Shared files | Order |
 |---|---|
-| `mission_to_playbook.py`, `api/missions.py`, `mission-detail-page.tsx`, `mission-budget-bar.tsx` | 101, 102, 301, 304 |
+| `mission_to_playbook.py`, `api/missions.py`, `mission-detail-page.tsx`, `mission-budget-bar.tsx` | 101, 102, 301, 304, 307 |
 | `activity_service.py`, `playbook-trigger.ts`, `view-playbook-modal.tsx`, `calendar-actions.ts` | 103, 105, 209, 306, 307, 309 |
 | `use-playbook-form.ts`, `create-playbook-modal.tsx`, `playbook-schedule-config.tsx`, `playbook-dialogs.tsx` | 107, 103, 209, 306, 307 |
 | `notification-bell.tsx`, `notification_links.py`, `notification_catalogue.py`, `playbook_scheduler.py` | 104, 105, #2140, 106, 205 |
@@ -313,7 +313,16 @@ Stories in one row share files: do them in that order, one at a time. Different 
 | `chatbot/chat.tsx` | 108, 202, 308 |
 | `orchestrator/reports/route-manifest.json` | 305, 306 |
 
-Good first set, with no shared files: **US-101, US-104, US-107, US-108, US-109** and **US-203**. Then US-102 and US-103. US-204 and US-208 share files with no other story and can fill a gap at any time; US-305 shares only the route list with US-306.
+Wave 1 as pull requests. The first three can be built side by side; US-105 shares `workflow_recipes.py` with US-101, so the second to merge takes main first.
+
+| Pull request | Stories, in order |
+|---|---|
+| **Saved work runs again** | US-101, US-102, US-109 |
+| **Timers tell the truth** | US-107, US-103, US-104, US-105 |
+| **Setup and keys** | US-108, and US-203 from Wave 2 |
+| **Notices open the right page** | US-106, and US-205 from Wave 2. After #2140 and the timers. |
+
+Waves 2 and 3 are grouped the same way when they start. US-204 and US-208 share files with no other story and can fill a gap at any time; US-305 shares only the route list with US-306.
 
 ## 7. Not in this PRD
 
@@ -345,7 +354,7 @@ Three faults left on main are fixed in #2155, merged the same day: a near miss o
 | Saved Missions now run with their agents, and runs cost money (US-102). | Nothing starts by itself. A person presses Run or sets a timer. |
 | Too many notices (US-104, US-106). | Once per workspace per outage, with a test. A restart may repeat it once, as the held notice does now. |
 | Two answers about a timer (US-103, US-105). | US-105 replaces US-103's check with the shared state and leaves no second copy. |
-| Tests hold today's words on purpose (US-203, US-206, US-207, US-301, US-309). | Those stories name the tests. All but US-203 wait for a yes on that part. |
+| Tests hold today's words on purpose (US-203, US-206, US-207, US-301, US-309). | Those stories name the tests. The yes for each is given in section 5; US-203 changes words only. |
 | Times in the Calendar move for timers outside UTC (US-306). | The runs do not move; only the picture is put right. The release note says so. |
 | Run again may now wait for an approval (US-109). | It follows the rule the workspace already set. The message says so. |
 
@@ -360,11 +369,14 @@ Three faults left on main are fixed in #2155, merged the same day: a near miss o
 
 No usage figures are given because none were taken. How many saved Missions are hidden, or timers off or held, is not known.
 
-## 11. Open questions
+## 11. Questions answered
 
-| # | Question | Default if nobody answers |
+Answered on 24 December 2026.
+
+| # | Question | Answer |
 |---|---|---|
 | Q1 | Should a saved Mission go to the Playbook or straight to Run? | To the Playbook's address as it works today; US-307 makes it the details. |
-| Q2 | If a step's agent was deleted, choose another one? | No. Name the step and let the person choose. |
-| Q3 | Should Classic get the whole of US-307? | Yes, read-only details at least. |
-| Q4 | Does the phone app read the old notice addresses? | Assume yes: keep the old link types working. |
+| Q2 | If a step's agent was deleted, choose another one? | No. Leave the step empty, name it in the message, and let the person choose. |
+| Q3 | Should Classic get the whole of US-307? | Yes, details and edit, as Studio does. |
+| Q4 | Does the phone app read the old notice addresses? | No. It reads the notice's type and id (US-106). A Playbook screen on the phone is an issue in its own repository, not work here. |
+| Q5 | One pull request per story? | No. One per group of stories that share files (section 4). |
