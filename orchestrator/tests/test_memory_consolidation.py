@@ -6,6 +6,7 @@ into one canonical with provenance; contradictions resolve by recency+confidence
 """
 import os
 import sys
+from difflib import SequenceMatcher
 from pathlib import Path
 
 ORCH_ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +26,7 @@ from modules.memory.operations.contradiction import (  # noqa: E402
     is_contradiction,
     resolve_contradiction,
     select_promotions,
+    similar,
 )
 
 
@@ -99,3 +101,14 @@ def test_plan_consolidation_end_to_end():
     assert any(s.winner["id"] == "4" and s.loser["id"] == "3" for s in plan.supersessions)
     # stable L2 fact promoted
     assert any(m["id"] == "5" for m in plan.promotions)
+
+
+def test_the_quick_check_gives_the_answer_the_full_comparison_would():
+    """The clean-up drops a pair early only when the full comparison would have dropped it too."""
+    texts = ["", "Our office is in Leeds.", "Our office is in Leeds", "Our office is in York.", "sdeeL ni si eciffo ruO",
+             "InBuildUK is a UK smoke ventilation contractor.", "InBuildUK is a U.K. smoke ventilation contractor!"]
+    for a in texts:
+        for b in texts:
+            full = SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio() if a and b else 0.0
+            for threshold in (0.0, 0.5, 0.82, 1.0):
+                assert similar(a, b, threshold) is (full >= threshold), (a, b, threshold)
