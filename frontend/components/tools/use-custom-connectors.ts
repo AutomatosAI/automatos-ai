@@ -231,6 +231,16 @@ function scaffoldPackJson(title: string): string {
   )
 }
 
+function applyEditDraft(draft: DraftState, pack: InstalledPackView) {
+  const liveIds = pack.agent_details !== undefined ? pack.agent_details.map((a) => a.id) : pack.agents
+  draft.setEditingPack(pack)
+  draft.setPackJson(pack.pack ? JSON.stringify(pack.pack, null, 2) : '')
+  draft.setSelectedCredId(pack.credential_id ? String(pack.credential_id) : '')
+  draft.setAgentIdsInput(liveIds.join(', '))
+  draft.setStatusMsg(null)
+  draft.setShowEditor(true)
+}
+
 function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
   const draftGen = useRef(0)
 
@@ -246,13 +256,7 @@ function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refr
 
   const startEdit = (pack: InstalledPackView) => {
     draftGen.current += 1
-    const liveIds = pack.agent_details !== undefined ? pack.agent_details.map((a) => a.id) : pack.agents
-    draft.setEditingPack(pack)
-    draft.setPackJson(pack.pack ? JSON.stringify(pack.pack, null, 2) : '')
-    draft.setSelectedCredId(pack.credential_id ? String(pack.credential_id) : '')
-    draft.setAgentIdsInput(liveIds.join(', '))
-    draft.setStatusMsg(null)
-    draft.setShowEditor(true)
+    applyEditDraft(draft, pack)
   }
 
   const cancelEditor = () => {
