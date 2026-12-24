@@ -511,19 +511,6 @@ export interface MemoryInjectedEvent {
 }
 
 /**
- * Payload of the `memory-stored` SSE data event.
- * Emitted after a conversation exchange is persisted to memory.
- */
-export interface MemoryStoredEvent {
-  memory: {
-    userMessage: string
-    assistantResponse: string
-    chatId?: string
-  }
-  reason: string
-}
-
-/**
  * Payload of the `workflow-update` SSE data event.
  * Emitted when a workflow execution changes state.
  */

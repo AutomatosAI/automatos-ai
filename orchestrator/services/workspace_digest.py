@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from services.activity_service import ActivityService
 
@@ -40,17 +40,18 @@ def _name(item: Dict[str, Any]) -> str:
     return (item.get("name") or "").strip() or "(untitled)"
 
 
-def _state_hash(items: List[Dict[str, Any]], unread: Sequence[str] = ()) -> str:
-    """Stable digest of the workspace's item states, and of the counts that could not be read.
+def _state_hash(items: List[Dict[str, Any]], unread: Sequence[str], channels_live: Optional[int]) -> str:
+    """Stable digest of the workspace's item states, its live channels, and the counts that could not be read.
 
     Canonical projection = sorted ``type:id:status`` triples. Independent of
     feed order and free of any generation timestamp, so equal state → equal
     hash; a status flip or a new/removed item changes it. So does an ``unread``
     count: the digest that says so is not served once the count can be read again.
+    So does ``channels_live``: a channel is no item of the feed, and the digest may name how many work.
     """
     projection = sorted(
         f"{it.get('type')}:{it.get('id')}:{it.get('status')}" for it in items
-    ) + [f"unread:{name}" for name in unread]
+    ) + [f"unread:{name}" for name in unread] + [f"channels_live:{channels_live}"]
     blob = json.dumps(projection, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -89,7 +90,8 @@ def build_digest_snapshot(
         "active": active[:_MAX_LISTED],
         "recent_completions": recent_completions[:_MAX_LISTED],
         "needs_attention_count": len(needs_attention),
-        "state_hash": _state_hash(items, [name for name, key in _COUNTS.items() if key not in stats]),
+        "state_hash": _state_hash(items, [name for name, key in _COUNTS.items() if key not in stats],
+                                  stats.get("channels_live")),
     }
     return snapshot
 

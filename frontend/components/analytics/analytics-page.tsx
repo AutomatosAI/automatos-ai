@@ -68,7 +68,9 @@ export function AnalyticsPage() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const [picked, setPicked] = useState(DEFAULT_RANGE)
-  const [wsLabel, setWsLabel] = useState<string | null>(null)
+  // The workspace a super admin looks at, null for their own. The id is kept with the name: two workspaces can share a
+  // name, and every switch has to redraw the page for its figures to be read.
+  const [lookedAt, setLookedAt] = useState<{ readonly id: string; readonly label: string } | null>(null)
   // Platform-wide analytics (/api/admin/analytics/* and /api/analytics/composio/*) require literal super_admin.
   const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
@@ -89,8 +91,8 @@ export function AnalyticsPage() {
     router.replace(`/analytics?tab=${value}`, { scroll: false })
   }, [router])
 
-  const handleWorkspaceChange = useCallback((label: string) => {
-    setWsLabel(label === 'My Workspace' ? null : label)
+  const handleWorkspaceChange = useCallback((id: string | null, label: string) => {
+    setLookedAt(id === null ? null : { id, label })
   }, [])
 
   const tabDefs = [
@@ -113,7 +115,7 @@ export function AnalyticsPage() {
       <PageHeader
         title="Analytics"
         titleAccent=""
-        eyebrow={wsLabel ? `Books · ${wsLabel}` : "Books · decision economics"}
+        eyebrow={lookedAt ? `Books · ${lookedAt.label}` : "Books · decision economics"}
         lede="Cost per agent, cost per decision, and where the cache is paying for itself. Numbers the books read straight from execution."
         actions={
           <>

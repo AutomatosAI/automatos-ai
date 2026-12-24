@@ -14,11 +14,12 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/widgets/FileWidget/index.tsx](frontend/components/widgets/FileWidget/index.tsx)
 - [frontend/components/widgets/ToolApprovalWidget/index.tsx](frontend/components/widgets/ToolApprovalWidget/index.tsx)
 - [frontend/components/widgets/__tests__/tool-approval-widget.test.tsx](frontend/components/widgets/__tests__/tool-approval-widget.test.tsx)
-- [frontend/components/widgets/index.ts](frontend/components/widgets/index.ts)
-- [frontend/components/widgets/router.ts](frontend/components/widgets/router.ts)
+- [frontend/components/widgets/registry.ts](frontend/components/widgets/registry.ts)
 - [frontend/components/widgets/types.ts](frontend/components/widgets/types.ts)
 - [frontend/components/workspace/WorkspaceExplorer.tsx](frontend/components/workspace/WorkspaceExplorer.tsx)
 - [frontend/components/workspace/gallery-view/deliverable-preview.tsx](frontend/components/workspace/gallery-view/deliverable-preview.tsx)
+- [frontend/components/workspace/index.ts](frontend/components/workspace/index.ts)
+- [frontend/lib/chat/tool-widgets.ts](frontend/lib/chat/tool-widgets.ts)
 - [orchestrator/modules/tools/formatting/result_formatter.py](orchestrator/modules/tools/formatting/result_formatter.py)
 - [orchestrator/tests/test_p2w2_tool_approval_card.py](orchestrator/tests/test_p2w2_tool_approval_card.py)
 
@@ -26,33 +27,30 @@ The following files were used as context for generating this wiki page:
 
 
 
-This page documents the Rich Tool Result Widgets subsystem (PRD-38.1, PRD-66, PRD-170, PRD-193), which bridges raw tool outputs and agent events to interactive React UI widgets inside the Automatos AI chat interface and workspace canvas. It covers the widget routing architecture, registration manifest, specialized widget implementations (`CodingCanvasWidget`, `FileWidget`, `TerminalWidget`, `ToolApprovalWidget`), and the backend tool result formatting pipeline.
+This page documents the Rich Tool Result Widgets subsystem (PRD-38.1, PRD-66, PRD-170, PRD-193), which bridges raw tool outputs and agent events to interactive React UI widgets inside the Automatos AI chat interface and workspace canvas. It covers how widgets are built from tool results, the registration manifest, specialized widget implementations (`CodingCanvasWidget`, `FileWidget`, `TerminalWidget`, `ToolApprovalWidget`), and the backend tool result formatting pipeline.
 
 ---
 
-## 1. Widget Router & Registration Manifest
+## 1. Widgets from Tool Results & Registration Manifest
 
-The widget subsystem dynamically translates tool executions and structured data payloads into rich visual components. The routing tier maps tool names and result schemas to concrete widget types via `TOOL_WIDGET_MAP` and type-inspection logic `[frontend/components/widgets/router.ts:33-171]`.
+A chat turn sends what its tools returned on a `tool-data` frame. The `Chat` component passes the frame to `widgetsFromToolData`, which builds the widgets for each part it knows, and adds them to the workspace store with `addWidget`. A part the frame does not carry builds nothing. [frontend/components/chatbot/chat.tsx](), [frontend/lib/chat/tool-widgets.ts]()
 
 ```mermaid
 graph TD
-    A["ToolExecutionResult"] --> B["routeToolToWidget(toolName, result)"]
-    B --> C{"TOOL_WIDGET_MAP Match?"}
-    C -- Yes --> D["Return WidgetType (e.g., 'coding_canvas', 'file', 'tool_approval')"]
-    C -- No --> E["Inspect Schema & Array/Key Patterns"]
-    E --> F["Fallback Inference (database_results, documents, code_snippets)"]
-    F --> D
-    D --> G["transformToolResultToWidget()"]
-    G --> H["WidgetStore / Canvas Render"]
+    A["Tool result"] --> B["tool-data frame"]
+    B --> C["widgetsFromToolData()"]
+    C --> D["useWorkspaceStore.addWidget()"]
+    D --> E["getWidget(type)"]
+    E --> F["WidgetWrapper on the canvas"]
 
     subclassDef code fill:#f9f9f9,stroke:#333,stroke-width:1px;
-    class A,B,C,D,E,F,G,H code;
+    class A,B,C,D,E,F code;
 ```
-*Sources: [frontend/components/widgets/router.ts:33-171]()*, [frontend/components/widgets/index.ts:1-73]()
+*Sources: [frontend/lib/chat/tool-widgets.ts](), [frontend/stores/workspace-store.ts](), [frontend/components/widgets/WidgetWrapper.tsx]()*
 
-Widgets are registered through a central registry pattern (`registry.ts`) that initializes default component definitions upon import `[frontend/components/widgets/index.ts:1-22]`. Supported widget types span standard Phase 1 code, data, document, and image viewers, as well as Phase 2+ advanced surfaces like `coding_canvas`, `terminal`, `file`, `mission_approval`, and `tool_approval` `[frontend/components/widgets/types.ts:15-36]`.
+Each widget registers itself with the registry (`registry.ts`) when its module is imported, and the workspace components’ entry point imports them all [frontend/components/workspace/index.ts](), [frontend/components/widgets/registry.ts](). Supported widget types span standard Phase 1 code, data, document, and image viewers, as well as Phase 2+ advanced surfaces like `coding_canvas`, `terminal`, `file`, `mission_approval`, and `tool_approval` `[frontend/components/widgets/types.ts:15-36]`.
 
-Sources: [frontend/components/widgets/router.ts:33-171](), [frontend/components/widgets/types.ts:15-36](), [frontend/components/widgets/index.ts:1-22]()
+Sources: [frontend/lib/chat/tool-widgets.ts](), [frontend/components/widgets/types.ts:15-36](), [frontend/components/widgets/registry.ts](), [frontend/components/workspace/index.ts]()
 
 ---
 
@@ -100,11 +98,11 @@ Sources: [frontend/components/widgets/FileWidget/FilePreview.tsx:4-145](), [fron
 
 ## 4. TerminalWidget & Workspace Explorer Integration
 
-Terminal capabilities are exposed through `TerminalWidget` (routing to shell execution tools like `execute_command`, `run_bash`, and `exec`) and embedded inside `WorkspaceExplorer` via `InteractiveTerminal` `[frontend/components/widgets/router.ts:76-82]`, `[frontend/components/workspace/WorkspaceExplorer.tsx:28]`. 
+Command output is shown by `TerminalWidget`, built from the `terminal_output` part of a `tool-data` frame (the backend sends it for `execute_command`), and an interactive terminal, `InteractiveTerminal`, is embedded in `WorkspaceExplorer` [frontend/lib/chat/tool-widgets.ts](), [orchestrator/modules/tools/formatting/result_formatter.py](), [frontend/components/workspace/WorkspaceExplorer.tsx:28]().
 
 Users can toggle terminal access via `Ctrl+\`` or programmatically invoke workspace shell actions. The terminal session interfaces directly with the backend `WorkspaceWorker` Redis queue and containerized execution subprocesses.
 
-Sources: [frontend/components/widgets/router.ts:76-82](), [frontend/components/workspace/WorkspaceExplorer.tsx:28-102]()
+Sources: [frontend/lib/chat/tool-widgets.ts](), [frontend/components/workspace/WorkspaceExplorer.tsx:28-102]()
 
 ---
 
@@ -140,7 +138,7 @@ Sources: [frontend/components/widgets/ToolApprovalWidget/index.tsx:4-184](), [fr
 
 ## 6. Tool Result Mapping & Formatting Pipeline
 
-Before tool outputs reach the widget router or LLM context, they pass through the unified backend formatter (`ToolResultFormatter`) located in `orchestrator/modules/tools/formatting/result_formatter.py` `[orchestrator/modules/tools/formatting/result_formatter.py:1-22]`.
+Before tool outputs reach the chat’s widgets or LLM context, they pass through the unified backend formatter (`ToolResultFormatter`) located in `orchestrator/modules/tools/formatting/result_formatter.py` `[orchestrator/modules/tools/formatting/result_formatter.py:1-22]`.
 
 The formatter standardizes document names by stripping hash prefixes `[orchestrator/modules/tools/formatting/result_formatter.py:24-42]`, extracts smart text excerpts with sentence boundary truncation `[orchestrator/modules/tools/formatting/result_formatter.py:45-67]`, and resolves full document contents by attempting direct S3 text downloads or falling back to reassembling chunk rows from the `document_chunks` database table `[orchestrator/modules/tools/formatting/result_formatter.py:70-165]`.
 

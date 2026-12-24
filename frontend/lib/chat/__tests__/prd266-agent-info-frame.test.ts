@@ -60,3 +60,15 @@ describe('the agent-info frame (PRD-266 US-007b)', () => {
     expect(frames.some((frame) => (frame as { type?: string }).type === 'agent-info')).toBe(false)
   })
 })
+
+describe('the frames of the memory and of workflows', () => {
+  it('hands on the two that installed themes read, and not the one nobody does', async () => {
+    const remembered = { memories: [], totalMatched: 0 }
+    const moved = { workflowId: 'w1', status: 'running' }
+    const lines = [
+      { type: 'memory-injected', data: remembered }, { type: 'workflow-update', data: moved }, { type: 'memory-stored', data: { reason: 'said' } },
+    ].map((frame) => `d:${JSON.stringify(frame)}`)
+
+    expect(await framesFor(lines)).toEqual([{ type: 'memory-injected', data: remembered }, { type: 'workflow-update', data: moved }])
+  })
+})

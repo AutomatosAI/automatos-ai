@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import and_, desc, exists, func, or_, text
 from sqlalchemy.orm import Session, aliased
 
+from channels.facts import ACTIVE as CHANNEL_ACTIVE
 from core.models.core import (
     Agent,
     BoardTask,
@@ -642,11 +643,10 @@ class ActivityService:
         ).scalar() or 0
 
     def _count_channels_live(self) -> int:
-        """Count connected channel_connections for this workspace."""
+        """How many of the workspace's channels work: the rows whose status is active."""
         return self.db.execute(
-            text("SELECT COUNT(*) FROM channel_connections WHERE workspace_id = :ws_id AND status = 'connected'"),
-            {"ws_id": self._ws_str},
-        ).scalar() or 0
+            text("SELECT COUNT(*) FROM channel_connections WHERE workspace_id = :ws_id AND status = :active"),
+            {"ws_id": self._ws_str, "active": CHANNEL_ACTIVE}).scalar() or 0
 
     def _count_completed(self, since: datetime) -> int:
         """The work finished since ``since``, each piece once: Playbook runs that completed, heartbeats that

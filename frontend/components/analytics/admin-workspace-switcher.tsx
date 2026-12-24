@@ -13,7 +13,9 @@ const EVERY = '__all__'
 const MY_WORKSPACE = 'My Workspace'
 
 interface Props {
-  onWorkspaceChange?: (label: string) => void
+  /** Told of every switch: the picked workspace's id (null for the person's own) and its name. A page that shows
+   *  analytics has to redraw on it: that is what reads the picked workspace's figures. */
+  onWorkspaceChange: (id: string | null, label: string) => void
 }
 
 export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
@@ -33,14 +35,12 @@ export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
   }, [workspaces])
 
   const handleChange = useCallback((value: string) => {
-    const label = labelOf(value)
-    // The page redraws when the label it is told changes, and its reads then run under the new workspace's keys.
-    // Reading again before that would keep the new workspace's answers under the last one's keys. Two workspaces of
-    // one name leave the page as it is, so what is on screen has to be read again here.
-    const pageRedraws = label !== labelOf(getAdminWorkspaceOverride() || MINE)
-    setAdminWorkspaceOverride(value === MINE ? null : value)
-    onWorkspaceChange?.(label)
-    queryClient.invalidateQueries({ queryKey: ['unified-analytics'], refetchType: pageRedraws ? 'none' : 'active' })
+    const id = value === MINE ? null : value
+    setAdminWorkspaceOverride(id)
+    onWorkspaceChange(id, labelOf(value))
+    // Marked stale, not read again here: the page redraws for the switch, and its reads then run under the new
+    // workspace's keys. A read before that would keep the new workspace's answers under the last one's keys.
+    queryClient.invalidateQueries({ queryKey: ['unified-analytics'], refetchType: 'none' })
   }, [queryClient, labelOf, onWorkspaceChange])
 
   // Reset override on unmount (leaving analytics page)

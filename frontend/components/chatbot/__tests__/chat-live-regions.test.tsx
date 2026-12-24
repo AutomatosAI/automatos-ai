@@ -28,9 +28,6 @@ const workspaceStoreState = {
   addWidget: vi.fn(),
   clearWidgets: vi.fn(),
   setActiveWidget: vi.fn(),
-  dispatchMemoryInjected: vi.fn(),
-  dispatchMemoryStored: vi.fn(),
-  dispatchWorkflowUpdate: vi.fn(),
 }
 
 interface ChatHookOptions {
@@ -416,6 +413,15 @@ describe('What the chat draws', () => {
   it('draws its messages with no presence around them, which would draw every one again on each word of a reply', () => {
     render(chat('chat-presence'))
     expect(screen.getByTestId('chat-message-msg-1')).toHaveAttribute('data-in-presence', 'false')
+  })
+
+  it('takes the frames of what was remembered and how a workflow moves, which it draws nothing for', () => {
+    render(chat('chat-quiet-frames'))
+    const { onData } = chatHook.options
+    expect(() => act(() => {
+      onData({ type: 'memory-injected', data: { memories: [], totalMatched: 0 } })
+      onData({ type: 'workflow-update', data: { workflowId: 'w1', status: 'running' } })
+    })).not.toThrow()
   })
 
   it("files what the first reply's tools return under the name that reply gave the new chat", () => {

@@ -24,10 +24,10 @@ const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), delete: vi.fn(), getBaseUrl: vi.fn(), setCurrentPage: vi.fn(),
   // The member reads the page used to make: each must stay uncalled signed out.
   request: vi.fn(), getMarketplaceItems: vi.fn(), getFeaturedMarketplaceItems: vi.fn(), getSystemConfigKey: vi.fn(),
-  getToolCategories: vi.fn(), getIntegrationsStatus: vi.fn(),
+  getIntegrationsStatus: vi.fn(),
 }))
 const MEMBER_READS = [
-  'request', 'getMarketplaceItems', 'getFeaturedMarketplaceItems', 'getSystemConfigKey', 'getToolCategories',
+  'request', 'getMarketplaceItems', 'getFeaturedMarketplaceItems', 'getSystemConfigKey',
   'getIntegrationsStatus',
 ] as const
 const clerkUseAuth = vi.hoisted(() => vi.fn())

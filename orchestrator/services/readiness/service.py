@@ -17,10 +17,12 @@
   Nothing older than the window is ever answered.
 * **A save that calls** :func:`forget` drops it, so the next read in this process checks again. The
   saves of a workspace's settings (``api/workspaces.py``), model keys (``api/user_api_keys.py``) and
-  channels (``api/channels.py`` and Auto's channel tools) drop its own check; the saves of the install's
-  settings (``api/system_settings.py``), stored keys and push answer (``api/mobile_push.py``) drop every
-  workspace's. A change to what a probe reads that does not call it, and a save made in another process,
-  is seen when the held check lapses, within the window.
+  channels (``api/channels.py``, ``api/slack_connect.py`` and Auto's channel tools) drop its own check; the
+  saves of the install's settings (``api/system_settings.py``), stored keys and push answer
+  (``api/mobile_push.py``) drop every workspace's. Auto's two settings tools (``handlers_workspace.py``) do
+  as the screens do: a workspace's setting drops its own, an install's setting every one. A change to what a
+  probe reads that does not call it, and a save made in another process, is seen when the held check
+  lapses, within the window.
 * **The detail** is the finding's sentence in the request's language. The local edition adds
   where the probe reached and how long it took (``localhost:5432 · 12 ms``); SaaS never
   shows a host or a latency. A fix is shown only on an item that needs setting up.

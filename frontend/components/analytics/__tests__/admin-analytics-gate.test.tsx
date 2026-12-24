@@ -72,7 +72,7 @@ afterEach(() => {
 describe('super-admin gating for /api/admin/analytics/dashboard', () => {
   it('AdminWorkspaceSwitcher renders nothing and does not fetch for an Enterprise install admin (system_role=admin)', () => {
     roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
-    const { container } = wrap(<AdminWorkspaceSwitcher />)
+    const { container } = wrap(<AdminWorkspaceSwitcher onWorkspaceChange={vi.fn()} />)
     expect(container.innerHTML).toBe('')
     expect(requestMock).not.toHaveBeenCalled()
   })
@@ -83,7 +83,7 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
       overview: { total_cost: 0, total_tokens: 0, total_requests: 0, total_workspaces: 1, daily_average: 0, projected_monthly: 0 },
       workspaces: [],
     })
-    wrap(<AdminWorkspaceSwitcher />)
+    wrap(<AdminWorkspaceSwitcher onWorkspaceChange={vi.fn()} />)
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/admin/analytics/dashboard?period=30d'))
   })
 

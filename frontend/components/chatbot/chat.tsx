@@ -141,11 +141,6 @@ export function Chat({
     if (hasWidgets) setPhoneCanvasOpen(true)
   }, [hasWidgets])
 
-  // US-015: SSE event dispatchers for memory & workflow widgets
-  const dispatchMemoryInjected = useWorkspaceStore((s) => s.dispatchMemoryInjected)
-  const dispatchMemoryStored = useWorkspaceStore((s) => s.dispatchMemoryStored)
-  const dispatchWorkflowUpdate = useWorkspaceStore((s) => s.dispatchWorkflowUpdate)
-
   // PRD-82A: Mission mode + Plan mode
   const isMissionMode = useMissionStore((s) => s.isMissionMode)
   const setMissionMode = useMissionStore((s) => s.setMissionMode)
@@ -243,17 +238,6 @@ export function Chat({
       // PRD-38.1: what the turn's tools returned opens on the canvas
       if (dataPart.type === 'tool-data' && dataPart.data) {
         widgetsFromToolData(dataPart.data, activeChatIdRef.current).forEach((widget) => addWidget(widget))
-      }
-
-      // US-015: Dispatch memory & workflow SSE events to workspace store
-      if (dataPart.type === 'memory-injected' && dataPart.data) {
-        dispatchMemoryInjected(dataPart.data)
-      }
-      if (dataPart.type === 'memory-stored' && dataPart.data) {
-        dispatchMemoryStored(dataPart.data)
-      }
-      if (dataPart.type === 'workflow-update' && dataPart.data) {
-        dispatchWorkflowUpdate(dataPart.data)
       }
 
       // PRD-125 Phase 1: Mission suggestion from AutoBrain

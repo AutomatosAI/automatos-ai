@@ -65,6 +65,14 @@ def test_digest_hash_changes_on_status_flip(monkeypatch):
     assert h1 != h2
 
 
+def test_digest_hash_changes_when_a_channel_goes_live_or_stops(monkeypatch):
+    hashes = []
+    for live in (0, 1):
+        _mock_service(monkeypatch, [], stats={**READ_STATS, "channels_live": live})
+        hashes.append(wd.build_digest_snapshot(MagicMock(), "ws")["state_hash"])
+    assert hashes[0] != hashes[1]
+
+
 def test_digest_snapshot_is_plain(monkeypatch):
     items = [
         _item("1", "mission", "failed", name="Outreach",

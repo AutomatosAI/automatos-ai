@@ -88,7 +88,6 @@ answer instead.
   follow-up.
 - After a tap the chips are disabled. If nothing was sent (for example, a reply was still streaming), they come back.
 - On a spoken turn, the chips are shown but never read aloud.
-- Chips don't appear in a read-only chat.
 
 Reply chips are Auto's words, so they are marked as generated, and each chip is announced to screen readers as
 "Reply: Window".

@@ -193,11 +193,11 @@ Sources: [orchestrator/api/recipe_executor.py:14-16]().
 
 ## 6.7 Workflow Pipeline Architecture
 
-The direct recipe executor explicitly distinguishes its step-by-step path from the 9-stage pipeline it bypasses [orchestrator/api/recipe_executor.py:5-7](). The execution interface also models both `workflow` and `recipe` execution types, and includes display labels for a nine-stage workflow log [frontend/components/workflows/execution-kitchen.tsx:46-54](), [frontend/components/workflows/execution-kitchen.tsx:72-88]().
+The direct recipe executor explicitly distinguishes its step-by-step path from the 9-stage pipeline it bypasses [orchestrator/api/recipe_executor.py:5-7]().
 
 For details, see [Workflow Pipeline Architecture](#6.7).
 
-Sources: [orchestrator/api/recipe_executor.py:5-7](), [frontend/components/workflows/execution-kitchen.tsx:46-54](), [frontend/components/workflows/execution-kitchen.tsx:72-88]().
+Sources: [orchestrator/api/recipe_executor.py:5-7]().
 
 ---
 

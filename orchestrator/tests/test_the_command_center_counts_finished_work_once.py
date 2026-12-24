@@ -3,6 +3,7 @@
 * The routines and the finished count leave out the health rows ``heartbeat_results`` also holds.
 * The finished count takes the tickets done, and no card that stands for a run counted elsewhere.
 * The working count takes a running Playbook once, and a Mission once: by its steps, or by its card between them.
+* The live channels are the workspace's own whose status is active, and Auto's Read is given the same figure.
 * A count that cannot be read fails the tiles' answer and is never shown as 0; Auto's Read still tells the rest.
 * The feed's times say they are UTC, and the first message of every listed chat is read in one query.
 * The scheduler's health is read from the workspace's own heartbeats.
@@ -23,6 +24,7 @@ from fastapi import HTTPException
 from sqlalchemy import event, text
 
 import api.activity as activity
+from core.models.channels import ChannelConnection
 from core.models.core import BoardTask, Message, RecipeExecution
 from services.activity_service import ActivityService
 from services.needs_you import EVERY_ASK
@@ -139,6 +141,19 @@ def test_a_running_mission_is_working_once_and_still_working_between_its_steps(o
 
     _ticket(office, status="in_progress", source_type="orchestration_task", parent_task_id=mission)
     assert office.feed._count_working_now() == 1  # its step
+
+
+# --------------------------------------------------------------------------- live channels
+
+
+def test_a_channel_is_live_while_its_status_is_active(office):
+    for workspace_id, status in ((office.ws, "active"), (office.ws, "inactive"), (office.ws, "error"),
+                                 (office.other, "active")):
+        office.db.add(ChannelConnection(workspace_id=workspace_id, platform="telegram", status=status))
+    office.db.flush()
+
+    assert office.feed.get_stats()["channels_live"] == 1
+    assert build_digest_snapshot(office.db, office.ws)["counts"]["channels_live"] == 1
 
 
 # --------------------------------------------------------------------------- a count that cannot be read

@@ -4,11 +4,12 @@
  *
  * The read sits under the board's keys, so a change made in the viewer or pushed by the board's stream reads it again;
  * while the ticket runs it is also read every few seconds, for what its session reports in between. Nothing is kept
- * once the viewer closes: a ticket opened again never shows what it was last time.
+ * once the viewer closes: a ticket opened again never shows what it was last time. The answer has no icon for the
+ * ticket's agent, so it is put on here, as the board does for its cards.
  */
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { boardQueryKeys, fetchBoardTask } from '@/hooks/use-board-tasks'
+import { boardQueryKeys, fetchBoardTask, useTicketIcons } from '@/hooks/use-board-tasks'
 import type { BoardTask } from '@/types/board'
 import type { ReadFailure } from './awaited-result'
 
@@ -17,6 +18,7 @@ export const LIVE_TASK_REFETCH_MS = 5000
 
 export function useLiveTask(task: BoardTask | null): (BoardTask & ReadFailure) | null {
   const id = task?.id ?? ''
+  const withIcon = useTicketIcons()
   const { data, isError } = useQuery({
     queryKey: boardQueryKeys.opened(id),
     queryFn: () => fetchBoardTask(id),
@@ -28,7 +30,7 @@ export function useLiveTask(task: BoardTask | null): (BoardTask & ReadFailure) |
 
   return useMemo(() => {
     if (!task) return null
-    if (data) return data
-    return isError ? { ...task, read_failed: true } : task
-  }, [task, data, isError])
+    if (data) return withIcon(data)
+    return isError ? { ...withIcon(task), read_failed: true } : withIcon(task)
+  }, [task, data, isError, withIcon])
 }

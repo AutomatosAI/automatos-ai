@@ -65,7 +65,7 @@ graph TD
     subgraph "LogicControllers" ["Logic Controllers"]
         InstallLogic["marketplace.py:install_item"]
         RecipeLogic["workflow_recipes.py:list_workflow_recipes"]
-        ToolLogic["api_client.getToolCategories"]
+        ToolLogic["use-tools-api.ts:useToolCategories"]
     end
 
     ModelAgent -.-> InstallLogic

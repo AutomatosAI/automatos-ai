@@ -358,11 +358,9 @@ export function useChat({
                 else if (data.type === 'agent-info' && data.agent) {
                   if (onData) onData({ type: 'agent-info', data: data.agent })
                 }
-                // US-015: Widget SSE events — forward to onData for workspace store
+                // What the turn remembered and how a workflow moves: installed themes read both from onData.
                 else if (data.type === 'memory-injected' && data.data) {
                   if (onData) onData({ type: 'memory-injected', data: data.data })
-                } else if (data.type === 'memory-stored' && data.data) {
-                  if (onData) onData({ type: 'memory-stored', data: data.data })
                 } else if (data.type === 'workflow-update' && data.data) {
                   if (onData) onData({ type: 'workflow-update', data: data.data })
                 }

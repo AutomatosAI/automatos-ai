@@ -1,4 +1,4 @@
-"""A saved model key, channel, install setting or push answer drops the held readiness check once it is
+"""A saved model key, channel, setting or push answer drops the held readiness check once it is
 committed, so the mark in Settings goes on the person's next read.
 
 A workspace's own save drops its own check and no other workspace's; a save for the whole install drops every
@@ -16,13 +16,14 @@ import pytest
 from fastapi import HTTPException
 
 from api import channels as channels_api
-from api import mobile_push, system_settings
+from api import mobile_push, slack_connect, system_settings
 from api import user_api_keys as keys_api
 from channels import polling
 from channels.drivers import ConnectivityMode, VerifyResult
+from channels.slack_app.connections import SavedConnection
 from core.llm import auto_model_sync
 from core.llm.key_check import ApiKeyValidation
-from modules.tools.discovery import handlers_channels
+from modules.tools.discovery import handlers_channels, handlers_workspace
 from services.push import consent
 from services.readiness import service
 
@@ -106,13 +107,21 @@ def both_held(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def nothing_outside(monkeypatch):
-    """No platform driver, polling worker, key store or audit row is reached."""
+    """No platform driver, polling worker, Slack, key store or audit row is reached."""
     async def _applied(_channel_id):
         return False
+
+    async def _exchanged(_code):
+        return NS()
 
     monkeypatch.setattr(channels_api, "get_driver", lambda _platform: _Driver)
     monkeypatch.setattr(channels_api, "apply_polling_change", _applied)
     monkeypatch.setattr(polling, "apply_polling_change", _applied)
+    monkeypatch.setattr(slack_connect, "consume_state", lambda *_args: None)
+    monkeypatch.setattr(slack_connect, "resolve_user_pk", lambda *_args: None)
+    monkeypatch.setattr(slack_connect.oauth, "exchange_code", _exchanged)
+    monkeypatch.setattr(slack_connect, "save_connection",
+                        lambda db, *_args: db.commit() or SavedConnection(CHANNEL, "T1", "Team", False))
     encryption = NS(encrypt=lambda raw: raw, encrypt_dict=lambda _values: "sealed")
     monkeypatch.setattr(keys_api, "get_encryption_service", lambda: encryption)
     monkeypatch.setattr(keys_api, "_install_workspace", lambda: WS)
@@ -133,7 +142,8 @@ def _run(outcome):
 
 
 def _channel():
-    return NS(id=CHANNEL, platform="telegram", mode="polling", config=CHANNEL_CONFIG, metadata={})
+    return NS(id=CHANNEL, platform="telegram", mode="polling", config=CHANNEL_CONFIG, metadata={},
+              settings={})  # the workspace's own, for the tool that changes one
 
 
 def _save_key(db):
@@ -148,6 +158,12 @@ def _test_key(db):
     return keys_api._record_test(db, key, WORKS, WS)
 
 
+def _add_to_slack(db):
+    ctx = NS(workspace_id=WS, auth_type="clerk", user=NS(id="person"))
+    callback = slack_connect.SlackCallback(code="placeholder", state="placeholder-state")
+    return slack_connect.finish_slack_connect(callback, ctx=ctx, db=db)
+
+
 def _connect(db, mode="polling"):
     return channels_api.connect_channel_for_workspace(db, str(WS), "telegram", CHANNEL_CONFIG, mode=mode)
 
@@ -157,6 +173,7 @@ WORKSPACE_SAVES = {
     "key-tested": _test_key,
     "key-removed": lambda db: keys_api.delete_api_key(1, ctx=CTX, db=db),
     "channel-connected": _connect,
+    "slack-added": _add_to_slack,
     "channel-changed": lambda db: channels_api.update_channel(CHANNEL, NEW_TRUST, ctx=CTX, db=db),
     "channel-removed": lambda db: channels_api.delete_channel(CHANNEL, ctx=CTX, db=db),
     "channel-tested": lambda db: channels_api.test_channel(CHANNEL, ctx=CTX, db=db),
@@ -166,6 +183,8 @@ WORKSPACE_SAVES = {
         db, WS, {"channel_id": CHANNEL, "config": NEW_TRUST}),
     "tool-starts-channel": lambda db: handlers_channels.start_channel(db, WS, {"channel_id": CHANNEL}),
     "tool-stops-channel": lambda db: handlers_channels.stop_channel(db, WS, {"channel_id": CHANNEL}),
+    "tool-changes-workspace-setting": lambda db: handlers_workspace.update_workspace_settings(
+        db, WS, {"key": "default_notification_channel", "value": "telegram"}),
 }
 
 
@@ -209,8 +228,14 @@ def _change_setting(db, value="0.2"):
     return system_settings.bulk_update_settings(request=None, updates=updates, db=db, ctx=CTX)
 
 
+def _change_setting_by_tool(db, key="temperature", value="0.2"):
+    change = {"category": "orchestrator_llm", "key": key, "value": value}
+    return _run(handlers_workspace.update_system_setting(db, WS, change))
+
+
 INSTALL_SAVES = {
     "setting-changed": _change_setting,
+    "tool-changes-setting": _change_setting_by_tool,
     "settings-reset": lambda db: system_settings.reset_settings_to_defaults(
         category="orchestrator_llm", db=db, ctx=CTX),
     "key-saved": lambda db: keys_api.set_platform_key(
@@ -231,15 +256,28 @@ def test_an_install_wide_save_drops_every_workspaces_check_once_it_is_committed(
     assert not _is_held(WS) and not _is_held(OTHER_WS)
 
 
-def test_settings_put_back_after_a_failed_move_drop_the_check_made_meanwhile(monkeypatch):
+@pytest.fixture
+def the_move_fails(monkeypatch):
     def _fails(_db):
         _hold(WS)  # somebody opened Settings while the new model was saved
         raise RuntimeError("the rows could not be moved")
 
     monkeypatch.setattr(auto_model_sync, "restamp_inheriting_auto_agents", _fails)
+
+
+def test_settings_put_back_after_a_failed_move_drop_the_check_made_meanwhile(the_move_fails):
     model = _setting("model", "claude-haiku-5-5", "claude-haiku-5-5")
 
     with pytest.raises(HTTPException):
         _change_setting(_Db(model), "claude-sonnet-5-5")
 
+    assert model.value == "claude-haiku-5-5" and not _is_held(WS)
+
+
+def test_a_setting_the_tool_puts_back_after_a_failed_move_drops_the_check_made_meanwhile(the_move_fails):
+    model = _setting("model", "claude-haiku-5-5", "claude-haiku-5-5")
+
+    answer = _change_setting_by_tool(_Db(model), "model", "claude-sonnet-5-5")
+
+    assert answer["success"] is False
     assert model.value == "claude-haiku-5-5" and not _is_held(WS)

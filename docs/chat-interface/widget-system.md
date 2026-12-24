@@ -61,7 +61,7 @@ The following diagram illustrates the data flow from an external application thr
 ```mermaid
 graph TD
     subgraph "External_Application"
-        SDK["PilotHelperWidget"]
+        SDK["Embedded widget (SDK)"]
         SessionToken["JWT Session Token"]
     end
 
@@ -169,18 +169,18 @@ sequenceDiagram
 Beyond embedded mode, the system uses a "Widget Architecture" (PRD-38.1) for the main workspace canvas to visualize agent outputs like code, data tables, and RAG results.
 
 ### Frontend State Management (`useWorkspaceStore`)
-The `useWorkspaceStore` manages the lifecycle of widgets on the canvas, including positions, sizes, and layout modes [frontend/stores/workspace-store.ts:25-49]().
+The `useWorkspaceStore` manages the lifecycle of widgets on the canvas, including positions, sizes, and layout modes [frontend/stores/workspace-store.ts]().
 
-- **`addWidget`**: Generates a unique ID and calculates the next available grid position [frontend/stores/workspace-store.ts:177-209]().
-- **`handleToolResult`**: Routes tool outputs (e.g., from `code_interpreter`) to the appropriate widget type [frontend/stores/workspace-store.ts:86-91]().
-- **Layout Persistence**: Uses Zustand `persist` middleware to save widget arrangements [frontend/stores/workspace-store.ts:158-159]().
+- **`addWidget`**: Generates a unique ID and calculates the next available grid position [frontend/stores/workspace-store.ts]().
+- **`addWidgets`**: Adds several widgets, each through `addWidget`. The widgets of a chat turn are built from its `tool-data` frame by `widgetsFromToolData` [frontend/lib/chat/tool-widgets.ts]() and added one by one by the `Chat` component [frontend/components/chatbot/chat.tsx]().
+- **Layout Persistence**: Uses Zustand `persist` middleware to save the layout choices (layout mode, grid, chat panel width, what is collapsed); the widgets and their positions are not saved [frontend/stores/workspace-store.ts]().
 
 ### Specialized Widget Components
 - **`DocumentWidget`**: Displays RAG results and markdown content with chunk inspection and relevance scores [frontend/components/widgets/DocumentWidget/index.tsx:4-8]().
 - **`DataWidget`**: Visualizes structured data from tools like `sql_query` or `csv_analyzer`.
 - **`CodeWidget`**: Renders code snippets and execution outputs from the `code_interpreter`.
 
-**Sources:** [frontend/stores/workspace-store.ts:8-49](), [frontend/components/widgets/DocumentWidget/index.tsx:34-44](), [frontend/stores/index.ts:1-20]()
+**Sources:** [frontend/stores/workspace-store.ts](), [frontend/components/widgets/DocumentWidget/index.tsx:34-44](), [frontend/stores/index.ts:1-20]()
 
 ---
 

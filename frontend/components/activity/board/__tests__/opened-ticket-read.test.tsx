@@ -9,8 +9,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
 const request = vi.hoisted(() => vi.fn())
+const host = vi.hoisted(() => ({ agents: undefined as unknown[] | undefined }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: (...args: unknown[]) => request(...args) } }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
+vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: host.agents }) }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { boardQueryKeys } from '@/hooks/use-board-tasks'
@@ -38,6 +40,7 @@ function opening(task: BoardTask | null) {
 }
 
 beforeEach(() => {
+  host.agents = undefined
   request.mockReset()
   request.mockResolvedValue(SERVED)
 })
@@ -73,6 +76,15 @@ describe('useLiveTask', () => {
     request.mockResolvedValue({ ...SERVED, status: 'cancelled' })
     await act(() => client.invalidateQueries({ queryKey: boardQueryKeys.all }))
     await waitFor(() => expect(result.current?.status).toBe('cancelled'))
+  })
+
+  it("shows the agent's icon at once, and keeps it when the ticket lands, whose answer has none", async () => {
+    host.agents = [{ id: 7, name: 'Words', premium_icon: 'pen' }]
+    request.mockResolvedValue({ ...SERVED, agent: { id: 7, name: 'Words' } })
+    const { result } = opening(card({ assignee: { agent_id: 7, agent_name: 'Words' } }))
+    expect(result.current?.assignee?.agent_icon).toBe('pen')
+    await waitFor(() => expect(result.current?.result).toBe(RESULT))
+    expect(result.current?.assignee).toEqual({ agent_id: 7, agent_name: 'Words', agent_icon: 'pen' })
   })
 
   it('keeps the card when the ticket cannot be read, and says so', async () => {

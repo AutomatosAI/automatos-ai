@@ -156,7 +156,6 @@ Hooks for managing LLM models and their configurations.
 #### `use-skills-api.ts`
 Hooks for managing skills.
 - `useSkillsApi()`: Fetches all skills [frontend/hooks/use-skills-api.ts:10-16]().
-- `useCreateSkill()`: Creates a new skill, invalidating the `skills` query [frontend/hooks/use-skills-api.ts:26-36]().
 
 ### React Query Flow Diagram (The Agent Page)
 
