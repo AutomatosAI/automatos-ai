@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
+from core.llm.embed_once import embeds_once_per_run
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
 from core.llm.reasoning_request import with_thinking_level_async
@@ -1099,6 +1100,7 @@ class AgentFactory:
 
     @traced_agent_run  # PRD-256 O4: one invoke_agent span per run, linked to its request
     @reads_memory_as_its_agent  # Wave 4b: the run reads (and writes) memory as its agent
+    @embeds_once_per_run  # TURN_EMBED_ONCE: one embedding per text for the run's lookups
     async def execute_with_prompt(
         self,
         agent: Union[int, AgentRuntime],
@@ -1157,9 +1159,7 @@ class AgentFactory:
         agent_name = agent_runtime.metadata.name
         agent_id = agent_runtime.agent_id
 
-        self.logger.info("=" * 80)
         self.logger.info(f"EXECUTING AGENT: {agent_name} (ID: {agent_id}, Type: {agent_runtime.metadata.agent_type})")
-        self.logger.info("=" * 80)
 
         agent_runtime.lifecycle_state = AgentLifecycle.BUSY
 
@@ -1294,8 +1294,8 @@ class AgentFactory:
                         )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its
-                    # cache_control breakpoint there. Non-Anthropic providers
-                    # ignore the extra key.
+                    # cache_control breakpoint there. Every other client
+                    # strips the key before it sends.
                     messages.append({
                         "role": "system",
                         "content": context_result.system_prompt,
@@ -1363,8 +1363,8 @@ class AgentFactory:
                         tool_schemas, messages, agent_runtime, original_user_prompt, workspace_id,
                     )
 
-            all_tool_names = [t["function"]["name"] for t in tool_schemas]
-            self.logger.info(f"Providing {len(tool_schemas)} tools to agent: {all_tool_names}")
+            self.logger.info("Providing %d tools to agent %s", len(tool_schemas), agent_id)
+            self.logger.debug("Tools of agent %s: %s", agent_id, [t["function"]["name"] for t in tool_schemas])
 
             # Add user prompt
             messages.append({"role": "user", "content": prompt})

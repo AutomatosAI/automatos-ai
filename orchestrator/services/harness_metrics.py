@@ -165,8 +165,9 @@ ERROR_MESSAGE_PREFIX_CHARS = 200
 
 # error_code -> class. A code is classed here only where the code that writes it is known.
 RECONNECT_CODES: Dict[str, str] = {
-    # modules/tools/tool_router.py:131 (the constant), written at :202 and :1875: a
-    # Composio call refused because the server has no Composio connection.
+    # INTEGRATIONS_UNAVAILABLE in modules/tools/tool_router.py, written by
+    # _integrations_unavailable_result: a Composio call refused because the server has no
+    # Composio connection.
     "integrations_unavailable": ERROR_CLASS_CONNECTION,
     # core/composio/expired_calls.py (PRD-286 Wave 5): the app's sign-in expired at the provider.
     "composio_sign_in_expired": ERROR_CLASS_AUTH,

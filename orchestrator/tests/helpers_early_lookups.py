@@ -184,7 +184,7 @@ class World:
         monkeypatch.setattr(config, "KNOWLEDGE_PREFETCH_MIN_SCORE", 0.3, raising=False)
         monkeypatch.setattr(config, "CHAT_EARLY_LOOKUPS", True)
         monkeypatch.setattr(el, "_a_session", self.open_session)
-        monkeypatch.setattr(el, "pool_has_room", lambda: self.room)
+        monkeypatch.setattr(el, "pool_has_room", lambda *_need: self.room)
         return self
 
 

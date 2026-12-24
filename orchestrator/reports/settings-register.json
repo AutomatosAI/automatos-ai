@@ -814,7 +814,6 @@
       "key": "provider",
       "label": "Auto's default: Provider",
       "readers": [
-        "orchestrator/config.py",
         "orchestrator/core/llm/manager.py",
         "orchestrator/modules/agents/factory/agent_factory.py",
         "orchestrator/core/llm/auto_model_sync.py",
@@ -1013,7 +1012,6 @@
       "key": "max_tokens",
       "label": "System model: Longest reply",
       "readers": [
-        "orchestrator/config.py",
         "orchestrator/core/llm/manager.py"
       ],
       "secret": false,

@@ -88,7 +88,7 @@ class _Turns:
 def _db() -> MagicMock:
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = None  # switch-agent: no such agent
-    db.execute.return_value.fetchone.return_value = None  # _unique_title: the title is free
+    db.execute.return_value.scalars.return_value = []  # _unique_title: the title is free
     return db
 
 

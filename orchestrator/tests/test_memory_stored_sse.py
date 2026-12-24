@@ -58,13 +58,13 @@ def _patch(monkeypatch, content):
 async def test_a_turn_with_nothing_durable_stores_no_fact(monkeypatch):
     _patch(monkeypatch, "[]")          # nothing durable
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="fire a mission to do the thing",
         assistant_response="OK, firing now.",
     )
-    assert mgr._unified_service.two_tier_calls == []
+    assert service.two_tier_calls == []
 
 
 @pytest.mark.asyncio
@@ -75,14 +75,16 @@ async def test_a_stored_turn_leaves_nothing_on_the_shared_manager(monkeypatch):
         '"importance": 0.6}]',
     )
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     before = dict(vars(mgr))
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="keep my posts concise please",
         assistant_response="Will do.",
     )
-    assert [call["tier"] for call in mgr._unified_service.two_tier_calls] == ["global"]
+    [write] = service.two_tier_calls
+    assert write["tier"] == "global"
+    assert write["messages"] == [{"role": "user", "content": "User prefers concise posts."}]
     assert vars(mgr) == before
 
 
@@ -95,13 +97,13 @@ async def test_a_failed_distill_stores_no_fact(monkeypatch):
         return _Boom()
     monkeypatch.setattr(core_llm, "create_llm_manager", _raise)
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="a substantive message",
         assistant_response="a substantive reply",
     )
-    assert mgr._unified_service.two_tier_calls == []
+    assert service.two_tier_calls == []
 
 
 # --- PRD-159 S5: no 'both'-tier double-write -------------------------------

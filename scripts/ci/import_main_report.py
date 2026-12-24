@@ -33,8 +33,8 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Sequence
 
 # PRD-262 FR-6: `import main` loads none of these; the last two read a person's documents, which only an upload needs.
-FR6_MODULES = ("camelot", "cv2", "matplotlib", "pandas", "nltk", "google.generativeai", "googleapiclient",
-               "pdfplumber", "docx")
+FR6_MODULES = ("camelot", "cv2", "matplotlib", "pandas", "nltk", "google.generativeai", "google.genai",
+               "googleapiclient", "pdfplumber", "docx")
 TOP_IMPORTS = 25
 IMPORT_TIMEOUT_SECONDS = 600
 STDERR_TAIL_LINES = 15

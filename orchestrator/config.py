@@ -395,20 +395,6 @@ class Config:
     # LLM settings - loaded from database system_settings
     # Fallback defaults come from active install policy (PRD-284) or core.llm.defaults
     @property
-    def LLM_PROVIDER(self) -> str:
-        """Get LLM provider from system settings (database), install policy, or environment."""
-        from core.llm.defaults import DEFAULT_LLM_PROVIDER
-        from core.llm.model_policy_install import current_install_policy
-
-        policy = current_install_policy()
-        fallback = policy.provider if policy else os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER)
-        try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("orchestrator_llm", "provider", fallback)
-        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
-            return fallback
-
-    @property
     def LLM_MODEL(self) -> str:
         """Get LLM model from system settings (database), install policy, or environment."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
@@ -2112,6 +2098,12 @@ class Config:
     EMBEDDING_QUERY_TIMEOUT_S: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_S", "15"))
     EMBEDDING_BATCH_TIMEOUT_S: float = float(os.getenv("EMBEDDING_BATCH_TIMEOUT_S", "60"))
     EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "1"))
+    # How long an embedding stays in Redis (core/cache/service.py): one vector is about 40 KB, and without
+    # an end every chunk and chat message ever embedded stays. A text met again later is embedded again.
+    EMBEDDING_CACHE_TTL_SECONDS: int = _positive_whole_number("EMBEDDING_CACHE_TTL_SECONDS", 7 * 24 * 3600)
+    # Texts in one request to an OpenAI-style embedding server (core/llm/embedding_batches.py). Self-hosted
+    # servers often refuse more than 32; a server that refuses the list is asked one text at a time.
+    EMBEDDING_BATCH_SIZE: int = _positive_whole_number("EMBEDDING_BATCH_SIZE", 32)
     # PRD-285 §5.10: embeddings on your own model server (EMBEDDING_PROVIDER=own_server). The address
     # (empty: OWN_MODEL_BASE_URL's), the key sent to that address only, and the size its vectors have
     # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
@@ -2203,8 +2195,6 @@ class Config:
     # =============================================================================
     # AGENT EXECUTION
     # =============================================================================
-    AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
-    AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
     # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
     DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
@@ -2212,7 +2202,6 @@ class Config:
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 
     INJECT_DAILY_LOGS: bool = os.getenv("INJECT_DAILY_LOGS", "true").lower() == "true"
-    COMPLEXITY_CACHE_TTL_HOURS: int = int(os.getenv("COMPLEXITY_CACHE_TTL_HOURS", "24"))
 
     # =============================================================================
     # RAG SETTINGS
@@ -2849,17 +2838,20 @@ class Config:
     CHAT_TURN_TIMING_STAGES_ENABLED: bool = (
         os.getenv("CHAT_TURN_TIMING_STAGES_ENABLED", "true").strip().lower() == "true"
     )
-    # One Anthropic SDK client per key (core/llm/clients/shared_clients.py), kept for five
-    # minutes, in place of a new client and HTTP pool for every provider object. It reaches
-    # every Anthropic call in the worker, not only spoken turns. false = a client per
+    # One SDK client per key and address (core/llm/clients/shared_clients.py), for Anthropic and
+    # for every provider called through the OpenAI SDK (OpenAI, Azure, Grok, OpenRouter and the
+    # other compatible ones), kept for five minutes, in place of a new client and HTTP pool for
+    # every provider object. A client held to an address a workspace saved is never shared. It
+    # reaches every such call in the worker, not only spoken turns. false = a client per
     # provider, as before. KEEPALIVE is how long the shared client's pool keeps an idle
     # connection, read only while REUSE is true; 0 = the SDK's own pool (5 seconds).
     LLM_CLIENT_REUSE: bool = os.getenv("LLM_CLIENT_REUSE", "false").strip().lower() == "true"
     LLM_CLIENT_KEEPALIVE_SECONDS: float = float(os.getenv("LLM_CLIENT_KEEPALIVE_SECONDS", "0"))
     # A chat turn embeds each text once (core/llm/embed_once.py): memory, the knowledge search
     # and the owner's-documents leg share one embedding of the same text for the turn's
-    # length, so fewer embedding calls are made and booked. false = every embed call is made,
-    # as before. Remove the switch once the count of reused calls has been read on a live server.
+    # length, so fewer embedding calls are made and booked. An agent's run and a document search
+    # outside a chat turn embed each text once too. false = every embed call is made, as before.
+    # Remove the switch once the count of reused calls has been read on a live server.
     TURN_EMBED_ONCE: bool = os.getenv("TURN_EMBED_ONCE", "false").strip().lower() == "true"
     # A chat turn starts its two late lookups (connected apps, and the knowledge prefetch for a
     # question or a drafting turn) as soon as its agent is active, beside tool loading and the

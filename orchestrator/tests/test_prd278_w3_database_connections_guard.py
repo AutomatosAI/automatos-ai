@@ -86,7 +86,6 @@ APP_DATABASE_ENGINES: Dict[str, str] = {
     "core/jobs/leadership.py": "the scheduler's lock connection",
     "core/database/readiness_engine.py": "readiness's own SELECT 1 connection (#1651)",
     "core/database/channel_listener.py": "a NOTIFY channel's own LISTEN connection",
-    "modules/tools/formatting/result_formatter.py": "the tool-result formatter's engine",
     "api/recipe_executor.py": "a Playbook run's own engine (also services/playbook_run_refusal.py)",
     "scripts/init_fresh_db.py": "the entrypoint's fresh-database build",
     "scripts/generate_schema_baseline.py": "the schema build init_fresh_db runs",

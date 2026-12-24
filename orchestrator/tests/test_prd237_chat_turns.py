@@ -103,6 +103,31 @@ def test_request_cancel_stops_a_running_turn():
     assert in_flight is False
 
 
+def test_a_stop_before_the_turn_is_marked_in_flight_still_ends_the_stream():
+    class _SlowToMark(TurnRegistry):
+        async def mark_inflight(self, chat_id):
+            await asyncio.Event().wait()  # a Redis slow to take the marker
+
+    async def answers():
+        yield '0:"never sent"\n'
+
+    async def scenario():
+        reg, hook = _SlowToMark(), _Hook()
+        reg._redis_resolved = True  # no Redis: a Stop reaches the turn's task alone
+
+        async def read():
+            return [c async for c in run_detached_turn(chat_id="c5", produce=answers, on_complete=hook, registry=reg)]
+
+        reading = asyncio.create_task(read())
+        await asyncio.sleep(0.02)
+        assert await reg.request_cancel("c5") is True
+        got = await asyncio.wait_for(reading, timeout=2)
+        await asyncio.wait_for(hook.done.wait(), timeout=2)
+        return got, hook.calls
+
+    assert asyncio.run(scenario()) == ([], [{"completed": False, "cancelled": True, "client_gone": False}])
+
+
 def test_producer_exception_becomes_error_frame():
     async def broken():
         yield '0:"partial"\n'

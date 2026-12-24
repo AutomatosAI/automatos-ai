@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import functools
 import json
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -225,9 +226,10 @@ def keeps_one_answer_on_screen(turn: Stream) -> Stream:
         WATCHER.set(screen)
         handler = getattr(args[0], "streaming_handler", None) if args else None
         try:
-            async for chunk in turn(*args, **kwargs):
-                for frame in _passing(handler, screen, chunk):
-                    yield frame
+            async with aclosing(turn(*args, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    for frame in _passing(handler, screen, chunk):
+                        yield frame
             for said in (screen.offered_released() if handler is not None else ()):
                 yield handler.narration_frame(said)
         finally:

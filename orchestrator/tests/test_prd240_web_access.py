@@ -584,8 +584,14 @@ def test_request_kwargs_attach_the_server_tool_on_every_tool_turn(monkeypatch, w
 
 
 def test_retry_paths_judge_the_outgoing_tools_not_the_callers():
+    from core.llm.clients.openai_compatible_client import _refuses_tools
+
+    refusal = ValueError("No endpoints found that support tool use")
+    assert _refuses_tools(refusal, {"tools": [{"type": "openrouter:web_search"}]})  # the caller gave none
+    assert not _refuses_tools(refusal, {"messages": []})
+    assert not _refuses_tools(ValueError("overloaded"), {"tools": [{"type": "openrouter:web_search"}]})
     src = (_ORCH / "core/llm/clients/openai_compatible_client.py").read_text(encoding="utf-8")
-    assert 'if kwargs.get("tools") and ("not support tool use"' in src
+    assert src.count("if _refuses_tools(exc, kwargs):") == 2  # the whole call and the streamed one
     assert "if tools and (" not in src
 
 

@@ -162,7 +162,8 @@ class DurableMemoryStore:
         """True when this store's embedder has a real provider; False when no key was found and it
         fell back to the degraded stand-in, which refuses to embed, so nothing can be added or found.
         Loads the provider as the first add or search would (a settings and key-store read: call it
-        off the event loop). The embedder keeps what it loaded, so a key added later needs a restart."""
+        off the event loop). The embedder keeps what it loaded; settings it could not read and a key
+        it did not find are looked for again after a wait."""
         from core.llm.embedding_status import provider_ready
 
         return provider_ready(self._embedder)

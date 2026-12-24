@@ -95,10 +95,7 @@ def test_the_turns_subject_is_theirs_not_the_keys_service_user():
 
         service._smart_chat = SimpleNamespace(store=store)
 
-        async def drain():
-            return [chunk async for chunk in service._remember_the_turn("I work nights now", "Noted.", "c1", 9)]
-
-        asyncio.run(drain())
+        asyncio.run(service._remember_the_turn("I work nights now", "Noted.", "c1", 9))
     assert stored["subject_id"] == "end_user:player-7"
 
 

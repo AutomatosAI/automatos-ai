@@ -820,6 +820,7 @@ class DocumentManager:
         try:
             from core.cache import get_cache_service
             cache = get_cache_service()
+            await self.embedding_manager.ready()  # a due load of the provider runs in a thread, not on the loop
             space = self.embedding_manager.space_key()
             target_dim = self._get_target_dimension()
 
@@ -876,6 +877,7 @@ class DocumentManager:
         try:
             from core.cache import get_cache_service
             cache = get_cache_service()
+            await self.embedding_manager.ready()  # a due load of the provider runs in a thread, not on the loop
             space = self.embedding_manager.space_key()
             target_dim = self._get_target_dimension()
             cached = await asyncio.to_thread(cache.get_embeddings_batch, texts, model=space)

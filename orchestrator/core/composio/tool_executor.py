@@ -30,6 +30,7 @@ from core.composio.resolved_action import post_action_refusal  # P256-FIX-RVW-3:
 from core.composio import upload_spec
 from core.composio.file_uploads import remove_temp_files, resolve_file_uploads
 from core.composio.room_files import no_workspace_files_in_a_room  # PRD-289 §5.6
+from core.database.read_release import release_if_read_only
 
 logger = logging.getLogger(__name__)
 
@@ -553,6 +554,9 @@ class ComposioToolExecutor:
                 "execution_time_ms": int((time.time() - start_time) * 1000)
             }
         
+        # Every check has run: the uploads and the app's answer are waited for holding no connection.
+        release_if_read_only(self.db)
+
         # Resolve workspace file paths to binary uploads for actions that need them
         temp_files: list[Path] = []
         try:

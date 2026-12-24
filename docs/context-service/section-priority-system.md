@@ -76,7 +76,7 @@ Sources: [orchestrator/modules/context/budget.py:1-64](), [orchestrator/modules/
 
 The system organizes context into three functional tiers according to operational necessity:
 
-1.  **Critical Tier (Priorities 1–2):** Fundamental context like agent identity (`IdentitySection`) [orchestrator/modules/context/sections/identity.py:76-78](), task, Playbook and Mission instructions (`TaskContextSection` [orchestrator/modules/context/sections/task_context.py:27-28](), `PlaybookContextSection`, `MissionContextSection`), the standing rules, product facts and the current date and time. These are **never dropped** under budget pressure; each is still cut to its own `max_tokens` cap where it has one.
+1.  **Critical Tier (Priorities 1–2):** Fundamental context like agent identity (`IdentitySection`) [orchestrator/modules/context/sections/identity.py:76-78](), task and Playbook instructions (`TaskContextSection` [orchestrator/modules/context/sections/task_context.py:27-28](), `PlaybookContextSection`), the standing rules, product facts and the current date and time. These are **never dropped** under budget pressure; each is still cut to its own `max_tokens` cap where it has one.
 2.  **Important Tier (Priorities 3–5):** Capabilities and the conversation: tools (`ToolsSection`), the agent roster, conversation formatting (`ConversationSection`), core skills (`SkillsSection`) [orchestrator/modules/context/sections/skills.py:62-62](), the documents inventory, and platform actions, plugins and Composio apps. Retained whenever possible but subject to progressive disclosure or token trimming.
 3.  **Trimmable Tier (Priority 6 and above):** Supplementary context such as memories (`MemorySection`, 6), field memory (`FieldMemorySection`, 7) and the Knowledge Graph section (`GraphSection`, 45), which are pruned first when budgets are exceeded.
 
@@ -134,12 +134,11 @@ The registry maps section identifiers to their concrete implementations and defa
 | **2** | `standing_rules` | `StandingRulesSection` | `STANDING_RULES_MAX_TOKENS` | The owner's standing rules |
 | **2** | `task_context` | `TaskContextSection` | 1500 | Current task description and board metadata |
 | **2** | `playbook_context` | `PlaybookContextSection` | - | Current recipe step and execution context |
-| **2** | `mission_context` | `MissionContextSection` | 8000 | Goal decomposition and DAG task graph context |
 | **2** | `onboarding` | `OnboardingSection` | 800 | Mission Zero onboarding flow for new workspaces |
 | **2** | `planning_history` | `PlanningHistorySection` | Capped | Seeded failures for compounding learning |
 | **2** | `datetime_context`| `DatetimeContextSection` | 80 | Current system date and time |
 | **3** | `tools` | `ToolsSection` | None | Manages tool schemas and tool loading |
-| **3** | `agent_roster` | `AgentRosterSection` | 6000 | Available agents, for the coordinator |
+| **3** | `agent_roster` | `AgentRosterSection` | 6000 | Available agents, for planning |
 | **3** | `planning_knowledge` | `PlanningKnowledgeSection` | Capped | Knowledge for planning |
 | **3** | `conversation` | `ConversationSection` | None | Formatting hints for message history |
 | **4** | `skills` | `SkillsSection` | None | Trigger-based skill activation: L1 metadata always, L2 on demand |
@@ -223,7 +222,6 @@ Budgets are allocated per `ContextMode` configuration parameters [orchestrator/m
 | `CHATBOT` | 128,000 | 4,096 | 60,000 |
 | `TASK_EXECUTION` | 128,000 | 4,096 | 20,000 |
 | `HEARTBEAT_AGENT`| 128,000 | 4,096 | 0 |
-| `COORDINATOR` | 131,072 | 4,096 | 0 |
 
 Sources: [orchestrator/modules/context/budget.py:154-203](), [orchestrator/modules/context/modes.py:112-170]()
 

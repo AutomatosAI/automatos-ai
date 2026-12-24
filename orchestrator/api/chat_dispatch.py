@@ -22,15 +22,21 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
-from consumers.chatbot.auto import Action, AutoBrain, ComplexityAssessment, apply_assign_bias, is_deferred_phrasing
+from consumers.chatbot.auto import (
+    Action, AutoBrain, Complexity, ComplexityAssessment, apply_assign_bias, is_deferred_phrasing,
+)
 from consumers.chatbot.clash_card import clashed_card, said_before
 from consumers.chatbot.handoffs import PLATFORM_HINT, needs_no_apps, with_card_directive
+from consumers.chatbot.lean_turn import is_lean
+from consumers.chatbot.small_talk import is_small_talk
 from consumers.chatbot.spoken_apps import apps_skipped, spoken_skips_apps  # voice latency C-2, C-3
 from consumers.chatbot.spoken_lane import SpokenAutoBrain, is_unclassified, skips_the_classifier  # voice latency C-1
 
 logger = logging.getLogger(__name__)
 
 HEADER_CONFIDENCE_FORMAT = "{:.2f}"
+AROUND_THE_WORDS = " \t\r\n!?.,:"
+SMALL_TALK = "A greeting, a thank-you or a goodbye, to the agent the owner chose"
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,8 @@ class TurnLane:
     dashboards_model: Optional[Any] = None
     # PRD-300: a typed turn Auto answers, sent from the Dashboards page (api.chat_dashboards_model.dashboards_page_turn).
     dashboards_page: bool = False
+    # Auto answers, and AutoBrain has yet to say on which lane: the turn asks once it runs (api.chat_turn_verdict).
+    awaits_verdict: bool = False
 
     @property
     def skip_composio(self) -> bool:
@@ -68,13 +76,38 @@ def on_the_dashboards_model(db: Session, ctx: Any, request: Any, page_context: A
     return lane if model is None else dataclasses.replace(lane, dashboards_model=model)
 
 
-def chosen_agent_lane(db: Session, agent_id: int) -> TurnLane:
+def chosen_agent_lane(db: Session, agent_id: int, message_text: str = "") -> TurnLane:
     """The owner chose this agent in the UI: it answers. A session agent (runtime: cli)
-    talks in the Runtime Canvas terminal instead (PRD-239)."""
+    talks in the Runtime Canvas terminal instead (PRD-239). A greeting, a thank-you or a goodbye, alone or
+    with the agent's name (``_only_greets``), takes the light path, as it does with Auto; anything else,
+    "yes" and "hey status?" included, is read as work and keeps the agent's own tools."""
     from services.cli_ticket_lane import is_cli_agent
 
     logger.info("[chat] Direct mode: agent_id=%s", agent_id)
-    return TurnLane(agent_id=agent_id, session_agent=is_cli_agent(db, agent_id))
+    if is_cli_agent(db, agent_id):
+        return TurnLane(agent_id=agent_id, session_agent=True)
+    if not is_small_talk(message_text) or not _takes_the_light_path(db, agent_id, message_text):
+        return TurnLane(agent_id=agent_id)
+    return TurnLane(agent_id=agent_id, assessment=ComplexityAssessment(
+        complexity=Complexity.ATOM, action=Action.RESPOND, reasoning=SMALL_TALK, confidence=1.0))
+
+
+def _takes_the_light_path(db: Session, agent_id: int, small_talk: str) -> bool:
+    """Whether ``small_talk`` asks the agent for nothing, and its turns are not lean already
+    (``consumers.chatbot.lean_turn``): the light path would replace a lean agent's own prompt and tools."""
+    from core.models.core import Agent
+
+    agent = db.query(Agent).filter(Agent.id == agent_id).first()
+    return agent is not None and not is_lean(agent) and _only_greets(small_talk, agent.name)
+
+
+def _only_greets(small_talk: str, agent_name: Optional[str]) -> bool:
+    """Whether ``small_talk`` is the greeting, thank-you or goodbye alone, or with the agent's name after it.
+    Any other word there may be a request: "hey status?", "good morning report"."""
+    *before, last = small_talk.strip(AROUND_THE_WORDS).split()
+    if not is_small_talk(" ".join(before)):
+        return True  # the last word belongs to the greeting itself: "good morning", "thank you"
+    return last.lower() == (agent_name or "").strip().lower()
 
 
 def _assign_lane(auto_agent_id: int, assessment: ComplexityAssessment, message_text: str, before: str) -> TurnLane:
@@ -155,7 +188,8 @@ async def auto_lane(
 
 
 def response_headers(assessment: Optional[ComplexityAssessment]) -> Dict[str, str]:
-    """The streaming response's headers, with AutoBrain's verdict when there is one."""
+    """The streaming response's headers, with the verdict when the lane has one by then. Auto's comes later,
+    in a frame (``api.chat_turn_verdict``)."""
     headers = {
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "Connection": "keep-alive",

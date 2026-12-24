@@ -15,8 +15,7 @@ from typing import Any, Dict, Optional, Set, Tuple
 # The chat tools that perform document retrieval. Provenance is collected ONLY
 # for these — a tool like ``query_database`` can surface a user column literally
 # named ``document_id`` that is not a retrieved RAG doc, and must not pollute
-# ``rag_feedback``. Mirrors the retrieval branch in
-# ``consumers/chatbot/tool_router.build_tool_context_message``.
+# ``rag_feedback``.
 RETRIEVAL_TOOL_NAMES = frozenset({
     "search_knowledge",
     "search_documents",

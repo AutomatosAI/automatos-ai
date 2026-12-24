@@ -65,7 +65,7 @@ def test_every_write_a_turn_can_make_reaches_no_store_in_a_room(monkeypatch, in_
 async def test_everything_after_a_rooms_reply_writes_no_memory():
     _store, service, written = _memory_plane()
     with room_turn(ROOM):
-        assert await _post_response(service, PERSONS_LEAN_REQUEST) == []
+        await _post_response(service, PERSONS_LEAN_REQUEST)
     await _settled()
     assert written == []
 
@@ -74,8 +74,7 @@ async def test_everything_after_a_rooms_reply_writes_no_memory():
 async def test_a_rooms_turn_distils_nothing_after_its_reply():
     store = AsyncMock(return_value=True)
     with room_turn(ROOM):
-        frames = [c async for c in _turn_service(store)._remember_the_turn(ASKED, SAID, ROOM.room_id, ASKER)]
-    assert frames == []
+        await _turn_service(store)._remember_the_turn(ASKED, SAID, ROOM.room_id, ASKER)
     store.assert_not_awaited()
 
 

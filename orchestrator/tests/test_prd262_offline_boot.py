@@ -321,7 +321,7 @@ class _FakeEncoding:
 
     name = "cl100k_base"
 
-    def encode(self, text: str) -> List[str]:
+    def encode(self, text: str, *, disallowed_special=()) -> List[str]:
         return text.split()
 
     def decode(self, tokens: List[str]) -> str:

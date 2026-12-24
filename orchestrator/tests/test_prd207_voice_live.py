@@ -689,6 +689,8 @@ def test_voice_turn_has_the_full_brain(monkeypatch):
             ]
 
     class FakeStreaming:
+        _before_model_call = tool_router = None  # the bridge holds both; this reply calls neither
+
         def __init__(self, db, workspace_id=None):
             pass
 

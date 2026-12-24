@@ -26,6 +26,7 @@ file:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import importlib.util
 import logging
@@ -250,6 +251,7 @@ def _build_discovery_stub_modules() -> Tuple[types.ModuleType, types.ModuleType]
 
     asi_alias = types.ModuleType("modules.tools.discovery.action_semantic_index")
     asi_alias.get_action_semantic_index = lambda: _dummy_index
+    asi_alias.rank_actions_scope = contextlib.nullcontext
     return ar_alias, asi_alias
 
 

@@ -357,13 +357,27 @@ class ToolSignalRecorder:
         A queue belongs to the loop it first waited on. On another loop every wait raises, and
         on Python 3.11 ``wait_for`` can raise that in place of a cancel: the drain task then
         never ends, and neither does the loop's shutdown. So a new loop gets a new queue, with
-        what the old one still held.
+        what the old one still held, and the drain task left on the old loop is told to end.
         """
         if self._queue is None or self._queue_loop not in (None, loop):
+            old_queue, old_loop, old_task = self._queue, self._queue_loop, self._drain_task
             self._queue, self._drain_task = self._queue_for_a_new_loop(), None
+            self._end_the_old_drain(old_queue, old_loop, old_task)
         self._queue_loop = loop
         if self._drain_task is None or self._drain_task.done():
-            self._drain_task = loop.create_task(self._drain_loop())
+            self._drain_task = loop.create_task(self._drain_loop(self._queue))
+
+    @staticmethod
+    def _end_the_old_drain(queue: Optional[asyncio.Queue], loop: Optional[asyncio.AbstractEventLoop],
+                           task: Optional[asyncio.Task]) -> None:
+        """Wake the drain task left on another loop, from that loop: it writes the batch it holds and
+        ends, since the queue it drains is no longer the recorder's. A closed loop has no task left."""
+        if queue is None or loop is None or task is None or task.done() or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, _STOP_SENTINEL)
+        except RuntimeError:  # it closed between the check and the call
+            logger.debug("ToolSignalRecorder: the old loop closed before its drain task was told to end")
 
     def _queue_for_a_new_loop(self) -> asyncio.Queue:
         old, new = self._queue, asyncio.Queue(maxsize=self._queue_maxsize())
@@ -377,10 +391,12 @@ class ToolSignalRecorder:
     # Background drain
     # ------------------------------------------------------------------
 
-    async def _drain_loop(self) -> None:
-        while not self._stopping:
+    async def _drain_loop(self, queue: asyncio.Queue) -> None:
+        """Write what is put on ``queue``, a batch at a time, until ``stop`` or until another loop
+        takes the recorder over with a queue of its own."""
+        while not self._stopping and self._queue is queue:
             try:
-                batch = await self._collect_batch()
+                batch = await self._collect_batch(queue)
                 # A stop() sentinel may ride in the batch — flush the real
                 # signals beside it, then the while-guard exits the loop.
                 batch = [s for s in batch if s is not _STOP_SENTINEL]
@@ -429,13 +445,13 @@ class ToolSignalRecorder:
                 await self._flush(remaining)
         self._stopping = False
 
-    async def _collect_batch(self) -> List[ToolSignal]:
+    async def _collect_batch(self, queue: asyncio.Queue) -> List[ToolSignal]:
         """Block for the first signal, then drain up to batch_size or until
         interval seconds elapse — whichever comes first."""
         batch_size = self._batch_size()
         interval = self._interval_seconds()
 
-        first = await self._queue.get()
+        first = await queue.get()
         # PRD-232 US-009: stop()'s sentinel returns the loop to its guard at once
         # (as first, or mid-collect) instead of waiting out the flush interval.
         if first is _STOP_SENTINEL:
@@ -449,7 +465,7 @@ class ToolSignalRecorder:
             if remaining <= 0:
                 break
             try:
-                item = await asyncio.wait_for(self._queue.get(), timeout=remaining)
+                item = await asyncio.wait_for(queue.get(), timeout=remaining)
             except asyncio.TimeoutError:
                 break
             if item is _STOP_SENTINEL:

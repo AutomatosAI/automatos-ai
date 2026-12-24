@@ -390,8 +390,8 @@ def route(monkeypatch):
         async def acquire(self, key):
             yield
 
-    async def _the_lane(db, ctx, request, *args, **kwargs):
-        return NS(agent_id=request.agentId or AUTO, assessment=None, dashboards_model=None, session_agent=None,
+    def _the_lane(db, ctx, request, said):
+        return NS(awaits_verdict=False, agent_id=request.agentId or AUTO, assessment=None, dashboards_model=None, session_agent=None,
                   suggest_mission=False, skip_composio=lane.skips)
 
     async def _inline(*, chat_id, produce, on_complete=None):

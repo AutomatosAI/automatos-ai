@@ -16,6 +16,7 @@ OpenRouter goes out without them as it does on the Anthropic route.
 """
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.llm.prompt_cache import strip_cache_hints
 from core.llm.reasoning_openrouter import with_details, without_details
 from core.llm.reasoning_request import (asks_reasoning_model, asks_thinking, merged, replays_reasoning,
                                         request_fragment, without_reasoning)
@@ -60,7 +61,11 @@ def chat_kwargs(
     as ``max_completion_tokens``. On OpenRouter a request with the level sends each
     assistant message's ``reasoning_details`` back (``reasoning_openrouter``); every
     other request sends no message's ``reasoning_blocks``.
+
+    No request carries the assembler's ``cache_prefix`` hint (``prompt_cache``): a
+    server that checks its input refuses a message with a key it does not know.
     """
+    messages = strip_cache_hints(messages)
     fragment = request_fragment(config)
     reasoning_model = asks_reasoning_model(config, fragment)
     sent = with_details(messages) if replays_reasoning(config, fragment) else without_details(messages)

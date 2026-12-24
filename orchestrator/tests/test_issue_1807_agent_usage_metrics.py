@@ -259,12 +259,8 @@ class TestMetricsWriters:
 
         response = NS(usage={"prompt_tokens": 300, "completion_tokens": 120})
 
-        async def _run():
-            async for _ in svc._post_response("hi", "hello", "c1", NS(), 7, response):
-                pass
-
         with patch("sqlalchemy.orm.attributes.flag_modified") as flag_mod:
-            asyncio.run(_run())
+            asyncio.run(svc._post_response("hi", "hello", "c1", NS(), 7, response))
         assert agent_row.performance_metrics["total_tasks_executed"] == 1
         assert agent_row.performance_metrics["avg_execution_time_ms"] >= 400
         assert agent_row.performance_metrics["avg_tokens_per_task"] == 420

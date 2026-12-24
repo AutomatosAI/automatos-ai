@@ -6,11 +6,15 @@ owner's-documents leg. Each was a provider call of its own. While a turn's scope
 (``turn_scope``, opened by ``consumers.chatbot.turn_embeddings`` when ``TURN_EMBED_ONCE``
 is on), ``embed_once`` answers a repeat from the turn's memo.
 
+Work outside a chat turn (an agent's run, a document search) does the same with
+``embeds_once_per_run`` on its coroutine function, under the same switch; inside a turn it
+shares the turn's memo.
+
 Rules the callers rely on:
 
-* **No scope, or a closed one, is exactly a plain call.** Every caller outside a chat turn
-  (ingestion, a mission, a post-turn memory write that copied the turn's context) embeds
-  as it always did.
+* **No scope, or a closed one, is exactly a plain call.** Every caller outside a scope
+  (ingestion, a post-turn memory write that copied the turn's context) embeds as it
+  always did.
 * The key is (model key, the exact text). The text is never trimmed or normalised: a
   different string is a different embedding.
 * A finished vector is kept while the scope is open, at most ``MAX_KEPT`` of them, and can
@@ -36,7 +40,9 @@ import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar
+
+from config import config
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +51,7 @@ MAX_KEPT = 32  # finished vectors a turn keeps; one is up to 4,096 floats
 Key = Tuple[str, str]                             # (model key, the exact text)
 Place = Tuple[asyncio.AbstractEventLoop, Key]     # a call in flight belongs to one loop
 Embed = Callable[[str], Awaitable[List[float]]]
+T = TypeVar("T")
 
 
 @dataclass
@@ -98,6 +105,20 @@ def turn_scope() -> Iterator[None]:
             # task's context holds is another turn's.
             if _memo.get() is memo:
                 _memo.set(None)
+
+
+def embeds_once_per_run(run: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
+    """Wrap a coroutine function so one run of it embeds each text once, while ``TURN_EMBED_ONCE``
+    is on. Called inside an open scope it shares that memo: a scope of its own would hide what the
+    turn has already embedded."""
+    @functools.wraps(run)
+    async def wrapped(*args: Any, **kwargs: Any) -> T:
+        memo = _memo.get()
+        if not config.TURN_EMBED_ONCE or (memo is not None and not memo.closed):
+            return await run(*args, **kwargs)
+        with turn_scope():
+            return await run(*args, **kwargs)
+    return wrapped
 
 
 def _forget(memo: _Memo, place: Place, flight: _Flight) -> None:
@@ -186,4 +207,4 @@ def current() -> Optional[Any]:
     return _memo.get()
 
 
-__all__ = ["MAX_KEPT", "current", "embed_once", "turn_scope"]
+__all__ = ["MAX_KEPT", "current", "embed_once", "embeds_once_per_run", "turn_scope"]

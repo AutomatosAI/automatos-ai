@@ -28,6 +28,7 @@ import contextlib
 import json
 import logging
 import threading
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, WebSocket
@@ -297,14 +298,108 @@ async def arm_voice_live(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-# The worker loop gets this long after a turn settles to run its finallys
-# (closing the inner generator, its sessions) before the loop is stopped.
+# What a turn left running when it ended (a tool call already out when the caller hung up or spoke
+# over Auto, a memory being stored) gets this long to finish before it is cancelled.
+_WORK_LEFT_SECONDS = 20.0
+# The worker loop gets this long after that work ended, or was cancelled, for the last closings
+# (its sessions, its connections) before the loop is stopped.
 _WORKER_STOP_GRACE_SECONDS = 2.0
 # A cross-thread frame hand-off that cannot land this long means the caller
 # stopped draining (dead socket, cancelled turn) — the pump gives up.
 _BRIDGE_PUT_TIMEOUT_SECONDS = 10.0
 _STREAM_DONE = object()
 _STREAM_ERROR = object()
+
+
+class _TurnWork:
+    """The tasks of one spoken turn that call the model or a tool, ended with the turn.
+
+    The tool loop runs in a task beside the stream, so a caller who speaks over Auto or hangs up ends
+    the stream and not the loop. Once the turn is over a tool call already out finishes, and the loop
+    stops there: it makes no further model call and starts no further tool call.
+    """
+
+    def __init__(self) -> None:
+        self._over = False
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._in_a_tool_call: set[asyncio.Task[Any]] = set()
+
+    def _joined(self) -> asyncio.Task[Any]:
+        """The task running here, known to the turn from now on; it ends here once the turn is over."""
+        if self._over:
+            raise asyncio.CancelledError
+        task = asyncio.current_task()
+        self._tasks.add(task)
+        return task
+
+    def holds(self, service: Any) -> None:
+        """Every model call and tool call of ``service``, made for this one turn, joins it first."""
+        before_model_call, router = service._before_model_call, service.tool_router
+
+        def model_call() -> None:
+            self._joined()
+            before_model_call()
+
+        async def tool_call(**call: Any) -> Any:
+            task = self._joined()
+            self._in_a_tool_call.add(task)
+            try:
+                return await router.execute_and_format(**call)
+            finally:
+                self._in_a_tool_call.discard(task)
+
+        service._before_model_call = model_call
+        service.tool_router = SimpleNamespace(execute_and_format=tool_call)
+
+    async def ends(self) -> None:
+        """The turn is over. Returns once its tasks have ended, so the session they use can be closed;
+        what outlasts ``_WORK_LEFT_SECONDS`` is cancelled by ``_stop_once_the_work_ends``."""
+        self._over = True
+        running = {task for task in self._tasks if not task.done()} - {asyncio.current_task()}
+        for task in running - self._in_a_tool_call:
+            task.cancel()
+        if running:
+            await asyncio.wait(running, timeout=_WORK_LEFT_SECONDS)
+
+
+def _tool_signal_writers() -> set[asyncio.Task[Any]]:
+    """This loop's background writers of tool signals. One waits for the next signal for as long as
+    its loop runs, so it is never work a turn left."""
+    from modules.tools.discovery.signal_recorder import ToolSignalRecorder
+
+    writes = ToolSignalRecorder._drain_loop.__code__
+    return {task for task in asyncio.all_tasks() if getattr(task.get_coro(), "cr_code", None) is writes}
+
+
+async def _still_running_after(seconds: float) -> set[asyncio.Task[Any]]:
+    """The turn's tasks on this loop still running after ``seconds``; empty as soon as all have ended."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while left := asyncio.all_tasks() - {asyncio.current_task()} - _tool_signal_writers():
+        wait = deadline - loop.time()
+        if wait <= 0:
+            break
+        await asyncio.wait(left, timeout=wait)
+    return left
+
+
+async def _stop_once_the_work_ends() -> None:
+    """Stops a turn's own loop, running on it, once the turn is over: what the turn left running
+    finishes first, for a bounded time, so an action under way is not dropped half way. Tool signals
+    the turn recorded are then written: their writer holds a batch for its flush interval at most."""
+    try:
+        left = await _still_running_after(_WORK_LEFT_SECONDS)
+        if left:
+            logger.warning("voice_turn_work_cut tasks=%d after_seconds=%s", len(left), _WORK_LEFT_SECONDS)
+        for task in left:
+            task.cancel()
+        if writers := _tool_signal_writers():
+            await asyncio.sleep(config.TOOL_SIGNAL_FLUSH_INTERVAL_SECONDS + _WORKER_STOP_GRACE_SECONDS)
+            for task in writers:
+                task.cancel()
+    finally:
+        loop = asyncio.get_running_loop()
+        loop.call_later(_WORKER_STOP_GRACE_SECONDS, loop.stop)
 
 
 async def _agent_retell_stream(req: RetellLLMRequest) -> AsyncIterator[dict[str, Any]]:
@@ -322,8 +417,11 @@ async def _agent_retell_stream(req: RetellLLMRequest) -> AsyncIterator[dict[str,
 
     Frames hop back through a bounded queue; closing this generator cancels
     the worker task, whose own ``finally`` closes the inner generator
-    (sessions and all). The worker thread is daemonic and bounded by the put
-    timeout, so an abandoned turn can never pin the process.
+    (sessions and all). A tool call already out is not cut with it, but nothing
+    new begins after it (``_TurnWork``); the worker loop stops once the turn's
+    own work has ended (``_stop_once_the_work_ends``). The worker thread is
+    daemonic and bounded by that wait and the put timeout, so an abandoned turn
+    can never pin the process.
     """
     caller_loop = asyncio.get_running_loop()
     frames: asyncio.Queue = asyncio.Queue(maxsize=8)
@@ -378,11 +476,9 @@ async def _agent_retell_stream(req: RetellLLMRequest) -> AsyncIterator[dict[str,
     finally:
         # Normal end, aclose() or caller cancellation all land here: cancel
         # the worker task (propagates into the inner generator's finally) and
-        # stop the worker loop once those finallys have had their grace.
+        # stop the worker loop once what the turn left running has ended.
         turn.cancel()
-        worker_loop.call_soon_threadsafe(
-            worker_loop.call_later, _WORKER_STOP_GRACE_SECONDS, worker_loop.stop
-        )
+        asyncio.run_coroutine_threadsafe(_stop_once_the_work_ends(), worker_loop)
 
 
 async def _agent_retell_stream_inner(req: RetellLLMRequest) -> AsyncIterator[dict[str, Any]]:
@@ -421,13 +517,15 @@ async def _agent_retell_stream_inner(req: RetellLLMRequest) -> AsyncIterator[dic
             return
         yield turn_timing.landed(binding.workspace_id, binding.chat_id)
 
+        work = _TurnWork()
         before = set_spoken_turn(LIVE)  # the turn's model calls answer Auto Live (ANTHROPIC_STREAMING)
         try:
-            tap = turn_timing.SpeechTap(_start_spoken_turn(db, req, binding))
+            tap = turn_timing.SpeechTap(_start_spoken_turn(db, req, binding, work))
             async for frame in retell_response_frames(req.response_id, tap):
                 yield frame
         finally:
             set_spoken_turn(before)
+            await work.ends()  # before the session its tool calls use is closed
 
         _stamp_and_notify(db, req, binding, turn_started_at)
         yield turn_timing.finished(
@@ -438,8 +536,9 @@ async def _agent_retell_stream_inner(req: RetellLLMRequest) -> AsyncIterator[dic
         )
 
 
-def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> AsyncIterator[str]:
-    """Save the caller's words and start Auto's agent stream for this turn (AI-SDK lines)."""
+def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any, work: _TurnWork) -> AsyncIterator[str]:
+    """Save the caller's words and start Auto's agent stream for this turn (AI-SDK lines), its model
+    and tool calls held by ``work``."""
     from api.chat import get_default_agent_id
     from consumers.chatbot import ChatService, StreamingChatService, history_for_model
     from modules.voice.call_binding import upsert_voice_user_message
@@ -477,7 +576,9 @@ def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> Asyn
     # Tool work mid-call still reads as the honest THINKING state.
     messages = ChatService(db).get_messages_by_chat_id(binding.chat_id)
     recent = messages[-int(config.VOICE_LIVE_TURN_HISTORY_MESSAGES):]
-    reply = StreamingChatService(db, workspace_id=binding.workspace_id).stream_response_with_agent(
+    service = StreamingChatService(db, workspace_id=binding.workspace_id)
+    work.holds(service)
+    reply = service.stream_response_with_agent(
         chat_id=binding.chat_id,
         messages=history_for_model(recent),
         agent_id=agent_id,

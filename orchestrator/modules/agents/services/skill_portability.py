@@ -19,8 +19,8 @@ scanner (S4) — static always, the LLM stage ON for third-party/external
 sources — and auto-blocks on a critical finding.
 
 Reuses (not re-implements): ``parse_yaml_frontmatter`` (the frontmatter reader
-the loader already ships), the scanner's ``scan_skill_content`` (quick_scan +
-optional llm_security_scan — no new scanner, dossier E), and the canonical
+the loader already ships), the scanner's ``quick_scan`` and, for
+external sources, ``llm_security_scan`` (no new scanner, dossier E), and the canonical
 provenance scheme.
 """
 

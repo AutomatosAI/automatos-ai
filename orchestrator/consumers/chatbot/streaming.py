@@ -14,7 +14,7 @@ Handles:
 
 import json
 import logging
-from typing import Dict, Any, AsyncGenerator, List, Mapping, Optional, Union
+from typing import Dict, Any, AsyncGenerator, Iterator, List, Mapping, Optional, Union
 import asyncio
 
 from consumers.chatbot import on_screen
@@ -25,6 +25,30 @@ logger = logging.getLogger(__name__)
 # PRD-264 EUAI-09: the payload field that marks an assistant message as AI-generated.
 AI_GENERATED_FIELD = "ai_generated"
 _AI_GENERATED = f'"{AI_GENERATED_FIELD}":true'
+
+# How a finished answer is typed out: groups of words, a pause after each, longer at a sentence's end.
+MIN_WORDS, MAX_WORDS = 3, 8
+SENTENCE_ENDS = (".", "!", "?")
+SENTENCE_PAUSE, SHORT_PAUSE, PAUSE = 0.025, 0.008, 0.012
+TYPING_SECONDS = 0.5   # pauses after which the rest is sent at once: the model has finished, nobody should wait
+
+
+def _word_groups(words: List[str]) -> Iterator[List[str]]:
+    """``words`` in groups of three to eight, a group ending with its sentence where it can."""
+    group: List[str] = []
+    for word in words:
+        group.append(word)
+        if len(group) == MAX_WORDS or (len(group) >= MIN_WORDS and word.endswith(SENTENCE_ENDS)):
+            yield group
+            group = []
+    if group:
+        yield group
+
+
+def _pause_after(group: List[str]) -> float:
+    if group[-1].endswith(SENTENCE_ENDS):
+        return SENTENCE_PAUSE
+    return SHORT_PAUSE if len(group) <= MIN_WORDS else PAUSE
 
 
 class StreamingHandler:
@@ -192,20 +216,6 @@ class StreamingHandler:
             },
         )
 
-    def format_aisdk_memory_stored(
-        self,
-        memory: Dict[str, Any],
-        reason: str,
-    ) -> str:
-        """Format memory-stored event for AI SDK Data Stream."""
-        return self.format_aisdk_data(
-            "memory-stored",
-            {
-                "memory": memory,
-                "reason": reason,
-            },
-        )
-
     def format_aisdk_workflow_update(
         self,
         workflow_id: str,
@@ -224,74 +234,21 @@ class StreamingHandler:
             payload["progress"] = progress
         return self.format_aisdk_data("workflow-update", payload)
 
-    async def stream_text_aisdk(
-        self,
-        text: str,
-        chunk_size: int = 10
-    ) -> AsyncGenerator[str, None]:
-        """
-        Stream text in AI SDK format with smooth word-boundary-aware chunking.
-
-        Produces natural typewriter output by grouping 3-8 words per chunk
-        with variable pacing: shorter delays for common words, tiny pauses
-        at sentence boundaries for natural reading rhythm.
-
-        Args:
-            text: Full text to stream
-            chunk_size: Ignored (kept for backward compat). Word-based chunking is used instead.
-        """
+    async def stream_text_aisdk(self, text: str) -> AsyncGenerator[str, None]:
+        """A finished text, typed out a few words at a time. The pauses add up to at most
+        ``TYPING_SECONDS``: a short answer is typed to its end, and the rest of a long one follows
+        in one frame."""
         if not text:
             return
-
-        # Split into words preserving whitespace boundaries
-        words = text.split(' ')
-        if not words:
-            return
-
-        # Sentence-ending punctuation for rhythm pauses
-        _SENTENCE_END = {'.', '!', '?'}
-
-        # Target 3-8 words per chunk for natural feel
-        _MIN_WORDS = 3
-        _MAX_WORDS = 8
-
-        idx = 0
-        total = len(words)
-
-        while idx < total:
-            # Determine chunk size: 3-8 words
-            # Use shorter chunks near sentence boundaries for rhythm
-            chunk_words = []
-            words_in_chunk = 0
-
-            while idx < total and words_in_chunk < _MAX_WORDS:
-                word = words[idx]
-                chunk_words.append(word)
-                words_in_chunk += 1
-                idx += 1
-
-                # Break at sentence boundaries once we have minimum words
-                if words_in_chunk >= _MIN_WORDS and word and word[-1] in _SENTENCE_END:
-                    break
-
-            # Reconstruct chunk text with spaces
-            chunk_text = ' '.join(chunk_words)
-            # Add trailing space unless this is the last chunk
-            if idx < total:
-                chunk_text += ' '
-
-            yield self.format_aisdk_text(chunk_text)
-
-            # Variable delay for natural pacing
-            if chunk_words and chunk_words[-1] and chunk_words[-1][-1] in _SENTENCE_END:
-                # Sentence boundary: slightly longer pause
-                await asyncio.sleep(0.025)
-            elif words_in_chunk <= 3:
-                # Short chunk: minimal delay
-                await asyncio.sleep(0.008)
-            else:
-                # Normal chunk
-                await asyncio.sleep(0.012)
+        words, sent, typed = text.split(' '), 0, 0.0
+        for group in _word_groups(words):
+            if typed >= TYPING_SECONDS:
+                yield self.format_aisdk_text(' '.join(words[sent:]))
+                return
+            sent += len(group)
+            yield self.format_aisdk_text(' '.join(group) + (' ' if sent < len(words) else ''))
+            typed += _pause_after(group)
+            await asyncio.sleep(_pause_after(group))
 
 
 # Module-level instance

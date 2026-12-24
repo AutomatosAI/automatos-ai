@@ -71,12 +71,11 @@ The reset removes only what the eval made in c1 inside that window:
 
 - Auto's Tasks and social posts;
 - Qdrant memory points and `memory_short_term` rows;
-- the routing affinities the window added;
-- c1's AutoBrain complexity keys.
+- the routing affinities the window added.
 
-Each is backed up first under `runs/resets/<stamp>/`. Any DELETE that does not answer 2xx, or any step that fails, exits non-zero. The flush is needed because `COMPLEXITY_CACHE_TTL_HOURS=0` does not bypass that cache: a TTL of 0 is stored as 24 hours, and identical prompts reuse pass 1's verdict. `--no-flush` keeps the cache, as the gate's passes do. `phase.sh --flush-only` flushes before a first pass.
+Each is backed up first under `runs/resets/<stamp>/`. Any DELETE that does not answer 2xx, or any step that fails, exits non-zero. Auto's verdict on a message is never cached, so an identical prompt is classified afresh in every pass and there is nothing of it to reset.
 
-`--schedule ABAB` interleaves two arms with as many A passes as B (for example, flush against no flush, or base against candidate). Each pass writes its own `runs/<stamp>-<label>/`: `rows.jsonl`, `FINGERPRINT.json`, `meter.json`, `retired.json` and `summary.md`. It also writes a line in `runs/results.md`.
+`--schedule ABAB` interleaves two arms with as many A passes as B (for example, base against candidate, or two models). Each pass writes its own `runs/<stamp>-<label>/`: `rows.jsonl`, `FINGERPRINT.json`, `meter.json`, `retired.json` and `summary.md`. It also writes a line in `runs/results.md`.
 
 ## What a row is scored on
 
@@ -125,7 +124,7 @@ Each pass writes `FINGERPRINT.json`, and its id goes in `results.md`. It records
 - Auto's persona hash, `personality_mode`, skill set and `model_config`;
 - the routing and scheduler switches;
 - the sha of the eval set, of the split and of the scorer;
-- the late-write margin, and whether the reset before the pass flushed the complexity cache.
+- the late-write margin.
 
 **Compare only passes with the same fingerprint.**
 
@@ -138,7 +137,7 @@ At every fingerprint, each row's tool patterns (with a `:status` suffix stripped
 - **Tokens per turn.** The sum of `input_tokens + output_tokens` over the turn's `llm_usage` rows. `input_tokens` already includes cache reads and writes, so the cache counters are reported as its breakdown and never added again.
 - The median and p90 of that, and the `platform_load_skill` call count.
 - The p90 turn latency.
-- The ATOM share, from each turn's `x-auto-complexity` header.
+- The ATOM share, from `complexity` in each turn's `auto-verdict` data frame (`d:{"type":"auto-verdict","data":{...}}`). The verdict comes after the response has started, so no header carries it.
 - Embedding $.
 - Booked $.
 
@@ -170,7 +169,7 @@ A chain stops on a refusal (`next-cycle.sh prep || exit 1`).
 
 ## Exports and the tripwire
 
-`--export-context` writes the trajectories of **train rows only** to `harness-lab/exports/<pass>/`. It asserts against `split.json` that no held-out row is exported. Each turn keeps only the whitelisted fields: prompt, calls, results, errors, receipts, text, who answered, the complexity header and usage. Ids are anonymised in every field, and nothing that grades a row is exported. `tripwire.py` then scans the export for grader markers (rubric keys, check names, finding and row ids). Any hit deletes the export and stops the run.
+`--export-context` writes the trajectories of **train rows only** to `harness-lab/exports/<pass>/`. It asserts against `split.json` that no held-out row is exported. Each turn keeps only the whitelisted fields: prompt, calls, results, errors, receipts, text, who answered, the complexity and usage. Ids are anonymised in every field, and nothing that grades a row is exported. `tripwire.py` then scans the export for grader markers (rubric keys, check names, finding and row ids). Any hit deletes the export and stops the run.
 
 ## The split
 

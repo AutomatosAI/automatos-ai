@@ -12,8 +12,8 @@ path (as ``core.security.memory_audience`` holds the reader):
   gets no new write, and a write that landed while the erase was deleting is taken back, so a turn still
   running when they are erased leaves nothing behind.
 - **Every durable write lands in the end user's namespace** (``writes_to_its_end_user`` on the durable
-  store's ``add``). The distilled facts of the turn, a tool's outcome, the context guard's flush: each
-  names the workspace's namespace or an agent's, and each is written to the end user's instead, tagged
+  store's ``add``). The distilled facts of the turn, a tool's outcome: each names the workspace's
+  namespace or an agent's, and each is written to the end user's instead, tagged
   with their subject (``end_user:{id}``) so their erasure finds it, and a fact with an owner is theirs.
   A write into another workspace during the turn is refused.
 - **Nothing goes where the whole workspace reads** (``shared_with_no_end_user``): no L2 transcript
@@ -51,9 +51,9 @@ another learner's, or the next advisory's. So the turn writes no memory anywhere
 context variable set for the whole turn and the work it starts in-process, as above):
 
 - every write the end-user hold wraps answers as when it stores nothing (``kept_from_a_keys_own_turn``):
-  the durable store's ``add`` (the distilled facts, a tool's outcome, the context guard's flush, the L2
-  mirror, the daily log), L2's ``store_short_term``, the daily summary and the L1 session;
-- the turn runs no distil (``StreamingChatService._remember_the_turn``): no model call, no memory-stored frame;
+  the durable store's ``add`` (the distilled facts, a tool's outcome, the L2 mirror, the daily log),
+  L2's ``store_short_term``, the daily summary and the L1 session;
+- the turn runs no distil (``StreamingChatService._remember_the_turn``): no model call, nothing stored;
 - a tool's outcome is not captured (``modules.memory.tool_outcome_capture``), and a tool that stores memory
   says nothing was saved (F103), as it does for an end user whose erase has started.
 

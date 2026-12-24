@@ -57,17 +57,8 @@ from core.services.intent_classifier import (  # noqa: E402
 
 
 def _brain() -> AutoBrain:
-    """AutoBrain with the Redis cache forced to a miss/no-op.
-
-    Tier 1 must not shadow the Tier-2 heuristics we're exercising, and no test
-    here should touch a real Redis. Overriding the two cache methods on the
-    instance is bulletproof regardless of whether a client was constructed.
-    """
-    brain = AutoBrain(db=MagicMock(), workspace_id="ws-test")
-    brain._redis = None
-    brain._cache_lookup = lambda *a, **k: None
-    brain._cache_store = lambda *a, **k: None
-    return brain
+    """AutoBrain over a stand-in session: the regex tier under test reads nothing from it."""
+    return AutoBrain(db=MagicMock(), workspace_id="ws-test")
 
 
 # ============================================================ AutoBrain
@@ -206,27 +197,6 @@ async def test_assess_heuristic_path_never_calls_the_llm():
 
     assert out.complexity is Complexity.ATOM
     brain._llm_classify.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_assess_tier1_cache_short_circuits_before_heuristics():
-    """A cache hit returns immediately without running the heuristics."""
-    brain = AutoBrain(db=MagicMock(), workspace_id="ws-test")
-    cached = ComplexityAssessment(
-        complexity=Complexity.ORGANISM,
-        action=Action.MISSION,
-        reasoning="cached",
-        confidence=0.99,
-    )
-    brain._cache_lookup = lambda *a, **k: cached
-    brain._run_fast_heuristics = MagicMock(
-        side_effect=AssertionError("heuristics must be skipped on a cache hit")
-    )
-
-    out = await brain.assess("hello")  # would be ATOM via heuristics
-
-    assert out is cached
-    brain._run_fast_heuristics.assert_not_called()
 
 
 # ====================================================== IntentClassifier

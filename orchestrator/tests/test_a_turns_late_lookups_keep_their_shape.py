@@ -137,7 +137,7 @@ async def _inject(given, *, latest_text=PROMPT, skip_composio=False, assessment=
 
 
 @pytest.mark.asyncio
-async def test_tools_found_replace_the_generic_tool_and_the_scope_message_goes_third(composio, caplog):
+async def test_tools_found_replace_the_generic_tool_and_the_scope_message_goes_before_the_question(composio, caplog):
     composio.found = _tools_found()
     given = [COMPOSIO_EXECUTE, LIST_AGENTS]
 
@@ -159,15 +159,35 @@ async def test_tools_found_for_a_turn_with_no_tools_are_the_turns_tools(composio
 
     messages, tools, found = await _inject(None)
 
-    assert tools == [SEND_EMAIL] and tools is composio.found.tools
+    assert tools == [SEND_EMAIL]
     assert found is composio.found
     assert messages == [MESSAGES[0], MESSAGES[1], SCOPE_MESSAGE, MESSAGES[2]]
     assert composio.asked == [("tools", {"agent_id": AGENT, "workspace_id": WS, "task_prompt": PROMPT,
                                          "tool_hints": []})]
 
 
+def _typed(name):
+    return {"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}}
+
+
 @pytest.mark.asyncio
-async def test_no_tools_and_hint_lines_put_the_hints_third(composio, caplog):
+@pytest.mark.parametrize("given", [None, [COMPOSIO_EXECUTE, LIST_AGENTS]])
+async def test_the_same_tools_found_in_another_order_are_offered_in_the_same_order(composio, given):
+    """The tools stand before the prompt in the request: another order is another prompt to the provider's cache."""
+    offered = []
+    for order in (("SLACK_SEND", "GMAIL_SEND_EMAIL", "GMAIL_FETCH"), ("GMAIL_FETCH", "SLACK_SEND", "GMAIL_SEND_EMAIL")):
+        composio.found = _tools_found()
+        composio.found.tools = [_typed(name) for name in order]
+        _messages, tools, found = await _inject(given)
+        offered.append([tool["function"]["name"] for tool in tools])
+        assert [tool["function"]["name"] for tool in found.tools] == list(order)   # what was found is not changed
+
+    assert offered[0] == offered[1]
+    assert offered[0][-3:] == ["GMAIL_FETCH", "GMAIL_SEND_EMAIL", "SLACK_SEND"]
+
+
+@pytest.mark.asyncio
+async def test_no_tools_and_hint_lines_put_the_hints_before_the_question(composio, caplog):
     composio.hints = _hint_lines()
     given = [COMPOSIO_EXECUTE, LIST_AGENTS]
 

@@ -52,3 +52,24 @@ def test_what_was_still_queued_is_written_on_the_next_loop(recorder):
     asyncio.run(_record(recorder, "last", 0.1))
     assert written == ["first", "queued-1", "queued-2", "last"]
     assert errors == []
+
+
+def test_the_drain_left_on_a_running_loop_writes_what_it_holds_and_ends(recorder, monkeypatch):
+    """Two loops at once: the server's, and a worker thread's that records too. The server's drain has
+    a signal in hand when the other loop takes the recorder over. It used to wait for ever on a queue
+    nothing was put on again: one more task each time a loop took over."""
+    recorder, written, errors = recorder
+    monkeypatch.setattr(recorder, "_interval_seconds", lambda: 30.0)  # it would hold its batch this long
+
+    async def the_server() -> asyncio.Task:
+        recorder.record(_signal("in hand"))
+        await asyncio.sleep(0.05)
+        drain = recorder._drain_task
+        await asyncio.to_thread(lambda: asyncio.run(_record(recorder, "from the thread", 0.0)))
+        await asyncio.wait_for(asyncio.shield(drain), timeout=5)
+        return drain
+
+    drain = asyncio.run(the_server())
+    assert drain.done() and not drain.cancelled() and drain.exception() is None
+    assert "in hand" in written
+    assert errors == []

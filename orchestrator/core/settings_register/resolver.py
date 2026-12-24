@@ -396,12 +396,17 @@ def after_forget(drop: Callable[[], None]) -> None:
 def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
     """Drop this process's cached rows and remembered failures: every one, a category's, or one setting's. A
     save or a reset calls it, so the next read here sees the change; no read begun before now caches its
-    answer or remembers its failure. What ``after_forget`` was given is called last."""
+    answer or remembers its failure. The settings read once for the work now running (a chat turn, one
+    request) are loaded again at their next read, so a setting Auto saves counts in the turn that saved it.
+    What ``after_forget`` was given is called last."""
+    from core.llm import settings_snapshot
+
     with _cache_lock:
         _generation[0] += 1
         for store in (_cache, _failed):
             for cached in [k for k in list(store.keys()) if _named(k, category, key)]:
                 store.pop(cached, None)
+    settings_snapshot.forget()
     for drop in _dropped_too:
         drop()
 

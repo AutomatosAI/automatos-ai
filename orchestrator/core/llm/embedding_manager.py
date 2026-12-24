@@ -6,10 +6,12 @@ Centralized manager for all embedding operations.
 Reads configuration from General Settings and provides unified interface.
 """
 
+import asyncio
 import functools
 import inspect
 import logging
 import threading
+import time
 from dataclasses import dataclass
 from typing import Optional, List, Tuple
 
@@ -17,6 +19,7 @@ from core.loop_scoped_clients import adopt
 from core.observability.genai import traced_embedding_call
 from . import own_server_embeddings
 from .embed_once import embed_once
+from .embedding_batches import BatchCall, batch_call
 from .embedding_options import LOCAL_EMBEDDER_MISSING, local_embedder_installed
 from .clients.base import (
     BaseEmbeddingProvider,
@@ -31,6 +34,7 @@ from .clients.bedrock_embedding import BedrockEmbeddingProvider, DEFAULT_BEDROCK
 from .clients.openai_embedding import OpenAIEmbeddingProvider
 from .clients.huggingface_embedding import HuggingFaceLocalEmbeddingProvider
 from .clients.openrouter_embedding import OpenRouterEmbeddingProvider
+from .settings_snapshot import settings_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,11 @@ SIZE_FROM_ENVIRONMENT = frozenset({BEDROCK, OWN_SERVER})
 DIMENSION_FROM_CONFIG = "VECTOR_STORE_DIMENSIONS"
 DIMENSION_FROM_SETTING = "the embeddings 'dimensions' system setting (Settings → Models)"
 DIMENSION_FROM_OWN_SERVER = "OWN_MODEL_EMBEDDING_DIMENSION"
+# Why a set provider with no key cannot be used. A failed key lookup reads the same as no key.
+NO_KEY_FOUND = "no API key was found for it"
+# How long a worker keeps a provider it could not load properly before an embed tries again.
+UNREAD_SETTINGS_RETRY_SECONDS = 30.0
+NO_KEY_RETRY_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -275,6 +284,13 @@ def _embedding_config(choice: EmbeddingChoice, api_key: Optional[str]) -> Embedd
                            dimension=choice.dimension, api_key=api_key, cache_dir=choice.cache_dir)
 
 
+def _environment_decides() -> bool:
+    """The environment or the install's model lock names the provider, so the stored settings do not."""
+    from core.llm.model_policy_install import current_install_policy
+
+    return current_install_policy() is not None or _chosen_in_environment() is not None
+
+
 class EmbeddingManager:
     """
     Centralized manager for all embedding operations.
@@ -282,10 +298,13 @@ class EmbeddingManager:
     Reads configuration from General Settings and provides
     a unified interface for generating embeddings.
     """
-    
+
+    _load_again_at: Optional[float] = None  # when a load that went wrong is tried again
+
     def __init__(self):
         self.provider: Optional[BaseEmbeddingProvider] = None
         self._provider_loaded = False
+        self._loading = threading.Lock()
         adopt(self)  # #837: made inside a closes_its_clients call, it is closed on that call's loop
 
     async def aclose(self) -> None:
@@ -310,12 +329,26 @@ class EmbeddingManager:
         No provider set (unset or ``disabled``): the deterministic stand-in, which refuses to
         embed. A provider set but unusable (no key, not built, or its set-up failed): a provider
         that names it and raises on every call (PRD-278 US-503), never the stand-in.
+
+        Settings that could not be read are not "no provider set": the stand-in answers meanwhile and
+        the load is tried again (``_ensure_provider``), as it is for a provider whose key was not found.
+        A provider the environment names is used at once, and loaded again when its vectors' size is a
+        stored setting.
         """
+        size_unread = False
         try:
-            choice = read_embedding_choice()
+            with settings_snapshot(one_try=True) as settings:
+                choice = read_embedding_choice()
+                unread = settings.failed and not _environment_decides()
+                size_unread = settings.failed and choice.provider not in SIZE_FROM_ENVIRONMENT
         except Exception:
             logger.exception("Could not read the embedding settings; no provider is used")
-            self.provider = DeterministicEmbeddingProvider(dimension=int(DEFAULT_DIMENSION))
+            choice, unread = None, True
+        if unread:
+            logger.error("The embedding settings could not be read; nothing is embedded until they are, and they "
+                         "are read again in %.0f seconds", UNREAD_SETTINGS_RETRY_SECONDS)
+            self._use_until_loaded_again(DeterministicEmbeddingProvider(dimension=int(DEFAULT_DIMENSION)),
+                                         UNREAD_SETTINGS_RETRY_SECONDS)
             return
         logger.debug("Loaded embedding settings: provider=%s, model=%s, dim=%s",
                      choice.provider, choice.model, choice.dimension)
@@ -323,7 +356,18 @@ class EmbeddingManager:
             logger.debug("Embedding provider disabled - using deterministic fallback")
             self.provider = DeterministicEmbeddingProvider(dimension=choice.dimension)
             return
-        self.provider = self._set_provider(choice)
+        provider = self._set_provider(choice)
+        if isinstance(provider, UnusableEmbeddingProvider) and provider.reason == NO_KEY_FOUND:
+            self._use_until_loaded_again(provider, NO_KEY_RETRY_SECONDS)
+            return
+        if size_unread:
+            self._use_until_loaded_again(provider, UNREAD_SETTINGS_RETRY_SECONDS)
+            return
+        self.provider = provider
+
+    def _use_until_loaded_again(self, provider: BaseEmbeddingProvider, seconds: float) -> None:
+        self.provider = provider
+        self._load_again_at = time.monotonic() + seconds
 
     def _set_provider(self, choice: EmbeddingChoice) -> BaseEmbeddingProvider:
         """The provider ``choice`` sets, or ``UnusableEmbeddingProvider`` saying why it cannot be used."""
@@ -338,7 +382,7 @@ class EmbeddingManager:
             if choice.provider not in NO_KEY_PROVIDERS:
                 api_key = _api_key_for(choice.provider)
                 if not api_key and not (choice.provider == AZURE and _azure_workload_identity_on()):
-                    return UnusableEmbeddingProvider(choice.provider, "no API key was found for it", choice.dimension)
+                    return UnusableEmbeddingProvider(choice.provider, NO_KEY_FOUND, choice.dimension)
             provider = self._create_provider(_embedding_config(choice, api_key))
         except DisallowedModelError:
             raise
@@ -363,15 +407,38 @@ class EmbeddingManager:
                                              config.dimension)
         return provider_class(config)
     
+    def _load_is_due(self) -> bool:
+        """Nothing is loaded yet, or the last load missed something and its wait is over."""
+        again_at = self._load_again_at
+        return not self._provider_loaded or (again_at is not None and time.monotonic() >= again_at)
+
     def _ensure_provider(self):
-        """Lazy-load provider on first use (when database is ready)"""
-        if not self._provider_loaded:
-            self._load_provider()
-            self._provider_loaded = True
-    
+        """Lazy-load provider on first use (when database is ready), and again when the last load could
+        not read what it needed and its wait is over: one database fault must not turn memory and
+        search off in this worker until it restarts. It reads the database: on the event loop, await
+        ``ready`` first. One thread loads; during a later load the others keep the provider there is."""
+        if not self._load_is_due():
+            return
+        with self._loading:
+            if self._load_is_due():
+                self._load_again_at = None
+                self._load_provider()
+                self._provider_loaded = True
+
+    async def ready(self) -> None:
+        """Load the provider if a load is due, in a thread: every other request of the worker goes on."""
+        if self._load_is_due():
+            await asyncio.to_thread(self._ensure_provider)
+
     @traced_embedding_call
     async def _call_provider_embedding(self, text: str) -> List[float]:
         return await self.provider.generate_embedding(text)
+
+    @traced_embedding_call
+    async def _call_provider_batch(self, many_at_once: BatchCall, texts: List[str],
+                                   max_concurrent: int) -> List[List[float]]:
+        """The provider's own call for many texts, as one span."""
+        return await many_at_once(texts, max_concurrent)
 
     async def generate_embedding(self, text: str) -> List[float]:
         """
@@ -383,7 +450,7 @@ class EmbeddingManager:
         Returns:
             Embedding vector
         """
-        self._ensure_provider()  # Lazy-load on first use
+        await self.ready()  # Lazy-load on first use
         
         if self.provider is None:
             raise ValueError("Embedding provider not initialized")
@@ -395,7 +462,8 @@ class EmbeddingManager:
     def space_key(self) -> str:
         """What the vectors this manager makes are, for a cache to key them by: the provider, its
         model and the size they come back at (as the action index keys its cache). Loads the
-        provider first: a settings read. A vector cached under another key never answers for
+        provider first when a load is due: a settings read, so on the event loop await ``ready``
+        before it. A vector cached under another key never answers for
         this one (PRD-278 Wave 5: a switch of model must not serve the old model's vectors)."""
         self._ensure_provider()
         info = self.get_provider_info()
@@ -437,8 +505,8 @@ class EmbeddingManager:
         """
         Generate embeddings for multiple texts with parallel processing.
 
-        If the provider supports native batch (OpenRouter), uses a single API call.
-        Otherwise falls back to parallel individual calls with semaphore.
+        A provider that takes many texts at once (``embedding_batches.batch_call``) gets them in few
+        requests. Otherwise falls back to parallel individual calls with semaphore.
 
         Args:
             texts: List of texts to embed
@@ -447,16 +515,14 @@ class EmbeddingManager:
         Returns:
             List of embedding vectors in same order as input texts
         """
-        import asyncio
-
-        self._ensure_provider()
+        await self.ready()
 
         if self.provider is None:
             raise ValueError("Embedding provider not initialized")
 
-        # Use native batch if provider supports it (OpenRouter)
-        if hasattr(self.provider, 'generate_embeddings_batch'):
-            return await self.provider.generate_embeddings_batch(texts, max_concurrent)
+        many_at_once = batch_call(self.provider)
+        if many_at_once is not None:
+            return await self._call_provider_batch(many_at_once, texts, max_concurrent)
 
         # Fallback: parallel individual calls
         semaphore = asyncio.Semaphore(max_concurrent)

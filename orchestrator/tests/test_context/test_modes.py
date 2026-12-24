@@ -13,7 +13,7 @@ class TestContextMode:
         "chatbot", "task_execution", "heartbeat_orchestrator",
         "heartbeat_agent", "recipe",
         "router", "orchestrator_stage", "nl2sql",
-        "coordinator", "planning",
+        "planning",
         "check_in",  # PRD-268 US-C02c
         "lean",  # Automatos for products, Wave 2: lean turns
     }
@@ -117,7 +117,7 @@ class TestSectionRegistry:
         "platform_actions", "memory", "tools",
         "task_context", "playbook_context", "datetime_context",
         "business_graph", "field_memory", "conversation",
-        "onboarding", "mission_context", "agent_roster",
+        "onboarding", "agent_roster",
         "planning_knowledge", "planning_history",
         "documents_inventory",   # F085-B
         "product_facts",         # F232

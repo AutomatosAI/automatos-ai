@@ -45,7 +45,7 @@ def get_cache_stats(
             "estimated_api_calls_saved": stats.get("hits", 0),
             "estimated_cost_savings_usd": round(stats.get("hits", 0) * 0.0001, 2),  # $0.0001 per embedding
             "namespaces": {
-                "embeddings": "OpenAI API calls (never expires)",
+                "embeddings": "OpenAI API calls (kept for EMBEDDING_CACHE_TTL_SECONDS)",
                 "chunks": "Document processing (never expires)",
                 "cloud_listings": "Composio API calls (5 min TTL)",
                 "search": "Vector search results (10 min TTL)"

@@ -6,34 +6,36 @@ PRD-27: Chat endpoints for streaming conversations, history, and voting.
 Secured with hybrid auth (Clerk JWT + API key).
 """
 
-import asyncio
 import logging
 import uuid as _uuid
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import text, func, or_
+from sqlalchemy import text, or_
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from config import config
 from core.database.database import SessionLocal, get_db
 from consumers.chatbot import ChatService, StreamingChatService
 from consumers.chatbot.chat_history import (
-    HISTORY_WORDS_MAX_CHARS, ChatCursorNotFound, history_row, search_messages, title_taken,
+    HISTORY_WORDS_MAX_CHARS, ChatCursorNotFound, free_title, history_row, search_messages,
 )
 from consumers.chatbot.chat_titles import UNTITLED_CHAT as _UNTITLED_CHAT, first_words, has_its_starting_title
-from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
+from consumers.chatbot.turn_embeddings import reads_its_settings_once
+from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, UNFINISHED, TurnError, TurnFailed
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
 from consumers.chatbot.turn_work import ends_its_tasks
-from api.chat_dispatch import (
-    TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before,
-)
+from api.chat_dispatch import TurnLane, apps_skipped, chosen_agent_lane, on_the_dashboards_model, response_headers
 from api.chat_dashboards_model import dashboards_page_turn  # PRD-300: a turn from the Dashboards page skips the apps search
+from api.chat_message import current_message, message_parts, message_text, words_alone
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart, UpdateTitleRequest
 from api.chat_turn_history import spoken_window, turn_history
+from api.chat_turn_verdict import verdict_frames, with_autos_verdict
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from api.agent_execute import IDEMPOTENCY_HEADER
@@ -51,6 +53,7 @@ from services.board_events import notify_chat_event
 from services.chat_agent_switch import record_agent_switch
 from services.chat_answered_by import answered_by
 from services.chat_turns import asked_now, get_turn_registry, run_detached_turn
+from services.off_the_loop import off_the_loop
 from services.page_context import sanitize_page_context
 from services.dashboards.held import held_dashboard_of  # PRD-300: the change waiting on the open dashboard
 from services.rooms.access import personal_chat, personal_chat_or_none
@@ -226,37 +229,11 @@ def _last_message_previews(db: Session, chat_ids: List[str]) -> dict:
     return previews
 
 
-def _message_parts(msg: ChatMessageRequest) -> List[MessagePart]:
-    """A message's parts; a ``content``-only message is one text part."""
-    if msg.parts:
-        return msg.parts
-    if msg.content:
-        return [MessagePart(type="text", text=msg.content)]
-    return []
-
-
-def _current_message(request: ChatRequest) -> ChatMessageRequest:
-    """The message this turn answers: ``message``, or the last of ``messages[]``."""
-    current = request.message or (request.messages[-1] if request.messages else None)
-    if not current:
-        raise HTTPException(status_code=400, detail="No message provided")
-    return current
-
-
-def _message_text(parts: List[MessagePart]) -> str:
-    """The text AutoBrain classifies: the first part, when it is text."""
-    return (parts[0].text or "") if parts and parts[0].type == "text" else ""
-
-
 def _unique_title(db: Session, user_id: int, parts: List[MessagePart]) -> str:
     """A new chat's title: its first words, numbered when this user already has one."""
     first = parts[0] if parts else None
     base = first_words(first.text) if first and first.text else _UNTITLED_CHAT
-    title, counter = base, 1
-    while title_taken(db, user_id, title):  # PRD-289: a room's title is not the creator's
-        counter += 1
-        title = f"{base} ({counter})"
-    return title
+    return free_title(db, user_id, base)
 
 
 @keeps_each_end_users_chats_apart  # PRD-274 W3: a key's conversation is one end user's, or none's
@@ -281,23 +258,21 @@ def _is_super_admin(ctx: RequestContext) -> bool:
     """PRD-143: the su surface is derived from system_role ONLY, never from workspace
     role, is_admin or autonomy level (fail-closed boundary)."""
     role = getattr(ctx.user, "system_role", "user") if ctx.user else "user"
-    logger.info("[PRD-67] user_role=%r, user_id=%s", role, getattr(ctx.user, "id", "?"))
+    logger.debug("[PRD-67] user_role=%r, user_id=%s", role, getattr(ctx.user, "id", "?"))
     return role == "super_admin"
 
 
-async def _turn_lane(db: Session, ctx: RequestContext, request: ChatRequest, message_text: str,
-                     history_length: int, before: str = "") -> TurnLane:
-    """PRD-256 US-010 (D2): the agent the owner chose answers; otherwise Auto does.
+def _turn_lane(db: Session, ctx: RequestContext, request: ChatRequest, said: str) -> TurnLane:
+    """PRD-256 US-010 (D2): the agent the owner chose answers; otherwise Auto does, on the lane
+    AutoBrain gives it once the turn runs (``api.chat_turn_verdict``).
 
     Every workspace has its own Auto agent: its model, persona and tools come from that
     agent's config (Settings > Orchestrator), never a hardcoded agent id."""
     if request.agentId:
-        return chosen_agent_lane(db, _explicitly_chosen_agent(db, ctx.workspace_id, request.agentId))
-    return await auto_lane(
-        db, ctx.workspace_id, auto_agent_id=get_default_agent_id(db, ctx.workspace_id),
-        message_text=message_text, history_length=history_length, before=before,
-        spoken=bool(getattr(request, "spokenMode", False)), dashboards_page=dashboards_page_turn(request),  # C-1; PRD-300
-    )
+        return chosen_agent_lane(db, _explicitly_chosen_agent(db, ctx.workspace_id, request.agentId),
+                                 words_alone(request, said))
+    return TurnLane(agent_id=get_default_agent_id(db, ctx.workspace_id), awaits_verdict=True,
+                    dashboards_page=dashboards_page_turn(request))  # PRD-300
 
 
 @dataclass(frozen=True)
@@ -355,31 +330,51 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # PRD-300: sent from the Dashboards page by an owner or admin, the model for dashboards (api.chat_dashboards_model).
         dashboards_model=lane.dashboards_model,
     )
-    if turn.spoken_mode:
-        # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
+    frames = reply
+    if turn.spoken_mode:  # the prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too
         handler = service.streaming_handler  # B-5: a narration frame names the text the phone was sent
-        reply = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
-    # PRD-291 US-306: then the chat records it
-    async for chunk in answered_by(reply, SessionLocal, turn.workspace_id, turn.chat_id, lane.agent_id):
-        yield chunk
+        frames = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
+    recorded = answered_by(frames, SessionLocal, turn.workspace_id, turn.chat_id, lane.agent_id)
+    async with aclosing(reply), aclosing(recorded) as chunks:  # a Stop ends the reply here, a spoken one's too
+        async for chunk in chunks:
+            yield chunk
+
+
+async def _turn_frames(service: StreamingChatService, task_db: Session, turn: _Turn):
+    """The turn's frames once it holds its chat's queue: the turns before it have ended, so the conversation it reads
+    has their replies and failure notes. One that waits for AutoBrain's verdict names its chat first, for a Stop."""
+    turn_clock.mark(turn_clock.MARK_LOCKED)
+    if turn.lane.awaits_verdict:
+        yield service.streaming_handler.format_aisdk_chat_id(turn.chat_id)
+    messages = await off_the_loop(  # voice latency C-4: a spoken turn's recent messages
+        turn_history, ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
+        turn.message_id, recent=spoken_window(turn.spoken_mode))
+    turn_clock.mark(turn_clock.MARK_HISTORY)
+    if turn.lane.awaits_verdict:
+        turn = await with_autos_verdict(service, turn, messages, SessionLocal)
+        for frame in verdict_frames(service.streaming_handler, turn.lane.assessment):
+            yield frame
+    turn_clock.mark(turn_clock.MARK_ROUTED)
+    async with aclosing(_turn_chunks(service, task_db, turn, messages)) as chunks:
+        async for chunk in chunks:
+            yield chunk
 
 
 async def _produce_turn(turn: _Turn):
-    """PRD-237 S7: the turn is a producer task with its own DB session; the HTTP response
-    only consumes it (services.chat_turns). A reload or navigation that drops the
-    connection no longer kills the reply; Stop is explicit via POST /{chat_id}/cancel.
-    Concurrent requests for the same chat are serialized by the session queue, and the
-    turn reads its conversation once it holds it: the turns before it have ended, so their
-    replies and failure notes are in it."""
+    """PRD-237 S7: the turn is a producer task with its own DB session; the HTTP response only consumes it
+    (services.chat_turns). A reload or navigation that drops the connection no longer kills the reply; Stop is
+    explicit via POST /{chat_id}/cancel, and the turn's frames end before its session closes. Concurrent
+    requests for the same chat are serialized by the session queue. A failure out here (the conversation's
+    read, the verdict) is told in one plain sentence: its own text stays in the log."""
     task_db = SessionLocal()
     try:
         service = StreamingChatService(task_db, workspace_id=turn.workspace_id)
-        async with get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"), ends_its_tasks():
-            turn_clock.mark(turn_clock.MARK_LOCKED)
-            messages = turn_history(ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
-                                    turn.message_id, recent=spoken_window(turn.spoken_mode))
-            async for chunk in _turn_chunks(service, task_db, turn, messages):
-                yield chunk
+        async with (get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"), ends_its_tasks(),
+                    aclosing(reads_its_settings_once(_turn_frames(service, task_db, turn))) as frames):
+            async for frame in frames:
+                yield frame
+    except Exception as error:  # logged with its cause by services.chat_turns, which ends the turn as failed
+        raise TurnFailed(UNFINISHED) from error
     finally:
         task_db.close()
 
@@ -417,10 +412,10 @@ async def stream_chat(
     return await _chat_turn(request, ctx, db, idempotency_key=idempotency_key)
 
 
-@answers_a_repeated_key_once  # PRD-274 W1: a key's Idempotency-Key runs its turn once; a repeat is answered
-async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, idempotency_key: Optional[str] = None):
-    """The route's turn; ``idempotency_key`` is read by its wrapper only."""
-    asked_now()  # a Stop from here on is for this turn
+def _opened_turn(request: ChatRequest, ctx: RequestContext, db: Session) -> _Turn:
+    """The turn, ready to run: its request checked, its chat opened, the person's message saved and its agent
+    known. All of it is database work, so the route runs it in a thread. A refusal is raised from here,
+    before the response starts; no model is asked."""
     request = with_its_agents_id(db, ctx, request)  # a key names its agent by UUID; from here, an integer id
     chat_service = ChatService(db)
     # F145: an admin_only tool is an admin's when the call is made for an active
@@ -428,22 +423,17 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
     # super admin — core.security.driving_user; no "workspace has an admin" fallback.
     user_id = get_user_id(db, ctx)
     lean_request = _checked_lean_request(db, ctx, request)  # refused before the message is saved
-    current_msg = _current_message(request)
-    parts = _message_parts(current_msg)
+    current_msg = current_message(request)
+    parts = message_parts(current_msg)
     chat_id = _open_chat(db, chat_service, request, ctx, user_id, parts)
     saved = chat_service.save_message(
         chat_id=chat_id, role="user", parts=[part.dict() for part in parts], workspace_id=ctx.workspace_id,
     )
     turn_clock.mark(turn_clock.MARK_SAVED)
     page_ctx = sanitize_page_context(request.context)
-    window = spoken_window(request.spokenMode)  # voice latency C-4: a spoken turn's recent messages
-    history = ([] if request.agentId and window  # a chosen agent's lane reads none of it
-               else turn_history(chat_service, chat_id, current_msg, page_ctx, recent=window))  # the turn reads again
-    turn_clock.mark(turn_clock.MARK_HISTORY)
-    message_text = _message_text(parts)
-    lane = await _turn_lane(db, ctx, request, message_text, len(history), said_before(history))
+    said = message_text(parts)
+    lane = _turn_lane(db, ctx, request, said)
     lane = on_the_dashboards_model(db, ctx, request, page_ctx, lane)  # PRD-300: from the Dashboards page, its model
-    turn_clock.mark(turn_clock.MARK_ROUTED)
     turn_clock.note(ref=request.turnRef)
     logger.info("[chat] agent_id=%s answers the turn", lane.agent_id)
     # The request-scoped ``db`` is never handed to the turn: FastAPI closes it when the
@@ -451,7 +441,7 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
     turn = _Turn(
         workspace_id=ctx.workspace_id, chat_id=chat_id, user_id=user_id, message=current_msg,
         message_id=getattr(saved, "id", None), lane=lane, locale=request.locale,
-        message_text=message_text, mission_mode=bool(request.missionMode), plan_mode=bool(request.planMode),
+        message_text=said, mission_mode=bool(request.missionMode), plan_mode=bool(request.planMode),
         is_super_admin=_is_super_admin(ctx), page_context=page_ctx, spoken_mode=request.spokenMode,
         lean_request=lean_request, agent_chosen=bool(request.agentId),
         held_dashboard=held_dashboard_of(request.heldDashboard),
@@ -459,15 +449,23 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
     # F105 (4 Nov): and it is done with here. Ending its transaction gives the pooled
     # connection back now (as api/voice_speech.py's speak does), instead of it sitting idle
     # in transaction beside the turn's own session for as long as the reply streams.
-    await asyncio.to_thread(db.rollback)
+    db.rollback()
+    return turn
+
+
+@answers_a_repeated_key_once  # PRD-274 W1: a key's Idempotency-Key runs its turn once; a repeat is answered
+async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, idempotency_key: Optional[str] = None):
+    """The route's turn; ``idempotency_key`` is read by its wrapper only."""
+    asked_now()  # a Stop from here on is for this turn
+    turn = await run_in_threadpool(_opened_turn, request, ctx, db)
     return StreamingResponse(
         run_detached_turn(
-            chat_id=chat_id,
+            chat_id=turn.chat_id,
             produce=lambda: _produce_turn(turn),
-            on_complete=_after_the_turn(ctx.workspace_id, chat_id, user_id, turn.message_id),
+            on_complete=_after_the_turn(ctx.workspace_id, turn.chat_id, turn.user_id, turn.message_id),
         ),
         media_type="text/plain; charset=utf-8",
-        headers=response_headers(lane.assessment),
+        headers=response_headers(turn.lane.assessment),
     )
 
 

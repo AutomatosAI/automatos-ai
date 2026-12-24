@@ -518,7 +518,7 @@ class UniversalRouter:
             # Log what the LLM will see
             for desc in agent_descriptions:
                 apps_str = ", ".join(desc["apps"]) if desc["apps"] else "none"
-                logger.info(
+                logger.debug(
                     "[router] Tier 3 agent: id=%s name='%s' apps=[%s] desc='%s'",
                     desc["agent_id"], desc["name"], apps_str,
                     (desc["description"] or "")[:100],

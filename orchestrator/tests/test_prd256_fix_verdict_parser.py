@@ -38,7 +38,6 @@ def _classified(reply, message=GET_OPS, roster=(OPS, RESEARCHER)):
     db = MagicMock()
     db.query.return_value.filter.return_value.limit.return_value.all.return_value = list(roster)
     brain = AutoBrain(db=db, workspace_id="ws-c1")
-    brain._redis = None
 
     class _Classifier:
         async def generate_response(self, messages):

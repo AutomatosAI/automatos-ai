@@ -5,12 +5,11 @@ HuggingFace Provider Implementation
 HuggingFace Inference API provider using the new router.huggingface.co endpoint.
 """
 
-import os
 import logging
-import json
-from typing import Dict, Any, List, Optional
+from typing import Dict, List
 
 from .base import BaseLLMProvider, LLMResponse, request_max_tokens, without_reasoning_blocks
+from core.llm.prompt_cache import strip_cache_hints
 
 try:
     import requests
@@ -64,7 +63,7 @@ class HuggingFaceProvider(BaseLLMProvider):
             
             payload = {
                 "model": self.config.model,
-                "messages": without_reasoning_blocks(messages),
+                "messages": strip_cache_hints(without_reasoning_blocks(messages)),
                     "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }
@@ -122,7 +121,7 @@ class HuggingFaceProvider(BaseLLMProvider):
             
             payload = {
                 "model": self.config.model,
-                "messages": without_reasoning_blocks(messages),
+                "messages": strip_cache_hints(without_reasoning_blocks(messages)),
                     "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }

@@ -144,8 +144,7 @@ class ActionExecutor:
                 f"The agent workspace is: {self.workspace_root}. "
                 f"To access files outside the workspace, either:\n"
                 f"  1. Use a relative path within the workspace, OR\n"
-                f"  2. Copy the file into the workspace first, OR\n"
-                f"  3. Configure AUTOMATOS_WORKSPACE environment variable to a different directory."
+                f"  2. Copy the file into the workspace first."
             )
 
         return resolved
@@ -299,17 +298,3 @@ class ActionExecutor:
         except Exception as e:
             self._audit_action("execute_command", {"command": command}, str(e), False)
             return False, {"error": str(e)}
-
-
-# Global instance for shared workspace
-_action_executor = None
-
-def get_action_executor() -> ActionExecutor:
-    """Get or create the action executor singleton"""
-    global _action_executor
-    if _action_executor is None:
-        # Use a persistent workspace in /tmp
-        from config import config
-        workspace = config.AUTOMATOS_WORKSPACE or "/tmp/automatos_workspace"
-        _action_executor = ActionExecutor(workspace_root=workspace)
-    return _action_executor

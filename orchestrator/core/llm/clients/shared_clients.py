@@ -2,9 +2,10 @@
 
 A provider object is built per ``LLMManager``, and a spoken turn's manager is new every
 turn, so every turn built a new SDK client and HTTP pool before its first model call.
-With ``LLM_CLIENT_REUSE`` on, the Anthropic provider asks this store instead: the same
-key (SDK class, API key, base URL, keep-alive) gets the client built for it the first
-time, until its time is up.
+With ``LLM_CLIENT_REUSE`` on, the Anthropic provider and the ones that call through the
+OpenAI SDK (``openai_shared``) ask this store instead: the same key (SDK class, API key,
+base URL, keep-alive, and for the OpenAI SDK every other argument) gets the client built
+for it the first time, until its time is up.
 
 Rules the callers rely on:
 

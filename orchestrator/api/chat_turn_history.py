@@ -1,10 +1,10 @@
 """The conversation a chat turn reads (``POST /api/chat``): its saved messages, its attachments, its page.
 
-The route reads it when the request comes in, for the lane that picks the agent
-(``api.chat_dispatch``: how long the chat is, what the person said before), and the turn
-reads it again once it runs (``api.chat._produce_turn``). A turn queued behind another in the
-same chat then reads that turn's reply, or its failure note as a marker
-(``consumers.chatbot.model_history``), never a snapshot from before it ended.
+The turn reads it once, when it runs and holds the chat's queue (``api.chat._produce_turn``), and
+AutoBrain's lane is picked from that same read (``api.chat_turn_verdict``: how long the chat is, what
+the person said before). A turn queued behind another in the same chat then reads that turn's reply,
+or its failure note as a marker (``consumers.chatbot.model_history``), never a snapshot from before
+it ended.
 
 A spoken turn (``spokenMode``) reads only the chat's newest messages when
 ``SPOKEN_MODE_HISTORY_MESSAGES`` says how many (voice latency C-4); a typed turn, and a spoken
@@ -16,7 +16,7 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from api.chat_models import ChatMessageRequest
 from config import config
@@ -38,13 +38,16 @@ def spoken_window(spoken: bool) -> Optional[int]:
 
 
 def _recent_rows(db: Session, chat_id: str, limit: int) -> List[Any]:
-    """The chat's newest ``limit`` messages, oldest first. [] for an id that is no UUID."""
+    """The chat's newest ``limit`` messages, oldest first, without the two records a reply carries for
+    later (what its prompt was built from, what it retrieved): a turn reads neither. [] for an id that
+    is no UUID."""
     try:
         chat_uuid = uuid.UUID(str(chat_id))
     except ValueError:
         return []
     newest_first = (
-        db.query(Message).filter(Message.chat_id == chat_uuid)
+        db.query(Message).options(defer(Message.context_trace), defer(Message.retrieval_context))
+        .filter(Message.chat_id == chat_uuid)
         .order_by(Message.created_at.desc()).limit(limit).all()
     )
     return list(reversed(newest_first))
@@ -57,10 +60,9 @@ def _from_a_persons_message(rows: List[Any]) -> List[Any]:
 
 
 def _window_rows(chat_service: ChatService, chat_id: str, message_id: Any, recent: int) -> Optional[List[Any]]:
-    """The rows a turn reads from the chat's newest ``recent`` messages. The route's read (no
-    ``message_id``) takes the window as it is; the turn's read starts at a person's message and
-    ends with its own. None when the turn's message is not in the window (the turns queued
-    before it filled it): the whole chat is read."""
+    """The rows a turn reads from the chat's newest ``recent`` messages: from a person's message to
+    the turn's own. None when the turn's message is not in the window (the turns queued before it
+    filled it): the whole chat is read. With no ``message_id``, the window as it is."""
     window = _recent_rows(chat_service.db, chat_id, recent)
     if message_id is None:
         return window
