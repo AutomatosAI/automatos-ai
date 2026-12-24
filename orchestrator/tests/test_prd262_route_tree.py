@@ -4,7 +4,7 @@ Since FastAPI 0.137 an included router is one node of ``app.routes`` (no path, n
 endpoint), and a routed request's ``scope["route"]`` is the route as its router
 declared it, without the prefixes it was included under.
 
-- ``core.route_tree.route_template`` gives the API stats (main.py) the full template,
+- ``core.route_tree.route_template`` gives the API stats (``core.middleware.api_stats``) the full template,
   include prefixes and all, as ``scope["route"].path`` did before;
 - ``core.route_tree.matching_endpoint`` finds the endpoint of a route of an included
   router, which slowapi's own lookup no longer does;
@@ -14,12 +14,14 @@ declared it, without the prefixes it was included under.
 """
 from __future__ import annotations
 
+import pytest
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.testclient import TestClient
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from core import route_tree
 from core.route_tree import matching_endpoint, route_template
 from core.security.rate_limit_middleware import RouteTreeSlowAPIMiddleware
 
@@ -76,6 +78,66 @@ def test_the_endpoint_of_an_included_route_is_found():
     endpoint = matching_endpoint(app.routes, scope)
     assert endpoint is not None and endpoint.__name__ == "read_item"
     assert matching_endpoint(app.routes, {**scope, "path": "/api/things/elsewhere"}) is None
+
+
+def _scope(path: str, method: str = "GET", kind: str = "http") -> dict:
+    return {"type": kind, "method": method, "path": path, "root_path": ""}
+
+
+def _named(endpoint) -> str:
+    return endpoint.__name__ if endpoint else ""
+
+
+def _app_with_an_overlap() -> FastAPI:
+    app = FastAPI()
+    app.include_router(_items_router())
+
+    @app.get("/api/things/items/latest")
+    def latest():
+        return {}
+
+    @app.post("/api/things/items/{item_id}")
+    def change_item(item_id: int):
+        return {}
+
+    @app.get("/api/things/{rest:path}")
+    def anything(rest: str):
+        return {}
+
+    @app.websocket("/api/live")
+    async def live(websocket):
+        return None
+
+    return app
+
+
+@pytest.mark.parametrize("path, method, endpoint", [
+    ("/api/things/items/7", "GET", "anything"),  # two match it: the one added last
+    ("/api/things/items/7", "POST", "change_item"),
+    ("/api/things/items/latest", "GET", "anything"),
+    ("/api/things/items/7", "DELETE", ""),  # its path, not its method
+    ("/elsewhere", "GET", ""),
+    ("/api/live", "GET", ""),  # a websocket route answers no HTTP request
+])
+def test_the_last_route_that_fully_matches_names_the_endpoint(path, method, endpoint):
+    assert _named(matching_endpoint(_app_with_an_overlap().routes, _scope(path, method))) == endpoint
+
+
+def test_the_routes_are_walked_once_and_a_route_added_later_is_still_found(monkeypatch):
+    walks = []
+    walk = route_tree.iter_route_contexts
+    monkeypatch.setattr(route_tree, "iter_route_contexts", lambda routes: walks.append(1) or walk(routes))
+    app = _app_with_an_overlap()
+    for _ in range(3):
+        assert _named(matching_endpoint(app.routes, _scope("/api/things/items/7", "POST"))) == "change_item"
+    assert len(walks) == 1
+
+    @app.get("/later")
+    def later():
+        return {}
+
+    assert _named(matching_endpoint(app.routes, _scope("/later"))) == "later"
+    assert len(walks) == 2
 
 
 def _limited_app(middleware) -> TestClient:

@@ -229,11 +229,12 @@ def test_a_key_reads_its_own_workspaces_runs_and_never_anothers(floor):
         "error_rate": 20.0, "total_executions": 5, "failed_executions": 1, "status": "critical"}}
     assert answers["platform_get_queue_depth"]["total_pending"] == 1
     efficiency = answers["platform_get_efficiency_score"]
-    assert efficiency["breakdown"] == {"agent_efficiency": 100.0, "workflow_efficiency": 60.0}
+    # Of the finished runs, three of four completed; the one still waiting lowers no rate.
+    assert efficiency["breakdown"] == {"agent_efficiency": 100.0, "workflow_efficiency": 75.0}
     found = answers["platform_get_bottlenecks"]["bottlenecks"]
     assert [(row["type"], row["current_value"]) for row in found] == [("execution_failures", 20.0)]
     sla = answers["platform_get_sla_compliance"]["sla_metrics"]
-    assert (sla["task_completion"]["current_rate"], sla["task_completion"]["failed_tasks"]) == (60.0, 1)
+    assert (sla["task_completion"]["current_rate"], sla["task_completion"]["failed_tasks"]) == (75.0, 1)
     assert sla["response_time"]["current_average"] == float(RUN_SECONDS)
     ranking = answers["platform_get_agent_ranking"]
     assert [row["agent_id"] for row in ranking["agent_rankings"]] == [floor["recruiter"]]
@@ -258,7 +259,7 @@ def test_the_ranking_names_an_agent_only_for_a_key_that_reads_agents(floor, new_
     unnamed = _call(floor, "platform_get_agent_ranking", {"limit": 10})
     row = unnamed["agent_rankings"][0]
     assert (row["agent_id"], row["success_rate"], row["tasks_completed"], row["rank"]) == (
-        floor["recruiter"], 60.0, 5, 1)
+        floor["recruiter"], 75.0, 3, 1)
     assert "name" not in row and "agent_type" not in row
     assert unnamed["top_performer"] == row and "Recruiter" not in str(unnamed) and OWN_TYPE not in str(unnamed)
 

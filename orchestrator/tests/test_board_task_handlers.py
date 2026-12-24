@@ -129,7 +129,7 @@ class _FakeDB:
     def __init__(self, rows):
         self._rows = rows
 
-    def query(self, model):
+    def query(self, *entities):  # a model, or the columns the tickets' numbers are read from
         return _FakeQuery(self._rows)
 
 

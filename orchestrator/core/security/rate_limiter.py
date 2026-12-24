@@ -2,7 +2,8 @@
 Per-workspace rate limiting for security-sensitive operations — PRD-70 FIX-07.
 
 Uses Redis sliding window counters keyed by (workspace_id[, subject_id], operation).
-Endpoints call ``check_rate_limit()`` and raise 429 if exceeded.
+Endpoints call ``check_rate_limit()`` and raise 429 if exceeded. A refused request does not
+count: a caller that keeps trying is let in again once its allowed requests have aged out.
 
 Subject scope: pass an optional ``subject_id`` (typically the calling agent
 id) to give each subject its own bucket. Without this, every agent in a
@@ -22,7 +23,8 @@ Usage::
 
 import logging
 import time
-from typing import Optional
+from typing import Any, NoReturn, Optional
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -97,6 +99,43 @@ def _get_redis():
         return None
 
 
+def _count_request(redis: Any, key: str, member: str, now: float, window: int) -> int:
+    """Put this request in the window; returns how many were in it before."""
+    pipe = redis.pipeline()
+    # Remove expired entries
+    pipe.zremrangebyscore(key, 0, now - window)
+    # Count current window
+    pipe.zcard(key)
+    # Add current request
+    pipe.zadd(key, {member: now})
+    # Set TTL so keys auto-expire
+    pipe.expire(key, window + 10)
+    return pipe.execute()[1]
+
+
+def _take_back(redis: Any, key: str, member: str) -> None:
+    """Take a refused request out of the window. When that fails it is refused all the same, and
+    only counts until it ages out."""
+    try:
+        redis.zrem(key, member)
+    except Exception:  # noqa: BLE001 — logged; the caller raises the 429 either way
+        logger.exception("Rate limit: a refused request stays counted in %s", key)
+
+
+def _refuse(operation: str, who: str, count: int, limit: int, window: int) -> NoReturn:
+    """Log the refusal and raise the 429."""
+    logger.warning(
+        "Rate limit exceeded: %s operation=%s count=%d limit=%d window=%ds",
+        who, operation, count, limit, window,
+    )
+    raise HTTPException(
+        status_code=429,
+        detail=f"Rate limit exceeded for {operation}. "
+               f"Max {limit} requests per {window}s.",
+        headers={"Retry-After": str(window)},
+    )
+
+
 async def check_rate_limit(
     workspace_id: str,
     operation: str,
@@ -123,36 +162,14 @@ async def check_rate_limit(
     key_suffix = f"{workspace_id}:{subject_id}" if subject_id else workspace_id
     key = f"ratelimit:{operation}:{key_suffix}"
     now = time.time()
-    window_start = now - window
+    member = f"{now}:{uuid4().hex}"  # two requests at the same instant are two entries
 
     try:
-        pipe = redis.pipeline()
-        # Remove expired entries
-        pipe.zremrangebyscore(key, 0, window_start)
-        # Count current window
-        pipe.zcard(key)
-        # Add current request
-        pipe.zadd(key, {str(now): now})
-        # Set TTL so keys auto-expire
-        pipe.expire(key, window + 10)
-        results = pipe.execute()
-
-        current_count = results[1]
-
+        current_count = _count_request(redis, key, member, now, window)
         if current_count >= limit:
-            scope = f"workspace={workspace_id}"
-            if subject_id:
-                scope += f" subject={subject_id}"
-            logger.warning(
-                "Rate limit exceeded: %s operation=%s count=%d limit=%d window=%ds",
-                scope, operation, current_count, limit, window,
-            )
-            raise HTTPException(
-                status_code=429,
-                detail=f"Rate limit exceeded for {operation}. "
-                       f"Max {limit} requests per {window}s.",
-                headers={"Retry-After": str(window)},
-            )
+            _take_back(redis, key, member)
+            who = f"workspace={workspace_id}" + (f" subject={subject_id}" if subject_id else "")
+            _refuse(operation, who, current_count, limit, window)
     except HTTPException:
         raise
     except Exception as e:

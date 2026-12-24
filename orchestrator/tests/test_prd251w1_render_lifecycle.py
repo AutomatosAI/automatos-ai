@@ -75,6 +75,7 @@ import core.media_render_client as media_render_client  # noqa: E402
 import core.media_render_quota as render_quota  # noqa: E402  (US-105 moved it into core)
 import modules.socials.media_store as media_store  # noqa: E402
 import modules.socials.render as render  # noqa: E402
+import modules.socials.schedule_jobs as schedule_jobs  # noqa: E402
 import modules.socials.service as service  # noqa: E402
 import modules.socials.settings as socials_settings  # noqa: E402
 import services.deliverable_service as deliverable_service  # noqa: E402
@@ -1039,6 +1040,41 @@ def test_the_boot_reaper_fails_a_render_stranded_by_a_restart(env, monkeypatch):
     assert _post(env, fresh["id"]).status == "rendering"
     kwargs = reaper.record_error.call_args.kwargs
     assert kwargs["subsystem"] == "socials" and kwargs["operation"] == "boot_reap"
+
+
+def _rendering_since(env, post, since):
+    env.session.execute(sa.update(SocialPost.__table__)
+                        .where(SocialPost.__table__.c.id == uuid.UUID(post["id"])).values(updated_at=since))
+    env.session.commit()
+
+
+def test_a_render_is_ended_once_past_the_cutoff_and_a_live_one_is_left(env, monkeypatch):
+    monkeypatch.setattr(reaper, "record_error", MagicMock())
+    lost, also_lost, live = _renderable(env), _renderable(env), _renderable(env)
+    for post in (lost, also_lost, live):
+        _start(env, post)
+    now = datetime.now(timezone.utc)
+    _rendering_since(env, lost, now - timedelta(minutes=reaper.config.BOOT_REAPER_STALE_MINUTES + 1))
+    _rendering_since(env, also_lost, now - timedelta(hours=2))
+    _rendering_since(env, live, now - timedelta(minutes=reaper.config.BOOT_REAPER_STALE_MINUTES - 1))
+
+    assert reaper.end_lost_renders(env.session, now) == 2
+
+    env.session.rollback()  # what it ended is committed already
+    assert [_post(env, post["id"]).status for post in (lost, also_lost, live)] == ["failed", "failed", "rendering"]
+    assert _post(env, lost["id"]).review_log[-1]["action"] == "render_failed"
+    assert reaper.end_lost_renders(env.session, now) == 0
+
+
+def test_the_leader_s_pass_ends_a_render_that_boot_was_too_early_for(env, monkeypatch):
+    monkeypatch.setattr(reaper, "record_error", MagicMock())
+    lost = _renderable(env)
+    _start(env, lost)
+    _rendering_since(env, lost, datetime.now(timezone.utc) - timedelta(hours=2))
+
+    result = schedule_jobs.reconcile(SimpleNamespace(running=True, get_jobs=list), env.session)
+
+    assert result["ended"] == 1 and _post(env, lost["id"]).status == "failed"
 
 
 def test_the_reaper_sweeps_social_renders_with_the_other_surfaces():

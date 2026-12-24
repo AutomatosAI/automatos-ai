@@ -23,6 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -138,10 +139,9 @@ def list_workspace_skills(
 
 
 def _list_available_skills_items(all_skills: list, enabled_ids: set) -> list:
-    """Marketplace skill rows with their enabled flag."""
+    """Marketplace skill rows with their enabled flag, and their tokens estimated from the content's length."""
     items = []
     for skill in all_skills:
-        tokens = len(skill.prompt_template or "") // 4 if skill.prompt_template else 0
         items.append(MarketplaceSkillOut(
             id=skill.id,
             name=skill.name,
@@ -149,7 +149,7 @@ def _list_available_skills_items(all_skills: list, enabled_ids: set) -> list:
             category=skill.category,
             skill_version=skill.skill_version,
             tags=skill.tags,
-            estimated_tokens=tokens,
+            estimated_tokens=(skill.content_length or 0) // 4,
             skill_source=skill.skill_source,
             is_enabled=skill.id in enabled_ids,
         ))
@@ -171,8 +171,11 @@ def list_available_skills(
         from core.models.core import Skill
         from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
-        # Get all marketplace/global skills
-        query = db.query(Skill).filter(
+        # Get all marketplace/global skills: the columns listed, and how long each one's content is, never the content
+        query = db.query(
+            Skill.id, Skill.name, Skill.description, Skill.category, Skill.skill_version, Skill.tags,
+            Skill.skill_source, func.length(Skill.prompt_template).label("content_length"),
+        ).filter(
             Skill.workspace_id.is_(None),
             Skill.is_active == True,
         )
@@ -553,36 +556,25 @@ def create_workspace_skill(
 
 
 def _update_workspace_skill_migrate(db: Session, workspace_id: UUID, target_id: int, fork_id: int) -> int:
-    """Move agent_skills assignments (agents of this workspace) from the marketplace skill to the fork."""
-    from sqlalchemy import and_
+    """Move agent_skills assignments (agents of this workspace) from the marketplace skill to the fork. Each
+    keeps its priority, so the agent's skills stay in the order they were in. Answers how many moved."""
     from core.models.core import Agent, agent_skills as agent_skills_table
 
     workspace_agent_ids = [
         a.id for a in db.query(Agent.id).filter(Agent.workspace_id == workspace_id).all()
     ]
-    migrated = 0
-    if workspace_agent_ids:
-        existing = db.execute(
-            agent_skills_table.select().where(
-                and_(
-                    agent_skills_table.c.agent_id.in_(workspace_agent_ids),
-                    agent_skills_table.c.skill_id == target_id,
-                )
-            )
-        ).fetchall()
-        with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target_id, fork_id]):
-            for row in existing:
-                db.execute(agent_skills_table.delete().where(
-                    and_(
-                        agent_skills_table.c.agent_id == row.agent_id,
-                        agent_skills_table.c.skill_id == target_id,
-                    )
-                ))
-                db.execute(agent_skills_table.insert().values(
-                    agent_id=row.agent_id, skill_id=fork_id,
-                ))
-                migrated += 1
-    return migrated
+    if not workspace_agent_ids:
+        return 0
+    with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target_id, fork_id]):
+        moved = db.execute(
+            agent_skills_table.update()
+            .where(and_(
+                agent_skills_table.c.agent_id.in_(workspace_agent_ids),
+                agent_skills_table.c.skill_id == target_id,
+            ))
+            .values(skill_id=fork_id)
+        )
+    return moved.rowcount
 
 
 def _update_workspace_skill_fork(

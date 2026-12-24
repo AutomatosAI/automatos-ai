@@ -17,7 +17,8 @@ carries ``source`` (``here``, ``environment`` or ``default``) and ``locked``; a 
 environment shows the environment's value, never a secret's. A write to a locked row, or to a setting only the
 environment sets, is refused (409) unless it sends the value the row shows; so is a reset of one. A reset of
 one row (``key`` with ``category``) returns it to the environment's value or the default, as a section's
-reset does. Every save and reset makes this process's resolver forget what it cached.
+reset does. Every save and reset makes this process's resolver forget what it cached, and drops every
+workspace's held readiness check (``services.readiness.service.forget``).
 
 What a Settings row needs (PRD-293 US-413). Every row answered also carries the settings register's
 ``section``, ``label`` and ``help`` (``core/settings_register``). A setting only the environment sets is
@@ -50,6 +51,7 @@ from core.workspaces.audit_capture import log_is_here
 from pydantic import BaseModel, ConfigDict, Field
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 from services.prompt_route_jobs import queue_check_after_settings_write
+from services.readiness import service as readiness
 from services.rooms.roster import names_of
 
 
@@ -225,6 +227,7 @@ def _restamp_auto_models(db: Session, changed: Changed, stamps: List[auto_model_
         return auto_model_sync.restamp_after_settings_change(db, changed, stamps)
     except auto_model_sync.AutoRestampError as exc:
         resolver.forget()  # the settings were put back
+        readiness.forget()
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
@@ -368,6 +371,7 @@ def bulk_update_settings(
                 _audit_changes(db, ctx, changed, CHANGED_AUDIT_ACTION)
             db.commit()
             resolver.forget()
+            readiness.forget()
             for setting, _ in changed:
                 db.refresh(setting)
         logger.info("Bulk updated %d system settings", len(changed))
@@ -500,6 +504,7 @@ def reset_settings_to_defaults(
             clear_set(setting)
         _commit_reset(db, ctx, changed)
         resolver.forget()
+        readiness.forget()
 
         logger.info("Reset %d settings to defaults", len(targets))
         response: Dict[str, Any] = {"message": f"Reset {len(targets)} settings to default values"}

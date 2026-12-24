@@ -12,6 +12,7 @@ the way F354 built it for Deliverables.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace as NS
 from uuid import UUID, uuid4
 
@@ -114,7 +115,7 @@ def _card_state(cafe, task):
 
     listed = list_tasks(ctx=_ctx(cafe.ws), db=cafe.db, status=None, agent_id=None, priority=None, search=None,
                         parent_task_id=None, limit=100, offset=0, finished_limit=None)
-    [on_board] = [t for t in listed["tasks"] if t["id"] == task.id]
+    [on_board] = [t for t in json.loads(listed.body)["tasks"] if t["id"] == task.id]
     [viewed] = enrich_with_agents([task], cafe.db, cafe.ws)
     assert on_board["knowledge_document_id"] == viewed["knowledge_document_id"]
     return viewed["knowledge_document_id"]

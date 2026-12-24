@@ -219,14 +219,14 @@ class LLMUsage(Base):
 
     created_at = Column(DateTime, default=func.now())
 
-    # F153: the mission budget sums a run's rows by execution_id on every
-    # dispatch check (migration llm_usage_execution_index builds it CONCURRENTLY).
+    # F153: the mission budget sums a run's rows by execution_id on every dispatch check.
     __table_args__ = (
         Index("idx_llm_usage_workspace_execution", "workspace_id", "execution_id"),
         # PRD-265 (migration prd265_credit_ledger builds both CONCURRENTLY, partial):
         # an ask's calls, and the calls waiting for the meter (a metered call leaves it).
         Index("ix_llm_usage_ask_id", "ask_id", postgresql_where=text("ask_id IS NOT NULL")),
         Index("ix_llm_usage_to_meter", "id", postgresql_where=text("charge_class = 'customer'")),
+        Index("ix_llm_usage_execution", "execution_id", postgresql_where=text("execution_id IS NOT NULL")),  # what one run cost
         {"extend_existing": True},
     )
 
@@ -831,11 +831,10 @@ class AgentResponse(BaseModel):
     slug: Optional[str] = None
     required_role: Optional[str] = None
     marketplace_category: Optional[str] = None  # UI category for icon mapping
-    # PRD-245 S1.5: for a ``runtime: cli`` agent, the platform tools each of its
-    # skills tells it to call that a ticket session cannot — and what to call
-    # instead where the session has an equivalent. Absent for API agents, whose
-    # skills' tools all work. The agent form says this so the operator learns it
-    # from the form, not from a report that came back thin.
+    # PRD-245 S1.5: the platform tools each of the agent's skills tells it to call that its ticket sessions
+    # cannot, and what to call instead where a session has an equivalent. The agent form says this, so the
+    # operator learns it there and not from a report that came back thin. Null in the agents list, which does
+    # not work it out.
     session_tool_gaps: Optional[List[Dict[str, Any]]] = None
     # F244: why the agent can't run now (the AI credit ran out, no CLI host online); None when it can.
     unavailable: Optional[str] = None
@@ -1627,6 +1626,7 @@ class RecipeExecution(Base):
 
     def to_dict(self):
         """Convert execution to dictionary for API responses"""
+        from core.utils.timestamps import utc_iso  # here: core.utils loads the settings and the logging
         return {
             'id': self.id,
             'execution_id': self.execution_id,
@@ -1639,8 +1639,8 @@ class RecipeExecution(Base):
             'current_stage': self.current_stage,
             'current_step': self.current_step,
             'error_message': self.error_message,
-            'started_at': self.started_at.isoformat() if self.started_at else None,
-            'completed_at': self.completed_at.isoformat() if self.completed_at else None,
+            'started_at': utc_iso(self.started_at),
+            'completed_at': utc_iso(self.completed_at),
             'triggered_by': self.triggered_by,
             'execution_metadata': self.execution_metadata,
             'attempt_count': self.attempt_count,
@@ -1721,16 +1721,15 @@ class BoardTask(Base):
         Index('uq_board_tasks_api_idempotency', 'workspace_id', 'source_id', unique=True,
               postgresql_where=text("source_type = 'api' AND source_id IS NOT NULL")),
         # PRD-308 W3: at most one open investigation task per workspace + alert fingerprint.
-        Index(
-            'uq_board_tasks_open_alert_fingerprint',
-            'workspace_id',
-            'source_id',
-            unique=True,
-            postgresql_where=text(
-                "source_type = 'alert' AND source_id IS NOT NULL "
-                "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')"
-            ),
-        ),
+        Index('uq_board_tasks_open_alert_fingerprint', 'workspace_id', 'source_id', unique=True,
+              postgresql_where=text("source_type = 'alert' AND source_id IS NOT NULL "
+                                    "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')")),
+        # The dispatch tick's reads across every workspace (services/board_dispatcher.py): tickets
+        # to run, running or held, and late ones nobody was told about. The conditions are the queries' own.
+        Index('ix_board_tasks_live', 'status', 'lease_until',
+              postgresql_where=text("status IN ('assigned', 'in_progress', 'blocked')")),
+        Index('ix_board_tasks_sla_due', 'sla_deadline', postgresql_where=text(
+            "sla_deadline IS NOT NULL AND sla_breach_notified = false AND status NOT IN ('done', 'failed')")),
         {'extend_existing': True},
     )
 

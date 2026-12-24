@@ -1,6 +1,6 @@
 """PRD-293 US-202: the request limits' rows are read off the event loop, so no request reads the database for them.
 
-Every request asks the limits on the event loop: ``AppRateLimitMiddleware.dispatch`` (``limit_applies``) and
+Every request asks the limits on the event loop: ``AppRateLimitMiddleware`` (``limit_applies``) and
 slowapi's check inside it, which calls ``app_rate_limit.limit_value`` synchronously. A synchronous database read
 there blocks every request the process serves. So ``core.auth.request_limits`` answers only from the rows it
 keeps, and each API process runs one ``RequestLimitSync``, a daemon thread (the shape of

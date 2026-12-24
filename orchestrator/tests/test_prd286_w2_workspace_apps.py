@@ -293,7 +293,7 @@ def test_the_single_agent_read_and_update_mark_connected_from_the_callers_worksp
     real_read = api.active_app_names
     monkeypatch.setattr(api, "active_app_names", lambda db, ws: reads.append(ws) or real_read(db, ws))
     monkeypatch.setattr(api, "_build_agent_response",
-                        lambda agent, db, *, connected, tasks_completed=None: built.append(connected) or agent)
+                        lambda agent, db, *, connected, **_: built.append(connected) or agent)
     monkeypatch.setattr(api, "_reindex_agent_embedding", lambda agent, db: None)
 
     async def detail(response, *_args):
@@ -316,7 +316,7 @@ def test_the_agent_list_reads_the_connected_apps_once_not_once_per_agent(w2, new
     real_read = api.active_app_names
     monkeypatch.setattr(api, "active_app_names", lambda db, ws: reads.append(ws) or real_read(db, ws))
     monkeypatch.setattr(api, "_build_agent_response",
-                        lambda agent, db, tasks_completed=None, connected=None:
+                        lambda agent, db, *, connected, **_:
                         built.append((agent.id, connected)) or SimpleNamespace(id=agent.id))
 
     api.list_agents.__wrapped__(  # the list itself, without its availability wrapper

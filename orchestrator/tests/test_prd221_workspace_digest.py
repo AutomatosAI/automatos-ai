@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 # CI collection-order guard (see PR #434).
 import sys as _sys_guard  # noqa: E402
 for _name in [n for n, m in list(_sys_guard.modules.items())
@@ -86,6 +88,49 @@ def test_digest_snapshot_is_plain(monkeypatch):
     # no raw event payload leaks into the snapshot
     assert "raw event payload" not in repr(snap)
     assert snap["counts"]["working_now"] == 1
+
+
+READ_STATS = {"working_now": 3, "completed_today": 1, "needs_attention": 0, "channels_live": 2}
+RUNNING_UNREAD = "How much work is running could not be read just now."
+COMPLETED_UNREAD = "How much was completed could not be read just now."
+
+
+def _snapshot_without(monkeypatch, *unread):
+    """The snapshot of a quiet feed, where the stats could not read the counts named."""
+    stats = {name: count for name, count in READ_STATS.items() if name not in unread}
+    _mock_service(monkeypatch, [], stats={**stats, "period": "1d"})
+    return wd.build_digest_snapshot(MagicMock(), "ws")
+
+
+@pytest.mark.parametrize("unread, said", [
+    ((), "3 items working now, 1 completed."),
+    (("working_now",), f"{RUNNING_UNREAD} 1 completed."),
+    (("completed_today",), f"3 items working now. {COMPLETED_UNREAD}"),
+    (("working_now", "completed_today"), f"{RUNNING_UNREAD} {COMPLETED_UNREAD}"),
+])
+def test_the_fallback_says_each_count_it_has_and_names_each_it_has_not(monkeypatch, unread, said):
+    text = wd.render_fallback_digest(_snapshot_without(monkeypatch, *unread))
+    assert text == f"{said} Nothing needs your attention."
+
+
+def test_the_fallback_says_nothing_runs_when_only_the_completed_count_is_unread():
+    text = wd.render_fallback_digest({"counts": {"working_now": 0}, "needs_attention": []})
+    assert text.startswith(f"Nothing is running right now. {COMPLETED_UNREAD}")
+
+
+def test_a_snapshot_says_which_count_could_not_be_read(monkeypatch):
+    counts = _snapshot_without(monkeypatch, "completed_today")["counts"]
+    assert counts == {"working_now": 3, "completed": "could not be read just now", "needs_attention": 0,
+                      "channels_live": 2}
+
+
+def test_an_unread_count_changes_the_hash_until_it_can_be_read_again(monkeypatch):
+    read = _snapshot_without(monkeypatch)["state_hash"]
+    no_running = _snapshot_without(monkeypatch, "working_now")["state_hash"]
+    no_completed = _snapshot_without(monkeypatch, "completed_today")["state_hash"]
+
+    assert len({read, no_running, no_completed}) == 3
+    assert _snapshot_without(monkeypatch)["state_hash"] == read
 
 
 def test_attention_reason_falls_back_when_no_error(monkeypatch):

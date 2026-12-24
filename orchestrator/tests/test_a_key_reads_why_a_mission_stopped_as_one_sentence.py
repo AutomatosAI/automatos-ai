@@ -17,6 +17,7 @@ could list only the approvals it had asked for itself, and this one was the boar
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -158,7 +159,7 @@ def _listed(cafe, new_session, ctx):
 
     out = list_tasks(ctx=ctx, db=new_session(), status=None, agent_id=None, priority=None, search=None,
                      parent_task_id=None, limit=100, offset=0, finished_limit=None)
-    return {t["id"]: (t["error_message"], t["blocked_reason"]) for t in out["tasks"]}
+    return {t["id"]: (t["error_message"], t["blocked_reason"]) for t in json.loads(out.body)["tasks"]}
 
 
 def test_a_key_lists_mission_cards_with_one_sentence_per_kind_of_stop(cafe, new_session):

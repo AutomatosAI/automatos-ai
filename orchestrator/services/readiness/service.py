@@ -12,6 +12,15 @@
   :func:`check_now` always checks. One check of a workspace runs at a time, so reads that
   find nothing held wait for one check rather than each starting their own. Each worker
   holds its own.
+* **A held check is renewed before it lapses** for a reader that asks: :func:`renewal_due` says it
+  is past half its window, and :func:`renew` runs the next one after that reader is answered.
+  Nothing older than the window is ever answered.
+* **A save that calls** :func:`forget` drops it, so the next read in this process checks again. The
+  saves of a workspace's settings (``api/workspaces.py``), model keys (``api/user_api_keys.py``) and
+  channels (``api/channels.py`` and Auto's channel tools) drop its own check; the saves of the install's
+  settings (``api/system_settings.py``), stored keys and push answer (``api/mobile_push.py``) drop every
+  workspace's. A change to what a probe reads that does not call it, and a save made in another process,
+  is seen when the held check lapses, within the window.
 * **The detail** is the finding's sentence in the request's language. The local edition adds
   where the probe reached and how long it took (``localhost:5432 · 12 ms``); SaaS never
   shows a host or a latency. A fix is shown only on an item that needs setting up.
@@ -23,7 +32,7 @@ import threading
 import time
 from concurrent.futures import Future, wait
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Sequence, Tuple
 from uuid import UUID
 
@@ -79,6 +88,7 @@ class HeldChecks:
     def __init__(self, ttl_seconds: int) -> None:
         self._held: TTLCache = TTLCache(maxsize=HELD_WORKSPACES, ttl=ttl_seconds)
         self._lock = threading.Lock()
+        self._forgotten = 0  # a check begun before something was forgotten is never held after it
         self._checking = tuple(threading.Lock() for _ in range(CHECK_STRIPES))
 
     def checking(self, workspace_id: UUID) -> threading.Lock:
@@ -90,10 +100,26 @@ class HeldChecks:
         with self._lock:
             return self._held.get(str(workspace_id))
 
-    def put(self, workspace_id: UUID, checked: Checked) -> None:
-        """Hold the workspace's check, replacing the one before."""
+    def began(self) -> int:
+        """Taken before a check runs and given to ``put`` with what it found."""
         with self._lock:
-            self._held[str(workspace_id)] = checked
+            return self._forgotten
+
+    def put(self, workspace_id: UUID, checked: Checked, began: Optional[int] = None) -> None:
+        """Hold the workspace's check, replacing the one before, unless a check was forgotten since
+        ``began``: what it found may be from before the save."""
+        with self._lock:
+            if began is None or began == self._forgotten:
+                self._held[str(workspace_id)] = checked
+
+    def forget(self, workspace_id: Optional[UUID] = None) -> None:
+        """Drop the workspace's check, or every workspace's when none is named."""
+        with self._lock:
+            self._forgotten += 1
+            if workspace_id is None:
+                self._held.clear()
+            else:
+                self._held.pop(str(workspace_id), None)
 
 
 # Module-level so a test can start from nothing.
@@ -177,9 +203,37 @@ def render(checked: Checked, locale: str, show_where: Optional[bool] = None) -> 
 
 
 def _check_and_hold(workspace_id: UUID) -> Checked:
+    began = held.began()
     checked = check(workspace_id)
-    held.put(workspace_id, checked)
+    held.put(workspace_id, checked, began)
     return checked
+
+
+def forget(workspace_id: Optional[UUID] = None) -> None:
+    """Something a probe reads was saved: this process's next read of the workspace's readiness checks
+    again. With no workspace, every workspace's (a setting or a key of the whole install)."""
+    held.forget(workspace_id)
+
+
+def renewal_due(workspace_id: UUID) -> bool:
+    """Whether the workspace's held check is past half its window; False when none is held."""
+    checked = held.get(workspace_id)
+    if checked is None:
+        return False
+    return datetime.now(timezone.utc) - checked.checked_at >= timedelta(seconds=check_window() / 2)
+
+
+def renew(workspace_id: UUID) -> None:
+    """Check every item and hold the check, while the held one is still answered to others. Nothing when a
+    check of the workspace is running or has just run."""
+    checking = held.checking(workspace_id)
+    if not checking.acquire(blocking=False):
+        return
+    try:
+        if renewal_due(workspace_id):
+            _check_and_hold(workspace_id)
+    finally:
+        checking.release()
 
 
 def check_now(workspace_id: UUID, locale: str, show_where: Optional[bool] = None) -> Dict[str, Any]:

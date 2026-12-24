@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 from services.activity_service import ActivityService
 
@@ -18,6 +18,11 @@ from services.activity_service import ActivityService
 _ATTENTION_STATUSES = {"failed", "error"}
 _ACTIVE_STATUSES = {"running", "pending"}
 _DONE_STATUSES = {"completed"}
+
+# The snapshot's counts, each by its name in ``ActivityService.get_stats``.
+_COUNTS = {"working_now": "working_now", "completed": "completed_today", "needs_attention": "needs_attention",
+           "channels_live": "channels_live"}
+_UNREAD = "could not be read just now"  # what the snapshot says in place of a count the stats could not read
 
 _FEED_SCAN_LIMIT = 50
 _MAX_LISTED = 8
@@ -35,16 +40,17 @@ def _name(item: Dict[str, Any]) -> str:
     return (item.get("name") or "").strip() or "(untitled)"
 
 
-def _state_hash(items: List[Dict[str, Any]]) -> str:
-    """Stable digest of the workspace's item states.
+def _state_hash(items: List[Dict[str, Any]], unread: Sequence[str] = ()) -> str:
+    """Stable digest of the workspace's item states, and of the counts that could not be read.
 
     Canonical projection = sorted ``type:id:status`` triples. Independent of
     feed order and free of any generation timestamp, so equal state → equal
-    hash; a status flip or a new/removed item changes it.
+    hash; a status flip or a new/removed item changes it. So does an ``unread``
+    count: the digest that says so is not served once the count can be read again.
     """
     projection = sorted(
         f"{it.get('type')}:{it.get('id')}:{it.get('status')}" for it in items
-    )
+    ) + [f"unread:{name}" for name in unread]
     blob = json.dumps(projection, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -55,7 +61,8 @@ def build_digest_snapshot(
     """Build the plain-language snapshot + state_hash for a workspace.
 
     Pure aggregation over ActivityService — no LLM, no cache. The endpoint
-    (S9) turns this into prose and caches it by ``state_hash``.
+    (S9) turns this into prose and caches it by ``state_hash``. A count the
+    stats could not read is said to be unread, never left out or told as 0.
     """
     svc = ActivityService(db, workspace_id)
     stats = svc.get_stats(period=period)
@@ -77,19 +84,27 @@ def build_digest_snapshot(
 
     snapshot = {
         "period": period,
-        "counts": {
-            "working_now": stats.get("working_now", 0),
-            "completed": stats.get("completed_today", 0),
-            "needs_attention": stats.get("needs_attention", 0),
-            "channels_live": stats.get("channels_live", 0),
-        },
+        "counts": {name: stats.get(key, _UNREAD) for name, key in _COUNTS.items()},
         "needs_attention": needs_attention[:_MAX_LISTED],
         "active": active[:_MAX_LISTED],
         "recent_completions": recent_completions[:_MAX_LISTED],
         "needs_attention_count": len(needs_attention),
-        "state_hash": _state_hash(items),
+        "state_hash": _state_hash(items, [name for name, key in _COUNTS.items() if key not in stats]),
     }
     return snapshot
+
+
+def _work_said(working: Any, done: Any) -> str:
+    """What is running and what completed; each count that could not be read is named, and the other still said."""
+    running_read, done_read = isinstance(working, int), isinstance(done, int)
+    items = f"{working} item{'s' if working != 1 else ''} working now"
+    if running_read and done_read:
+        return f"{items}, {done} completed." if working or done else "Nothing is running right now."
+    if running_read:
+        running = f"{items}." if working else "Nothing is running right now."
+        return f"{running} How much was completed {_UNREAD}."
+    completed = f"{done} completed." if done_read else f"How much was completed {_UNREAD}."
+    return f"How much work is running {_UNREAD}. {completed}"
 
 
 def render_fallback_digest(snapshot: Dict[str, Any]) -> str:
@@ -97,17 +112,7 @@ def render_fallback_digest(snapshot: Dict[str, Any]) -> str:
     fallback when the LLM is unavailable (S9)."""
     counts = snapshot.get("counts", {})
     attention = snapshot.get("needs_attention", [])
-    parts: List[str] = []
-
-    working = counts.get("working_now", 0)
-    done = counts.get("completed", 0)
-    if working or done:
-        parts.append(
-            f"{working} item{'s' if working != 1 else ''} working now, "
-            f"{done} completed."
-        )
-    else:
-        parts.append("Nothing is running right now.")
+    parts: List[str] = [_work_said(counts.get("working_now"), counts.get("completed"))]
 
     if attention:
         first = attention[0]

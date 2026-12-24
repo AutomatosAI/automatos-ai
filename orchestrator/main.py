@@ -19,9 +19,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from core.auth.super_admin import require_super_admin
 import uvicorn
-import time
+import re
 from datetime import datetime, timezone
-from collections import defaultdict, deque
 
 if TYPE_CHECKING:  # annotations only: the boot report and what the leader's seeds did
     from core.models.bootstrap import BootstrapReport
@@ -55,7 +54,7 @@ from api.workflow_templates import router as workflow_templates_router
 from api.workflow_recipes import router as workflow_recipes_router, webhook_router as recipe_webhook_router
 from api.webhooks import router as general_webhooks_router
 from api.marketplace import router as marketplace_router
-from api.documents import router as documents_router
+from api.documents import MAX_UPLOAD_BYTES, router as documents_router
 from api.teams import router as teams_router  # PRD-158: Teams entity
 from api.cache import router as cache_router
 from api.system import router as system_router
@@ -188,7 +187,11 @@ from api.dashboard_integration import (
 from core.observability.otel import (
     FASTAPI_TELEMETRY, instrument_app, instrument_libraries, with_tracing,
 )
-from core.route_tree import route_template  # PRD-262 US-008: API stats key by the full template
+from core.middleware.api_stats import ApiStatsMiddleware, api_call_stats
+from core.middleware.compression import add_compression
+from core.middleware.declared_body import DeclaredBodyLimitMiddleware
+from core.middleware.response_headers import ResponseHeadersMiddleware
+from core.middleware.unhandled_errors import UnhandledErrorMiddleware
 from core.utils.logging_adapter import install_request_context_logging
 from core.monitoring.request_context import RequestContextMiddleware  # PRD-282 US-301
 
@@ -196,20 +199,6 @@ from core.monitoring.request_context import RequestContextMiddleware  # PRD-282 
 from core.monitoring.automatos_logging import setup_logging
 setup_logging(service="automatos-backend")
 logger = logging.getLogger(__name__)
-
-# API Tracking (in-memory, last 100 calls per endpoint)
-KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
-api_call_stats = defaultdict(lambda: {
-    "call_count": 0,
-    "total_time": 0,
-    "avg_time": 0,
-    "min_time": float('inf'),
-    "max_time": 0,
-    "recent_times": deque(maxlen=100),
-    "error_count": 0,
-    "last_called": None,
-    "status_codes": defaultdict(int)
-})
 
 def _seed_social_starters_where_on() -> bool:
     """PRD-251B: a social starter that shipped after a workspace turned Socials on (the photo
@@ -388,12 +377,10 @@ def _trust_gate() -> None:
     """
     PRD-123 Pattern #2: Trust gate between Phase 1 and Phase 2.
 
-    Verifies core infrastructure is ready before loading extensions.
-    Raises TrustGateError if any check fails (captured by run_stage as 'failed').
+    Verifies the database answers before loading extensions, at whichever address the app
+    was given: DATABASE_URL, or the POSTGRES_* settings alone.
+    Raises TrustGateError when it doesn't (captured by run_stage as 'failed').
     """
-    failures: list[str] = []
-
-    # Check 1: Database reachable
     try:
         from sqlalchemy import text as _tg_text
         db = SessionLocal()
@@ -402,16 +389,8 @@ def _trust_gate() -> None:
         finally:
             db.close()
     except Exception as e:
-        failures.append(f"database unreachable: {e}")
-
-    # Check 2: Critical config present
-    if not config.DATABASE_URL:
-        failures.append("DATABASE_URL not configured")
-
-    if failures:
-        msg = "; ".join(failures)
-        logger.warning("Trust gate FAILED — running in degraded mode: %s", msg)
-        raise TrustGateError(msg)
+        logger.exception("Trust gate FAILED — running in degraded mode: database unreachable")
+        raise TrustGateError(f"database unreachable: {e}") from e
 
     logger.info("Trust gate PASSED — proceeding to Phase 2 extensions")
 
@@ -939,38 +918,24 @@ else:
         "Set OPENROUTER_API_KEY on the API service to unblock pilot users."
     )
 
-# PRD-242 S1: unhandled errors become a JSON 500 INSIDE the CORS layer. Starlette
-# wraps later-added middleware OUTSIDE earlier ones, so this must be registered
-# BEFORE CORSMiddleware: a 500 minted by the global handler (ServerErrorMiddleware,
-# outermost) carries no Access-Control-Allow-Origin and the browser reports every
-# backend crash as "TypeError: Failed to fetch" instead of the real status.
-from core.observability.error_response import json_500_for_unhandled_errors
-app.middleware("http")(json_500_for_unhandled_errors)
-
-# CORS middleware - use centralized config
-# Parse and clean CORS origins (handle comma-separated list with whitespace)
-cors_origins = [origin.strip() for origin in config.CORS_ALLOW_ORIGINS.split(",") if origin.strip()]
-logger.info(f"🌐 CORS configured with allowed origins: {cors_origins}")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    # traceparent/tracestate (PRD-256 O2a): a browser that starts a trace can continue it here.
-    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Workspace-ID", "X-Request-ID",
-                   "X-Automatos-Cloud-Review-Token", "traceparent", "tracestate"],
-    expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID", *ROOM_HEADERS],
-)
+# ── Middleware (core/middleware/). Starlette wraps later-added middleware OUTSIDE earlier ones,
+# so what is added first sits closest to the routes and answers through everything below it.
+#
+# PRD-242 S1: unhandled errors become a JSON 500 INSIDE the CORS layer: a 500 made by the global
+# handler (ServerErrorMiddleware, outermost) carries no Access-Control-Allow-Origin and the browser
+# reports every backend crash as "TypeError: Failed to fetch" instead of the real status.
+app.add_middleware(UnhandledErrorMiddleware)
+# Gzip for a caller that reads it, next to the routes, where a JSON body is still one piece. The
+# token streams and the files that are compressed already go out as they are.
+add_compression(app)
 
 # PRD-38.4: Widget SDK middleware
 from api.widgets.cors import WidgetCORSMiddleware
 from api.widgets.rate_limit import WidgetRateLimitMiddleware
 
-app.add_middleware(WidgetCORSMiddleware)
 app.add_middleware(WidgetRateLimitMiddleware)
 from core.security.client_ip import TrustedClientAddressMiddleware  # noqa: E402
-app.add_middleware(TrustedClientAddressMiddleware)  # outermost so far: the widget limiter sees the caller
+app.add_middleware(TrustedClientAddressMiddleware)  # outside the widget limiter, which then sees the caller
 
 # Requests a minute from one address (PRD-174 F040, PRD-293 US-202): slowapi, its number read on
 # every request; it limits while the policy plane enforces or once a value is set on Limits.
@@ -987,6 +952,8 @@ install_picture_safe_validation(app)  # PRD-310: no validation error repeats a p
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10MB
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50MB
 UPLOAD_PATHS = ("/api/documents/upload", "/api/admin/plugins/upload", "/api/documents/templates/upload", "/api/knowledge/graph/import")
+# A session's deliverable, sent by its CLI host: the claim tells the host files may be this big.
+SESSION_FILE_PATH = re.compile(r"/api/v1/cli-hosts/[^/]+/tasks/[^/]+/files")
 # PRD-242 S3: the brand logo is capped at 2 MB by the route; the transport cap
 # stays just above it so an oversized multipart body is refused before the
 # parser spools it (a 50 MB bucket for a 2 MB file is 25x wasted churn). The
@@ -1025,66 +992,43 @@ def _body_limit_for(path: str) -> int:
     for prefix, limit in PATH_BODY_LIMITS.items():
         if path.startswith(prefix):
             return limit
+    if SESSION_FILE_PATH.fullmatch(path):
+        return MAX_UPLOAD_BYTES
     return MAX_UPLOAD_SIZE if any(path.startswith(p) for p in UPLOAD_PATHS) else MAX_BODY_SIZE
 
 
 # PRD-261 W-C1 (M4): on the capped upload paths the body is counted as it arrives (413 past the cap,
 # 411 with no length or chunking) before FastAPI parses it. A chunked body on any other path is
-# counted too, against the limit limit_request_body holds a declared Content-Length to on that path.
+# counted too, against the limit DeclaredBodyLimitMiddleware holds a declared Content-Length to there.
 from core.security.body_limit import CappedBodyMiddleware
 app.add_middleware(CappedBodyMiddleware, limits=PATH_BODY_LIMITS, chunked_limit_for=_body_limit_for)
 
+app.add_middleware(DeclaredBodyLimitMiddleware, limit_for=_body_limit_for)
 
-@app.middleware("http")
-async def limit_request_body(request, call_next):
-    from starlette.responses import JSONResponse
-    content_length = request.headers.get("content-length")
-    limit = _body_limit_for(request.url.path)
-    if content_length:
-        try:
-            if int(content_length) > limit:
-                return JSONResponse(status_code=413, content={"detail": "Payload too large"})
-        except ValueError:
-            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
-    return await call_next(request)
+# CORS, outside the limits above: a browser on another origin can read their 413 and 429, and a
+# preflight is answered before any of them runs.
+# Parse and clean CORS origins (handle comma-separated list with whitespace)
+cors_origins = [origin.strip() for origin in config.CORS_ALLOW_ORIGINS.split(",") if origin.strip()]
+logger.info(f"🌐 CORS configured with allowed origins: {cors_origins}")
+CORS_PREFLIGHT_MAX_AGE_SECONDS = 2 * 60 * 60  # the longest Chrome keeps a preflight's answer
 
-# Security headers middleware
-DEFAULT_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'"
-FRAME_ANCESTORS_NONE = "frame-ancestors 'none'"
-DEFAULT_SRC_NONE = "default-src 'none'"
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    # traceparent/tracestate (PRD-256 O2a): a browser that starts a trace can continue it here.
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Workspace-ID", "X-Request-ID",
+                   "X-Automatos-Cloud-Review-Token", "traceparent", "tracestate"],
+    expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID", *ROOM_HEADERS],
+    max_age=CORS_PREFLIGHT_MAX_AGE_SECONDS,
+)
+# Outside CORSMiddleware: on its paths its answer is the one that counts, a storefront's preflight
+# included. So it is outside the limits too, and a request they refuse has had its origin looked up
+# first, as its preflight has (the answer is kept a minute per origin).
+app.add_middleware(WidgetCORSMiddleware)
 
-
-def content_security_policy(route_policy: Optional[str]) -> str:
-    """The app's CSP for a response: a route's own policy is kept, never overwritten.
-
-    Routes that serve stored files (theme files, generated images, widget attachments) set
-    ``sandbox`` so a file opened as a page runs nothing; the app only adds what the route's
-    policy leaves out: ``default-src 'none'`` in front when it names no ``default-src`` (so a
-    bare ``sandbox`` still loads nothing), and ``frame-ancestors 'none'`` at the end when it
-    does not already say who may frame it.
-    """
-    policy = (route_policy or "").strip().rstrip("; ")
-    if not policy:
-        return DEFAULT_CONTENT_SECURITY_POLICY
-    if "default-src" not in policy:
-        policy = f"{DEFAULT_SRC_NONE}; {policy}"
-    if "frame-ancestors" not in policy:
-        policy = f"{policy}; {FRAME_ANCESTORS_NONE}"
-    return policy
-
-
-@app.middleware("http")
-async def add_security_headers(request, call_next):
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), geolocation=()"
-    response.headers["Content-Security-Policy"] = content_security_policy(
-        response.headers.get("Content-Security-Policy"))
-    if config.ENVIRONMENT == "production":
-        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
-    return response
+app.add_middleware(ResponseHeadersMiddleware)
 
 # Install the logging context filter (the request's context comes from RequestContextMiddleware, below)
 install_request_context_logging()
@@ -1093,52 +1037,7 @@ install_request_context_logging()
 instrument_app(app)
 instrument_libraries()   # PRD-256 O2a: SQL, Redis, outbound HTTP and AWS spans under each request
 
-@app.middleware("http")
-async def api_tracking_middleware(request, call_next):
-    """Track API calls and response times"""
-    # Skip tracking for websockets, static files, and OPTIONS (CORS preflight)
-    if request.url.path.startswith(("/ws/", "/static/", "/docs", "/openapi.json")) or request.method == "OPTIONS":
-        return await call_next(request)
-    
-    start_time = time.time()
-    status_code = 500  # Default to error
-    
-    try:
-        response = await call_next(request)
-        status_code = response.status_code
-        return response
-    except Exception as e:
-        logger.error("Error in request %s (its path, redacted, is the line's own field): %s", request.method, e)
-        raise
-    finally:
-        # Calculate response time
-        response_time = (time.time() - start_time) * 1000  # in ms
-        # Use route template (e.g. /api/agents/{agent_id}) instead of raw path,
-        # and collapse unmatched paths so scanner 404s cannot exhaust the cap.
-        try:
-            route_path = route_template(request.scope)  # with include prefixes (PRD-262 US-008)
-            method = request.method if request.method in KNOWN_METHODS else "OTHER"
-            endpoint = f"{method} {route_path or 'unmatched'}"
-
-            # Cap stats dict size to prevent unbounded memory growth
-            if endpoint not in api_call_stats and len(api_call_stats) > 500:
-                pass  # Skip tracking but don't suppress the response
-            else:
-                stats = api_call_stats[endpoint]
-                stats["call_count"] += 1
-                stats["total_time"] += response_time
-                stats["avg_time"] = stats["total_time"] / stats["call_count"]
-                stats["min_time"] = min(stats["min_time"], response_time)
-                stats["max_time"] = max(stats["max_time"], response_time)
-                stats["recent_times"].append(response_time)
-                stats["last_called"] = datetime.now().isoformat()
-                stats["status_codes"][status_code] += 1
-
-                if status_code >= 400:
-                    stats["error_count"] += 1
-        except Exception:
-            pass  # Never let stats tracking break the response
-
+app.add_middleware(ApiStatsMiddleware)  # what GET /api/health/endpoints shows
 
 # Include API routers
 app.include_router(agents_router)
@@ -1272,9 +1171,9 @@ except Exception as e:
     logger.warning(f"Prometheus metrics disabled: {e}")
 
 # PRD-282 US-301: the request's id, method, path and workspace for its logs, its span and its
-# X-Request-ID header. Plain ASGI and added last, AFTER setup_metrics: its Prometheus
-# middleware runs the rest of the app in a task of its own, so this one must sit outside it
-# for uvicorn's access line to carry the request's id. Outermost of the app's own middleware.
+# X-Request-ID header. Plain ASGI and added last, AFTER setup_metrics: the outermost of the app's
+# own middleware, so its values are set in uvicorn's task and the access line carries the request's
+# id. Set inside a BaseHTTPMiddleware (the app's rate limit is one) they would not reach it.
 app.add_middleware(RequestContextMiddleware)
 
 # AlertManager webhook ingest → infrastructure_alerts table

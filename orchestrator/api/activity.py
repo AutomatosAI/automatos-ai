@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from core.models.core import Agent, BoardTask
 from modules.proactive.locale import request_locale
 from services.activity_schedule_reader import ScheduleForReader
-from services.activity_service import ActivityService
+from services.activity_service import ActivityService, unread_counts
 from services.digest_feedback import STATE_HASH_MAX_LENGTH, rater_of, rating_of, record_rating
 from services.digest_service import generate_digest
 from services.needs_you import Answers, needs_you
@@ -297,7 +297,11 @@ def get_board_stats(
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return board-level stats for dashboard widgets (status, priority, types, workload)."""
+    """Return board-level stats for dashboard widgets (status, priority, types, workload).
+
+    Every figure counts the same tickets: the period's, in one of the board's columns (``BOARD_STATUSES``), so the
+    types and the priorities each add up to ``total_tasks``.
+    """
     try:
         days = BOARD_PERIOD_DAYS.get(period, BOARD_DEFAULT_DAYS)
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -305,6 +309,7 @@ def get_board_stats(
         base_q = db.query(BoardTask).filter(
             BoardTask.workspace_id == ctx.workspace_id,
             BoardTask.created_at >= cutoff,
+            BoardTask.status.in_(BOARD_STATUSES),
         )
 
         status_map = dict(_counts_by(base_q, BoardTask.status))
@@ -336,11 +341,15 @@ def get_activity_stats(
 
     A plain ``def``: every open Command Centre polls this over a synchronous
     session, which on the event loop froze it (F105). ``needs_attention`` is
-    the Needs-you number for this viewer (PRD-252 R5).
+    the Needs-you number for this viewer (PRD-252 R5). A count that cannot be
+    read fails the answer: it is never shown as 0.
     """
     try:
         svc = ActivityService(db, ctx.workspace_id)
-        return svc.get_stats(period=period, answers=answers_of(db, ctx))
+        stats = svc.get_stats(period=period, answers=answers_of(db, ctx))
+        if unread := unread_counts(stats):
+            raise RuntimeError(f"not read: {', '.join(unread)}")
+        return stats
     except Exception as e:
         logger.error("Activity stats error: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch activity stats") from e

@@ -21,10 +21,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 
+from core.middleware.unhandled_errors import UnhandledErrorMiddleware
 from core.observability.error_response import (
     INTERNAL_ERROR_DETAIL,
     MAX_REQUEST_ID_LEN,
-    json_500_for_unhandled_errors,
     safe_request_id,
 )
 
@@ -35,7 +35,7 @@ ORIGIN = "http://localhost:3000"
 def _app(convert_inside_cors: bool) -> FastAPI:
     app = FastAPI()
     if convert_inside_cors:
-        app.middleware("http")(json_500_for_unhandled_errors)
+        app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=[ORIGIN], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
     @app.get("/boom")
@@ -103,9 +103,8 @@ def _is_call_named(node, attr: str) -> bool:
 
 def test_main_registers_the_converter_before_cors_middleware():
     converter = _top_level_statement_index(
-        lambda n: isinstance(n, ast.Expr)
-        and isinstance(n.value, ast.Call)
-        and any(isinstance(a, ast.Name) and a.id == "json_500_for_unhandled_errors" for a in n.value.args)
+        lambda n: _is_call_named(n, "add_middleware")
+        and any(isinstance(a, ast.Name) and a.id == "UnhandledErrorMiddleware" for a in n.value.args)
     )
     cors = _top_level_statement_index(
         lambda n: _is_call_named(n, "add_middleware")

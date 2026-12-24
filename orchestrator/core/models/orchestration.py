@@ -143,6 +143,8 @@ class OrchestrationRun(Base):
             f"state IN ({', '.join(repr(s.value) for s in RunState)})",
             name="ck_orchestration_runs_state",
         ),
+        # The coordinator's tick reads runs by state in every workspace, the newest completed ones first.
+        Index("ix_orchestration_runs_state", "state", text("created_at DESC")),
         {"extend_existing": True},
     )
 

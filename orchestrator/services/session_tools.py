@@ -679,6 +679,11 @@ SESSION_TOOLS: Tuple[SessionTool, ...] = (
 ) + tuple(SessionTool(**spec) for spec in GROUP_TOOL_SPECS)  # F329/#942: the owner-chosen groups' tools
 
 _BY_NAME: Mapping[str, SessionTool] = {t.name: t for t in SESSION_TOOLS}
+# Every spelling of a tool (its name, its action, what else it runs) and the tool's name. Two tools can share
+# a spelling: the first in the list has it, so the later ones are written first.
+_BY_SPELLING: Mapping[str, str] = {
+    spelling: t.name for t in reversed(SESSION_TOOLS) for spelling in (t.name, t.action, *t.also_runs)
+}
 
 
 def tool_names() -> Tuple[str, ...]:
@@ -698,13 +703,7 @@ def equivalent_of(mentioned: Any) -> Optional[str]:
     action; in a session the same work is ``submit_report``. The table already
     holds both spellings, so the mapping is derived, never a second list to keep
     in step."""
-    key = str(mentioned or "").strip()
-    if not key:
-        return None
-    for tool in SESSION_TOOLS:
-        if key in (tool.name, tool.action, *tool.also_runs):
-            return tool.name
-    return None
+    return _BY_SPELLING.get(str(mentioned or "").strip())
 
 
 def definitions() -> Tuple[Dict[str, Any], ...]:

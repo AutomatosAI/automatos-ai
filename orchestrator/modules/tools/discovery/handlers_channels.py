@@ -34,6 +34,13 @@ CHANNEL_NOT_CONNECTED = "The channel could not be connected. Try again in a mome
 CHANNEL_NOT_CHANGED = "The channel connection could not be changed. Try again in a moment."
 
 
+def _forget_readiness(workspace_id: UUID) -> None:
+    """Drop the workspace's held readiness check once a change is committed: it reads the channel's status."""
+    from services.readiness import service as readiness
+
+    readiness.forget(workspace_id)
+
+
 def _row_dict(r, effective_status: str) -> Dict[str, Any]:
     return {
         "id": str(r.id),
@@ -201,6 +208,7 @@ async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, A
         with changes_to(db, "channel_connections", id=str(channel_id)):
             db.execute(text(f"UPDATE channel_connections SET {assignments} WHERE id = :id"), bind)  # noqa: S608 — columns named above
         db.commit()
+        _forget_readiness(workspace_id)
         return {"success": True, "status": "updated", "channel_id": str(channel_id)}
     except Exception as exc:
         db.rollback()
@@ -231,6 +239,7 @@ async def start_channel(db: Session, workspace_id: UUID, params: Dict[str, Any])
                 {"id": str(channel_id)},
             )
         db.commit()
+        _forget_readiness(workspace_id)
         from channels.polling import apply_polling_change
 
         await apply_polling_change(str(channel_id))
@@ -262,6 +271,7 @@ async def stop_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
                 {"id": str(channel_id)},
             )
         db.commit()
+        _forget_readiness(workspace_id)
         from channels.polling import apply_polling_change
 
         await apply_polling_change(str(channel_id))

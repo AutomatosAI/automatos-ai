@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 os.environ.setdefault("POSTGRES_USER", "test")
 os.environ.setdefault("POSTGRES_PASSWORD", "test")
@@ -356,3 +356,35 @@ def test_global_system_agent_absent_from_fleet(global_system_mix, new_session):
     ids = {e["agent_id"] for e in result["agents"]}
     assert ids == {global_system_mix["normal"]}
     assert global_system_mix["global_cto"] not in ids
+
+
+def _statements(session, workspace_id):
+    """What one read of the fleet runs against the database."""
+    seen, bind = [], session.get_bind()
+
+    def record(_conn, _cursor, statement, *_args):
+        seen.append(statement)
+
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        get_fleet_state(session, workspace_id)
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+    return seen
+
+
+def test_the_long_columns_stay_in_the_database(seeded, new_session):
+    """The fleet reads its rows without their prompts, results and plans, and never goes back for one row's."""
+    s = new_session()
+    seen = _statements(s, seeded["ws_main"])
+    s.close()
+
+    for table, shown, long_ones in (
+        ("agents", "name", ("custom_persona_prompt", "semantic_embedding", "description")),
+        ("board_tasks", "title", ("description", "raw_prompt", "result", "planning_data")),
+        ("orchestration_tasks", "title", ("description",)),
+    ):
+        reads = [sql for sql in seen if f"{table}.{shown} AS" in sql]
+        assert len(reads) == 1, table
+        assert not [column for column in long_ones if any(f"{table}.{column} AS" in sql for sql in seen)], table
+        assert not [sql for sql in seen if f"WHERE {table}.id = " in sql], table

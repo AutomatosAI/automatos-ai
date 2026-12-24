@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.utils.timestamps import utc_iso
+
 logger = logging.getLogger(__name__)
 
 RUN_NOW_LIMIT = "heartbeat_run_now"
@@ -73,7 +75,7 @@ def _error_message(status: Any, checks: Any) -> Optional[str]:
 def run_entry(row: Any) -> Dict[str, Any]:
     """One run in both shapes the routes give it (see the module)."""
     checks = _checks_of(row.findings)
-    when = row.created_at.isoformat() if row.created_at else None
+    when = utc_iso(row.created_at)
     return {
         "id": row.id, "status": row.status, "findings": checks, "actions_taken": row.actions_taken,
         "tokens_used": row.tokens_used, "cost": row.cost, "created_at": when,

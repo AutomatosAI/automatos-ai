@@ -17,9 +17,8 @@ The audit at PRD-142 §4 named the referencer set to verify
 
 * ``init_database.py`` only lists ``knowledge_nodes``/``knowledge_edges``
   in a critical-tables verification dict — never writes them.
-* ``core/services/analytics_engine.py`` issues SELECT-only ``COUNT(*)``
-  reads against ``knowledge_nodes`` for the learning-tile metric — no
-  writes.
+* ``core/services/analytics_engine.py`` neither reads nor writes
+  ``knowledge_nodes``: its learning figures are fixed zeros.
 * ``api/system.py`` and ``api/execution_history.py`` consume those
   read-only metrics — no direct SQL on ``knowledge_nodes``/``_edges``.
 * ``modules/memory/storage/knowledge_system.py`` *defines* the
