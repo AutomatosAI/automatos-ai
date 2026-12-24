@@ -170,6 +170,16 @@ def test_a_refused_statement_leaves_the_rest_of_the_page_to_load(paid, new_sessi
     assert db.execute(text("SELECT 1")).scalar() == 1
 
 
+def test_a_chat_that_reads_the_schedule_still_gives_its_connection_back(paid, new_session, ws):
+    from core.database.read_release import release_if_read_only
+    from services.schedule_state import schedule_states
+
+    db = new_session()
+    schedule_states(db, ws, [NS(id=1, schedule_config=DAILY)])
+
+    assert release_if_read_only(db) is True
+
+
 def test_fifty_playbooks_ask_once_for_their_runs(paid, new_session, ws, engine):
     for n in range(50):
         _playbook(new_session, ws, f"p{n:02}", runs=("failed",) * 3)

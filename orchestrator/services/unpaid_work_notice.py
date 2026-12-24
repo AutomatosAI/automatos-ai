@@ -4,7 +4,7 @@ The three timers (Playbook schedules, scheduled tasks and check-ins) ask :func:`
 place of the credit rule itself. It answers as the rule does, and the first refusal of an outage sends the
 workspace one notice. What may be paid for is the rule's alone (``services.credits.routing``).
 
-The memory is one set for the process, ready again once any timer finds the work allowed, which also marks the
+The memory is the process's own, ready again once any timer finds the work allowed, which also marks the
 workspace's unread notice read: it is no longer true. A process that has not told the workspace (another web worker,
 or one just started) sends nothing while the notice is still unread. If a restart during an outage loses the memory
 and the old notice stays unread, the next outage may send nothing.
@@ -39,6 +39,8 @@ _SENDING = text("SELECT pg_try_advisory_xact_lock(hashtext(:event), hashtext(:ws
 
 # The workspaces already told of the outage they are in.
 _told: Set[str] = set()
+# Those whose notice, this worker's or another's, is still to be marked read once the work is allowed.
+_to_clear: Set[str] = set()
 
 
 def background_allowed_or_say(db: Any, workspace_id: Any) -> bool:
@@ -50,11 +52,18 @@ def background_allowed_or_say(db: Any, workspace_id: Any) -> bool:
     from services.credits.routing import background_allowed
 
     allowed = background_allowed(db, workspace_id)
-    if not allowed:
-        _say_once(str(workspace_id))
-    elif str(workspace_id) in _told and _mark_read(str(workspace_id)):  # any other allowed run costs nothing
+    if allowed:
         _told.discard(str(workspace_id))
+        _clear(str(workspace_id))
+    else:
+        _say_once(str(workspace_id))
     return allowed
+
+
+def _clear(workspace_id: str) -> None:
+    """Marks the notice read, once, if there is one to clear: any other allowed run costs nothing."""
+    if workspace_id in _to_clear and _mark_read(workspace_id):
+        _to_clear.discard(workspace_id)
 
 
 def _mark_read(workspace_id: str) -> bool:
@@ -85,6 +94,7 @@ def _say_once(workspace_id: str) -> None:
         if not editions.current().billing:
             return
         _told.add(workspace_id)
+        _to_clear.add(workspace_id)
         send_soon(_send(workspace_id), what=EVENT_TYPE)
     except Exception:  # noqa: BLE001 — a notice never stops or starts a run
         _told.discard(workspace_id)
@@ -112,8 +122,8 @@ async def _send(workspace_id: str) -> None:
         finally:
             db.close()
         if workspace_id not in _told:  # the credit came back while this was being sent
-            if not _mark_read(workspace_id):
-                _told.add(workspace_id)  # for the next allowed check to try again
+            _to_clear.add(workspace_id)
+            _clear(workspace_id)
         elif sent.get("undelivered"):
             _told.discard(workspace_id)
     except Exception:  # noqa: BLE001 — a notice never stops or starts a run

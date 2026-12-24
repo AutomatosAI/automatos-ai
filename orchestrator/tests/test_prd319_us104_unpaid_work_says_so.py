@@ -52,6 +52,7 @@ def credit(monkeypatch):
     monkeypatch.setattr(routing, "workspace_funding", lambda db, ws, *, background=False: routing.Funding(
         routing.FUNDED_BY_CREDITS, spendable=state.background if background else state.foreground))
     monkeypatch.setattr(unpaid_work_notice, "_told", set())
+    monkeypatch.setattr(unpaid_work_notice, "_to_clear", set())
     return state
 
 
@@ -165,6 +166,39 @@ def test_a_recovery_whose_write_failed_is_tried_again(credit, new_session, ws, m
     _on_the_loop(_playbook_timer, new_session, ws)
 
     assert len(_notices(new_session, ws)) == 2
+
+
+def test_a_clean_up_that_fails_does_not_silence_the_next_outage(credit, new_session, ws, monkeypatch):
+    """Sent only outside the app, the notice leaves no unread row to speak for the next outage."""
+    from core.services.notification_dispatcher import NotificationDispatcher
+
+    sent = []
+
+    async def outside_only(self, **notice):
+        sent.append(notice["title"])
+        return {"dispatched": ["telegram"]}
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", outside_only)
+    monkeypatch.setattr(unpaid_work_notice, "_mark_read", lambda _ws: False)
+    for allowed in (False, True, False):
+        credit.allowed = allowed
+        _on_the_loop(_playbook_timer, new_session, ws)
+
+    assert len(sent) == 2
+
+
+def test_a_worker_that_left_the_sending_to_another_still_clears_the_notice(credit, new_session, ws):
+    s = new_session()
+    s.execute(unpaid_work_notice._SENDING, {"ws": ws, "event": unpaid_work_notice.EVENT_TYPE})  # the other worker
+    _on_the_loop(_playbook_timer, new_session, ws)
+    s.execute(text("INSERT INTO notifications (workspace_id, event_type, title) "
+                   "VALUES (CAST(:w AS uuid), :e, 'theirs')"), {"w": ws, "e": unpaid_work_notice.EVENT_TYPE})
+    s.commit()
+
+    credit.allowed = True
+    _on_the_loop(_playbook_timer, new_session, ws)
+
+    assert s.execute(unpaid_work_notice._UNREAD, {"ws": ws, "event": unpaid_work_notice.EVENT_TYPE}).first() is None
 
 
 def test_a_worker_leaves_the_notice_to_the_one_already_sending_it_and_looks_again(
