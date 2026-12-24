@@ -12,7 +12,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -73,6 +73,30 @@ def enqueue_now(kind: str, payload: Dict[str, Any], **options: Any) -> Optional[
         return queued
     finally:
         db.close()
+
+
+# What a tick asks before it claims anything: the kinds with a job due (a closed workspace's jobs are
+# never claimed, so they never count), and the kinds with a running job whose lease has run out.
+# ``statement_timestamp()`` is the moment of this one read, and unlike ``clock_timestamp()`` the
+# index on (status, run_at) can use it.
+_WAITING = text("""
+    SELECT j.kind, FALSE AS lapsed
+    FROM jobs.jobs j LEFT JOIN workspaces w ON w.id = j.workspace_id
+    WHERE j.status = 'queued' AND j.run_at <= statement_timestamp()
+      AND (j.workspace_id IS NULL OR w.deleted_at IS NULL)
+    GROUP BY j.kind
+    UNION ALL
+    SELECT kind, TRUE FROM jobs.jobs
+    WHERE status = 'running' AND lease_until < statement_timestamp()
+    GROUP BY kind
+""")
+
+
+def waiting(db: Any) -> Tuple[FrozenSet[str], bool]:
+    """The kinds with a job due now, and whether any running job's lease has run out. One read and no
+    lock, so a worker with nothing to do asks this instead of trying a claim for every kind."""
+    rows = db.execute(_WAITING).all()
+    return frozenset(kind for kind, lapsed in rows if not lapsed), any(lapsed for _, lapsed in rows)
 
 
 # A kind's claims take turns (a transaction-scoped advisory lock), so each sees the last one's

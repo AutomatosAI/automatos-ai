@@ -295,7 +295,6 @@ def _run(monkeypatch, llm, offered, db_session=None, prompt="Draft the reply.") 
     async def _no_hints(self, *_a, **_k):
         return None
 
-    monkeypatch.setattr(af, "get_monitoring_service", lambda: NS(record_agent_execution=lambda **kw: None))
     monkeypatch.setattr("modules.tools.tool_router.get_tools_for_agent_async",
                         AsyncMock(side_effect=lambda **kw: [dict(schema) for schema in offered]))
     monkeypatch.setattr(af.AgentFactory, "_inject_composio_hints", _no_hints)

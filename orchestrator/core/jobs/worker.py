@@ -1,11 +1,11 @@
 """The worker loop (PRD-276 §6.3): claim due jobs, run their handlers, renew leases, record outcomes.
 
-PRD-161's dispatch loop, generalised to any registered kind. Each tick sweeps expired leases, then
-claims, for each kind, as many jobs as the kind's concurrency leaves room for in this process, and
-runs each as its own task. A running job's lease is renewed every third of its length; a handler that
-raises is logged, recorded, and its job goes back in the queue at the kind's next delay, or dead.
-Database work runs off the event loop. Wave 1a polls (``JOBS_POLL_SECONDS``); with no kind
-registered a tick does nothing at all.
+PRD-161's dispatch loop, generalised to any registered kind. Each tick asks which kinds have a job
+due, sweeps expired leases if there are any, then claims, for each due kind, as many jobs as the
+kind's concurrency leaves room for in this process, and runs each as its own task. A running job's
+lease is renewed every third of its length; a handler that raises is logged, recorded, and its job
+goes back in the queue at the kind's next delay, or dead. Database work runs off the event loop.
+Wave 1a polls (``JOBS_POLL_SECONDS``); with no kind registered a tick does nothing at all.
 """
 from __future__ import annotations
 
@@ -85,13 +85,18 @@ class JobWorker:
         return sum(len(tasks) for tasks in self._inflight.values())
 
     async def tick(self) -> int:
-        """One pass: sweep, then claim and start what fits. Answers how many jobs it started."""
+        """One pass: sweep lapsed leases, then claim and start what fits. One read first says which kinds
+        have anything to do, so an idle worker costs the database one question a tick, not a claim per
+        kind. Answers how many jobs it started."""
         kinds = registered()
         if not kinds:
             return 0
-        await asyncio.to_thread(on_own_session, queue.sweep_expired)
+        due, lapsed = await asyncio.to_thread(on_own_session, queue.waiting)
+        if lapsed:
+            await asyncio.to_thread(on_own_session, queue.sweep_expired)
+            due, _ = await asyncio.to_thread(on_own_session, queue.waiting)  # a swept job may be due at once
         started = 0
-        for kind in kinds:
+        for kind in (k for k in kinds if k in due):
             spec = kind_of(kind)
             room = spec.concurrency - len(self._inflight[kind])
             jobs = await asyncio.to_thread(on_own_session, queue.claim, spec, self.worker_id, room) if room > 0 else []

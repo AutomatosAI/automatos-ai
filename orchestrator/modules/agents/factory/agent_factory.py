@@ -84,11 +84,6 @@ def _mark_active(db: Session, db_agent: Any) -> None:
 
 # Lazy imports (avoid circular deps)
 
-def get_monitoring_service():
-    from core.services.monitoring_service import get_monitoring_service as _get_monitor
-    return _get_monitor()
-
-
 def get_unified_tool_executor(db_session: Session, workspace_dir: str = "/tmp/automatos_workspace"):
     from modules.tools import UnifiedToolExecutor
     return UnifiedToolExecutor(db_session, workspace_dir=workspace_dir)
@@ -1633,17 +1628,6 @@ class AgentFactory:
                             agent_runtime.memory = agent_runtime.memory[-20:]
 
                         agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
-
-                        # Record monitoring
-                        monitoring = get_monitoring_service()
-                        monitoring.record_agent_execution(
-                            agent_id=agent_runtime.agent_id,
-                            agent_name=agent_runtime.metadata.name,
-                            task=prompt[:100],
-                            execution_time_ms=execution_time * 1000,
-                            tokens_used=tokens_used,
-                            success=True,
-                        )
 
                         return {
                             "status": "success",
