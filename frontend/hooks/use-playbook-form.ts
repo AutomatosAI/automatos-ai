@@ -278,13 +278,14 @@ async function saveAndSay(
   send: () => Promise<unknown>,
   words: SaveWords,
   keep: (answer: SaveAnswer['recipe']) => void,
+  stillThisForm: () => boolean,
   onSuccess?: Saved,
 ): Promise<void> {
   try {
     const result = (await send()) as SaveAnswer | null
-    keep(result?.recipe)
+    if (stillThisForm()) keep(result?.recipe)
     toast(words.done, { description: words.doneText(data.name) })
-    onSuccess?.(result?.recipe?.schedule_config?.webhook_id)
+    if (stillThisForm()) onSuccess?.(result?.recipe?.schedule_config?.webhook_id)
   } catch (err: unknown) {
     toast.error(words.failed, { description: failureText(err, words.fallback) })
   }
@@ -346,13 +347,8 @@ export function usePlaybookForm(open = true): UsePlaybookFormReturn {
         return
       }
       setIsSubmitting(true)
-      const stillThisForm = sinceNow()
       try {
-        await saveAndSay(
-          data, send, words,
-          (answer) => { if (stillThisForm()) keep(answer) },
-          (webhookId) => { if (stillThisForm()) onSuccess?.(webhookId) },
-        )
+        await saveAndSay(data, send, words, keep, sinceNow(), onSuccess)
       } finally {
         setIsSubmitting(false)
       }
