@@ -2,10 +2,10 @@
 
 /**
  * PRD-293 US-112, US-407 — the list shape of Settings → Channels: Connected (each stored channel on a served
- * platform, its account and state, Test and Disconnect), Available (each served platform with no channel, and
- * Connect, which opens its form in place) and, when there is one, No longer available (a stored channel on a
- * platform the server no longer serves, said in words, and Remove). A failed read never reaches here: the
- * section frame shows the failed card.
+ * platform, its account and state, Start when it is stopped, Test and Disconnect), Available (each served platform
+ * with no channel, and Connect, which opens its form in place) and, when there is one, No longer available (a stored
+ * channel on a platform the server no longer serves, said in words, and Remove). A failed read never reaches here:
+ * the section frame shows the failed card.
  */
 import Link from 'next/link'
 
@@ -18,7 +18,7 @@ import { AddToSlack } from './add-to-slack'
 import { ChannelActionButtons } from './channel-actions'
 import type { ChannelGroups } from './channel-groups'
 import { ChannelListRow, openChannelHref } from './channel-list-row'
-import { offersReconnect, removedInSlack, storedPlatformName } from './channel-platforms'
+import { isStopped, offersReconnect, removedInSlack, storedPlatformName } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import {
   ALL_CONNECTED, AVAILABLE_ANCHOR, AVAILABLE_LINE, AVAILABLE_TITLE, CONNECT, CONNECTED_LINE, CONNECTED_TITLE,
@@ -61,7 +61,7 @@ function ConnectedCard({ groups, readOnly }: Pick<ChannelListProps, 'groups' | '
                 actions={readOnly ? undefined : (
                   <ChannelActionButtons
                     channelId={channel.id} name={name} served addToSlack={offersReconnect(platform, channel)}
-                    testable={!removedInSlack(channel)}
+                    startable={isStopped(channel)} testable={!removedInSlack(channel)}
                   />
                 )}
               />

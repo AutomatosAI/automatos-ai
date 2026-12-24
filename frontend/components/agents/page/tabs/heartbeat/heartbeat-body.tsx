@@ -15,7 +15,7 @@ import { LastResult } from './last-result'
 import type { HeartbeatReads } from './use-heartbeat-load'
 
 export function HeartbeatBody({ agentId, canEdit, reads }: { agentId: number; canEdit: boolean; reads: HeartbeatReads }) {
-  const { load, last, retry, setLast } = reads
+  const { load, last, retry, readLastAgain } = reads
   if (load.state === 'loading') {
     return <TabColumns main={<HeartbeatCard><p className="text-sm text-muted-foreground">{LOADING}</p></HeartbeatCard>} side={null} />
   }
@@ -36,7 +36,7 @@ export function HeartbeatBody({ agentId, canEdit, reads }: { agentId: number; ca
       agentId={agentId}
       loaded={load.config}
       last={last}
-      onResult={setLast}
+      onRan={readLastAgain}
     />
   )
 }

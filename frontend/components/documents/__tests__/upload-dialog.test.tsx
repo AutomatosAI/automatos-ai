@@ -8,21 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const upload = vi.hoisted(() => ({ mutateAsync: vi.fn(), isLoading: false }))
 vi.mock('framer-motion', () => ({
-  AnimatePresence: ({ children }: { children?: ReactNode }) => <>{children}</>,
   motion: { div: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
 }))
 vi.mock('@/hooks/use-document-api', () => ({ useUploadDocument: () => upload }))
-vi.mock('@/hooks/use-cloud-storage', () => ({
-  useCloudConnections: () => ({ data: [{ id: 7, app_name: 'GOOGLEDRIVE', status: 'active', sync_enabled: true, total_documents_synced: 0 }] }),
-}))
-vi.mock('../../team-multi-select', () => ({ TeamMultiSelect: () => null }))
+vi.mock('../team-multi-select', () => ({ TeamMultiSelect: () => null }))
 
-import { KnowledgeUploadModal } from '../knowledge-upload-modal'
-import { useDocumentUpload } from '../use-document-upload'
+import { useDocumentUpload } from '../sections/use-document-upload'
+import { UploadProviderModal } from '../upload-provider-modal'
 
 function Dialog() {
   const { uploadFiles } = useDocumentUpload()
-  return <KnowledgeUploadModal open onClose={vi.fn()} onUpload={uploadFiles} />
+  return <UploadProviderModal open onClose={vi.fn()} onUpload={uploadFiles} />
 }
 
 const file = (name: string) => new File(['text'], name)
@@ -41,13 +37,12 @@ afterEach(() => {
 })
 
 describe('the upload dialog', () => {
-  it('takes files dropped on it or chosen, says which kinds, and names the storages as the Library does', () => {
+  it('takes files dropped on it or chosen, says which kinds, and where they are kept', () => {
     render(<Dialog />)
     expect(screen.getByRole('button', { name: 'Choose Files' })).toBeInTheDocument()
     expect(screen.getByText('Supports PDF, DOCX, TXT, MD, XLSX, CSV, JSON, XML')).toBeInTheDocument()
-    expect(screen.getAllByRole('radio')).toHaveLength(2)
-    expect(screen.getByText('Automatos storage')).toBeInTheDocument()
-    expect(screen.getByText('Google Drive')).toBeInTheDocument()
+    expect(screen.getByText('Your documents are kept in Automatos storage')).toBeInTheDocument()
+    expect(screen.queryByRole('radio')).toBeNull()
   })
 
   it('uploads each file dropped on it, one after another, and says when it is done', async () => {
@@ -55,6 +50,7 @@ describe('the upload dialog', () => {
     await drop(file('a.pdf'), file('b.pdf'))
     expect(upload.mutateAsync.mock.calls.map(([sent]) => sent.file.name)).toEqual(['a.pdf', 'b.pdf'])
     expect(await screen.findByText('Upload Complete!')).toBeInTheDocument()
+    expect(screen.getByText('Your documents have been uploaded to Automatos storage')).toBeInTheDocument()
   })
 
   it('does not say it is done when a file fails, and can be tried again', async () => {

@@ -30,6 +30,7 @@ import { apiClient } from '@/lib/api-client'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { formatAbsoluteDate as formatDate, formatRelative } from '@/lib/format-relative'
+import { formatFileSize } from '@/lib/utils'
 import { type PlanTier } from '@/components/admin/workspace-plan-select'
 // PRD-265 US-007: the plan column is the plan dropdown plus the "Business checkout link"
 // action. It keeps the dropdown's name here, so the console body below is unchanged.
@@ -71,18 +72,6 @@ interface ListResponse {
 // ===================================================================
 // Helpers
 // ===================================================================
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let i = 0
-  let n = bytes
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024
-    i++
-  }
-  return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
 
 function stateBadge(w: WorkspaceRow) {
   if (w.deleted_at) {
@@ -288,7 +277,7 @@ function AdminWorkspacesConsole() {
           loading={loading}
           stats={[
             { label: 'Total workspaces', value: total, icon: Building2, iconColor: 'text-primary' },
-            { label: 'Storage (visible page)', value: formatBytes(totalStorage), icon: HardDrive, iconColor: 'text-[hsl(var(--info))]' },
+            { label: 'Storage (visible page)', value: formatFileSize(totalStorage), icon: HardDrive, iconColor: 'text-[hsl(var(--info))]' },
             { label: 'Agents (visible page)', value: totalAgents, icon: Users, iconColor: 'text-[hsl(var(--agent))]' },
             {
               label: 'Disabled / Deleted',
@@ -461,7 +450,7 @@ function AdminWorkspacesConsole() {
                         {w.documents_count}
                       </td>
                       <td className="px-2 py-2.5 text-right tabular-nums whitespace-nowrap">
-                        {formatBytes(w.storage_bytes)}
+                        {formatFileSize(w.storage_bytes)}
                       </td>
                       <td className="px-2 py-2.5 text-right tabular-nums">
                         {w.chats_count}

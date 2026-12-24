@@ -56,58 +56,6 @@ export function useTooltip(id: string): TooltipData | null {
 }
 
 /**
- * Hook for accessing multiple tooltips at once
- * 
- * @param ids - Array of tooltip IDs
- * @returns Map of ID to tooltip data
- * 
- * @example
- * ```tsx
- * const tooltips = useTooltips([
- *   'agents.roster.create_button',
- *   'agents.roster.search',
- *   'agents.roster.filter'
- * ])
- * 
- * <HelpTooltip {...tooltips['agents.roster.create_button']} />
- * ```
- */
-export function useTooltips(ids: string[]): Record<string, TooltipData | null> {
-  return useMemo(() => {
-    const result: Record<string, TooltipData | null> = {}
-    
-    for (const id of ids) {
-      result[id] = useTooltip(id)
-    }
-    
-    return result
-  }, [ids.join(',')])
-}
-
-/**
- * Hook for getting all tooltips for a specific page
- * 
- * @param page - Page name (e.g., "agents", "workflows", "knowledge")
- * @returns All tooltips for that page
- * 
- * @example
- * ```tsx
- * const agentTooltips = usePageTooltips('agents')
- * // Returns all tooltips under "agents" key
- * ```
- */
-export function usePageTooltips(page: string): Record<string, any> | null {
-  return useMemo(() => {
-    if (page in tooltipsData) {
-      return (tooltipsData as any)[page]
-    }
-    
-    console.warn(`No tooltips found for page: ${page}`)
-    return null
-  }, [page])
-}
-
-/**
  * Utility function to check if tooltip exists
  * 
  * @param id - Tooltip ID

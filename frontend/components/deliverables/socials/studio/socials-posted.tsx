@@ -8,6 +8,7 @@
  */
 import { useState } from 'react'
 
+import { ErrorState } from '@/components/shared/error-state'
 import { useSocialChannels } from '@/hooks/use-socials-composer'
 import { useSocialPlans } from '@/hooks/use-socials-plans'
 import { useSocialPosted } from '@/hooks/use-socials-results'
@@ -15,6 +16,7 @@ import type { SocialPostedPost } from '@/lib/socials-results-types'
 import { FORMAT_FILTERS, NOTHING_POSTED, numbersLine, receiptLabel, wentOutLabel } from './posted-model'
 import type { GoTo } from './studio-route'
 
+export const POSTED_FAILED = 'Could not load what went out'
 const SELECT = 'h-[38px] rounded-md border border-input bg-background px-2 text-sm'
 
 function PostedRow({ post, onOpen }: { post: SocialPostedPost; onOpen: () => void }) {
@@ -65,6 +67,8 @@ export function SocialsPosted({ planId, go }: { planId: string | null; go: GoTo 
       </div>
       {posted.isLoading ? (
         <p className="m-0 text-sm text-muted-foreground">Loading what went out…</p>
+      ) : posted.isError && !posted.data ? (
+        <ErrorState title={POSTED_FAILED} error={posted.error} onRetry={() => void posted.refetch()} />
       ) : posts.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground">{NOTHING_POSTED}</p>
       ) : (

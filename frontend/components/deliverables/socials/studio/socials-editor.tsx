@@ -20,6 +20,7 @@
  * leaves its own copy of that line out (`hideNoTime`).
  */
 import { useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import type { Workspace } from '@/components/workspace-provider'
 import type { SocialPost } from '@/lib/api-client'
@@ -42,7 +43,7 @@ import { EditorPreviewColumn } from './editor-preview-column'
 import { submitNote, submitRenders, unsavedFileChanges, type SubmitInput } from './editor-submit'
 import { EditorWhenCard } from './editor-when-card'
 import {
-  editorTargets, givenFields, isOwnFilePost, postFields, slidesOf, slotChanged, slotInput, videoSlotsOf, withChannelTicked, withFormat,
+  editorTargets, footageAskedAnew, givenFields, isOwnFilePost, postFields, slidesOf, slotChanged, slotInput, videoSlotsOf, withChannelTicked, withFormat,
   withProposal, withSlides, withStory,
 } from './editor-model'
 import { SocialsEditorActivity } from './socials-editor-activity'
@@ -60,6 +61,8 @@ export const NEW_POST_STEPS = 'Write a brief, choose the look and check the chan
 export const OWN_FILE_STEPS = 'Your file is the post, so there is nothing to render: tick the channels, check each one in the preview, then Submit for approval.'
 /** PRD-251C (US-C303): a picture of your own is cropped to each channel's shape by a render. */
 export const OWN_STILL_STEPS = "Your picture is the post: tick the channels. Render preview crops it to each one's shape (no render minutes) so you can check each; Submit for approval crops it too and sends it to be approved."
+/** The brief changed, but the template its AI footage fills could not be read: saving now would leave the old footage for good. */
+export const TEMPLATE_NOT_READ = "Not saved yet: this post's AI footage follows its brief, and its template could not be read. Try again in a moment, or pick another template."
 
 interface SocialsEditorProps {
   role: Workspace['role']
@@ -85,6 +88,8 @@ export function SocialsEditor({ role, post, go }: SocialsEditorProps) {
   const footage = useSocialFootageSources(draft.format !== 'text')
   const chosen = templates.data?.find((t) => t.id === draft.templateId) ?? null
   const imageSlots = chosen?.image_slots ?? []
+  // null: the post has a template, but it is not in the list (loading, failed, or not offered any more).
+  const savedSlots = draft.templateId && !chosen ? null : chosen?.footage_slots ?? []
   const photoSpots = useMemo(() => photoSpotsOf(chosen), [chosen])
   const calls = useEditorCalls()
   const [needs, setNeeds] = useState<string | null>(null)  // F378: what the last redraft asked of the owner
@@ -94,11 +99,17 @@ export function SocialsEditor({ role, post, go }: SocialsEditorProps) {
 
   const payload = (): EditorSave => ({
     postId: post?.id ?? created.current,
-    fields: postFields(draft, chosen?.footage_slots ?? [], imageSlots),
+    fields: postFields(draft, savedSlots, imageSlots),
     targets: editorTargets(draft),
     slot: slotChanged(post, draft.slot) ? slotInput(draft.slot) : undefined,
     onCreated: (saved) => { created.current = saved.id },
   })
+  // Every action that saves first. A changed brief waits for the template's slots, or its footage would keep the old prompts.
+  const saving = (run: (save: EditorSave) => void) => {
+    if (savedSlots !== null || !footageAskedAnew(draft)) return run(payload())
+    toast.error(TEMPLATE_NOT_READ)
+    void templates.refetch()
+  }
   const opened = {
     onSuccess: (saved: SocialPost) => (post ? undefined : go({ post: saved.id })),
     // F254: a try that failed after creating the post opens that post, as it now is.
@@ -140,9 +151,9 @@ export function SocialsEditor({ role, post, go }: SocialsEditorProps) {
         submitNote={submitNote(submit)}
         onTitle={(title) => setDraft((d) => ({ ...d, title }))}
         onBack={() => go({ view: 'calendar', post: null })}
-        onSave={() => calls.save.mutate(payload(), opened)}
-        onRender={() => calls.render.mutate({ ...payload(), video: draft.format === 'video' }, opened)}
-        onSubmit={() => calls.submit.mutate({ ...payload(), render: submitRenders(submit) }, opened)}
+        onSave={() => saving((save) => calls.save.mutate(save, opened))}
+        onRender={() => saving((save) => calls.render.mutate({ ...save, video: draft.format === 'video' }, opened))}
+        onSubmit={() => saving((save) => calls.submit.mutate({ ...save, render: submitRenders(submit) }, opened))}
         extra={post && <DeletePostButton post={post} role={role} onDeleted={() => go({ view: 'calendar', post: null })} />}
       />
       {!post && <Hint>{NEW_POST_STEPS}</Hint>}
@@ -168,11 +179,11 @@ export function SocialsEditor({ role, post, go }: SocialsEditorProps) {
             <EditorLookCard
               templates={templates.data ?? []} loading={templates.isLoading} chosen={draft.templateId} onPick={pickTemplate} busy={mediaBusy}
               photoSpots={photoSpots} look={draft.look} onLook={(look) => setDraft((d) => ({ ...d, look }))}
-              onUpload={(file, spot) => calls.upload.mutate({ ...payload(), file, spot }, opened)}
-              onLibrary={(item, spot) => calls.pick.mutate({ ...payload(), item, spot }, opened)}
+              onUpload={(file, spot) => saving((save) => calls.upload.mutate({ ...save, file, spot }, opened))}
+              onLibrary={(item, spot) => saving((save) => calls.pick.mutate({ ...save, item, spot }, opened))}
               ai={{
                 post, imageSlots, images: footage.data?.kinds.image, aiBusy: calls.aiMake.isLoading || calls.aiPick.isLoading,
-                onAiMake: (imageSlot, prompt) => calls.aiMake.mutate({ ...payload(), imageSlot, prompt }, opened),
+                onAiMake: (imageSlot, prompt) => saving((save) => calls.aiMake.mutate({ ...save, imageSlot, prompt }, opened)),
                 onAiPick: (slot, name) => post && calls.aiPick.mutate({ postId: post.id, slot, name }),
               }}
             />

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { motion } from 'framer-motion'
 import { 
@@ -15,7 +15,6 @@ import {
   Search,
   Filter,
   Eye,
-  Download,
   Trash2,
   MoreVertical,
   ChevronRight,
@@ -38,10 +37,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { FigureLine } from '@/components/shared/figure-line'
+import { useDebouncedValue } from '@/components/workspace/gallery-view/use-debounced-value'
 import { apiClient } from '@/lib/api-client'
-import { DeleteItemQuestion } from './delete-questions'
 import { extractedFigures } from './section-figures'
+
+// The delete takes the extracted copy, not the document's own text (api/knowledge_item_rows.py).
+const WHAT_A_DELETE_DOES =
+  'It is removed from this list. The document it was found in stays, and agents can still read that document. Processing the document again brings the item back.'
 
 // Knowledge type icons
 const knowledgeTypeIcons = {
@@ -86,6 +90,9 @@ interface KnowledgeItem {
   created_at: string
 }
 
+/** How long the person has stopped typing before the server is asked. */
+export const ITEM_SEARCH_DELAY_MS = 300
+
 /** The kinds the panel always offers; the server's own list, which can be empty or unread, adds to them. */
 const EXTRACTED_TYPES: ReadonlyArray<readonly [value: string, label: string]> = [
   ['table', 'Tables'],
@@ -112,9 +119,25 @@ interface KnowledgeStats {
   storage_used_mb: number
 }
 
+/** The start of what was extracted. A table's is its markdown, whose lines are kept; a formula's may be its title again. */
+function ItemSnippet({ item }: { readonly item: KnowledgeItem }) {
+  if (!item.content_snippet || item.content_snippet === item.title) return null
+  if (item.kb_type === 'table') {
+    return (
+      <pre className="bg-secondary/30 rounded p-2 mb-3 max-h-20 overflow-hidden text-xs font-mono">
+        {item.content_snippet}
+      </pre>
+    )
+  }
+  return <p className="text-sm text-muted-foreground line-clamp-2 mb-3">{item.content_snippet}</p>
+}
+
 export function MultimodalKnowledgePanel() {
   const [activeType, setActiveType] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const searchTerm = useDebouncedValue(searchQuery.trim(), ITEM_SEARCH_DELAY_MS)
+  /** Counts the reads of the list, so an older answer cannot replace a newer one. */
+  const lastRead = useRef(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   
@@ -131,10 +154,10 @@ export function MultimodalKnowledgePanel() {
     loadStats()
   }, [])
 
-  // Load items when type filter changes
+  // Load items when the type filter or the search changes
   useEffect(() => {
     loadKnowledgeItems()
-  }, [activeType, searchQuery])
+  }, [activeType, searchTerm])
 
   const loadKnowledgeTypes = async () => {
     try {
@@ -156,13 +179,15 @@ export function MultimodalKnowledgePanel() {
   }
 
   const loadKnowledgeItems = async () => {
+    lastRead.current += 1
+    const read = lastRead.current
     try {
       setLoading(true)
       setError(null)
       
       // Build search request body - query is REQUIRED by backend
       const searchRequest: any = {
-        query: searchQuery && searchQuery.trim() ? searchQuery.trim() : '*', // Use wildcard for "all"
+        query: searchTerm || '*', // Use wildcard for "all"
         limit: 50,
         use_semantic: true,
         use_fulltext: true,
@@ -184,17 +209,19 @@ export function MultimodalKnowledgePanel() {
         }
       })
       
+      if (read !== lastRead.current) return
       console.log('Knowledge search response:', response)
       
       // Response should have results array
       const items = response?.results || response || []
       setKnowledgeItems(Array.isArray(items) ? items : [])
     } catch (e: any) {
+      if (read !== lastRead.current) return
       console.error('Error loading knowledge items:', e)
       setError(e?.message || 'Failed to load knowledge items')
       setKnowledgeItems([]) // Set empty array on error
     } finally {
-      setLoading(false)
+      if (read === lastRead.current) setLoading(false)
     }
   }
 
@@ -246,15 +273,10 @@ export function MultimodalKnowledgePanel() {
     }
   }
 
-  const handleDownloadItem = async (item: KnowledgeItem) => {
-    // TODO: Implement download
-    console.log('Download item:', item)
-  }
-
   // Once the question is answered (PRD-315 8.5). A refusal is said, then keeps the question open.
   const handleDeleteItem = async (item: KnowledgeItem) => {
     try {
-      await apiClient.request(`/api/knowledge/items/${item.id}`, { method: 'DELETE' })
+      await apiClient.request(`/api/knowledge/items/${item.id}?type=${item.kb_type}`, { method: 'DELETE' })
     } catch (e: any) {
       toast.error(`${item.title} was not deleted`, { description: e?.message || 'Try again in a moment.' })
       throw e
@@ -265,7 +287,15 @@ export function MultimodalKnowledgePanel() {
 
   return (
     <div className="space-y-6">
-      <DeleteItemQuestion target={deleting} onClose={() => setDeleting(null)} onDelete={handleDeleteItem} />
+      {deleting && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setDeleting(null)}
+          title={`Delete ${deleting.title}?`}
+          description={WHAT_A_DELETE_DOES}
+          onConfirm={() => handleDeleteItem(deleting)}
+        />
+      )}
       {stats && <FigureLine label="Extracted from your documents, by kind" figures={extractedFigures(stats)} />}
 
       {/* Error Display */}
@@ -328,12 +358,12 @@ export function MultimodalKnowledgePanel() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {knowledgeItems.map((item, index) => {
-                const TypeIcon = getTypeIcon(item.knowledge_type)
-                const typeColor = getTypeColor(item.knowledge_type)
+                const TypeIcon = getTypeIcon(item.kb_type)
+                const typeColor = getTypeColor(item.kb_type)
                 
                 return (
                   <motion.div
-                    key={item.id}
+                    key={`${item.kb_type}-${item.id}`}
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.3, delay: index * 0.05 }}
@@ -348,7 +378,7 @@ export function MultimodalKnowledgePanel() {
                             <div className="flex-1 min-w-0">
                               <CardTitle className="text-base line-clamp-1">{item.title}</CardTitle>
                               <Badge variant="outline" className={`mt-1 ${typeColor}`}>
-                                {item.knowledge_type}
+                                {item.kb_type}
                               </Badge>
                             </div>
                           </div>
@@ -364,10 +394,6 @@ export function MultimodalKnowledgePanel() {
                                 <Eye className="w-4 h-4 mr-2" />
                                 View Details
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleDownloadItem(item)}>
-                                <Download className="w-4 h-4 mr-2" />
-                                Download
-                              </DropdownMenuItem>
                               <DropdownMenuItem 
                                 className="text-destructive"
                                 onClick={() => setDeleting(item)}
@@ -381,79 +407,13 @@ export function MultimodalKnowledgePanel() {
                       </CardHeader>
 
                       <CardContent onClick={() => handleViewItem(item)}>
-                        {/* Description */}
-                        {item.description && (
-                          <p className="text-sm text-muted-foreground line-clamp-2 mb-3">
-                            {item.description}
-                          </p>
-                        )}
-
-                        {/* Content Preview based on type */}
-                        {item.knowledge_type === 'table' && item.metadata?.preview && (
-                          <div className="bg-secondary/30 rounded p-2 mb-3 overflow-x-auto">
-                            {(() => {
-                              const preview = item.metadata.preview
-                              const lines = preview.split('\n').filter(line => line.trim())
-                              if (lines.length < 2) {
-                                return <div className="text-xs font-mono whitespace-pre">{preview.substring(0, 100)}...</div>
-                              }
-                              
-                              const headers = lines[0].split('|').map(h => h.trim()).filter(h => h)
-                              const rows = lines.slice(1, 3).map(line => 
-                                line.split('|').map(cell => cell.trim()).filter(cell => cell)
-                              )
-                              
-                              return (
-                                <div className="overflow-x-auto">
-                                  <table className="w-full text-xs border-collapse min-w-full">
-                                    <thead>
-                                      <tr className="border-b border-border">
-                                        {headers.map((header, i) => (
-                                          <th key={i} className="text-left p-1 font-medium bg-secondary/50 text-gray-200">{header}</th>
-                                        ))}
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {rows.map((row, i) => (
-                                        <tr key={i} className="border-b border-border">
-                                          {row.map((cell, j) => (
-                                            <td key={j} className="p-1 text-foreground/90">{cell}</td>
-                                          ))}
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              )
-                            })()}
-                          </div>
-                        )}
-
-                        {item.knowledge_type === 'formula' && item.metadata?.latex && (
-                          <div className="bg-secondary/30 rounded p-3 mb-3">
-                            <code className="text-xs text-pink-400">
-                              {item.metadata.latex.substring(0, 60)}...
-                            </code>
-                          </div>
-                        )}
-
-                        {item.knowledge_type === 'image' && item.metadata?.ai_description && (
-                          <div className="text-xs text-muted-foreground italic mb-3">
-                            "{item.metadata.ai_description.substring(0, 80)}..."
-                          </div>
-                        )}
+                        <ItemSnippet item={item} />
 
                         {/* Metadata */}
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                           <span>
                             {new Date(item.created_at).toLocaleDateString()}
                           </span>
-                          {item.source_document_id && (
-                            <span className="flex items-center">
-                              <FileText className="w-3 h-3 mr-1" />
-                              Doc #{item.source_document_id}
-                            </span>
-                          )}
                         </div>
                       </CardContent>
                     </Card>

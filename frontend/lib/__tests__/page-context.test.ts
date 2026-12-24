@@ -79,8 +79,8 @@ describe('page context wiring (source contracts)', () => {
     expect(src).toContain('pageContext')
   })
 
-  it('the request context type no longer carries userRole', () => {
-    const src = read('types/chat.ts')
+  it('the context both chats send carries no userRole', () => {
+    const src = read('lib/page-context.ts')
     expect(src).not.toContain('userRole')
   })
 

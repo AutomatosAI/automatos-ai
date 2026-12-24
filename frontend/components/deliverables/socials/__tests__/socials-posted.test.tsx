@@ -37,8 +37,8 @@ vi.mock('@/lib/api-client', () => {
 })
 
 import { apiClient } from '@/lib/api-client'
-import { SocialsPosted } from '@/components/deliverables/socials/studio/socials-posted'
-import { NO_NUMBERS, numbersLine } from '@/components/deliverables/socials/studio/posted-model'
+import { POSTED_FAILED, SocialsPosted } from '@/components/deliverables/socials/studio/socials-posted'
+import { NOTHING_POSTED, NO_NUMBERS, numbersLine } from '@/components/deliverables/socials/studio/posted-model'
 
 const api = apiClient as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -73,6 +73,16 @@ describe('Posted', () => {
     await waitFor(() => expect(api.listSocialPosted).toHaveBeenLastCalledWith({ planId: 'plan-1', channel: 'twitter', format: 'video' }))
     fireEvent.change(await screen.findByLabelText('Plan'), { target: { value: '' } })
     expect(go).toHaveBeenCalledWith({ plan: null })
+  })
+
+  it('says the read failed, never that nothing went out, and Try again reads it', async () => {
+    api.listSocialPosted.mockRejectedValueOnce(new Error('offline'))
+    renderPosted()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(POSTED_FAILED)
+    expect(screen.queryByText(NOTHING_POSTED)).toBeNull()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('listitem', { name: 'Three weeks to Lisbon' })).toBeInTheDocument()
   })
 
   it('says when the channels gave no numbers, and after which reading', () => {

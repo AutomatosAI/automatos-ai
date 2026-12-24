@@ -30,14 +30,6 @@ export function storedSwitch(on: boolean): string {
   return on ? ON_TEXT : OFF_TEXT
 }
 
-/**
- * The rows a reset of the category changes: each row with a default whose value differs from it. The server's
- * reset writes the default into every row that has one, and never touches a secret.
- */
-export function rowsReset(rows: readonly SystemSetting[]): readonly SystemSetting[] {
-  return rows.filter((row) => !row.is_sensitive && row.default_value !== null && (row.value ?? '') !== row.default_value)
-}
-
 /** A row's name in the reset's list: its label, else its key. */
 export function installRowLabel(row: SystemSetting): string {
   return INSTALL_ROW_LABELS[row.key] ?? row.key

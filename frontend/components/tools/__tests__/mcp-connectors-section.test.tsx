@@ -176,6 +176,23 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     })
   })
 
+  it('does not add a server under a name that is taken, and keeps what was typed', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+
+    render(<McpBlock />)
+    await screen.findByLabelText('Edit MCP wgercatalogue')
+    fireEvent.click(screen.getByText(PAGE_ADD))
+    fireEvent.change(screen.getByPlaceholderText('e.g. githubmcp'), { target: { value: 'WgerCatalogue' } })
+    fireEvent.change(screen.getByPlaceholderText('https://mcp.internal.corp/mcp'), {
+      target: { value: 'https://other.example.test/mcp' },
+    })
+    fireEvent.click(screen.getByText('Register MCP Server'))
+
+    expect(await screen.findByText('An MCP server named "wgercatalogue" is already registered. Use Edit on it to change it.')).toBeTruthy()
+    expect(putMock).not.toHaveBeenCalled()
+    expect((screen.getByPlaceholderText('https://mcp.internal.corp/mcp') as HTMLInputElement).value).toBe('https://other.example.test/mcp')
+  })
+
   it('opens Add empty after an Edit was closed', async () => {
     getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
 

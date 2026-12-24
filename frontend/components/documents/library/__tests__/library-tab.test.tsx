@@ -92,7 +92,7 @@ beforeEach(() => {
   view.studio = true
   Object.assign(cloud, {
     drives: [GOOGLE, DROPBOX], loading: false, error: null, refetch: vi.fn(), folders: [], files: [], filesError: null, readFiles: vi.fn(),
-    sync: vi.fn().mockResolvedValue(undefined), select: vi.fn().mockResolvedValue(undefined),
+    sync: vi.fn().mockResolvedValue({ job_id: 3, status: 'completed', message: 'Sync completed' }), select: vi.fn().mockResolvedValue(undefined),
   })
   Object.assign(server, {
     totals: { total: 2, chunks: 9, statuses: { processed: 2 } }, asked: [], countedFor: [],
@@ -183,6 +183,7 @@ describe('what a storage box did', () => {
     expect(screen.getByTitle('Password protected')).toHaveTextContent('Error')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync Folder' })) })
     expect(cloud.sync).toHaveBeenCalledWith(7)
+    expect(toastError).not.toHaveBeenCalled()
     choose('All documents')
     expect(listed()).toEqual(['prices.pdf', 'terms.pdf'])
   })
@@ -206,6 +207,13 @@ describe('what a storage box did', () => {
     expect(screen.queryByText('No files in this folder')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(cloud.readFiles).toHaveBeenCalledTimes(1)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync Folder' })) })
+    expect(toastError).toHaveBeenCalledWith('Could not sync Google Drive. Try again.')
+  })
+
+  it('tells the person when the server answers that the sync failed', async () => {
+    cloud.sync = vi.fn().mockResolvedValue({ job_id: 3, status: 'failed', message: 'The connection has expired' })
+    render(<Library start="drive-7" />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync Folder' })) })
     expect(toastError).toHaveBeenCalledWith('Could not sync Google Drive. Try again.')
   })

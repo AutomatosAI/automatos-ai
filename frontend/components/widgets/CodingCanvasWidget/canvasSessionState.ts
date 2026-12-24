@@ -4,9 +4,9 @@
  *
  * Pure fold of the validated canvas event stream (see `canvasEvents.ts`) into
  * the state the session panel renders: ordered turns beside the file tree, a
- * live session status, a monotonically-increasing `treeRefreshTick` the panel
- * watches to re-fetch the tree on agent file edits, and the pending permission
- * requests S4 turns into approval cards.
+ * live session status, the files the session has written (with a
+ * monotonically-increasing `treeRefreshTick`) that the tree and the editor
+ * follow, and the pending permission requests S4 turns into approval cards.
  *
  * Kept pure (no React, no I/O) so it is exhaustively unit-testable; the panel
  * feeds it events from the SSE stream and renders the result.
@@ -16,7 +16,6 @@ import {
   CanvasEventType,
   assistantText,
   toolCallData,
-  isTreeMutatingEvent,
   type CanvasEventEnvelope,
 } from './canvasEvents'
 
@@ -40,12 +39,21 @@ export interface CanvasPermissionRequest {
   path: string | null
 }
 
+/** A file edit the session has announced: it may still be waiting for approval, or be refused. */
+interface AnnouncedEdit {
+  toolId: string
+  path: string | null
+}
+
 export interface CanvasSessionUiState {
   status: CanvasSessionStatus
   error: string | null
   turns: CanvasTurnItem[]
   pendingPermissions: CanvasPermissionRequest[]
-  /** Bumped on every file-edit event; the panel re-fetches the tree when it changes. */
+  announcedEdits: AnnouncedEdit[]
+  /** Every file the session has written, in order. It only grows, so a reader can tell what is new. */
+  writtenFiles: string[]
+  /** Bumped for every written file; the panel reads the changes again when it moves. */
   treeRefreshTick: number
   /** Count of completed turns (result markers) — for "N turns" UI. */
   completedTurns: number
@@ -56,6 +64,8 @@ export const initialCanvasSessionState: CanvasSessionUiState = {
   error: null,
   turns: [],
   pendingPermissions: [],
+  announcedEdits: [],
+  writtenFiles: [],
   treeRefreshTick: 0,
   completedTurns: 0,
 }
@@ -75,6 +85,50 @@ function statusFromEvent(raw: unknown): CanvasSessionStatus | null {
   }
 }
 
+function withStatus(state: CanvasSessionUiState, ev: CanvasEventEnvelope): CanvasSessionUiState {
+  const next = statusFromEvent(ev.data.status)
+  if (next === null) return state
+  const failure = typeof ev.data.error === 'string' ? ev.data.error : state.error
+  const updated = { ...state, status: next, error: next === 'failed' ? failure : null }
+  return next === 'stopped' || next === 'failed' ? withAnnouncedWritten(updated) : updated
+}
+
+function withWritten(state: CanvasSessionUiState, edits: { path: string | null }[]): CanvasSessionUiState {
+  const paths = edits.flatMap(({ path }) => (path ? [path] : []))
+  return {
+    ...state,
+    writtenFiles: [...state.writtenFiles, ...paths],
+    treeRefreshTick: state.treeRefreshTick + edits.length,
+  }
+}
+
+/** Nothing runs any more: an edit whose result never came has been written, if it ever will be. */
+function withAnnouncedWritten(state: CanvasSessionUiState): CanvasSessionUiState {
+  if (state.announcedEdits.length === 0) return state
+  return withWritten({ ...state, announcedEdits: [] }, state.announcedEdits)
+}
+
+function withFileEdit(state: CanvasSessionUiState, ev: CanvasEventEnvelope): CanvasSessionUiState {
+  const { toolName, toolId, path } = toolCallData(ev)
+  const shown: CanvasSessionUiState = {
+    ...state,
+    turns: [...state.turns, { kind: 'file_edit', toolName, path }],
+  }
+  // With a tool id the edit is announced before it runs, and its result follows under that id.
+  // Without one (a ticket's session) it is reported once the file is written.
+  return toolId === null
+    ? withWritten(shown, [{ path }])
+    : { ...shown, announcedEdits: [...state.announcedEdits, { toolId, path }] }
+}
+
+function withToolResult(state: CanvasSessionUiState, ev: CanvasEventEnvelope): CanvasSessionUiState {
+  const { toolId } = toolCallData(ev)
+  const edit = state.announcedEdits.find((e) => e.toolId === toolId)
+  if (!edit) return state
+  const settled = { ...state, announcedEdits: state.announcedEdits.filter((e) => e !== edit) }
+  return ev.data.is_error === true ? settled : withWritten(settled, [edit])
+}
+
 /**
  * Fold one validated canvas event into the session UI state. Always returns a
  * NEW state object (immutable) so React re-renders cleanly.
@@ -84,17 +138,8 @@ export function reduceCanvasEvent(
   ev: CanvasEventEnvelope
 ): CanvasSessionUiState {
   switch (ev.event_type) {
-    case CanvasEventType.SessionStatus: {
-      const next = statusFromEvent(ev.data.status)
-      if (next === null) return state
-      const error =
-        next === 'failed' && typeof ev.data.error === 'string'
-          ? ev.data.error
-          : next === 'failed'
-            ? state.error
-            : null
-      return { ...state, status: next, error }
-    }
+    case CanvasEventType.SessionStatus:
+      return withStatus(state, ev)
 
     case CanvasEventType.AssistantText: {
       const text = assistantText(ev)
@@ -110,17 +155,11 @@ export function reduceCanvasEvent(
       }
     }
 
-    case CanvasEventType.FileEdit: {
-      const { toolName, path } = toolCallData(ev)
-      const bumped = isTreeMutatingEvent(ev)
-        ? state.treeRefreshTick + 1
-        : state.treeRefreshTick
-      return {
-        ...state,
-        turns: [...state.turns, { kind: 'file_edit', toolName, path }],
-        treeRefreshTick: bumped,
-      }
-    }
+    case CanvasEventType.FileEdit:
+      return withFileEdit(state, ev)
+
+    case CanvasEventType.ToolResult:
+      return withToolResult(state, ev)
 
     case CanvasEventType.PermissionRequest: {
       const req: CanvasPermissionRequest = {
@@ -136,11 +175,9 @@ export function reduceCanvasEvent(
       }
     }
 
-    case CanvasEventType.TurnComplete: {
-      return { ...state, completedTurns: state.completedTurns + 1 }
-    }
+    case CanvasEventType.TurnComplete:
+      return withAnnouncedWritten({ ...state, completedTurns: state.completedTurns + 1 })
 
-    case CanvasEventType.ToolResult:
     default:
       return state
   }
@@ -158,6 +195,16 @@ export function appendUserPrompt(
   const trimmed = text.trim()
   if (!trimmed) return state
   return { ...state, turns: [...state.turns, { kind: 'user', text: trimmed }] }
+}
+
+/** Take back the latest echo of a prompt that never reached the session. */
+export function removeUserPrompt(
+  state: CanvasSessionUiState,
+  text: string
+): CanvasSessionUiState {
+  const index = state.turns.map((t) => t.kind === 'user' && t.text === text.trim()).lastIndexOf(true)
+  if (index < 0) return state
+  return { ...state, turns: state.turns.filter((_, i) => i !== index) }
 }
 
 /** Resolve (drop) a pending permission request once approved/denied (S4). */

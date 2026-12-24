@@ -149,6 +149,14 @@ export function decide(
   }
 }
 
+/** Drop the card of a question the session no longer waits on (answered elsewhere, or ended). */
+export function removeCard(
+  state: DiffApprovalState,
+  requestId: string
+): DiffApprovalState {
+  return { ...state, cards: state.cards.filter((c) => c.requestId !== requestId) }
+}
+
 /** Toggle session-scoped auto-accept for edits. Does not retroactively resolve. */
 export function setAutoAccept(
   state: DiffApprovalState,

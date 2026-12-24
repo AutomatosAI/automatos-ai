@@ -1,17 +1,20 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import { GraphErrorBoundary } from '../graph'
+import {
+  UNMEASURED_COLOR, clusterColors, flowOf, indexedFiles, nodeColors, withFileHighlighted,
+  type ArchitectureData, type CallGraph, type Flow, type GraphType, type SymbolData, type ViewMode,
+} from './code-graph-flow'
 import ReactFlow, {
   Node,
-  Edge,
   Background,
   Controls,
   MiniMap,
   useNodesState,
   useEdgesState,
-  MarkerType,
   Panel,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
@@ -22,85 +25,33 @@ interface CodeGraphVisualizationProps {
   projectId?: number
 }
 
-interface CallGraphNode {
-  id: string
-  symbol: string
-  type: string
-  file: string
-  calls: string[]
-  calledBy: string[]
-}
-
-interface ArchitectureData {
-  communities: Array<{
-    cluster_id: number
-    size: number
-    files: string[]
-    members: Array<{ id: number; name: string; type: string; file: string }>
-  }>
-  hotspots: Array<{
-    id: number
-    name: string
-    file: string
-    fan_out: number
-    betweenness: number
-  }>
-  cycles: string[][]
-  metrics: Record<string, { mean: number; max: number }>
-  modularity_score: number
-}
-
-interface SelectedNodeData {
-  name: string
-  type: string
-  file: string
-  line?: number
-  signature?: string
-  docstring?: string
-  code_snippet?: string
-}
-
-// Automatos brand palette — orange primary with warm supporting tones
-const nodeColors = {
-  function: '#e8590c',   // brand orange
-  class: '#d97706',      // amber
-  method: '#c2410c',     // deep orange
-  import: '#b45309',     // warm brown
-  interface: '#ea580c',  // bright orange
-}
-
-// Cluster palette — brand-consistent warm tones
-const clusterColors = [
-  '#e8590c', '#d97706', '#c2410c', '#dc2626', '#ea580c',
-  '#b45309', '#f59e0b', '#f97316', '#ef4444', '#ca8a04',
-  '#a16207', '#e11d48', '#fb923c', '#fbbf24', '#78350f',
-]
-
-// Heatmap: green (low risk) → yellow → red (high risk)
-function heatmapColor(value: number, max: number): string {
-  const ratio = max > 0 ? Math.min(value / max, 1) : 0
-  if (ratio < 0.33) return `rgb(${Math.round(ratio * 3 * 255)}, 200, 80)`
-  if (ratio < 0.66) return `rgb(255, ${Math.round((1 - (ratio - 0.33) * 3) * 200)}, 60)`
-  return `rgb(255, ${Math.round((1 - ratio) * 100)}, 60)`
-}
+const NO_FLOW: Flow = { nodes: [], edges: [] }
 
 export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualizationProps) {
-  const [nodes, setNodes, onNodesChange] = useNodesState([])
+  const [nodes, setNodes, onNodesChange] = useNodesState<SymbolData>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null)
-  const [graphType, setGraphType] = useState<'calls' | 'imports' | 'extends'>('calls')
+  /** The call graph last asked for. A view, type or file choice draws it again without asking. */
+  const [callGraph, setCallGraph] = useState<CallGraph | null>(null)
+  const [graphType, setGraphType] = useState<GraphType>('all')
   const [depth, setDepth] = useState(2)
   const [direction, setDirection] = useState<'outgoing' | 'incoming' | 'both'>('outgoing')
   const [loading, setLoading] = useState(false)
 
   // PRD-62: Architecture overlay state
-  const [viewMode, setViewMode] = useState<'default' | 'clusters' | 'heatmap'>('default')
-  const [archData, setArchData] = useState<ArchitectureData | null>(null)
-  const [archLoading, setArchLoading] = useState(false)
+  const [viewMode, setViewMode] = useState<ViewMode>('default')
+  // The analysis reads the whole graph on the server: one read serves the views, the hotspots and the file tree.
+  const { data: archData, isFetching: archLoading, refetch: fetchArchitecture } = useQuery({
+    queryKey: ['code-graph-architecture', projectId],
+    queryFn: async () => (await apiClient.codegraphGetArchitecture(projectId!)) as ArchitectureData,
+    enabled: !!projectId,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
 
   // PRD-62: Code snippet panel state
-  const [selectedNode, setSelectedNode] = useState<SelectedNodeData | null>(null)
+  const [selectedNode, setSelectedNode] = useState<(SymbolData & { signature: string }) | null>(null)
   const [codePanelOpen, setCodePanelOpen] = useState(false)
 
   // Fullscreen state
@@ -108,7 +59,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
 
   // PRD-62: File tree sidebar state (US-018)
   const [fileTreeOpen, setFileTreeOpen] = useState(false)
-  const [fileTreeData, setFileTreeData] = useState<Array<{ file_path: string; language: string; lines_of_code: number; symbol_count?: number }>>([])
+  const fileTreeData = useMemo(() => indexedFiles(archData), [archData])
   const [fileFilter, setFileFilter] = useState('')
   const [highlightedFile, setHighlightedFile] = useState<string | null>(null)
 
@@ -120,57 +71,6 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isFullscreen])
-
-  // PRD-62: Fetch architecture data
-  const fetchArchitecture = useCallback(async () => {
-    if (!projectId) return
-    setArchLoading(true)
-    try {
-      const data = await apiClient.codegraphGetArchitecture(projectId)
-      setArchData(data)
-    } catch (err) {
-      console.error('Architecture fetch failed:', err)
-    } finally {
-      setArchLoading(false)
-    }
-  }, [projectId])
-
-  // PRD-62: Fetch file tree data
-  const fetchFileTree = useCallback(async () => {
-    if (!projectId) return
-    try {
-      const data = await apiClient.codegraphGetArchitecture(projectId)
-      if (data) {
-        // Extract file info from communities
-        const fileMap = new Map<string, { language: string; symbol_count: number; lines_of_code: number }>()
-        if (data.communities) {
-          data.communities.forEach((c: any) => {
-            c.members?.forEach((m: any) => {
-              if (m.file && !fileMap.has(m.file)) {
-                fileMap.set(m.file, { language: '', symbol_count: 0, lines_of_code: 0 })
-              }
-              if (m.file) {
-                const entry = fileMap.get(m.file)!
-                entry.symbol_count = (entry.symbol_count || 0) + 1
-              }
-            })
-          })
-        }
-        setFileTreeData(Array.from(fileMap.entries()).map(([fp, data]) => ({
-          file_path: fp, ...data
-        })).sort((a, b) => a.file_path.localeCompare(b.file_path)))
-      }
-    } catch (err) {
-      // Non-critical, silently fail
-    }
-  }, [projectId])
-
-  useEffect(() => {
-    if (projectId) {
-      fetchArchitecture()
-      fetchFileTree()
-    }
-  }, [projectId, fetchArchitecture, fetchFileTree])
 
   const fetchCallGraph = useCallback(async (symbol: string) => {
     if (!symbol || !project) return
@@ -184,138 +84,33 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
         direction,
       })
 
-      const flowNodes: Node[] = []
-      const flowEdges: Edge[] = []
-
-      // Build cluster lookup from architecture data
-      const nodeClusterMap: Record<string, number> = {}
-      const hotspotNames = new Set<string>()
-      const nodeMetrics: Record<string, number> = {}
-
-      if (archData) {
-        archData.communities.forEach((c) => {
-          c.members.forEach((m) => {
-            nodeClusterMap[m.name] = c.cluster_id
-          })
-        })
-        archData.hotspots.forEach((h) => hotspotNames.add(h.name))
-      }
-
-      if (data.nodes && Array.isArray(data.nodes)) {
-        data.nodes.forEach((node: any, index: number) => {
-          const symbolType = node.type || 'function'
-          const isRoot = node.symbol === symbol
-          const isHotspot = hotspotNames.has(node.name)
-
-          // Determine node color based on view mode
-          let bgColor = nodeColors[symbolType as keyof typeof nodeColors] || nodeColors.function
-          if (viewMode === 'clusters' && nodeClusterMap[node.name] !== undefined) {
-            bgColor = clusterColors[nodeClusterMap[node.name] % clusterColors.length]
-          } else if (viewMode === 'heatmap') {
-            const metric = nodeMetrics[node.name] || 0
-            const maxMetric = archData?.metrics?.fan_out?.max || 1
-            bgColor = heatmapColor(metric, maxMetric)
-          }
-
-          flowNodes.push({
-            id: node.symbol,
-            type: 'default',
-            data: {
-              label: (
-                <div className="text-center">
-                  {isHotspot && <span title="Hotspot">⚠️ </span>}
-                  {node.name}
-                  {viewMode === 'clusters' && nodeClusterMap[node.name] !== undefined && (
-                    <div className="text-[10px] opacity-70">
-                      Cluster {nodeClusterMap[node.name]}
-                    </div>
-                  )}
-                </div>
-              ),
-            },
-            position: {
-              x: isRoot ? 400 : (index % 3) * 300 + 100,
-              y: isRoot ? 300 : Math.floor(index / 3) * 150 + 50
-            },
-            style: {
-              background: bgColor,
-              color: 'white',
-              border: isRoot ? '3px solid #fff' : isHotspot ? '2px dashed #fbbf24' : '1px solid rgba(255,255,255,0.15)',
-              borderRadius: '8px',
-              padding: '12px',
-              minWidth: '150px',
-              fontSize: '12px',
-            },
-          })
-        })
-      }
-
-      // Create edges — highlight cycles in red
-      const cycleEdges = new Set<string>()
-      if (archData?.cycles) {
-        archData.cycles.forEach(cycle => {
-          for (let i = 0; i < cycle.length; i++) {
-            const next = cycle[(i + 1) % cycle.length]
-            cycleEdges.add(`${cycle[i]}->${next}`)
-          }
-        })
-      }
-
-      if (data.edges && Array.isArray(data.edges)) {
-        data.edges.forEach((edge: any) => {
-          const isCycle = cycleEdges.has(`${edge.from}->${edge.to}`)
-          const edgeColor = isCycle ? '#ef4444' :
-                           edge.type === 'extends' ? '#d97706' :
-                           edge.type === 'calls' ? '#e8590c' : '#f59e0b'
-
-          flowEdges.push({
-            id: `${edge.from}->${edge.to}`,
-            source: edge.from,
-            target: edge.to,
-            type: 'smoothstep',
-            animated: isCycle || edge.type === 'calls',
-            label: isCycle ? `${edge.type} (cycle)` : edge.type,
-            style: { stroke: edgeColor, strokeWidth: isCycle ? 3 : 2 },
-            markerEnd: {
-              type: MarkerType.ArrowClosed,
-              color: edgeColor,
-            },
-          })
-        })
-      }
-
-      setNodes(flowNodes)
-      setEdges(flowEdges)
+      setCallGraph(data as CallGraph)
     } catch (error) {
       console.error('Error fetching call graph:', error)
     } finally {
       setLoading(false)
     }
-  }, [project, depth, direction, setNodes, setEdges, archData, viewMode])
+  }, [project, depth, direction])
+
+  const flow = useMemo(
+    () => (callGraph ? flowOf(callGraph, archData, viewMode, graphType) : NO_FLOW),
+    [callGraph, archData, viewMode, graphType],
+  )
+  useEffect(() => {
+    setNodes(flow.nodes)
+    setEdges(flow.edges)
+  }, [flow, setNodes, setEdges])
+  const shownNodes = useMemo(() => withFileHighlighted(nodes, highlightedFile), [nodes, highlightedFile])
 
   const handleSearch = () => {
     if (searchQuery.trim()) {
-      setSelectedSymbol(searchQuery.trim())
       fetchCallGraph(searchQuery.trim())
     }
   }
 
-  // Re-render graph when viewMode or archData changes (to recolor nodes)
-  useEffect(() => {
-    if (selectedSymbol && nodes.length > 0) {
-      fetchCallGraph(selectedSymbol)
-    }
-  }, [viewMode, archData])
-
   // PRD-62: Handle node click for code panel
-  const handleNodeClick = useCallback((_: any, node: Node) => {
-    const nodeData = node.data as any
-    setSelectedNode({
-      name: typeof nodeData.label === 'string' ? nodeData.label : node.id,
-      type: 'symbol',
-      file: '',
-      signature: node.id,
-    })
+  const handleNodeClick = useCallback((_: unknown, node: Node<SymbolData>) => {
+    setSelectedNode({ ...node.data, signature: node.id })
     setCodePanelOpen(true)
   }, [])
 
@@ -361,9 +156,11 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
             <label className="text-foreground/80">Type:</label>
             <select
               value={graphType}
-              onChange={(e) => setGraphType(e.target.value as any)}
+              onChange={(e) => setGraphType(e.target.value as GraphType)}
+              aria-label="Type"
               className="bg-secondary/80 border border-border/40 rounded px-2 py-1 text-white"
             >
+              <option value="all">All</option>
               <option value="calls">Call Graph</option>
               <option value="imports">Dependencies</option>
               <option value="extends">Inheritance</option>
@@ -408,7 +205,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
             </button>
             <button
               onClick={() => {
-                if (!archData && !archLoading) fetchArchitecture()
+                if (projectId && !archData && !archLoading) void fetchArchitecture()
                 setViewMode('clusters')
               }}
               className={`px-2 py-1 rounded text-xs transition-colors flex items-center gap-1 ${viewMode === 'clusters' ? 'bg-warning text-white' : 'bg-secondary/80 text-muted-foreground hover:text-white'} ${archLoading ? 'opacity-50' : ''}`}
@@ -418,7 +215,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
             </button>
             <button
               onClick={() => {
-                if (!archData && !archLoading) fetchArchitecture()
+                if (projectId && !archData && !archLoading) void fetchArchitecture()
                 setViewMode('heatmap')
               }}
               className={`px-2 py-1 rounded text-xs transition-colors flex items-center gap-1 ${viewMode === 'heatmap' ? 'bg-destructive text-white' : 'bg-secondary/80 text-muted-foreground hover:text-white'} ${archLoading ? 'opacity-50' : ''}`}
@@ -461,18 +258,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
                 .map((file, idx) => (
                 <button
                   key={idx}
-                  onClick={() => {
-                    setHighlightedFile(file.file_path === highlightedFile ? null : file.file_path)
-                    // Highlight nodes from this file
-                    setNodes((nds) => nds.map(n => ({
-                      ...n,
-                      style: {
-                        ...n.style,
-                        boxShadow: file.file_path === highlightedFile ? 'none' :
-                          (n.data?.file === file.file_path ? '0 0 12px rgba(232, 89, 12, 0.8)' : 'none'),
-                      }
-                    })))
-                  }}
+                  onClick={() => setHighlightedFile(file.file_path === highlightedFile ? null : file.file_path)}
                   className={`w-full text-left px-2 py-1.5 text-xs hover:bg-secondary/80 transition-colors ${
                     highlightedFile === file.file_path ? 'bg-warning/30 border-l-2 border-warning' : ''
                   }`}
@@ -480,8 +266,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
                   <div className="text-foreground/80 truncate font-mono">{file.file_path.split('/').pop()}</div>
                   <div className="text-muted-foreground/70 text-[10px] truncate">{file.file_path}</div>
                   <div className="flex gap-2 text-[10px] text-muted-foreground/50 mt-0.5">
-                    {file.symbol_count ? <span>{file.symbol_count} symbols</span> : null}
-                    {file.lines_of_code ? <span>{file.lines_of_code} LOC</span> : null}
+                    <span>{file.symbol_count} symbols</span>
                   </div>
                 </button>
               ))}
@@ -515,7 +300,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
           ) : (
             <GraphErrorBoundary>
             <ReactFlow
-              nodes={nodes}
+              nodes={shownNodes}
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
@@ -575,6 +360,12 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
                         <div className="w-3 h-3 rounded ml-1" style={{ background: 'rgb(255, 60, 60)' }}></div>
                         <span className="text-muted-foreground">High</span>
                       </div>
+                      {callGraph?.direction === 'incoming' && (
+                        <div className="flex items-center gap-1">
+                          <div className="w-3 h-3 rounded" style={{ background: UNMEASURED_COLOR }}></div>
+                          <span className="text-muted-foreground">Not measured</span>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -615,24 +406,6 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
                     <div className="text-muted-foreground text-xs mb-1">Signature</div>
                     <pre className="bg-secondary/80 p-2 rounded text-xs text-success overflow-x-auto">
                       {selectedNode.signature}
-                    </pre>
-                  </div>
-                )}
-
-                {selectedNode.docstring && (
-                  <div>
-                    <div className="text-muted-foreground text-xs mb-1">Documentation</div>
-                    <div className="bg-secondary/80 p-2 rounded text-xs text-foreground/80">
-                      {selectedNode.docstring}
-                    </div>
-                  </div>
-                )}
-
-                {selectedNode.code_snippet && (
-                  <div>
-                    <div className="text-muted-foreground text-xs mb-1">Source Code</div>
-                    <pre className="bg-secondary/80 p-2 rounded text-xs text-foreground/90 overflow-x-auto whitespace-pre-wrap max-h-[300px] overflow-y-auto">
-                      {selectedNode.code_snippet}
                     </pre>
                   </div>
                 )}

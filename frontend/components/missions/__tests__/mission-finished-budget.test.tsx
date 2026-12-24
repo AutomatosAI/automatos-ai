@@ -24,6 +24,12 @@ describe('MissionBudgetBar on a finished Mission', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it.each(['running', 'completed'])('a %s one names no price: its tokens may have cost nothing', (state) => {
+    const { container } = render(<MissionBudgetBar {...OVER} missionState={state} />)
+    expect(container).toHaveTextContent('420,000')
+    expect(container).not.toHaveTextContent('$')
+  })
+
   it('a running one past its estimate still warns that it may be paused', () => {
     const { container } = render(<MissionBudgetBar {...OVER} missionState="running" />)
     expect(container).toHaveTextContent('may be paused')

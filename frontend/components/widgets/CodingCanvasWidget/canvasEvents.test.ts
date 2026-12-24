@@ -20,7 +20,6 @@ import {
   CANVAS_EVENT_TYPES,
   CanvasEventType,
   parseCanvasEvent,
-  isTreeMutatingEvent,
 } from './canvasEvents'
 
 function validEvent(overrides: Record<string, unknown> = {}) {
@@ -67,13 +66,6 @@ describe('parseCanvasEvent validation', () => {
     expect(parseCanvasEvent(validEvent({ timestamp: '' }))).toBeNull()
     expect(parseCanvasEvent(validEvent({ data: null }))).toBeNull()
     expect(parseCanvasEvent(validEvent({ data: 'x' }))).toBeNull()
-  })
-
-  it('flags file-edit events as tree-mutating (and others not)', () => {
-    const edit = parseCanvasEvent(validEvent({ event_type: CanvasEventType.FileEdit }))!
-    expect(isTreeMutatingEvent(edit)).toBe(true)
-    const text = parseCanvasEvent(validEvent())!
-    expect(isTreeMutatingEvent(text)).toBe(false)
   })
 })
 

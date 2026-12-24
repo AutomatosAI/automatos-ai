@@ -12,7 +12,9 @@ export const playbookKeys = {
   featured: () => [...playbookKeys.all, 'featured'] as const,
   categories: () => [...playbookKeys.all, 'categories'] as const,
   suggestions: (id: string) => [...playbookKeys.all, 'suggestions', id] as const,
-  executions: (id: string, params?: any) => [...playbookKeys.all, 'executions', id, params] as const,
+  /** Every Playbook's runs: a run is listed under the template id or the number, whichever the list was asked with. */
+  allExecutions: () => [...playbookKeys.all, 'executions'] as const,
+  executions: (id: string, params?: any) => [...playbookKeys.allExecutions(), id, params] as const,
   execution: (playbookId: string, executionId: string) => [...playbookKeys.all, 'execution', playbookId, executionId] as const,
 }
 
@@ -115,6 +117,7 @@ export function useExecutePlaybook() {
       apiClient.executeRecipe(playbookId, inputData, waitForMe),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: playbookKeys.allExecutions() })
     },
   })
 }
@@ -136,6 +139,7 @@ export function useRerunPlaybook() {
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: playbookKeys.allExecutions() })
     },
   })
 }

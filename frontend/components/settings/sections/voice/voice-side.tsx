@@ -9,6 +9,7 @@
  */
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { DangerAction } from '@/components/settings/parts/danger-action'
+import { rowsReset } from '@/components/settings/parts/rows-reset'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import type { VoiceSettingsRead } from '@/lib/voice/live/settings-read'
@@ -17,7 +18,7 @@ import {
   WHO_DECIDES_OPERATOR, WHO_DECIDES_TITLE, WHO_DECIDES_WORKSPACE, longestCallLine, minutesLine, resetIntro,
   resetLine, voiceLine,
 } from './copy'
-import { installRowLabel, rowsReset } from './install-rows'
+import { installRowLabel } from './install-rows'
 import type { InstallVoice } from './use-install-voice'
 
 const LINE_CLASS = 'm-0 text-[13px] leading-normal text-muted-foreground'

@@ -17,7 +17,8 @@
  *   after a drop changes nothing.
  * - `from`: the draft the screen has just put in the store (a change made by hand, kept as the unsaved change before
  *   the sentence is sent). The sentence starts from it: Undo, Stop and a failure put it back, and the marks compare
- *   with it. The store's change is not read back until the next render, so it is handed over here.
+ *   with it. The store's change is not read back until the next render, so it is handed over here. What Auto answers
+ *   is held as made from the same version as `from`, so saving it is refused when someone saved since.
  * - The request is told the document waiting unsaved before the sentence (`from`, or the draft held for this screen),
  *   or null when only the shown version is drawn, so an open dashboard can send it with the sentence.
  */
@@ -100,6 +101,7 @@ export function useSentences(input: SentencesInput): Sentences {
   const [chatId, setChatId] = useState<string | null>(null)
   const nextId = useRef(1)
   const open = openOf(exchanges)
+  const patch = (id: number, change: Partial<Exchange>) => setExchanges((list) => patched(list, id, change))
 
   const send = async (sentence: string, tileIds: readonly string[], from?: HeldDraft) => {
     const held = from ?? input.held
@@ -109,7 +111,10 @@ export function useSentences(input: SentencesInput): Sentences {
     field.setText('')
     const since = holding.mark()
     const waiting = held === null ? null : started.beforeDocument
-    const end = await turn.start(input.request(sentence, tileIds, held?.chatId ?? chatId, started.beforeDocument, waiting), holding.put)
+    const end = await turn.start(
+      input.request(sentence, tileIds, held?.chatId ?? chatId, started.beforeDocument, waiting),
+      (draft, chat) => holding.put(draft, chat, from?.baseVersion),
+    )
     if (holding.mark() !== since) return null
     setChatId(end.chatId)
     // "Nothing was added" where there was something to add to: a draft held, or the shown version.
@@ -118,7 +123,7 @@ export function useSentences(input: SentencesInput): Sentences {
       holding.restore(started.before)
       field.put(sentence)
     }
-    setExchanges((list) => patched(list, started.id, { ...settled, touched: touchedBy(end, started.beforeDocument) }))
+    patch(started.id, { ...settled, touched: touchedBy(end, started.beforeDocument) })
     return settled.fate
   }
 
@@ -129,13 +134,11 @@ export function useSentences(input: SentencesInput): Sentences {
   const undo = () => {
     if (open === null) return
     holding.restore(open.before)
-    setExchanges((list) => patched(list, open.id, { fate: 'undone' }))
+    patch(open.id, { fate: 'undone' })
     field.put(open.sentence, true)
   }
   const card = cardOf(exchanges)
-  const dismiss = () => {
-    if (card !== null) setExchanges((list) => patched(list, card.id, { dismissed: true }))
-  }
+  const dismiss = () => { if (card !== null) patch(card.id, { dismissed: true }) }
   const drop = () => {
     turn.stop()
     holding.clear()

@@ -17,14 +17,17 @@ export function AuditHistory({ sourceId }: { sourceId?: number }) {
 
   useEffect(() => {
     if (!sourceId) return
+    // An answer that lands after another source was chosen is not shown as that source's.
+    let current = true
     setLoading(true)
     setError(null)
     import('@/lib/api-client').then(({ default: apiClient }) =>
       apiClient.request(`/api/knowledge/sources/database/${sourceId}/audit`)
     )
-      .then((data: any) => setEntries(Array.isArray(data) ? data : []))
-      .catch((err: any) => setError(err?.message || 'Failed to load audit history'))
-      .finally(() => setLoading(false))
+      .then((data: any) => { if (current) setEntries(Array.isArray(data) ? data : []) })
+      .catch((err: any) => { if (current) setError(err?.message || 'Failed to load audit history') })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
   }, [sourceId])
 
   if (!sourceId) {

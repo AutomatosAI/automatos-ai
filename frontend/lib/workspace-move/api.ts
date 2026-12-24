@@ -23,6 +23,13 @@ export interface WorkspaceMoveCapabilities {
   readonly edition: string
 }
 
+/** A part of an export file (`sql/documents.jsonl`), its rows, and the most an import takes for one part. */
+export interface OverRowLimit {
+  readonly part: string
+  readonly rows: number
+  readonly limit: number
+}
+
 export interface WorkspaceExportJob {
   readonly id: string
   readonly status: 'queued' | 'running' | 'ready' | 'downloaded' | 'expired' | 'failed'
@@ -36,6 +43,8 @@ export interface WorkspaceExportJob {
     readonly skipped_tables?: number
     readonly skipped_files?: number
     readonly unbundled?: number
+    /** The parts with more rows than an import takes with the exporting install's setting. */
+    readonly over_row_limit?: readonly OverRowLimit[]
   }
   readonly error: string | null
   readonly created_at: string | null

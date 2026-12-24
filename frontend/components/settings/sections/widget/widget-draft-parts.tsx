@@ -12,7 +12,7 @@ import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { Site } from '@/lib/sites/types'
 import { CALLBACK_AREA, CART_IDLE_AREA, GREETING_PROBLEM, WEBHOOK_PROBLEM, idleProblem } from './copy'
-import { IDLE_MAX, IDLE_MIN, callbackOf, cartIdleToSave, greetingGiven, idleInRange, webhookGiven } from './site-model'
+import { IDLE_MAX, IDLE_MIN, callbackToSave, cartIdleToSave, greetingGiven, idleInRange, webhookGiven } from './site-model'
 import type { SiteEditing } from './use-site-edits'
 import type { SitesRead } from './use-sites-read'
 
@@ -80,9 +80,7 @@ export function WidgetDraftParts({ sites, editing, saveSettings }: WidgetDraftPa
     save: () => saveEach({
       pending: edits.callback, sites, done: (sent) => clearSent('callback', sent),
       problem: (_site, value) => (webhookGiven(value) ? null : WEBHOOK_PROBLEM),
-      send: (site, value) => saveSettings(site.id, {
-        callback: { enabled: callbackOf(site).enabled, destinations: [...value] },
-      }),
+      send: (site, value) => saveSettings(site.id, { callback: callbackToSave(site, { destinations: value }) }),
     }),
     discard: () => clear('callback'),
   })

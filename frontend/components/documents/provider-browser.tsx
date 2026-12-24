@@ -32,6 +32,7 @@ import { ErrorState } from '@/components/shared'
 import { FigureLine } from '@/components/shared/figure-line'
 import { folderFigures } from '@/components/knowledge/section-figures'
 import { useCloudFolders, useCloudFiles } from '@/hooks/use-cloud-storage'
+import { trailTo } from './folder-trail'
 
 interface CloudFile {
   external_file_id: string
@@ -72,9 +73,8 @@ export function ProviderBrowser({
   onSync,
   onSelectRootFolder
 }: ProviderBrowserProps) {
-  const [currentPath, setCurrentPath] = useState(rootFolder || '/')
-  const [currentFolderName, setCurrentFolderName] = useState<string>('Root')
-  const [pathHistory, setPathHistory] = useState<Array<{name: string, path: string}>>([{name: 'Root', path: '/'}])
+  const [pathHistory, setPathHistory] = useState(() => trailTo(rootFolder))
+  const { name: currentFolderName, path: currentPath } = pathHistory[pathHistory.length - 1]
   const [syncing, setSyncing] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterStatus, setFilterStatus] = useState<string>('all')
@@ -91,8 +91,6 @@ export function ProviderBrowser({
   }
 
   const handleFolderClick = (folder: CloudFolder) => {
-    setCurrentPath(folder.path)
-    setCurrentFolderName(folder.name)
     setPathHistory([...pathHistory, {name: folder.name, path: folder.path}])
   }
 
@@ -118,21 +116,8 @@ export function ProviderBrowser({
     }
   }
 
-  const navigateUp = () => {
-    if (pathHistory.length > 1) {
-      const newHistory = pathHistory.slice(0, -1)
-      const parent = newHistory[newHistory.length - 1]
-      setPathHistory(newHistory)
-      setCurrentPath(parent.path)
-      setCurrentFolderName(parent.name)
-    }
-  }
-
-  const navigateToRoot = () => {
-    setCurrentPath('/')
-    setCurrentFolderName('Root')
-    setPathHistory([{name: 'Root', path: '/'}])
-  }
+  /** Back to one of the folders on the path, counted from the root. */
+  const goBackTo = (index: number) => setPathHistory(pathHistory.slice(0, index + 1))
 
   const filteredFiles = files.filter(file => {
     const matchesSearch = file.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -156,7 +141,7 @@ export function ProviderBrowser({
             <Button
               variant="outline"
               size="sm"
-              onClick={navigateToRoot}
+              onClick={() => goBackTo(0)}
             >
               <Folder className="w-4 h-4 mr-2" />
               Back to Root
@@ -217,12 +202,7 @@ export function ProviderBrowser({
                       <React.Fragment key={index}>
                         {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
                         <button
-                          onClick={() => {
-                            const newHistory = pathHistory.slice(0, index + 1)
-                            setPathHistory(newHistory)
-                            setCurrentPath(item.path)
-                            setCurrentFolderName(item.name)
-                          }}
+                          onClick={() => goBackTo(index)}
                           className="text-xs text-primary hover:underline"
                         >
                           {item.name}
@@ -263,12 +243,7 @@ export function ProviderBrowser({
                         <React.Fragment key={index}>
                           {index > 0 && <ChevronRight className="w-3 h-3 text-muted-foreground" />}
                           <button
-                            onClick={() => {
-                              const newHistory = pathHistory.slice(0, index + 1)
-                              setPathHistory(newHistory)
-                              setCurrentPath(item.path)
-                              setCurrentFolderName(item.name)
-                            }}
+                            onClick={() => goBackTo(index)}
                             className="text-xs text-primary hover:underline"
                           >
                             {item.name}
@@ -285,7 +260,7 @@ export function ProviderBrowser({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {currentPath !== '/' && (
-                  <Button variant="outline" size="sm" onClick={navigateUp}>
+                  <Button variant="outline" size="sm" onClick={() => goBackTo(pathHistory.length - 2)}>
                     <ArrowLeft className="w-4 h-4 mr-2" />
                     Up
                   </Button>

@@ -23,7 +23,9 @@ export function DriveDocuments({ drive }: { readonly drive: DriveConnection }) {
       connectionId={drive.id}
       rootFolder={rootFolder}
       onSync={async () => {
-        await triggerSync.mutateAsync(drive.id)
+        // A sync that failed is answered like any other: its status says so.
+        const job = await triggerSync.mutateAsync(drive.id)
+        if (job.status === 'failed') throw new Error(job.message)
       }}
       onSelectRootFolder={async (path) => {
         await selectRootFolder.mutateAsync({ connectionId: drive.id, rootFolderPath: path })

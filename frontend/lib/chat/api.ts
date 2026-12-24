@@ -3,7 +3,7 @@
  * Uses apiClient for proper Clerk auth + workspace headers.
  */
 
-import type { Chat, ChatMessage, Vote } from '@/types'
+import type { Chat, ChatMessage } from '@/types'
 import type { ServerChatSession } from '@/lib/chat/chat-session'
 import { apiClient } from '@/lib/api-client'
 

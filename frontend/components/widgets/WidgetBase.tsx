@@ -7,7 +7,7 @@
  * All widget types use this as their wrapper for consistent look and behavior.
  */
 
-import { ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,7 +19,6 @@ import {
   Download,
   MoreVertical,
   GripVertical,
-  Settings,
 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -30,8 +29,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { toolWords } from '@/lib/chat/tool-words'
 import { cn } from '@/lib/utils'
-import type { WidgetMetadata, WidgetSource, WidgetType, WidgetConfig } from './types'
-import { WidgetConfigDialog } from '@/components/workspace/WidgetConfigDialog'
+import type { WidgetMetadata, WidgetSource } from './types'
 
 /** A name written for the code: words joined by underscores. */
 const CODE_NAME = /^[A-Za-z0-9]+(_[A-Za-z0-9]+)+$/
@@ -80,11 +78,6 @@ interface WidgetBaseProps {
   // Custom actions
   customActions?: CustomAction[]
 
-  // US-011: Per-widget config dialog
-  widgetId?: string
-  widgetType?: WidgetType
-  currentConfig?: WidgetConfig
-
   className?: string
   contentClassName?: string
   headerClassName?: string
@@ -110,14 +103,10 @@ export function WidgetBase({
   canMaximize = true,
   showDragHandle = true,
   customActions,
-  widgetId,
-  widgetType,
-  currentConfig,
   className,
   contentClassName,
   headerClassName,
 }: WidgetBaseProps) {
-  const [configOpen, setConfigOpen] = useState(false)
   const from = metadata?.source ? sourceLabel(metadata.source) : null
 
   const hasDropdownActions = (customActions && customActions.length > 0) ||
@@ -170,19 +159,6 @@ export function WidgetBase({
 
         {/* Actions */}
         <div className="flex items-center gap-0.5 ml-2">
-          {/* Settings gear (US-011) */}
-          {widgetId && widgetType && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => setConfigOpen(true)}
-              title="Widget settings" aria-label="Widget settings"
-            >
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          )}
-
           {/* Refresh button */}
           {canRefresh && onRefresh && (
             <Button
@@ -306,17 +282,6 @@ export function WidgetBase({
           children
         )}
       </CardContent>
-
-      {/* US-011: Config dialog */}
-      {widgetId && widgetType && (
-        <WidgetConfigDialog
-          open={configOpen}
-          onOpenChange={setConfigOpen}
-          widgetId={widgetId}
-          widgetType={widgetType}
-          currentConfig={currentConfig}
-        />
-      )}
     </Card>
   )
 }

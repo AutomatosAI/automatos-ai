@@ -55,22 +55,56 @@ export function greetingGiven(greeting: string): boolean {
   return greeting.trim().length > 0
 }
 
-function destinationOf(raw: unknown): CallbackDestination | null {
-  if (!raw || typeof raw !== 'object') return null
-  const { platform, channel_id, chat_id, webhook_url } = raw as Partial<CallbackDestination>
-  if (typeof platform !== 'string' || !PLATFORMS.includes(platform)) return null
-  return { platform, channel_id, chat_id, webhook_url }
+/** The platform a stored destination names (any case, as the server reads it), or null when it is none we send to. */
+function platformOf(raw: unknown): CallbackPlatform | null {
+  const named = raw && typeof raw === 'object' ? (raw as { platform?: unknown }).platform : null
+  const platform = typeof named === 'string' ? named.trim().toLowerCase() : ''
+  return PLATFORMS.includes(platform) ? (platform as CallbackPlatform) : null
+}
+
+/** The stored destinations a request can reach, as stored. One that names no platform is delivered nowhere and is left out. */
+function storedDestinations(site: Site): readonly CallbackDestination[] {
+  const raw: unknown = site.settings.callback?.destinations
+  return Array.isArray(raw) ? raw.filter((dest) => platformOf(dest) !== null) : []
+}
+
+function shownDestination(stored: CallbackDestination): CallbackDestination {
+  const { channel_id, chat_id, webhook_url } = stored
+  return { platform: platformOf(stored) ?? stored.platform, channel_id, chat_id, webhook_url }
+}
+
+/** The saved callback, as the form shows it: one destination, the first. More may be stored (the dispatcher fans out). */
+export function callbackOf(site: Site): CallbackSettings {
+  return {
+    enabled: site.settings.callback?.enabled ?? false,
+    destinations: storedDestinations(site).slice(0, 1).map(shownDestination),
+  }
+}
+
+/** What the callback form changes: the switch, or the destination it shows (none for "Off"). */
+export interface CallbackChange {
+  readonly enabled?: boolean
+  readonly destinations?: readonly CallbackDestination[]
+}
+
+/** The stored destinations with the shown one changed; the others stay. "Off" takes them all out. */
+function changedDestinations(site: Site, [edited]: readonly CallbackDestination[]): CallbackDestination[] {
+  if (!edited) return []
+  const [first, ...others] = storedDestinations(site)
+  const samePlatform = first !== undefined && platformOf(first) === edited.platform
+  return [samePlatform ? { ...first, ...edited } : edited, ...others]
 }
 
 /**
- * The saved callback, as the form shows it: one destination. More may be stored (the dispatcher fans out);
- * the first valid one is shown and saved.
+ * The whole callback block to send, as stored with the change set: the server replaces the block, so what this form
+ * does not show (the promised hours, the working hours, the hourly limit, further destinations) is sent back as read.
  */
-export function callbackOf(site: Site): CallbackSettings {
-  const stored = site.settings.callback
-  const raw: unknown = stored?.destinations
-  const first = Array.isArray(raw) ? raw.map(destinationOf).find((dest) => dest !== null) ?? null : null
-  return { enabled: stored?.enabled ?? false, destinations: first ? [first] : [] }
+export function callbackToSave(site: Site, { enabled, destinations }: CallbackChange): CallbackSettings {
+  return {
+    ...site.settings.callback,
+    enabled: enabled ?? callbackOf(site).enabled,
+    destinations: destinations ? changedDestinations(site, destinations) : [...storedDestinations(site)],
+  }
 }
 
 export function choiceOf(destinations: readonly CallbackDestination[]): DestinationChoice {

@@ -67,6 +67,18 @@ function agentLabel(agentId: number): string {
 }
 
 /**
+ * What the graph is drawn from, apart from the strengths: which patterns there are, whose they are, what they are
+ * called and which are archived, in any order. The strengths fade a little on every read, and a new graph starts its
+ * layout again, so it is built again only when this changes; a node keeps the size it was drawn with until then.
+ */
+export function fieldGraphSignature(patterns: readonly FieldPattern[]): string {
+  return patterns
+    .map((p) => JSON.stringify([p.id, p.agent_id, p.key, p.is_archived]))
+    .sort()
+    .join()
+}
+
+/**
  * Build a force-graph dataset from the field patterns: a central field hub,
  * one node per contributing agent (linked to the hub), and one node per
  * pattern (linked to its agent). Archived patterns are kept but dimmed, so a

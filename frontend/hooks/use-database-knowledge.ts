@@ -186,32 +186,6 @@ export function useDatabaseKnowledge() {
     }
   }
 
-  // Update semantic layer
-  const updateSemanticLayer = async (
-    sourceId: number,
-    semanticData: {
-      metrics: any[]
-      dimensions: any[]
-    }
-  ) => {
-    setLoading(true)
-    try {
-      const result = await apiClient.request(`/api/knowledge/sources/database/${sourceId}/semantic-layer`, {
-        method: 'PUT',
-        body: semanticData,
-      })
-
-      toast.success('Semantic layer updated')
-      return result
-    } catch (err: any) {
-      setError(err.message || 'Failed to update semantic layer')
-      toast.error(err.message || 'Failed to update semantic layer')
-      throw err
-    } finally {
-      setLoading(false)
-    }
-  }
-
   // Fetch query templates
   const fetchTemplates = async (dialect?: string) => {
     const askedFor = shownWorkspace.current
@@ -300,7 +274,6 @@ export function useDatabaseKnowledge() {
     executeQuery,
     syncSchema,
     getSchemaMetadata,
-    updateSemanticLayer,
     fetchTemplates,
     executeTemplate,
     getCacheStats,

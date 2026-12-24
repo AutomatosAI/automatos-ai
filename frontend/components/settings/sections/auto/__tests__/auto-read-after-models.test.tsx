@@ -27,6 +27,7 @@ function harness() {
 beforeEach(() => {
   api.get.mockReset()
   api.put.mockReset()
+  api.post.mockReset()
 })
 
 describe('the Auto section’s read after a Models change', () => {
@@ -53,5 +54,19 @@ describe('the Auto section’s read after a Models change', () => {
 
     await act(async () => { await result.current.save({ communication_style: 'concise' }) })
     expect(client.getQueryState([...ORCHESTRATOR_KEY])?.isInvalidated).toBe(true)
+  })
+
+  it('so does a reset, whose answer is already the Auto section’s whole read', async () => {
+    api.get.mockResolvedValue(autoRead())
+    api.post.mockResolvedValue(autoRead({ llm: { ...autoRead().llm, model_id: NEW_MODEL } }))
+    const { client, wrapper } = harness()
+    client.setQueryData([...ORCHESTRATOR_KEY], { llm: autoRead().llm })
+    const { result } = renderHook(() => useAutoRead(), { wrapper })
+    await waitFor(() => expect(result.current.data).toBeDefined())
+
+    await act(async () => { await result.current.reset('llm.model_id') })
+    expect(client.getQueryState([...ORCHESTRATOR_KEY])?.isInvalidated).toBe(true)
+    await waitFor(() => expect(result.current.data?.llm.model_id).toBe(NEW_MODEL))
+    expect(api.get).toHaveBeenCalledTimes(1)
   })
 })

@@ -10,10 +10,11 @@ import { Button } from '@/components/ui/button'
 import BusinessGraphVisualization, {
   type BusinessGraphHandle,
 } from './BusinessGraphVisualization'
+import { NodeMatches, useNodeSearch, type ExplorerNode } from './node-search'
 import { GraphView, useGraphPrefs } from '../graph'
 import {
   Layers, Search, X, FileText, Loader2,
-  GitBranch, Crosshair, Pencil, Check,
+  GitBranch, Pencil, Check,
   // lucide-react 0.279.0 has no Route icon; importing it rendered undefined and crashed (#818).
   Spline as Route,
 } from 'lucide-react'
@@ -27,14 +28,6 @@ import {
  * browser. Reuses the GraphView shell + the force renderer.
  */
 
-interface ExplorerNode {
-  id: string
-  label: string
-  file_type?: string
-  community?: number
-  source_file?: string
-  confidence?: number
-}
 interface ExplorerLink {
   source: string
   target: string
@@ -71,8 +64,8 @@ export function KnowledgeGraphExplorer() {
   const [editingLabel, setEditingLabel] = useState(false)
   const [labelDraft, setLabelDraft] = useState('')
 
-  const [search, setSearch] = useState('')
-  const [matches, setMatches] = useState<ExplorerNode[] | null>(null)
+  const search = useNodeSearch(workspaceId)
+  const { setTyped } = search
 
   // ── Community overview (the cluster-first entry point) ──
   const { data: commData, isLoading: commsLoading } = useQuery<{ communities: CommunityOverview[] }>({
@@ -134,18 +127,8 @@ export function KnowledgeGraphExplorer() {
   }, [])
 
   // ── Search-to-focus ──
-  const runSearch = useCallback(async (q: string) => {
-    if (!q.trim()) { setMatches(null); return }
-    try {
-      const res: any = await apiClient.graphSearchNodes(q.trim())
-      setMatches(res.matches ?? [])
-    } catch {
-      setMatches([])
-    }
-  }, [])
-
   const focusMatch = useCallback(async (node: ExplorerNode) => {
-    setSearch(''); setMatches(null)
+    setTyped('')
     setLoadingSub(true); setError(null)
     try {
       const res: any = await apiClient.graphExpandNode(node.id)
@@ -157,7 +140,7 @@ export function KnowledgeGraphExplorer() {
     } finally {
       setLoadingSub(false)
     }
-  }, [])
+  }, [setTyped])
 
   const handleNodeSelect = useCallback((node: ExplorerNode | null) => {
     if (node && pathStart && node.id !== pathStart.id) {
@@ -198,29 +181,20 @@ export function KnowledgeGraphExplorer() {
       <div className="relative">
         <Search className="pointer-events-none z-10 w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
-          value={search}
-          onChange={(e) => { setSearch(e.target.value); void runSearch(e.target.value) }}
+          value={search.typed}
+          onChange={(e) => search.setTyped(e.target.value)}
           placeholder="Search nodes…"
           className="h-8 pl-7 text-xs bg-black/30 border-white/10"
         />
-        {search && (
-          <button aria-label="Clear search" type="button" onClick={() => { setSearch(''); setMatches(null) }} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+        {search.typed && (
+          <button aria-label="Clear search" type="button" onClick={() => search.setTyped('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
             <X className="w-3 h-3" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      {matches != null ? (
-        <div className="space-y-1">
-          <div className="text-[10px] text-muted-foreground/70 uppercase tracking-wider">Matches</div>
-          {matches.length === 0 && <div className="text-xs text-muted-foreground/60 px-1">No matches</div>}
-          {matches.map((m) => (
-            <button key={m.id} type="button" onClick={() => void focusMatch(m)} className="w-full text-left text-xs px-2 py-1.5 rounded text-muted-foreground hover:bg-white/5 flex items-center gap-1.5">
-              <Crosshair className="w-3 h-3 shrink-0" />
-              <span className="truncate">{m.label}</span>
-            </button>
-          ))}
-        </div>
+      {search.searching ? (
+        <NodeMatches search={search} onPick={(node) => void focusMatch(node)} />
       ) : commsLoading ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground px-1 py-2">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading clusters…

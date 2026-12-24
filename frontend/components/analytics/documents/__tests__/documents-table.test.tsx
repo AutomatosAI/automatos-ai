@@ -65,6 +65,12 @@ describe('the documents table', () => {
     expect(names()[0]).toBe('file-01.pdf')
   })
 
+  it('writes a size as the rest of the app does', () => {
+    render(<DocumentsTable documents={[document_(2), document_(0, { name: 'empty.pdf' })]} total={2} failed={false} />)
+    expect(screen.getByRole('cell', { name: '2.0 KB' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '0 B' })).toBeInTheDocument()
+  })
+
   it('opens with the documents no agent has used', () => {
     const used = document_(1, { lastAccessed: '2026-01-02T00:00:00Z' })
     render(<DocumentsTable documents={[used, document_(2)]} total={2} failed={false} />)

@@ -24,6 +24,8 @@ interface SaveServerInput {
   trustHints: boolean
   readOnlyTools: readonly string[]
   servers: McpServerView[]
+  /** The form was opened with a card's Edit, not to add a server. */
+  editing: boolean
 }
 
 async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; message: string }> {
@@ -32,6 +34,9 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     return { ok: false, message: 'Provide a lowercase slug and an https:// endpoint URL.' }
   }
   const existing = input.servers.find((s) => s.name === name)
+  if (existing && !input.editing) {
+    return { ok: false, message: `An MCP server named "${name}" is already registered. Use Edit on it to change it.` }
+  }
   const allow_tools = pinnedToolsOf(input.allowToolsInput)
   // Only pinned tools can be marked: a tick left on a tool that was since unpinned is dropped.
   const read_only_tools = input.readOnlyTools.filter((tool) => allow_tools.includes(tool))
@@ -154,7 +159,7 @@ export function useMcpConnectors() {
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ ...fields, servers })
+      const res = await submitMcpServer({ ...fields, servers, editing: editing !== null })
       if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }

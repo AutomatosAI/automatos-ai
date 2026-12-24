@@ -33,10 +33,11 @@ interface EditorProps {
   readonly agentId: number
   readonly loaded: HeartbeatConfig
   readonly last: HeartbeatResult | null
-  readonly onResult: (result: HeartbeatResult) => void
+  /** A run finished: its result is stored and can be read. */
+  readonly onRan: () => void
 }
 
-export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps) {
+export function HeartbeatEditor({ agentId, loaded, last, onRan }: EditorProps) {
   const [saved, setSaved] = useState(loaded)
   const [draft, setDraft] = useState(loaded)
   const dirty = !sameHeartbeat(draft, saved)
@@ -55,7 +56,7 @@ export function HeartbeatEditor({ agentId, loaded, last, onResult }: EditorProps
     (key, value) => setDraft((prev) => withHeartbeatField(prev, key, value)),
     [],
   )
-  const runner = useRunHeartbeat(agentId, onResult)
+  const runner = useRunHeartbeat(agentId, onRan)
   const fields = (
     <HeartbeatCard>
       <div className="space-y-6" data-testid="heartbeat-editor">

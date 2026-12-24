@@ -11,11 +11,12 @@ import {
 } from '@/components/ui/sheet'
 import { toast } from 'sonner'
 import { useBlogPost, useCreatePost, useUpdatePost } from '@/hooks/use-blogs-api'
+import type { BlogPost } from '@/hooks/use-blogs-api'
 import { BlogModeToggle, BlogMissionForm, type BlogCreateMode } from './blog-mission-form'
 import { BlogPostFields } from './blog-post-fields'
 import { BlogPublishBar } from './blog-publish-bar'
 import { BlogReviewControl } from './blog-review-control'
-import { formMatchesPost, postDataFromForm, useBlogPostForm } from './blog-post-form'
+import { formMatchesPost, postDataFromForm, postEditsFromForm, useBlogPostForm } from './blog-post-form'
 
 interface BlogEditorProps {
   postId: string | null
@@ -47,9 +48,15 @@ function BlogPostPreview({ title, tags, content }: { title: string; tags: string
   )
 }
 
+/** The post's slug, or null when saving its new title will make another (the server does so for a draft). */
+function publishSlug(post: BlogPost | undefined, title: string): string | null {
+  if (!post) return null
+  return post.status === 'draft' && title.trim() !== post.title.trim() ? null : post.slug
+}
+
 export function BlogEditor({ postId, onClose }: BlogEditorProps) {
   const isEditMode = !!postId
-  const { data: existingPost } = useBlogPost(postId)
+  const { data: existingPost, error: postError } = useBlogPost(postId)
   const { form, setField, tags } = useBlogPostForm(existingPost, isEditMode)
   // Mode toggle — only relevant in New Post (no postId). Edit always shows manual.
   const [mode, setMode] = useState<BlogCreateMode>('manual')
@@ -58,7 +65,7 @@ export function BlogEditor({ postId, onClose }: BlogEditorProps) {
   const updateMutation = useUpdatePost()
 
   const saveEdits = async () => {
-    if (postId) await updateMutation.mutateAsync({ postId, data: postDataFromForm(form) })
+    if (postId) await updateMutation.mutateAsync({ postId, data: postEditsFromForm(form) })
   }
 
   const handleSave = async () => {
@@ -75,6 +82,8 @@ export function BlogEditor({ postId, onClose }: BlogEditorProps) {
   }
 
   const isSaving = createMutation.isLoading || updateMutation.isLoading
+  // An edit sends every field, so its form waits for the post: fields not filled yet would clear what it holds.
+  const showsForm = isEditMode ? !!existingPost : mode === 'manual'
 
   return (
     <Sheet open onOpenChange={() => onClose()}>
@@ -87,18 +96,24 @@ export function BlogEditor({ postId, onClose }: BlogEditorProps) {
 
         {!isEditMode && mode === 'mission' && <BlogMissionForm onClose={onClose} />}
 
-        {/* Manual mode — full editor (always shown for Edit, conditional for New) */}
-        {(isEditMode || mode === 'manual') && (
+        {isEditMode && !existingPost && (
+          <p role={postError ? 'alert' : 'status'} className="mt-6 text-sm text-muted-foreground">
+            {postError ? (postError as Error).message : 'Loading post…'}
+          </p>
+        )}
+
+        {/* Manual mode — full editor (for Edit once the post is read, for New when it is picked) */}
+        {showsForm && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
             <div className="space-y-4">
               {existingPost && isEditMode && (
                 <BlogReviewControl post={existingPost} hasUnsavedEdits={!formMatchesPost(form, existingPost)} />
               )}
-              <BlogPostFields form={form} setField={setField} />
+              <BlogPostFields form={form} setField={setField} post={existingPost} />
               <BlogPublishBar
                 postId={postId}
                 post={existingPost}
-                slug={form.slug}
+                slug={publishSlug(existingPost, form.title)}
                 saveEdits={saveEdits}
                 onSave={handleSave}
                 isSaving={isSaving}

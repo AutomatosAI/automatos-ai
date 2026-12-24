@@ -45,8 +45,9 @@ export function removeLabel(skill: WorkspaceSkill): string {
   return isOwned(skill) ? 'Delete from workspace' : 'Remove from workspace'
 }
 
+/** A category that was cleared is stored as ''. */
 export function categoryLabel(skill: WorkspaceSkill): string {
-  return skill.category ?? 'Uncategorised'
+  return skill.category || 'Uncategorised'
 }
 
 export function tokensLabel(skill: WorkspaceSkill): string {

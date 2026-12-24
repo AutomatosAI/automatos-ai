@@ -4,10 +4,11 @@
  * PRD-273 US-273-08 — Export workspace card: category checkboxes, optional passphrase,
  * sequential job polling, and single-use download via shared `downloadBlob`.
  */
-import { Download, Loader2, Lock } from 'lucide-react'
+import { AlertTriangle, Download, Loader2, Lock } from 'lucide-react'
 import { useState } from 'react'
 
 import { SettingsCard } from '@/components/shared/fold/settings-card'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { downloadBlob } from '@/lib/download-text'
@@ -26,11 +27,13 @@ import {
   NO_STORAGE_NOTICE,
   PERSONAL_DATA_NOTICE,
   formatBytes,
+  overRowLimitNotice,
 } from './copy'
 import { moveJobStorageKey, useMoveJobPoll, useRestoreMoveJob, writeStoredJobId } from './use-move-poll'
 
 const MAX_PASSPHRASE_LENGTH = 1024
 const FALLBACK_FILENAME = 'workspace.automatos-workspace'
+const REFRESH_FAILED = 'Could not refresh export status.'
 
 interface ExportCardProps {
   readonly workspaceId: string
@@ -84,6 +87,7 @@ function ExportJobBanner({
   readonly onDownload: () => void
 }) {
   const active = job.status === 'queued' || job.status === 'running'
+  const overLimit = job.summary?.over_row_limit ?? []
   return (
     <div
       className="mt-3 rounded-md border border-border bg-muted/30 p-3 text-[13px]"
@@ -103,6 +107,12 @@ function ExportJobBanner({
           <span className="text-xs text-muted-foreground">{formatBytes(job.size_bytes)}</span>
         )}
       </div>
+      {overLimit.length > 0 && (
+        <Alert variant="warning" size="compact" role="note" className="mt-2.5" data-testid="export-over-row-limit">
+          <AlertTriangle />
+          <AlertDescription className="break-words text-xs">{overRowLimitNotice(overLimit)}</AlertDescription>
+        </Alert>
+      )}
       {job.status === 'ready' && (
         <div className="mt-2.5 flex items-center gap-3">
           <Button type="button" size="sm" disabled={downloading} onClick={onDownload} data-testid="export-download-btn">
@@ -135,7 +145,16 @@ export function ExportCard({ workspaceId, storageConfigured }: ExportCardProps) 
   const storageKey = moveJobStorageKey('export', workspaceId)
   const jobActive = job?.status === 'queued' || job?.status === 'running'
 
-  useRestoreMoveJob(storageKey, getWorkspaceExportStatus, isKeepableExport, setJob)
+  useRestoreMoveJob(
+    storageKey,
+    getWorkspaceExportStatus,
+    isKeepableExport,
+    (restored) => {
+      setError(null)
+      setJob(restored)
+    },
+    (err) => setError(moveErrorMessage(err, REFRESH_FAILED)),
+  )
 
   useMoveJobPoll(
     job?.id ?? null,
@@ -147,7 +166,7 @@ export function ExportCard({ workspaceId, storageConfigured }: ExportCardProps) 
       if (!isKeepableExport(updated)) writeStoredJobId(storageKey, null)
     },
     (err, stopped) => {
-      const msg = moveErrorMessage(err, 'Could not refresh export status.')
+      const msg = moveErrorMessage(err, REFRESH_FAILED)
       setError(msg)
       if (stopped) {
         writeStoredJobId(storageKey, null)

@@ -5,7 +5,8 @@
  * and what the caller may do. `useDashboardData` re-reads `GET …/data` every minute while the page is open and the
  * tab is visible, and streams live datasource telemetry feeds via authenticated SSE (`useDashboardStream`).
  * Multi-feed SSE bursts are merged into a full `/feeds` `updateDataModel` snapshot preserving sibling tool/automatos/
- * module feeds so React render batching never drops sibling tile updates.
+ * module feeds so React render batching never drops sibling tile updates. A dashboard with neither kind of source is
+ * never asked for again on its own: its figures are the ones each read brings.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
@@ -91,17 +92,19 @@ export function useDashboardData(id: string) {
   const shown = answer?.messages[0]
   const hasTools = shown !== undefined && hasToolFeed(shown)
   const hasLive = shown !== undefined && hasDatasourceFeed(shown)
+  // Nothing but the read brings this dashboard's figures.
+  const readOnly = !hasTools && !hasLive
   const versionTag = answer ? `${answer.dashboard.updated_at}:${shown?.createSurface.surfaceId ?? ''}` : ''
   const lastVersionRef = useRef<string>(versionTag)
 
   useEffect(() => {
-    if (!answer || versionTag === lastVersionRef.current) return
+    if (!answer || (!readOnly && versionTag === lastVersionRef.current)) return
     lastVersionRef.current = versionTag
     const fresh = dataOfAnswer(answer)
     if (fresh !== undefined) {
       queryClient.setQueryData<DashboardData>(dashboardKeys.data(ws, id), fresh)
     }
-  }, [answer, id, queryClient, versionTag, ws])
+  }, [answer, id, queryClient, readOnly, versionTag, ws])
 
   const handleStreamUpdate = useCallback(
     (message: DataMessage) => {

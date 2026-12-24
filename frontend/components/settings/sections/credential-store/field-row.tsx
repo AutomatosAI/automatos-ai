@@ -3,7 +3,8 @@
 /**
  * PRD-293 US-407 — the rows of a credential's non-secret fields. `TextRow` is a text box row (name, description,
  * tags); `FieldRow` draws one field of the credential type's schema by its type: text, long text, number, yes/no
- * or a choice. Read-only draws the value as text. A secret field is never drawn here: it is a `SecretField`.
+ * or a choice. A number box left empty holds no number (undefined, never 0), so a required one is refused.
+ * Read-only draws the value as text. A secret field is never drawn here: it is a `SecretField`.
  */
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -43,6 +44,10 @@ function choicesOf(field: CredentialFieldDefinition): Choice[] {
   return Array.isArray(options) ? (options as Choice[]) : []
 }
 
+function numberTyped(text: string): number | undefined {
+  return text === '' ? undefined : Number(text)
+}
+
 function readOnlyText(field: CredentialFieldDefinition, value: unknown): string {
   if (field.type === 'boolean') return value ? 'Yes' : 'No'
   if (field.type === 'options') return choicesOf(field).find((choice) => choice.value === value)?.name ?? String(value ?? '')
@@ -63,7 +68,7 @@ function controlOf(field: CredentialFieldDefinition, value: unknown, onChange: (
         </select>
       )
     case 'number':
-      return <Input id={ids.controlId} type="number" value={text} placeholder={field.placeholder} onChange={(event) => onChange(Number(event.target.value) || 0)} className={CONTROL_WIDTH} />
+      return <Input id={ids.controlId} type="number" value={text} placeholder={field.placeholder} onChange={(event) => onChange(numberTyped(event.target.value))} className={CONTROL_WIDTH} />
     default:
       return rows > 1
         ? <Textarea id={ids.controlId} rows={rows} value={text} placeholder={field.placeholder} onChange={(event) => onChange(event.target.value)} className={CONTROL_WIDTH} />

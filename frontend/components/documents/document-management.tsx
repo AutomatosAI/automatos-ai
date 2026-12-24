@@ -17,11 +17,11 @@ import { DocumentsTeamFilter } from './sections/documents-team-filter'
 import { KnowledgeHeadActions } from './sections/knowledge-head-actions'
 import { KnowledgeSectionBody } from './sections/knowledge-section-body'
 import { KnowledgeSectionRow } from './sections/knowledge-section-row'
-import { KnowledgeUploadModal } from './sections/knowledge-upload-modal'
 import type { BackendDocument } from './sections/types'
 import { useDocumentUpload } from './sections/use-document-upload'
 import { useKeptTeamFilter } from './sections/use-kept-team-filter'
 import { useKnowledgeSection } from './sections/use-knowledge-section'
+import { UploadProviderModal } from './upload-provider-modal'
 
 /** The area the five sections share, for their entrance (hooks/use-area-entrance.ts). */
 const KNOWLEDGE_AREA = 'knowledge-base'
@@ -127,7 +127,7 @@ export function DocumentManagement() {
         />
       </motion.div>
 
-      <KnowledgeUploadModal open={section === 'documents' && adding} onClose={() => changeAdding(false)} onUpload={upload.uploadFiles} />
+      <UploadProviderModal open={section === 'documents' && adding} onClose={() => changeAdding(false)} onUpload={upload.uploadFiles} />
     </div>
   )
 }

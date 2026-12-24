@@ -129,10 +129,3 @@ export const MISSION_TEMPLATES: MissionTemplateOption[] = [
     estimatedCost: '~150K tokens',
   },
 ]
-
-/** A file size as the attachment list shows it: B, KB or MB. Pure. */
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
-}

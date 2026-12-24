@@ -14,8 +14,9 @@ interface DocumentDialogsProps {
 export function DocumentDialogs({ actions }: DocumentDialogsProps) {
   return (
     <>
-      {/* Document Details Modal */}
+      {/* Document Details Modal. One per document: nothing of the last one, or of its late answer, is shown for this one. */}
       <DocumentDetailsModal
+        key={actions.detailsId ?? 'none'}
         documentId={actions.detailsId}
         open={actions.detailsOpen}
         onClose={actions.closeDetails}

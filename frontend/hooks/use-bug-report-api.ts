@@ -31,6 +31,8 @@ export interface BugReportResponse {
   jira_key?: string
   jira_url?: string
   message: string
+  /** False when the report was filed without its screenshot; null when none was sent. */
+  screenshot_attached?: boolean | null
 }
 
 // ---------------------------------------------------------------------------
@@ -42,7 +44,10 @@ export function useSubmitBugReport() {
     mutationFn: (data: BugReportRequest) =>
       apiClient.post<BugReportResponse>('/api/bug-reports/', data),
     onSuccess: (data) => {
-      if (data.success) {
+      if (data.success && data.screenshot_attached === false) {
+        // Stays until closed: the person may want to add the picture to the issue themselves.
+        toast.warning(data.message, { duration: Infinity, closeButton: true })
+      } else if (data.success) {
         toast.success(data.jira_key ? `Bug report created: ${data.jira_key}` : 'Bug report submitted')
       } else {
         toast.error(data.message || 'Failed to submit bug report')

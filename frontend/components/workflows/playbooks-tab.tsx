@@ -60,6 +60,8 @@ interface PlaybookExecutionInfo {
 interface PlaybooksTabProps {
   searchTerm?: string
   viewMode?: 'grid' | 'list'
+  /** Which of the Playbooks to show; every one without it. */
+  shows?: (playbook: any) => boolean
   externalCreateOpen?: boolean
   onCreateModalClosed?: () => void
   onUseRecipe: (recipe: any) => void
@@ -112,6 +114,7 @@ function LatestRunLink({ recipeId }: { recipeId: string }) {
 export function PlaybooksTab({
   searchTerm: externalSearchTerm,
   viewMode: viewModeProp,
+  shows,
   externalCreateOpen,
   onCreateModalClosed,
   onUseRecipe,
@@ -152,7 +155,8 @@ export function PlaybooksTab({
   const executePlaybookMutation = useExecutePlaybook()
   const cookingRef = useRef(false)
 
-  const playbooks = (playbooksData as any)?.items || []
+  const library: any[] = (playbooksData as any)?.items || []
+  const playbooks = shows ? library.filter(shows) : library
 
   // PRD-319 US-109: the Playbook whose inputs are being asked for, before it runs.
   const [asking, setAsking] = useState<any>(null)
@@ -231,7 +235,7 @@ export function PlaybooksTab({
   return (
     <div className="space-y-6">
       {/* Playbooks Grid — 4 per row */}
-      {playbooks.length === 0 ? (
+      {library.length === 0 ? (
         emptyState || (
           <EmptyState
             icon={GitBranch}
@@ -239,6 +243,8 @@ export function PlaybooksTab({
             description="Create your first playbook to get started"
           />
         )
+      ) : playbooks.length === 0 ? (
+        <p className="py-12 text-center text-muted-foreground">No playbooks match this filter.</p>
       ) : viewMode === 'list' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {playbooks.map((playbook: any) => {

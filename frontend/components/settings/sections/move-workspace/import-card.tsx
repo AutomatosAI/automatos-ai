@@ -24,6 +24,7 @@ import { moveJobStorageKey, useMoveJobPoll, useRestoreMoveJob, writeStoredJobId 
 
 const MAX_PASSPHRASE_LENGTH = 1024
 const BYTES_PER_MB = 1024 * 1024
+const REFRESH_FAILED = 'Could not refresh import status.'
 
 interface ImportCardProps {
   readonly workspaceId: string
@@ -99,7 +100,16 @@ export function ImportCard({ workspaceId, maxUploadMb }: ImportCardProps) {
   const jobActive = Boolean(job && isActiveImport(job))
   const busy = previewing || starting || jobActive
 
-  useRestoreMoveJob(storageKey, getWorkspaceImportStatus, isActiveImport, setJob)
+  useRestoreMoveJob(
+    storageKey,
+    getWorkspaceImportStatus,
+    isActiveImport,
+    (restored) => {
+      setError(null)
+      setJob(restored)
+    },
+    (err) => setError(moveErrorMessage(err, REFRESH_FAILED)),
+  )
 
   useMoveJobPoll(
     job?.id ?? null,
@@ -111,7 +121,7 @@ export function ImportCard({ workspaceId, maxUploadMb }: ImportCardProps) {
       if (!isActiveImport(updated)) writeStoredJobId(storageKey, null)
     },
     (err, stopped) => {
-      const msg = moveErrorMessage(err, 'Could not refresh import status.')
+      const msg = moveErrorMessage(err, REFRESH_FAILED)
       setError(msg)
       if (stopped) {
         writeStoredJobId(storageKey, null)

@@ -1,16 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { BookOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { PlaybooksTab } from '@/components/workflows/playbooks-tab'
+import { inPlaybookScope, usePlaybookReader, type PlaybookScope, type ScopedPlaybook } from './playbook-scope'
 
 // ── Filter chips ────────────────────────────────────────────────────
 
-type PlaybookFilter = 'all' | 'mine' | 'workspace' | 'imported'
-
-const FILTER_CHIPS: ReadonlyArray<{ value: PlaybookFilter; label: string }> = [
+const FILTER_CHIPS: ReadonlyArray<{ value: PlaybookScope; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'mine', label: 'Mine' },
   { value: 'workspace', label: 'Workspace' },
@@ -21,7 +20,12 @@ const FILTER_CHIPS: ReadonlyArray<{ value: PlaybookFilter; label: string }> = [
 
 export function AssignmentsPlaybooksGrid() {
   const router = useRouter()
-  const [activeFilter, setActiveFilter] = useState<PlaybookFilter>('all')
+  const reader = usePlaybookReader()
+  const [activeFilter, setActiveFilter] = useState<PlaybookScope>('all')
+  const inScope = useCallback(
+    (playbook: ScopedPlaybook) => inPlaybookScope(playbook, activeFilter, reader),
+    [activeFilter, reader],
+  )
 
   const emptyState = (
     <div className="text-center py-12">
@@ -55,6 +59,7 @@ export function AssignmentsPlaybooksGrid() {
             key={chip.value}
             variant={activeFilter === chip.value ? 'default' : 'outline'}
             size="sm"
+            aria-pressed={activeFilter === chip.value}
             onClick={() => setActiveFilter(chip.value)}
             className={`whitespace-nowrap flex-shrink-0 ${
               activeFilter === chip.value
@@ -70,6 +75,7 @@ export function AssignmentsPlaybooksGrid() {
       {/* Reuse existing PlaybooksTab for the card grid */}
       <PlaybooksTab
         viewMode="grid"
+        shows={inScope}
         onUseRecipe={() => {}}
         onExecuteRecipe={(_wfId, info) => {
           if (info?.recipeExecutionId) {

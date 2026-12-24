@@ -100,6 +100,21 @@ describe('the own look saves only what the person changed', () => {
   })
 })
 
+describe('a hex typed one character at a time', () => {
+  it('is kept as typed on the way, and six digits set the colour', async () => {
+    serveLook(api, lookState({ workspaceLook: PLAIN_LOOK }))
+    renderSection(AppearanceSection)
+    await ready()
+    const wanted = '#1a2b3c'
+    for (let length = 1; length <= wanted.length; length += 1) {
+      typeHex('Border hex, Light', wanted.slice(0, length))
+      expect(screen.getByRole('textbox', { name: 'Border hex, Light' })).toHaveValue(wanted.slice(0, length))
+    }
+    await pressSave()
+    expect(api.putMyStudioLook.mock.calls[0][0].fields.colours.light.border).toBe(wanted)
+  })
+})
+
 describe('a group the workspace locked', () => {
   it('is read-only, says so, and has no control', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK, locks: { colours: true } }))

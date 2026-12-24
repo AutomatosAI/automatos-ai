@@ -25,8 +25,33 @@ interface PreviewDataFormProps {
   title?: string
 }
 
-// One input per data.* chip, so an author sees exactly the contract an agent must fill
-// (PRD-242 S5). The raw JSON stays one toggle away for nested/legacy shapes.
+const LONG_VALUE = 80
+const LONG_FIELD = /summary|body|details|content|notes|appendix/i
+
+// One value. Long ones get a taller box, and the box never changes kind while the person
+// is typing in it: swapping it would take the cursor away in the middle of a word.
+function TextFieldEditor({ field, value, onChange }: { field: string; value: string; onChange: (value: string) => void }) {
+  const [whileTyping, setWhileTyping] = useState<boolean | null>(null)
+  const long = whileTyping ?? (value.length > LONG_VALUE || LONG_FIELD.test(field))
+  const box = {
+    value,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(e.target.value),
+    onFocus: () => setWhileTyping(long),
+    onBlur: () => setWhileTyping(null),
+    'aria-label': fieldLabel(field),
+  }
+  return (
+    <div className={long ? 'sm:col-span-2' : ''}>
+      <Label className="text-xs">
+        {fieldLabel(field)} <span className="font-mono text-[10px] text-muted-foreground">data.{field}</span>
+      </Label>
+      {long ? <Textarea {...box} className="min-h-[64px] text-sm" /> : <Input {...box} />}
+    </div>
+  )
+}
+
+// A list field's rows, edited as JSON. The form around it has one input per data.* chip, so
+// an author sees exactly the contract an agent must fill (PRD-242 S5).
 function ListFieldEditor({
   field,
   columns,
@@ -163,22 +188,14 @@ export function PreviewDataForm({
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {fields.filter((f) => !listFields.some((lf) => lf.field === f)).map((field) => {
-            const value = getDataField(data, field)
-            const long = value.length > 80 || /summary|body|details|content|notes|appendix/i.test(field)
-            return (
-              <div key={field} className={long ? 'sm:col-span-2' : ''}>
-                <Label className="text-xs">
-                  {fieldLabel(field)} <span className="font-mono text-[10px] text-muted-foreground">data.{field}</span>
-                </Label>
-                {long ? (
-                  <Textarea value={value} onChange={(e) => onChange(setDataField(data, field, e.target.value))} className="min-h-[64px] text-sm" />
-                ) : (
-                  <Input value={value} onChange={(e) => onChange(setDataField(data, field, e.target.value))} />
-                )}
-              </div>
-            )
-          })}
+          {fields.filter((f) => !listFields.some((lf) => lf.field === f)).map((field) => (
+            <TextFieldEditor
+              key={field}
+              field={field}
+              value={getDataField(data, field)}
+              onChange={(value) => onChange(setDataField(data, field, value))}
+            />
+          ))}
           {listFields.map((lf) => (
             <ListFieldEditor key={lf.field} field={lf} columns={lf.columns} data={data} onChange={onChange} />
           ))}

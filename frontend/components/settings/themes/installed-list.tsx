@@ -7,11 +7,12 @@
  * a private version this member has not opted in to opens the opt-in dialog first (with the row as
  * it was when clicked; a 404/409 closes it so a retry starts from the refetched row); once the
  * server recorded it, the choice is stored and the page reloads into the theme. Every member sees
- * the list and the choice; the manage actions show only for `workspace:manage`.
+ * the list and the choice; the manage actions show only for `workspace:manage`, and Review update and Roll back
+ * only once the theme settings say this person may install.
  */
 import { useState } from 'react'
 
-import { useActiveThemeChoice, useInstalledThemes } from '@/hooks/use-installed-themes'
+import { useActiveThemeChoice, useInstalledThemes, useThemeSettings } from '@/hooks/use-installed-themes'
 import type { InstalledTheme } from '@/lib/api-client'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 
@@ -35,6 +36,7 @@ interface InstalledListProps {
 export function InstalledList({ canManage, decorate, listClassName = STACKED_ROWS }: InstalledListProps) {
   const installed = useInstalledThemes()
   const active = useActiveThemeChoice()
+  const canInstall = useThemeSettings().data?.canInstall ?? false
   const { chooseInstall, choosing } = useChooseInstall()
   const [comparing, setComparing] = useState<InstalledTheme | null>(null)
 
@@ -54,6 +56,7 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
               {...(decorate ? decorate(install) : UNDECORATED)}
               install={install}
               canManage={canManage}
+              canInstall={canInstall}
               inUse={active.data === install.installId}
               choosing={choosing}
               onUse={chooseInstall}

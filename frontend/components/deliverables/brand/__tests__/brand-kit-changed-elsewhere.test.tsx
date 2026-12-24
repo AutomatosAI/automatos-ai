@@ -6,7 +6,8 @@
  * * no edits on the page: a change elsewhere reloads the fields quietly;
  * * a save from a stale page is refused and shows the notice; "Keep my edits and save over it"
  *   saves without the stamp;
- * * edits held when a change elsewhere is seen: the notice, and Reload drops the edits.
+ * * edits held when a change elsewhere is seen: the notice, and Reload drops the edits;
+ * * a Reload that fails keeps the kit and the edits on the page and says so.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
@@ -45,9 +46,10 @@ vi.mock('@/lib/api-client', () => {
   return { apiClient, default: apiClient }
 })
 
+import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { CHANGED_ELSEWHERE, KitChangedElsewhere } from '../brand-kit-changed-elsewhere'
-import { useBrandKitForm } from '../use-brand-kit-form'
+import { RELOAD_FAILED, useBrandKitForm } from '../use-brand-kit-form'
 
 const api = apiClient as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -56,6 +58,7 @@ function Page() {
   return (
     <>
       <KitChangedElsewhere form={form} canEdit />
+      {form.loadError && <p>{form.loadError}</p>}
       {form.kit && (
         <input aria-label="Brand name" value={form.kit.name} onChange={(e) => form.patch({ name: e.target.value })} />
       )}
@@ -132,5 +135,23 @@ describe('a Brand kit page left open (F372)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     await waitFor(() => expect(screen.getByLabelText('Brand name')).toHaveValue('Changed by Auto'))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a Reload that fails keeps the kit and the edits, says so, and works when tried again', async () => {
+    render(<Harness />)
+    const field = await nameField()
+    fireEvent.change(field, { target: { value: 'My edit' } })
+    changeElsewhere()
+    refocus()
+    await screen.findByRole('alert')
+
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(RELOAD_FAILED, { description: 'offline' }))
+    expect(screen.getByLabelText('Brand name')).toHaveValue('My edit')
+    expect(screen.queryByText('offline')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.getByLabelText('Brand name')).toHaveValue('Changed by Auto'))
   })
 })

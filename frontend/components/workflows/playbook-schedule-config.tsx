@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { apiAddressShown } from '@/lib/api-address-shown'
 import type { PlaybookFormValues } from './create-playbook-modal'
+import { scheduleInWords } from './schedule-words'
 
 const SCHEDULE_TYPES = [
   { value: 'manual', label: 'Manual', icon: Play, description: 'Run on demand with a button click' },
@@ -25,64 +26,41 @@ const CRON_QUICK_PICKS = [
   { label: 'Custom', value: '' },
 ]
 
-function getNextCronRuns(expression: string, count: number): string[] {
-  // Simple cron parser for preview — handles common patterns
-  const parts = expression.trim().split(/\s+/)
-  if (parts.length !== 5) return []
+/** The server reads a timer of exactly five fields (orchestrator/services/schedule_util.py). */
+const CRON_FIELD_COUNT = 5
+const ANY_ZONE = 'UTC'
 
-  const now = new Date()
-  const runs: string[] = []
+/**
+ * A timer in words; null for one that has none. Its time is on the Playbook's own clock, so the zone is named only
+ * when it is known: a new Playbook gets its zone from the workspace as it is saved.
+ */
+function timerInWords(cron: string, zone?: string): string | null {
+  const words = zone ? scheduleInWords(cron, zone) : scheduleInWords(cron, ANY_ZONE, ANY_ZONE)
+  return words === cron ? null : words
+}
 
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts
-
-  // Generate next N dates by iterating forward
-  const candidate = new Date(now)
-  candidate.setSeconds(0)
-  candidate.setMilliseconds(0)
-  candidate.setMinutes(candidate.getMinutes() + 1)
-
-  let iterations = 0
-  const maxIterations = 60 * 24 * 31 // check up to ~1 month of minutes
-
-  while (runs.length < count && iterations < maxIterations) {
-    const m = candidate.getMinutes()
-    const h = candidate.getHours()
-    const dom = candidate.getDate()
-    const mon = candidate.getMonth() + 1
-    const dow = candidate.getDay() === 0 ? 7 : candidate.getDay() // 1=Mon ... 7=Sun
-
-    const matchMinute = minute === '*' || parseInt(minute) === m
-    const matchHour = hour === '*' || parseInt(hour) === h
-    const matchDom = dayOfMonth === '*' || parseInt(dayOfMonth) === dom
-    const matchMonth = month === '*' || parseInt(month) === mon
-
-    let matchDow = false
-    if (dayOfWeek === '*') {
-      matchDow = true
-    } else if (dayOfWeek.includes('-')) {
-      const [start, end] = dayOfWeek.split('-').map(Number)
-      matchDow = dow >= start && dow <= end
-    } else {
-      matchDow = parseInt(dayOfWeek) === dow
-    }
-
-    if (matchMinute && matchHour && matchDom && matchMonth && matchDow) {
-      runs.push(
-        candidate.toLocaleString('en-US', {
-          weekday: 'short',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      )
-    }
-
-    candidate.setMinutes(candidate.getMinutes() + 1)
-    iterations++
+/** What the typed cron expression means, or that it cannot be one. */
+function CronPreview({ expression, zone, timerOn }: { expression: string; zone?: string; timerOn: boolean }) {
+  const cron = expression.trim()
+  if (!cron) return null
+  if (cron.split(/\s+/).length !== CRON_FIELD_COUNT) {
+    return (
+      <div className="p-2.5 rounded-xl bg-[hsl(var(--destructive))]/10 border border-[hsl(var(--destructive))]/20 text-xs text-[hsl(var(--destructive))]">
+        Invalid cron expression: it needs five parts
+      </div>
+    )
   }
-
-  return runs
+  const words = timerInWords(cron, zone)
+  if (!timerOn || words === null) return null
+  return (
+    <div className="p-4 rounded-xl bg-secondary/30 border border-border/20">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
+        <Clock className="w-3.5 h-3.5" />
+        <span>When it runs</span>
+      </div>
+      <p className="text-xs text-muted-foreground/80">{words}</p>
+    </div>
+  )
 }
 
 /** PRD-319 US-103: whether the timer runs; off keeps its time. */
@@ -132,10 +110,6 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
     }
   }
 
-  const nextRuns = React.useMemo(() => {
-    if (scheduleConfig.type !== 'cron' || !scheduleConfig.cron_expression) return []
-    return getNextCronRuns(scheduleConfig.cron_expression, 5)
-  }, [scheduleConfig.type, scheduleConfig.cron_expression])
   const timerOn = scheduleConfig.enabled !== false
 
   return (
@@ -248,29 +222,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
             </div>
           </div>
 
-          {/* Next 5 Runs Preview */}
-          {timerOn && nextRuns.length > 0 && (
-            <div className="p-4 rounded-xl bg-secondary/30 border border-border/20">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Next 5 runs</span>
-              </div>
-              <ul className="space-y-1">
-                {nextRuns.map((run, i) => (
-                  <li key={i} className="text-xs text-muted-foreground/80 font-mono flex items-center gap-2">
-                    <span className="w-4 h-4 flex items-center justify-center rounded-full bg-primary/20 text-primary text-[10px]">{i + 1}</span>
-                    {run}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {scheduleConfig.cron_expression && nextRuns.length === 0 && (
-            <div className="p-2.5 rounded-xl bg-[hsl(var(--destructive))]/10 border border-[hsl(var(--destructive))]/20 text-xs text-[hsl(var(--destructive))]">
-              Invalid cron expression or no upcoming runs found
-            </div>
-          )}
+          <CronPreview expression={scheduleConfig.cron_expression || ''} zone={scheduleConfig.timezone} timerOn={timerOn} />
         </div>
       )}
 

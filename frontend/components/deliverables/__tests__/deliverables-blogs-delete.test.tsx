@@ -7,13 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const world = vi.hoisted(() => ({ canEdit: true, remove: vi.fn() }))
 vi.mock('@/hooks/use-blogs-api', () => ({
-  useBlogPosts: () => ({ data: { posts: [{
-    id: 'post-1', title: 'Harbour blend', excerpt: null, tags: [], category: null, status: 'published', view_count: 3,
-    published_at: '2026-10-19T08:00:00+00:00', created_at: '2026-10-19T08:00:00+00:00', author_name: 'Harbour Roasters',
-  }], total: 1 }, isLoading: false, refetch: vi.fn() }),
   usePublishPost: () => ({ mutate: vi.fn() }),
   useUnpublishPost: () => ({ mutate: vi.fn() }),
   useDeletePost: () => ({ mutateAsync: world.remove }),
+}))
+vi.mock('../use-blog-post-pages', () => ({
+  useBlogPostPages: () => ({ posts: [{
+    id: 'post-1', title: 'Harbour blend', excerpt: null, tags: [], category: null, status: 'published', view_count: 3,
+    published_at: '2026-10-19T08:00:00+00:00', created_at: '2026-10-19T08:00:00+00:00', author_name: 'Harbour Roasters',
+  }], total: 1, isLoading: false, loadFailed: false, error: null, hasMore: false, isLoadingMore: false, loadMore: vi.fn(), reload: vi.fn() }),
 }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ canEdit: world.canEdit }) }))
 vi.mock('@/components/icons/deliverable-icon', () => ({ DeliverableIcon: () => null }))

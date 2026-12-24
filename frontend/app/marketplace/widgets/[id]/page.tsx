@@ -45,13 +45,13 @@ interface WidgetDetail {
   long_description: string | null
   developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
-  screenshots: string[]
+  screenshots: string[] | null
   readme: string | null
   changelog: string | null
-  categories: string[]
+  categories: string[] | null
   version: string
   bundle_size: number | null
-  permissions: string[]
+  permissions: string[] | null
   pricing_type: string
   price_cents: number | null
   install_count: number
@@ -587,7 +587,7 @@ export default function WidgetDetailPage() {
               <TabsContent value="screenshots" className="mt-4">
                 <Card className="bg-card border border-border">
                   <CardContent className="pt-6">
-                    <ScreenshotGallery screenshots={widget.screenshots} />
+                    <ScreenshotGallery screenshots={widget.screenshots ?? []} />
                   </CardContent>
                 </Card>
               </TabsContent>
@@ -725,7 +725,7 @@ export default function WidgetDetailPage() {
             </Card>
 
             {/* Categories */}
-            {widget.categories.length > 0 && (
+            {widget.categories && widget.categories.length > 0 && (
               <Card className="bg-card border border-border">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">Categories</CardTitle>
@@ -747,7 +747,7 @@ export default function WidgetDetailPage() {
             )}
 
             {/* Permissions */}
-            {widget.permissions.length > 0 && (
+            {widget.permissions && widget.permissions.length > 0 && (
               <Card className="bg-card border border-border">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base flex items-center gap-2">

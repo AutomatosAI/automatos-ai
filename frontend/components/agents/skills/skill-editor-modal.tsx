@@ -58,6 +58,8 @@ import {
   type WorkspaceSkillContent,
 } from '@/hooks/use-skills-api'
 
+import { skillChanges, tagsAsText, tagsFromText } from './skill-changes'
+
 export type SkillEditorMode = 'view' | 'edit' | 'new'
 
 interface Props {
@@ -65,6 +67,8 @@ interface Props {
   mode: SkillEditorMode
   skillId: number | null
   onClose: (didChange: boolean) => void
+  /** The skill was given to an agent; the editor stays open. */
+  onAssigned: () => void
 }
 
 const MAX_UPLOAD_BYTES = 256 * 1024 // 256KB — plenty for SKILL.md
@@ -90,7 +94,7 @@ Step-by-step instructions the agent should follow.
 A concrete worked example so the agent can pattern-match.
 `
 
-export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: Props) {
+export function SkillEditorModal({ open, mode: initialMode, skillId, onClose, onAssigned }: Props) {
   const { workspace } = useWorkspace()
   const { data: agents = [] } = useAgents()
   const {
@@ -147,7 +151,7 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
         setName(data.name)
         setDescription(data.description ?? '')
         setCategory(data.category ?? '')
-        setTagsCsv((data.tags ?? []).join(', '))
+        setTagsCsv(tagsAsText(data.tags))
         setContent(data.content ?? '')
       })
       .catch((err) => {
@@ -157,11 +161,6 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
       .finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode, skillId, workspace?.id])
-
-  const tagList = useMemo(
-    () => tagsCsv.split(',').map((t) => t.trim()).filter(Boolean),
-    [tagsCsv],
-  )
 
   const tokenEstimate = useMemo(() => Math.ceil(content.length / 4), [content])
 
@@ -198,12 +197,13 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
           setSaving(false)
           return
         }
+        const tags = tagsFromText(tagsCsv)
         const result = await createWorkspaceSkill(workspace.id, {
           name: name.trim(),
           content,
           description: description.trim() || undefined,
           category: category.trim() || undefined,
-          tags: tagList.length ? tagList : undefined,
+          tags: tags.length ? tags : undefined,
           acknowledge_warnings: acknowledgeWarnings,
         })
         setFindings(result.warnings ?? [])
@@ -211,12 +211,9 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
         return
       }
 
-      if (skillId === null) return
+      if (skillId === null || !skill) return
       const result = await updateWorkspaceSkill(workspace.id, skillId, {
-        content,
-        description: description.trim() || undefined,
-        category: category.trim() || undefined,
-        tags: tagList.length ? tagList : undefined,
+        ...skillChanges(skill, { content, description, category, tagsText: tagsCsv }),
         acknowledge_warnings: acknowledgeWarnings,
       })
       setFindings(result.warnings ?? [])
@@ -235,7 +232,7 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
     } finally {
       setSaving(false)
     }
-  }, [workspace?.id, isNew, skillId, name, content, description, category, tagList, acknowledgeWarnings, createWorkspaceSkill, updateWorkspaceSkill, onClose, toast])
+  }, [workspace?.id, isNew, skillId, skill, name, content, description, category, tagsCsv, acknowledgeWarnings, createWorkspaceSkill, updateWorkspaceSkill, onClose, toast])
 
   /** Rejects when it was refused, after the hook has said why, which keeps the question open to try again. */
   const handleDelete = useCallback(async () => {
@@ -254,8 +251,9 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
     const ok = await assignSkillsToAgent(agentIdNum, [skillId], false)
     if (ok) {
       setAssignAgentId('')
+      onAssigned()
     }
-  }, [assignAgentId, skillId, assignSkillsToAgent])
+  }, [assignAgentId, skillId, assignSkillsToAgent, onAssigned])
 
   const blocking = findings.filter((f) => f.severity === 'critical')
   const warnings = findings.filter((f) => f.severity === 'high')

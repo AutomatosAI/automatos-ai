@@ -110,6 +110,11 @@ describe('editDataOf', () => {
     })
   })
 
+  it("keeps the timer's zone, which the editor says its times with", () => {
+    const schedule_config = { type: 'cron', cron_expression: '0 9 * * *', timezone: 'Asia/Tokyo' }
+    expect(editDataOf({ ...STORED, schedule_config }).schedule_config.timezone).toBe('Asia/Tokyo')
+  })
+
   it('leaves the stored Playbook as it was', () => {
     const before = JSON.stringify(STORED)
     editDataOf(STORED)

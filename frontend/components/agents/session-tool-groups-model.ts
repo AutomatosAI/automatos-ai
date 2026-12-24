@@ -100,8 +100,7 @@ export function sessionGroupsField(raw: unknown): string[] | undefined {
   return Array.isArray(raw) ? strings(raw) : undefined
 }
 
-/** `GET /api/agents/{id}`, with `?groups=` to preview a selection the owner has not saved yet. Pure. */
-export function agentDetailPath(agentId: number, groups: string[] | null): string {
-  const base = `/api/agents/${agentId}`
-  return groups === null ? base : `${base}?groups=${groups.map(encodeURIComponent).join(',')}`
+/** `GET /api/agents/{id}?groups=`: the agent as it would be with a selection the owner has not saved yet. Pure. */
+export function agentDetailPath(agentId: number, groups: string[]): string {
+  return `/api/agents/${agentId}?groups=${groups.map(encodeURIComponent).join(',')}`
 }

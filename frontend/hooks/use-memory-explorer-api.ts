@@ -224,7 +224,9 @@ export function useConsolidateMemories() {
       }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: memoryQueryKeys.all })
-      toast.success(data.message || 'Memories consolidated')
+      // A refusal is answered with 200 and `success: false`.
+      if (data.success) toast.success(data.message || 'Memories consolidated')
+      else toast.error(data.error || 'Consolidation failed')
     },
     onError: (error) => {
       toast.error(error.message || 'Consolidation failed')

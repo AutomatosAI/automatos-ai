@@ -83,6 +83,7 @@ async function submitPackInstall(
   selectedCredId: string,
   agentIdsInput: string,
   originalName: string | null,
+  installedNames: ReadonlySet<string>,
 ) {
   const parsed = parseJsonObject(packJson)
   const name = parsed ? String(parsed.name || '').trim() : ''
@@ -94,6 +95,13 @@ async function submitPackInstall(
     return {
       ok: false,
       message: `Edit cannot rename "${originalName}" to "${name}". Remove the connector and install the new name.`,
+    }
+  }
+  // The server replaces a pack of the same name, with its connection and its agents: only an edit may do that.
+  if (originalName === null && installedNames.has(name.toLowerCase())) {
+    return {
+      ok: false,
+      message: `A connector named "${name}" is already installed. To change it, use its Edit; to add another, change the "name" in the pack JSON.`,
     }
   }
   const { ids: agents, invalidTokens } = parseAgentIdsInput(agentIdsInput)
@@ -263,7 +271,7 @@ function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refr
     draft.setStatusMsg(null)
     try {
       const outcome = await submitPackInstall(
-        draft.packJson, draft.selectedCredId, draft.agentIdsInput, draft.editingPack?.name ?? null,
+        draft.packJson, draft.selectedCredId, draft.agentIdsInput, draft.editingPack?.name ?? null, installedNames,
       )
       if (outcome.ok) {
         if (draftGen.current === startedGen) {

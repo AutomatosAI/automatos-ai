@@ -66,6 +66,7 @@ export function DatabaseTabs({ tab, onTabChange, sources, active, templates, get
       <TabsContent value="semantic" className="space-y-6">
         {active ? (
           <SemanticLayerBuilder
+            key={active.id}
             sourceId={String(active.id)}
             sourceName={active.name}
             dialect={active.dialect || 'postgresql'}
@@ -80,7 +81,7 @@ export function DatabaseTabs({ tab, onTabChange, sources, active, templates, get
       </TabsContent>
 
       <TabsContent value="training" className="space-y-6">
-        {active ? <TrainingExamplesManager sourceId={active.id} /> : <ConnectFirst text={CONNECT_FOR_TRAINING} />}
+        {active ? <TrainingExamplesManager key={active.id} sourceId={active.id} /> : <ConnectFirst text={CONNECT_FOR_TRAINING} />}
       </TabsContent>
 
       <TabsContent value="schema" className="space-y-6">

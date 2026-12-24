@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Palette, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -82,6 +82,13 @@ export function TemplateStudio() {
   const [generateFor, setGenerateFor] = useState<TemplateSummary | null>(null)
   const [generateData, setGenerateData] = useState<Record<string, any> | undefined>(undefined)
   const [deleteFor, setDeleteFor] = useState<TemplateSummary | null>(null)
+  // Counts the drafts opened, so a save that lands late knows whether its draft is still open.
+  const opened = useRef(0)
+  const openDraft = (next: EditorDraft) => {
+    opened.current += 1
+    setDraft(next)
+    setMode('editor')
+  }
   const openBrandKit = () => router.push(BRAND_KIT_HREF as any)
   const openBrandKitBeside = () => window.open(BRAND_KIT_HREF, '_blank', 'noopener')
 
@@ -90,19 +97,17 @@ export function TemplateStudio() {
       setDraft((d) => (preset ? applyPresetLayout(d, preset) : { ...blankDraft(), id: d.id, name: d.name, description: d.description }))
       toast.success(preset ? `Layout replaced with ${preset.name}` : 'Layout cleared')
     } else {
-      setDraft(preset ? draftFromPreset(preset) : blankDraft())
-      setMode('editor')
+      openDraft(preset ? draftFromPreset(preset) : blankDraft())
     }
     setPicker(null)
   }
 
   const openTemplate = async (t: TemplateSummary, asCopy: boolean) => {
     try {
-      const opened = await draftForTemplate(t, asCopy, gallery.presets)
-      if (opened.presets) gallery.setPresets(opened.presets)
-      setDraft(opened.draft)
-      setMode('editor')
-      if (opened.info) toast.info(opened.info)
+      const start = await draftForTemplate(t, asCopy, gallery.presets)
+      if (start.presets) gallery.setPresets(start.presets)
+      openDraft(start.draft)
+      if (start.info) toast.info(start.info)
     } catch (e: any) {
       toast.error(`Could not open template: ${e?.message || 'unknown error'}`)
     }
@@ -113,6 +118,7 @@ export function TemplateStudio() {
       toast.error('Template needs a name')
       return
     }
+    const saved = opened.current
     setSaving(true)
     try {
       if (draft.id) {
@@ -120,7 +126,8 @@ export function TemplateStudio() {
         toast.success('Template saved')
       } else {
         const created = await templateBlocksApi.createTemplate(templateBody(draft))
-        setDraft({ ...draft, id: created.id })
+        // Only the id is new: what was typed while the save ran stays.
+        if (opened.current === saved) setDraft((d) => ({ ...d, id: created.id }))
         toast.success('Template created — you can now generate from it or hand it to Auto')
       }
       await gallery.loadGallery()

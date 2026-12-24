@@ -8,7 +8,6 @@ import {
   Rocket,
   Sparkles,
   Download,
-  Play,
 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -109,9 +108,6 @@ function RecommendedCard({
   index: number
   onClick: () => void
 }) {
-  const isMarketplace = item.source === 'marketplace'
-  const isMission = item.type === 'mission'
-  const Icon = isMission ? Rocket : BookOpen
   const isNew = (() => {
     if (!item.created_at) return false
     const ageMs = Date.now() - new Date(item.created_at).getTime()
@@ -140,14 +136,8 @@ function RecommendedCard({
       >
         <CardContent className="p-3.5 flex-1 flex flex-col gap-2">
           <div className="flex items-start gap-2.5">
-            <div
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
-                isMission
-                  ? 'bg-primary/15 border-primary/25 group-hover:bg-primary/25'
-                  : 'bg-primary/10 border-primary/20 group-hover:bg-primary/20'
-              }`}
-            >
-              <Icon className="h-4 w-4 text-primary" />
+            <div className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 transition-colors bg-primary/10 border-primary/20 group-hover:bg-primary/20">
+              <BookOpen className="h-4 w-4 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-start gap-1.5">
@@ -173,17 +163,8 @@ function RecommendedCard({
         <div className="px-3.5 pb-2.5 pt-1 flex items-center justify-between text-[10.5px] text-muted-foreground border-t border-border/40">
           <span className="capitalize truncate max-w-[120px]">{item.category}</span>
           <div className="flex items-center gap-1 shrink-0">
-            {isMarketplace ? (
-              <>
-                <Download className="h-3 w-3 text-[hsl(var(--success))]" />
-                <span>{item.install_count ?? 0}</span>
-              </>
-            ) : (
-              <>
-                <Play className="h-3 w-3" />
-                <span>{item.use_count ?? 0}</span>
-              </>
-            )}
+            <Download className="h-3 w-3 text-[hsl(var(--success))]" />
+            <span>{item.install_count ?? 0}</span>
           </div>
         </div>
       </Card>
@@ -191,24 +172,12 @@ function RecommendedCard({
   )
 }
 
+/** Marketplace Playbooks the workspace has not added: the feed holds nothing else (orchestrator/api/assignments.py). */
 function RecommendedGrid() {
   const router = useRouter()
   const { data, isLoading } = useRecommendedAssignments(12)
 
   const items = data?.items ?? []
-
-  const handleClick = useCallback(
-    (item: RecommendedItem) => {
-      if (item.source === 'marketplace') {
-        router.push(`/marketplace?id=${item.id}&type=recipe`)  // marketplace recommendations are playbooks
-      } else if (item.type === 'mission') {
-        router.push(`/assignments?tab=missions&id=${item.id}`)
-      } else {
-        router.push(`/assignments?tab=playbooks&id=${item.id}`)
-      }
-    },
-    [router],
-  )
 
   if (!isLoading && items.length === 0) return null
 
@@ -249,7 +218,7 @@ function RecommendedGrid() {
               key={`${item.source}-${item.id}`}
               item={item}
               index={i}
-              onClick={() => handleClick(item)}
+              onClick={() => router.push(`/marketplace?id=${item.id}&type=recipe`)}
             />
           ))}
         </div>

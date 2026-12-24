@@ -1,7 +1,7 @@
 /**
  * PRD-293 US-405, US-111 — the install's model rows (`/api/system-settings`, categories `orchestrator_llm`,
  * `system_llm`, `embeddings`), as pure functions: which rows each card draws, where a row's value comes from,
- * the choices a row offers and the rows a reset would change.
+ * and the choices a row offers.
  *
  * A row's facts (its source, its lock, its label and help, when and by whom it was set) come from the settings
  * register through the route. A row the route marks as advanced (the credential names, the RAG priors) is drawn
@@ -87,13 +87,4 @@ export function isOn(row: SystemSetting | undefined): boolean {
 
 export function storedSwitch(on: boolean): string {
   return on ? ON_TEXT : OFF_TEXT
-}
-
-/**
- * The rows a reset would change: each one with a default, not a secret, not held by the environment, whose value
- * differs from its default.
- */
-export function rowsReset(rows: readonly SystemSetting[]): readonly SystemSetting[] {
-  return rows.filter((row) => !row.is_sensitive && !lockedByEnvironment(row) && row.default_value !== null
-    && (row.value ?? row.default_value) !== row.default_value)
 }
