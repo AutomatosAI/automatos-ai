@@ -326,17 +326,18 @@ permissions:
 # preview, HUD's transcript fade); then kit #58's merge (Theme SDK 1.3.0's proactive area vendored by #52; Play 1.3.0
 # by #57 with the brief, the pinned suggestion line and approvals; HUD 1.2.0; the first-paint checks of #56); then
 # kit #74's merge (Automatos's module-signing public key mirrored in keys/theme-signing.json after #70's `signs` field,
-# bringing Play 1.7.0 / SDK 1.8.0 from #60-#73).
-# Play's own files there are automatos/play 1.7.0 (released at the kit's tag play-v1.7.0 by theme-publish.yml;
+# bringing Play 1.7.0 / SDK 1.8.0 from #60-#73); then kit #75's merge (Play 1.7.1 and HUD 1.7.1: Auto moves on when a
+# clip stalls).
+# Play's own files there are automatos/play 1.7.1 (released at the kit's tag play-v1.7.1 by theme-publish.yml;
 # 1.1.0 is play-v1.1.0). Move it with the kit, in the same pull request as the kit change it brings, and only
 # forward in kit history (PB-17; Play's own rules are in the kit's themes/play/README.md). npm is
 # pinned to the kit's own version (its kit.yml).
 env:
   KIT_REPOSITORY: AutomatosAI/automatos-design-kit
-  KIT_REF: 3500992cddc76a4c933b9bde595760b0b96db836
+  KIT_REF: 82149968aac0fed77da1bcfb1c93718318123d5f
   KIT_NPM_VERSION: 11.21.1
   KIT_PLAY_WORKSPACE: themes/play
-  PLAY_PACKAGE: automatos.play-1.7.0.autotheme
+  PLAY_PACKAGE: automatos.play-1.7.1.autotheme
   KIT_PACKAGE_ARTIFACT: kit-theme-package
   # The package job's name (jobs.package.name, below), which the lane waits on, and how long it
   # waits: the package job's own 15-minute timeout and a few minutes to be picked up.
