@@ -1,7 +1,10 @@
 """A notification preference that names a connected channel is saved, and a bad id is refused as one."""
 from __future__ import annotations
 
+import importlib.util
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -12,11 +15,22 @@ from core.models.channels import ChannelConnection
 from tests import helpers_prd288_w1_modules as h
 
 EVENT = "mission_complete"
+PREFERENCES_REVISION = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "prd128_notifications.py"
+
+
+def _preferences_table(session) -> None:
+    """``notification_preferences`` as production has it (prd128's DDL): no model makes it in the test database."""
+    spec = importlib.util.spec_from_file_location("prd128_notifications", PREFERENCES_REVISION)
+    revision = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(revision)
+    revision.op = SimpleNamespace(execute=lambda statement: session.execute(text(statement)))
+    revision.upgrade()
 
 
 @pytest.fixture
 def db(test_engine):
     session, finish = h.savepoint_session(test_engine)
+    _preferences_table(session)
     yield session
     finish()
 

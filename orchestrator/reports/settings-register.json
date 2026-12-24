@@ -584,7 +584,7 @@
       "key": "mission_budget_alert_usd",
       "label": "Warn when one Mission spends more than",
       "readers": [
-        "orchestrator/services/coordinator_service.py"
+        "orchestrator/services/mission_cost_summary.py"
       ],
       "secret": false,
       "section": "limits"

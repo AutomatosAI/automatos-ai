@@ -183,9 +183,8 @@ def _execute(shops, monkeypatch, body):
 
     monkeypatch.setattr(workflows, "get_task_runner", lambda: NS(backend_name="local"))
     monkeypatch.setattr(workflows, "launch_guarded", record)
-    answer = asyncio.run(workflows.execute_workflow_advanced(
-        workflow_id=shops.our_workflow, execution_data=body, background_tasks=None,
-        ctx=_ctx(shops.ours), db=shops.db))
+    answer = workflows.execute_workflow_advanced(
+        workflow_id=shops.our_workflow, execution_data=body, ctx=_ctx(shops.ours), db=shops.db)
     return answer, launched
 
 
@@ -220,9 +219,8 @@ def test_an_install_that_cannot_run_workflows_says_so_and_leaves_no_run(shops, m
     monkeypatch.setattr(workflows, "get_task_runner", lambda: NS(backend_name="queued"))
 
     with pytest.raises(HTTPException) as refused:
-        asyncio.run(workflows.execute_workflow_advanced(
-            workflow_id=shops.our_workflow, execution_data={}, background_tasks=None,
-            ctx=_ctx(shops.ours), db=shops.db))
+        workflows.execute_workflow_advanced(
+            workflow_id=shops.our_workflow, execution_data={}, ctx=_ctx(shops.ours), db=shops.db)
 
     assert (refused.value.status_code, refused.value.detail) == (
         501, "This install cannot run workflows. Start a Mission instead.")

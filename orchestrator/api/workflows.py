@@ -7,7 +7,7 @@ Extended workflow API with live progress tracking, real-time updates, and advanc
 """
 
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Body, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session, joinedload, attributes
 from sqlalchemy import and_, or_, func, desc
 from datetime import datetime, timedelta
@@ -1099,10 +1099,9 @@ def _execute_workflow_advanced_agent_id(db: Session, workspace_id: Any, agent_id
 
 
 @router.post("/{workflow_id}/execute-advanced", dependencies=[Depends(require_workspace_permission("missions:execute"))])
-async def execute_workflow_advanced(
+def execute_workflow_advanced(
     workflow_id: int,
     execution_data: Dict[str, Any],
-    background_tasks: BackgroundTasks,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
