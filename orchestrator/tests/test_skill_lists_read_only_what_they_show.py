@@ -1,6 +1,6 @@
-"""The skills to switch on are listed without reading their text. A marketplace skill edited into the workspace's
-own keeps its place on each agent. A skill whose tags were stored as one word, or with a number among them, does not
-stop a list from being built."""
+"""The skill lists read what they show: the skills to switch on, without their text; a page of skills, with every
+file in one query. A marketplace skill edited into the workspace's own keeps its place on each agent. A skill whose tags
+were stored as one word, or with a number among them, does not stop a list from being built."""
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from api.skills import _get_agent_skills_build, list_skills
 from api.workspace_skills import (
     _update_workspace_skill_migrate,
     get_workspace_skill_content,
@@ -19,7 +20,7 @@ from api.workspace_skills import (
 )
 from core.auth.dependencies import UserContext
 from core.database.database import engine
-from core.models.core import Agent, Skill, agent_skills
+from core.models.core import Agent, Skill, SkillFile, agent_skills
 from modules.tools.discovery.handlers_marketplace import browse_marketplace_skills
 from modules.tools.discovery.handlers_skills import get_skill_content
 from services import skill_records
@@ -76,6 +77,7 @@ def test_a_skill_stored_with_other_tags_still_lists(db_session, reader, stored, 
 
     listed = workspace_skills(db_session, reader.workspace_id)["items"]
     available = list_available_skills(reader.workspace_id, q=prefix, category=None, ctx=reader, db=db_session)["items"]
+    (on_an_agent,), _tokens = _get_agent_skills_build(NS(skills=[own]))
     opened = get_workspace_skill_content(reader.workspace_id, own.id, ctx=reader, db=db_session)
     read = asyncio.run(get_skill_content(db_session, reader.workspace_id, {"skill_id": own.id}))
     browsed = asyncio.run(browse_marketplace_skills(db_session, reader.workspace_id, {"search": prefix}))["skills"]
@@ -84,6 +86,7 @@ def test_a_skill_stored_with_other_tags_still_lists(db_session, reader, stored, 
     assert [(item["name"], item["tags"]) for item in available] == [(f"{prefix} shared", shown)]
     assert [(item["name"], item["tags"]) for item in browsed] == [(f"{prefix} shared", shown or [])]
     assert opened["tags"] == read["tags"] == skill_records.skill_record(own)["tags"] == (shown or [])
+    assert on_an_agent.tags == (shown or [])
 
 
 def test_a_tag_stored_as_one_word_is_not_matched_letter_by_letter():
@@ -91,6 +94,24 @@ def test_a_tag_stored_as_one_word_is_not_matched_letter_by_letter():
 
     assert skill_records._score(_skill("Quarterly", tags="month"), task, None) == 0
     assert skill_records._score(_skill("Quarterly", tags=["summary"]), task, None) == skill_records.TAG_SCORE
+
+
+def test_a_page_of_skills_reads_all_their_files_at_once(db_session, reader):
+    prefix = f"page-{uuid.uuid4().hex[:8]}"
+    db_session.add_all([
+        _skill(f"{prefix} {n}", files=[SkillFile(file_path=f"{n}.md", file_type="core", load_level=2)])
+        for n in range(3)])
+    db_session.flush()
+    db_session.expunge_all()
+
+    with _statements(db_session) as seen:
+        page = list_skills(category=None, source=None, search=prefix, tags=None, limit=50, offset=0,
+                           ctx=reader, db=db_session)
+
+    assert {(skill.name, *(f.file_path for f in skill.files)) for skill in page} == {
+        (f"{prefix} {n}", f"{n}.md") for n in range(3)}
+    assert sum("FROM skill_files" in s for s in seen) == 1
+    assert not [s for s in seen if "count(" in s], "the answer has no total, so none is counted"
 
 
 def test_an_agents_skill_moves_to_the_workspaces_copy_in_its_place():

@@ -35,6 +35,7 @@ from services.deliverable_tags import validated_tags
 from modules.documents.template_validation import (
     INVALID_BLOCKS, INVALID_TEMPLATE, TEMPLATE_SAVE_ERRORS, save_errors, validated_blocks,
 )
+from api.content_disposition import content_disposition
 from api.document_brand_kit import router as brand_kit_router
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,11 @@ def _validate_blocks_or_422(format: str, blocks: Optional[dict]) -> Optional[dic
 SOCIAL_RENDER_ERRORS = (SocialTemplateError, RenderQuotaExceeded, MediaRenderError)
 RENDER_NOT_CONFIGURED = "Rendering is not configured on this server."
 RENDER_UNREACHABLE = "The renderer cannot be reached right now. Try again in a few minutes."
+# A platform starter is written back from its preset at the next seed, so an edit made in place would be lost.
+STARTER_NOT_EDITABLE = (
+    "This is a platform starter, which is kept as the platform ships it: "
+    "create a template of your own from it, then change that one."
+)
 RENDER_WORKSPACE_BUSY = "This workspace has too many renders in progress. Try again when one of them ends."
 
 
@@ -289,17 +295,21 @@ def update_template(
     db: Session = Depends(get_db),
 ):
     """Update a document template (a social template's new composition is checked
-    by the service, PRD-251 S1.2)."""
+    by the service, PRD-251 S1.2). A platform starter is refused with 409, as the
+    agents' template tool refuses it and the gallery offers no Edit on it."""
     from modules.documents.template_service import DocumentTemplateService
+    from modules.documents.template_summary import STARTER_CREATOR
 
     service = DocumentTemplateService(db)
+    current = service.get_template(template_id, ctx.workspace_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if current.created_by == STARTER_CREATOR:
+        raise HTTPException(status_code=409, detail=STARTER_NOT_EDITABLE)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     # PRD-167 S2: validate blocks before persisting (422 with field-level errors).
     # A social template's blocks are a composition, checked by the service instead.
     if "blocks" in updates:
-        current = service.get_template(template_id, ctx.workspace_id)
-        if not current:
-            raise HTTPException(status_code=404, detail="Template not found")
         updates["blocks"] = _validate_blocks_or_422(current.format, updates["blocks"])
     try:
         template = service.update_template(template_id, ctx.workspace_id, **updates)
@@ -378,7 +388,7 @@ async def preview_template(
 
 
 @router.post("/templates/upload", dependencies=[Depends(require_workspace_permission("documents:create"))])
-async def upload_docx_template(
+def upload_docx_template(
     name: str = Form(...),
     category: str = Form("general"),
     description: str = Form(None),
@@ -386,20 +396,15 @@ async def upload_docx_template(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Upload a .docx template file."""
-    safe_filename = os.path.basename(file.filename or "")
-    if not safe_filename.endswith(".docx"):
+    """Upload a .docx template file. It is kept under a name of its own, never the uploaded
+    one, so two templates uploaded from files of the same name stay two."""
+    if not (file.filename or "").endswith(".docx"):
         raise HTTPException(status_code=400, detail="Only .docx files are supported")
 
+    from modules.documents.template_files import store_template_file
     from modules.documents.template_service import DocumentTemplateService
 
-    # Save file (use basename to prevent path traversal)
-    upload_dir = os.path.join(GENERATED_DIR, str(ctx.workspace_id), "templates")
-    os.makedirs(upload_dir, exist_ok=True)
-    file_path = os.path.join(upload_dir, safe_filename)
-    with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
+    file_path = store_template_file(ctx.workspace_id, file.file.read())
 
     # Extract variables from .docx (basic detection)
     variables = []
@@ -407,8 +412,8 @@ async def upload_docx_template(
         from docxtpl import DocxTemplate
         doc = DocxTemplate(file_path)
         variables = list(doc.get_undeclared_template_variables())
-    except Exception:
-        pass
+    except Exception:  # the template is kept: its fields are only not listed
+        logger.exception("The fields of an uploaded .docx template could not be read")
 
     # Auto-generate schema from variables
     schema = {
@@ -644,7 +649,7 @@ async def serve_generated_file(
             path=file_path,
             media_type=media_type,
             filename=filename,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": content_disposition("attachment", filename)},
         )
 
     # Fallback: redirect to S3 presigned URL
@@ -668,7 +673,7 @@ async def serve_generated_file(
             Params={
                 "Bucket": bucket,
                 "Key": s3_key,
-                "ResponseContentDisposition": f'attachment; filename="{filename}"',
+                "ResponseContentDisposition": content_disposition("attachment", filename),
             },
             ExpiresIn=3600,
         )

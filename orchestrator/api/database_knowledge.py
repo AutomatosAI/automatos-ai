@@ -162,16 +162,6 @@ async def create_database_source(
         # Create tools for agents
         created_tools = tools.create_database_tools(result)
         
-        # PRD-126: Trigger knowledge graph update on new DB source
-        try:
-            from modules.knowledge.graph_service import get_graph_service
-            get_graph_service().schedule_incremental_update(
-                str(ctx.workspace_id),
-                [{"type": "db_schema", "path": source.name, "id": result.id}],
-            )
-        except Exception:
-            logger.debug("Graph update skipped — service not available")
-
         schema_tables = len(result.schema_metadata.get('tables', {}) or {}) if result.schema_metadata else 0
         message = f"Database source '{source.name}' created and introspected — {schema_tables} table(s)."
         if introspection_error:
@@ -1054,8 +1044,7 @@ def refresh_schema(
     db: Session = Depends(get_db)
 ):
     """
-    Re-introspect schema and invalidate cache.
-    PRD-61 Bug Fix: Explicit cache invalidation on schema changes.
+    Re-introspect the schema and store it.
     """
     source = db.query(DatabaseKnowledgeSource).filter(
         DatabaseKnowledgeSource.id == source_id,
@@ -1093,14 +1082,6 @@ def refresh_schema(
     source.schema_metadata = metadata
     source.last_introspected = datetime.utcnow()
     db.commit()
-
-    # Invalidate schema cache
-    from modules.nl2sql.schema.provider import get_schema_provider
-    try:
-        provider = get_schema_provider(db)
-        provider.invalidate_cache(str(source_id))
-    except Exception:
-        pass
 
     tables = metadata.get("tables", []) or []
     return {

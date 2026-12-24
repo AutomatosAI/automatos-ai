@@ -1,4 +1,4 @@
-"""A report, workspace file, uploaded document or shared link whose name is not plain ASCII downloads under that name."""
+"""A report, workspace file, uploaded or generated document whose name is not plain ASCII downloads under that name."""
 from __future__ import annotations
 
 import asyncio
@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from api import reports, workspace_files
+from api import document_generation, reports, workspace_files
 from api.content_disposition import content_disposition
 
 WS = "11111111-2222-3333-4444-555555555555"
@@ -71,6 +71,27 @@ class _Store:
     def generate_presigned_url(self, _operation, Params, ExpiresIn):  # noqa: N803 -- the client's own names
         self.asked.append(Params["ResponseContentDisposition"])
         return "https://store.example.test/file"
+
+
+@pytest.mark.parametrize("name", GENERATED)
+def test_a_generated_document_on_disk_downloads_under_its_name(monkeypatch, tmp_path, name):
+    folder = tmp_path / WS / "generated"
+    folder.mkdir(parents=True)
+    (folder / name).write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr(document_generation, "GENERATED_DIR", str(tmp_path))
+    answer = asyncio.run(document_generation.serve_generated_file(filename=name, ctx=CTX))
+    assert _kept(answer.headers["content-disposition"], name)
+
+
+@pytest.mark.parametrize("name", GENERATED)
+def test_a_generated_document_in_the_store_downloads_under_its_name(monkeypatch, tmp_path, name):
+    store = _Store()
+    monkeypatch.setattr(document_generation, "GENERATED_DIR", str(tmp_path))
+    monkeypatch.setattr("core.storage.is_storage_configured", lambda: True)
+    monkeypatch.setattr("core.storage.get_s3_client", lambda: store)
+    monkeypatch.setattr("core.storage.get_public_s3_client", lambda: store)
+    answer = asyncio.run(document_generation.serve_generated_file(filename=name, ctx=CTX))
+    assert answer.status_code == 302 and _kept(store.asked[0], name)
 
 
 @pytest.mark.parametrize("name", GENERATED)

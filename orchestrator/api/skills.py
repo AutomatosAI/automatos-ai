@@ -13,7 +13,7 @@ INTEGRATION NOTE:
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, BackgroundTasks
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import logging
@@ -38,6 +38,7 @@ from sqlalchemy import delete, or_
 from pydantic import BaseModel, Field
 from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
+from modules.agents.services.skill_portability import tag_list
 from services import skill_records
 from services.skill_records import skill_files, skill_record, skill_visible_in
 from api.skill_source_view import ADMIN_LANES, source_for_caller
@@ -475,9 +476,9 @@ def _list_skills_query(db, ctx, category, source, search, tags):
         )
         
     if tags:
-        tag_list = [t.strip() for t in tags.split(",")]
+        wanted = [t.strip() for t in tags.split(",")]
         # PostgreSQL JSON contains check
-        for tag in tag_list:
+        for tag in wanted:
             query = query.filter(Skill.tags.contains([tag]))
     return query
 
@@ -503,11 +504,9 @@ def list_skills(
     try:
         query = _list_skills_query(db, ctx, category, source, search, tags)
         
-        # Get total count before pagination
-        total = query.count()
-        
-        # Apply pagination
-        skills = query.order_by(Skill.created_at.desc()).offset(offset).limit(limit).all()
+        # Apply pagination; the page's files come with it in one more query
+        page = query.options(selectinload(Skill.files)).order_by(Skill.created_at.desc())
+        skills = page.offset(offset).limit(limit).all()
         
         # Build enhanced responses with file info
         result = []
@@ -745,7 +744,7 @@ def _get_agent_skills_build(agent):
                 git_repo_url=skill.git_repo_url,
                 git_commit_sha=skill.git_commit_sha,
                 filesystem_path=skill.filesystem_path,
-                tags=skill.tags or [],
+                tags=tag_list(skill.tags) or [],
                 is_active=skill.is_active,
                 created_at=skill.created_at,
                 updated_at=skill.updated_at,

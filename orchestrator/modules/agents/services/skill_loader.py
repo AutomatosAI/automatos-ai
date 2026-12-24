@@ -30,6 +30,7 @@ from functools import lru_cache
 
 from core.builtin_skills import builtin_skill_paths, read_seed
 from modules.agents.services.skill_cache import StampedSkillCache
+from modules.agents.services.skill_portability import tag_list
 from core.security.git_sanitizer import (
     validate_git_url as _secure_validate_git_url,
     validate_branch as _secure_validate_branch,
@@ -462,7 +463,7 @@ class SkillLoader:
             # 2. Git pull
             logger.info(f"Updating Git repository: {source_name}")
             
-            pull_result = self._git_pull(source.local_cache_path)
+            pull_result = self._git_pull(source.local_cache_path, source.git_branch)
             
             if not pull_result["success"]:
                 return {"status": "error", "error": f"Git pull failed: {pull_result['error']}"}
@@ -640,24 +641,22 @@ class SkillLoader:
                 "error": str(e)
             }
     
-    def _git_pull(self, local_path: str) -> Dict[str, Any]:
-        """Execute git pull"""
+    def _git_pull(self, local_path: str, branch: Optional[str]) -> Dict[str, Any]:
+        """Bring the checkout to the newest commit of ``branch``. A rollback leaves the checkout on a commit and on
+        no branch, where git refuses to pull, so the branch is checked out first, once the fetch has worked."""
+        steps = [["fetch"], ["pull"]]
+        if branch:
+            ok, err = _secure_validate_branch(branch)
+            if not ok:
+                return {"success": False, "error": f"Invalid branch: {err}"}
+            steps.insert(1, ["checkout", branch, "--"])
         try:
-            cmd = ["git", "-C", local_path, "pull"]
-            
-            result = subprocess.run(
-                cmd,
-                timeout=SkillLoaderConfig.GIT_PULL_TIMEOUT,
-                capture_output=True,
-                text=True
-            )
-            
-            if result.returncode != 0:
-                return {
-                    "success": False,
-                    "error": result.stderr
-                }
-            
+            for step in steps:
+                result = subprocess.run(["git", "-C", local_path, *step], timeout=SkillLoaderConfig.GIT_PULL_TIMEOUT,
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    return {"success": False, "error": result.stderr}
+
             # Get new commit SHA
             commit_sha = self._get_commit_sha(local_path)
             
@@ -784,7 +783,7 @@ class SkillLoader:
                     existing_skill.skill_version = yaml_data.get('version', '1.0.0')
                     existing_skill.prompt_template = markdown_body
                     existing_skill.filesystem_path = str(skill_dir)
-                    existing_skill.tags = yaml_data.get('tags', [])
+                    existing_skill.tags = tag_list(yaml_data.get('tags')) or []
                     existing_skill.skill_metadata = yaml_data
                     existing_skill.last_sync_at = datetime.now()
                     
@@ -801,7 +800,7 @@ class SkillLoader:
                         skill_source=str(source_id),
                         prompt_template=markdown_body,
                         filesystem_path=str(skill_dir),
-                        tags=yaml_data.get('tags', []),
+                        tags=tag_list(yaml_data.get('tags')) or [],
                         skill_metadata=yaml_data,
                         is_active=True,
                         last_sync_at=datetime.now()
@@ -915,7 +914,7 @@ class SkillLoader:
                 "version": skill.skill_version or "1.0.0",
                 "skill_type": skill.skill_type,
                 "category": skill.category,
-                "tags": list(skill.tags) if skill.tags else [],
+                "tags": tag_list(skill.tags) or [],
             }
 
         metadata["id"] = skill.id

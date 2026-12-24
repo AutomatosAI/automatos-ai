@@ -248,11 +248,12 @@ _KILLED_FILES = [
     "modules/nl2sql/intelligence/rephraser.py",
     "modules/nl2sql/intelligence/visualizer.py",
     "modules/nl2sql/query/schema_linker.py",
+    "modules/nl2sql/schema/provider.py",  # a second schema reader, whose cache nothing filled
 ]
 
 _KILLED_IMPORT = re.compile(
     r"^\s*(?:from|import)\s+[\w.]*"
-    r"(?:nl2sql\.intelligence\b|schema_linker\b"
+    r"(?:nl2sql\.intelligence\b|schema_linker\b|nl2sql\.schema\.provider\b"
     r"|SchemaLinker|SmartNL2SQLAgent|create_smart_agent)",
     re.M,
 )
@@ -274,6 +275,26 @@ def test_no_intelligence_or_schemalinker_imports_remain():
         if _KILLED_IMPORT.search(py.read_text(errors="ignore")):
             offenders.append(rel)
     assert offenders == []
+
+
+def test_a_schema_refresh_stores_what_it_read_and_says_so(monkeypatch):
+    """The route used to clear the deleted reader's cache after storing the new schema."""
+    from api import database_knowledge as dk
+
+    fresh = {"tables": [{"name": "orders", "columns": []}], "relationships": []}
+    source = SimpleNamespace(id=1, credential_id=5, dialect="postgresql", schema_metadata={}, last_introspected=None)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = source
+    monkeypatch.setattr(dk, "CredentialStore", MagicMock())
+    inspector = MagicMock()
+    inspector.return_value.introspect.return_value = fresh
+    monkeypatch.setattr(dk, "DatabaseIntrospectionService", inspector)
+
+    answer = dk.refresh_schema(1, ctx=SimpleNamespace(workspace_id="ws-1"), db=db)
+
+    assert answer["success"] is True and answer["tables"] == 1
+    assert source.schema_metadata == fresh
+    db.commit.assert_called_once()
 
 
 def test_legacy_limb_removed():
