@@ -58,7 +58,7 @@ function SaveChanges({ state, onSaved }: { state: AppActionsState; onSaved: () =
     }
   }
   return (
-    <Button size="sm" variant="outline" className="mr-8" onClick={save} disabled={saving || state.loading}>
+    <Button size="sm" variant="outline" className="mr-8" onClick={save} disabled={saving || !state.canSave}>
       Save Changes
     </Button>
   )

@@ -1075,6 +1075,16 @@ def _get_tools_for_agent_core(
                             logger.warning(f"[tool-trace {trace_id}] Workspace app inheritance lookup failed")
 
                     if app_names:
+                        from core.composio.workspace_action_switches import (
+                            disabled_actions_by_app,
+                            is_action_disabled,
+                        )
+
+                        disabled_by_app = (
+                            disabled_actions_by_app(session_used, workspace_id, app_names)
+                            if workspace_id
+                            else {}
+                        )
 
                         # Get top actions for these apps from cache
                         actions = (
@@ -1083,15 +1093,18 @@ def _get_tools_for_agent_core(
                                 ComposioActionCache.app_name.in_(app_names),
                             )
                             .order_by(ComposioActionCache.app_name, ComposioActionCache.display_name)
-                            .limit(50)  # Top 50 actions across all assigned apps
+                            .limit(100)
                             .all()
                         )
 
                         if actions:
-                            # Group by app
+                            # Group by app, omitting workspace switched-off actions (PRD-318 US-101)
                             actions_by_app = {}
                             for action in actions:
                                 app = action.app_name
+                                app_upper = str(app or "").upper()
+                                if is_action_disabled(disabled_by_app.get(app_upper, set()), app_upper, action.action_name):
+                                    continue
                                 if app not in actions_by_app:
                                     actions_by_app[app] = []
 
@@ -1099,20 +1112,21 @@ def _get_tools_for_agent_core(
                                 desc = action.description or ""
                                 actions_by_app[app].append(f"  - {action.action_name}: {desc[:80]}")
 
-                            # Build enriched description
-                            action_list = []
-                            for app in sorted(actions_by_app.keys()):
-                                action_list.append(f"\n{app} actions:")
-                                action_list.extend(actions_by_app[app][:10])  # Max 10 per app
+                            if actions_by_app:
+                                # Build enriched description
+                                action_list = []
+                                for app in sorted(actions_by_app.keys()):
+                                    action_list.append(f"\n{app} actions:")
+                                    action_list.extend(actions_by_app[app][:10])  # Max 10 per app
 
-                            enriched_desc = (
-                                schema["description"] +
-                                "\n\nAvailable actions (use exact action_name):" +
-                                "\n".join(action_list)
-                            )
+                                enriched_desc = (
+                                    schema["description"] +
+                                    "\n\nAvailable actions (use exact action_name):" +
+                                    "\n".join(action_list)
+                                )
 
-                            schema["description"] = enriched_desc
-                            logger.info(f"[tool-trace {trace_id}] Enriched composio_execute with {len(actions)} actions from {len(app_names)} apps")
+                                schema["description"] = enriched_desc
+                                logger.info(f"[tool-trace {trace_id}] Enriched composio_execute with {sum(len(v) for v in actions_by_app.values())} actions from {len(actions_by_app)} apps")
 
                 except Exception as e:
                     logger.warning(f"[tool-trace {trace_id}] Failed to enrich composio_execute: {e}")

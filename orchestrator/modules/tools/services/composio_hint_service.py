@@ -165,12 +165,25 @@ class ComposioHintService:
                 return result
             result.allowed_apps = allowed_apps
 
+            # PRD-318 US-101: load workspace switched-off actions so hints omit them.
+            effective_workspace_id = workspace_id
+            if not effective_workspace_id:
+                db_agent = self.db.query(Agent).filter(Agent.id == agent_id).first()
+                effective_workspace_id = getattr(db_agent, "workspace_id", None) if db_agent else None
+            from core.composio.workspace_action_switches import disabled_actions_by_app
+
+            disabled_by_app = (
+                disabled_actions_by_app(self.db, effective_workspace_id, allowed_apps)
+                if effective_workspace_id
+                else {}
+            )
+
             # Step 2: Analyse prompt
             analysis = self._analyze_prompt(prompt)
 
             # Steps 3-5: the header, the actions worth hinting, their parameter hints
             app_matches, top_action_params, result.strategy_used = self._resolve_matches(
-                allowed_apps, analysis, recipe_mode
+                allowed_apps, analysis, recipe_mode, disabled_by_app
             )
             match_lines, result.matched_actions = _match_lines(app_matches, top_action_params)
             result.hint_lines = _header_lines(allowed_apps) + match_lines
@@ -187,29 +200,36 @@ class ComposioHintService:
 
         return result
 
-    def _resolve_matches(self, allowed_apps: List[str], analysis: "PromptAnalysis", recipe_mode: bool) -> tuple:
+    def _resolve_matches(
+        self,
+        allowed_apps: List[str],
+        analysis: "PromptAnalysis",
+        recipe_mode: bool,
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
+    ) -> tuple:
         """Step 4: the (app, actions) matches, their parameter hints, and the tier that found them."""
         app_matches: List[tuple] = []
         top_action_params: Dict[str, str] = {}
         strategy = "none"
+        disabled = disabled_by_app or {}
 
         if recipe_mode and analysis.tokens:
             # Recipe mode: skip taxonomy, use prompt tokens directly.
             # Scales to any number of tools — no manual keyword→capability curation.
-            self._recipe_token_hints(allowed_apps, analysis, app_matches, top_action_params)
+            self._recipe_token_hints(allowed_apps, analysis, app_matches, top_action_params, disabled)
             if app_matches:
                 strategy = "recipe_token"
         # Chatbot mode: 3-tier resolution (capability → token_filtered → fallback)
-        elif self._capability_based_hints(allowed_apps, analysis, app_matches, top_action_params):
+        elif self._capability_based_hints(allowed_apps, analysis, app_matches, top_action_params, disabled):
             strategy = "capability"
         elif analysis.tokens:
-            self._token_filtered_hints(allowed_apps, analysis, app_matches, top_action_params)
+            self._token_filtered_hints(allowed_apps, analysis, app_matches, top_action_params, disabled)
             if app_matches:
                 strategy = "token_filtered"
 
         # Tier 3: Top-N fallback (chatbot only — recipe mode never falls back to random actions)
         if not app_matches and not recipe_mode:
-            self._top_n_fallback(allowed_apps, app_matches, top_action_params)
+            self._top_n_fallback(allowed_apps, app_matches, top_action_params, disabled)
             if app_matches:
                 strategy = "fallback"
 
@@ -217,7 +237,7 @@ class ComposioHintService:
         # The cache (marketplace UI) often has empty params; the SDK returns full
         # OpenAI function-calling schemas at runtime.
         if app_matches:
-            self._enrich_params_from_sdk(app_matches, top_action_params)
+            self._enrich_params_from_sdk(app_matches, top_action_params, disabled)
         return app_matches, top_action_params, strategy
 
     # ------------------------------------------------------------------
@@ -331,6 +351,7 @@ class ComposioHintService:
         analysis: PromptAnalysis,
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> bool:
         """
         Query ComposioActionMetadata using capability overlap.
@@ -372,10 +393,17 @@ class ComposioHintService:
                 scored.append((meta, score))
             scored.sort(key=lambda x: x[1], reverse=True)
 
-            # Group by app
+            # Group by app, omitting workspace switched-off actions (PRD-318 US-101)
+            from core.composio.workspace_action_switches import is_action_disabled
+
+            disabled = disabled_by_app or {}
             app_action_map = defaultdict(list)
-            for meta, _score in scored:
+            enabled_scored = []
+            for meta, score in scored:
                 app_key = (meta.app_id or "").upper()
+                if is_action_disabled(disabled.get(app_key, set()), app_key, meta.action_id):
+                    continue
+                enabled_scored.append((meta, score))
                 if len(app_action_map[app_key]) < MAX_ACTIONS_PER_APP:
                     app_action_map[app_key].append(meta.action_id)
 
@@ -388,7 +416,7 @@ class ComposioHintService:
                 return False
 
             # Get parameter hints from ComposioActionCache for top scored actions
-            for meta, _score in scored[:5]:
+            for meta, _score in enabled_scored[:5]:
                 action_id = meta.action_id
                 if action_id and len(top_action_params) < MAX_PARAM_HINT_ACTIONS:
                     self._extract_param_hints(action_id, top_action_params)
@@ -412,6 +440,7 @@ class ComposioHintService:
         analysis: PromptAnalysis,
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> None:
         """
         Recipe-mode action matching — no taxonomy, no capability gate.
@@ -451,12 +480,16 @@ class ComposioHintService:
                 .all()
             )
 
+            from core.composio.workspace_action_switches import is_action_disabled
+
+            app_disabled = (disabled_by_app or {}).get(app.upper(), set())
             scored_actions = []
             params_empty_count = 0
             for r in rows:
                 if not r or not r[0]:
                     continue
-                action_name = str(r[0])
+                raw_name = str(r[0])
+                action_name = raw_name
                 desc = str(r[1] or "").lower()
                 raw_params = r[2]
 
@@ -467,6 +500,9 @@ class ComposioHintService:
                 # Normalize legacy display names
                 if " " in action_name and not action_name.startswith(f"{app}_"):
                     action_name = f"{app}_{action_name.upper().replace(' ', '_')}"
+
+                if is_action_disabled(app_disabled, app, raw_name, action_name):
+                    continue
 
                 name_lower = action_name.lower()
 
@@ -519,6 +555,7 @@ class ComposioHintService:
         analysis: PromptAnalysis,
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> None:
         """
         ILIKE search on ComposioActionCache with mandatory capability gate.
@@ -561,15 +598,22 @@ class ComposioHintService:
                 .all()
             )
 
+            from core.composio.workspace_action_switches import is_action_disabled
+
+            app_disabled = (disabled_by_app or {}).get(app.upper(), set())
             scored_actions = []
             for r in rows:
                 if not r or not r[0]:
                     continue
-                action_name = str(r[0])
+                raw_name = str(r[0])
+                action_name = raw_name
 
                 # Normalize legacy display names
                 if " " in action_name and not action_name.startswith(f"{app}_"):
                     action_name = f"{app}_{action_name.upper().replace(' ', '_')}"
+
+                if is_action_disabled(app_disabled, app, raw_name, action_name):
+                    continue
 
                 name_lower = action_name.lower()
 
@@ -619,34 +663,41 @@ class ComposioHintService:
         allowed_apps: List[str],
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> None:
         """Fetch top N actions per app when no token/capability matches found."""
+        from core.composio.workspace_action_switches import is_action_disabled
+
+        disabled = disabled_by_app or {}
         for app in allowed_apps[:MAX_APPS_FALLBACK]:
+            app_disabled = disabled.get(app.upper(), set())
             rows = (
                 self.db.query(ComposioActionCache.action_name, ComposioActionCache.parameters)
                 .filter(ComposioActionCache.app_name == app)
                 .limit(MAX_FALLBACK_ROWS)
                 .all()
             )
+            enabled_rows = []
             actions = []
             for r in rows:
                 if not r or not r[0]:
                     continue
-                name = str(r[0])
+                raw_name = str(r[0])
+                name = raw_name
                 if " " in name and not name.startswith(f"{app}_"):
                     name = f"{app}_{name.upper().replace(' ', '_')}"
+                if is_action_disabled(app_disabled, app, raw_name, name):
+                    continue
                 actions.append(name)
+                enabled_rows.append((name, r[1]))
 
             if actions:
                 app_matches.append((app, actions[:MAX_ACTIONS_PER_APP]))
 
-            # Param hints for first few
-            for r in rows[:3]:
-                if r and r[0] and r[1] and len(top_action_params) < MAX_PARAM_HINT_ACTIONS:
-                    name = str(r[0])
-                    if " " in name and not name.startswith(f"{app}_"):
-                        name = f"{app}_{name.upper().replace(' ', '_')}"
-                    self._extract_param_hints_from_json(name, r[1], top_action_params)
+            # Param hints for first few enabled actions
+            for name, params in enabled_rows[:3]:
+                if params and len(top_action_params) < MAX_PARAM_HINT_ACTIONS:
+                    self._extract_param_hints_from_json(name, params, top_action_params)
 
     # ------------------------------------------------------------------
     # Parameter hint extraction helpers
@@ -691,6 +742,7 @@ class ComposioHintService:
         self,
         app_matches: List[tuple],
         top_action_params: Dict[str, str],
+        disabled_by_app: Optional[Dict[str, Set[str]]] = None,
     ) -> None:
         """Fetch live parameter schemas from Composio SDK for matched actions.
 
@@ -719,6 +771,7 @@ class ComposioHintService:
         from core.composio import lookup_cache
         from core.composio.client import get_composio_client
         from core.composio.off_loop import note_apps
+        from core.composio.workspace_action_switches import is_action_disabled
         client = get_composio_client()
 
         enriched = 0
@@ -737,9 +790,10 @@ class ComposioHintService:
 
                 param_map = {}
                 all_sdk_actions: List[str] = []
+                app_disabled = (disabled_by_app or {}).get(app.upper(), set())
                 for tool in sdk_tools:
                     name = (tool.get("name") or "").strip()
-                    if not name:
+                    if not name or is_action_disabled(app_disabled, app, name):
                         continue
                     all_sdk_actions.append(name)
                     params = tool.get("parameters") or {}

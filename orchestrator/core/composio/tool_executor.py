@@ -618,6 +618,14 @@ class ComposioToolExecutor:
                     write_verbs = {"send", "post", "create", "update", "delete", "remove", "archive", "add", "set", "invite", "write"}
                     req_kind = "read" if (req_tokens & read_verbs) else ("write" if (req_tokens & write_verbs) else "unknown")
 
+                    # PRD-318 US-101: never suggest or auto-map workspace switched-off actions.
+                    from core.composio.workspace_action_switches import (
+                        disabled_actions_for_app,
+                        is_action_disabled,
+                    )
+
+                    disabled_for_suggestions = disabled_actions_for_app(self.db, workspace_id, app_name)
+
                     # Pull a bounded number of candidates for scoring.
                     rows = (
                         self.db.query(
@@ -634,6 +642,8 @@ class ComposioToolExecutor:
                     for name, slug, desc in rows:
                         name = str(name or "")
                         if not name:
+                            continue
+                        if is_action_disabled(disabled_for_suggestions, app_name, name, slug):
                             continue
                         hay = f"{name} {slug or ''} {desc or ''}"
                         hay_l = hay.lower()
@@ -742,6 +752,39 @@ class ComposioToolExecutor:
                     "error_type": "composio_action_not_allowed",
                     "data": None,
                     "execution_time_ms": int((time.time() - start_time) * 1000)
+                }
+
+            # PRD-318 US-101 (D10): workspace-level app action switches. Checked right
+            # after agent access (outside validate_feature_access) and fail-closed on
+            # read errors. Platform jobs pass skip_validation=True and are unaffected.
+            from core.composio.workspace_action_switches import (
+                ACTION_DISABLED_ERROR_TYPE,
+                disabled_actions_for_app,
+                disabled_refusal,
+                is_action_disabled,
+            )
+
+            try:
+                disabled_actions = disabled_actions_for_app(self.db, workspace_id, app_name)
+            except Exception:  # noqa: BLE001 — fail closed whenever workspace switches cannot be read
+                logger.exception(
+                    "[ComposioToolExecutor] Failed to read workspace disabled_actions; refusing action",
+                )
+                return {
+                    "success": False,
+                    "error": (
+                        f"Could not read workspace action switches for {app_name}; "
+                        "refusing action until the switches can be verified."
+                    ),
+                    "error_type": ACTION_DISABLED_ERROR_TYPE,
+                    "data": None,
+                    "execution_time_ms": int((time.time() - start_time) * 1000),
+                }
+            if is_action_disabled(disabled_actions, app_name, requested_action, original_action, action_upper):
+                return {
+                    **disabled_refusal(app_name, action_upper),
+                    "data": None,
+                    "execution_time_ms": int((time.time() - start_time) * 1000),
                 }
 
         # PRD-251 S0.6 (D16): validation may have resolved the requested name onto

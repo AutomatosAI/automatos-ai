@@ -37,10 +37,13 @@ import { CATALOGUE_FIRST } from '../catalogue-section'
 import { ToolsDashboard } from '../tools-dashboard'
 import { connectPermission } from '../use-tools-connect'
 import {
+  AGENTS_CANNOT_USE_ACTION,
   ASK_TO_CONNECT,
   ASK_TO_MANAGE,
   APP_NOT_FOUND,
   DISCONNECTED,
+  LEGACY_SWITCHES_REVIEW,
+  NEW_ACTIONS_START_ON,
   NOT_DISCONNECTED,
   NO_CONNECTED_MATCH,
   SIGN_IN_UNFINISHED,
@@ -121,7 +124,7 @@ let popup: FakeWindow
 function renderPage(variant: 'studio' | 'classic' = 'studio') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<ToolsDashboard variant={variant} />, { wrapper })
+  return { ...render(<ToolsDashboard variant={variant} />, { wrapper }), queryClient: client }
 }
 
 async function catalogueCards() {
@@ -370,7 +373,7 @@ describe('the details popup', () => {
     expect(await within(dialog).findByText('Create page')).toBeInTheDocument()
     expect(within(dialog).queryByRole('switch')).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Connect' })).toBeInTheDocument()
-    expect(getCalls()).toContain('/api/tools/NOTION/actions')
+    expect(getCalls()).toContain('/api/tools/NOTION/actions?include_meta=true')
   })
 
   it('an app agents need: its description and its Triggers tab, as for any other app', async () => {
@@ -416,7 +419,7 @@ describe('the details popup', () => {
     expect(await within(dialog).findByRole('switch', { name: 'Send email' })).toBeChecked()
     expect(within(dialog).getByRole('button', { name: 'Disconnect' })).toBeInTheDocument()
     expect(within(dialog).queryByText(/Remove from Workspace/)).not.toBeInTheDocument()
-    expect(getCalls()).toContain('/api/tools/GMAIL/actions')
+    expect(getCalls()).toContain('/api/tools/GMAIL/actions?include_meta=true')
   })
 
   it('connected, for an owner: Disconnect, Save Changes, Enable/Disable All, and switches that change', async () => {
@@ -446,17 +449,85 @@ describe('the details popup', () => {
     expect(within(dialog).getByTestId('ask-to-connect')).toHaveTextContent(ASK_TO_MANAGE)
   })
 
-  it('connected: a switch changes nothing until Save Changes writes the switched-on tools', async () => {
+  it('connected: a switch changes nothing until Save Changes writes disabled_actions and shows agents cannot use it', async () => {
     api.post.mockResolvedValue({ ok: true })
+    renderPage()
+    fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
+    const dialog = await screen.findByTestId('tool-details')
+    expect(within(dialog).getByText(NEW_ACTIONS_START_ON)).toBeInTheDocument()
+
+    fireEvent.click(await within(dialog).findByRole('switch', { name: 'Send email' }))
+    expect(within(dialog).getByText(AGENTS_CANNOT_USE_ACTION)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tools/GMAIL/actions', {
+      actions: [],
+      disabled_actions: ['GMAIL_SEND'],
+    }))
+  })
+
+  it('connected: legacy enabled_actions list shows review banner even with 0 cached actions and clears after save', async () => {
+    let legacy = true
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/tools/GMAIL/actions')) {
+        return { actions: [], legacy_switches_unreviewed: legacy }
+      }
+      return answer(path)
+    })
+    api.post.mockImplementation(async () => {
+      legacy = false
+      return { ok: true }
+    })
+    renderPage()
+    fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
+    const dialog = await screen.findByTestId('tool-details')
+
+    expect(await within(dialog).findByTestId('legacy-switches-review')).toHaveTextContent(LEGACY_SWITCHES_REVIEW)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tools/GMAIL/actions', {
+      actions: [],
+      disabled_actions: [],
+    }))
+    await waitFor(() => expect(within(dialog).queryByTestId('legacy-switches-review')).not.toBeInTheDocument())
+  })
+
+  it('connected: preserves stored disabled actions not present in the displayed page when saving', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/tools/GMAIL/actions')) {
+        return {
+          actions: [{ name: 'GMAIL_SEND', display_name: 'Send email', enabled: true }],
+          legacy_switches_unreviewed: false,
+          disabled_actions: ['GMAIL_HIDDEN_ACTION_5001'],
+        }
+      }
+      return answer(path)
+    })
     renderPage()
     fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
     const dialog = await screen.findByTestId('tool-details')
 
     fireEvent.click(await within(dialog).findByRole('switch', { name: 'Send email' }))
-    expect(api.post).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tools/GMAIL/actions', {
+      actions: [],
+      disabled_actions: ['GMAIL_HIDDEN_ACTION_5001', 'GMAIL_SEND'],
+    }))
+  })
 
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/tools/GMAIL/actions', { actions: [] }))
+  it('connected: failed actions load disables Save Changes so switched-off actions cannot be wiped', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/tools/GMAIL/actions')) {
+        throw new Error('500 Server Error')
+      }
+      return answer(path)
+    })
+    const { queryClient } = renderPage()
+    fireEvent.click(await within(await screen.findByTestId('your-apps')).findByText('Gmail'))
+    const dialog = await screen.findByTestId('tool-details')
+
+    await waitFor(() => expect(queryClient.getQueryState(['tools', 'actions', 'GMAIL'])?.status).toBe('error'))
+    expect(within(dialog).getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 })
 

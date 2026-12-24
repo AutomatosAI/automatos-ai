@@ -34,6 +34,11 @@ export const LAST_SYNCED = 'Last synced'
 export const SYNC = 'Sync'
 export const SYNCING = 'Syncing…'
 
+/** PRD-318 US-101 (D4, D5, Q3): app action switches copy. */
+export const LEGACY_SWITCHES_REVIEW = 'These switches were saved before they had any effect. Agents can use every action. Review and save.'
+export const AGENTS_CANNOT_USE_ACTION = 'Agents cannot use this'
+export const NEW_ACTIONS_START_ON = 'Switched-off actions cannot be used by agents. New actions added later start on.'
+
 /** A `/tools?app=<slug>` link that names no app. */
 export function appNotFoundMessage(slug: string): string {
   return `No app called "${slug}" is in the catalogue.`
