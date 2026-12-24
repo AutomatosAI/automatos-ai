@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
 import { PlaybookFigures } from './playbook-figures'
 import { PlaybookStepSummary, type PlaybookStepSummaryStep } from './playbook-step-summary'
-import { scheduleInWords } from './schedule-words'
+import { scheduleInWords, timerLine } from './schedule-words'
 import { cn } from '@/lib/utils'
 
 interface PlaybookExecutionHistoryItem {
@@ -419,9 +419,10 @@ export function ViewPlaybookModal({
                         </Badge>
                         {recipe.schedule_config?.cron_expression && (
                           <div className="mt-2 text-foreground">
-                            {scheduleInWords(recipe.schedule_config.cron_expression, recipe.schedule_config.timezone)}
+                            {timerLine(scheduleInWords(recipe.schedule_config.cron_expression, recipe.schedule_config.timezone), recipe.schedule_state)}
                           </div>
                         )}
+                        {recipe.schedule_note && <p className="mt-1 text-muted-foreground">{recipe.schedule_note}</p>}
                       </div>
                     </div>
                   </div>

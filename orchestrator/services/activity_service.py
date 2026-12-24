@@ -39,6 +39,7 @@ from services.activity_status_filter import (
 )
 from services import agent_latest_deliverable
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
+from services.schedule_state import timers_to_show
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
 from services.tool_call_markup import as_written
@@ -1058,11 +1059,8 @@ class ActivityService:
             .all()
         )
         items: List[Dict[str, Any]] = []
-        for tpl in templates:
-            sc = tpl.schedule_config if isinstance(tpl.schedule_config, dict) else {}
-            if sc.get("type") != "cron":
-                continue
-            cron = sc.get("cron_expression")
+        for tpl, sc, shown in timers_to_show(self.db, self.workspace_id, templates):
+            cron = sc["cron_expression"]
             if not is_valid_cron(cron):
                 continue
             tz = sc.get("timezone") or "UTC"
@@ -1077,6 +1075,7 @@ class ActivityService:
                 "type": "recipe",
                 "next_run_at": nxt.isoformat(),
                 "frequency": cron,
+                **shown,  # PRD-319 US-105: held and unpaid are greyed
                 "agent_name": None,
                 "agent_id": None,
                 "recurrence": {

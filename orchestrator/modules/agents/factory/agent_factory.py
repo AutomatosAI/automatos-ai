@@ -1678,7 +1678,7 @@ class AgentFactory:
                     if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
                         agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
                         raise
-                    last_error = str(e)
+                    last_error = e
                     self.logger.warning(f"Attempt {attempt + 1} failed: {last_error}")
                     if attempt < max_retries - 1:
                         await asyncio.sleep(2 ** attempt)
@@ -1687,9 +1687,9 @@ class AgentFactory:
             agent_runtime.update_metrics(time.time() - start_time, 0, False)
             agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
             # F197: the owner reads it in plain words; the raw text is in the log above.
-            from core.llm.credit import is_out_of_credit, plain_failure
+            from core.llm.credit import is_out_of_credit, plain_failure, runtime_provider
 
-            failure = plain_failure(last_error)
+            failure = plain_failure(last_error, provider=runtime_provider(agent_runtime))
             return {
                 "status": "error",
                 "error": failure if is_out_of_credit(last_error)
@@ -1709,9 +1709,9 @@ class AgentFactory:
             if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
                 raise
             self.logger.error(f"Task execution error: {e}")
-            from core.llm.credit import plain_failure
+            from core.llm.credit import plain_failure, runtime_provider
 
-            return {"status": "error", "error": plain_failure(e)}
+            return {"status": "error", "error": plain_failure(e, provider=runtime_provider(agent_runtime))}
 
     # ==================================================================
     # Composio Hint Injection

@@ -39,6 +39,8 @@ interface ApiKeyOut {
   id: number
   provider: string
   is_active: boolean
+  /** PRD-287 D26: `works`, `refused` (its provider turned it down) or `not_checked`. */
+  check_status?: string
 }
 
 interface PlatformKeyStatus {
@@ -61,12 +63,12 @@ function persistDismissed(): void {
   }
 }
 
-/** True when the workspace has any usable LLM key: a BYOK row or a platform-level key. */
+/** True when the workspace has a usable LLM key: its own, active and not refused, or a platform-level one. */
 export function hasAnyLlmKey(
   keys: ApiKeyOut[] | undefined,
   platform: PlatformKeyStatus | undefined,
 ): boolean {
-  const byok = (keys ?? []).length > 0
+  const byok = (keys ?? []).some((key) => key.is_active && key.check_status !== 'refused')
   const platformConfigured = Object.values(platform?.platform_keys ?? {}).some(
     (entry) => entry?.configured === true,
   )

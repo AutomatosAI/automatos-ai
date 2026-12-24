@@ -103,9 +103,9 @@ def skipped_for_credits(db: Session, task: Any, task_id: int) -> bool:
     (``services.credits.routing.background_allowed`` — the local edition always
     can). Visible skip, never silent."""
     try:
-        from services.credits.routing import background_allowed
+        from services.unpaid_work_notice import background_allowed_or_say
 
-        if not background_allowed(db, task.workspace_id):
+        if not background_allowed_or_say(db, task.workspace_id):
             logger.warning(
                 "[ScheduledTask] Skipping task %d — workspace %s has nothing but the trial "
                 "to pay for background work",

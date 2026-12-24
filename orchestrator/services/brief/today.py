@@ -19,6 +19,7 @@ from services.activity_service import ActivityService
 from services.brief.model import BriefOpens, BriefRow
 from services.brief.rows import iso, opens, title_of
 from services.brief.strings import say
+from services.schedule_state import HELD, UNPAID
 
 __all__ = ["SCHEDULE_DAYS", "today_rows"]
 
@@ -34,6 +35,8 @@ _WHY: Mapping[str, str] = MappingProxyType({
     "social": "today_social",
 })
 _OTHER = "today_other"
+# A Playbook timer the Calendar lists but that will not fire (PRD-319 US-105) is no work of the day.
+_WILL_NOT_RUN = frozenset({HELD, UNPAID})
 
 
 def today_rows(
@@ -41,7 +44,10 @@ def today_rows(
 ) -> Tuple[int, List[BriefRow]]:
     """How many scheduled items fall on ``local_date`` in ``zone``, and each as a brief row."""
     scheduled = ActivityService(db, workspace_id).get_schedule(range_days=SCHEDULE_DAYS).get("scheduled") or []
-    on_the_day = [item for item in scheduled if _local_date(item.get("next_run_at"), zone) == local_date]
+    on_the_day = [
+        item for item in scheduled
+        if item.get("schedule_state") not in _WILL_NOT_RUN and _local_date(item.get("next_run_at"), zone) == local_date
+    ]
     return len(on_the_day), [_row(item, language) for item in on_the_day]
 
 

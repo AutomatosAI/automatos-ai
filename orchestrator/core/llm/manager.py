@@ -530,7 +530,6 @@ class LLMManager:
         on_delta=None,
     ) -> Any:
         """Generate response using the configured provider, with automatic usage tracking.
-
         No silent fallbacks — errors surface directly to the user with
         actionable messages so they can fix their configuration.
 
@@ -565,6 +564,7 @@ class LLMManager:
             return await failover.answer_on_failover(self, target, messages, tools)
 
     def _call_failed(self, exc: Exception, start: float, budget: Optional[int]) -> None:
+        exc.llm_provider = getattr(self.config, "provider", None)  # PRD-319 US-203: whoever words the error can name it
         self._track_usage(getattr(exc, "partial_response", None), start, status="error")
         self._remember_refusal(exc)
         self._note_refusal(exc, budget)

@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { InlineHelp } from '@/components/ui/help-tooltip'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { apiAddressShown } from '@/lib/api-address-shown'
 import type { PlaybookFormValues } from './create-playbook-modal'
 
@@ -84,6 +85,19 @@ function getNextCronRuns(expression: string, count: number): string[] {
   return runs
 }
 
+/** PRD-319 US-103: whether the timer runs; off keeps its time. */
+function TimerSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <Label htmlFor="playbook-timer-on" className="text-sm">Timer is on</Label>
+        {!on && <p className="text-xs text-muted-foreground">Off: it does not run by itself. Its time is kept.</p>}
+      </div>
+      <Switch id="playbook-timer-on" checked={on} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
 interface PlaybookScheduleConfigProps {
   webhookId?: string
 }
@@ -122,6 +136,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
     if (scheduleConfig.type !== 'cron' || !scheduleConfig.cron_expression) return []
     return getNextCronRuns(scheduleConfig.cron_expression, 5)
   }, [scheduleConfig.type, scheduleConfig.cron_expression])
+  const timerOn = scheduleConfig.enabled !== false
 
   return (
     <div className="space-y-4">
@@ -193,6 +208,8 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
             <span className="text-base">🕐</span> Schedule Configuration
           </h4>
 
+          <TimerSwitch on={timerOn} onChange={(on) => updateSchedule('enabled', on)} />
+
           {/* Quick Picks */}
           <div>
             <Label className="text-xs text-muted-foreground">Quick Picks</Label>
@@ -232,7 +249,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
           </div>
 
           {/* Next 5 Runs Preview */}
-          {nextRuns.length > 0 && (
+          {timerOn && nextRuns.length > 0 && (
             <div className="p-4 rounded-xl bg-secondary/30 border border-border/20">
               <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
                 <Clock className="w-3.5 h-3.5" />

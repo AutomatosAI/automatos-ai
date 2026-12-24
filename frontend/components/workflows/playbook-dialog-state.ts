@@ -31,6 +31,7 @@ export interface StoredScheduleConfig {
   cron_expression?: string
   trigger_config?: Record<string, unknown> | null
   webhook_id?: string
+  enabled?: boolean
 }
 
 /** The fields of a stored Playbook the dialogs read. Everything else passes through untouched. */
@@ -129,6 +130,7 @@ function scheduleFormOf(stored: StoredScheduleConfig): PlaybookFormValues['sched
     cron_expression: stored.cron_expression || '',
     trigger_config: stored.trigger_config || {},
     webhook_id: stored.webhook_id,
+    ...(stored.enabled === false ? { enabled: false } : {}),
   }
 }
 

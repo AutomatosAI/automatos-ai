@@ -38,6 +38,9 @@ import re
 import threading
 from typing import Any, Dict, List, Optional, Set
 
+from core.llm.provider_reasons import from_model_provider, rate_limit_run_failure, run_failure, sdk_status
+from core.llm.provider_reasons import runtime_provider as runtime_provider  # the agent factory's, with the words
+
 logger = logging.getLogger(__name__)
 
 OUT_OF_CREDIT = "out_of_credit"
@@ -69,8 +72,6 @@ _CREDIT = re.compile(r"Error code: 402\b|\b402 Payment Required\b|requires more 
                      r"|The AI provider's account ran out of credit|Your AI credit ran out", re.I)
 _PROVIDER_STATUS = re.compile(r"Error code: (\d{3}) - \{")
 _ACCOUNT_ID = re.compile(r"\buser_[A-Za-z0-9]{8,}\b")
-PROVIDER_REFUSED_TEXT = ("The AI provider refused the request (HTTP {status}), so this stopped. "
-                         "The details are in the server log.")
 # The bell events a credit failure reaches: a failed task or playbook, and the
 # report filed for the failed task.
 CREDIT_EVENTS = frozenset({"task_failed", "playbook_failed", "playbook_step_failed", "mission_failed",
@@ -96,16 +97,20 @@ def provider_status(error: Any) -> Optional[str]:
     return refused.group(1) if refused else None
 
 
-def plain_failure(error: Any, *, scheduled: bool = False) -> str:
+def plain_failure(error: Any, *, scheduled: bool = False, provider: Any = None) -> str:
     """What the owner reads for a run that failed on ``error``. A credit failure
-    is one sentence. Another provider refusal gives its status, not its payload.
-    Anything else keeps its words, without an account id."""
+    is one sentence. Another provider refusal gives its reason, what to do and its
+    status, not its payload. Anything else keeps its words, without an account id."""
     text = str(error or "")
     if is_out_of_credit(text):
         return OUT_OF_CREDIT_SCHEDULED_TEXT if scheduled else OUT_OF_CREDIT_TEXT
-    status = provider_status(text)
+    status = sdk_status(error) or provider_status(text)
+    provider = provider or getattr(error, "llm_provider", None)
     if status:
-        return PROVIDER_REFUSED_TEXT.format(status=status)
+        return run_failure(int(status), provider=provider, text=text, known=from_model_provider(error))
+    limited = rate_limit_run_failure(error)
+    if limited:
+        return limited
     return _ACCOUNT_ID.sub("user_…", text)
 
 

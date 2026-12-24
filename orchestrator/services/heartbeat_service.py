@@ -659,11 +659,11 @@ class HeartbeatService:
         """
         try:
             from core.database.database import SessionLocal
-            from services.credits.routing import background_allowed
+            from services.unpaid_work_notice import background_allowed_or_say
 
             db = SessionLocal()
             try:
-                if not background_allowed(db, workspace_id):
+                if not background_allowed_or_say(db, workspace_id):
                     logger.info(
                         "[Heartbeat] Skipping workspace %s — nothing but the trial "
                         "could pay for background work", workspace_id,

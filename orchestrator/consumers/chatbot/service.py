@@ -1938,12 +1938,11 @@ class StreamingChatService:
         except Exception as loop_err:
             # F169 (B10/B26): the reply says what failed in plain words
             # (turn_errors); the raw provider text stays in this log line.
-            from consumers.chatbot.turn_errors import describe_turn_error
+            from consumers.chatbot.turn_errors import describe_turn_error, runtime_provider
 
             logger.error(f"Tool loop failed: {loop_err}", exc_info=True)
-            err = describe_turn_error(
-                loop_err, agent_name=self._agent_display_name(getattr(agent_runtime, "agent_id", None)),
-            )
+            err = describe_turn_error(loop_err, provider=runtime_provider(agent_runtime),
+                                      agent_name=self._agent_display_name(getattr(agent_runtime, "agent_id", None)))
             yield {"_final_response": SimpleNamespace(content=err.message, tool_calls=None, usage=None)}
             return
 
@@ -2487,6 +2486,7 @@ class StreamingChatService:
 
         self._bind_turn_person(user_id)
         self._bind_turn_super_admin(is_super_admin)
+        agent_runtime = None  # names the provider if the turn fails
 
         try:
             # Ensure workspace_id is available
@@ -2945,13 +2945,12 @@ class StreamingChatService:
             )
 
         except Exception as e:
-            # PRD-239 S4: a failed turn is visible — one plain sentence with a
-            # code on the stream, and a note in the conversation so a reload
-            # (or the detached-turn path) shows it too. The raw text stays here.
-            from consumers.chatbot.turn_errors import describe_turn_error
+            # PRD-239 S4: a failed turn is visible: one plain sentence with a code on the stream, and a
+            # note in the conversation so a reload shows it too. The raw text stays here.
+            from consumers.chatbot.turn_errors import describe_turn_error, runtime_provider
 
             logger.error(f"Error streaming response with agent: {e}", exc_info=True)
-            err = describe_turn_error(e, agent_name=self._agent_display_name(agent_id))
+            err = describe_turn_error(e, agent_name=self._agent_display_name(agent_id), provider=runtime_provider(agent_runtime))
             yield self.streaming_handler.format_aisdk_error(err.message, code=err.code)
             self._persist_turn_error(chat_id, err)
             # PRD-142 W3-S6: chat primitive heartbeat — down on caught error.

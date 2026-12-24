@@ -31,6 +31,10 @@ export interface PlaybookLike {
     trigger_config?: { event?: string; webhook_id?: string } | null
   } | null
   trigger_type?: string | null
+  /** Whether the timer runs (on, off, held or unpaid), as the server answers it; null without a timer. */
+  schedule_state?: string | null
+  /** Why a held or unpaid timer does not run. */
+  schedule_note?: string | null
   /** A platform Playbook: it can be run and viewed, never edited or deleted. */
   is_system?: boolean
 }
@@ -71,6 +75,10 @@ export function PlaybookCard({ playbook, onRun, actions }: PlaybookCardProps) {
         </div>
         {featured && <span className="badge-feat">★ Featured</span>}
         {playbook.description && <div className="desc">{playbook.description}</div>}
+        {playbook.schedule_note && (
+          // The way out is the end of the sentence, so it is never cut short as a description is.
+          <div className="desc" style={{ WebkitLineClamp: 'none' }}>{playbook.schedule_note}</div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="trigger">
             <TrigIcon style={{ width: 10, height: 10 }} />

@@ -10,11 +10,13 @@ function Wrapper({
   defaultType = 'manual',
   cronExpression = '',
   webhookId,
+  enabled,
   children,
 }: {
   defaultType?: string
   cronExpression?: string
   webhookId?: string
+  enabled?: boolean
   children?: React.ReactNode
 }) {
   const methods = useForm<PlaybookFormValues>({
@@ -37,6 +39,7 @@ function Wrapper({
         type: defaultType,
         cron_expression: cronExpression,
         trigger_config: {},
+        ...(enabled === undefined ? {} : { enabled }),
       },
     },
   })
@@ -114,6 +117,18 @@ describe('PlaybookScheduleConfig', () => {
     render(<Wrapper defaultType="cron" cronExpression="not-valid" />)
 
     expect(screen.getByText(/invalid cron/i)).toBeInTheDocument()
+  })
+
+  it('has a "Timer is on" switch that shows and changes whether the timer runs (PRD-319 US-103)', async () => {
+    render(<Wrapper defaultType="cron" cronExpression="0 9 * * *" enabled={false} />)
+
+    const timer = screen.getByRole('switch', { name: 'Timer is on' })
+    expect(timer).not.toBeChecked()
+    expect(screen.queryByText('Next 5 runs')).not.toBeInTheDocument()
+    await userEvent.click(timer)
+
+    expect(timer).toBeChecked()
+    expect(screen.getByText('Next 5 runs')).toBeInTheDocument()
   })
 
   // ---------------------------------------------------------------------------

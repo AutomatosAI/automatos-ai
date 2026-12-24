@@ -29,7 +29,7 @@ vi.mock('@/components/workflows/create-playbook-modal', () => ({
   CreatePlaybookModal: (props: {
     open: boolean
     onClose: () => void
-    onSave?: (data: unknown) => void
+    onSave?: (data: unknown, staysOpen?: boolean) => void
     initialData?: { name: string }
     recipeId?: string
   }) =>
@@ -38,6 +38,7 @@ vi.mock('@/components/workflows/create-playbook-modal', () => ({
         <span data-testid="editor-name">{props.initialData?.name ?? ''}</span>
         <button type="button" onClick={props.onClose}>editor close</button>
         <button type="button" onClick={() => props.onSave?.(props.initialData)}>editor save</button>
+        <button type="button" onClick={() => props.onSave?.(props.initialData, true)}>editor save and stay</button>
       </div>
     ) : null,
 }))
@@ -187,6 +188,19 @@ describe('the editor', () => {
     expect(handlers.onCreateClosed).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('editor')).toBeNull()
     stateIs('closed')
+  })
+
+  it('a save that shows a new webhook address leaves the editor open and refreshes the library', () => {
+    const handlers = renderDialogs()
+    fireEvent.click(screen.getByText('open details'))
+    fireEvent.click(screen.getByText('details edit'))
+
+    fireEvent.click(screen.getByText('editor save and stay'))
+
+    expect(handlers.onChanged).toHaveBeenCalledTimes(1)
+    expect(handlers.onCreateClosed).not.toHaveBeenCalled()
+    expect(screen.getByTestId('editor')).toBeInTheDocument()
+    stateIs('edit')
   })
 
   it('closing it without saving refreshes nothing', () => {

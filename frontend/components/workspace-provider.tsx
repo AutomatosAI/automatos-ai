@@ -8,6 +8,7 @@ import { apiBaseUrl } from '@/lib/api-base-url'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
 import { withSession } from '@/lib/enterprise/session-transport'
 import { resetNonQueryWorkspaceStores } from '@/lib/auth/client-session-cleanup'
+import { sameWorkspaceRead, useQuietWorkspaceRead } from './use-quiet-workspace-read'
 
 export { resetNonQueryWorkspaceStores }
 
@@ -109,6 +110,8 @@ interface WorkspaceContextType {
     isLoading: boolean
     error: Error | null
     refreshWorkspace: () => Promise<void>
+    /** PRD-319 US-108: the same workspace read again, with no "loading" and no error (use-quiet-workspace-read.ts). */
+    quietRefreshWorkspace?: () => Promise<void>
     /** PRD-304 Wave 1: switch active workspace, persist to localStorage, and reset stale caches. */
     switchWorkspace?: (workspaceId: string) => Promise<boolean>
     /**
@@ -276,6 +279,15 @@ async function resolveWorkspacePayload(
     return data
 }
 
+/** The workspace with this id as the server has it now; null when the answer is for no, or another, workspace.
+ * It stores nothing and follows no invitation: a quiet read only looks. */
+async function readShownWorkspace(token: string | null, id: string): Promise<Workspace | null> {
+    const response = await fetchCurrentWorkspaceResponse(token, id, false)
+    if (!response.ok) return null
+    const data = await response.json()
+    return data.id === id ? workspaceFrom(data) : null
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const { isSignedIn, getToken } = useAuth()
     const { organization } = useOrganization()
@@ -285,6 +297,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState<Error | null>(null)
     const fetchSeqRef = useRef(0)
+    const settledSeqRef = useRef(0)
     const pendingSwitchResetRef = useRef<string | null>(null)
 
     const isAcceptInvitationRoute = ACCEPT_INVITATION_ROUTE.test(pathname || '')
@@ -335,6 +348,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             return false
         } finally {
             if (seq === fetchSeqRef.current) {
+                settledSeqRef.current = seq
                 setIsLoading(false)
             }
         }
@@ -383,12 +397,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (!workspaceId) return false
         if (workspaceId === workspace?.id) {
             // Cancel any in-flight switch/refresh to another workspace if the user switches back.
-            fetchSeqRef.current += 1
+            settledSeqRef.current = ++fetchSeqRef.current
             setIsLoading(false)
             return true
         }
         return fetchWorkspace(workspaceId, { explicitSwitch: true })
     }
+
+    const quietRefreshWorkspace = useQuietWorkspaceRead({
+        shownId: workspace?.id ?? null,
+        startedRef: fetchSeqRef,
+        settledRef: settledSeqRef,
+        read: async (id) => readShownWorkspace(await getToken(), id),
+        apply: (next) => setWorkspace((current) => sameWorkspaceRead(current, next)),
+    })
 
     return (
         <WorkspaceContext.Provider value={{
@@ -396,6 +418,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             isLoading,
             error,
             refreshWorkspace,
+            quietRefreshWorkspace,
             switchWorkspace,
             // Fail-open while loading (workspace === null) so solo/local users
             // never see a flash of disabled chrome; the backend gates are the

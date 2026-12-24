@@ -118,6 +118,9 @@ export interface ScheduleItem {
   /** task only: the user paused it (PRD-266 D27). A paused task stays in the feed at
    *  the slot it would run, greyed, with Resume in place of Pause; Next up skips it. */
   paused?: boolean
+  /** recipe only: its timer's state (PRD-319 US-105); a held or unpaid one is greyed. */
+  schedule_state?: string | null
+  schedule_note?: string | null
   task_type?: 'one_shot' | 'recurring'
   /** task only: what firing does — open a chat, or file a board ticket */
   deliver_as?: 'chat' | 'board_task'
