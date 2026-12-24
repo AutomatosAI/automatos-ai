@@ -189,19 +189,29 @@ def test_a_worker_leaves_the_notice_to_the_one_already_sending_it_and_looks_agai
     assert other_worker == set()  # it has not told the workspace, so its next refusal looks again
 
 
-def test_a_notice_written_after_the_recovery_does_not_hide_the_next_outage(credit, new_session, ws, monkeypatch):
+@pytest.mark.parametrize("first_try_fails", [False, True])
+def test_a_notice_written_after_the_recovery_does_not_hide_the_next_outage(
+    credit, new_session, ws, monkeypatch, first_try_fails,
+):
     from core.services.notification_dispatcher import NotificationDispatcher
 
-    real = NotificationDispatcher.dispatch
+    real, mark_read = NotificationDispatcher.dispatch, unpaid_work_notice._mark_read
+
+    def refused_once(_workspace_id):
+        monkeypatch.setattr(unpaid_work_notice, "_mark_read", mark_read)
+        return False
 
     async def recovers_first(self, **notice):
         monkeypatch.setattr(NotificationDispatcher, "dispatch", real)
         credit.allowed = True
         assert _playbook_timer(new_session, ws) is False
+        if first_try_fails:
+            monkeypatch.setattr(unpaid_work_notice, "_mark_read", refused_once)
         return await real(self, **notice)
 
     monkeypatch.setattr(NotificationDispatcher, "dispatch", recovers_first)
     _on_the_loop(_playbook_timer, new_session, ws)
+    _on_the_loop(_playbook_timer, new_session, ws)  # allowed: the next check
     credit.allowed = False
     _on_the_loop(_playbook_timer, new_session, ws)
 

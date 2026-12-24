@@ -112,7 +112,8 @@ async def _send(workspace_id: str) -> None:
         finally:
             db.close()
         if workspace_id not in _told:  # the credit came back while this was being sent
-            _mark_read(workspace_id)
+            if not _mark_read(workspace_id):
+                _told.add(workspace_id)  # for the next allowed check to try again
         elif sent.get("undelivered"):
             _told.discard(workspace_id)
     except Exception:  # noqa: BLE001 — a notice never stops or starts a run
