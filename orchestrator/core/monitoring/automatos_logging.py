@@ -67,6 +67,11 @@ LOG_RELAY_ENABLED = config.LOG_RELAY_ENABLED
 SERVICE_NAME = config.LOG_RELAY_SERVICE_NAME
 ENVIRONMENT = config.LOG_RELAY_ENVIRONMENT
 
+# APScheduler writes two INFO lines for every run of every scheduled job ("Running job …", "… executed
+# successfully"), which is nearly all an idle install logs. A run it missed is a WARNING and one that
+# failed an ERROR: those pass.
+SCHEDULED_RUNS_LOGGER = "apscheduler.executors"
+
 # Batch settings
 BATCH_SIZE = config.LOG_RELAY_BATCH_SIZE
 FLUSH_INTERVAL = config.LOG_RELAY_FLUSH_INTERVAL
@@ -467,7 +472,7 @@ def setup_logging(
     # the same request line under its own name: every model call's URL (#1051).
     # urllib3 (requests) logs a redirect's full URL at INFO, so it is held too.
     # The levels skip the work; RequestLogGuard on the handlers is what holds (#1178).
-    for noisy in REQUEST_LIBRARIES:
+    for noisy in (*REQUEST_LIBRARIES, SCHEDULED_RUNS_LOGGER):
         logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
 
     # Console handler (always present)
@@ -504,9 +509,9 @@ def apply_log_level(level: str) -> bool:
     level name, any case), and change nothing else.
 
     A root handler someone else added keeps its level (``OWN_HANDLER_MARK``). The format, the formatters and
-    the floors ``setup_logging`` gave the HTTP libraries and the credential loggers stay as they are. A name
-    logging cannot use is refused: one warning (never the value), the level stays as it was, and the answer
-    is False.
+    the floors ``setup_logging`` gave the HTTP libraries, the scheduler's runs and the credential loggers
+    stay as they are. A name logging cannot use is refused: one warning (never the value), the level stays
+    as it was, and the answer is False.
     """
     name = level.strip().upper() if isinstance(level, str) else ""
     if name not in log_settings.LOG_LEVELS:

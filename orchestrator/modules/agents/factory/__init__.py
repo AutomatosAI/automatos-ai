@@ -6,7 +6,6 @@ from .agent_factory import (
     AgentLifecycle,
     ModelConfiguration,
     ResolvedKey,
-    get_monitoring_service,
     get_unified_tool_executor,
 )
 
@@ -17,6 +16,5 @@ __all__ = [
     "AgentLifecycle",
     "ModelConfiguration",
     "ResolvedKey",
-    "get_monitoring_service",
     "get_unified_tool_executor",
 ]

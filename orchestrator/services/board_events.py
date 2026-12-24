@@ -6,12 +6,11 @@ the ``board_events`` channel, and the SSE ``LISTEN``s that channel and forwards
 each event to the subscribed client — so the Command Centre sees a status change
 sub-second instead of on a poll tick.
 
-Reuses the exact primitive the dispatch spine proved (``services.board_dispatcher``):
-a dedicated raw psycopg2 connection blocking on ``select`` + ``connection.poll()``.
-That LISTEN is blocking, so it lives in a worker thread and bridges each
-notification into a per-connection ``asyncio.Queue`` the async SSE generator
-drains. NOTIFY buys latency, not correctness: a dropped notification only means
-the next real event (or the heartbeat) refreshes the client.
+One connection hears the channel for the whole process (``core.database.channel_listener``)
+and each payload is handed to every open stream's ``asyncio.Queue``, which its async
+generator drains (``_Streams``): an open tab costs a queue, not a database connection.
+NOTIFY buys latency, not correctness: when the connection drops and is back, every stream
+sends its client a board refresh, as when the client connects.
 
 The dispatch channel (``board_task_available``) is deliberately separate — it is
 a claimant wakeup for the dispatch loop, not a UI refresh signal.
@@ -27,12 +26,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import select
 import threading
-from typing import TYPE_CHECKING, AsyncIterator, Callable, Optional
+from typing import TYPE_CHECKING, AsyncIterator, Callable, FrozenSet, Optional
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+from core.database.channel_listener import ChannelListener
 
 if TYPE_CHECKING:
     from services.rooms.delivery import RoomListener
@@ -187,67 +187,62 @@ def notify_room_event(
         logger.exception("[board_events] pg_notify failed for room %s", chat_id)
 
 
-class _SSEListener(threading.Thread):
-    """Holds one raw LISTEN connection and pushes notifications onto a queue.
+# What a stream is handed when events may have been missed (the connection dropped and is back).
+MISSED: None = None
 
-    psycopg2 ``LISTEN`` blocks, so it runs in its own daemon thread and hands
-    each notification to the event loop via ``call_soon_threadsafe`` onto an
-    ``asyncio.Queue``. Mirrors ``board_dispatcher._NotifyListener`` but targets a
-    per-connection queue (fan-out to one SSE client) instead of a wake Event.
+
+class _Streams:
+    """This process's open streams, and the one listener that feeds them all.
+
+    The first stream starts the listener, and it stays for the life of the process: a tab that
+    closes and opens again finds it listening. The set of streams is replaced, never changed in
+    place, so the listener's thread reads it without the lock.
     """
 
-    def __init__(
-        self,
-        queue: "asyncio.Queue[str]",
-        loop: "asyncio.AbstractEventLoop",
-    ):
-        super().__init__(daemon=True, name="board-events-listen")
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: FrozenSet["_SSEListener"] = frozenset()
+        self.listener: Optional[ChannelListener] = None
+
+    def add(self, stream: "_SSEListener") -> None:
+        with self._lock:
+            self._open = self._open | {stream}
+            if self.listener is None or not self.listener.is_alive():
+                self.listener = ChannelListener(NOTIFY_CHANNEL, self.tell, lambda: self.tell(MISSED))
+                self.listener.start()
+
+    def remove(self, stream: "_SSEListener") -> None:
+        with self._lock:
+            self._open = self._open - {stream}
+
+    def tell(self, payload: Optional[str]) -> None:
+        """Hand ``payload`` to every open stream (on the listener's thread)."""
+        for stream in self._open:
+            stream.put(payload)
+
+
+_streams = _Streams()
+
+
+class _SSEListener:
+    """One stream's place among the process's streams: what it is told lands on its queue, on its loop."""
+
+    def __init__(self, queue: "asyncio.Queue[Optional[str]]", loop: "asyncio.AbstractEventLoop") -> None:
         self._queue = queue
         self._loop = loop
-        self._stop = threading.Event()
-        self._raw = None
 
-    def run(self) -> None:
-        try:
-            from core.database.database import engine
-
-            self._raw = engine.raw_connection()
-            self._raw.connection.autocommit = True
-            cur = self._raw.cursor()
-            cur.execute(f"LISTEN {NOTIFY_CHANNEL}")
-            logger.debug("[board_events] LISTEN %s active", NOTIFY_CHANNEL)
-            while not self._stop.is_set():
-                if select.select([self._raw.connection], [], [], 1.0)[0]:
-                    self._raw.connection.poll()
-                    while self._raw.connection.notifies:
-                        note = self._raw.connection.notifies.pop(0)
-                        self._loop.call_soon_threadsafe(
-                            self._queue.put_nowait, note.payload
-                        )
-        except Exception:  # noqa: BLE001 — listener is best-effort; heartbeat covers
-            logger.warning(
-                "[board_events] LISTEN stopped — SSE falls back to heartbeat",
-                exc_info=True,
-            )
-        finally:
-            # Return the connection to the pool CLEAN. This connection was put in
-            # ``autocommit=True`` for LISTEN; SQLAlchemy's reset-on-return rolls
-            # back but does NOT clear psycopg2 ``autocommit``, so a leaked
-            # autocommit connection would silently auto-commit the next
-            # ``SessionLocal()`` caller's statements — a transactional-integrity
-            # bug (and the cause of the W2-S5 idle-in-transaction regression).
-            try:
-                if self._raw is not None:
-                    try:
-                        self._raw.connection.autocommit = False
-                    except Exception:  # noqa: BLE001
-                        pass
-                    self._raw.close()
-            except Exception:  # noqa: BLE001
-                pass
+    def start(self) -> None:
+        _streams.add(self)
 
     def stop(self) -> None:
-        self._stop.set()
+        _streams.remove(self)
+
+    def put(self, payload: Optional[str]) -> None:
+        try:
+            self._loop.call_soon_threadsafe(self._queue.put_nowait, payload)
+        except RuntimeError:  # its event loop has closed, so nobody is reading the stream any more
+            logger.debug("[board_events] a stream's event loop has closed; the stream is dropped")
+            self.stop()
 
 
 # Whether this stream's listener receives the event of room ``chat_id``; the generator supplies it.
@@ -272,7 +267,8 @@ async def board_event_stream(
     is for *this* workspace as a ``board_changed`` frame carrying the changed
     task's id + status. A heartbeat comment (``:hb``) every ``heartbeat_seconds``
     keeps the connection alive and lets the client detect a dead stream — it does
-    NOT drive refreshes (real events do).
+    NOT drive refreshes (real events do). When events may have been missed (``MISSED``),
+    the connect frame is sent again.
 
     Workspace isolation is enforced here: notifications for other workspaces are
     dropped, so a tenant only ever sees its own board changes.
@@ -284,7 +280,7 @@ async def board_event_stream(
     receives it (``_room_predicate``); with no one, no room's event is sent.
     """
     loop = asyncio.get_running_loop()
-    queue: "asyncio.Queue[str]" = asyncio.Queue()
+    queue: "asyncio.Queue[Optional[str]]" = asyncio.Queue()
     listener = _SSEListener(queue, loop)
     listener.start()
 
@@ -293,7 +289,6 @@ async def board_event_stream(
         yield _frame("board_changed", {"workspace_id": workspace_id})
 
         while True:
-            payload: Optional[str] = None
             try:
                 payload = await asyncio.wait_for(
                     queue.get(), timeout=heartbeat_seconds
@@ -303,6 +298,9 @@ async def board_event_stream(
                 yield ": hb\n\n"
                 continue
 
+            if payload is MISSED:
+                yield _frame("board_changed", {"workspace_id": workspace_id})
+                continue
             may_receive_room = await _room_predicate(payload, workspace_id, listening_as)
             frame = frame_for_payload(payload, workspace_id, may_receive_room)
             if frame is None:

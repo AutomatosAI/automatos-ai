@@ -108,6 +108,9 @@ from services.orchestration_state import (
 
 logger = logging.getLogger(__name__)
 
+HOURLY = 3600.0  # the tick's upkeep that reads a whole collection, or archives
+TIDY_EVERY_SECONDS = 60.0  # the rest of its upkeep, while no Mission runs (``_tidy``)
+
 # ---------------------------------------------------------------------------
 # Mission Power Modes — per-mode caps for the LLM tier and tool iterations.
 # Token budget is deliberately NOT a power-mode concern: it is resolved from
@@ -926,6 +929,8 @@ class CoordinatorService:
         self._owns_scheduler: bool = False
         self._last_archive_at: Optional[datetime] = None
         self._last_field_compaction_at: Optional[datetime] = None  # PRD-166 S1
+        self._last_orphan_sweep_at: Optional[datetime] = None
+        self._last_tidy_at: Optional[datetime] = None
         self._field = None  # Lazy-init via factory
 
     @staticmethod
@@ -1540,10 +1545,11 @@ class CoordinatorService:
 
         Also sweeps any leftover legacy per-mission ``field_<uuid>``
         collections from the pre-refactor layout. Safe to call repeatedly;
-        becomes a no-op once they're all gone.
+        becomes a no-op once they're all gone. Hourly: only a purged run leaves
+        an orphan, and each look reads the collection.
         """
         field = self._get_field()
-        if not field:
+        if not field or not self._due("_last_orphan_sweep_at", HOURLY):
             return
 
         # Resolve the inner adapter through the instrumentation wrapper.
@@ -1750,38 +1756,22 @@ class CoordinatorService:
                     logger.warning("[Coordinator] approval countdown sweep failed", exc_info=True)
                     await asyncio.to_thread(db.rollback)
 
-                # --- PRD-200 S3: re-notify (and optionally expire) parked approvals ---
-                try:
-                    r = await self.check_approval_renotify(db)
-                    if r:
-                        await asyncio.to_thread(db.commit)
-                        summary["approval_renotified"] = r
-                except Exception:
-                    logger.warning("[Coordinator] approval re-notify sweep failed", exc_info=True)
-                    await asyncio.to_thread(db.rollback)
-
-                # --- PRD-108: Clean up fields for terminal runs ---
-                await self._cleanup_terminal_fields(db)
-                await asyncio.to_thread(db.commit)  # Persist field_id removal to stop destroy loop
-
-                # --- PRD-108: Drop orphan field data (no mission row) ---
-                # Atomic delete-by-filter inside the shared field_memory
-                # collection; also sweeps any leftover legacy per-mission
-                # collections from the pre-refactor layout.
-                try:
-                    await self._cleanup_orphan_field_data(db)
-                except Exception:
-                    logger.warning("[Coordinator] Orphan field cleanup failed", exc_info=True)
-
-                # --- Save output docs for completed missions ---
-                await self._save_pending_output_documents(db)
-                await asyncio.to_thread(db.commit)
+                # A Mission ends in the tick that advances it, so its field and output are
+                # kept right away; with none running, a look a minute is enough.
+                if self._due("_last_tidy_at", TIDY_EVERY_SECONDS) or active_runs:
+                    await self._tidy(db, summary)
 
                 # --- PRD-166 S1 / PRD-178 S3: field compaction (throttled hourly) ---
                 await self._maybe_compact_fields(db, summary)
 
                 # --- Archive phase (throttled to once per hour) ---
                 await self._maybe_archive(summary)
+
+                # --- PRD-108: Drop orphan field data (hourly, after the archive removed rows) ---
+                try:
+                    await self._cleanup_orphan_field_data(db)
+                except Exception:
+                    logger.warning("[Coordinator] Orphan field cleanup failed", exc_info=True)
 
             finally:
                 await asyncio.to_thread(db.close)
@@ -1793,6 +1783,30 @@ class CoordinatorService:
             self._tick_running = False
 
         return summary
+
+    def _due(self, last: str, every_seconds: float) -> bool:
+        """Whether the work whose last start is the attribute ``last`` is due again; if so, it starts now."""
+        now, before = datetime.now(timezone.utc), getattr(self, last)
+        if before is not None and (now - before).total_seconds() < every_seconds:
+            return False
+        setattr(self, last, now)
+        return True
+
+    async def _tidy(self, db: Session, summary: Dict[str, Any]) -> None:
+        """Missions that wait or have ended: remind about parked plans (PRD-200 S3), archive the
+        fields of ended Missions (PRD-108) and save the output of completed ones."""
+        try:
+            r = await self.check_approval_renotify(db)
+            if r:
+                await asyncio.to_thread(db.commit)
+                summary["approval_renotified"] = r
+        except Exception:
+            logger.warning("[Coordinator] approval re-notify sweep failed", exc_info=True)
+            await asyncio.to_thread(db.rollback)
+        await self._cleanup_terminal_fields(db)
+        await asyncio.to_thread(db.commit)  # Persist field_id removal to stop destroy loop
+        await self._save_pending_output_documents(db)
+        await asyncio.to_thread(db.commit)
 
     @pauses_at_the_spending_limit
     async def _process_run(
@@ -3125,11 +3139,10 @@ class CoordinatorService:
         explicit approve/reject moves the run out of awaiting_approval, so it is
         no longer a candidate here.
         """
-        from datetime import datetime, timezone
-
         now = datetime.now(timezone.utc)
         q = db.query(OrchestrationRun).filter(
             OrchestrationRun.state == RunState.AWAITING_APPROVAL.value,
+            OrchestrationRun.config["approval_deadline_at"].astext.isnot(None),
         )
         if workspace_id is not None:
             q = q.filter(OrchestrationRun.workspace_id == workspace_id)
@@ -4433,13 +4446,8 @@ class CoordinatorService:
         the next run continues where this one stopped instead of re-scanning
         compacted entries. ``next_offset=None`` from a completed pass clears the
         cursor so the following run starts fresh."""
-        now = datetime.now(timezone.utc)
-        if (
-            self._last_field_compaction_at is not None
-            and (now - self._last_field_compaction_at).total_seconds() < 3600
-        ):
+        if not self._due("_last_field_compaction_at", HOURLY):
             return
-        self._last_field_compaction_at = now
 
         field = self._get_field()
         inner = getattr(field, "_inner", field) if field else None
@@ -4490,21 +4498,10 @@ class CoordinatorService:
             archive_db.close()
 
     async def _maybe_archive(self, summary: Dict[str, Any]) -> None:
-        """
-        Run archive_old_runs() on a worker thread if at least 1 hour since last
-        archive attempt, using a dedicated short-lived SessionLocal.
-
-        Throttled to avoid running every 5s tick. Errors are logged and
-        do not affect the rest of the tick.
-        """
-        now = datetime.now(timezone.utc)
-        if (
-            self._last_archive_at is not None
-            and (now - self._last_archive_at).total_seconds() < 3600
-        ):
+        """Run archive_old_runs() on a worker thread, hourly, on a short-lived session of its
+        own. Errors are logged and do not affect the rest of the tick."""
+        if not self._due("_last_archive_at", HOURLY):
             return
-
-        self._last_archive_at = now
 
         try:
             archived = await asyncio.to_thread(self._run_archive_batch)

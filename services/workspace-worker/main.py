@@ -55,6 +55,10 @@ TASK_RESULT_KEY = "workspace:task:{task_id}:result"
 TASK_EVENTS_CHANNEL = "workspace:task:{task_id}:events"
 WS_ACTIVE_TASKS_KEY = "workspace:ws:{workspace_id}:active_tasks"
 
+# How long one wait on the queues lasts when nothing is waiting: a shutdown is seen within it.
+QUEUE_WAIT_SECONDS = 2
+# Between looks while every slot is taken, and after Redis failed to answer.
+BUSY_WAIT_SECONDS = 0.5
 RESULT_TTL_SECONDS = 3600
 STATUS_TTL_SECONDS = 7200
 
@@ -161,20 +165,15 @@ class WorkspaceWorker:
         self._running = False
 
     async def _consume_loop(self) -> None:
-        """Main loop: poll Redis queues for tasks."""
-        poll_interval = 0.5  # seconds between polls when idle
-
+        """Main loop: take tasks from the Redis queues as they arrive."""
         while self._running:
             # Try to acquire semaphore (limits concurrency)
             if self._semaphore._value == 0:
-                await asyncio.sleep(poll_interval)
+                await asyncio.sleep(BUSY_WAIT_SECONDS)
                 continue
 
-            # Poll queues in priority order
             task_payload = await self._dequeue_task()
-
             if task_payload is None:
-                await asyncio.sleep(poll_interval)
                 continue
 
             # Got a task — execute it
@@ -193,28 +192,44 @@ class WorkspaceWorker:
                 del self._active_tasks[tid]
 
     async def _dequeue_task(self) -> Optional[Dict[str, Any]]:
-        """Pop the highest-priority task from Redis queues.
+        """The highest-priority task waiting, or the first to arrive within ``QUEUE_WAIT_SECONDS``.
 
-        Checks queues in order: critical → high → normal → low.
-        Returns None if all queues are empty or Redis is temporarily unavailable.
+        BRPOP looks at the queues in the order given: critical → high → normal → low.
+        Returns None when nothing arrived, the payload is unreadable, or Redis is unavailable
+        for now (after a pause, so an outage is not a busy loop). A task that arrives once the
+        worker is stopping goes back to the front of its queue, for another worker; if it cannot,
+        it is run here, because stopping waits for the tasks that run.
         """
         try:
-            for queue_name in QUEUE_NAMES:
-                result = await self._redis.rpop(queue_name)
-                if result:
-                    try:
-                        payload = json.loads(result)
-                        logger.info(
-                            "Dequeued task %s from %s (workspace=%s)",
-                            payload["task_id"][:8], queue_name, payload["workspace_id"][:8],
-                        )
-                        return payload
-                    except (json.JSONDecodeError, KeyError) as e:
-                        logger.error("Invalid task payload from %s: %s", queue_name, e)
-                        continue
+            popped = await self._redis.brpop(QUEUE_NAMES, timeout=QUEUE_WAIT_SECONDS)
         except Exception as e:
             logger.warning("Redis dequeue error (will retry): %s", e)
-        return None
+            await asyncio.sleep(BUSY_WAIT_SECONDS)
+            return None
+        if popped is None:
+            return None
+        queue_name, body = popped
+        if not self._running and await self._handed_back(queue_name, body):
+            return None
+        try:
+            payload = json.loads(body)
+            logger.info(
+                "Dequeued task %s from %s (workspace=%s)",
+                payload["task_id"][:8], queue_name, payload["workspace_id"][:8],
+            )
+            return payload
+        except (json.JSONDecodeError, KeyError, TypeError) as e:  # TypeError: JSON, but no task's fields
+            logger.error("Invalid task payload from %s: %s", queue_name, e)
+            return None
+
+    async def _handed_back(self, queue_name: str, body: str) -> bool:
+        """Puts a task back at the front of its queue. False when Redis would not take it."""
+        try:
+            await self._redis.rpush(queue_name, body)
+            return True
+        except Exception:  # logged; the caller runs the task rather than lose it
+            logger.exception("A task could not go back to %s; running it before stopping", queue_name)
+            return False
 
     async def _execute_task_wrapper(self, payload: Dict[str, Any]) -> None:
         """Wrapper that handles task execution lifecycle + cleanup."""
