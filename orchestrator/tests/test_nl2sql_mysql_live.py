@@ -150,8 +150,9 @@ def test_the_sql_writer_sees_real_values_and_date_ranges(service, source, creden
     assert sorted(unsampled["tables"][0]["columns"][0]["samples"]) == ["open", "paid"]
 
     facts = grounding.read_facts(service, source, credentials)
-    assert facts[grounding.fact_key("orders", "status")] == {"values": ["open", "paid"]}
-    assert facts[grounding.fact_key("orders", "placed_at")] == {"range": ["2026-11-03 09:00:00", "2026-12-01 09:00:00"]}
+    orders = next(t for t in source.schema_metadata["tables"] if t["name"] == "orders")
+    assert facts[grounding.fact_key(orders, "status")] == {"values": ["open", "paid"]}
+    assert facts[grounding.fact_key(orders, "placed_at")] == {"range": ["2026-11-03 09:00:00", "2026-12-01 09:00:00"]}
 
 
 @pytest.mark.asyncio

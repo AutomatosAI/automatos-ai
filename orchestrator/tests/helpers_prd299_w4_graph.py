@@ -1,7 +1,8 @@
 """PRD-299 Wave 4: the Knowledge Graph the tests of its search and its writes read and change over the route.
 
 The graph's store (``workspace_graphs``) is stood in for at ``DbWorkspaceClient``'s ``read_file``, ``write_file`` and
-``delete_file``, the one seam the graph service and ``graph_lifecycle`` reach it through, as
+``delete_file``, and at the read of when the graph was stored (``current_graphs.graph_stored_at``), the seams the graph
+service and ``graph_lifecycle`` reach it through, as
 tests/test_prd299_w3_key_reads_graph.py stands in for its reads. The documents, the view's check of them (a real
 query) and every handler run as they are.
 
@@ -113,8 +114,10 @@ def stored(ws: str, other: str, ids: Dict[str, str]) -> Store:
 
 def stand_in_for_the_store(monkeypatch: Any, files: Store, refuse_deletes: bool = False) -> Store:
     """``DbWorkspaceClient`` reads, writes and deletes ``files`` (changed in place, so a test reads it back). With
-    ``refuse_deletes``, every delete answers as a store that failed."""
+    ``refuse_deletes``, every delete answers as a store that failed. A graph's own text stands for the time it was
+    stored at: a graph that changed has another."""
     import core.graph_storage as graph_storage
+    from modules.knowledge import current_graphs
 
     async def read_file(self, path):
         content = files.get((str(self.workspace_id), path))
@@ -132,6 +135,10 @@ def stand_in_for_the_store(monkeypatch: Any, files: Store, refuse_deletes: bool 
         files.pop((str(self.workspace_id), path), None)
         return {"success": True}
 
+    async def graph_stored_at(workspace_id, path):
+        return files.get((str(workspace_id), path))
+
+    monkeypatch.setattr(current_graphs, "graph_stored_at", graph_stored_at)
     monkeypatch.setattr(graph_storage.DbWorkspaceClient, "read_file", read_file)
     monkeypatch.setattr(graph_storage.DbWorkspaceClient, "write_file", write_file)
     monkeypatch.setattr(graph_storage.DbWorkspaceClient, "delete_file", delete_file)

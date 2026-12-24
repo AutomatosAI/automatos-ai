@@ -7,8 +7,7 @@ Each reads what its REST route reads, through the same function:
   (``GET /api/agents/{id}/mission-history``), with the latest ``limit`` steps (1 to 10, 10 by default);
 - ``get_agent_usage``: ``services.agent_usage_view`` (``GET /api/agents/{id}/model-usage`` and
   ``GET /api/agents/{id}/performance``, in one answer). An agent with no stored figures answers no score
-  (``overall_score`` None), as the performance route does. The in-process runtime status is read as the route
-  reads it, off a server key's turn only.
+  (``overall_score`` None), as the performance route does. The status is the agent's stored one.
 
 The database work runs in the threadpool. A read that fails is logged and answered with one sentence. On a server
 key's turn the Mission history and the usage are read as its key reads them (``mission_history_key_view``,
@@ -17,7 +16,7 @@ key's turn the Mission history and the usage are read as its key reads them (``m
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from starlette.concurrency import run_in_threadpool
 
@@ -80,22 +79,6 @@ def _usage_agent(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Any:
     return (agent, None) if agent is not None else (None, NOT_FOUND)
 
 
-async def _runtime_status(agent: Any) -> Optional[Dict[str, Any]]:
-    """The agent's in-process runtime status as the performance route reads it; on a server key's turn none is
-    read (the runtime is not the key's to read). A status that cannot be read is the row's own."""
-    from core.security.surface import server_key_turn
-
-    if server_key_turn():
-        return {}
-    from api.agent_endpoints import get_agent_factory
-
-    try:
-        return await get_agent_factory().get_agent_status(agent.id) or {}
-    except Exception:  # noqa: BLE001 — logged; the row's status stands in, as on the route
-        logger.exception("[agent-history] the runtime status of agent %s could not be read", agent.id)
-        return {"status": agent.status}
-
-
 @agent_usage_key_view.reads_as_a_key  # PRD-299: a key reads the documented totals and figures only
 async def get_agent_usage(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """One agent's stored usage totals and performance figures, in one answer."""
@@ -105,12 +88,10 @@ async def get_agent_usage(db: Any, workspace_id: Any, params: Dict[str, Any]) ->
         agent, refusal = await run_in_threadpool(_usage_agent, db, workspace_id, dict(params or {}))
         if refusal:
             return _failed(refusal)
-        status = await _runtime_status(agent)
     except Exception:  # noqa: BLE001 — logged; answered with one sentence
         logger.exception("[agent-history] an agent's usage could not be read")
         return _failed(USAGE_UNREAD)
-    return {"success": True, **model_usage_of(agent.id, agent),
-            **performance_of(agent.id, agent, status)}
+    return {"success": True, **model_usage_of(agent.id, agent), **performance_of(agent.id, agent)}
 
 
 __all__ = ["CHART_UNREAD", "HISTORY_UNREAD", "RECENT_MOST", "USAGE_UNREAD", "get_agent_mission_history",

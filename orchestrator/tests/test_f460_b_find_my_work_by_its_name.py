@@ -12,12 +12,14 @@ board's findings match whole words, weigh a title above an answer and put ties n
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from uuid import UUID
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from consumers.chatbot.named_work_note import NOTE_HEAD, NOTE_RULE
 from consumers.chatbot.streaming import get_streaming_handler
@@ -39,12 +41,15 @@ def _at(day):
 
 
 @pytest.fixture
-def board(db_session, seed_workspace):
+def board(db_session, seed_workspace, monkeypatch):
     from core.models import Agent
     from core.models.core import BoardTask
     from tests import test_f161_a_later_step_reads_an_earlier_steps_file as f161
 
     db_session.execute(text(f161.OUTPUTS_VIEW))
+    # A turn reads the board on a session of its own: here one that sees this test's uncommitted rows.
+    monkeypatch.setattr("core.database.database.SessionLocal",
+                        sessionmaker(bind=db_session.connection(), join_transaction_mode="create_savepoint"))
     ws = UUID(seed_workspace())
     agents = {}
     for name in ("WholesalePricingAgent", "INVOICE DESK", "Shopify Business Analyst"):
@@ -127,6 +132,24 @@ def test_new_work_a_visitor_or_no_named_work_gets_no_note(board):
 
     _frames, messages, _ran = _turn(board, "Draft the Taunton quote again, but shorter.")
     assert "#1836" in _named_notes(messages)[0]                             # a change to it: the card is named
+
+
+def test_the_board_is_read_off_the_event_loop_and_off_the_turns_session(board, monkeypatch):
+    from core.jobs import worker
+
+    board.card("Bell Yard invoice", 1848, "INVOICE DESK", result=NEW_ANSWER)
+    own_session, threads = worker.on_own_session, []
+
+    def recorded(work, *args):
+        threads.append(threading.get_ident())
+        return own_session(work, *args)
+
+    monkeypatch.setattr(worker, "on_own_session", recorded)
+
+    _frames, messages, _ran = _turn(NS(db=None, ws=board.ws), BELL_YARD)      # the turn's session is not there to use
+
+    assert any("#1848" in m["content"] for m in messages)
+    assert len(threads) == 2 and threading.get_ident() not in threads         # the findings, and the named work
 
 
 # ── the board's findings: whole words, title first, newest first ──────────────

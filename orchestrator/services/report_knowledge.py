@@ -21,7 +21,6 @@ The wait never touches the report itself: it is on the Reports page from the sta
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -29,6 +28,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +184,8 @@ async def file_ticket_report(db: Any, workspace_id: Any, task: Any) -> Optional[
     keep = rounds["current"][:1]
     filed = filed_documents(db, workspace_id, rounds["current"] + rounds["earlier"])
     stale = [doc for report_id, docs in filed.items() if report_id not in keep for doc in docs]
-    if stale:
-        await asyncio.to_thread(remove_documents, db, workspace_id, stale)
+    if stale:  # on a threadpool thread, not asyncio's own: from there the graph's clean-up reaches this loop
+        await run_in_threadpool(remove_documents, db, workspace_id, stale)
     if not keep or keep[0] in filed:
         return None            # not written yet (finalize files it at creation), or filed then
     return await file_report(db, workspace_id, keep[0])

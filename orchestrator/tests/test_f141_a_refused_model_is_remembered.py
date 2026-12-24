@@ -1,5 +1,5 @@
 """F141 (refresh-3 retest) — a provider's refusal of a model is remembered, and
-chat routing and the ASSIGN lane stop sending work to that agent.
+the ASSIGN lane stops sending work to that agent.
 
 Chat 9c44148f was routed to BEANCOUNTER (agent 302). OpenRouter answered its
 model with HTTP 400 "anthropic/claude-sonnet-4-20250514 is not a valid model ID",
@@ -13,8 +13,8 @@ OpenRouter stopped listing stayed active and PRD-239 S5's deprecation never fire
 - The LLM manager records it, whatever lane the call came from. The route row
   goes deprecated for every workspace. The agent carries model_config.unavailable
   when the refused id is its own model (BEANCOUNTER's id has no route row).
-- Chat routing hands such a turn to Auto, naming the agent and model; the ASSIGN
-  lane refuses the task with the same words. A checked model write drops it.
+- The ASSIGN lane refuses such a task, naming the agent and model. A checked model
+  write drops it.
 - The sync marks a model OpenRouter no longer lists inactive, unless the fetch
   was partial; a listed model is active again, and the projection follows.
 """
@@ -296,62 +296,6 @@ def test_a_session_agent_or_one_on_the_default_is_never_judged(db):
     assert unavailable_reason(db, NS(name="SHOPKEEPER", configuration={}, model_config=None)) is None
 
 
-def _envelope(source=None):
-    from core.models.routing import ChannelSource, RequestEnvelope
-
-    return RequestEnvelope(source=source or ChannelSource.CHATBOT, content="How many subscribers do I have?",
-                           workspace_id=UUID("00000000-0000-0000-0000-0000000000c1"))
-
-
-def _to(agent_id):
-    from core.models.routing import RoutingDecision
-
-    return RoutingDecision(route_type="agent", agent_id=agent_id, confidence=0.9,
-                           reasoning="LLM classification (confidence=0.90)")
-
-
-def test_a_chat_turn_routed_to_a_refused_agent_goes_to_auto(db, seed_workspace):
-    from core.routing.engine import UniversalRouter
-
-    ws = UUID(seed_workspace())
-    beancounter = _agent(db, ws, "BEANCOUNTER", {"provider": "anthropic", "model_id": DEAD, "unavailable": _stamped()})
-    out = UniversalRouter(db, cache=None)._chat_never_routes_to_a_refused_model(_envelope(), _to(beancounter.id))
-    assert (out.route_type, out.agent_id) == ("orchestrate", None)
-    assert out.reasoning == (f"BEANCOUNTER's model {DEAD} is not available from its provider, so Auto takes the "
-                             "turn (was: LLM classification (confidence=0.90))")
-
-
-def test_other_sources_and_answering_agents_are_left_alone(db, seed_workspace):
-    from core.models.routing import ChannelSource
-    from core.routing.engine import UniversalRouter
-
-    ws = UUID(seed_workspace())
-    _route(db, LIVE)
-    beancounter = _agent(db, ws, "BEANCOUNTER", {"provider": "anthropic", "model_id": DEAD, "unavailable": _stamped()})
-    shopkeeper = _agent(db, ws, "SHOPKEEPER", {"provider": "openrouter", "model_id": LIVE})
-    router = UniversalRouter(db, cache=None)
-    telegram = _to(beancounter.id)
-    assert router._chat_never_routes_to_a_refused_model(_envelope(ChannelSource.TELEGRAM), telegram) is telegram
-    answering = _to(shopkeeper.id)
-    assert router._chat_never_routes_to_a_refused_model(_envelope(), answering) is answering
-
-
-def test_every_routing_decision_leaves_through_both_guards(monkeypatch):
-    from core.routing.engine import UniversalRouter
-
-    router = UniversalRouter(NS(), cache=None)
-    decision, seen = _to(302), []
-
-    async def _tiers(envelope):
-        return decision
-
-    monkeypatch.setattr(router, "_route_through_tiers", _tiers)
-    monkeypatch.setattr(router, "_chat_never_routes_to_a_session", lambda envelope, d: seen.append("F071") or d)
-    monkeypatch.setattr(router, "_chat_never_routes_to_a_refused_model",
-                        lambda envelope, d: seen.append("F141") or d)
-    assert asyncio.run(router.route(_envelope())) is decision and seen == ["F071", "F141"]
-
-
 def test_a_task_is_never_filed_for_an_agent_whose_model_was_refused(db, seed_workspace):
     from core.models.core import BoardTask
     from modules.tools.discovery.handlers_board_tasks import create_board_task
@@ -487,3 +431,13 @@ def test_a_write_path_never_revives_a_delisted_model(catalog, monkeypatch):
     _sync(catalog, monkeypatch, _listing(9))
     assert _get_or_create_from_cache(catalog, "f141/model-9", "openrouter") is None
     assert _get_or_create_from_cache(catalog, "f141/model-8", "openrouter") is not None
+
+
+def test_a_write_path_stores_no_price_for_a_model_that_has_none(catalog, monkeypatch):
+    from api.llm_marketplace import _get_or_create_from_cache, route_price
+
+    _sync(catalog, monkeypatch, [{"id": "f141/router", "name": "Router", "context_length": 8000,
+                                  "pricing": {"prompt": "-1", "completion": "-1"}}])
+    row = _get_or_create_from_cache(catalog, "f141/router", "openrouter")
+    assert (row.input_cost_per_1k_tokens, row.output_cost_per_1k_tokens) == (None, None)
+    assert route_price(row)[2] is False

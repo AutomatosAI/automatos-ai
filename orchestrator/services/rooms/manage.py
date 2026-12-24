@@ -35,6 +35,7 @@ from services.rooms.audit import (
     ROOM_CREATED, ROOM_DELETED, ROOM_MEMBER_ADDED, ROOM_MEMBER_LEFT, ROOM_MEMBER_REMOVED, ROOM_RENAMED,
     commit_audited, commit_key_audited, member_detail,
 )
+from services.rooms.departures import people_in, tell_who_lost_the_room
 from services.rooms.eligibility import JoinRefused, check_limits, check_member
 from services.rooms.field import delete_with_the_room
 from services.rooms.members import MemberRefused, add_member, mark_left
@@ -157,14 +158,16 @@ def _hand_over(db: Any, room: Any) -> Optional[int]:
 
 def _end(db: Any, room: Any, *, actor_id: Optional[int], kind: str, member_id: int,
          action: str) -> Optional[Departure]:
-    """The member's membership ended, the room handed over if it needs an owner, audited as ``action``."""
+    """The member's membership ended, the room handed over if it needs an owner, audited as ``action``; the room's
+    event reaches the person who is out of it as well."""
     _lock(db, room)
     row = mark_left(db, room.id, **_ids(kind, member_id))
     if row is None:
         return None
     new_owner = _hand_over(db, room)
-    _changed(db, room, actor_id=actor_id, action=action,
-             details={"member": member_detail(kind, member_id), "newOwnerUserId": new_owner})
+    tell_who_lost_the_room(db, room, [] if kind == MENTION_AGENT else [member_id])
+    commit_audited(db, room, actor_user_id=actor_id, action=action,
+                   details={"member": member_detail(kind, member_id), "newOwnerUserId": new_owner})
     return Departure(member=row, new_owner_user_id=new_owner)
 
 
@@ -193,13 +196,14 @@ def delete_room(db: Any, room: Any, *, actor_id: Optional[int], api_key_id: Any 
     """``room`` deleted, with its messages and memberships (the foreign keys cascade) and its shared field
     (``services.rooms.field``, first: when the field's store does not take its delete the room is kept,
     ``RoomFieldNotDeleted``), and the work set from it that would run later cancelled
-    (``services.rooms.schedules``, ``services.rooms.watches``); committed together. ``api_key_id``: a
-    product's server key deleted its room (PRD-303), and the audit row names the key."""
+    (``services.rooms.schedules``, ``services.rooms.watches``); committed together. The people who were in it are
+    told (``services.rooms.departures``). ``api_key_id``: a product's server key deleted its room (PRD-303), and the
+    audit row names the key."""
     from services.board_events import notify_board_event
     from services.rooms.ticket_rooms import clear_task_link_on_room_delete
 
     delete_with_the_room(db, room.id)
-    notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id)
+    tell_who_lost_the_room(db, room, people_in(db, room.id))
     cancel_the_rooms_tasks(db, room)
     cancel_the_rooms_watches(db, room)
     cleared_task_id = clear_task_link_on_room_delete(db, room)

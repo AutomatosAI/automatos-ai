@@ -14,6 +14,7 @@ card is not what it asked for. A widget visitor's turn reads nothing: the board 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, List, Optional
@@ -46,12 +47,14 @@ def _searched_for(chat: Any, latest_text: str) -> List[str]:
     return work_named(latest_text)
 
 
-def _cards(chat: Any, words: List[str]) -> List[Any]:
-    """The cards that hold the work; [] when the board can't be read (logged)."""
+def _cards(workspace_id: Any, words: List[str]) -> List[Any]:
+    """The cards that hold the work, read on a session of their own; [] when the board can't be read
+    (logged). Blocking: run in a thread."""
+    from core.jobs.worker import on_own_session
     from modules.tools.discovery.described_work import described_cards
 
     try:
-        return described_cards(chat.db, UUID(str(chat.workspace_id)), words)
+        return on_own_session(described_cards, UUID(str(workspace_id)), words)
     except Exception:
         logger.exception("[F460] the cards holding the named work could not be read for this turn")
         return []
@@ -71,11 +74,15 @@ def _not_in(said: str, cards: List[Any]) -> List[Any]:
     return [card for card in cards if not re.search(rf"(?<![\w.]){re.escape(str(card.ref))}(?!\d)", said)]
 
 
-def reads_the_named_work(chat: Any, latest_text: str, prefetched: List[Any], already: str = "") -> Optional[str]:
-    """The note for the work the owner names, or None. The read goes in ``prefetched``. Code review: a card
-    the turn's board findings note (``already``) names is left out, so no card is named twice in one turn."""
+async def reads_the_named_work(chat: Any, latest_text: str, prefetched: List[Any],
+                               already: str = "") -> Optional[str]:
+    """The note for the work the owner names, or None. The board is read off the event loop, and the read
+    goes in ``prefetched``. A card the turn's board findings note (``already``) names is left out, so no
+    card is named twice in one turn."""
     words = _searched_for(chat, latest_text)
-    cards = _not_in(already, _cards(chat, words)) if words else []
+    if not words:
+        return None
+    cards = _not_in(already, await asyncio.to_thread(_cards, chat.workspace_id, words))
     if not cards:
         return None
     prefetched.append((READ_TOOL, {"automatic": True, "search": " ".join(words)}))

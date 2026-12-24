@@ -19,12 +19,11 @@ Design:
 import asyncio
 import logging
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 
-# Job state tracking
-_last_sync_result: Optional[Dict[str, Any]] = None
+# One sync at a time in this process
 _sync_in_progress: bool = False
 
 
@@ -42,7 +41,7 @@ async def sync_all_composio_actions(
     Returns:
         Dict with sync results and statistics
     """
-    global _last_sync_result, _sync_in_progress
+    global _sync_in_progress
 
     if _sync_in_progress:
         logger.warning("Sync already in progress, skipping")
@@ -65,7 +64,6 @@ async def sync_all_composio_actions(
             sync_service = ComposioActionSyncService(
                 db=db,
                 composio_client=_get_composio_client(),
-                llm_client=_get_llm_client(),
             )
 
             # Sync all enabled apps
@@ -94,7 +92,7 @@ async def sync_all_composio_actions(
                     "Composio action sync assertion FAILED: %s", metadata_detail
                 )
 
-            _last_sync_result = {
+            sync_result = {
                 "status": "completed" if metadata_ok else "failed",
                 "started_at": start_time.isoformat(),
                 "completed_at": datetime.utcnow().isoformat(),
@@ -124,19 +122,18 @@ async def sync_all_composio_actions(
                 f"{total_errors} errors in {total_duration_ms:.0f}ms"
             )
 
-            return _last_sync_result
+            return sync_result
 
         finally:
             db.close()
 
     except Exception as e:
-        logger.error(f"Composio sync job failed: {e}")
-        _last_sync_result = {
+        logger.exception("Composio sync job failed")
+        return {
             "status": "failed",
             "started_at": start_time.isoformat(),
             "error": str(e),
         }
-        return _last_sync_result
 
     finally:
         _sync_in_progress = False
@@ -167,7 +164,6 @@ async def sync_single_app(
         sync_service = ComposioActionSyncService(
             db=db,
             composio_client=_get_composio_client(),
-            llm_client=_get_llm_client(),
         )
 
         result = await sync_service.sync_app(app_id, force=force)
@@ -183,7 +179,7 @@ async def sync_single_app(
         }
 
     except Exception as e:
-        logger.error(f"Failed to sync app {app_id}: {e}")
+        logger.exception("Failed to sync app %s", app_id)
         return {
             "status": "failed",
             "app_id": app_id,
@@ -194,19 +190,6 @@ async def sync_single_app(
         db.close()
 
 
-def get_sync_status() -> Dict[str, Any]:
-    """
-    Get the status of the sync job.
-
-    Returns:
-        Dict with last sync result and current status
-    """
-    return {
-        "in_progress": _sync_in_progress,
-        "last_sync": _last_sync_result,
-    }
-
-
 def _get_composio_client():
     """Get Composio client from config (lazy load)."""
     try:
@@ -214,16 +197,6 @@ def _get_composio_client():
         return get_composio_client()
     except ImportError:
         logger.warning("Composio client not available")
-        return None
-
-
-def _get_llm_client():
-    """Get LLM client for classification fallback (lazy load)."""
-    try:
-        from core.llm import create_llm_manager
-        return create_llm_manager(service_name="action_classifier")
-    except ImportError:
-        logger.warning("LLM client not available for classification")
         return None
 
 

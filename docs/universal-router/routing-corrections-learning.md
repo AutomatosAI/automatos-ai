@@ -28,13 +28,13 @@ Sources: [orchestrator/core/routing/engine.py:1-15](), [orchestrator/api/routing
 
 ## System overview
 
-`UniversalRouter` routes a `RequestEnvelope` through ordered tiers that include explicit overrides, an optional `RoutingCache`, routing rules, trigger subscriptions, semantic similarity, intent classification, and LLM classification. Its public `route()` method then applies chat-specific guards to the resulting decision. [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:59-95]()
+`UniversalRouter` routes a `RequestEnvelope` through ordered tiers that include explicit overrides, routing rules, trigger subscriptions, an optional `RoutingCache`, semantic similarity, intent classification, and LLM classification. Its public `route()` method returns the first decision that stays inside the request's workspace. [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:106-160]()
 
 The routing API defines response and request schemas for decision inspection and corrections. The visible `CorrectionRequest` schema contains a `request_id` and `correct_agent_id`; the provided API excerpt does not show how a correction is handled after receipt. [orchestrator/api/routing.py:64-85]()
 
 | Concern | Code symbol | Established behavior |
 |---|---|---|
-| Route resolution | `UniversalRouter.route()` | Runs the tier chain, then applies chat-specific routing guards. [orchestrator/core/routing/engine.py:80-95]() |
+| Route resolution | `UniversalRouter.route()` | Runs the tiers in order and returns the first decision inside the workspace. [orchestrator/core/routing/engine.py:106-160]() |
 | Decision inspection | `list_decisions()` | Lists recent decisions and supports filters for source, routed agent, and correction status, plus pagination. [orchestrator/api/routing.py:107-155]() |
 | Correction payload | `CorrectionRequest` | Defines `request_id` and `correct_agent_id`. [orchestrator/api/routing.py:82-85]() |
 | Decision response | `DecisionResponse` | Includes decision routing fields and correction-related fields such as `was_corrected` and `corrected_agent_id`. [orchestrator/api/routing.py:64-79]() |
@@ -45,21 +45,20 @@ Sources: [orchestrator/core/routing/engine.py:59-95](), [orchestrator/api/routin
 
 ## Routing decision flow
 
-The router module documents the tier order. After `_route_through_tiers()` returns, `route()` applies `_chat_never_routes_to_a_session()` and `_chat_never_routes_to_a_refused_model()`. The guards are applied to the resulting decision, including a decision returned by an earlier tier such as the cache. [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:80-95]()
+The router module documents the tier order. `route()` tries the tiers one after the other and passes each decision, a cached one included, through `_within_workspace()`: one that names another workspace's agent or playbook is dropped, and the next tier runs. [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
 **Title: Request routing through code entities**
 
 ```mermaid
 flowchart TD
     Envelope["RequestEnvelope"] --> Route["UniversalRouter.route"]
-    Route --> Tiers["_route_through_tiers"]
-    Tiers --> Override["Tier 0: user override"]
-    Tiers --> Cache["Tier 1: RoutingCache"]
-    Tiers --> Rules["Tier 2a: routing rules"]
-    Tiers --> Trigger["Tier 2b: TriggerSubscription"]
-    Tiers --> Similarity["Tier 2.5: agent embedding similarity"]
-    Tiers --> Intent["Tier 2c: IntentClassifier"]
-    Tiers --> LLM["Tier 3: LLM classification"]
+    Route --> Override["Tier 0: user override"]
+    Route --> Rules["Tier 2a: routing rules"]
+    Route --> Trigger["Tier 2b: TriggerSubscription"]
+    Route --> Cache["Tier 1: RoutingCache"]
+    Route --> Similarity["Tier 2.5: agent embedding similarity"]
+    Route --> Intent["Tier 2c: IntentClassifier"]
+    Route --> LLM["Tier 3: LLM classification"]
     Override --> Decision["RoutingDecision"]
     Cache --> Decision
     Rules --> Decision
@@ -67,12 +66,11 @@ flowchart TD
     Similarity --> Decision
     Intent --> Decision
     LLM --> Decision
-    Decision --> SessionGuard["_chat_never_routes_to_a_session"]
-    SessionGuard --> ModelGuard["_chat_never_routes_to_a_refused_model"]
-    ModelGuard --> Result["Optional RoutingDecision"]
+    Decision --> Scope["_within_workspace"]
+    Scope --> Result["Optional RoutingDecision"]
 ```
 
-Sources: [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:80-95]()
+Sources: [orchestrator/core/routing/engine.py:7-15](), [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
 ---
 
@@ -124,12 +122,11 @@ flowchart LR
     Content --> Hash["_envelope_hash"]
     Source --> Hash
     Envelope --> Router["UniversalRouter.route"]
-    Router --> TierChain["_route_through_tiers"]
-    TierChain --> Cache["RoutingCache"]
-    TierChain --> Rule["RoutingRule"]
-    TierChain --> Subscription["TriggerSubscription"]
-    TierChain --> Classifier["IntentClassifier"]
-    TierChain --> Decision["RoutingDecision"]
+    Router --> Cache["RoutingCache"]
+    Router --> Rule["RoutingRule"]
+    Router --> Subscription["TriggerSubscription"]
+    Router --> Classifier["IntentClassifier"]
+    Router --> Decision["RoutingDecision"]
 ```
 
 Sources: [orchestrator/core/routing/engine.py:31-45](), [orchestrator/core/routing/engine.py:53-56](), [orchestrator/core/routing/engine.py:59-95]()
@@ -165,9 +162,9 @@ Sources: [orchestrator/core/routing/engine.py:80-95](), [orchestrator/api/routin
 
 Routing targets are checked against the request workspace by `agent_in_workspace()` and `playbook_in_workspace()`. These checks fail closed for missing, invalid, or unreadable targets. `routing_target_error()` uses them to reject routing-rule targets that do not belong to the workspace. [orchestrator/core/security/workspace_scope.py:1-10](), [orchestrator/core/security/workspace_scope.py:21-43](), [orchestrator/core/security/workspace_scope.py:55-68]()
 
-The routing API’s `create_rule()` checks that at least one target is supplied and calls `routing_target_error()` before creating a rule. The router’s public `route()` also applies post-resolution chat guards; workspace-scope tests verify that a route override for another workspace’s agent is dropped. [orchestrator/api/routing.py:163-194](), [orchestrator/core/routing/engine.py:80-95](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:69-99]()
+The routing API’s `create_rule()` checks that at least one target is supplied and calls `routing_target_error()` before creating a rule. The router checks each decision again with `_within_workspace()`; workspace-scope tests verify that a route override for another workspace’s agent is dropped. [orchestrator/api/routing.py:163-194](), [orchestrator/core/routing/engine.py:162-182](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:69-99]()
 
-Sources: [orchestrator/api/routing.py:163-194](), [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/security/workspace_scope.py:1-10](), [orchestrator/core/security/workspace_scope.py:21-43](), [orchestrator/core/security/workspace_scope.py:55-68](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:69-99]()
+Sources: [orchestrator/api/routing.py:163-194](), [orchestrator/core/routing/engine.py:162-182](), [orchestrator/core/security/workspace_scope.py:1-10](), [orchestrator/core/security/workspace_scope.py:21-43](), [orchestrator/core/security/workspace_scope.py:55-68](), [orchestrator/tests/test_f149_a_message_runs_only_its_own_workspaces_agents.py:69-99]()
 
 ---
 

@@ -86,8 +86,7 @@ def test_no_zombie_store_importers():
 def test_search_package_exports_live_surface_only():
     import modules.search as search_pkg
 
-    assert hasattr(search_pkg, "ContextOptimizer")
-    for dead in ("SearchService", "EnhancedVectorStore", "ContextRetrievalEngine", "SearchConfig"):
+    for dead in ("SearchService", "EnhancedVectorStore", "ContextRetrievalEngine", "SearchConfig", "ContextOptimizer"):
         assert not hasattr(search_pkg, dead), f"{dead} re-exported"
 
 
@@ -160,7 +159,6 @@ async def test_local_edition_rag_constructs_local_backend(monkeypatch):
 
     monkeypatch.setattr(config_mod.config, "S3_VECTORS_ENABLED", False, raising=False)
     rag = svc.RAGService.__new__(svc.RAGService)  # bypass __init__ (no DB)
-    rag._doc_backends = {}
 
     backend = await rag._get_doc_backend("ws-local")
     assert isinstance(backend, PgVectorLocalBackend)
@@ -183,7 +181,6 @@ async def test_saas_edition_rag_constructs_s3_backend(monkeypatch):
         FakeS3Backend,
     )
     rag = svc.RAGService.__new__(svc.RAGService)
-    rag._doc_backends = {}
 
     backend = await rag._get_doc_backend("ws-saas")
     assert isinstance(backend, FakeS3Backend)

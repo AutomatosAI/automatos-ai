@@ -15,16 +15,26 @@ PRD-278: with ``AWS_USE_WORKLOAD_IDENTITY`` on the client gets no key pair (the
 SDK's chain finds the pod's role). With ``S3_VECTORS_CREATE_IF_MISSING`` off core
 never creates the bucket or the index: a missing index is an error, at start-up
 for one shared bucket (``verify_vector_index``) and on first use otherwise.
+
+A backend is cheap to build. What costs is kept for the life of the process and
+shared by every backend built from the same settings: the AWS client
+(``_kept_client``) and the fact that an index was found to be there
+(``_checked_indexes``), so the bucket and index calls run once, not before every
+search and write. Both are keyed by the credentials and region, and the index also
+by its bucket, name and dimension, so a changed setting builds or checks anew.
+Each worker keeps its own; an index deleted elsewhere is noticed by AWS's "not
+found" answer and set up again (``_on_index``).
 """
 
 import asyncio
+import hashlib
 import logging
 import threading
-from typing import List, Dict, Any, Optional
-from datetime import datetime
+from typing import Callable, List, Dict, Any, Optional, Tuple
 
 import boto3
 from botocore.exceptions import ClientError
+from cachetools import LRUCache
 
 from config import config
 
@@ -40,6 +50,14 @@ _STARTUP_CHECK_WORKSPACE = "startup-check"
 # The metadata client (PRD-282's health check), one per region, built once under the lock.
 _metadata_lock = threading.Lock()
 _metadata_clients: Dict[Optional[str], Any] = {}
+# How many clients (one per region and credentials) and checked indexes a process keeps.
+# With one bucket per workspace there is one index per workspace; the least recently used
+# is dropped, and checked again on its next use.
+CLIENTS_KEPT = 4
+INDEXES_REMEMBERED = 2048
+_kept_lock = threading.Lock()
+_clients: LRUCache = LRUCache(maxsize=CLIENTS_KEPT)
+_checked_indexes: LRUCache = LRUCache(maxsize=INDEXES_REMEMBERED)
 
 
 class VectorIndexMissingError(RuntimeError):
@@ -122,15 +140,17 @@ class S3VectorsBackend:
         # Get region from config
         self.region = region or config.AWS_REGION
 
-        self.client = boto3.client("s3vectors", region_name=self.region, **_credential_kwargs())
+        credentials = _credentials_version()
+        self.client = _kept_client(self.region, credentials)
+        self._index_key = (credentials, self.region, self.bucket_name, self.index_name, self.index_dimension)
 
-        self._setup_complete = False
+        self._setup_complete = _is_checked(self._index_key)
 
     async def initialize(self) -> None:
-        """Ensure bucket and index exist. Safe to call multiple times."""
+        """Ensure bucket and index exist, off the event loop. Safe to call multiple times."""
         if self._setup_complete:
             return
-        self._ensure_setup()
+        await asyncio.to_thread(self._ensure_setup)
 
     def _ensure_setup(self) -> None:
         """Make sure the bucket and index are there before a call uses them.
@@ -140,22 +160,48 @@ class S3VectorsBackend:
         raises ``VectorIndexMissingError``. Either way an existing index that
         reports a dimension different from the configured one raises
         ``IndexDimensionMismatchError`` (PRD-186 S2) — a populated index is never
-        deleted or recreated from here.
+        deleted or recreated from here. Once is enough: a backend, or another one
+        for the same index in this process, that found it there does not ask again.
         """
+        if self._setup_complete:
+            return
         if config.S3_VECTORS_CREATE_IF_MISSING:
             self._create_if_missing()
         else:
             self._require_existing_index()
 
+    def _found(self, dimension_read: bool) -> None:
+        """The index is there. Only one whose dimension AWS reported is remembered for other
+        backends, so a refused or throttled read never switches the dimension check off."""
+        self._setup_complete = True
+        if dimension_read:
+            _remember_checked(self._index_key)
+
+    def _on_index(self, call: Callable[..., Dict[str, Any]], **request: Any) -> Dict[str, Any]:
+        """``call`` (a method of the client) on this backend's bucket and index.
+
+        An index deleted since it was checked answers "not found": it is set up again, as on
+        a first use, and the call is made once more.
+        """
+        target = {"vectorBucketName": self.bucket_name, "indexName": self.index_name}
+        try:
+            return call(**target, **request)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in _INDEX_MISSING_CODES:
+                raise
+        logger.warning("S3 Vectors index %s/%s is gone; setting it up again", self.bucket_name, self.index_name)
+        self._setup_complete = False
+        _forget_checked(self._index_key)
+        self._ensure_setup()
+        return call(**target, **request)
+
     def _require_existing_index(self) -> None:
         """Check the index is there, then its dimension; create nothing (PRD-278 US-104).
 
-        Checked once per backend. A refusal raises ``VectorIndexMissingError`` ("not found")
+        A refusal raises ``VectorIndexMissingError`` ("not found")
         or ``VectorIndexCheckError`` (any other code), without AWS's exception as its cause;
         the code and the exception's class are logged once.
         """
-        if self._setup_complete:
-            return
         try:
             self.client.get_index(vectorBucketName=self.bucket_name, indexName=self.index_name)
         except ClientError as e:
@@ -166,8 +212,7 @@ class S3VectorsBackend:
                                      if code in _INDEX_MISSING_CODES
                                      else VectorIndexCheckError(self.bucket_name, self.index_name, code))
         else:
-            self._assert_index_dimension()
-            self._setup_complete = True
+            self._found(self._assert_index_dimension())
             return
         raise failure from None
 
@@ -185,6 +230,7 @@ class S3VectorsBackend:
                 raise
 
         # Create index (with dimension mismatch detection)
+        dimension_read = True
         try:
             self.client.create_index(
                 vectorBucketName=self.bucket_name,
@@ -198,14 +244,16 @@ class S3VectorsBackend:
             code = e.response["Error"]["Code"]
             if code in ("ConflictException", "ResourceAlreadyExistsException"):
                 # Index exists — its dimension must match config, loudly
-                self._assert_index_dimension()
+                dimension_read = self._assert_index_dimension()
             else:
                 raise
 
-        self._setup_complete = True
+        self._found(dimension_read)
 
-    def _assert_index_dimension(self) -> None:
+    def _assert_index_dimension(self) -> bool:
         """Raise on a confirmed index-vs-config dimension mismatch (PRD-186 S2).
+
+        True when the index could be read, False when it could not.
 
         Never deletes or recreates — that destroys stored vectors. A mismatch
         that can't be confirmed (index unreadable) only warns: reachability
@@ -219,7 +267,7 @@ class S3VectorsBackend:
             )
         except ClientError as e:
             logger.warning(f"Could not verify S3 vector index: {e}")
-            return
+            return False
 
         existing_dim = (
             response.get("dimension")
@@ -240,6 +288,7 @@ class S3VectorsBackend:
             f"S3 vector index exists: {self.index_name} "
             f"(dimension={existing_dim or 'unreported'}, config={self.index_dimension})"
         )
+        return True
 
     def search(
         self,
@@ -280,9 +329,8 @@ class S3VectorsBackend:
                 return []
 
         try:
-            response = self.client.query_vectors(
-                vectorBucketName=self.bucket_name,
-                indexName=self.index_name,
+            response = self._on_index(
+                self.client.query_vectors,
                 queryVector={"float32": query_embedding},
                 topK=limit,
                 returnMetadata=True,
@@ -382,11 +430,7 @@ class S3VectorsBackend:
         try:
             for i in range(0, len(vector_objects), BATCH_SIZE):
                 batch = vector_objects[i:i + BATCH_SIZE]
-                self.client.put_vectors(
-                    vectorBucketName=self.bucket_name,
-                    indexName=self.index_name,
-                    vectors=batch,
-                )
+                self._on_index(self.client.put_vectors, vectors=batch)
                 if len(vector_objects) > BATCH_SIZE:
                     logger.info(
                         f"Stored batch {i // BATCH_SIZE + 1}/{(len(vector_objects) + BATCH_SIZE - 1) // BATCH_SIZE} "
@@ -545,8 +589,8 @@ class S3VectorsBackend:
         self._ensure_setup()
         required_ws = str(self.workspace_id)
         try:
-            response = self.client.query_vectors(
-                vectorBucketName=self.bucket_name, indexName=self.index_name,
+            response = self._on_index(
+                self.client.query_vectors,
                 queryVector={"float32": query_embedding}, topK=limit,
                 filter={"$and": [{"workspace_id": {"$eq": required_ws}}, {"external_file_id": {"$in": ids}}]},
                 returnMetadata=True, returnDistance=True,
@@ -558,7 +602,7 @@ class S3VectorsBackend:
         return [hit for hit in hits if hit is not None]
 
     async def close(self) -> None:
-        """No-op — boto3 clients don't need explicit cleanup."""
+        """No-op — the client is shared and kept."""
         pass
 
 
@@ -578,12 +622,54 @@ def _hit_from_match(match: Dict[str, Any], required_ws: str, min_score: float) -
     }
 
 
+def _credentials_version() -> str:
+    """A fingerprint of the credentials a client is built with, never the credentials themselves."""
+    return hashlib.sha256(repr(sorted(_credential_kwargs().items())).encode()).hexdigest()
+
+
+def _kept_client(region: Optional[str], credentials: str) -> Any:
+    """The S3 Vectors client for this region and these credentials, built on first use.
+
+    boto3 clients may be shared between threads; building one from boto3's default session
+    may not, so it is built from a session of its own, under the lock.
+    """
+    key = (region, credentials)
+    with _kept_lock:
+        client = _clients.get(key)
+        if client is None:
+            client = boto3.session.Session().client("s3vectors", region_name=region, **_credential_kwargs())
+            _clients[key] = client
+        return client
+
+
+def _is_checked(index_key: Tuple) -> bool:
+    with _kept_lock:
+        return _checked_indexes.get(index_key) is not None
+
+
+def _remember_checked(index_key: Tuple) -> None:
+    with _kept_lock:
+        _checked_indexes[index_key] = True
+
+
+def _forget_checked(index_key: Tuple) -> None:
+    with _kept_lock:
+        _checked_indexes.pop(index_key, None)
+
+
+def reset_kept_clients() -> None:
+    """Drop the kept clients and what is known of the indexes (tests; a restart does the same)."""
+    with _kept_lock:
+        _clients.clear()
+        _checked_indexes.clear()
+
+
 def metadata_client() -> Any:
     """One S3 Vectors client for metadata calls (GET /health's search index check, PRD-282),
     built once and kept. It has a boto3 session of its own, so it is never built from the
     shared default session while another thread builds there, and the storage factory's
     fast-fail profile (core/storage/s3.FAST_FAIL): one attempt, short connect and read
-    timeouts. The backend's own per-workspace clients are left as they are."""
+    timeouts. The client searches and writes use is another one (``_kept_client``)."""
     region = config.AWS_REGION
     client = _metadata_clients.get(region)
     if client is not None:

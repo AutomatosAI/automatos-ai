@@ -3,7 +3,8 @@
 The scheduler's leader runs :func:`run_reads` every ``SOCIALS_RESULTS_TICK_SECONDS``. A target
 is due a reading (``result_reads.READINGS``) once that many days have passed since it went out,
 for ``SOCIALS_RESULTS_READ_WINDOW_DAYS``, when nothing is kept for that reading yet; at most
-``SOCIALS_RESULTS_MAX_READS_PER_TICK`` a tick, the oldest first. Only a published target with
+``SOCIALS_RESULTS_MAX_READS_PER_TICK`` are taken a tick, the oldest first; one that cannot be
+read now takes no place, so it never holds another workspace's back. Only a published target with
 its id on the platform is read, and only through its channel's read action
 (``modules/socials/result_reads.py``), as the platform, in the post's own workspace:
 
@@ -68,7 +69,7 @@ def _readings_due(published_at: datetime, now: datetime, taken: set) -> List[int
 
 
 def due_reads(db: Any, now: datetime) -> List[DueRead]:
-    """The readings due now (the module docstring), oldest first, at most a tick's worth."""
+    """Every reading due now (the module docstring), oldest first."""
     window = timedelta(days=int(config.SOCIALS_RESULTS_READ_WINDOW_DAYS))
     rows = (
         db.query(SocialPostTarget, SocialPost.workspace_id)
@@ -89,12 +90,11 @@ def due_reads(db: Any, now: datetime) -> List[DueRead]:
         SocialPostStat.target_id.in_([target.id for target, _ in rows])
     ):
         taken.setdefault(target_id, set()).add(reading)
-    due = [
+    return [
         DueRead(target.id, target.post_id, workspace_id, target.toolkit, target.post_kind, target.remote_id, reading)
         for target, workspace_id in rows
         for reading in _readings_due(target.published_at, now, taken.get(target.id, set()))
     ]
-    return due[: int(config.SOCIALS_RESULTS_MAX_READS_PER_TICK)]
 
 
 async def _read(executor: Any, due: DueRead) -> Tuple[Dict[str, int], Optional[str]]:
@@ -130,14 +130,17 @@ def _readable(db: Any, workspace_id: Any) -> Dict[str, Optional[str]]:
     return runnable_actions(db, workspace_id, actions)
 
 
-def plan_reads(now: datetime) -> Tuple[List[DueRead], Dict[Any, Dict[str, Optional[str]]]]:
-    """The readings due now, and per workspace of theirs what it can read (on its own session)."""
+def plan_reads(now: datetime) -> Tuple[List[DueRead], int]:
+    """The readings to take now, at most a tick's worth, and how many due ones cannot be read
+    now (on its own session). What cannot be read is left out before the tick is filled."""
     db = _session()
     try:
         due = due_reads(db, now)
-        return due, {workspace_id: _readable(db, workspace_id) for workspace_id in {item.workspace_id for item in due}}
+        refusals = {workspace_id: _readable(db, workspace_id) for workspace_id in {item.workspace_id for item in due}}
     finally:
         db.close()
+    readable = [item for item in due if refusals[item.workspace_id].get(item.toolkit, NO_BACKGROUND_READS) is None]
+    return readable[: int(config.SOCIALS_RESULTS_MAX_READS_PER_TICK)], len(due) - len(readable)
 
 
 async def run_reads(now: Optional[datetime] = None, executor: Optional[Any] = None) -> Dict[str, int]:
@@ -148,12 +151,9 @@ async def run_reads(now: Optional[datetime] = None, executor: Optional[Any] = No
     now = now or datetime.now(timezone.utc)
     counts = {"read": 0, "refused": 0, "skipped": 0}
     try:
-        due, readable = await anyio.to_thread.run_sync(plan_reads, now)
+        due, counts["skipped"] = await anyio.to_thread.run_sync(plan_reads, now)
         executor = executor or SessionPerCall(_session)
         for item in due:
-            if readable.get(item.workspace_id, {}).get(item.toolkit, NO_BACKGROUND_READS) is not None:
-                counts["skipped"] += 1
-                continue
             numbers, refusal = await _read(executor, item)
             if refusal:
                 logger.warning("[Socials] the %d-day read of target %s was refused: %s", item.reading, item.target_id, refusal)

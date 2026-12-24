@@ -165,7 +165,7 @@ def _search_documents(monkeypatch: Any, tmp_path: Any) -> SessionFor:
     from modules.rag import service as rag_service
 
     passage = {"document_id": DOC_ID, "content": "The November price is 4.20 a bag.", "source_file": "prices.pdf",
-               "chunk_index": 0, "metadata": {"document_id": DOC_ID}}
+               "chunk_index": 0, "similarity": 0.9, "metadata": {"document_id": DOC_ID}}
 
     async def retrieve(self: Any, query: str = "", **kwargs: Any) -> Any:
         workspace_id = kwargs.get("workspace_id")

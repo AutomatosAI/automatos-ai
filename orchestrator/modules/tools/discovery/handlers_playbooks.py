@@ -9,12 +9,14 @@ from modules.tools.discovery.playbook_schedule_check import checks_the_schedule
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.wait_for_me import keeps_wait_for_me, updates_wait_for_me
 from modules.tools.discovery.playbook_lookup import CHANGES, READS, RUNS, finds_the_playbook
 from modules.tools.discovery.playbook_delete_cleanup import clears_timer_and_triggers
 from modules.tools.discovery.timer_zones import keeps_the_owners_zone
 from modules.tools.discovery.playbook_input_names import checks_the_input_names
+from modules.tools.discovery.playbook_prompt_edit import prompt_edit
 from modules.tools.discovery.playbook_schedule_view import adds_each_timer
 from modules.tools.discovery.schedule_merge import merges_the_schedule
 from modules.tools.discovery.timer_off import switches_the_timer
@@ -285,7 +287,7 @@ async def update_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
     if params.get("inputs") is not None:  # F182: what each run needs
         playbook.inputs = params["inputs"]
         changes.append(f"inputs -> {sorted(params['inputs'])}")
-    schedule_note = None
+    schedule_config = schedule_note = None
     if params.get("schedule_config") is not None:
         from services.playbook_scheduler import SERVER_ZONE, cron_trigger, is_live_cron, with_explicit_zone
 
@@ -295,7 +297,6 @@ async def update_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
                 cron_trigger(schedule_config["cron_expression"], schedule_config.get("timezone") or SERVER_ZONE)
             except ValueError as exc:
                 return {"success": False, "error": f"scheduling failed: {exc}"}
-        playbook.schedule_config = schedule_config
         changes.append("schedule_config updated")
 
     if not changes:
@@ -305,8 +306,8 @@ async def update_playbook(db: Session, workspace_id: UUID, params: Dict[str, Any
                 "playbook_id": playbook.id}
 
     db.flush()
-    if params.get("schedule_config") is not None:
-        failed, schedule_note = _sync_schedule(playbook)
+    if schedule_config is not None:
+        failed, schedule_note = await _save_schedule(db, playbook, schedule_config)
         if failed:
             return failed
     logger.info(f"[PlatformExecutor] Updated playbook {playbook.id}: {', '.join(changes)}")
@@ -439,7 +440,7 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
     step = dict(steps[step_index])  # a new dict: the stored steps are never edited in place
     changes = []
 
-    edit, refusal = _prompt_edit(step.get("prompt_template") or "", params, step_index)
+    edit, refusal = prompt_edit(step.get("prompt_template") or "", params, step_index)
     if refusal:
         return {"success": False, "error": refusal}
     if edit is not None:
@@ -475,43 +476,6 @@ async def update_playbook_step(db: Session, workspace_id: UUID, params: Dict[str
         "changes": changes,
         "message": f"Step {step_index} of '{playbook.name}' updated: {', '.join(changes)}." + next_run_note(db, playbook.id),
     }
-
-
-def _prompt_edit(current: str, params: Dict[str, Any], step_index: int):
-    """The step prompt's new text and what the reply says about it, or a refusal.
-
-    F134 (night 4): "update this step" re-sent the whole prompt from memory and
-    dropped its safety lines (B79, B84). find/replace changes one passage and keeps
-    the rest; a whole-prompt overwrite still works, and its reply names every
-    line it dropped, so nothing goes silently.
-    Returns ((new_text, change_note) or None, refusal or None).
-    """
-    find, replace, whole = params.get("find"), params.get("replace"), params.get("prompt_template")
-    if find is None:
-        if whole is None:
-            return None, None
-        dropped = _dropped_lines(current, whole)
-        if not dropped:
-            return (whole, "prompt_template replaced"), None
-        shown = "; ".join(repr(line[:120]) for line in dropped[:10])
-        more = f" (+{len(dropped) - 10} more)" if len(dropped) > 10 else ""
-        return (whole, f"prompt_template replaced, and it dropped {len(dropped)} "
-                       f"line{'s' if len(dropped) != 1 else ''}: {shown}{more}"), None
-    if whole is not None:
-        return None, "Pass find/replace or prompt_template, not both. Nothing changed."
-    if replace is None:
-        return None, "find needs replace (an empty string removes the text). Nothing changed."
-    found = current.count(find) if find else 0
-    if found != 1:
-        where = "is not in" if found == 0 else f"appears {found} times in"
-        return None, (f"The find text {where} step {step_index}'s prompt, so nothing changed. "
-                      f"The prompt reads: {current[:300]!r}")
-    return (current.replace(find, replace, 1), "prompt_template: one passage replaced"), None
-
-
-def _dropped_lines(before: str, after: str) -> List[str]:
-    kept = {line.strip() for line in after.splitlines()}
-    return [line.strip() for line in before.splitlines() if line.strip() and line.strip() not in kept]
 
 
 @key.keys_rules(key.DELETE_STEP)
@@ -609,12 +573,9 @@ async def schedule_playbook(db: Session, workspace_id: UUID, params: Dict[str, A
         "timezone": timezone,
         "enabled": enabled,
     }
-    playbook.schedule_config = schedule_config
-    db.flush()
-
     # F132: this called a fresh, never-started scheduler with the wrong arguments and
     # swallowed the TypeError, so Auto's schedules reached no scheduler at all.
-    failed, schedule_note = _sync_schedule(playbook)
+    failed, schedule_note = await _save_schedule(db, playbook, schedule_config)
     if failed:
         return failed
 
@@ -648,6 +609,24 @@ def _schedule_text(schedule_config) -> str:
     if sc.get("type") != "cron":
         return f"{sc.get('type') or 'none'}."
     return f"{sc.get('cron_expression')} in {sc.get('timezone')}."
+
+
+async def _save_schedule(db: Session, playbook: Any, schedule_config: Dict[str, Any]) -> tuple:
+    """Save the Playbook's new schedule and register it; answers as ``_sync_schedule`` does.
+
+    A Playbook that leaves its Composio trigger no longer runs at that trigger's events: the subscription goes off
+    with the save. That save is committed here, so that Composio is asked to remove its trigger only once the
+    Playbook has left it; every other save is the caller's to commit."""
+    from services.playbook_left_trigger import remove_at_composio, switch_off_left_trigger
+
+    left = switch_off_left_trigger(db, playbook.id, playbook.schedule_config, schedule_config)
+    playbook.schedule_config = schedule_config
+    db.flush()
+    failed, note = _sync_schedule(playbook)
+    if left and not failed:
+        db.commit()
+        await run_in_threadpool(remove_at_composio, left)
+    return failed, note
 
 
 def _sync_schedule(playbook) -> tuple:

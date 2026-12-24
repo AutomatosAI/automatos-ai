@@ -648,7 +648,7 @@ class TestWiringTokenEstimate:
 
 
 # ===========================================================================
-# 8. Coordinator tick wiring — dispatch_ready called, not dispatch_next
+# 8. Coordinator tick wiring — dispatch_ready called
 # ===========================================================================
 
 

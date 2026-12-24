@@ -112,17 +112,6 @@ print(result.sql)
 # "SELECT count(*) FROM users WHERE status = 'active'"
 ```
 
-### **Data Analysis**
-
-```python
-result = await service.analyze(
-    question="What is the trend of signups over the last 6 months?",
-    output_format="chart_data"
-)
-
-# Returns JSON ready for Chart.js / Recharts
-```
-
 ---
 
 ## 🔮 The Future

@@ -17,7 +17,8 @@ transaction: the module's source row is written again from the stored document (
 its fields, and the shared installer's cascade adds what the newer document links (its skills, plugins and apps;
 a Playbook's steps are put back on the workspace's copies of the module's agents), on a loop of its own
 (``bring_guards.run_without_a_loop``: a ``RuntimeError`` from inside a running loop). Nothing the copy has is
-deleted, and its status (paused or not) is kept.
+deleted, and its status (paused or not) is kept. A Playbook whose newer document has a step on an agent the module
+has not brought in yet (only switching on brings one) is refused: the cascade would put that step on another agent.
 """
 from __future__ import annotations
 
@@ -42,6 +43,8 @@ WORKSPACE_OWNER = "workspace"
 REPLACING = "Replacing a copy with its module's newer default"
 
 NOTHING_NEWER = "There is no newer default of that {kind} for this workspace's copy."
+AGENT_NOT_BROUGHT_IN = ("The newer default of the Playbook {name} runs a step on an agent the module has not added yet. "
+                        "Switch the module off and on again to add it, then replace the Playbook.")
 
 
 class DefaultRefused(ValueError):
@@ -132,7 +135,8 @@ def newer_defaults(db: Session, workspace_id: Any, module_id: str, brought: Sequ
 def replace_default(db: Session, workspace_id: Any, user_id: Optional[int], module_id: str,
                     brought: Sequence[Brought], kind: str, key: str) -> NewerDefault:
     """Replace the copy of the module's ``kind`` ``key`` with its newer default (module docstring); what was
-    replaced. ``DefaultRefused`` when the copy has no newer default. Flushed, never committed."""
+    replaced. ``DefaultRefused`` when the copy has no newer default, or a Playbook's needs an agent the module has
+    not brought in. Flushed, never committed."""
     item = next((one for one in brought if one.kind == kind and one.key == key), None)
     newer = _newer(db, _copies(db, workspace_id, module_id), module_id, item) if item is not None else None
     if newer is None:
@@ -222,6 +226,8 @@ def _replace_playbook(db: Session, workspace_id: Any, user_id: Optional[int], mo
     skills, and any agent it cloned)."""
     from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
 
+    if any(step.get("needs_helper") for step in _document_playbook(db, module_id, item)["steps"]):
+        raise DefaultRefused(AGENT_NOT_BROUGHT_IN.format(name=item.name))
     source = module_items.upsert_module_playbook(db, module_id, item.document, item.revision)
     for field in (*PLAYBOOK_FIELDS, "recommended_agents"):
         setattr(copy, field, deepcopy(getattr(source, field)))  # new objects: each column is written

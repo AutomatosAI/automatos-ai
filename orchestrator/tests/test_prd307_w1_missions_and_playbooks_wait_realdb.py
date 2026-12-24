@@ -30,7 +30,9 @@ from services.watch_service import WatchService
 from tests import helpers_playbook_run as playbook_runs
 from tests import helpers_prd307 as h
 from tests import test_heartbeat_failed_checks_store_fixed_words as heartbeats
-from tests.test_f140_the_answer_runs_the_playbook_again import _playbook, _run, bells, said  # noqa: F401 — fixtures
+from tests.test_f140_the_answer_runs_the_playbook_again import (  # noqa: F401 — fixtures
+    _playbook, _run, bells, cancelled_by_somebody_else, committed_workspace, said,
+)
 from tests.test_f247_a_mission_out_of_credit_pauses_and_resumes import mission  # noqa: F401 — a fixture
 
 SENTENCE = "This workspace's daily spending limit of $1.00 is reached."
@@ -301,6 +303,33 @@ def test_a_run_the_limit_stops_for_the_second_time_asks_its_owner(stopped):
     assert STOPPED_BEFORE in question.question_md
     assert stopped.card.status == "blocked" and PLAYBOOK_SPEND_HOLD_KEY not in (stopped.card.runtime_ref or {})
     assert stopped.release() == []
+
+
+def test_a_run_cancelled_before_it_is_held_stays_cancelled_and_never_runs_again(committed_workspace):  # noqa: F811
+    from services.board_task_bridge import create_recipe_board_task
+
+    async def fail(*_args, **_kwargs):
+        """The executor's: it changes nothing of a run that has ended."""
+
+    make_session, ws = committed_workspace
+    db = make_session()
+    try:
+        recipe = _playbook(db, ws)
+        run = _run(db, ws, recipe)
+        create_recipe_board_task(db, recipe, run)
+        db.commit()
+        execution_id = run.execution_id
+        cancelled_by_somebody_else(make_session, execution_id)
+        step = {"order": 1, "status": "failed", "agent_id": None, "agent_name": "STOCK", "tool_calls_summary": []}
+        asyncio.run(playbook_holds.hold_run(db, execution=run, recipe=recipe, step_result=step, reason=SENTENCE,
+                                            step_results=[step], step_calls=[], fail=fail))
+        db.rollback()
+        row = db.query(RecipeExecution).filter(RecipeExecution.execution_id == execution_id).one()
+        card = db.query(BoardTask).filter(BoardTask.source_type == "recipe", BoardTask.source_id == execution_id).one()
+        assert row.status == "cancelled"
+        assert card.status != "blocked" and PLAYBOOK_SPEND_HOLD_KEY not in (card.runtime_ref or {})  # nothing to release
+    finally:
+        db.close()
 
 
 def test_a_visitors_run_fails_with_the_reason(stopped):

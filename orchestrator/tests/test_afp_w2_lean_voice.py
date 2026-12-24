@@ -7,8 +7,7 @@
   ``platform_execute_playbook``) keep all three write-claim guards intact so they cannot claim
   unperformed work to end users.
 - All lean turns render domain memory plain (no Auto database-figure rule or ``From an earlier
-  conversation on …`` prefix), with ``SmartMemoryManager._get_cache_key`` separating lean and full
-  cached contexts, and bypass Auto's ``in_owner_words`` snake_case scrubber and F205's
+  conversation on …`` prefix), and bypass Auto's ``in_owner_words`` snake_case scrubber and F205's
   re-prompt after a failed call, so domain IDs stream and stay untouched. Non-lean (Auto) turns
   remain unchanged.
 """
@@ -149,17 +148,6 @@ def test_fresh_reply_opening_gates_not_done_trim_on_read_only_and_back_ref_on_le
     auto_opening = opening_for(messages, reprompt=False, streams=True)
     assert auto_opening is not None
     assert auto_opening.trim("As I said, Mira runs the inn.") == "Mira runs the inn."
-
-
-def test_smart_memory_cache_key_separates_lean_and_full_turns():
-    from consumers.chatbot.smart_memory import SmartMemoryManager
-
-    mgr = object.__new__(SmartMemoryManager)
-    full_key = mgr._get_cache_key("ws-1", 7, "who is Mira?")
-    with lean_grants(READ_ONLY_CORE):
-        lean_key = mgr._get_cache_key("ws-1", 7, "who is Mira?")
-    assert full_key != lean_key
-    assert ":lean:" in lean_key and ":lean:" not in full_key
 
 
 _DOMAIN_DELTAS = (

@@ -432,8 +432,7 @@
       "key": "chunk_size",
       "label": "Embeddings: Chunk size",
       "readers": [
-        "orchestrator/modules/rag/service.py",
-        "orchestrator/modules/rag/config.py"
+        "orchestrator/modules/rag/service.py"
       ],
       "secret": false,
       "section": "models"
@@ -449,9 +448,7 @@
       "label": "Embeddings: Vector size",
       "readers": [
         "orchestrator/core/llm/embedding_manager.py",
-        "orchestrator/core/llm/clients/base.py",
-        "orchestrator/modules/rag/config.py",
-        "orchestrator/modules/search/optimization/context_optimizer.py"
+        "orchestrator/core/llm/clients/base.py"
       ],
       "secret": false,
       "section": "models"

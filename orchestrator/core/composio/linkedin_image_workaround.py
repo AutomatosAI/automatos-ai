@@ -205,8 +205,12 @@ def _load_linkedin_credentials(workspace_id: Any) -> Dict[str, Any]:
 # Token management
 # ---------------------------------------------------------------------------
 
-async def _get_access_token(http: httpx.AsyncClient, workspace_id: Any) -> str:
-    """Return a valid LinkedIn access token for THIS workspace, refreshing if needed."""
+async def _get_access_token(http: httpx.AsyncClient, workspace_id: Any, refused: Optional[str] = None) -> str:
+    """Return a valid LinkedIn access token for THIS workspace, refreshing if needed.
+
+    ``refused`` is a token LinkedIn has just refused. It is never returned again: a newer one is,
+    when another post has one already, else a refreshed one, however long the refused one had left.
+    """
     key = _workspace_key(workspace_id)
     lock = _lock_by_workspace.setdefault(key, asyncio.Lock())
 
@@ -214,10 +218,10 @@ async def _get_access_token(http: httpx.AsyncClient, workspace_id: Any) -> str:
         # First: a replaced, edited or removed credential drops the cached token.
         creds = _load_linkedin_credentials(key)
         cached = _token_by_workspace.get(key)
-        if cached and time.time() < cached[1]:
+        if cached and cached[0] != refused and time.time() < cached[1]:
             return cached[0]
 
-        if not cached:
+        if not cached and creds["access_token"] != refused:
             token = creds["access_token"]
             _token_by_workspace[key] = (token, time.time() + STORED_TOKEN_TTL_SECONDS)
             return token
@@ -288,7 +292,7 @@ Resolve = Callable[[str, Dict[str, Any], Any], Awaitable[Tuple[Dict[str, Any], l
 
 
 def leaves_its_images_to_the_direct_api(resolve: Resolve) -> Resolve:
-    """Wrap ``tool_executor.resolve_file_uploads``: an image post this module serves
+    """Wrap ``file_uploads.resolve_file_uploads``: an image post this module serves
     (:func:`takes_its_own_images`) keeps its image refs as the agent gave them. The direct
     API reads a URL or a workspace path itself (``_download_image``); a Composio upload
     first would hand it s3keys it cannot read.
@@ -397,23 +401,54 @@ async def _download_image(
 # LinkedIn API calls (following Postiz flow)
 # ---------------------------------------------------------------------------
 
-async def _initialize_image_upload(
-    http: httpx.AsyncClient,
-    token: str,
-    owner_urn: str,
-) -> Tuple[Optional[str], Optional[str]]:
-    """Step 1: Initialize image upload. Returns (upload_url, image_urn)."""
-    resp = await http.post(
+async def _request_image_upload(http: httpx.AsyncClient, token: str, owner_urn: str) -> httpx.Response:
+    return await http.post(
         f"{LINKEDIN_API}/rest/images?action=initializeUpload",
         headers=_auth_headers(token),
         json={"initializeUploadRequest": {"owner": owner_urn}},
     )
+
+
+def _upload_target(resp: httpx.Response) -> Tuple[Optional[str], Optional[str]]:
+    """(upload_url, image_urn) from LinkedIn's answer, or (None, None) when it refused."""
     if resp.status_code not in (200, 201):
         logger.error("[LinkedIn] initializeUpload failed: %s", resp.status_code)
         return None, None
 
     value = resp.json().get("value", {})
     return value.get("uploadUrl"), value.get("image")
+
+
+async def _refreshed_token(http: httpx.AsyncClient, workspace_id: Any, refused: str) -> Optional[str]:
+    """A token to use instead of the ``refused`` one, or None when there is none to be had (logged)."""
+    try:
+        return await _get_access_token(http, workspace_id, refused=refused)
+    except Exception:  # noqa: BLE001 — logged; the caller reports that the upload did not start
+        logger.exception("[LinkedIn] No fresh access token for workspace %s", workspace_id)
+        return None
+
+
+async def _start_image_upload(
+    http: httpx.AsyncClient,
+    workspace_id: Any,
+    token: str,
+    owner_urn: str,
+    *,
+    may_refresh: bool,
+) -> Tuple[str, Optional[str], Optional[str]]:
+    """Step 1 of a post: (token, upload_url, image_urn).
+
+    The stored token may have expired long ago, which only LinkedIn's 401 tells. Then, with
+    ``may_refresh``, the token is refreshed and the upload is asked for once more. The token
+    returned is the one to use from here on.
+    """
+    resp = await _request_image_upload(http, token, owner_urn)
+    if resp.status_code == httpx.codes.UNAUTHORIZED and may_refresh:
+        fresh = await _refreshed_token(http, workspace_id, token)
+        if fresh:
+            token = fresh
+            resp = await _request_image_upload(http, token, owner_urn)
+    return (token, *_upload_target(resp))
 
 
 async def _upload_image_bytes(
@@ -529,6 +564,7 @@ async def execute_linkedin_image_post(
             token = await _get_access_token(http, workspace_id)
         except LinkedInCredentialError as exc:
             return {"success": False, "data": None, "error": str(exc)}
+        first_token = token
 
         for i, img_path in enumerate(image_paths):
             label = f"image[{i}]"
@@ -545,7 +581,9 @@ async def execute_linkedin_image_post(
                 continue
 
             logger.info("[LinkedIn] Initializing upload for %s (%d bytes)", label, len(image_bytes))
-            upload_url, image_urn = await _initialize_image_upload(http, token, author)
+            token, upload_url, image_urn = await _start_image_upload(
+                http, workspace_id, token, author, may_refresh=token == first_token,
+            )
             if not upload_url or not image_urn:
                 failed.append({"image": label, "reason": "LinkedIn did not start the upload"})
                 continue

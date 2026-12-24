@@ -31,8 +31,6 @@ import copy
 import json
 import logging
 import re
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
@@ -41,6 +39,7 @@ from core.models.module_host import ModulePackage
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.schema import choice, flag, listing, named, number, obj, scalars, text
 from services.marketplace_bundles.validate import check_value
+from services.module_host.bounded_map import BoundedMap
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.ids import KEY_SEPARATOR
 from services.module_host.manifest import Manifest
@@ -418,35 +417,7 @@ class _Read:
     declared: Declared
 
 
-class _DeclaredCache:
-    """A bounded map of module id to its last read, safe across threadpool workers (as ``manifest_cache``)."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: "OrderedDict[str, _Read]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, module_id: str, document: Mapping[str, Any]) -> Optional[Declared]:
-        with self._lock:
-            entry = self._items.get(module_id)
-            if entry is None or entry.document != document:
-                return None
-            self._items.move_to_end(module_id)
-            return entry.declared
-
-    def put(self, module_id: str, entry: _Read) -> None:
-        with self._lock:
-            self._items[module_id] = entry
-            self._items.move_to_end(module_id)
-            while len(self._items) > self._size:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-
-
-_cache = _DeclaredCache(DECLARED_CACHE_SIZE)
+_cache: BoundedMap[str, _Read] = BoundedMap(DECLARED_CACHE_SIZE)
 
 
 def declared_for(package: ModulePackage) -> Declared:
@@ -456,9 +427,9 @@ def declared_for(package: ModulePackage) -> Declared:
     if not package.all_files_stored:
         return EMPTY
     document = package.manifest or {}
-    cached = _cache.get(package.module_id, document)
-    if cached is not None:
-        return cached
+    kept = _cache.get(package.module_id)
+    if kept is not None and kept.document == document:
+        return kept.declared
     declared = _read_stored(package, document)
     _cache.put(package.module_id, _Read(document=copy.deepcopy(dict(document)), declared=declared))
     return declared

@@ -59,15 +59,17 @@ _NAMED_SCRIPT = re.compile(r"(?<![\w./-])((?:[\w-]+/)+[\w.-]+\.(?:py|sh|js))\b")
 def _resolve_visible_skill(db: Session, workspace_id, name: str = "", skill_id=None):
     """Return the workspace-visible skill (own fork or global/marketplace).
 
-    Prefers a workspace-owned row over a global one of the same name.
+    The name is matched whole, in any case: ``%`` and ``_`` in it stand for themselves.
+    Prefers a workspace-owned row over a global one of the same name, then the oldest.
     """
     from core.models.core import Skill
+    from modules.tools.discovery.handlers_skills import _LIKE_ESCAPE, _like_literal
 
     query = db.query(Skill).filter(Skill.is_active == True)  # noqa: E712
     if skill_id:
         query = query.filter(Skill.id == skill_id)
     elif name:
-        query = query.filter(Skill.name.ilike(name))
+        query = query.filter(Skill.name.ilike(_like_literal(name), escape=_LIKE_ESCAPE))
     else:
         return None
 
@@ -75,7 +77,7 @@ def _resolve_visible_skill(db: Session, workspace_id, name: str = "", skill_id=N
         (Skill.workspace_id.is_(None)) | (Skill.workspace_id == workspace_id)
     )
     # Workspace-owned fork wins over the global original of the same name.
-    return query.order_by(Skill.workspace_id.isnot(None).desc()).first()
+    return query.order_by(Skill.workspace_id.isnot(None).desc(), Skill.id).first()
 
 
 # ---------------------------------------------------------------------------

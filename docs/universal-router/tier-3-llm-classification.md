@@ -34,7 +34,7 @@ For the complete routing hierarchy, see [Routing Architecture](10.1).
 
 ## Overview
 
-When user requests cannot be resolved by deterministic tiers—such as User Overrides (Tier 0), Cache Lookups (Tier 1), Routing Rules (Tier 2a), Trigger Subscriptions (Tier 2b), or Semantic Similarity (Tier 2.5)—the request falls through to Tier 3 LLM Classification [orchestrator/core/routing/engine.py:58-164]().
+When user requests cannot be resolved by deterministic tiers—such as User Overrides (Tier 0), Routing Rules (Tier 2a), Trigger Subscriptions (Tier 2b), Cache Lookups (Tier 1, read after 2a and 2b), or Semantic Similarity (Tier 2.5)—the request falls through to Tier 3 LLM Classification [orchestrator/core/routing/engine.py:58-164]().
 
 Tier 3 queries the workspace's configured orchestrator LLM to perform deep intent analysis. It supplies the model with a roster of available agents, their descriptions, and integrated tool assignments to output a structured routing decision containing an agent ID, confidence score, and route type (`agent` or `orchestrate`) [orchestrator/core/routing/engine.py:148-158](), [orchestrator/core/llm/manager.py:34-36]().
 

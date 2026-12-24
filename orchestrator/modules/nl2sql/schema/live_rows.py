@@ -100,7 +100,7 @@ def live_rules(table: Dict[str, Any], facts: Facts) -> List[LiveRule]:
     rules: List[LiveRule] = []
     for column in table.get("columns") or []:
         name = str(column.get("name") or "")
-        values = (facts.get(fact_key(str(table.get("name")), name)) or {}).get("values") or []
+        values = (facts.get(fact_key(table, name)) or {}).get("values") or []
         rule = _value_rule(name, values) if values and column_kind(column.get("type")) == "category" else None
         rule = rule or (_named_rule(name, column.get("type")) if name else None)
         if rule:

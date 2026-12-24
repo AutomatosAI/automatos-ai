@@ -1,7 +1,7 @@
 """Tools, LLMs, and datasources discovery handlers for PlatformActionExecutor."""
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
@@ -11,70 +11,97 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 
-async def list_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List all available tools -- platform actions + Composio integrations."""
+# platform_list_tools: how many apps of the catalogue one answer holds. The connected apps are always all there;
+# the rest fill what is left, and the answer says how many were left out.
+MAX_LISTED_APPS = 100
+
+
+def _platform_tools(params: Dict[str, Any], search: str) -> List[Dict[str, Any]]:
+    """The platform actions this caller may run, from the action registry."""
+    from modules.tools.discovery import get_action_registry
+    from modules.tools.discovery.action_registry import action_is_available
+
+    # F122: list only what this caller may run. The executor injects both
+    # flags from its own gates; nothing injected means neither (fail-closed,
+    # the catalog's include_super_admin=False default).
+    include_super_admin = params.get("_caller_is_super_admin") is True
+    include_admin = params.get("_caller_is_admin") is True
+
+    def is_listed(action: Any) -> bool:
+        if not action_is_available(action):
+            return False  # F121: never list what cannot run here (F078)
+        if (action.super_admin_only and not include_super_admin) or (action.admin_only and not include_admin):
+            return False
+        return search in action.name.lower() or search in (action.description or "").lower()
+
+    return [
+        {
+            "name": action.name,
+            "type": "platform",
+            "category": action.category,
+            "description": (action.description or "")[:200],
+            "permission": action.permission_level,
+        }
+        for action in get_action_registry().get_all()
+        if is_listed(action)
+    ]
+
+
+def _app_tools(db: Session, workspace_id: UUID, search: str, connected_only: bool) -> Tuple[List[Dict[str, Any]], int]:
+    """The app catalogue, connected apps first, and how many matching apps ``MAX_LISTED_APPS`` left out.
+    An app is ``connected`` when the workspace has an active connection for it, as
+    platform_list_connected_apps reads it (PRD-286), not when an agent merely has it assigned."""
     from core.composio.workspace_apps import active_app_names
     from core.models.composio_cache import ComposioAppCache
 
+    apps = (
+        db.query(ComposioAppCache.app_name, ComposioAppCache.display_name, ComposioAppCache.description,
+                 ComposioAppCache.action_count, ComposioAppCache.categories)
+        .order_by(ComposioAppCache.app_name)
+        .all()
+    )
+    active = active_app_names(db, workspace_id)
+    matching = [a for a in apps if search in a.app_name.lower() or search in (a.display_name or "").lower()]
+    connected = [a for a in matching if a.app_name.upper() in active]
+    others = [] if connected_only else [a for a in matching if a.app_name.upper() not in active]
+    listed_others = others[:max(0, MAX_LISTED_APPS - len(connected))]
+
+    def entry(app: Any, is_connected: bool) -> Dict[str, Any]:
+        return {
+            "name": app.app_name,
+            "type": "composio",
+            "display_name": app.display_name,
+            "description": (app.description or "")[:200],
+            "action_count": app.action_count,
+            "connected": is_connected,
+            "categories": app.categories or [],
+        }
+
+    listed = [entry(a, True) for a in connected] + [entry(a, False) for a in listed_others]
+    return listed, len(others) - len(listed_others)
+
+
+def _list_tools_sync(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The reads behind ``list_tools`` (run off the event loop via ``run_in_threadpool``)."""
     category = params.get("category", "all")
     search = (params.get("search") or "").lower()
-    connected_only = params.get("connected_only", False)
 
-    results = []
-
-    # 1. Platform actions (from ActionRegistry)
-    if category in ("all", "platform"):
-        from modules.tools.discovery import get_action_registry
-        registry = get_action_registry()
-        from modules.tools.discovery.action_registry import action_is_available
-
-        # F122: list only what this caller may run. The executor injects both
-        # flags from its own gates; nothing injected means neither (fail-closed,
-        # the catalog's include_super_admin=False default).
-        include_super_admin = params.get("_caller_is_super_admin") is True
-        include_admin = params.get("_caller_is_admin") is True
-        for action in registry.get_all():
-            if not action_is_available(action):
-                continue  # F121: never list what cannot run here (F078)
-            if action.super_admin_only and not include_super_admin:
-                continue
-            if action.admin_only and not include_admin:
-                continue
-            if search and search not in action.name.lower() and search not in (action.description or "").lower():
-                continue
-            results.append({
-                "name": action.name,
-                "type": "platform",
-                "category": action.category,
-                "description": (action.description or "")[:200],
-                "permission": action.permission_level,
-            })
-
-    # 2. The app catalogue. An app is ``connected`` when the workspace has an active connection
-    # for it, as platform_list_connected_apps reads it (PRD-286). Before, this read the agents'
-    # assignments: an app an agent merely had assigned was "connected", and an app connected for
-    # the workspace that no agent had was not.
+    platform = _platform_tools(params, search) if category in ("all", "platform") else []
+    apps, left_out = [], 0
     if category in ("all", "composio"):
-        apps = db.query(ComposioAppCache).all()
-        connected = active_app_names(db, workspace_id)
+        apps, left_out = _app_tools(db, workspace_id, search, bool(params.get("connected_only", False)))
 
-        for app in apps:
-            is_connected = (app.app_name or "").upper() in connected
-            if connected_only and not is_connected:
-                continue
-            if search and search not in app.app_name.lower() and search not in (app.display_name or "").lower():
-                continue
-            results.append({
-                "name": app.app_name,
-                "type": "composio",
-                "display_name": app.display_name,
-                "description": (app.description or "")[:200],
-                "action_count": app.action_count,
-                "connected": is_connected,
-                "categories": app.categories or [],
-            })
+    tools = platform + apps
+    answer: Dict[str, Any] = {"success": True, "tools": tools, "count": len(tools)}
+    if left_out:
+        return {**answer, "more_apps": left_out,
+                "note": f"{left_out} more apps match and are not listed here. Use search to find one by name."}
+    return answer
 
-    return {"success": True, "tools": results, "count": len(results)}
+
+async def list_tools(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """List all available tools -- platform actions + Composio integrations."""
+    return await run_in_threadpool(_list_tools_sync, db, workspace_id, params)
 
 
 async def list_llms(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:

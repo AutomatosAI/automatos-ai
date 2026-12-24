@@ -21,6 +21,7 @@ Author: Automatos AI Team
 Created: October 2025
 """
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -33,7 +34,10 @@ from sqlalchemy import text
 from pydantic import BaseModel, Field
 import json
 
+from api.knowledge_item_rows import ITEM_KINDS, formula_details, image_details, remove_item, table_details
+from api.knowledge_item_search import matching_items
 from core.database.database import get_db
+from core.database.read_release import release_if_read_only
 from modules.rag import (
     create_multimodal_processor,
     ContentModality,
@@ -51,6 +55,7 @@ logger = logging.getLogger(__name__)
 
 # The provider whose key the multimodal processor's vision calls use.
 OPENAI_PROVIDER = "openai"
+NOT_UTF8 = "This file is not UTF-8 text. Save it as UTF-8 and upload it again."
 
 # Initialize router
 router = APIRouter(prefix="/api/knowledge", tags=["📚 Knowledge Base"])
@@ -262,6 +267,29 @@ def create_knowledge_item(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _plain_text(file_path: str) -> str:
+    """The text of an uploaded .txt or .md file; 400 when it is not UTF-8, the one encoding read here."""
+    try:
+        content = Path(file_path).read_text(encoding='utf-8')
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail=NOT_UTF8) from exc
+    # UTF-16 without its opening mark decodes, with a zero character beside each letter, which the database refuses
+    if '\x00' in content:
+        raise HTTPException(status_code=400, detail=NOT_UTF8)
+    return content
+
+
+def _extract_multimodal(processor: Any, file_path: str, file_extension: str, *, extract_tables: bool,
+                        extract_images: bool, extract_formulas: bool) -> Dict[str, Any]:
+    """The uploaded file's text, tables, images and formulas; tables and images only from a PDF."""
+    if file_extension == '.pdf':
+        return processor.process_pdf_multimodal(
+            file_path, extract_tables=extract_tables, extract_images=extract_images, extract_formulas=extract_formulas)
+    text_content = _plain_text(file_path)
+    formulas = processor.formula_processor.extract_formulas_from_text(text_content) if extract_formulas else []
+    return {'text': text_content, 'tables': [], 'images': [], 'formulas': formulas}
+
+
 @router.post("/upload", response_model=DocumentUploadResponse, dependencies=[Depends(require_workspace_permission("knowledge:create"))])
 async def upload_document_multimodal(
     file: UploadFile = File(...),
@@ -294,15 +322,13 @@ async def upload_document_multimodal(
         from core.team_access import normalize_teams
         team_access_list: List[str] = normalize_teams(team_access.split(",")) if team_access else []
 
-        # Validate file type
+        # Validate file type: a PDF is parsed, the others are read as text (a Word file is neither)
         if not file.filename:
             raise HTTPException(status_code=400, detail="No file provided")
         
         file_extension = Path(file.filename).suffix.lower()
         allowed_types = {
             '.pdf': {'application/pdf'},
-            '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/octet-stream'},
-            '.doc': {'application/msword', 'application/octet-stream'},
             '.txt': {'text/plain', 'application/octet-stream'},
             '.md': {'text/markdown', 'text/plain', 'application/octet-stream'},
         }
@@ -338,25 +364,13 @@ async def upload_document_multimodal(
                 openai_key = stored[1] if stored else None
             processor = create_multimodal_processor(openai_key)
             
-            # Process document
-            if file_extension == '.pdf':
-                results = processor.process_pdf_multimodal(
-                    temp_file_path,
-                    extract_tables=extract_tables,
-                    extract_images=extract_images,
-                    extract_formulas=extract_formulas
-                )
-            else:
-                # For non-PDF files, only extract text and formulas
-                with open(temp_file_path, 'r', encoding='utf-8') as f:
-                    text_content = f.read()
-                
-                results = {
-                    'text': text_content,
-                    'tables': [],
-                    'images': [],
-                    'formulas': processor.formula_processor.extract_formulas_from_text(text_content) if extract_formulas else []
-                }
+            # Parsing, text recognition and the image descriptions hold their thread for as long as
+            # they take, so they get one of their own, and the pool its connection back meanwhile
+            release_if_read_only(db)
+            results = await asyncio.to_thread(
+                _extract_multimodal, processor, temp_file_path, file_extension,
+                extract_tables=extract_tables, extract_images=extract_images, extract_formulas=extract_formulas,
+            )
             
             # Create knowledge items
             knowledge_items_created = 0
@@ -689,76 +703,6 @@ async def upload_document_multimodal(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _search_knowledge_formulas(db, ctx, search):
-    """Formula matches for search_knowledge."""
-    all_results = []
-    # Search formulas
-    if not search.kb_types or 'formula' in search.kb_types:
-        formula_query = text("""
-            SELECT 
-                f.id,
-                'formula' as kb_type,
-                LEFT(f.latex, 100) as title,
-                LEFT(COALESCE(f.ascii_math, f.latex), 300) as content_snippet,
-                1.0 as relevance_score,
-                1.0 as quality_score,
-                f.created_at
-            FROM kb_formulas f
-            WHERE f.workspace_id = :workspace_id
-            ORDER BY f.created_at DESC
-            LIMIT :limit
-        """)
-        formula_results = db.execute(formula_query, {"limit": search.limit, "workspace_id": ctx.workspace_id}).fetchall()
-        all_results.extend([
-            KnowledgeSearchResult(
-                id=row.id,
-                kb_type=row.kb_type,
-                title=row.title or 'Formula',
-                content_snippet=row.content_snippet or '',
-                relevance_score=float(row.relevance_score),
-                quality_score=float(row.quality_score),
-                created_at=row.created_at
-            )
-            for row in formula_results
-        ])
-    return all_results
-
-
-def _search_knowledge_tables(db, ctx, search):
-    """Table matches for search_knowledge."""
-    all_results = []
-    # Search tables
-    if not search.kb_types or 'table' in search.kb_types:
-        table_query = text("""
-            SELECT 
-                t.id,
-                'table' as kb_type,
-                'Table' as title,
-                LEFT(COALESCE(t.markdown_representation, ''), 300) as content_snippet,
-                1.0 as relevance_score,
-                1.0 as quality_score,
-                t.created_at
-            FROM kb_tables t
-            WHERE t.workspace_id = :workspace_id
-            ORDER BY t.created_at DESC
-            LIMIT :limit
-        """)
-        table_results = db.execute(table_query, {"limit": search.limit, "workspace_id": ctx.workspace_id}).fetchall()
-        all_results.extend([
-            KnowledgeSearchResult(
-                id=row.id,
-                kb_type=row.kb_type,
-                title=row.title or 'Table',
-                content_snippet=row.content_snippet or '',
-                relevance_score=float(row.relevance_score),
-                quality_score=float(row.quality_score),
-                created_at=row.created_at
-            )
-            for row in table_results
-        ])
-    return all_results
-
-
 @router.post("/search", response_model=List[KnowledgeSearchResult], dependencies=[Depends(require_workspace_permission("knowledge:read"))])
 def search_knowledge(
     search: KnowledgeSearchRequest,
@@ -768,11 +712,8 @@ def search_knowledge(
     """
     Search across all knowledge types.
     
-    Supports:
-    - Full-text search
-    - Semantic (vector) search
-    - Filtering by knowledge type
-    - Quality filtering
+    Finds the formulas, tables and images whose text holds the query, newest first.
+    An empty query or ``*`` lists everything. ``kb_types`` narrows the kinds searched.
     """
     try:
         # PRD-157 S1: fail-closed workspace scope via the centralized choke point.
@@ -781,156 +722,12 @@ def search_knowledge(
         from modules.rag.retrieval_filters import build_retrieval_filters
         build_retrieval_filters(workspace_id=ctx.workspace_id)
 
-        all_results = []
+        found = matching_items(db, ctx.workspace_id, search.query, search.kb_types, search.limit)
+        return [KnowledgeSearchResult(**item) for item in found]
 
-        all_results.extend(_search_knowledge_formulas(db, ctx, search))
-        all_results.extend(_search_knowledge_tables(db, ctx, search))
-        # Search images
-        if not search.kb_types or 'image' in search.kb_types:
-            image_query = text("""
-                SELECT 
-                    i.id,
-                    'image' as kb_type,
-                    COALESCE(i.alt_text, 'Image') as title,
-                    LEFT(COALESCE(i.description, i.detected_text, ''), 300) as content_snippet,
-                    1.0 as relevance_score,
-                    1.0 as quality_score,
-                    i.created_at
-                FROM kb_images i
-                WHERE i.workspace_id = :workspace_id
-                ORDER BY i.created_at DESC
-                LIMIT :limit
-            """)
-            image_results = db.execute(image_query, {"limit": search.limit, "workspace_id": ctx.workspace_id}).fetchall()
-            all_results.extend([
-                KnowledgeSearchResult(
-                    id=row.id,
-                    kb_type=row.kb_type,
-                    title=row.title or 'Image',
-                    content_snippet=row.content_snippet or '',
-                    relevance_score=float(row.relevance_score),
-                    quality_score=float(row.quality_score),
-                    created_at=row.created_at
-                )
-                for row in image_results
-            ])
-        
-        # Sort by created_at descending and limit
-        all_results.sort(key=lambda x: x.created_at, reverse=True)
-        return all_results[:search.limit]
-        
     except Exception as e:
         logger.error(f"Error searching knowledge: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
-
-
-def _get_knowledge_item_formula(db, ctx, item_id):
-    """Fetch one formula row as the response dict (404 if missing)."""
-    query = text("""
-        SELECT 
-            id,
-            knowledge_item_id,
-            latex,
-            mathml,
-            ascii_math,
-            variables,
-            operators,
-            complexity_level,
-            formula_type,
-            domain,
-            created_at
-        FROM kb_formulas
-        WHERE id = :item_id AND workspace_id = :workspace_id
-    """)
-    result = db.execute(query, {"item_id": item_id, "workspace_id": ctx.workspace_id}).fetchone()
-    if not result:
-        raise HTTPException(status_code=404, detail="Formula not found")
-
-    return {
-        "id": result.id,
-        "kb_type": "formula",
-        "latex": result.latex,
-        "mathml": result.mathml,
-        "ascii_math": result.ascii_math,
-        "variables": result.variables,
-        "operators": result.operators,
-        "complexity_level": result.complexity_level,
-        "formula_type": result.formula_type,
-        "domain": result.domain,
-        "created_at": result.created_at
-    }
-
-
-def _get_knowledge_item_table(db, ctx, item_id):
-    """Fetch one table row as the response dict (404 if missing)."""
-    query = text("""
-        SELECT 
-            id,
-            knowledge_item_id,
-            headers,
-            row_count,
-            column_count,
-            markdown_representation,
-            csv_data,
-            json_data,
-            created_at
-        FROM kb_tables
-        WHERE id = :item_id AND workspace_id = :workspace_id
-    """)
-    result = db.execute(query, {"item_id": item_id, "workspace_id": ctx.workspace_id}).fetchone()
-    if not result:
-        raise HTTPException(status_code=404, detail="Table not found")
-
-    return {
-        "id": result.id,
-        "kb_type": "table",
-        "headers": result.headers,
-        "row_count": result.row_count,
-        "column_count": result.column_count,
-        "markdown": result.markdown_representation,
-        "csv": result.csv_data,
-        "json_data": result.json_data,
-        "created_at": result.created_at
-    }
-
-
-def _get_knowledge_item_image(db, ctx, item_id):
-    """Fetch one image row as the response dict (404 if missing)."""
-    query = text("""
-        SELECT 
-            id,
-            knowledge_item_id,
-            width,
-            height,
-            format,
-            description,
-            caption,
-            alt_text,
-            detected_objects,
-            detected_text,
-            storage_path,
-            created_at
-        FROM kb_images
-        WHERE id = :item_id AND workspace_id = :workspace_id
-    """)
-    result = db.execute(query, {"item_id": item_id, "workspace_id": ctx.workspace_id}).fetchone()
-    if not result:
-        raise HTTPException(status_code=404, detail="Image not found")
-
-    return {
-        "id": result.id,
-        "kb_type": "image",
-        "width": result.width,
-        "height": result.height,
-        "format": result.format,
-        "description": result.description,
-        "caption": result.caption,
-        "alt_text": result.alt_text,
-        "detected_objects": result.detected_objects,
-        "detected_text": result.detected_text,
-        "storage_path": result.storage_path,
-        "created_at": result.created_at
-    }
 
 
 @router.get("/items/{item_id}")
@@ -946,11 +743,11 @@ def get_knowledge_item(
     try:
         # Query the appropriate table based on type
         if type == 'formula':
-            return _get_knowledge_item_formula(db, ctx, item_id)
+            return formula_details(db, ctx.workspace_id, item_id)
         elif type == 'table':
-            return _get_knowledge_item_table(db, ctx, item_id)
+            return table_details(db, ctx.workspace_id, item_id)
         elif type == 'image':
-            return _get_knowledge_item_image(db, ctx, item_id)
+            return image_details(db, ctx.workspace_id, item_id)
         else:
             raise HTTPException(status_code=400, detail=f"Invalid type: {type}")
             
@@ -959,6 +756,33 @@ def get_knowledge_item(
     except Exception as e:
         logger.error(f"Error fetching knowledge item {item_id}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.delete("/items/{item_id}", dependencies=[Depends(require_workspace_permission("knowledge:delete"))])
+def delete_knowledge_item(
+    item_id: int,
+    type: str = Query(..., description="Knowledge type: table, formula, or image"),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db)
+):
+    """
+    Delete one extracted item. The document it was found in stays.
+    """
+    if type not in ITEM_KINDS:
+        raise HTTPException(status_code=400, detail=f"Invalid type: {type}")
+    try:
+        if not remove_item(db, ctx.workspace_id, type, item_id):
+            raise HTTPException(status_code=404, detail=f"{type.capitalize()} not found")
+        AuditService(db).add(ctx.workspace_id, None, "knowledge_item:deleted", resource_type="knowledge_item",
+                             resource_id=item_id, details={"type": type})
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Error deleting %s %s", type, item_id)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    return {"success": True, "message": f"{type.capitalize()} deleted", "deleted_id": item_id}
 
 
 @router.get("/stats")

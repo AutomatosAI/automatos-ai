@@ -7,9 +7,10 @@ cascade — it reaches every store, primary and derived:
   - **SQL** — reuses ``services.workspace_purge`` (self-maintaining over every
     ``workspace_id`` table, incl. learned-edge tables + S3 document objects).
   - **Qdrant field memory** — ``VectorFieldSharedContext.erase_workspace`` /
-    ``export_workspace`` (workspace_id payload filter, PRD-166 S1).
+    ``scroll_workspace`` (workspace_id payload filter, PRD-166 S1), and its rooms' entries.
   - **durable memories** — ``UnifiedMemoryService.erase_workspace_memories``
-    (one workspace-filter delete on the in-process Qdrant store, PRD-187 S1).
+    (one workspace-filter delete on the in-process Qdrant store, PRD-187 S1) /
+    ``DurableMemoryStore.scroll_workspace``.
   - **RAG document vectors** — S3 Vectors chunks are deleted via
     ``S3VectorsBackend.delete_keys`` (with ``delete_workspace_files`` fallback)
     during workspace purge; pgvector rows carry ``workspace_id`` and are caught
@@ -38,10 +39,11 @@ are async) lives in exactly one place (:func:`_run_async`).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.workspaces.legal_holds import A_SUBJECT, A_WORKSPACE
@@ -50,6 +52,7 @@ from services.gdpr_audit import audit_gdpr
 from services.workspace_move.rows import redacted as without_redacted_keys
 from services.workspace_move.rules import looks_secret
 from services.workspace_move.table_map import SECRET_TABLES, TABLE_RULES
+from services.workspace_move.writer import json_value
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +68,12 @@ EXPORT_FORMAT = "automatos.gdpr.export/v2"
 EXPORT_REDACTED_COLUMNS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     table: rule.secret_columns for table, rule in TABLE_RULES.items() if rule.secret_columns
 })
+
+
+# The parts of an export, as its ``failed`` names them (a table is ``sql.<table>``).
+SQL_PART = "sql"
+FIELD_MEMORY_PART = "field_memory"
+DURABLE_MEMORY_PART = "durable_memory"
 
 
 # ---------------------------------------------------------------------------
@@ -100,29 +109,39 @@ def _exported_row(table: str, row: Mapping[str, Any]) -> dict:
     return without_redacted_keys(kept, TABLE_RULES.get(table))
 
 
-def _export_sql_tables(db: Any, workspace_id: UUID | str) -> Dict[str, List[dict]]:
-    """Read every ``workspace_id``-scoped SQL table into plain rows (portable), less the tables that
-    hold nothing but secrets and connections (PRD-273 §5.6: credentials, API keys, channel and
-    Composio connections)."""
-    from sqlalchemy import text
+def _read_table(db: Any, name: str, workspace_id: UUID | str) -> List[dict]:
+    """The workspace's rows of one table, read inside a savepoint: a read that fails is undone alone,
+    so the tables after it (and the audit row) can still use the session."""
+    from sqlalchemy import String, cast, column, select, table, text
+
+    own_rows = cast(column("workspace_id"), String) == str(workspace_id)
+    with db.begin_nested():
+        rows = db.execute(select(text("*")).select_from(table(name)).where(own_rows)).mappings().all()
+    return [_exported_row(name, row) for row in rows]
+
+
+def _export_sql_tables(db: Any, workspace_id: UUID | str) -> Tuple[Dict[str, List[dict]], List[str]]:
+    """Every ``workspace_id``-scoped SQL table as plain rows (portable), less the tables that hold
+    nothing but secrets and connections (PRD-273 §5.6: credentials, API keys, channel and Composio
+    connections); and the parts that could not be read: ``sql.<table>`` for a table, ``sql`` when not
+    even the list of tables was."""
     from services.workspace_purge import _discover_scoped_tables
 
-    out: Dict[str, List[dict]] = {}
     try:
-        tables = _discover_scoped_tables(db)
+        with db.begin_nested():
+            tables = _discover_scoped_tables(db)
     except Exception:
-        logger.warning("[gdpr] scoped-table discovery failed", exc_info=True)
-        return out
-    for tbl in (table for table in tables if table not in SECRET_TABLES):
+        logger.exception("[gdpr] export of ws=%s: the list of tables could not be read", workspace_id)
+        return {}, [SQL_PART]
+    out: Dict[str, List[dict]] = {}
+    failed: List[str] = []
+    for table in (name for name in tables if name not in SECRET_TABLES):
         try:
-            rows = db.execute(
-                text(f'SELECT * FROM "{tbl}" WHERE workspace_id::text = :ws'),
-                {"ws": str(workspace_id)},
-            ).mappings().all()
-            out[tbl] = [_exported_row(tbl, r) for r in rows]
+            out[table] = _read_table(db, table, workspace_id)
         except Exception:
-            logger.warning("[gdpr] export read failed for table %s", tbl, exc_info=True)
-    return out
+            logger.exception("[gdpr] export of ws=%s: table %s could not be read", workspace_id, table)
+            failed.append(f"{SQL_PART}.{table}")
+    return out, failed
 
 
 def _export_workspace_settings(db: Any, workspace_id: UUID | str) -> Optional[dict]:
@@ -136,23 +155,42 @@ def _export_workspace_settings(db: Any, workspace_id: UUID | str) -> Optional[di
         return None
 
 
-def _export_field_memory(workspace_id: UUID | str, subject_id: Optional[str] = None) -> List[dict]:
+async def _every_item(*sources: AsyncIterator[List[dict]]) -> List[dict]:
+    """The items of every page of each source, in order, to the last page."""
+    return [item for pages in sources async for page in pages for item in page]
+
+
+def _export_field_memory(workspace_id: UUID | str) -> List[dict]:
+    """Every field-memory pattern of the workspace's Missions, then every entry of its rooms' fields
+    (PRD-289 W3), without a cap. A store that cannot be read raises."""
     from config import config as _config
 
     if not getattr(_config, "QDRANT_URL", ""):
         return []  # PRD-238 S10: field memory is off in this edition — nothing to export
-    from modules.context.adapters.room_field import export_with_rooms
-    from modules.context.adapters.vector_field import VectorFieldSharedContext
+    from modules.context.adapters.room_field import RoomField
+    from modules.context.adapters.vector_field import EXPORT_KEYS, VectorFieldSharedContext
 
-    svc = VectorFieldSharedContext()
-    return _run_async(export_with_rooms(svc, str(workspace_id)))  # PRD-289 W3: its rooms' fields travel too
+    store, ws = VectorFieldSharedContext(), str(workspace_id)
+
+    async def missions() -> AsyncIterator[List[dict]]:
+        async for page in store.scroll_workspace(ws):
+            yield [{key: payload.get(key) for key in EXPORT_KEYS} for payload in page]
+
+    return _run_async(_every_item(missions(), RoomField(store).scroll_workspace(ws)))
 
 
-def _export_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = None) -> List[dict]:
-    from modules.memory.unified_memory_service import UnifiedMemoryService
+def _export_durable_memory(workspace_id: UUID | str) -> List[dict]:
+    """Every durable memory of the workspace, without a cap; none when durable memory is off in this
+    edition. A store that cannot be read raises."""
+    from modules.memory.durable_store import DurableMemoryStore
 
-    svc = UnifiedMemoryService()
-    return _run_async(svc.export_workspace_memories(str(workspace_id)))
+    store = DurableMemoryStore()
+
+    async def memories() -> AsyncIterator[List[dict]]:
+        async for page in store.scroll_workspace(str(workspace_id)):
+            yield [store._item_from_payload(point_id, payload) for point_id, payload in page]
+
+    return _run_async(_every_item(memories()))
 
 
 def _close_workspace(workspace_id: UUID | str) -> bool:
@@ -240,6 +278,12 @@ _AUDIT_GAP: Dict[str, str] = {
     "reason": "The audit log could not be changed; ask again to finish.",
 }
 
+# A memory store that has the tag but did not take the delete, by store.
+_MEMORY_GAPS: Mapping[str, Dict[str, str]] = MappingProxyType({
+    store: {"store": store, "reason": "This memory store could not be erased; ask again to finish."}
+    for store in (FIELD_MEMORY_PART, DURABLE_MEMORY_PART)
+})
+
 
 def _erase_from_audit(db: Any, workspace_id: UUID | str, subject_id: str, reference: str) -> Dict[str, Any]:
     """What the audit log says about them (PRD-313 §4.7), committed."""
@@ -278,21 +322,47 @@ _UNTAGGED_HISTORY_CAVEAT: Dict[str, Any] = {
 # S3 — export
 # ===========================================================================
 
+def _memories_or_none(read: Callable[[UUID | str], List[dict]], workspace_id: UUID | str,
+                      part: str) -> Optional[List[dict]]:
+    """One memory store's part of the export; None when it could not be read."""
+    try:
+        return read(workspace_id)
+    except Exception:
+        logger.exception("[gdpr] export of ws=%s: %s could not be read", workspace_id, part)
+        return None
+
+
+def _portable(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """The bundle in JSON's own types: a time in ISO 8601, a UUID or a decimal as text, as a workspace's
+    move writes them (``json_value``), and a number JSON has no form for (NaN) as its name."""
+    return json.loads(json.dumps(bundle, default=json_value), parse_constant=str)
+
+
 def export_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str = "system") -> Dict[str, Any]:
-    """Export a portable JSON bundle of a workspace's data across all stores."""
-    bundle = {
+    """Export a portable JSON bundle of a workspace's data across all stores.
+
+    ``complete`` is true only when every part was read; ``failed`` names each one that was not
+    (``sql.<table>``, ``sql``, ``field_memory``, ``durable_memory``), so nobody takes a part that is
+    missing for one that was empty."""
+    settings = _export_workspace_settings(db, workspace_id)
+    tables, failed = _export_sql_tables(db, workspace_id)
+    memories = {
+        FIELD_MEMORY_PART: _memories_or_none(_export_field_memory, workspace_id, FIELD_MEMORY_PART),
+        DURABLE_MEMORY_PART: _memories_or_none(_export_durable_memory, workspace_id, DURABLE_MEMORY_PART),
+    }
+    failed = [*failed, *(part for part, items in memories.items() if items is None)]
+    bundle = _portable({
         "format": EXPORT_FORMAT,
         "workspace_id": str(workspace_id),
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "requested_by": requested_by,
-        "workspace": _export_workspace_settings(db, workspace_id),
-        "sql": _export_sql_tables(db, workspace_id),
-        "derived": {
-            "field_memory": _export_field_memory(workspace_id),
-            "durable_memory": _export_durable_memory(workspace_id),
-        },
-    }
-    audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by)
+        "complete": not failed,
+        "failed": failed,
+        "workspace": settings,
+        "sql": tables,
+        "derived": {part: items or [] for part, items in memories.items()},
+    })
+    audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by, complete=not failed, failed=failed)
     return bundle
 
 
@@ -452,7 +522,9 @@ def erase_data_subject(
     durable_deleted = _safe(lambda: _erase_durable_memory(workspace_id, subject_id), "durable_memory")
     sql_result = _safe(lambda: _erase_subject_sql(db, workspace_id, subject_id), "sql") or {"deleted": 0}
     audit_log = _safe(lambda: _erase_from_audit(db, workspace_id, subject_id, reference), "audit_log")
-    gaps = [*_SUBJECT_GAPS, *([_AUDIT_GAP] if audit_log is None else [])]
+    failed = [name for name, outcome in ((FIELD_MEMORY_PART, field_deleted), (DURABLE_MEMORY_PART, durable_deleted),
+                                         ("audit_log", audit_log)) if outcome is None]
+    gaps = [*_SUBJECT_GAPS, *(_MEMORY_GAPS.get(name, _AUDIT_GAP) for name in failed)]
 
     # Dynamic + honest (PRD-196 S6): field/durable report real deleted counts;
     # SQL stays a documented gap; pre-tag rows are an untagged-history caveat.
@@ -469,8 +541,7 @@ def erase_data_subject(
         },
         "audit_log": audit_log or {},
         "held": False,
-        "failed": [name for name, outcome in (("field_memory", field_deleted), ("durable_memory", durable_deleted),
-                                              ("audit_log", audit_log)) if outcome is None],
+        "failed": failed,
         "gaps": gaps,
         "untagged_history": dict(_UNTAGGED_HISTORY_CAVEAT),
     }
@@ -481,6 +552,7 @@ def erase_data_subject(
         reference=reference,
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
+        failed=failed,
         gaps=[g["store"] for g in gaps],
         untagged_history=True,
     )

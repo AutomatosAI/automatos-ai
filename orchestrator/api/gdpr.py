@@ -41,16 +41,28 @@ def _actor_ref(db: Session, ctx: RequestContext) -> str:
 # is ONE admin semantic across the governance + GDPR surfaces.
 
 
+EXPORT_FAILED = "The export could not be made just now. Please try again in a few minutes."
+
+
+def export_answer(db: Session, workspace_id: Any, *, requested_by: str) -> JSONResponse:
+    """What an export route answers: the bundle, which itself names any part that could not be read, or a
+    503 in plain words when it could not be made at all."""
+    from services.gdpr_service import export_workspace
+
+    try:
+        return JSONResponse(content=export_workspace(db, workspace_id, requested_by=requested_by))
+    except Exception:
+        logger.exception("[gdpr] export failed for ws=%s", workspace_id)
+        raise HTTPException(status_code=503, detail=EXPORT_FAILED) from None
+
+
 @router.get("/export")
 def export_my_workspace(
     ctx: RequestContext = Depends(require_workspace_admin),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
     """Export this workspace's data (SQL + field memory + durable memory) as a JSON bundle."""
-    from services.gdpr_service import export_workspace
-
-    bundle = export_workspace(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
-    return JSONResponse(content=bundle)
+    return export_answer(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
 
 
 @router.post("/erase")

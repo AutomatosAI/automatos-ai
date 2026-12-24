@@ -79,6 +79,8 @@ PRIMITIVE_NAMES = frozenset({
     "channels",
 })
 PRIMITIVE_STATUSES = frozenset({"green", "degraded", "down"})
+# The source of a primitive's health row: no heartbeat ran, so whatever counts heartbeats leaves it out.
+PRIMITIVE_SOURCE = "primitive"
 
 
 # Board-task pickup priority now lives in the dispatch claim query
@@ -96,9 +98,11 @@ def emit_primitive_finding(
     """Best-effort write of a primitive-mapped heartbeat finding.
 
     Mirrors the ``_store_heartbeat_result`` INSERT path — same table, same
-    columns. The ``primitive`` / ``status`` / ``finding_type`` keys live
-    inside the existing JSONB ``findings`` column, so NO schema change is
-    required. Each call writes exactly one row whose ``findings`` payload is
+    columns, under a source of its own (``PRIMITIVE_SOURCE``): filed as the
+    orchestrator's, a health row read as an orchestrator heartbeat that had just
+    run, and the next scheduled one skipped itself. The ``primitive`` / ``status``
+    / ``finding_type`` keys live inside the existing JSONB ``findings`` column, so
+    NO schema change is required. Each call writes exactly one row whose ``findings`` payload is
     a single ``primitive_check`` dict; the W3-S2 analytics endpoint picks the
     latest-per-primitive when it reads.
 
@@ -139,11 +143,12 @@ def emit_primitive_finding(
                         (source_type, source_id, workspace_id, status,
                          findings, actions_taken, tokens_used, created_at)
                     VALUES
-                        ('orchestrator', :source_id, :workspace_id, 'success',
+                        (:source_type, :source_id, :workspace_id, 'success',
                          :findings, '[]', 0, NOW())
                     """
                 ),
                 {
+                    "source_type": PRIMITIVE_SOURCE,
                     "source_id": str(workspace_id),
                     "workspace_id": str(workspace_id),
                     "findings": json.dumps([finding]),
@@ -192,6 +197,7 @@ class HeartbeatService:
         # PRD-185 S11: last emitted memory-primitive status, so the durable-store
         # probe writes a heartbeat_results row only on a state CHANGE (not every tick).
         self._last_durable_probe_status: Optional[str] = None
+        self._logged_durable_health: Optional[bool] = None  # what the log last said of the store's health
         self._max_concurrent_per_workspace = 5
         # agent_id -> heartbeat_signature(...) of the job currently registered,
         # so the reconcile tick re-adds a job only when its config changed.
@@ -311,12 +317,23 @@ class HeartbeatService:
             logger.info("[Heartbeat] Standalone scheduler stopped")
         logger.info("[Heartbeat] Service stopped")
 
+    def _log_durable_health(self, healthy: bool, error: Any) -> None:
+        """Say in the log when the durable store goes down and when it is back. The probe runs every few
+        seconds, so an outage that goes on is one error, not one a tick."""
+        before, self._logged_durable_health = self._logged_durable_health, healthy
+        if healthy == before:
+            logger.debug("[Heartbeat] Durable-memory probe: healthy=%s, as before", healthy)
+        elif not healthy:
+            logger.error("[Heartbeat] Durable-memory probe FAILED: %s", error)
+        elif before is not None:
+            logger.info("[Heartbeat] Durable-memory store is back")
+
     async def _durable_memory_probe_tick(self) -> None:
         """Probe the durable store + emit memory primitive finding (PRD-187 S1 + W3-S1).
 
         Pings the shared in-process durable store (the one real traffic uses)
-        via its ``health()`` Qdrant round-trip — an unreachable store surfaces
-        here LOUDLY instead of skipping silently (the old mem0 failure mode).
+        via its ``health()`` Qdrant round-trip — a store that becomes unreachable
+        surfaces here LOUDLY instead of skipping silently (the old mem0 failure mode).
 
         W3-S1 (pathfinder wiring): after the probe lands, emit a ``memory``
         primitive_check finding per workspace that has an active orchestrator
@@ -328,10 +345,7 @@ class HeartbeatService:
 
             health = await get_unified_memory_service()._durable.health()
             healthy = bool(health.get("healthy"))
-            if not healthy:
-                logger.error(
-                    "[Heartbeat] Durable-memory probe FAILED: %s", health.get("error")
-                )
+            self._log_durable_health(healthy, health.get("error"))
         except Exception:
             logger.error("[Heartbeat] Durable-memory probe tick errored", exc_info=True)
             return
@@ -781,8 +795,8 @@ class HeartbeatService:
         from consumers.chatbot.personality import load_orchestrator_settings
         from core.llm.manager import LLMManager
         from modules.context import ContextService, ContextMode
-        from modules.tools.discovery.platform_executor import PlatformActionExecutor
         from core.database.database import SessionLocal, end_open_transaction
+        from services.orchestrator_heartbeat_tools import latest_exchanges, run_tool_turn
         from types import SimpleNamespace
 
         # 1. Load personality settings for heartbeat-specific instructions
@@ -865,7 +879,6 @@ class HeartbeatService:
             from config import config as _hb_config
             max_iterations = _hb_config.AGENT_HEARTBEAT_MAX_TOOL_ITERATIONS
             total_tokens = 0
-            executor = PlatformActionExecutor(db, workspace_id)
 
             for iteration in range(max_iterations):
                 # End the open transaction before each LLM call so the heartbeat
@@ -890,57 +903,9 @@ class HeartbeatService:
                         result["findings"].append({"check": "llm_analysis", "detail": as_written(str(content))[:1000]})
                     break
 
-                # Build assistant message with all tool calls, then execute each
-                assistant_msg = {"role": "assistant", "content": getattr(response, "content", "") or None, "tool_calls": []}
-                tool_results_msgs = []
-                for tc in tool_calls:
-                    func = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", {})
-                    tc_id = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
-                    fn_name = func.get("name", "") if isinstance(func, dict) else getattr(func, "name", "")
-                    fn_args_raw = func.get("arguments", "{}") if isinstance(func, dict) else getattr(func, "arguments", "{}")
-
-                    assistant_msg["tool_calls"].append({
-                        "id": tc_id,
-                        "type": "function",
-                        "function": {"name": fn_name, "arguments": fn_args_raw},
-                    })
-
-                    try:
-                        fn_args = json.loads(fn_args_raw) if isinstance(fn_args_raw, str) else fn_args_raw
-                        tool_result = await executor.execute(fn_name, fn_args)
-                        result["actions_taken"].append({"tool": fn_name, "params": fn_args})
-                    except Exception as tool_err:
-                        tool_result = {"error": str(tool_err)[:500]}
-                        logger.warning("[Heartbeat] Tool %s failed: %s", fn_name, tool_err)
-
-                    tool_results_msgs.append({
-                        "role": "tool",
-                        "tool_call_id": tc_id,
-                        "content": json.dumps(tool_result, default=str)[:2000],
-                    })
-
-                messages.append(assistant_msg)
-                messages.extend(tool_results_msgs)
-
-                # Trim older tool exchanges if context is growing too large.
-                # IMPORTANT: Trim at exchange boundaries — each exchange is
-                # an assistant msg (with tool_calls) followed by N tool result msgs.
-                # Slicing arbitrarily orphans tool results from their assistant msg.
-                if len(messages) > 10:
-                    preamble = messages[:2]  # system + user
-                    exchanges = messages[2:]  # assistant+tool groups
-
-                    # Walk backwards to find complete exchange boundaries
-                    # Each exchange starts with role=assistant
-                    exchange_starts = [
-                        i for i, m in enumerate(exchanges)
-                        if m.get("role") == "assistant"
-                    ]
-
-                    # Keep last 2 complete exchanges
-                    if len(exchange_starts) > 2:
-                        keep_from = exchange_starts[-2]
-                        messages = preamble + exchanges[keep_from:]
+                exchange, taken = await run_tool_turn(db, workspace_id, response, proactive_level)
+                result["actions_taken"].extend(taken)
+                messages = latest_exchanges([*messages, *exchange])
             else:
                 # Max iterations reached
                 result["findings"].append(
@@ -1052,7 +1017,7 @@ class HeartbeatService:
             try:
                 agent = db.query(Agent).get(agent_id)
                 if _agent_cannot_tick(db, agent, result):
-                    return
+                    return result
                 if runtime_kind_of(agent.configuration or {}) != RUNTIME_CLI:  # a session is on the user's own plan
                     at_limit = await _skip_at_the_limit(workspace_id, f"the heartbeat of agent {agent_id}")
                     if at_limit:
@@ -1176,9 +1141,10 @@ class HeartbeatService:
                 rows = db.execute(
                     text(
                         "SELECT source_type, source_id, workspace_id, status, findings, tokens_used, created_at "
-                        "FROM heartbeat_results WHERE created_at >= :cutoff ORDER BY created_at DESC"
+                        "FROM heartbeat_results WHERE created_at >= :cutoff AND source_type <> :primitive "
+                        "ORDER BY created_at DESC"
                     ),
-                    {"cutoff": cutoff},
+                    {"cutoff": cutoff, "primitive": PRIMITIVE_SOURCE},
                 ).fetchall()
 
                 if not rows:

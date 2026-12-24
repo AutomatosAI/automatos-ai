@@ -10,7 +10,7 @@ The nine stored prompts ``consumers/chatbot/personality.py`` builds from (§4.2 
   defaults by the reference builder below (the builder as it was before the store was read), in the
   order of its sections, with tools and without.
 
-PURE: the store read is replaced (``_load_live_version``) and the process registry is a fresh one.
+PURE: the store read is replaced (``replace_store_read``) and the process registry is a fresh one.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from core.services.prompt_contracts import fill_prompt, get_contract
 from core.services.prompt_registry import PromptRegistry
 from modules.context.sections.base import SectionContext
 from modules.context.sections.identity import IdentitySection
+from tests.helpers_prd294_store import replace_store_read
 
 SLUGS = (
     "chatbot-friendly", "chatbot-professional", "chatbot-technical", "auto-base", "auto-tools",
@@ -119,7 +120,7 @@ def _chat_identity(mode: str = "friendly", user_name: str = "Sam") -> str:
 
 def _use_store(monkeypatch, load) -> PromptRegistry:
     registry = PromptRegistry()
-    monkeypatch.setattr(registry_module, "_load_live_version", load)
+    replace_store_read(monkeypatch, load)
     monkeypatch.setattr(registry_module, "prompt_registry", registry)
     return registry
 

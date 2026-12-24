@@ -898,7 +898,7 @@ async def approve_task(
 
 # F092 (night 3): a finished ticket can be sent back (services.send_back_rules), and a
 # re-run says what it replaces. Night 3's #484 re-run overwrote the only evidence of F093.
-FINISHED = ("done", "failed", "cancelled", "review")
+FINISHED = ("done", "failed", "cancelled", "closed", "review")
 PREVIOUS_RUNS_KEPT = 5
 PREVIOUS_RESULT_CHARS = 4000
 
@@ -2271,7 +2271,7 @@ async def plan_task(
         # workspace knowledge, prior mission failures, roster.
         planning_context = await _board_planning_context(db, ctx.workspace_id, raw_prompt)
         messages = plan_questions_messages(system.text, raw_prompt, planning_context)
-
+        await asyncio.to_thread(db.rollback)  # no connection is held while the model answers
         response = await llm.generate_response(messages=messages)
 
     # Extract text from response
@@ -2319,7 +2319,7 @@ async def refine_task(
 
     with collect_prompt_reads():  # the read below is booked on the model call it feeds (PRD-294 §4.4)
         system = await asyncio.to_thread(live_prompt, "task-plan-refine")  # the stored prompt, live (PRD-294 §4.2)
-
+        await asyncio.to_thread(db.rollback)  # no connection is held while the model answers
         response = await llm.generate_response(
             messages=plan_refine_messages(system.text, raw_prompt, answers_text(answers))
         )

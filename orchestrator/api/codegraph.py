@@ -8,7 +8,7 @@ REST API for code indexing and intelligent search.
 import logging
 import asyncio
 import json
-from typing import Optional, List
+from typing import Any, List, Optional, Sequence, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Header
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from api.github_webhooks import require_github_signature
 from core.database.database import get_db
 from modules.codegraph import CodeGraphService
+from modules.codegraph.codegraph_service import DEFAULT_BRANCH
 from modules.codegraph.project_checks import repository_refusal
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
@@ -39,7 +40,8 @@ class IndexGitHubRequest(BaseModel):
     github_url: str = Field(..., description="GitHub repository URL")
     branch: str = Field(default="main", description="Branch to index")
     auth_token: Optional[str] = Field(None, description="GitHub auth token for private repos")
-    exclude_patterns: Optional[List[str]] = Field(None, description="Additional exclude patterns")
+    exclude_patterns: Optional[List[str]] = Field(
+        None, description="Folders and files to leave out, kept for every later re-index; none given keeps the stored ones")
 
 
 class IndexResponse(BaseModel):
@@ -175,17 +177,21 @@ async def index_github_repository(
             project_id = existing.id
             with changes_to(service.db, "codegraph_projects", id=project_id):
                 service.db.execute(
-                    text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, updated_at = NOW() WHERE id = :id"),
-                    {"id": project_id, "url": request.github_url, "branch": request.branch}
+                    text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, "
+                         "exclude_patterns = COALESCE(CAST(:excludes AS text[]), exclude_patterns), updated_at = NOW() "
+                         "WHERE id = :id"),
+                    {"id": project_id, "url": request.github_url, "branch": request.branch,
+                     "excludes": request.exclude_patterns}
                 )
         else:
             row = service.db.execute(
                 text("""
-                    INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, workspace_id, created_at, updated_at)
-                    VALUES (:name, 'github', :url, :branch, 'indexing', :ws, NOW(), NOW())
+                    INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, exclude_patterns, workspace_id, created_at, updated_at)
+                    VALUES (:name, 'github', :url, :branch, 'indexing', CAST(:excludes AS text[]), :ws, NOW(), NOW())
                     RETURNING id
                 """),
-                {"name": request.project_name, "url": request.github_url, "branch": request.branch, "ws": str(ctx.workspace_id)}
+                {"name": request.project_name, "url": request.github_url, "branch": request.branch,
+                 "excludes": request.exclude_patterns or [], "ws": str(ctx.workspace_id)}
             ).fetchone()
             project_id = row[0] if row else 0
             record_new(service.db, "codegraph_projects", id=project_id)
@@ -389,7 +395,7 @@ async def get_project(
 
 
 @router.delete("/projects/{project_id}", dependencies=[Depends(require_workspace_permission("knowledge:delete"))])
-async def delete_project(
+def delete_project(
     project_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     service: CodeGraphService = Depends(get_codegraph_service)
@@ -452,7 +458,7 @@ async def reindex_project(
         # Store project details for background task
         project_name = project["name"]
         github_url = project["source_url"]
-        branch = project["branch"] or "main"
+        branch = project["branch"] or DEFAULT_BRANCH
         
         service.db.execute(
             text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
@@ -667,13 +673,23 @@ def _norm_repo(url: Optional[str]) -> str:
     return u.rstrip("/")
 
 
+def _push_targets(rows: Sequence[Any], repositories: Set[str], ref: Optional[str]) -> List[Any]:
+    """The projects a push re-indexes: auto_reindex on, from one of ``repositories``, indexed from the
+    branch pushed to. A delivery that names no ref counts for every branch."""
+    return [
+        row for row in rows
+        if row.auto_reindex and _norm_repo(row.source_url) in repositories
+        and (ref is None or ref == f"refs/heads/{row.branch or DEFAULT_BRANCH}")
+    ]
+
+
 @router.post("/webhook/github")
 async def github_push_webhook(
     request: Request,
     x_hub_signature_256: str = Header(default=""),
     x_github_event: str = Header(default=""),
 ):
-    """GitHub push webhook → reindex matching projects that have auto_reindex on.
+    """GitHub push webhook → reindex the projects that have auto_reindex on and follow the pushed branch.
 
     Signature-verified with GITHUB_WEBHOOK_SECRET as ``POST /api/github/webhook`` is
     (``require_github_signature``): with no secret configured every delivery is refused.
@@ -712,7 +728,7 @@ async def github_push_webhook(
     finally:
         db.close()
 
-    targets = [r for r in rows if r.auto_reindex and _norm_repo(r.source_url) in candidates]
+    targets = _push_targets(rows, candidates, payload.get("ref"))
     if not targets:
         return {"success": True, "reindexed": [], "reason": "no matching auto_reindex project"}
 
@@ -725,7 +741,7 @@ async def github_push_webhook(
         d = _SL()
         try:
             await CodeGraphService(d).index_github_project(
-                project_name=name, github_url=url, branch=branch or "main", workspace_id=wsid,
+                project_name=name, github_url=url, branch=branch or DEFAULT_BRANCH, workspace_id=wsid,
             )
         except Exception:
             logger.exception("webhook reindex failed for %s", name)

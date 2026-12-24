@@ -18,11 +18,13 @@ This is how agents share a brain instead of playing telephone.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http import HTTPStatus
 from typing import Any, AsyncIterator, Optional
 
 from config import config
@@ -38,6 +40,7 @@ from core.qdrant import (
     PayloadSchemaType,
     PointStruct,
     QdrantRestClient,
+    UnexpectedResponse,
     VectorParams,
 )
 from core.qdrant_writes import upsert_retrying_a_timeout_once
@@ -267,16 +270,6 @@ class VectorFieldSharedContext(SharedContextPort):
         )
         return count
 
-    async def export_workspace(self, workspace_id: str, limit: int = 10000) -> list[dict[str, Any]]:
-        """GDPR export — return every field-memory pattern for a workspace as
-        plain dicts (key/value/strength/provenance), portable JSON."""
-        out: list[dict[str, Any]] = []
-        async for page in self.scroll_workspace(str(workspace_id), page_size=min(SCROLL_PAGE, limit)):
-            out.extend({key: pl.get(key) for key in EXPORT_KEYS} for pl in page)
-            if len(out) >= limit:
-                break
-        return out[:limit]
-
     async def scroll_workspace(self, workspace_id: str, page_size: int = SCROLL_PAGE) -> AsyncIterator[list[dict[str, Any]]]:
         """Every field-memory pattern of a workspace, a page of payloads at a time, without vectors
         and without a cap (PRD-273's workspace export streams them all)."""
@@ -312,7 +305,9 @@ class VectorFieldSharedContext(SharedContextPort):
 
         Used by the coordinator to detect stale field_ids inherited
         from a parent/template mission whose data has already been
-        destroyed.
+        destroyed. A collection that is not there holds no field. A store
+        that cannot be asked raises: "gone" would make the caller start an
+        empty field and lose the one it has.
         """
         try:
             points, _ = await self._client.scroll(
@@ -322,10 +317,11 @@ class VectorFieldSharedContext(SharedContextPort):
                 with_payload=False,
                 with_vectors=False,
             )
-            return bool(points)
-        except Exception:
-            logger.debug("[Field] context_exists check failed for %s", context_id, exc_info=True)
+        except UnexpectedResponse as error:
+            if error.status_code != HTTPStatus.NOT_FOUND:
+                raise
             return False
+        return bool(points)
 
     # ── Inject ──────────────────────────────────────────────────
 
@@ -863,7 +859,8 @@ class VectorFieldSharedContext(SharedContextPort):
 
         Co-access bonus: when multiple patterns are retrieved together,
         each gets +2% per co-accessed pattern (neurons that fire together
-        wire together). Capped at reinforce_cap × initial strength.
+        wire together). Capped at reinforce_cap × the strength it began with,
+        kept as ``base_strength`` from its first reinforcement on.
         """
         now = datetime.now(timezone.utc).isoformat()
 
@@ -873,22 +870,19 @@ class VectorFieldSharedContext(SharedContextPort):
 
         point_map = {str(p.id): p for p in all_points}
 
-        for pid in point_ids:
-            point = point_map.get(pid)
-            if not point:
-                continue
+        def _reinforced(payload: dict) -> dict:
+            strength = payload["strength"]
+            base = payload.get("base_strength", field_scoring.starting_strength(strength))
+            return {
+                "access_count": payload["access_count"] + 1,
+                "last_accessed": now,
+                "strength": field_scoring.co_accessed_strength(strength, len(point_ids), self._reinforce_cap, base),
+                "base_strength": base,
+            }
 
-            new_count = point.payload["access_count"] + 1
-            boosted = field_scoring.co_accessed_strength(
-                point.payload["strength"], len(point_ids), self._reinforce_cap,
+        await asyncio.gather(*[
+            self._client.set_payload(
+                collection_name=SHARED_COLLECTION, payload=_reinforced(point_map[pid].payload), points=[pid],
             )
-
-            await self._client.set_payload(
-                collection_name=SHARED_COLLECTION,
-                payload={
-                    "access_count": new_count,
-                    "last_accessed": now,
-                    "strength": boosted,
-                },
-                points=[pid],
-            )
+            for pid in point_ids if pid in point_map
+        ])

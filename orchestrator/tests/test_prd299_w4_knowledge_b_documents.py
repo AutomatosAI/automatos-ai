@@ -7,8 +7,9 @@ Through POST /api/v1/mcp, with real keys:
   a team limits, one a person keeps and another workspace's answer as none, with no impact; an id that is not a
   whole number is refused;
 - ``platform_reprocess_all_documents`` waits for a person on a key's call and starts nothing; its card says how many
-  documents will be rebuilt, counting only those the key reads and not being processed now; a key that reads none
-  is refused with the route's own sentence and nobody is asked; a key holding documents:read alone is refused.
+  documents will be rebuilt, counting only those the key reads and not being processed now (one a stopped worker
+  left processing long ago counts); a key that reads none is refused with the route's own sentence and nobody is
+  asked; a key holding documents:read alone is refused.
 
 The handler, entered on a server key's turn as the granted run enters it, starts the rebuild of exactly the documents
 the key reads, as the workspace's own. Off a key's turn it rebuilds every document of the workspace that is not being
@@ -23,7 +24,9 @@ tests/test_documents_reprocess.py does).
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from uuid import UUID
 
@@ -31,6 +34,7 @@ import pytest
 from sqlalchemy import text
 
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+from modules.rag.ingestion.document_status import STUCK_AFTER
 from modules.tools.discovery.document_reprocess_all_writes import NONE_TO_REPROCESS
 from tests.helpers_prd299 import call_tool, drop_workspace, make_workspace, mint_server_key, route_client, tool_json, tool_text
 from tests.helpers_prd299_w2_playbooks import no_redis
@@ -209,6 +213,28 @@ def test_off_a_keys_turn_every_document_not_being_processed_is_rebuilt(library):
     assert out["documents"] == len(expected) and library.started[0][1] == expected
 
 
+def _busy_since(library, began):
+    """Note on the document being processed when that began, as its ingestion does."""
+    s = library.new_session()
+    try:
+        s.execute(text("UPDATE documents SET doc_metadata = CAST(:notes AS json) WHERE id = :i"),
+                  {"notes": json.dumps({"processing_since": began.isoformat()}), "i": library.ids["busy"]})
+        s.commit()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("ago, taken", [(STUCK_AFTER + timedelta(minutes=5), ["busy"]), (timedelta(minutes=5), [])])
+def test_one_left_processing_long_ago_is_rebuilt_and_counted_and_one_begun_lately_is_not(library, ago, taken):
+    _busy_since(library, datetime.now(timezone.utc) - ago)
+    expected = sorted(library.ids[name] for name in ("pricing", "hours", *taken))
+
+    assert _run(library, library.writer, REPROCESS, {})["isError"] is False
+    assert f" on {len(expected)} documents rebuilt from their sources" in _one(library, REASON)
+    out = _handled(library, {}, on_a_keys_turn=True)
+    assert out["documents"] == len(expected) and library.started[0][1] == expected
+
+
 def test_an_agent_with_a_team_rebuilds_its_teams_and_those_every_team_shares(library):
     _handled(library, {"_agent_id": library.ids["agent"]}, on_a_keys_turn=False)
     expected = sorted(library.ids[name] for name in ("pricing", "hours", "finance", "personal"))
@@ -274,6 +300,18 @@ def test_the_loop_claims_a_document_of_its_workspace_once_and_never_one_being_pr
     assert loop._claim(library.ws, library.ids["pricing"]) == (False, "processing")
     loop._set_status(library.ws, library.ids["pricing"], "completed")
     assert _status(library, library.ids["pricing"]) == "completed"
+
+
+def test_the_loop_takes_a_document_a_stopped_worker_left_processing(library):
+    import services.document_reprocess_all as loop
+
+    s = library.new_session()
+    s.execute(text("UPDATE documents SET doc_metadata = CAST(:notes AS json) WHERE id = :i"),
+              {"notes": '{"processing_since": "2026-01-01T00:00:00+00:00"}', "i": library.ids["busy"]})
+    s.commit()
+    s.close()
+    assert loop._claim(library.ws, library.ids["busy"]) == (True, "failed")
+    assert loop._claim(library.ws, library.ids["busy"]) == (False, "processing")
 
 
 def test_the_loop_reads_each_documents_source_in_its_workspace_by_id_and_never_anothers(library):

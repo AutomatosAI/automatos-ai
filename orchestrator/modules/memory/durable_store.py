@@ -22,11 +22,12 @@ payload so tenancy is fail-closed and GDPR erasure is one filter delete.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import logging
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
 
 from config import config
 from core.llm.embedding_manager import EmbeddingManager
@@ -47,14 +48,16 @@ from core.qdrant_writes import is_timeout, upsert_retrying_a_timeout_once
 from modules.memory.injection_filter import STATED_BY_KEY, deletable_by
 from core.security.end_user_turn import (owned_reads_go_to_its_end_user, reads_its_end_users_memory,
                                          writes_to_its_end_user)
-from core.security.memory_audience import for_its_reader, labels_what_its_reader_writes
-from modules.memory.retired import leaves_out_retired, retired_metadata, unretired
+from core.security.memory_audience import current_reader, for_its_reader, labels_what_its_reader_writes, visible_to
+from modules.memory.memory_tool import MEMORY_PATH_KEY
+from modules.memory.retired import is_retired, leaves_out_retired, retired_metadata, unretired
+from modules.memory.search_cache import forgets_cached_searches
 
 logger = logging.getLogger(__name__)
 
-# P256-FIX-N14-4: what ``delete_in_workspace`` found.
 # Points per scroll request.
 SCROLL_PAGE = 256
+# P256-FIX-N14-4: what ``delete_in_workspace`` found.
 DELETED = "deleted"
 NOT_FOUND = "not_found"
 NOT_THEIRS = "not_theirs"
@@ -93,6 +96,19 @@ def _made_before(created_at: Any, cutoff: datetime) -> bool:
     except ValueError:
         return False
     return (made if made.tzinfo else made.replace(tzinfo=timezone.utc)) < cutoff
+
+
+def _content_hash(text: str, metadata: Dict[str, Any]) -> str:
+    """What two writes to one namespace must share to be the same memory: the text, and for a memory
+    tool's note its path too, so two files that hold the same text stay two files."""
+    path = metadata.get(MEMORY_PATH_KEY)
+    return hashlib.sha256((f"{path}\0{text}" if path else text).encode()).hexdigest()
+
+
+def _any_of(values_by_key: Optional[Dict[str, List[str]]]) -> Optional[List[FieldCondition]]:
+    """The filter's ``should`` (or ``must_not``): a condition per payload key, that it holds one of its values."""
+    return [FieldCondition(key=key, match=MatchAny(any=list(values)))
+            for key, values in (values_by_key or {}).items()] or None
 
 
 def _is_point_id(memory_id: Any) -> bool:
@@ -263,6 +279,7 @@ class DurableMemoryStore:
 
     @writes_to_its_end_user  # PRD-274 W3: an end user's turn writes to their own namespace
     @labels_what_its_reader_writes  # Wave 4b: a labelled agent's write carries its labels
+    @forgets_cached_searches
     async def add(
         self,
         messages: List[Dict[str, str]],
@@ -298,7 +315,7 @@ class DurableMemoryStore:
             return {"success": False, "error": "empty content"}
 
         ws = str(workspace_id) if workspace_id else workspace_from_namespace(user_id)
-        content_hash = hashlib.sha256(text.encode()).hexdigest()
+        content_hash = _content_hash(text, metadata or {})
 
         deduped = await self._deduped(user_id, content_hash, metadata or {})
         if deduped is not None:
@@ -415,8 +432,42 @@ class DurableMemoryStore:
         limit: int = 100,
         workspace_id: Optional[str] = None,
     ) -> List[Dict]:
-        """Every memory in a namespace (unscored, scroll order)."""
+        """A namespace's memories, up to ``limit`` (unscored, in the point ids' order, which is no order
+        of time: for the latest ones use ``get_newest``)."""
         return await self._scroll(self._namespace_filter(user_id), limit)
+
+    async def get_newest(self, user_id: str, limit: int, also_namespaces: Tuple[str, ...] = (),
+                         any_of: Optional[Dict[str, List[str]]] = None,
+                         none_of: Optional[Dict[str, List[str]]] = None) -> List[Dict]:
+        """The ``limit`` most recent memories of a namespace, and of ``also_namespaces`` with it, newest
+        first; ``any_of`` as in ``get_where_any``, ``none_of`` its opposite. Points are scrolled in the order
+        of their random ids, so every matching one is read and only the newest are held; what the run's reader
+        may not see, and what was retired, is left out before they are counted."""
+        if not self._enabled:
+            return []
+        await self.ensure_collection()
+        reader = current_reader()
+        flt = Filter(must=self._namespaces_filter(user_id, tuple(also_namespaces)).must, should=_any_of(any_of),
+                     must_not=_any_of(none_of))
+        newest: List[Dict] = []
+        async for points in self._pages(flt):
+            rows = (self._item_from_payload(p.id, p.payload) for p in points)
+            shown = [row for row in rows if not is_retired(row) and visible_to(row, reader)]
+            newest = heapq.nlargest(limit, [*newest, *shown], key=lambda row: str(row.get("created_at") or ""))
+        return newest
+
+    async def _pages(self, flt: Filter, page_size: int = SCROLL_PAGE,
+                     with_payload: Union[bool, List[str]] = True) -> AsyncIterator[List[Any]]:
+        """Every point ``flt`` matches, a page at a time, without vectors."""
+        offset: Any = None
+        while True:
+            points, offset = await self._client.scroll(
+                collection_name=self._collection, scroll_filter=flt, limit=page_size, offset=offset,
+                with_payload=with_payload, with_vectors=False)
+            if points:
+                yield points
+            if not points or offset is None:
+                return
 
     async def get_one(self, memory_id: str, user_id: str) -> Optional[Dict]:
         """The memory ``memory_id`` when it belongs to the namespace ``user_id``, else None. One
@@ -431,6 +482,19 @@ class DurableMemoryStore:
             return None
         return self._item_from_payload(points[0].id, payload)
 
+    @for_its_reader
+    @leaves_out_retired
+    async def get_many(self, memory_ids: List[str], namespaces: List[str]) -> List[Dict]:
+        """The memories with these ids that are kept in one of ``namespaces``, read by id as ``get_one``
+        reads one. A store that can't be read raises."""
+        ids = [memory_id for memory_id in memory_ids if _is_point_id(memory_id)]
+        if not self._enabled or not ids:
+            return []
+        await self.ensure_collection()
+        points = await self._client.retrieve(self._collection, ids=ids, with_payload=True)
+        rows = [self._item_from_payload(point.id, point.payload) for point in points]
+        return [row for row in rows if row["namespace"] in namespaces]
+
     @owned_reads_go_to_its_end_user  # PRD-274 W3: what an end user owns is in their namespace
     async def get_where_any(self, user_id: str, any_of: Dict[str, List[str]], limit: int = 100,
                             where: Optional[Dict[str, str]] = None) -> List[Dict]:
@@ -438,9 +502,8 @@ class DurableMemoryStore:
         ``any_of`` (a payload key, ``metadata.type`` say, to the values it may hold) and every
         ``where`` key exactly (P256-FIX-RVW-11: ``metadata.owner``, so the scan holds one
         person's rows, never the whole workspace's); unscored, scroll order, no embedding call."""
-        should = [FieldCondition(key=key, match=MatchAny(any=list(values))) for key, values in any_of.items()]
         exact = [FieldCondition(key=key, match=MatchValue(value=value)) for key, value in (where or {}).items()]
-        flt = Filter(must=[*self._namespace_filter(user_id).must, *exact], should=should or None)
+        flt = Filter(must=[*self._namespace_filter(user_id).must, *exact], should=_any_of(any_of))
         return await self._scroll(flt, limit)
 
     @for_its_reader  # Wave 4b: nor listed for them
@@ -471,6 +534,7 @@ class DurableMemoryStore:
 
     # ── Delete ──────────────────────────────────────────────────
 
+    @forgets_cached_searches
     async def delete(
         self,
         memory_ids: List[str],
@@ -494,6 +558,7 @@ class DurableMemoryStore:
         logger.info("[Durable] Deleted %d memor(ies) namespace=%s", len(owned), user_id)
         return True
 
+    @forgets_cached_searches
     async def delete_in_workspace(self, memory_id: str, workspace_id: str,
                                   deleter_subject_id: Optional[str] = None) -> str:
         """P256-FIX-N14-4 (F418): delete the memory the Memory page shows by this id, in whichever
@@ -514,6 +579,7 @@ class DurableMemoryStore:
         logger.info("[Durable] Deleted memory %s namespace=%s", memory_id, payload.get("namespace"))
         return DELETED
 
+    @forgets_cached_searches
     async def retire(self, user_id: str, rows: List[Dict], replaced_by: str) -> List[str]:
         """P256-FIX-N15-9 (F429): mark ``rows`` retired, replaced by the rule ``replaced_by``
         (``modules.memory.retired``): each keeps its metadata and gains when and by what; reads
@@ -536,6 +602,7 @@ class DurableMemoryStore:
 
     # ── GDPR (PRD-181 S3/S4 surface) ────────────────────────────
 
+    @forgets_cached_searches
     async def erase_workspace(self, workspace_id: str) -> int:
         """GDPR erasure — one filter delete over the ``workspace_id`` payload
         index (no namespace enumeration; the whole point of the un-split)."""
@@ -554,6 +621,7 @@ class DurableMemoryStore:
         )
         return count
 
+    @forgets_cached_searches
     async def erase_subject(self, workspace_id: str, subject_id: str) -> int:
         """GDPR subject-level erasure (PRD-196 S6) — one filter-delete over the
         ``workspace_id`` AND ``subject_id`` payload indexes. Fail-closed: never
@@ -574,6 +642,7 @@ class DurableMemoryStore:
         )
         return count
 
+    @forgets_cached_searches
     async def prune_older_than(self, user_id: str, cutoff: datetime) -> int:
         """Deletes the memories in one exact namespace made before ``cutoff`` (an end user's retention,
         PRD-274 W3), retired ones too; how many. Read in pages straight from the store, so neither the
@@ -583,19 +652,14 @@ class DurableMemoryStore:
             return 0
         await self.ensure_collection()
         old: List[Any] = []
-        offset: Any = None
-        while True:
-            points, offset = await self._client.scroll(
-                collection_name=self._collection, scroll_filter=self._namespace_filter(user_id),
-                limit=SCROLL_PAGE, offset=offset, with_payload=["created_at"], with_vectors=False)
+        async for points in self._pages(self._namespace_filter(user_id), with_payload=["created_at"]):
             old.extend(p.id for p in points if _made_before((p.payload or {}).get("created_at"), cutoff))
-            if not points or offset is None:
-                break
         if old:
             await self._client.delete(collection_name=self._collection, points_selector=old)
             logger.info("[Durable] Pruned %d memor(ies) older than %s in namespace=%s", len(old), cutoff, user_id)
         return len(old)
 
+    @forgets_cached_searches
     async def erase_namespace(self, user_id: str) -> int:
         """Delete every memory in one exact namespace (e.g. a deleted
         playbook's ``mem:{ws}:recipe:{id}`` bucket). Same filter-delete shape
@@ -612,15 +676,6 @@ class DurableMemoryStore:
         logger.info("[Durable] Erased %d memor(ies) in namespace=%s", count, user_id)
         return count
 
-    async def export_workspace(self, workspace_id: str, limit: int = 10000) -> List[Dict]:
-        """GDPR export — every durable memory for a workspace, portable dicts."""
-        out: List[Dict] = []
-        async for page in self.scroll_workspace(workspace_id, page_size=min(SCROLL_PAGE, limit)):
-            out.extend(self._item_from_payload(point_id, payload) for point_id, payload in page)
-            if len(out) >= limit:
-                break
-        return out[:limit]
-
     async def scroll_workspace(
         self, workspace_id: str, page_size: int = SCROLL_PAGE,
     ) -> AsyncIterator[List[Tuple[str, Dict]]]:
@@ -630,20 +685,8 @@ class DurableMemoryStore:
         if not self._enabled:
             return
         await self.ensure_collection()
-        next_offset: Any = None
-        while True:
-            points, next_offset = await self._client.scroll(
-                collection_name=self._collection,
-                scroll_filter=self._workspace_filter(workspace_id),
-                limit=page_size,
-                offset=next_offset,
-                with_payload=True,
-                with_vectors=False,
-            )
-            if points:
-                yield [(str(p.id), p.payload or {}) for p in points]
-            if not points or next_offset is None:
-                return
+        async for points in self._pages(self._workspace_filter(workspace_id), page_size=page_size):
+            yield [(str(p.id), p.payload or {}) for p in points]
 
     async def _count_by_filter(self, flt: Filter) -> int:
         try:

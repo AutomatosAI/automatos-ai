@@ -199,6 +199,9 @@ def create_rule(
         )
         db.add(rule)
         db.commit()
+        # A cached answer is read before the keyword rules: forget them, so none stands in the new rule's way.
+        # A keyword rule still applies only when semantic matching finds no candidate.
+        get_routing_cache().clear(ctx.workspace_id)
         db.refresh(rule)
 
         return {
@@ -268,6 +271,7 @@ def delete_rule(
 
         rule.is_active = False
         db.commit()
+        get_routing_cache().clear(ctx.workspace_id)  # nothing cached while the rule stood is answered again
 
         return {"status": "deleted", "rule_id": rule_id}
     except HTTPException:

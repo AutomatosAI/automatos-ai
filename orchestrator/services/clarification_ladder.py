@@ -106,12 +106,10 @@ async def escalate_clarification(
         )
 
     # --- park the task + commit it as durably as the ask (P229-RVW-5) ----------
-    # The session is SHARED across every task in this mission-run tick
-    # (coordinator_service opens ONE SessionLocal at :1521 and runs the concurrent
-    # agents' I/O via asyncio.gather at :1750). stage_question already committed
-    # the grant; the park + draft + trail here are only FLUSHED, so a SIBLING task's
-    # tool error firing db.rollback() on the shared session (platform_executor.py
-    # :1245) would wipe this uncommitted draft while the committed ask survives —
+    # stage_question already committed the grant; the park + draft + trail here are
+    # only FLUSHED. The step's session is its own, but a rollback on it before this
+    # tool call is saved (after a tool error, or when the save itself fails)
+    # would wipe this uncommitted draft while the committed ask survives —
     # an ORPHANED human ask no answer can bridge back to (Gerard's baked
     # draft-on-park decision silently lost). So we COMMIT the park immediately,
     # mirroring the ask internals' own durably-park-first pattern.

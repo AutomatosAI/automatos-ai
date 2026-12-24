@@ -80,7 +80,7 @@ def world(db_session, seed_workspace):
 
 
 def test_the_workspace_export_carries_the_rooms_members(world):
-    exported = gdpr_service._export_sql_tables(world.db, world.workspace)
+    exported, _ = gdpr_service._export_sql_tables(world.db, world.workspace)
 
     rows = [row for row in exported["chat_members"] if row["chat_id"] == world.room.id]
     assert all(MEMBER_COLUMNS <= set(row) for row in rows)
@@ -93,7 +93,7 @@ def test_the_workspace_export_carries_the_rooms_members(world):
 
 
 def test_the_workspace_export_carries_a_room_messages_author_mentions_and_reply(world):
-    exported = gdpr_service._export_sql_tables(world.db, world.workspace)
+    exported, _ = gdpr_service._export_sql_tables(world.db, world.workspace)
 
     messages = {row["id"]: row for row in exported["messages"] if row["chat_id"] == world.room.id}
     assert all(MESSAGE_COLUMNS <= set(row) for row in messages.values())

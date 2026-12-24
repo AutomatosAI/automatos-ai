@@ -18,10 +18,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 from config import config
 from modules.rag.chunking.markdown_sections import Piece, section_chunks
+from modules.rag.ingestion.records import DocumentChunk
 
 logger = logging.getLogger(__name__)
 
-# DocumentType values (modules.rag.ingestion.manager) whose text may carry Markdown headings.
+# DocumentType values (modules.rag.ingestion.records) whose text may carry Markdown headings.
 SECTIONED_TYPES = ("md", "txt")
 
 
@@ -41,9 +42,6 @@ def sections_first(chunk_document: Callable[..., List[Any]]) -> Callable[..., Li
         pieces = _pieces_for(text, file_type)
         if not pieces:
             return chunk_document(self, text, file_type, metadata)
-        # Imported here: the manager imports this module to decorate its processor.
-        from modules.rag.ingestion.manager import DocumentChunk
-
         logger.info("[F311] chunked by section: %d chunks", len(pieces))
         return [
             DocumentChunk(

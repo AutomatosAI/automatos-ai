@@ -119,7 +119,7 @@ def test_the_keys_team_lock_scopes_knowledge_search(db_session, seed_workspace):
 
     agent = _barista(db_session, seed_workspace())
     tools = AgentPlatformTools.__new__(AgentPlatformTools)
-    tools.db, tools.logger, tools.rag_config = db_session, __import__("logging").getLogger("t"), None
+    tools.db, tools.logger = db_session, __import__("logging").getLogger("t")
     retrieve = AsyncMock(return_value=NS(chunks=[]))
     tools.rag_service = NS(retrieve_context=retrieve)
 
@@ -320,6 +320,7 @@ def test_a_widget_turns_auto_approve_never_runs_a_board_approval(db_session, see
 
         def publish_post(self, post_id):
             published.append(post_id)
+            return NS(id=post_id)  # the post, published
 
     def file(surface):
         params = {"title": "Launch post", "description": "Publish the launch post", "auto_approve": True,

@@ -28,7 +28,6 @@ from core.best_effort import awaitable_off_loop
 from core.credentials.resolver import CredentialResolver
 from core.llm import LLMProvider
 from modules.rag import RAGService
-from modules.search.services.context_engineering_service import ContextEngineeringService
 
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, DatabaseSSLError, build_guarded_db_connection, wrap_postgres_ssl_error
@@ -37,7 +36,7 @@ from .query.nl2sql_service import NaturalLanguageToSQLService
 from .query.validator import SQLValidator, parser_dialect
 from .primitive_heartbeat import _emit_nl2sql_primitive
 from .schema.grounding import grounded
-from modules.tools.services.pandas_ai_service import get_pandasai_service
+from .table_names import quoted_name
 
 
 class DatabaseDialect(Enum):
@@ -69,14 +68,11 @@ class DatabaseKnowledgeService:
         credential_resolver: CredentialResolver,
         llm_provider: LLMProvider,
         rag_service: RAGService,
-        context_engineering: ContextEngineeringService,
     ):
         self.credential_resolver = credential_resolver
         self.llm_provider = llm_provider
         self.rag_service = rag_service
-        self.context_engineering = context_engineering
         self.schema_cache = {}
-        self.analytics_engine = get_pandasai_service()
     
     async def _get_source(
         self,
@@ -343,7 +339,7 @@ class DatabaseKnowledgeService:
                         # numeric ids, timestamps, blobs, and free-form text.
                         if not any(t in ctype for t in ("char", "enum", "bool")):
                             continue
-                        tq = self._quote_ident(source.dialect, tname)
+                        tq = quoted_name(table, source.dialect, self._quote_ident)
                         cq = self._quote_ident(source.dialect, cname)
                         try:
                             rows = conn.execute(
@@ -746,73 +742,6 @@ class DatabaseKnowledgeService:
     # with zero callers, and _execute_query called a _build_connection_string
     # that was never defined anywhere (AttributeError if ever reached).
 
-    async def analyze_database(
-        self,
-        source_id: str,
-        natural_language_query: str,
-        user_id: str,
-        workspace_id: Optional[str] = None,
-        owner_question: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """
-        Perform advanced analytics/visualization on database data.
-        1. Convert NL -> SQL to fetch raw data
-        2. Pass data -> Pandas Engine for analysis/plotting
-        """
-        # 1. Fetch Data (using existing SQL pipeline)
-        # We append "Return all relevant columns for analysis" to prompt implicitly
-        # by asking for a broad SQL query first.
-
-        # For analysis, we often need more data than a simple answer.
-        # We'll ask the SQL generator to get the raw data first.
-
-        # Heuristic: Ask LLM to generate a SQL query that fetches the DATA needed for the analysis
-        fetch_query_prompt = f"Generate a SQL query to fetch the raw data needed to answer this analysis question: '{natural_language_query}'. Do not aggregate yet if the analysis requires raw data points (like scatter plots)."
-
-        sql_result = await self.query_database(
-            source_id, fetch_query_prompt, user_id,
-            workspace_id=workspace_id, owner_question=owner_question,
-        )
-        
-        if not sql_result['success']:
-            return sql_result
-            
-        data = sql_result['data']
-        
-        # 2. Analyze with Pandas
-        if not self.analytics_engine:
-            return {
-                "success": False,
-                "error": "PandasAI service is not enabled or configured."
-            }
-
-        analysis_result = self.analytics_engine.generate_insight(
-            question=natural_language_query,
-            rows=data,
-            columns=sql_result.get('columns')
-        )
-        
-        if not analysis_result:
-             return {
-                "success": False,
-                "error": "Failed to generate analysis."
-            }
-
-        # Extract first chart if available
-        chart_base64 = None
-        if analysis_result.get('charts'):
-            chart_base64 = analysis_result['charts'][0].get('base64')
-
-        return {
-            "success": True,
-            "type": "analysis",
-            "sql": sql_result['sql'],
-            "insight": analysis_result.get('summary', ''),
-            "chart_base64": chart_base64,
-            "code": None, # PandasAIService doesn't expose code by default
-            "row_count": len(data)
-        }
-
     async def smart_query(
         self,
         source_id: str,
@@ -823,21 +752,13 @@ class DatabaseKnowledgeService:
         owner_question: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Intelligently route between SQL Query and Data Analysis.
+        Answer a question with the rows its query returns. A question that asks for a chart
+        or a trend gets the rows to draw it from.
         """
-        # Simple heuristic router (could be LLM-based)
-        analysis_keywords = ['plot', 'chart', 'graph', 'trend', 'correlation', 'visualize', 'compare', 'forecast']
-        is_analysis = any(keyword in text.lower() for keyword in analysis_keywords)
-
-        if is_analysis:
-            return await self.analyze_database(
-                source_id, text, user_id, workspace_id=workspace_id, owner_question=owner_question,
-            )
-        else:
-            return await self.query_database(
-                source_id, text, user_id, agent_id,
-                workspace_id=workspace_id, owner_question=owner_question,
-            )
+        return await self.query_database(
+            source_id, text, user_id, agent_id,
+            workspace_id=workspace_id, owner_question=owner_question,
+        )
 
     async def resolve_source_id(
         self,
@@ -1100,6 +1021,5 @@ def get_database_knowledge_service() -> "DatabaseKnowledgeService":
             credential_resolver=get_credential_resolver(),
             llm_provider=create_llm_manager(service_name="orchestrator"),
             rag_service=RAGService(),
-            context_engineering=ContextEngineeringService(),
         )
     return _db_knowledge_service_singleton

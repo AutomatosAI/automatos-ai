@@ -9,6 +9,7 @@ meets its rule again and is answered as a key reads it (``codegraph_delete_key_w
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict
 from uuid import UUID
@@ -22,6 +23,17 @@ logger = logging.getLogger(__name__)
 PROJECT_REQUIRED = "project is required"
 NOT_FOUND = "Project '{project}' not found"  # the code graph handlers' own words
 DELETE_FAILED = "The code project could not be deleted. Try again later."
+
+
+async def _deleted(service: Any, project_id: int, workspace_id: str) -> Dict[str, Any]:
+    """The delete, on a thread: it can wait long for a lock that an index run holds, and the event loop goes on.
+    A call that is cancelled ends after the delete, which uses the caller's session until then."""
+    deleting = asyncio.ensure_future(asyncio.to_thread(service.delete_project, project_id, workspace_id=workspace_id))
+    try:
+        return await asyncio.shield(deleting)
+    except asyncio.CancelledError:
+        await asyncio.wait({deleting})
+        raise
 
 
 @held_to_the_keys_rule  # PRD-299: a server key's call meets its rule again; no stored address, no raw failure
@@ -38,7 +50,7 @@ async def codegraph_delete_project(db: Session, workspace_id: UUID, params: Dict
         found = project_row(db, workspace_id, project)
         if found is None:
             return {"success": False, "error": NOT_FOUND.format(project=project)}
-        result = service.delete_project(found.id, workspace_id=str(workspace_id))
+        result = await _deleted(service, found.id, str(workspace_id))
     except ValueError:
         logger.info("codegraph_delete_project: project '%s' was gone before it was deleted", project)
         return {"success": False, "error": NOT_FOUND.format(project=project)}

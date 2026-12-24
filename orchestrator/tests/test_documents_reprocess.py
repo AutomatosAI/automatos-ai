@@ -124,6 +124,7 @@ class _Db:
         self.document = document
         self.commits = 0
         self.held_elsewhere = held_elsewhere  # another rebuild holds the document: the claim updates no row
+        self.broken = False  # a statement failed: nothing can be committed before a rollback
 
     def execute(self, statement, *a):  # the claim (document_key_writes.claimed)
         return SimpleNamespace(rowcount=0 if self.held_elsewhere else 1)
@@ -138,7 +139,12 @@ class _Db:
         return self.document
 
     def commit(self):
+        if self.broken:
+            raise RuntimeError("the transaction is aborted")
         self.commits += 1
+
+    def rollback(self):
+        self.broken = False
 
     def refresh(self, obj):  # what the pipeline wrote to the row
         obj.status, obj.chunk_count = "completed", 12
@@ -198,6 +204,29 @@ async def test_with_nothing_to_rebuild_from_the_status_is_restored_and_it_says_s
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("broken", [False, True])  # the provider failed, or a write of the new embeddings did
+async def test_when_the_stored_chunks_cannot_be_embedded_the_document_is_failed(monkeypatch, broken):
+    async def no_source(*a):
+        return False
+
+    async def fails(db, document, workspace_id):
+        document.status = "processing"  # as the claim left the row
+        db.broken = broken
+        raise RuntimeError("the embedding provider is away")
+
+    monkeypatch.setattr(api, "_reprocess_from_source", no_source)
+    monkeypatch.setattr(api, "_reembed_document_from_chunks", fails)
+    monkeypatch.setattr(api, "get_document_manager", lambda ws: _Manager())
+    monkeypatch.setattr(SETTINGS, "S3_VECTORS_ENABLED", False, raising=False)
+    document = _document()
+    db = _Db(document)
+    with pytest.raises(api.HTTPException) as refused:
+        await api.reprocess_document(5, ctx=SimpleNamespace(workspace_id="ws-1"), db=db)
+    assert (refused.value.status_code, refused.value.detail) == (500, "Internal server error")
+    assert document.status == "failed" and db.commits == 2  # the claim, then the failure
+
+
+@pytest.mark.asyncio
 async def test_a_document_another_rebuild_holds_is_refused_and_nothing_is_started(monkeypatch):
     from modules.tools.discovery.document_key_writes import BEING_PROCESSED
 
@@ -214,3 +243,51 @@ async def test_a_document_another_rebuild_holds_is_refused_and_nothing_is_starte
         await api.reprocess_document(5, ctx=SimpleNamespace(workspace_id="ws-1"), db=db)
     assert (refused.value.status_code, refused.value.detail) == (409, BEING_PROCESSED.format(id=5))
     assert calls == [] and db.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_no_connection_is_held_while_the_stored_chunks_are_embedded(monkeypatch):
+    import core.llm.embedding_manager as embedding_manager
+
+    steps = []
+
+    class _Chunks:
+        def execute(self, statement, params):
+            if str(statement).lstrip().startswith("SELECT"):
+                steps.append("read")
+                return SimpleNamespace(fetchall=lambda: [SimpleNamespace(id=1, content="one"),
+                                                         SimpleNamespace(id=2, content="two")])
+            steps.append(("write", params["chunk_id"]))
+
+        def commit(self):
+            steps.append("commit")
+
+    async def generate_embedding(content):
+        steps.append(("embed", content))
+        return [0.5, 0.25]
+
+    monkeypatch.setattr(embedding_manager, "create_embedding_manager",
+                        lambda: SimpleNamespace(generate_embedding=generate_embedding))
+    monkeypatch.setattr(api, "_embedding_is_vector", lambda db: False)
+    monkeypatch.setattr(api, "release_if_read_only", lambda db: steps.append("released"))
+    assert await api._reembed_document_from_chunks(_Chunks(), _document(), "ws-1") == 2
+    assert steps == ["read", "released", ("embed", "one"), ("embed", "two"), ("write", 1), ("write", 2), "commit"]
+
+
+@pytest.mark.asyncio
+async def test_an_agents_rebuild_holds_no_connection_either(monkeypatch):
+    from modules.tools.discovery import document_key_writes
+
+    steps = []
+
+    async def rebuilt(manager, *source):
+        steps.append(("rebuild", *source))
+        return True
+
+    monkeypatch.setattr(api, "_reprocess_from_source", rebuilt)
+    monkeypatch.setattr(api, "get_document_manager", lambda ws: _Manager())
+    monkeypatch.setattr(document_key_writes, "release_if_read_only", lambda db: steps.append("released"))
+    document = _document(original_filename="notes.md")
+    answer = await document_key_writes.rebuilt_in_place(_Db(document), "ws-1", document)
+    assert steps == ["released", ("rebuild", 5, "/data/notes.md", "notes.md")]
+    assert (answer["success"], answer["chunk_count"]) == (True, 12)

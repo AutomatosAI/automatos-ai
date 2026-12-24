@@ -3,7 +3,7 @@ Wiring tests for US-003: Parallel dispatch wired into coordinator tick.
 =======================================================================
 
 Proves:
-1. _process_run() calls dispatch_ready() (not dispatch_next())
+1. _process_run() calls dispatch_ready()
 2. When 2 tasks are dispatched, both agent-I/O calls happen concurrently
 3. Sequential missions (max_concurrent=1) still work unchanged
 4. An exception in one task does not crash the tick or prevent reconciliation
@@ -298,8 +298,8 @@ class TestProcessRunParallelDispatch:
             mock_reconcile.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_dispatch_ready_called_not_dispatch_next(self, coordinator, mock_db):
-        """Verify we call dispatch_ready, NOT the deprecated dispatch_next."""
+    async def test_dispatch_ready_called_once(self, coordinator, mock_db):
+        """A tick asks the dispatcher once for what may run."""
         run = _make_run(max_concurrent=1)
 
         q = MagicMock()
@@ -312,10 +312,6 @@ class TestProcessRunParallelDispatch:
                 "services.coordinator_service.MissionDispatcher.dispatch_ready",
                 return_value=[DispatchResult(dispatched=False, skipped_reason="no_ready_tasks")],
             ) as mock_ready,
-            patch(
-                "services.coordinator_service.MissionDispatcher.dispatch_next",
-                side_effect=AssertionError("dispatch_next should not be called"),
-            ),
             patch(
                 "services.coordinator_service.MissionReconciler.reconcile",
                 new_callable=AsyncMock,

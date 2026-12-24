@@ -170,15 +170,14 @@ Sources: `[orchestrator/services/watch_rerun.py:1-184]()`, `[orchestrator/servic
 
 ## 5. Escalations & Human Handoff (`escalation_service`)
 
-When corrective action budgets are exhausted, deadlines pass, or tasks experience repeated stalls, the `escalation_service` creates structured board tasks for human review.
+When corrective action budgets are exhausted, deadlines pass, or tasks stay blocked, the `escalation_service` creates structured board tasks for human review.
 
 ### Key Escalation Functions
 
 - **Blocked Task Escalation (`check_blocked_escalations`)**: Sweeps for board tasks blocked longer than `BLOCKED_ESCALATION_HOURS` (24 hours) and creates high-priority escalation items in the inbox `[orchestrator/services/escalation_service.py:22-44]()`.
 - **Watch Escalation (`escalate_watch`)**: Creates a watch-flavored board task carrying target metadata, failure reasons, corrective action counts, and recommendations (`rerun`, `replan`, `reassign`, or accept), ensuring deduplication via workspace tags (`watch:{watch_id}`) `[orchestrator/services/escalation_service.py:104-165]()`.
-- **Stalled Task Escalation (`escalate_stalled_task`)**: Automatically flags tasks experiencing repeated execution stalls (`stall_count >= 2`) for human intervention `[orchestrator/services/escalation_service.py:168-204]()`.
 
-Sources: `[orchestrator/services/escalation_service.py:1-221]()`
+Sources: `[orchestrator/services/escalation_service.py:1-165]()`
 
 ---
 

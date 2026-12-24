@@ -133,18 +133,16 @@ def test_a_labelled_agents_write_carries_its_labels_unless_it_names_its_own():
     assert by_text["The plan renews on 1 March."] is None
 
 
-def test_the_caches_never_serve_one_readers_result_to_another():
-    from consumers.chatbot.smart_memory import SmartMemoryManager
+def test_the_cache_never_serves_one_readers_result_to_another():
     from modules.memory.unified_memory_service import MemoryNamespace
 
     ns = MemoryNamespace("ws")
-    manager = object.__new__(SmartMemoryManager)
     keys = []
     for reader in (None, FINANCE, OPS):
         with ma.memory_reader(reader):
-            keys.append((ns.cache_key(None, "h"), manager._get_cache_key("ws", None, "q")))
-    assert len({k for k, _ in keys}) == 3 and len({k for _, k in keys}) == 3
-    assert keys[0][0] == "mem:cache:ws:global:h"  # no reader: the key it always was
+            keys.append(ns.cache_key(None, "h"))
+    assert len(set(keys)) == 3
+    assert keys[0] == "mem:cache:ws:global:h"  # no reader: the key it always was
 
 
 # --- the runs that set the reader -----------------------------------------------------------------

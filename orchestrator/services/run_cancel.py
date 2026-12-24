@@ -15,7 +15,6 @@ cancels the mission (``CoordinatorService.cancel_mission``).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -59,12 +58,12 @@ def cancel_playbook_run(db: Any, execution: Any, *, by: str, reason: str) -> boo
     """Stop ``execution`` and cancel its card and its session step tickets, in one
     commit: all of them or, if any fails, none (the cancel can then be asked
     again). Then the run's task on this worker is cancelled at once. False when
-    the run had already finished (its card is left as it is)."""
-    if execution.status in FINISHED_RUN_STATUSES:
+    the run had already finished, also since ``execution`` was read (its ending
+    stands, and its card is left as it is)."""
+    from api.recipe_run_state import end_run
+
+    if execution.status in FINISHED_RUN_STATUSES or not end_run(db, execution, "cancelled", error_message=reason):
         return False
-    execution.status = "cancelled"
-    execution.error_message = reason
-    execution.completed_at = datetime.now(timezone.utc)
     _cancel_playbook_cards(db, execution, by=by, reason=reason)
     db.commit()
     from api.recipe_executor import request_execution_cancel
@@ -141,8 +140,8 @@ def cancel_ticket(db: Any, task: Any, *, by: str, may: Callable[[str], bool]) ->
         if execution is not None and execution.status not in FINISHED_RUN_STATUSES:
             if not may(PLAYBOOK_CANCEL_PERMISSION):
                 return 403, f"Permission denied: {PLAYBOOK_CANCEL_PERMISSION}"
-            cancel_playbook_run(db, execution, by=by, reason=BOARD_CANCEL_REASON)
-            return None
+            if cancel_playbook_run(db, execution, by=by, reason=BOARD_CANCEL_REASON):
+                return None  # else the run ended first: its card is cancelled as any finished run's, below
     elif source in (MISSION_CARD, MISSION_STEP):
         run = mission_run_of(db, task)
         if mission_is_live(run):

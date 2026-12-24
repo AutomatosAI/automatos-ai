@@ -146,8 +146,10 @@ def _meta(node_count, edge_count, god_nodes):
 
 
 def _stand_in_for_the_store(monkeypatch, files):
-    """The graph service reads graph.json and meta.json through DbWorkspaceClient.read_file: here, ``files``."""
+    """The graph service reads graph.json and meta.json through DbWorkspaceClient.read_file, once it knows when the
+    graph was stored: here, ``files``."""
     import core.graph_storage as graph_storage
+    from modules.knowledge import current_graphs
 
     async def read_file(self, path):
         content = files.get((str(self.workspace_id), path))
@@ -155,6 +157,10 @@ def _stand_in_for_the_store(monkeypatch, files):
             return {"success": False, "error": "not_found", "status_code": 404}
         return {"success": True, "path": path, "content": content}
 
+    async def graph_stored_at(workspace_id, path):
+        return files.get((str(workspace_id), path))
+
+    monkeypatch.setattr(current_graphs, "graph_stored_at", graph_stored_at)
     monkeypatch.setattr(graph_storage.DbWorkspaceClient, "read_file", read_file)
 
 

@@ -29,9 +29,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_THREAD_LIMIT = 5
 DEFAULT_ITEM_LIMIT = 8
-# How many typed memories to scan for decisions/open loops. get_all is scroll-
-# ordered, so we over-fetch and sort by created_at ourselves.
+# How many of the newest decisions and open loops are read, before what the viewer may not see is left out.
 MEMORY_SCAN_LIMIT = 200
+_RESUMED_TYPES = ["decision", "open_loop"]
+# A memory's kind is its ``type``, or its ``category`` where a writer gave none (``_typed_items``).
+RESUMED = {"metadata.type": _RESUMED_TYPES, "metadata.category": _RESUMED_TYPES}
 
 
 # ---------------------------------------------------------------------------
@@ -187,29 +189,25 @@ async def _load_typed_memories(workspace_id: str) -> List[Dict[str, Any]]:
         service = get_unified_memory_service()
         if not service.is_durable_configured:
             return []
-        return await service.get_all_memories(
-            workspace_id=workspace_id, limit=MEMORY_SCAN_LIMIT
-        ) or []
+        return await service.get_newest_memories(workspace_id, limit=MEMORY_SCAN_LIMIT, any_of=RESUMED)
     except Exception:
         logger.warning("[Resume] typed-memory load failed", exc_info=True)
         return []
 
 
 async def _read_end_user_memories(workspace_id: str, end_user_id: str) -> Tuple[List[Dict], List[Dict]]:
-    """The end user's memories and the workspace's, each up to the scan limit; none when durable memory is
-    not configured. Read through the store's own ``get_all``, which raises when the store cannot be read
-    (the service's ``get_all_memories*`` log that and answer none)."""
+    """The end user's newest decisions and open loops and the workspace's, each up to the scan limit; none
+    when durable memory is not configured. Read through the store's own ``get_newest``, which raises when the
+    store cannot be read (the service's ``get_newest_memories`` logs that and answers none)."""
     from modules.memory.unified_memory_service import MemoryNamespace, get_unified_memory_service
 
     service = get_unified_memory_service()
     if not service.is_durable_configured:
         return [], []
     names = MemoryNamespace(workspace_id)
-    theirs = await service._durable.get_all(user_id=names.end_user(end_user_id), limit=MEMORY_SCAN_LIMIT,
-                                            workspace_id=workspace_id)
-    workspace = await service._durable.get_all(user_id=names.workspace(), limit=MEMORY_SCAN_LIMIT,
-                                               workspace_id=workspace_id)
-    return theirs or [], workspace or []
+    theirs = await service._durable.get_newest(names.end_user(end_user_id), MEMORY_SCAN_LIMIT, any_of=RESUMED)
+    workspace = await service._durable.get_newest(names.workspace(), MEMORY_SCAN_LIMIT, any_of=RESUMED)
+    return theirs, workspace
 
 
 async def build_end_user_resume_payload(

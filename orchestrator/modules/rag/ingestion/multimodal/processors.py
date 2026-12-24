@@ -495,8 +495,9 @@ class FormulaProcessor:
     
     def __init__(self):
         self.formula_patterns = {
-            'inline': r'\$[^\$]+\$',
-            'display': r'\$\$[^\$]+\$\$',
+            # One line, no blank just inside the marks, no digit after the last: not two prices
+            'inline': r'(?<![\\$])\$(?![\s$])[^$\n]+(?<![\s\\])\$(?![$0-9A-Za-z])',
+            'display': r'\$\$[^$]+\$\$',
             'equation': r'\\begin\{equation\}.*?\\end\{equation\}',
         }
     
@@ -510,14 +511,10 @@ class FormulaProcessor:
         Returns:
             List of extracted formulas
         """
-        # Clean text first - fix double characters from PDF extraction
-        import re
-        cleaned_text = re.sub(r'(.)\1+', r'\1', text)  # Remove duplicate characters
-        
         formulas = []
         
         for formula_type, pattern in self.formula_patterns.items():
-            matches = re.finditer(pattern, cleaned_text, re.DOTALL)
+            matches = re.finditer(pattern, text, re.DOTALL)
             for match in matches:
                 latex = match.group(0)
                 formula = self._process_formula(latex, formula_type)

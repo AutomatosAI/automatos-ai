@@ -340,9 +340,12 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
                          step_calls: List[dict], inputs: Optional[List[str]] = None) -> bool:
     """End the run needing the owner and put the question in their Questions,
     on the run's card. False when this run may not ask (a run a website visitor
-    started never reaches the owner's Questions) or when nothing of the stop was
-    saved; the caller then fails the run as before. ``inputs`` names the inputs
-    the run stopped for (F182), which the answer's rerun is given."""
+    started never reaches the owner's Questions), when it had already ended (its
+    ending stands and nobody is asked) or when nothing of the stop was saved; the
+    caller then fails the run, which changes nothing of one that had ended.
+    ``inputs`` names the inputs the run stopped for (F182), which the answer's
+    rerun is given."""
+    from api.recipe_run_state import end_run
     from core.security.surface import keyed_turn
     from modules.tools.discovery.handlers_asks import stage_question
     from services.cli_host_service import MAX_ASK_QUESTION_KEPT
@@ -357,16 +360,15 @@ async def stop_for_owner(db: Session, *, execution: Any, recipe: Any, step_order
         card = _run_card(db, recipe, execution)
         if card is None:
             return False
-        execution.status = "failed"
-        execution.error_message = f"{NEEDS_YOU} {question}"
-        execution.completed_at = datetime.now(timezone.utc)
-        execution.step_results = list(step_results)
         # The marker rides the question's own first commit: the run, its card and
         # the question are saved together or not at all.
         execution.execution_metadata = {
             **(execution.execution_metadata or {}),
             STOPPED_KEY: {"step": step_order, "card_id": card.id},
         }
+        if not end_run(db, execution, "failed", error_message=f"{NEEDS_YOU} {question}",
+                       step_results=list(step_results)):
+            return False
         staged = await stage_question(
             db, execution.workspace_id,
             subject_type="board_task", subject_id=str(card.id),

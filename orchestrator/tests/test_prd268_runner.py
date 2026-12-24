@@ -480,6 +480,20 @@ def test_a_set_spend_ceiling_refuses_the_check_in(shop, wired, monkeypatch):
     _refused_before_the_model(shop, wired, _agent_check_in(shop), "skipped_cap", "spend_ceiling")
 
 
+def test_a_reached_spending_limit_refuses_the_check_in(shop, wired, monkeypatch):
+    monkeypatch.setattr("services.budgets.holds.limit_reached", lambda db, workspace_id: "The daily limit is reached.")
+    _refused_before_the_model(shop, wired, _workspace_check_in(shop), "skipped_cap", "spending_limit")
+
+
+def test_a_spending_limit_that_cannot_be_read_leaves_the_check_in_to_the_models_gate(shop, wired, monkeypatch, caplog):
+    def unreadable(db, workspace_id):
+        raise RuntimeError("the limits table is gone")
+
+    monkeypatch.setattr("services.budgets.holds.limit_reached", unreadable)
+    assert _workspace_check_in(shop).outcome == "silent"  # as with no limit: nothing new to look at
+    assert "the spending limit of" in caplog.text
+
+
 def test_the_49th_check_in_that_would_reach_the_model_in_a_day_is_refused(shop, wired):
     from modules.proactive import Caps
 

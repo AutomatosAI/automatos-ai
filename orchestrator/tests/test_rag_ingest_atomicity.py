@@ -16,8 +16,8 @@ vector" line goes one way only.
 These tests pin the W3-S8 hardening contract:
 
 * **Atomicity (failure path):** when ``S3Vectors.add_documents`` raises,
-  ``_persist_chunks_and_vectors`` rolls the chunk INSERTs back via the
-  caller's connection and re-raises — no half-indexed doc.
+  ``chunk_store.replace_chunks`` rolls the chunk INSERTs back and re-raises —
+  no half-indexed doc, and the document's earlier chunks stay searchable.
 * **Workspace isolation (A4):** every chunk INSERT carries the document's
   ``workspace_id``; the helper never lets a None / cross-workspace value
   through, so the search-side workspace filter has a real boundary to
@@ -40,7 +40,7 @@ import os
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -216,36 +216,51 @@ def _chunk(idx=0, *, document_id=42, content="hello world chunk content", embedd
 
 
 class _RecordingCursor:
-    """Records INSERT statements so we can assert against the dual-write."""
+    """Records its connection's statements so we can assert against the dual-write."""
 
-    def __init__(self):
-        self.executes: list[tuple[str, tuple]] = []
+    def __init__(self, conn):
+        self.conn = conn
         self.rowcount = 0
+        self._row = None
 
     def execute(self, stmt, params=None):
-        self.executes.append((str(stmt), tuple(params) if params else ()))
+        self.conn.executes.append((str(stmt), tuple(params) if params else ()))
+        if self.conn.fail_on and self.conn.fail_on in str(stmt):
+            raise RuntimeError(self.conn.fail_on)
+        if "FOR UPDATE" in str(stmt):
+            self._row = (42,) if self.conn.document_there else None
+        else:
+            self._row = None
         # Simulate "1 row deleted/inserted" for DELETE assertions.
         if "DELETE" in str(stmt).upper():
             self.rowcount = 1
         return None
 
     def fetchone(self):
-        return None
+        return self._row
+
+    def fetchall(self):
+        return [(index,) for index in self.conn.old]
 
     def close(self):
         pass
 
 
 class _RecordingConn:
-    """Records commit/rollback so atomicity can be asserted."""
+    """Records commit/rollback so atomicity can be asserted. ``old``: the numbers of the
+    chunks its document holds."""
 
-    def __init__(self):
+    def __init__(self, old=()):
+        self.old = old
+        self.executes: list[tuple[str, tuple]] = []
+        self.fail_on = None
+        self.document_there = True
         self.commits = 0
         self.rollbacks = 0
         self.closed = False
 
     def cursor(self, *_a, **_k):
-        return _RecordingCursor()
+        return _RecordingCursor(self)
 
     def commit(self):
         self.commits += 1
@@ -262,112 +277,104 @@ class _RecordingConn:
 # ===========================================================================
 
 
-@pytest.mark.asyncio
-async def test_persist_rolls_back_chunks_when_s3_raises():
-    """If the S3 batch insert raises, the persist helper MUST call
-    ``conn.rollback()`` before re-raising so the in-flight Postgres chunk
-    INSERTs don't survive without their vector counterparts. Today's code
-    relies on garbage-collection rollback — that's not atomic; this pins
-    explicit rollback under the §H DoD's "atomic per document" line.
-    """
-    backend = MagicMock()
-    backend.initialize = AsyncMock(return_value=None)
-    backend.add_documents = MagicMock(side_effect=RuntimeError("S3 vector outage"))
+def _store(monkeypatch, vectors, chunks, *, old=(), document_id=42, workspace_id="ws-rag-1",
+           filename="report.pdf", file_type=DocumentType.PDF):
+    """Run ``replace_chunks`` over a recording connection whose document holds the chunks ``old``."""
+    conn = _RecordingConn(old)
+    monkeypatch.setattr(_manager_mod.psycopg2, "connect", MagicMock(return_value=conn))
+    source = _manager_mod.IngestSource(document_id=document_id, workspace_id=workspace_id, filename=filename,
+                                       file_path="/tmp/3f9c.tmp", file_type=file_type)
+    return conn, lambda: _manager_mod.replace_chunks({"host": "x"}, vectors, source, chunks, 100)
 
-    mgr = _bare_manager(s3_backend=backend)
-    conn = _RecordingConn()
-    cursor = _RecordingCursor()
 
-    chunks = [_chunk(0), _chunk(1)]
+def _vectors(**kw):
+    return MagicMock(add_documents=MagicMock(return_value=[], **kw), delete_keys=MagicMock(return_value=(0, 0)))
+
+
+def _inserts(conn):
+    return [(s, p) for s, p in conn.executes if "INSERT INTO document_chunks" in s]
+
+
+def test_persist_rolls_back_chunks_when_s3_raises(monkeypatch):
+    """If the S3 batch insert raises, the chunk INSERTs MUST be rolled back before
+    the failure is re-raised, so they don't survive without their vector
+    counterparts ("atomic per document"), and the document's earlier vectors
+    MUST be left alone: only the keys this run was writing are taken back."""
+    backend = _vectors(side_effect=RuntimeError("S3 vector outage"))
+    conn, store = _store(monkeypatch, backend, [_chunk(0), _chunk(1)], old=(0, 1, 2))
 
     with pytest.raises(RuntimeError, match="S3 vector outage"):
-        await mgr._persist_chunks_and_vectors(
-            conn=conn,
-            cursor=cursor,
-            document_id=42,
-            workspace_id="ws-rag-1",
-            filename="report.pdf",
-            file_path="/tmp/report.pdf",
-            file_type=DocumentType.PDF,
-            filtered_chunks=chunks,
-        )
+        store()
 
-    # The helper queued two chunk INSERTs on the cursor (S3-vectors mode),
-    # then attempted the S3 batch — and on failure rolled back BEFORE
-    # bubbling the exception up.
-    insert_stmts = [
-        s for s, _ in cursor.executes if "INSERT INTO document_chunks" in s
-    ]
-    assert len(insert_stmts) == 2, (
-        f"expected 2 chunk INSERTs before S3 call; got {len(insert_stmts)}"
-    )
-    assert conn.rollbacks == 1, (
-        f"expected exactly 1 explicit rollback on S3 failure; got "
-        f"{conn.rollbacks}"
-    )
+    assert len(_inserts(conn)) == 2, "expected 2 chunk INSERTs before the S3 call"
+    assert conn.rollbacks == 1, "expected exactly 1 explicit rollback on S3 failure"
     assert conn.commits == 0, "no commit may run on the failure path"
+    backend.delete_keys.assert_called_once_with(["doc_42_chunk_3", "doc_42_chunk_4"])
 
 
-@pytest.mark.asyncio
-async def test_persist_returns_vector_ids_on_happy_path():
-    """On success the helper returns the list of S3 vector_ids that were
-    stored, so the caller can clean them up if a later step (status update,
-    graph hook) fails. No rollback fires."""
-    backend = MagicMock()
-    backend.initialize = AsyncMock(return_value=None)
-    backend.add_documents = MagicMock(
-        return_value=["doc_42_chunk_0", "doc_42_chunk_1"]
-    )
+def test_persist_replaces_exactly_the_old_vectors_on_the_happy_path(monkeypatch):
+    """The new vectors have keys of their own, and once the transaction is
+    committed exactly the old chunks' vectors are deleted."""
+    backend = _vectors()
+    conn, store = _store(monkeypatch, backend, [_chunk(0), _chunk(1)], old=(0, 1, 2))
+    backend.delete_keys.side_effect = lambda _keys: (conn.commits, 0) if conn.commits else pytest.fail(
+        "an old vector was deleted before the new chunks were committed")
 
-    mgr = _bare_manager(s3_backend=backend)
-    conn = _RecordingConn()
-    cursor = _RecordingCursor()
+    store()
 
-    vector_ids = await mgr._persist_chunks_and_vectors(
-        conn=conn,
-        cursor=cursor,
-        document_id=42,
-        workspace_id="ws-rag-1",
-        filename="report.pdf",
-        file_path="/tmp/report.pdf",
-        file_type=DocumentType.PDF,
-        filtered_chunks=[_chunk(0), _chunk(1)],
-    )
-
-    assert vector_ids == ["doc_42_chunk_0", "doc_42_chunk_1"]
-    assert conn.rollbacks == 0
-    # The helper does NOT commit — the caller controls the outer transaction.
-    assert conn.commits == 0
+    (documents,) = [call.kwargs["documents"] for call in backend.add_documents.call_args_list]
+    assert [d["chunk_index"] for d in documents] == [3, 4]
+    assert [p[1] for _s, p in _inserts(conn)] == [3, 4]
+    backend.delete_keys.assert_called_once_with(["doc_42_chunk_0", "doc_42_chunk_1", "doc_42_chunk_2"])
+    assert conn.rollbacks == 0 and conn.commits == 1 and conn.closed
 
 
-@pytest.mark.asyncio
-async def test_persist_no_s3_mode_returns_empty_vector_ids():
-    """Legacy pgvector mode (``use_s3_vectors=False``): the chunk INSERT
-    carries the embedding column itself, so there's no separate S3 step
-    and no vector_ids to track for cleanup."""
-    mgr = _bare_manager(use_s3=False, s3_backend=None)
-    conn = _RecordingConn()
-    cursor = _RecordingCursor()
+def test_a_first_ingest_is_numbered_from_zero_and_deletes_no_vector(monkeypatch):
+    backend = _vectors()
+    conn, store = _store(monkeypatch, backend, [_chunk(0), _chunk(1)])
+    store()
+    assert [p[1] for _s, p in _inserts(conn)] == [0, 1]
+    backend.delete_keys.assert_not_called()
 
-    vector_ids = await mgr._persist_chunks_and_vectors(
-        conn=conn,
-        cursor=cursor,
-        document_id=99,
-        workspace_id="ws-rag-1",
-        filename="note.txt",
-        file_path="/tmp/note.txt",
-        file_type=DocumentType.TEXT,
-        filtered_chunks=[_chunk(0)],
-    )
 
-    assert vector_ids == []
-    # One INSERT with embedding inline; rollback never fires.
-    insert_stmts = [
-        s for s, _ in cursor.executes if "INSERT INTO document_chunks" in s
-    ]
-    assert len(insert_stmts) == 1
-    assert ", embedding," in insert_stmts[0] or "embedding" in insert_stmts[0]
-    assert conn.rollbacks == 0
+def test_a_later_failure_takes_the_new_vectors_back(monkeypatch):
+    """The status update fails once the vectors are in: they go again, and the old ones stay."""
+    backend = _vectors()
+    conn, store = _store(monkeypatch, backend, [_chunk(0)], old=(0,))
+    conn.fail_on = "UPDATE documents"
+    with pytest.raises(RuntimeError, match="UPDATE documents"):
+        store()
+    assert conn.commits == 0 and conn.rollbacks == 1
+    backend.delete_keys.assert_called_once_with(["doc_42_chunk_1"])
+
+
+def test_an_old_vector_that_cannot_be_deleted_does_not_fail_the_document(monkeypatch):
+    backend = _vectors()
+    backend.delete_keys.side_effect = RuntimeError("S3 vector outage")
+    conn, store = _store(monkeypatch, backend, [_chunk(0)], old=(0,))
+    store()
+    assert conn.commits == 1 and conn.rollbacks == 0
+
+
+def test_a_document_deleted_meanwhile_is_not_stored(monkeypatch):
+    backend = _vectors()
+    conn, store = _store(monkeypatch, backend, [_chunk(0)])
+    conn.document_there = False
+    with pytest.raises(LookupError):
+        store()
+    assert conn.commits == 0 and _inserts(conn) == []
+    backend.add_documents.assert_not_called()
+
+
+def test_persist_without_a_vector_store_keeps_the_embedding_in_postgres(monkeypatch):
+    """Local mode: the chunk INSERT carries the embedding column itself, so
+    there's no separate vector step, and the numbers start at 0 again."""
+    conn, store = _store(monkeypatch, None, [_chunk(0)], old=(0, 1), document_id=99, filename="note.txt",
+                         file_type=DocumentType.TEXT)
+    store()
+    ((statement, params),) = _inserts(conn)
+    assert "embedding" in statement and [0.1] * 8 in params and params[1] == 0
+    assert conn.rollbacks == 0 and conn.commits == 1
 
 
 # ===========================================================================
@@ -376,86 +383,32 @@ async def test_persist_no_s3_mode_returns_empty_vector_ids():
 # ===========================================================================
 
 
-@pytest.mark.asyncio
-async def test_persist_includes_workspace_id_in_chunk_insert():
+def test_persist_includes_workspace_id_in_chunk_insert(monkeypatch):
     """Every chunk INSERT MUST include the document's workspace_id as a
     bound parameter — the read-side filter at ``service.py::_get_candidates``
     relies on it. A None / fabricated workspace_id is the cross-tenant
     leak primitive (A4)."""
-    backend = MagicMock()
-    backend.initialize = AsyncMock(return_value=None)
-    backend.add_documents = MagicMock(return_value=["k1"])
-
-    mgr = _bare_manager(workspace_id="ws-A", s3_backend=backend)
-    conn = _RecordingConn()
-    cursor = _RecordingCursor()
-
-    await mgr._persist_chunks_and_vectors(
-        conn=conn,
-        cursor=cursor,
-        document_id=7,
-        workspace_id="ws-A",  # passed through from the doc row
-        filename="x.txt",
-        file_path="/tmp/x.txt",
-        file_type=DocumentType.TEXT,
-        filtered_chunks=[_chunk(0)],
-    )
-
-    chunk_inserts = [
-        (s, p) for s, p in cursor.executes if "INSERT INTO document_chunks" in s
-    ]
-    assert chunk_inserts, "expected at least one chunk INSERT"
-    for stmt, params in chunk_inserts:
-        assert "workspace_id" in stmt, (
-            "INSERT INTO document_chunks must name the workspace_id column"
-        )
-        assert "ws-A" in params, (
-            f"workspace_id 'ws-A' must be bound in the chunk INSERT params; "
-            f"got params={params!r}"
-        )
+    conn, store = _store(monkeypatch, _vectors(), [_chunk(0)], document_id=7, workspace_id="ws-A")
+    store()
+    assert _inserts(conn), "expected at least one chunk INSERT"
+    for stmt, params in _inserts(conn):
+        assert "workspace_id" in stmt, "INSERT INTO document_chunks must name the workspace_id column"
+        assert "ws-A" in params, f"workspace_id 'ws-A' must be bound in the chunk INSERT params; got {params!r}"
 
 
-@pytest.mark.asyncio
-async def test_s3_vector_metadata_uses_workspace_scoped_backend():
-    """The S3 backend instance carries the workspace_id (it's how the
-    per-tenant bucket / key prefix is derived in MockS3VectorsBackend +
-    S3VectorsBackend). Ingest passes ``workspace_id`` through to the
-    document records given to add_documents so the metadata stays
-    workspace-tagged downstream."""
-    backend = MagicMock()
-    backend.workspace_id = "ws-A"
-    backend.initialize = AsyncMock(return_value=None)
-    captured: dict = {}
-
-    def _capture(documents, embeddings):
-        captured["documents"] = list(documents)
-        return [f"k{i}" for i in range(len(documents))]
-
-    backend.add_documents = MagicMock(side_effect=_capture)
-
-    mgr = _bare_manager(workspace_id="ws-A", s3_backend=backend)
-    conn = _RecordingConn()
-    cursor = _RecordingCursor()
-
-    await mgr._persist_chunks_and_vectors(
-        conn=conn,
-        cursor=cursor,
-        document_id=11,
-        workspace_id="ws-A",
-        filename="ws-a-doc.txt",
-        file_path="/tmp/ws-a-doc.txt",
-        file_type=DocumentType.TEXT,
-        filtered_chunks=[_chunk(0)],
-    )
-
-    assert captured["documents"], "expected the helper to feed documents to S3"
-    for doc in captured["documents"]:
-        # Each doc dict the helper passes to S3 names its workspace_id so the
-        # backend's metadata fan-out can re-assert it on the vector record.
-        assert doc.get("workspace_id") == "ws-A", (
-            f"S3 add_documents payload must carry workspace_id='ws-A'; got "
-            f"{doc!r}"
-        )
+def test_s3_vector_metadata_names_the_workspace_and_the_documents_own_name(monkeypatch):
+    """Ingest passes ``workspace_id`` through to the document records given to
+    add_documents, so the metadata stays workspace-tagged downstream, and the
+    document's name, which search results cite, not the local file's."""
+    backend = _vectors()
+    _conn, store = _store(monkeypatch, backend, [_chunk(0)], document_id=11, workspace_id="ws-A",
+                          filename="ws-a-doc.txt", file_type=DocumentType.TEXT)
+    store()
+    documents = backend.add_documents.call_args.kwargs["documents"]
+    assert documents, "expected the chunks to be fed to the vector store"
+    for doc in documents:
+        assert doc.get("workspace_id") == "ws-A", f"the payload must carry workspace_id='ws-A'; got {doc!r}"
+        assert doc["file_name"] == doc["source_file"] == "ws-a-doc.txt"
 
 
 # ===========================================================================

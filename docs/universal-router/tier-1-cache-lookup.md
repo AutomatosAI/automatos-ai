@@ -26,9 +26,9 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-Tier 1: Cache Lookup is the second tier in the Universal Router's decision-making pipeline, executing immediately after **Tier 0: User Overrides** [orchestrator/core/routing/engine.py:95-101](). When a request has no explicit override, the router checks a Redis-backed routing cache to see if an identical request has been routed recently. This tier provides sub-5ms routing decisions for repeated requests, dramatically reducing LLM API costs and latency compared to **Tier 3: LLM Classification** [orchestrator/core/routing/engine.py:149-158]().
+Tier 1: Cache Lookup is read after **Tier 0: User Overrides**, the source rules (Tier 2a) and the trigger subscriptions (Tier 2b), so a source rule or trigger a person adds or changes decides the very next message it matches [orchestrator/core/routing/engine.py:121-131](). When none of those decides a request, the router checks a Redis-backed routing cache to see if an identical request has been routed recently. This tier provides sub-5ms routing decisions for repeated requests, dramatically reducing LLM API costs and latency compared to **Tier 3: LLM Classification** [orchestrator/core/routing/engine.py:149-158]().
 
-The cache stores complete `RoutingDecision` objects keyed by workspace, normalized content hash, and source [orchestrator/core/routing/cache.py:43](). Cache hits return immediately with high confidence; cache misses fall through to **Tier 2: Rule-Based Routing** or **Tier 3: LLM Classification**, which then populate the cache for future requests [orchestrator/core/routing/engine.py:103-158]().
+The cache stores complete `RoutingDecision` objects keyed by workspace, normalized content hash, and source [orchestrator/core/routing/cache.py:43](). Cache hits return immediately with high confidence; cache misses fall through to **Tier 2.5: Semantic Similarity**, the keyword rules (Tier 2c) and **Tier 3: LLM Classification**. A semantic or LLM answer is then kept for future requests, and creating or deleting a routing rule clears the workspace's cached answers [orchestrator/core/routing/engine.py:103-158]().
 
 The `AutoBrain` complexity assessor also utilizes a similar 3-tier strategy, where Tier 1 is a Redis cache lookup to determine if a query's complexity has already been assessed [orchestrator/consumers/chatbot/auto.py:14-18]().
 
@@ -38,7 +38,7 @@ Sources: [orchestrator/core/routing/engine.py:95-108](), [orchestrator/core/rout
 
 ## Cache Lookup Flow
 
-The `UniversalRouter` calls `_tier1_cache` as the first automated step in its `route` method [orchestrator/core/routing/engine.py:103-108]().
+The `UniversalRouter` calls `_tier1_cache` in its `route` method once the override, the source rules and the trigger subscriptions have found nothing [orchestrator/core/routing/engine.py:121-131]().
 
 ### Routing Decision Logic
 Title: UniversalRouter Tier 1 Decision Flow
@@ -50,14 +50,14 @@ graph TB
     CacheHit["CacheHit"]
     CacheMiss["CacheMiss"]
     ReturnDecision["Return RoutingDecision"]
-    Tier2["FallThroughToTier2"]
+    Tier25["FallThroughToTier2.5"]
     
     Envelope --> Tier1
     Tier1 --> CacheCheck
     CacheCheck -->|"KeyExists"| CacheHit
     CacheCheck -->|"NoKey"| CacheMiss
     CacheHit --> ReturnDecision
-    CacheMiss --> Tier2
+    CacheMiss --> Tier25
 ```
 Sources: [orchestrator/core/routing/engine.py:103-108](), [orchestrator/core/routing/cache.py:43]()
 

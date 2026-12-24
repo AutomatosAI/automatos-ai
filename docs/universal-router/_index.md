@@ -55,21 +55,20 @@ For details on envelope fields, ingestors, decision records, and logging, see [R
 
 ## 10.2 Overrides, Cache & Rules
 
-The engine documents a progression from Tier 0 user overrides and Tier 1 cache lookup through source-pattern rules, trigger subscriptions, semantic similarity, intent matching, and LLM classification [orchestrator/core/routing/engine.py:4-15](). `UniversalRouter` accepts an optional `RoutingCache`; its final route also applies safety checks such as `_chat_never_routes_to_a_session` and `_chat_never_routes_to_a_refused_model` [orchestrator/core/routing/engine.py:59-74]()[orchestrator/core/routing/engine.py:87-133]().
+The engine documents a progression from Tier 0 user overrides through source-pattern rules, trigger subscriptions, Tier 1 cache lookup, semantic similarity, intent matching, and LLM classification [orchestrator/core/routing/engine.py:4-15](). `UniversalRouter` accepts an optional `RoutingCache`; a decision that names an agent or playbook of another workspace is dropped, and the next tier runs [orchestrator/core/routing/engine.py:85-100]()[orchestrator/core/routing/engine.py:162-182]().
 
 **Diagram: Tiered routing path**
 
 ```mermaid
 flowchart TD
     E["RequestEnvelope"] --> T0["Tier 0: user override"]
-    T0 --> T1["Tier 1: RoutingCache lookup"]
-    T1 --> T2A["Tier 2a: routing_rules table"]
+    T0 --> T2A["Tier 2a: routing_rules table"]
     T2A --> T2B["Tier 2b: TriggerSubscription"]
-    T2B --> T25["Tier 2.5: semantic similarity"]
+    T2B --> T1["Tier 1: RoutingCache lookup"]
+    T1 --> T25["Tier 2.5: semantic similarity"]
     T25 --> T2C["Tier 2c: IntentClassifier keyword matching"]
     T2C --> T3["Tier 3: LLM classification"]
     T3 --> D["RoutingDecision or no route"]
-    D --> G["Chat-specific route checks"]
 ```
 
 Sources: [orchestrator/core/routing/engine.py:4-15](), [orchestrator/core/routing/engine.py:59-95]()

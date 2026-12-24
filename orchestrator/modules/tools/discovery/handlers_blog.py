@@ -21,7 +21,9 @@ PLACEHOLDER_PATTERNS = (
     re.compile(r"\[(blog post|article|post)\s+content[^\]]*\]", re.IGNORECASE),
     re.compile(r"\[insert[^\]]+\]", re.IGNORECASE),
     re.compile(r"\[your\s+\w+\s+here\]", re.IGNORECASE),
-    re.compile(r"\bTODO\b|\bTBD\b|\blorem ipsum\b", re.IGNORECASE),
+    # Capitals only: "todo" is an ordinary word in English ("a todo list"), Spanish and Portuguese.
+    re.compile(r"\bTODO\b|\bTBD\b"),
+    re.compile(r"\blorem ipsum\b", re.IGNORECASE),
 )
 
 
@@ -133,6 +135,7 @@ MIN_LIST_LIMIT = 1
 LIMIT_REFUSED = "limit must be a whole number"
 POST_ID_REFUSED = "post_id must be a UUID"
 POST_NOT_FOUND = "Post not found"
+POST_TEXT_UNREAD = "The post's text could not be read just now, so it is not shown. Try again later."
 
 
 def _list_limit(raw: Any) -> Optional[int]:
@@ -222,6 +225,8 @@ async def get_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": POST_NOT_FOUND}
 
     content = await svc.get_content(post)
+    if content is None:
+        return {"success": False, "error": POST_TEXT_UNREAD}
 
     return {
         "success": True,

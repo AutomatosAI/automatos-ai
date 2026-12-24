@@ -7,7 +7,7 @@ Checked at BOTH routes (``api/composio.py``, ``api/composio_agent_features.py``)
 AND the single availability/client seam (``core/composio/client.py``:
 ``composio_available()`` and ``get_composio_client()``), as well as execution /
 background entry points (``ComposioToolExecutor``, ``exec_composio``,
-``ComposioToolRouter``, ``ComposioSyncScheduler``).
+``ComposioSyncScheduler``).
 """
 from __future__ import annotations
 

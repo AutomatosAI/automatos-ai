@@ -31,6 +31,7 @@ from modules.context.modes import ContextMode
 from modules.context.sections.base import SectionContext
 from modules.context.sections.identity import IdentitySection
 from services.orchestrator_auto_agent import AUTO_SLUG
+from tests.helpers_prd294_store import replace_store_read
 
 WORKSPACE = UUID("00000000-0000-4000-8000-000000000294")
 TOOL = {"type": "function", "function": {"name": "platform_execute", "description": "Run a platform action.",
@@ -82,7 +83,7 @@ def store(monkeypatch):
         return (saved[slug], 3) if slug in saved else None
 
     monkeypatch.setattr(registry_module, "prompt_registry", PromptRegistry())
-    monkeypatch.setattr(registry_module, "_load_live_version", _load)
+    replace_store_read(monkeypatch, _load)
     return NS(saved=saved, reads=reads)
 
 

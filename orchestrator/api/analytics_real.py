@@ -653,8 +653,8 @@ async def get_commerce_integrity(
     edges the last orders sync REPORTED (``orders_sync.fbt_edges_added``)
     versus the ``frequently_bought_with`` edges actually PRESENT in the
     workspace Knowledge Graph. Read-only — the sync status blocks are written
-    by ``api/shopify.py``; the graph is read through the same
-    ``GraphifyService`` the widget resolvers use.
+    by ``api/shopify.py``; the graph is read through the shared graph
+    service, as the widget resolvers read it.
 
     Own-workspace only (PRD-185 S12 strip posture). Honest empties: a
     workspace with no commerce sync history reports ``synced: false`` and
@@ -683,9 +683,9 @@ async def get_commerce_integrity(
         }
 
     from integrations.shopify.integrity import count_fbt_edges, fbt_integrity
-    from modules.knowledge.graph_service import GraphifyService
+    from modules.knowledge.graph_service import get_graph_service
 
-    graph = await GraphifyService().load_graph(str(ctx.workspace_id))
+    graph = await get_graph_service().load_graph(str(ctx.workspace_id))
     present = count_fbt_edges(graph) if graph is not None else 0
     integrity = fbt_integrity(orders_sync.get("fbt_edges_added"), present)
 

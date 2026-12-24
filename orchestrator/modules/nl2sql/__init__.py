@@ -44,7 +44,6 @@ from .query.validator import SQLValidator, SQLValidationError
 
 # Schema management
 from .schema.introspection import DatabaseIntrospectionService, make_json_serializable
-from .schema.provider import SchemaProvider, get_schema_provider
 
 # PRD-199 S5: the intelligence/ package (1,687 LOC, zero external callers,
 # advertised by a tool card it never backed) and the SchemaLinker (0-caller,
@@ -78,8 +77,6 @@ __all__ = [
     # Schema
     "DatabaseIntrospectionService",
     "make_json_serializable",
-    "SchemaProvider",
-    "get_schema_provider",
     # Intelligence (Smart Agent)
     # PRD-61: Training
     "SQLExampleStore",

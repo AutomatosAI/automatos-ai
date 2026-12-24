@@ -153,7 +153,7 @@ def test_nl2sql_paths_surface_clear_ssl_refusal_without_retrying(monkeypatch):
     from config import config
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
-    svc = DatabaseKnowledgeService(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+    svc = DatabaseKnowledgeService(MagicMock(), MagicMock(), MagicMock())
     source = SimpleNamespace(
         id=1, workspace_id="ws-1", dialect="postgresql", credential_id=9,
         query_timeout_seconds=10, max_rows_limit=100, semantic_layer=None,
@@ -268,7 +268,7 @@ def test_live_six_modes_across_three_real_postgres_servers():
         ("untrusted_ssl", "verify-full", True): True,
     }
 
-    svc = DatabaseKnowledgeService(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+    svc = DatabaseKnowledgeService(MagicMock(), MagicMock(), MagicMock())
 
     async def _run_tester(creds):
         async with CredentialTester() as tester:

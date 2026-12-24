@@ -471,13 +471,17 @@ class MissionMemoryService:
 
         consistency = summary.get("consistency") if isinstance(summary, dict) else None
         if consistency:
-            lines.append(
-                f"Consistency: passed={consistency.get('passed')} score={consistency.get('score')}"
-            )
-            issues = consistency.get("issues") or []
-            for issue in issues[:3]:
-                lines.append(
-                    f"  - [{issue.get('severity')}] {issue.get('description', '')[:180]}"
-                )
+            lines.extend(self._consistency_lines(consistency))
 
         return "\n".join(lines)
+
+    @staticmethod
+    def _consistency_lines(consistency: Dict[str, Any]) -> List[str]:
+        """The Mission's last check in the narrative. ``passed`` is None when the check could not run."""
+        if consistency.get("passed") is None:
+            return ["Consistency: not checked (the check could not run)"]
+        issues = consistency.get("issues") or []
+        return [
+            f"Consistency: passed={consistency.get('passed')} score={consistency.get('score')}",
+            *(f"  - [{issue.get('severity')}] {issue.get('description', '')[:180]}" for issue in issues[:3]),
+        ]

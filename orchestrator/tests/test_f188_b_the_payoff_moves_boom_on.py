@@ -93,7 +93,7 @@ def _search(ws, *, source_type=None):
     async def retrieve_context(**kwargs):
         return NS(chunks=[dict(chunk) for chunk in NIGHT_6_HIT])
 
-    tools.db, tools.rag_config, tools.logger = db, None, MagicMock()
+    tools.db, tools.logger = db, MagicMock()
     tools.rag_service = NS(retrieve_context=retrieve_context)
     return asyncio.run(tools.execute_tool("search_knowledge", {"query": "What's our wholesale price?"}, 324))
 

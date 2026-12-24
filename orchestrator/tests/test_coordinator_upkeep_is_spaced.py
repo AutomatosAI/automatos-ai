@@ -2,7 +2,7 @@
 
 * Parked plans, ended Missions' fields and completed Missions' output are looked at once a minute while no
   Mission runs, and in every tick that advances one, so a Mission that ends is kept in the tick it ends in.
-* Field data no Mission refers to is looked for hourly: each look reads the collection, and only a purged
+* Field data no Mission owns is looked for hourly: each look reads the whole collection, and only a purged
   Mission leaves any.
 """
 from __future__ import annotations
@@ -60,11 +60,10 @@ async def test_every_tick_that_advances_a_mission_tidies(coordinator):
 
 def test_field_data_without_a_mission_is_looked_for_hourly(monkeypatch):
     field = VectorFieldSharedContext.__new__(VectorFieldSharedContext)
-    field._client = NS(scroll=AsyncMock(return_value=([], None)),
+    field._client = NS(scroll=AsyncMock(return_value=([], None)), collection_exists=AsyncMock(return_value=True),
                        get_collections=AsyncMock(return_value=NS(collections=[])))
     service = cs.CoordinatorService()
     monkeypatch.setattr(service, "_get_field", lambda: field)
-    monkeypatch.setattr(cs, "load_referenced_field_ids", lambda _db: set())
 
     async def _looks(count):
         for _ in range(count):

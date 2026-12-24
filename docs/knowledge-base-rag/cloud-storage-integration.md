@@ -117,18 +117,18 @@ Sources: [orchestrator/modules/rag/services/cloud_sync_service.py:1-9]() [orches
 
 ## Supported Cloud Providers & API Mapping
 
-The backend defines separate action maps for listing and downloading. Provider names are normalized to uppercase in the downloader before lookup. The external identifier passed to `download_file` is a string; the supplied code excerpt does not define provider-specific ID formats. [orchestrator/modules/rag/services/cloud_sync_service.py:42-48]() [orchestrator/modules/rag/services/cloud_file_downloader.py:30-36]() [orchestrator/modules/rag/services/cloud_file_downloader.py:135-156]()
+`modules/rag/services/cloud_listing.py` builds the listing calls. It follows every page and, for a sync, every folder below the chosen one; a listing that cannot be read to its end is an error, never a short list. Provider names are normalized to uppercase in the downloader before lookup. The external identifier passed to `download_file` is a string; the supplied code excerpt does not define provider-specific ID formats. [orchestrator/modules/rag/services/cloud_listing.py]() [orchestrator/modules/rag/services/cloud_file_downloader.py:30-36]() [orchestrator/modules/rag/services/cloud_file_downloader.py:135-156]()
 
 | Provider | List action | Download action |
 |---|---|---|
 | `GOOGLEDRIVE` | `GOOGLEDRIVE_LIST_FILES` | `GOOGLEDRIVE_DOWNLOAD_FILE` |
-| `DROPBOX` | `DROPBOX_LIST_FILES_IN_FOLDER` | `DROPBOX_READ_FILE` |
-| `ONEDRIVE` | `ONEDRIVE_LIST_FILES` | `ONEDRIVE_DOWNLOAD_FILE` |
-| `BOX` | `BOX_LIST_FOLDER_ITEMS` | `BOX_DOWNLOAD_FILE` |
+| `DROPBOX` | `DROPBOX_LIST_FILES_IN_FOLDER`, then `DROPBOX_LIST_FOLDER_CONTINUE` for further pages | `DROPBOX_READ_FILE` |
+| `ONEDRIVE` | not supported (listing is refused with an error) | `ONEDRIVE_DOWNLOAD_FILE` |
+| `BOX` | `BOX_LIST_ITEMS_IN_FOLDER` | `BOX_DOWNLOAD_FILE` |
 
-The list-action map is used by `list_folders` and `list_files`; the downloader rejects providers absent from its download-action map. [orchestrator/modules/rag/services/cloud_sync_service.py:42-48]() [orchestrator/modules/rag/services/cloud_sync_service.py:91-108]() [orchestrator/modules/rag/services/cloud_sync_service.py:149-154]() [orchestrator/modules/rag/services/cloud_file_downloader.py:148-154]()
+`list_folders` and `list_files` read a drive through `CloudListing`; the downloader rejects providers absent from its download-action map. [orchestrator/modules/rag/services/cloud_listing.py]() [orchestrator/modules/rag/services/cloud_file_downloader.py:148-154]()
 
-Sources: [orchestrator/modules/rag/services/cloud_sync_service.py:42-48]() [orchestrator/modules/rag/services/cloud_sync_service.py:91-108]() [orchestrator/modules/rag/services/cloud_file_downloader.py:30-36]() [orchestrator/modules/rag/services/cloud_file_downloader.py:148-154]()
+Sources: [orchestrator/modules/rag/services/cloud_listing.py]() [orchestrator/modules/rag/services/cloud_file_downloader.py:30-36]() [orchestrator/modules/rag/services/cloud_file_downloader.py:148-154]()
 
 ---
 

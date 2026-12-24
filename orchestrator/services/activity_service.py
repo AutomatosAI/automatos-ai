@@ -40,17 +40,17 @@ from services.activity_status_filter import (
     COMPLETED, FAILED_ONLY, TICKET_STATUS, Wanted, routine_params, run_filter, takes, ticket_statuses, wanted_statuses,
 )
 from services import agent_latest_deliverable
+from services.board_cancel import FINISHED
 from services.cli_ticket_lane import source_id_for
+from services.heartbeats.active_hours import ActiveHours
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
 from services.schedule_state import timers_to_show
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
 from services.tool_call_markup import as_written
 
-# Board tasks in these states are closed: their SLA deadline is history, not a
-# due time the calendar should show. Mirrors api.board_tasks.VALID_STATUSES.
-_BOARD_CLOSED_STATUSES = ("done", "failed", "cancelled")
-_BOARD_CLOSED_SQL = ", ".join(f"'{status}'" for status in _BOARD_CLOSED_STATUSES)
+# A finished board task's SLA deadline is history, not a due time the calendar should show.
+_BOARD_CLOSED_SQL = ", ".join(f"'{status}'" for status in FINISHED)
 
 # heartbeat_results also holds health rows, written as the platform's parts are used: their first finding is of
 # this type. They are no heartbeat, so neither the routines nor the finished work include them.
@@ -349,7 +349,7 @@ class ActivityService:
         """Fetch recent heartbeat executions as routine activity items (one agent's, given ``agent_id``)."""
         try:
             rows = self.db.execute(
-                text("""
+                text(r"""
                     SELECT hr.id, hr.source_id, hr.source_type, hr.status, hr.findings,
                            hr.tokens_used, hr.created_at,
                            a.name AS agent_name, a.marketplace_icon AS agent_icon,
@@ -1003,6 +1003,7 @@ class ActivityService:
             .filter(Agent.workspace_id == self.workspace_id)
             .all()
         )
+        hours = ActiveHours(self.db, self.workspace_id)
         items: List[Dict[str, Any]] = []
         for agent in agents:
             cfg = agent.configuration if isinstance(agent.configuration, dict) else {}
@@ -1014,11 +1015,10 @@ class ActivityService:
             if not isinstance(hb, dict) or not hb.get("enabled"):
                 continue
             interval = _coerce_int(hb.get("interval_minutes"), default=60)
-            tz = hb.get("timezone") or "UTC"
-            active_hours = hb.get("active_hours")
+            active_hours, tz = hours.of(hb)
             cron = interval_to_cron(interval)
-            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours)
-            if nxt is None or nxt > horizon:
+            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours, until=horizon)
+            if nxt is None:
                 continue
             items.append({
                 "id": f"routine-{agent.id}",
@@ -1057,8 +1057,8 @@ class ActivityService:
                 continue
             tz = sc.get("timezone") or "UTC"
             active_hours = sc.get("active_hours")
-            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours)
-            if nxt is None or nxt > horizon:
+            nxt = next_run(cron, now=now, cron_tz=tz, tz=tz, active_hours=active_hours, until=horizon)
+            if nxt is None:
                 continue
             items.append({
                 "id": f"recipe-{tpl.id}",

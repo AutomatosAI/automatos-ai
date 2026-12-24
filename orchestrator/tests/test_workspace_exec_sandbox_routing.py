@@ -175,6 +175,21 @@ async def test_with_a_runner_commands_run_in_the_workspace_container(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_with_a_runner_a_search_runs_in_the_container_with_its_pattern_as_one_argument(monkeypatch, tmp_path):
+    mods = _worker(monkeypatch)
+    monkeypatch.setenv("SANDBOX_RUNNER_URL", "http://runner")
+    backend = _FakeRunnerBackend()
+    ws = _workspace(mods, tmp_path)
+    ex = mods.executor.WorkspaceToolExecutor(ws, sandbox_client=_client(mods, _requester(backend)))
+
+    await ex.search_files("mount'; touch x | sudo id", include="*.py", path="reports")
+
+    (_, argv, cwd), = backend.exec_calls
+    assert argv[:2] == ["sh", "-c"] and cwd == "reports"
+    assert shlex.split(argv[2]) == ["grep", "-rnsE", "--include=*.py", "--", "mount'; touch x | sudo id", "."]
+
+
+@pytest.mark.asyncio
 async def test_a_configured_but_unreachable_runner_fails_closed(monkeypatch, tmp_path):
     mods = _worker(monkeypatch)
     monkeypatch.setenv("AUTH_EDITION", "local")

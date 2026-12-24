@@ -128,6 +128,11 @@ def _save_verify_outcome(
     """Persist the outcome of a verify on the row: status,
     last_verified, last_error, and any metadata the driver returned; for a
     Test (``tested``), its outcome and time too (PRD-293 US-209).
+
+    A connect decides the status. A Test never starts a stopped channel, and
+    never stops a running bot because one check failed. It ends an error once
+    the credentials work, and puts a connected webhook channel, which has no
+    bot to stop, in error when they do not.
     Best-effort — never raises."""
     try:
         now = datetime.now(timezone.utc)
@@ -140,7 +145,12 @@ def _save_verify_outcome(
                 text(
                     """
                     UPDATE channel_connections
-                    SET status = :status,
+                    SET status = CASE
+                            WHEN NOT :tested THEN :status
+                            WHEN :ok AND status = 'error' THEN 'active'
+                            WHEN NOT :ok AND status = 'active' AND mode <> 'polling' THEN 'error'
+                            ELSE status
+                        END,
                         last_verified = CASE WHEN :ok THEN :now ELSE last_verified END,
                         last_error = :err,
                         metadata = CAST(:meta AS JSON),
@@ -164,6 +174,17 @@ def _save_verify_outcome(
     except Exception:
         logger.exception("Failed to persist verify outcome for channel %s", channel_id)
         db.rollback()
+
+
+def _save_install_error(db: Session, channel_id: str, error: str) -> None:
+    """Record why the platform did not take the webhook address. The credentials
+    work, so the channel stays active and a person can set the address by hand."""
+    with changes_to(db, "channel_connections", id=channel_id):
+        db.execute(
+            text("UPDATE channel_connections SET last_error = :err, updated_at = NOW() WHERE id = :id"),
+            {"err": error, "id": channel_id},
+        )
+    db.commit()
 
 
 def _mark_active(db: Session, channel_id: str) -> None:
@@ -328,15 +349,8 @@ async def _install_connect_webhook(
                 )
             db.commit()
         elif install_result:
-            # Webhook install failed — keep status=active (verify was ok)
-            # but surface the install error so the merchant knows
-            # they need to set the URL manually.
-            _save_verify_outcome(
-                db, str(conn_id),
-                VerifyResult(
-                    ok=False,
-                    error=f"verify ok but webhook install failed: {install_result.error}",
-                ),
+            _save_install_error(
+                db, str(conn_id), f"verify ok but webhook install failed: {install_result.error}",
             )
     return webhook_url, install_result
 
@@ -646,9 +660,10 @@ async def test_channel(
 ):
     """Re-verify a channel via its driver.
 
-    Updates ``status`` / ``last_verified`` / ``last_error`` so the
+    Updates ``last_test_*`` / ``last_verified`` / ``last_error`` so the
     dashboard reflects the most recent outcome without a page reload.
-    Never starts polling — see ``/start``.
+    Never starts a stopped channel or stops a running bot
+    (``_save_verify_outcome``) — see ``/start`` and ``/stop``.
     """
     row = db.execute(
         text("SELECT platform, config FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),

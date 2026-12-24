@@ -19,11 +19,10 @@ The least recently used entry goes first when the map is full (``MANIFEST_CACHE_
 from __future__ import annotations
 
 import copy
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
+from services.module_host.bounded_map import BoundedMap
 from services.module_host.manifest import Manifest, parse_manifest
 
 # How many modules' parsed manifests one process keeps; the least recently used goes first.
@@ -38,46 +37,15 @@ class _Parsed:
     manifest: Manifest
 
 
-class _ManifestCache:
-    """A bounded map of module id to its last parse, safe across threadpool workers."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: "OrderedDict[str, _Parsed]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, module_id: str, document: Mapping[str, Any]) -> Optional[Manifest]:
-        """The manifest parsed from ``document`` for ``module_id``, or None when it was not, or not from this one."""
-        with self._lock:
-            entry = self._items.get(module_id)
-            if entry is None or entry.document != document:
-                return None
-            self._items.move_to_end(module_id)
-            return entry.manifest
-
-    def put(self, module_id: str, entry: _Parsed) -> None:
-        """Keep ``entry`` as the module's last parse; the least recently used goes when the map is full."""
-        with self._lock:
-            self._items[module_id] = entry
-            self._items.move_to_end(module_id)
-            while len(self._items) > self._size:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        """Forget every parse."""
-        with self._lock:
-            self._items.clear()
-
-
-_cache = _ManifestCache(MANIFEST_CACHE_SIZE)
+_cache: BoundedMap[str, _Parsed] = BoundedMap(MANIFEST_CACHE_SIZE)
 
 
 def parsed_manifest(module_id: str, document: Mapping[str, Any]) -> Manifest:
     """``document``, the stored manifest of ``module_id``, parsed: from the map while it is unchanged.
     ``ManifestRefused`` when it does not read (never kept)."""
-    cached = _cache.get(module_id, document)
-    if cached is not None:
-        return cached
+    kept = _cache.get(module_id)
+    if kept is not None and kept.document == document:
+        return kept.manifest
     manifest = parse_manifest(dict(document))
     _cache.put(module_id, _Parsed(document=copy.deepcopy(dict(document)), manifest=manifest))
     return manifest

@@ -1,8 +1,9 @@
 """PRD-157 S4 — retrieval perf pass (instrumentation).
 
-Pure tests proving the constructions the PRD targets happen ONCE, not per query:
-* RAG settings load in a single memoized session (was up to 7 SessionLocal()s);
-* the S3 backend is pooled per workspace (was rebuilt + reinitialized per query);
+Pure tests proving the costly parts of a query happen once, or off its path:
+* RAG settings load in a single session, kept for a minute (was up to 7 SessionLocal()s);
+* the document backend is built off the event loop, one for the workspace that asks
+  (what it keeps between queries: test_a_document_search_keeps_its_vector_client.py);
 * document-access tracking is offloaded, never blocking the retrieve path.
 
 The p50 latency benchmark (integration) needs the live stack and pytest-benchmark.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,20 +78,71 @@ class TestRagConfigCaching:
         svc.reset_rag_settings_cache()
 
 
-class TestS3BackendPooling:
+class TestSettingsAreReadAgain:
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        """The service's clock, moved by the test."""
+        now = {"t": 1000.0}
+        monkeypatch.setattr(svc, "_time", SimpleNamespace(monotonic=lambda: now["t"]))
+        svc.reset_rag_settings_cache()
+        yield now
+        svc.reset_rag_settings_cache()
+
+    def _stored(self, monkeypatch, value):
+        monkeypatch.setattr("core.database.database.SessionLocal", lambda: _FakeDB([("max_tokens", value)]))
+
+    def test_a_changed_setting_is_read_after_a_minute(self, monkeypatch, clock):
+        self._stored(monkeypatch, "3000")
+        assert svc._get_rag_setting_int("max_tokens", 2000) == 3000
+        self._stored(monkeypatch, "9000")
+        clock["t"] += svc.RAG_SETTINGS_SECONDS - 1
+        assert svc._get_rag_setting_int("max_tokens", 2000) == 3000
+        clock["t"] += 1
+        assert svc._get_rag_setting_int("max_tokens", 2000) == 9000
+
+    def test_an_unreadable_database_keeps_the_settings_last_read(self, monkeypatch, clock):
+        self._stored(monkeypatch, "3000")
+        svc._load_rag_settings()
+
+        def boom():
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr("core.database.database.SessionLocal", boom)
+        clock["t"] += svc.RAG_SETTINGS_SECONDS
+        assert svc._get_rag_setting_int("max_tokens", 2000) == 3000
+
+    def test_the_shared_service_is_built_again_with_the_settings(self, monkeypatch, clock):
+        built = []
+
+        def build():
+            built.append(object())
+            return built[-1]
+
+        monkeypatch.setattr(svc, "RAGService", build)
+        monkeypatch.setattr(svc, "_rag_service", None)
+        monkeypatch.setattr(svc, "_rag_service_built_at", 0.0)
+
+        first = svc.get_rag_service()
+        clock["t"] += svc.RAG_SETTINGS_SECONDS - 1
+        assert svc.get_rag_service() is first
+        clock["t"] += 1
+        assert svc.get_rag_service() is not first
+        assert len(built) == 2
+
+
+class TestTheDocumentBackend:
     @pytest.mark.asyncio
-    async def test_backend_pooled_per_workspace(self, monkeypatch):
-        constructed = []
+    async def test_each_workspace_gets_its_own_built_off_the_loop(self, monkeypatch):
+        constructed, threads = [], []
 
         class FakeBackend:
             def __init__(self, workspace_id):
                 constructed.append(workspace_id)
+                threads.append(threading.get_ident())
 
             async def initialize(self):
                 pass
 
-        # PRD-197 S5: the pool is backend-agnostic — pin the config to the S3
-        # path and fake that backend; pgvector-local shares the same seam.
         import config as config_mod
         monkeypatch.setattr(config_mod.config, "S3_VECTORS_ENABLED", True, raising=False)
         monkeypatch.setattr(
@@ -98,14 +151,10 @@ class TestS3BackendPooling:
         )
 
         rag = svc.RAGService.__new__(svc.RAGService)  # bypass __init__ (no DB)
-        rag._doc_backends = {}
 
-        b1 = await rag._get_doc_backend("ws1")
-        b2 = await rag._get_doc_backend("ws1")
-        b3 = await rag._get_doc_backend("ws2")
-
-        assert b1 is b2 and b1 is not b3
-        assert constructed == ["ws1", "ws2"]   # one construct per workspace
+        assert await rag._get_doc_backend("ws1") is not await rag._get_doc_backend("ws2")
+        assert constructed == ["ws1", "ws2"]
+        assert threading.get_ident() not in threads
 
 
 class TestAccessTrackingOffloaded:

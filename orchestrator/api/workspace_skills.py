@@ -140,6 +140,8 @@ def list_workspace_skills(
 
 def _list_available_skills_items(all_skills: list, enabled_ids: set) -> list:
     """Marketplace skill rows with their enabled flag, and their tokens estimated from the content's length."""
+    from modules.agents.services.skill_portability import tag_list
+
     items = []
     for skill in all_skills:
         items.append(MarketplaceSkillOut(
@@ -148,7 +150,7 @@ def _list_available_skills_items(all_skills: list, enabled_ids: set) -> list:
             description=skill.description,
             category=skill.category,
             skill_version=skill.skill_version,
-            tags=skill.tags,
+            tags=tag_list(skill.tags),
             estimated_tokens=(skill.content_length or 0) // 4,
             skill_source=skill.skill_source,
             is_enabled=skill.id in enabled_ids,
@@ -408,21 +410,27 @@ def _scan_or_raise(content: str, filename: str, acknowledge_warnings: bool) -> L
     return findings
 
 
+def _field_value(sent: Optional[str], in_file: Optional[str], stored: Optional[str]) -> Optional[str]:
+    """The value sent, empty included (that is how a field is cleared); else the file's, else the stored one."""
+    return sent if sent is not None else (in_file or stored)
+
+
 def _apply_frontmatter(skill, content: str, body: Any) -> str:
     """
     Parse SKILL.md frontmatter and overlay onto the skill record.
-    Body fields (description / category / tags) override frontmatter when set.
+    Body fields (description / category / tags) override frontmatter when sent, empty included.
     Returns the raw markdown body to store in prompt_template.
     """
     from modules.agents.services.skill_loader import parse_yaml_frontmatter
+    from modules.agents.services.skill_portability import tag_list
 
     yaml_data, markdown_body = parse_yaml_frontmatter(content)
     yaml_data = yaml_data or {}
 
     # Frontmatter sets defaults; explicit body fields win.
-    skill.description = body.description or yaml_data.get("description") or skill.description
-    skill.category = body.category or yaml_data.get("category") or skill.category
-    incoming_tags = body.tags if body.tags is not None else yaml_data.get("tags")
+    skill.description = _field_value(body.description, yaml_data.get("description"), skill.description)
+    skill.category = _field_value(body.category, yaml_data.get("category"), skill.category)
+    incoming_tags = body.tags if body.tags is not None else tag_list(yaml_data.get("tags"))
     if incoming_tags is not None:
         skill.tags = incoming_tags
 
@@ -455,6 +463,7 @@ def get_workspace_skill_content(
 
     from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from modules.agents.services.skill_portability import tag_list
 
     skill = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).first()
     if not skill:
@@ -478,7 +487,7 @@ def get_workspace_skill_content(
         "name": skill.name,
         "description": skill.description,
         "category": skill.category,
-        "tags": skill.tags or [],
+        "tags": tag_list(skill.tags) or [],
         "skill_version": skill.skill_version,
         "lock_version": skill.lock_version or 1,
         "skill_source": skill.skill_source,
@@ -583,6 +592,7 @@ def _update_workspace_skill_fork(
     """Fork-on-edit: clone the marketplace skill into the workspace with the new content."""
     from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from modules.agents.services.skill_portability import tag_list
 
     # Fork-on-edit
     fork = Skill(
@@ -590,7 +600,7 @@ def _update_workspace_skill_fork(
         description=target.description,
         skill_type=target.skill_type,
         category=target.category,
-        tags=list(target.tags) if target.tags else None,
+        tags=tag_list(target.tags),
         prompt_template=body.content,
         skill_source="workspace-fork",
         skill_version=target.skill_version,

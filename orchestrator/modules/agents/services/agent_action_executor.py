@@ -2,29 +2,22 @@
 Agent Action Executor
 =====================
 
-Enables agents to perform real actions on the system:
-- File system operations (read/write/delete)
-- Shell command execution
-- Directory operations
+Runs the shell commands agents ask for (the ``execute_command`` tool). Agents' file tools do not
+come here: they go to the workspace worker (``modules/tools/execution/exec_file_ops.py``).
 
 Security features:
-- Sandboxed workspace
+- Commands run in the workspace directory, and their paths stay inside it
 - Command whitelisting
-- Permission checks
-- Audit logging
+- Every command logged with its outcome
 """
 
 import os
 import shlex
 import subprocess
-import shutil
-import json
 import logging
 from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
-from datetime import datetime
 import tempfile
-import hashlib
 import re
 
 logger = logging.getLogger(__name__)
@@ -37,7 +30,7 @@ class SecurityError(Exception):
 
 class ActionExecutor:
     """
-    Executes real actions on behalf of agents with security controls
+    Runs an agent's whitelisted commands in its workspace directory, with security controls
     """
     
     # Define safe commands that agents can execute
@@ -113,22 +106,10 @@ class ActionExecutor:
         # Ensure workspace exists
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         
-        # Audit log
-        self.audit_log = []
-        
         logger.info(f"Action executor initialized with workspace: {self.workspace_root}")
     
     def _audit_action(self, action: str, details: Dict[str, Any], result: Any, success: bool):
         """Log an action for audit purposes"""
-        entry = {
-            "timestamp": datetime.now().isoformat(),
-            "action": action,
-            "details": details,
-            "result": str(result)[:500] if result else None,  # Limit result size
-            "success": success
-        }
-        self.audit_log.append(entry)
-        
         if success:
             logger.info(f"Action executed: {action} - {details}")
         else:
@@ -168,146 +149,6 @@ class ActionExecutor:
             )
 
         return resolved
-    
-    def read_file(self, file_path: str, encoding: str = 'utf-8') -> Tuple[bool, str]:
-        """
-        Read a file from the workspace
-        
-        Args:
-            file_path: Path to the file
-            encoding: File encoding
-            
-        Returns:
-            Success status and file content or error message
-        """
-        try:
-            safe_path = self._validate_path(file_path)
-            
-            if not safe_path.exists():
-                raise FileNotFoundError(f"File not found: {file_path}")
-            
-            if not safe_path.is_file():
-                raise ValueError(f"Not a file: {file_path}")
-            
-            content = safe_path.read_text(encoding=encoding)
-            
-            self._audit_action("read_file", {"path": str(safe_path), "encoding": encoding}, f"{len(content)} bytes", True)
-            return True, content
-            
-        except Exception as e:
-            self._audit_action("read_file", {"path": file_path, "encoding": encoding}, str(e), False)
-            return False, str(e)
-    
-    def write_file(self, file_path: str, content: str, encoding: str = 'utf-8') -> Tuple[bool, str]:
-        """
-        Write content to a file in the workspace
-        
-        Args:
-            file_path: Path to the file
-            content: Content to write
-            encoding: File encoding
-            
-        Returns:
-            Success status and success message or error
-        """
-        try:
-            safe_path = self._validate_path(file_path)
-            
-            # Create parent directories if needed
-            safe_path.parent.mkdir(parents=True, exist_ok=True)
-            
-            # Write the file
-            safe_path.write_text(content, encoding=encoding)
-            
-            self._audit_action("write_file", {"path": str(safe_path), "size": len(content)}, "File written", True)
-            return True, f"File written successfully: {safe_path}"
-            
-        except Exception as e:
-            self._audit_action("write_file", {"path": file_path, "size": len(content)}, str(e), False)
-            return False, str(e)
-    
-    def delete_file(self, file_path: str) -> Tuple[bool, str]:
-        """
-        Delete a file from the workspace
-        
-        Args:
-            file_path: Path to the file
-            
-        Returns:
-            Success status and success message or error
-        """
-        try:
-            safe_path = self._validate_path(file_path)
-            
-            if not safe_path.exists():
-                raise FileNotFoundError(f"File not found: {file_path}")
-            
-            if safe_path.is_dir():
-                shutil.rmtree(safe_path)
-            else:
-                safe_path.unlink()
-            
-            self._audit_action("delete_file", {"path": str(safe_path)}, "File deleted", True)
-            return True, f"File deleted successfully: {safe_path}"
-            
-        except Exception as e:
-            self._audit_action("delete_file", {"path": file_path}, str(e), False)
-            return False, str(e)
-    
-    def create_directory(self, dir_path: str) -> Tuple[bool, str]:
-        """
-        Create a directory in the workspace
-        
-        Args:
-            dir_path: Path to the directory
-            
-        Returns:
-            Success status and success message or error
-        """
-        try:
-            safe_path = self._validate_path(dir_path)
-            safe_path.mkdir(parents=True, exist_ok=True)
-            
-            self._audit_action("create_directory", {"path": str(safe_path)}, "Directory created", True)
-            return True, f"Directory created: {safe_path}"
-            
-        except Exception as e:
-            self._audit_action("create_directory", {"path": dir_path}, str(e), False)
-            return False, str(e)
-    
-    def list_directory(self, dir_path: str = ".") -> Tuple[bool, List[str]]:
-        """
-        List contents of a directory
-        
-        Args:
-            dir_path: Path to the directory
-            
-        Returns:
-            Success status and list of files/directories or error
-        """
-        try:
-            safe_path = self._validate_path(dir_path)
-            
-            if not safe_path.exists():
-                raise FileNotFoundError(f"Directory not found: {dir_path}")
-            
-            if not safe_path.is_dir():
-                raise ValueError(f"Not a directory: {dir_path}")
-            
-            items = []
-            for item in safe_path.iterdir():
-                rel_path = item.relative_to(self.workspace_root)
-                if item.is_dir():
-                    items.append(f"{rel_path}/")
-                else:
-                    items.append(str(rel_path))
-            
-            self._audit_action("list_directory", {"path": str(safe_path)}, f"{len(items)} items", True)
-            return True, sorted(items)
-            
-        except Exception as e:
-            self._audit_action("list_directory", {"path": dir_path}, str(e), False)
-            return False, [str(e)]
     
     def _resolve_trusted_executable(self, command_name: str) -> str:
         """Resolve an allowlisted command strictly from fixed system directories."""
@@ -458,41 +299,6 @@ class ActionExecutor:
         except Exception as e:
             self._audit_action("execute_command", {"command": command}, str(e), False)
             return False, {"error": str(e)}
-    
-    def get_workspace_info(self) -> Dict[str, Any]:
-        """Get information about the workspace"""
-        try:
-            # Calculate workspace size
-            total_size = 0
-            file_count = 0
-            for path in self.workspace_root.rglob('*'):
-                if path.is_file():
-                    total_size += path.stat().st_size
-                    file_count += 1
-            
-            return {
-                "workspace_root": str(self.workspace_root),
-                "total_size_bytes": total_size,
-                "total_size_mb": round(total_size / (1024 * 1024), 2),
-                "file_count": file_count,
-                "audit_log_entries": len(self.audit_log)
-            }
-        except Exception as e:
-            logger.error(f"Error getting workspace info: {e}")
-            return {"error": str(e)}
-    
-    def get_audit_log(self, limit: int = 100) -> List[Dict[str, Any]]:
-        """Get recent audit log entries"""
-        return self.audit_log[-limit:]
-    
-    def cleanup_workspace(self):
-        """Clean up the workspace (use with caution)"""
-        try:
-            if self.workspace_root and self.workspace_root.exists():
-                shutil.rmtree(self.workspace_root)
-                logger.info(f"Cleaned up workspace: {self.workspace_root}")
-        except Exception as e:
-            logger.error(f"Error cleaning up workspace: {e}")
 
 
 # Global instance for shared workspace

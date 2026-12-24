@@ -8,6 +8,8 @@
 * A secret sent empty keeps its value; ``remove`` empties a secret and is refused for any other row.
 * A reset skips every secret and every row at its default, clears ``set_at`` and ``set_by`` on the rows it
   changes, and writes one audit record for each; its preview lists exactly those rows and changes nothing.
+* A new voice provider's key, saved by the bulk update or by Auto's settings tool, also becomes the webhook
+  secret when that one is empty or holds the old key; a webhook secret of its own is never overwritten.
 
 Against Postgres; each test runs in a transaction rolled back at the end (``commit`` releases a savepoint).
 """
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -272,3 +275,120 @@ def test_autos_settings_tool_records_the_person_and_never_empties_a_secret(db_se
     assert (stored.value, stored.set_by) == ("t", admin.pk) and stored.set_at is not None
     assert refused == {"success": False, "error": tools.SECRET_NOT_EMPTIED}
     assert _stored(db_session, rows.secret).value == SECRET
+
+
+# --------------------------------------------------------------------------- the voice provider's key (Postgres)
+
+OLD_KEY = "old-voice-key-for-tests"
+NEW_KEY = "new-voice-key-for-tests"
+OWN_SECRET = "own-webhook-secret-for-tests"
+
+
+@pytest.fixture
+def voice(db_session):
+    """Stores the voice provider's two secrets, set by nobody: ``voice(key, webhook_secret)`` answers their ids."""
+
+    def _store(key, webhook_secret):
+        db_session.execute(text("DELETE FROM system_settings WHERE category = 'voice' "
+                                "AND key IN ('retell_api_key', 'retell_webhook_secret')"))
+        made = {
+            "key": SystemSetting(category="voice", key="retell_api_key", value=key, is_sensitive=True),
+            "secret": SystemSetting(
+                category="voice", key="retell_webhook_secret", value=webhook_secret, is_sensitive=True),
+        }
+        db_session.add_all(made.values())
+        db_session.commit()
+        return SimpleNamespace(**{name: row.id for name, row in made.items()})
+
+    return _store
+
+
+def _save_key_with_the_tool(db, ctx, stored):
+    answer = asyncio.run(tools.update_system_setting(db, ctx.workspace_id, {
+        "category": "voice", "key": "retell_api_key", "value": NEW_KEY, "_driving_user_id": ctx.pk}))
+    assert answer["success"] is True
+
+
+KEY_SAVES = {
+    "bulk update": lambda db, ctx, stored: _bulk(db, ctx, {"id": stored.key, "value": NEW_KEY}),
+    "Auto's settings tool": _save_key_with_the_tool,
+}
+every_key_save = pytest.mark.parametrize("save", sorted(KEY_SAVES))
+
+
+@every_key_save
+@pytest.mark.parametrize("webhook_secret", [None, "", OLD_KEY])
+def test_a_new_voice_key_becomes_the_webhook_secret_that_was_empty_or_the_old_key(
+        db_session, admin, voice, save, webhook_secret):
+    stored = voice(OLD_KEY, webhook_secret)
+
+    KEY_SAVES[save](db_session, admin, stored)
+
+    assert _stored(db_session, stored.key).value == NEW_KEY
+    secret = _stored(db_session, stored.secret)
+    assert (secret.value, secret.set_by) == (NEW_KEY, admin.pk) and secret.set_at is not None
+
+
+@every_key_save
+def test_a_new_voice_key_leaves_a_webhook_secret_of_its_own(db_session, admin, voice, save):
+    stored = voice(OLD_KEY, OWN_SECRET)
+
+    KEY_SAVES[save](db_session, admin, stored)
+
+    assert _stored(db_session, stored.key).value == NEW_KEY
+    secret = _stored(db_session, stored.secret)
+    assert (secret.value, secret.set_at) == (OWN_SECRET, None)
+
+
+@every_key_save
+def test_a_new_voice_key_leaves_a_webhook_secret_the_environment_holds(db_session, admin, voice, save, monkeypatch):
+    stored = voice(OLD_KEY, OLD_KEY)
+    monkeypatch.setattr(settings_api.resolver, "is_locked", lambda category, key: key == "retell_webhook_secret")
+
+    KEY_SAVES[save](db_session, admin, stored)
+
+    assert _stored(db_session, stored.key).value == NEW_KEY
+    assert _stored(db_session, stored.secret).value == OLD_KEY
+
+
+@pytest.mark.parametrize("sent, kept", [
+    ({"value": OWN_SECRET}, OWN_SECRET),
+    ({"value": OLD_KEY}, OLD_KEY),  # chosen again: still the person's choice
+    ({"remove": True}, ""),
+    ({"value": ""}, NEW_KEY),  # a secret sent empty is not sent
+])
+def test_a_webhook_secret_sent_with_the_new_voice_key_wins(db_session, admin, voice, sent, kept):
+    stored = voice(OLD_KEY, OLD_KEY)
+
+    _bulk(db_session, admin, {"id": stored.key, "value": NEW_KEY}, {"id": stored.secret, **sent})
+
+    assert _stored(db_session, stored.key).value == NEW_KEY
+    assert _stored(db_session, stored.secret).value == kept
+
+
+@pytest.mark.parametrize("webhook_secret, left", [(OLD_KEY, ""), (OWN_SECRET, OWN_SECRET)])
+def test_removing_the_voice_key_empties_only_a_webhook_secret_equal_to_it(
+        db_session, admin, voice, webhook_secret, left):
+    """Left behind, the old key would pass for a webhook secret of its own when the next key is saved."""
+    stored = voice(OLD_KEY, webhook_secret)
+
+    _bulk(db_session, admin, {"id": stored.key, "remove": True})
+
+    assert _stored(db_session, stored.key).value == ""
+    assert _stored(db_session, stored.secret).value == left
+
+
+def test_the_webhook_secrets_change_is_answered_and_recorded_without_its_value(db_session, admin, voice, caplog):
+    stored = voice(OLD_KEY, OLD_KEY)
+
+    with caplog.at_level(logging.INFO, logger=settings_api.__name__):
+        answer = _bulk(db_session, admin, {"id": stored.key, "value": NEW_KEY})
+
+    assert [view.id for view in answer["settings"]] == [stored.key, stored.secret]
+    records = db_session.execute(text(
+        "SELECT resource_id, details FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid) AND action = :a"),
+        {"ws": str(admin.workspace_id), "a": settings_api.CHANGED_AUDIT_ACTION}).all()
+    assert {resource_id for resource_id, _ in records} == {str(stored.key), str(stored.secret)}
+    logged = [record.getMessage() for record in caplog.records if record.name == settings_api.__name__]
+    told = json.dumps([jsonable_encoder(answer), [details for _, details in records], logged])
+    assert OLD_KEY not in told and NEW_KEY not in told

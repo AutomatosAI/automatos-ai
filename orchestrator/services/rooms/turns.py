@@ -2,9 +2,10 @@
 
 A person's message that mentions agents (as data, checked by the route) is answered by one turn for each
 agent, in the order mentioned, inside ONE producer (``produce``). Each agent's turn holds the session queue
-for ``{workspace}:{room}`` (the queue ``api/chat.py`` keeps a chat's turns in order with) for that turn
-alone (``holding_the_room``). So one turn runs in a room at a time, a second post waits for one turn at
-most, and the agents of two posts may take turns; each post's own agents answer in the order mentioned.
+for ``{workspace}:{room}`` (the queue ``api/chat.py`` keeps a chat's turns in order with), and the room's lock
+across workers (``services.rooms.room_lock``), for that turn alone (``holding_the_room``). So one turn runs in
+a room at a time, a second post waits for one turn at most, and the agents of two posts may take turns; each
+post's own agents answer in the order mentioned.
 While a turn holds the lock the room is marked answering (``services.rooms.in_flight``). When the wait for
 the lock times out, the stream gets the ``ROOM_BUSY`` error frame and each agent of the post that got no
 turn leaves its note saying so.
@@ -44,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
@@ -67,6 +69,7 @@ from services.rooms.field_turn import field_turn
 from services.rooms.in_flight import clear_answering, mark_answering
 from services.rooms.messages import agents_chat_service
 from services.rooms.one_transaction import HeldOpen
+from services.rooms.room_lock import across_workers
 from services.rooms.roster import Roster, asker_may_post, end_user_may_post, room_roster
 from services.rooms.turn_input import MENTIONED, Asked, new_mark, room_turn_messages
 
@@ -79,6 +82,7 @@ AGENT_GONE = "{agent} is no longer in this room or can't answer now, so it did n
 ASKER_GONE = "{agent} did not reply: the person who asked can no longer post in this room."
 CODE_ROOM_BUSY = "room_busy"
 ROOM_BUSY = "The room is busy. Try again in a moment."
+ROOM_WAIT_S = 120.0  # the longest wait for the room, another worker's turns included (the session queue's own wait)
 BUSY_NOTE = "{agent} did not reply: the room was busy. Try again in a moment."
 PRODUCT_POST_ORIGIN = "product_post"  # PRD-303 §5.6: a reply a product's key asked an agent to post
 POST_MARKER_KEY = "post_key"  # in that reply's ``source``: its request's marker (``api.product_rooms_posts``)
@@ -416,11 +420,14 @@ class RoomBusy(Exception):
 
 @asynccontextmanager
 async def holding_the_room(plan: RoomTurnPlan) -> AsyncIterator[None]:
-    """The room's lock (the session queue, keyed by the room) for one agent's turn, the room marked answering
-    while it is held. ``RoomBusy`` when the wait for it times out."""
+    """The room's lock for one agent's turn: this process's (the session queue, keyed by the room), then the one
+    every worker shares (``room_lock.across_workers``). The room is marked answering while it is held. ``RoomBusy``
+    when the wait for it times out. The marker every worker reads is cleared only while no other turn has the room."""
+    until = time.monotonic() + ROOM_WAIT_S
     async with AsyncExitStack() as held:
         try:
             await held.enter_async_context(get_session_queue().acquire(f"{plan.workspace_id}:{plan.room_id}"))
+            hold = await held.enter_async_context(across_workers(plan.room_id, until))
         except asyncio.TimeoutError:
             raise RoomBusy() from None
         mark_answering(plan.room_id)
@@ -429,7 +436,8 @@ async def holding_the_room(plan: RoomTurnPlan) -> AsyncIterator[None]:
             yield
         finally:
             clear_answering(plan.room_id)
-            await get_turn_registry().clear_inflight(plan.room_id)
+            if not await hold.is_anothers():
+                await get_turn_registry().clear_inflight(plan.room_id)
 
 
 def _busy_notes(db: Any, plan: RoomTurnPlan, progress: Progress) -> None:

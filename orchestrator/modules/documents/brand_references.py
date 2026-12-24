@@ -7,6 +7,11 @@ the logo (the workspace's brand files, ``brand_logo.store_brand_file``) and list
 settings key of their own, ``workspace.settings['brand_style']``, beside the style profile
 Auto reads from them (``brand_style.py``): the kit's PUT never touches them. Every lookup is
 the workspace's own, so another workspace's reference is "not found".
+
+A change (:func:`add_reference`, :func:`update_reference`, :func:`remove_reference`,
+:func:`set_send_liked`) is made to the settings as they are stored at that moment, the
+workspace row locked until the commit: two changes at once both hold, and a setting saved
+while an image was uploading is kept.
 """
 from __future__ import annotations
 
@@ -14,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID, uuid4
 
+from modules.documents.brand_kit import lock_brand_kit
 from modules.documents.brand_logo import delete_brand_file, load_brand_file, store_brand_file
 
 REFERENCES_ROUTE = "/api/documents/brand-kit/references"
@@ -59,10 +65,17 @@ def style_of(settings: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
 
 
 def save_style(db: Any, workspace: Any, style: Mapping[str, Any]) -> Dict[str, Any]:
-    """Store ``style`` as the workspace's style settings and commit (settings reassigned, so the JSON change is seen)."""
+    """Store ``style`` as the workspace's style settings and commit (settings reassigned, so the JSON change is seen).
+    The caller holds the workspace row's lock and made ``style`` from the settings read under it."""
     workspace.settings = {**(workspace.settings or {}), STYLE_SETTINGS_KEY: dict(style)}
     db.commit()
     return dict(style)
+
+
+def _locked_style(db: Any, workspace: Any) -> Dict[str, Any]:
+    """The style settings as stored now, the workspace row locked until the commit. The settings
+    are one JSON value, so this is the lock the brand kit's saves take."""
+    return style_of(lock_brand_kit(db, workspace).settings)
 
 
 def _note(note: Any) -> str:
@@ -78,10 +91,13 @@ def _stance(stance: Any) -> str:
     return stance
 
 
-def add_reference(workspace_id: UUID, references: List[Dict[str, Any]], data: bytes, *, note: Any, stance: Any) -> List[Dict[str, Any]]:
-    """Store an uploaded image and return the new list, its entry last: checked for type, size and count."""
+def _require_room(references: List[Dict[str, Any]]) -> None:
     if len(references) >= MAX_REFERENCES:
         raise BrandReferenceError(f"The brand kit holds {MAX_REFERENCES} style references at most: remove one first.")
+
+
+def _stored_entry(workspace_id: UUID, data: bytes, note: Any, stance: Any) -> Dict[str, Any]:
+    """The uploaded image checked for size and type and stored; its entry in the list."""
     if len(data) > MAX_REFERENCE_BYTES:
         raise BrandReferenceError(f"A style reference is at most {MAX_REFERENCE_BYTES // (1024 * 1024)} MB.", status=413)
     extension = sniff(data)
@@ -93,16 +109,31 @@ def add_reference(workspace_id: UUID, references: List[Dict[str, Any]], data: by
         "bytes": len(data), "note": _note(note), "stance": _stance(stance), "created_at": datetime.now(timezone.utc).isoformat(),
     }
     store_brand_file(entry["path"], data, entry["content_type"])
-    return [*references, entry]
+    return entry
+
+
+def add_reference(db: Any, workspace: Any, data: bytes, *, note: Any, stance: Any) -> Dict[str, Any]:
+    """Store an uploaded image and list it last; the style as saved. The image is stored before the
+    lock is taken, so a slow upload holds up no other save, and the count is checked again under it."""
+    _require_room(style_of(workspace.settings)["references"])
+    entry = _stored_entry(workspace.id, data, note, stance)
+    style = _locked_style(db, workspace)
+    try:
+        _require_room(style["references"])
+    except BrandReferenceError:
+        delete_brand_file(entry["path"])
+        raise
+    return save_style(db, workspace, {**style, "references": [*style["references"], entry]})
 
 
 def find_reference(references: List[Dict[str, Any]], ref_id: str) -> Optional[Dict[str, Any]]:
     return next((ref for ref in references if ref.get("id") == ref_id), None)
 
 
-def update_reference(references: List[Dict[str, Any]], ref_id: str, changes: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
-    """The list with the reference's note and stance changed, or ``None`` when there is no such reference."""
-    found = find_reference(references, ref_id)
+def update_reference(db: Any, workspace: Any, ref_id: str, changes: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Save the reference's new note and stance; the style as saved, or ``None`` when there is no such reference."""
+    style = _locked_style(db, workspace)
+    found = find_reference(style["references"], ref_id)
     if found is None:
         return None
     edited = {**found}
@@ -110,16 +141,24 @@ def update_reference(references: List[Dict[str, Any]], ref_id: str, changes: Map
         edited["note"] = _note(changes["note"])
     if "stance" in changes:
         edited["stance"] = _stance(changes["stance"])
-    return [edited if ref is found else ref for ref in references]
+    return save_style(db, workspace, {**style, "references": [edited if ref is found else ref for ref in style["references"]]})
 
 
-def remove_reference(references: List[Dict[str, Any]], ref_id: str) -> Optional[List[Dict[str, Any]]]:
-    """The list without the reference (its file removed), or ``None`` when there is no such reference."""
-    found = find_reference(references, ref_id)
+def remove_reference(db: Any, workspace: Any, ref_id: str) -> Optional[Dict[str, Any]]:
+    """Take the reference off the list, then remove its file; the style as saved, or ``None`` when there is
+    no such reference. The file goes last, so a save that fails leaves no reference without its image."""
+    style = _locked_style(db, workspace)
+    found = find_reference(style["references"], ref_id)
     if found is None:
         return None
+    saved = save_style(db, workspace, {**style, "references": [ref for ref in style["references"] if ref is not found]})
     delete_brand_file(found.get("path") or "")
-    return [ref for ref in references if ref is not found]
+    return saved
+
+
+def set_send_liked(db: Any, workspace: Any, send_liked: bool) -> Dict[str, Any]:
+    """Save whether liked images go to AI tools as references; the style as saved."""
+    return save_style(db, workspace, {**_locked_style(db, workspace), "send_liked": send_liked})
 
 
 def load_reference(ref: Mapping[str, Any]) -> Optional[bytes]:

@@ -108,9 +108,9 @@ async def run_nl2sql(
     ``query_database``, ``smart_query_database`` and ``platform_query_data``
     (F077): one service, one resolver, one audit row.
 
-    ``method`` is ``"smart_query"`` (intelligent router) or ``"query_database"``
-    (direct). Resolution and execution are workspace-scoped end to end;
-    ``database_name`` may be a source's name or its id.
+    ``method`` is ``"smart_query"`` or ``"query_database"``, the service method
+    asked; both run the query and return its rows. Resolution and execution are
+    workspace-scoped end to end; ``database_name`` may be a source's name or its id.
 
     The answer is plain JSON (F299: the agent lane serialises it with a bare
     ``json.dumps``, which raised on money, kilos and dates) and carries the
@@ -301,7 +301,7 @@ async def execute_smart_database_tool(
     workspace_id: Optional[Any] = None,
     caller_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """``smart_query_database`` — intelligent NL→SQL/analysis router, workspace-scoped,
+    """``smart_query_database`` — NL→SQL that returns the query's rows, workspace-scoped,
     in-process (PRD-160 S1)."""
     return await run_nl2sql(
         method="smart_query",

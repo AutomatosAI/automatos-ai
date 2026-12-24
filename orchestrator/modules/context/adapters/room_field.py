@@ -290,13 +290,5 @@ class RoomField:
                 return
 
 
-async def export_with_rooms(inner: VectorFieldSharedContext, workspace_id: str) -> List[Dict[str, Any]]:
-    """The GDPR export's field lines: the workspace's Mission patterns (``export_workspace``, as before), then
-    every entry of its rooms' fields, which travel with the workspace as its Missions' do."""
-    missions = await inner.export_workspace(str(workspace_id))
-    rooms = [line async for page in RoomField(inner).scroll_workspace(str(workspace_id)) for line in page]
-    return [*missions, *rooms]
-
-
 __all__ = ["EXPORT_KEYS", "KIND_FINDING", "KIND_SUMMARY", "ReadyEntry", "RoomField", "RoomFieldEntry", "ScoredEntry",
-           "asker_of", "current_summary", "entry_payload", "export_with_rooms", "removed_for_one_more"]
+           "asker_of", "current_summary", "entry_payload", "removed_for_one_more"]

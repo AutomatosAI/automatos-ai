@@ -27,8 +27,6 @@ Pure: no database, no route, nothing stored.
 from __future__ import annotations
 
 import json
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -36,6 +34,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from services.marketplace_bundles.canonical import local_version, revision_of
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.validate import validate_bundle
+from services.module_host.bounded_map import BoundedMap
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, PartFile
 
@@ -136,34 +135,8 @@ def skill_given(skill: "ModuleSkill", agent_names: Mapping[str, str]) -> Dict[st
             "gives_to_auto": AUTO in skill.agents}
 
 
-class _BroughtCache:
-    """A bounded map of (path, sha256) to the file read from that text, safe across threadpool workers."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: "OrderedDict[Tuple[str, str], Brought]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, key: Tuple[str, str]) -> Optional[Brought]:
-        with self._lock:
-            found = self._items.get(key)
-            if found is not None:
-                self._items.move_to_end(key)
-            return found
-
-    def put(self, key: Tuple[str, str], value: Brought) -> None:
-        with self._lock:
-            self._items[key] = value
-            self._items.move_to_end(key)
-            while len(self._items) > self._size:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-
-
-brought_cache = _BroughtCache(CACHE_SIZE)
+# Each file read, by its path and sha256.
+brought_cache: BoundedMap[Tuple[str, str], Brought] = BoundedMap(CACHE_SIZE)
 
 
 def item_files(manifest: Manifest) -> Tuple[PartFile, ...]:

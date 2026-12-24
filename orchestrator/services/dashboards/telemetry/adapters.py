@@ -40,13 +40,17 @@ MAX_LOG_LIMIT = 200
 DEFAULT_LOG_LIMIT = 50
 MAX_METRICS_RETURNED = 200
 MAX_LABELS_RETURNED = 100
-VALUES_KEY = "values"  # a value shape's every series' value, beside the first's, when its query answers several
+# Every series' newest value, for an alert rule to watch the worst of: on a value shape whose query answers several
+# series, and on a series shape whose query answers more than ``MAX_SERIES_KEPT``, the most a chart is given.
+VALUES_KEY = "values"
+# Prometheus answers one number (``scalar(...)``) or one text as a single sample, not as a list of series.
+SINGLE_SAMPLE_TYPES = ("scalar", "string")
 # Two marks for an alert rule, never drawn (``threshold_alerts.extract_observed_value``): ``EMPTY_KEY`` (True) on a
 # value or series shape whose query answered no series at all, as an ordinary PromQL comparison does while all is
 # well, so the rule counts the run as clean; ``INFINITE_KEY`` for a sample that is +Inf or -Inf, which JSON cannot
-# hold as a number: on a value shape the list of the series' infinite values, on a series its newest usable sample
-# when that is infinite, each as ``INF_UP`` or ``INF_DOWN``. A sample that is NaN or does not read as a number is
-# dropped, as before, and marks nothing: a run whose samples are all such is neither empty nor a value.
+# hold as a number: beside ``value`` or ``VALUES_KEY`` the list of the series' infinite values, on a series its newest
+# usable sample when that is infinite, each as ``INF_UP`` or ``INF_DOWN``. A sample that is NaN or does not read as a
+# number is dropped, as before, and marks nothing: a run whose samples are all such is neither empty nor a value.
 EMPTY_KEY = "empty"
 INFINITE_KEY = "infinite"
 INF_UP, INF_DOWN = "+Inf", "-Inf"
@@ -175,11 +179,18 @@ def _last_pair_raw(item: Mapping[str, Any]) -> Any:
     return _pair_raw(vals[-1]) if vals else None
 
 
+def _instant_results(data: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
+    """An instant answer's series: its list, or its one sample (``SINGLE_SAMPLE_TYPES``) as one series with no labels."""
+    results = data.get("result") or []
+    if data.get("resultType") in SINGLE_SAMPLE_TYPES:
+        return [{"metric": {}, "value": results}]
+    return results
+
+
 def _shape_prometheus_instant(
     payload: Mapping[str, Any], shape_kind: str, tenant_label: str, labeller: Labeller = full_labels,
 ) -> Dict[str, Any]:
-    data = payload.get("data") or {}
-    results = data.get("result") or []
+    results = _instant_results(payload.get("data") or {})
     if shape_kind == "table":
         rows: List[Dict[str, Any]] = []
         kept = results[:MAX_LOG_LIMIT]
@@ -190,7 +201,7 @@ def _shape_prometheus_instant(
                 "label": label,
                 "value": _pair_value(item.get("value")),
             })
-        return {"rows": rows, "total": len(rows)}
+        return {"rows": rows, "total": len(results)}
     return _value_of_samples([_pair_raw(item.get("value")) for item in results[:MAX_LOG_LIMIT]])
 
 
@@ -215,11 +226,12 @@ def _value_of_samples(samples: Sequence[Any]) -> Dict[str, Any]:
 
 
 def _series_points(pairs: Sequence[Any]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """A range series' finite points, and its newest usable sample's ``INF_UP`` / ``INF_DOWN`` when that sample is
-    infinite (a NaN after it is skipped), else None."""
+    """A range series' newest ``MAX_CHART_POINTS`` samples as its finite points (a range asked at its smallest step
+    answers one sample more, both its ends included), and its newest usable sample's ``INF_UP`` / ``INF_DOWN`` when
+    that sample is infinite (a NaN after it is skipped), else None."""
     points: List[Dict[str, Any]] = []
     newest_infinite: Optional[str] = None
-    for pair in pairs[:MAX_CHART_POINTS]:
+    for pair in pairs[-MAX_CHART_POINTS:]:
         raw = _pair_raw(pair)
         val = _safe_float(raw)
         if val is not None:
@@ -230,11 +242,26 @@ def _series_points(pairs: Sequence[Any]) -> Tuple[List[Dict[str, Any]], Optional
     return points, newest_infinite
 
 
+def _newest_usable_raw(item: Mapping[str, Any]) -> Any:
+    """A range series' newest sample that is a number, finite or infinite, as the source wrote it (a NaN after it is
+    skipped, as ``_series_points`` skips it), or None when it has none."""
+    raws = (_pair_raw(pair) for pair in reversed(item.get("values") or []))
+    return next((raw for raw in raws if _safe_float(raw) is not None or _infinity(raw) is not None), None)
+
+
+def _every_newest(results: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """What an alert rule watches of a series shape that keeps only some of its answer's series: the newest value of
+    every one, up to ``MAX_LOG_LIMIT`` of them, under the marks a ``value`` shape of several series carries
+    (``_value_of_samples``)."""
+    marked = _value_of_samples([_newest_usable_raw(item) for item in results[:MAX_LOG_LIMIT]])
+    return {key: marked[key] for key in (VALUES_KEY, INFINITE_KEY) if key in marked}
+
+
 def _shape_prometheus_range(
     payload: Mapping[str, Any], tenant_label: str, labeller: Labeller = full_labels,
 ) -> Dict[str, Any]:
-    data = payload.get("data") or {}
-    kept = (data.get("result") or [])[:MAX_SERIES_KEPT]
+    results = (payload.get("data") or {}).get("result") or []
+    kept = results[:MAX_SERIES_KEPT]
     if not kept:
         return {"series": [], EMPTY_KEY: True}
     series: List[Dict[str, Any]] = []
@@ -242,7 +269,9 @@ def _shape_prometheus_range(
         points, newest_infinite = _series_points(item.get("values") or [])
         entry: Dict[str, Any] = {"label": label, "points": points}
         series.append({**entry, INFINITE_KEY: newest_infinite} if newest_infinite else entry)
-    return {"series": series}
+    if len(results) == len(kept):
+        return {"series": series}
+    return {"series": series, **_every_newest(results)}
 
 
 def _shape_loki_matrix(
@@ -262,7 +291,7 @@ def _shape_loki_matrix(
                 "label": label,
                 "value": _pair_value(vals[-1]) if vals else None,
             })
-        return {"rows": rows, "total": len(rows)}
+        return {"rows": rows, "total": len(results)}
     return _shape_prometheus_range(payload, tenant_label, labeller=labeller)
 
 

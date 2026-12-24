@@ -340,7 +340,9 @@ class DashboardStreamHub:
             if client is None:
                 return
             ttl = max(15, int(self.grace_seconds()) + 15)
-            await client.zadd(VIEWERS_KEY, {f"{workspace_id}:{dashboard_id}": await self._redis_now(client) + ttl})
+            until = await self._redis_now(client) + ttl
+            # gt: a write held up on its way never shortens the lease a later one has already extended.
+            await client.zadd(VIEWERS_KEY, {f"{workspace_id}:{dashboard_id}": until}, gt=True)
         except Exception:  # noqa: BLE001 — transient Redis failure degrades to in-process leases
             logger.debug("Telemetry viewer lease refresh skipped (Redis unavailable)")
             await self._reset_pub_client()

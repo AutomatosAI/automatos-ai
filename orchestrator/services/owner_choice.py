@@ -10,7 +10,8 @@ The mission closed, and the owner had nowhere to reply.
 
 A result that asks the owner to pick one of a list of lettered or numbered options
 ("reply A, B, C or D", "pick 1, 2 or 3", "choose one of A–D") is a question to the
-owner, and its options are the card's answers. Pure functions only.
+owner, and its options are the card's answers. A report that counts ("customers choose 1 or
+2 bags a week") asks nothing. Pure functions only.
 """
 from __future__ import annotations
 
@@ -29,12 +30,28 @@ def _choices(item: str) -> str:
             rf"|{item}{_RANGE_WORDS}{item}")
 
 
-# The verb that hands the choice to the reader, then the options right after it.
-_ASKS_TO_CHOOSE = re.compile(
+# The verb that hands the choice to the reader, and the words that lead from it to the options right after.
+_LEADS_TO_THE_OPTIONS = r"(?i:\s+(?:with|by|either|one\s+of|which\s+of|which|the|option|options))*[\s:,]+"
+_CHOOSES = (
     r"(?i:\b(?:reply|replies|replying|answer|answers|choose|chooses|pick|picks|select|selects"
-    r"|tell\s+me|let\s+me\s+know)\b)"
-    r"(?i:\s+(?:with|by|either|one\s+of|which\s+of|which|the|option|options))*[\s:,]+"
-    rf"(?P<options>{_choices(_LETTER)}|{_choices(_NUMBER)})(?![\w])"
+    r"|tell\s+me|let\s+me\s+know)\b)" + _LEADS_TO_THE_OPTIONS
+)
+# Numbers are counted in ordinary sentences too ("customers choose 1 or 2 bags"), so a choice of
+# numbers must be put to the reader: an instruction that opens a sentence, a line or a clause, or one
+# said to "you" or "the owner".
+_PUT_TO_THE_READER = (
+    r"(?i:(?:^|[\n.!?:;,(\u2013\u2014])[\s*_>#\"'(\u2022-]*"
+    r"|\b(?:please|kindly|just|(?:you|owner)(?:\s+(?:can|could|may|must|should|need\s+to|have\s+to|to))?)\s+"
+    r"|(?=tell\s+me|let\s+me\s+know))"
+)
+# An instruction joined to an earlier one ("review both and reply 1 or 2", "to go ahead reply 1 or 2") opens
+# nothing, so there the numbers must end their clause: a count goes on to name what it counts.
+_JOINED = rf"(?:(?i:\b(?:and|then)[\s*]+){_CHOOSES}|(?i:\breply\b){_LEADS_TO_THE_OPTIONS})"
+_ENDS_THE_CLAUSE = r"(?=[\s*_\"')]*(?:$|[\n!?:;(\u2013\u2014]|[.,](?!\d)|(?i:and|so)\b))"
+_ASKS_TO_CHOOSE = (
+    re.compile(rf"{_CHOOSES}(?P<options>{_choices(_LETTER)})(?![\w])"),
+    re.compile(rf"{_PUT_TO_THE_READER}{_CHOOSES}(?P<options>{_choices(_NUMBER)})(?![\w])"),
+    re.compile(rf"{_JOINED}(?P<options>{_choices(_NUMBER)}){_ENDS_THE_CLAUSE}(?![\w])"),
 )
 _OPTION = re.compile(rf"{_LETTER}|{_NUMBER}")
 _IS_RANGE = re.compile(_RANGE_WORDS)
@@ -48,7 +65,8 @@ def _expanded(first: str, last: str) -> List[str]:
 def choice_options(text: str) -> Optional[List[str]]:
     """The options a result asks the owner to choose between, in order, or ``None``
     when it asks no such choice. ``"the owner replies A, B, C or D"`` → A, B, C, D."""
-    found = _ASKS_TO_CHOOSE.search(str(text or "").replace("\u2019", "'"))
+    said = str(text or "").replace("\u2019", "'")
+    found = next((match for asks in _ASKS_TO_CHOOSE if (match := asks.search(said))), None)
     if found is None:
         return None
     named = _OPTION.findall(found.group("options"))

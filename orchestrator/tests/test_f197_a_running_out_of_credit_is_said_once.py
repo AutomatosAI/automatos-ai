@@ -48,7 +48,19 @@ class _Session:
         return self.found
 
     def query(self, model):
-        return NS(filter=lambda *a, **k: NS(first=lambda: self.found if model.__name__ == "RecipeExecution" else None))
+        found = self.found if model.__name__ == "RecipeExecution" else None
+        return NS(filter=lambda *a, **k: NS(first=lambda: found, update=lambda values, **kw: self._write(found, values)))
+
+    def _write(self, row, values):
+        for name, value in values.items():
+            setattr(row, name, value)
+        return 1
+
+    def flush(self):
+        pass
+
+    def refresh(self, row):
+        pass
 
     def commit(self):
         self.commits += 1

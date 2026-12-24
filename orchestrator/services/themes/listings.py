@@ -50,10 +50,10 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Query, Session
+from sqlalchemy.orm import Query, Session, defer
 
 from config import config
-from core.models.themes import THEME_SOURCE_CLOUD, ThemeInstallation, ThemePackage, ThemePublisher
+from core.models.themes import THEME_SOURCE_CLOUD, ThemeInstallation, ThemePackage, ThemePublisher, ThemeRevocation
 from services.marketplace_cloud.urls import cloud_file_url
 from services.themes import signature_verify
 from services.themes.choices import (
@@ -68,10 +68,13 @@ from services.themes.contract import RESERVED_PUBLISHERS, SDK_VERSION, THEME_HOS
 from services.themes.look_schema import preset_ids
 from services.themes.manifest import ID_PATTERN, satisfies_range
 from services.themes.records import PUBLISHER_SEPARATOR, active_installation, publisher_of, version_key
-from services.themes.revocations import is_disabled, revocation_body, revocation_of
+from services.themes.revocations import disables, revocation_body, revocations_of
 from services.themes.serve import module_url
 
 logger = logging.getLogger(__name__)
+
+# Each version's live revocation (None without one), by package id.
+Revocations = Dict[UUID, Optional[ThemeRevocation]]
 
 APPROVED = "approved"
 LISTING_SEPARATOR = "."
@@ -134,8 +137,9 @@ def is_compatible(package: ThemePackage) -> bool:
 
 
 def approved_query(db: Session) -> Query:
-    """Every approved, reviewed Marketplace version (a ``disable`` is the caller's to check)."""
-    return db.query(ThemePackage).filter(
+    """Every approved, reviewed Marketplace version (a ``disable`` is the caller's to check). The scan report,
+    which no listing shows, is read only when something asks a row for it."""
+    return db.query(ThemePackage).options(defer(ThemePackage.scan_report)).filter(
         ThemePackage.owner_type == MARKETPLACE_OWNER,
         ThemePackage.status == APPROVED,
         ThemePackage.reviewed.is_(True),
@@ -149,16 +153,24 @@ def _newest_first(rows: Sequence[ThemePackage]) -> List[ThemePackage]:
 def listed_versions(db: Session, theme_id: str) -> List[ThemePackage]:
     """The theme's approved versions that no ``disable`` revocation covers, newest first."""
     rows = approved_query(db).filter(ThemePackage.theme_id == theme_id).all()
-    return _newest_first([row for row in rows if not is_disabled(db, row)])
+    revoked = revocations_of(db, rows)
+    return _newest_first([row for row in rows if not disables(revoked[row.id])])
+
+
+def _listings_and_revocations(db: Session) -> Tuple[Dict[str, List[ThemePackage]], Revocations]:
+    """``all_listings``, and the live revocation of every approved version."""
+    rows = approved_query(db).order_by(ThemePackage.theme_id).all()
+    revoked = revocations_of(db, rows)
+    grouped: Dict[str, List[ThemePackage]] = {}
+    for row in rows:
+        if not disables(revoked[row.id]):
+            grouped.setdefault(row.theme_id, []).append(row)
+    return {theme_id: _newest_first(versions) for theme_id, versions in grouped.items()}, revoked
 
 
 def all_listings(db: Session) -> Dict[str, List[ThemePackage]]:
     """``{theme_id: listed versions, newest first}`` over the whole Marketplace, by theme id."""
-    grouped: Dict[str, List[ThemePackage]] = {}
-    for row in approved_query(db).order_by(ThemePackage.theme_id).all():
-        if not is_disabled(db, row):
-            grouped.setdefault(row.theme_id, []).append(row)
-    return {theme_id: _newest_first(rows) for theme_id, rows in grouped.items()}
+    return _listings_and_revocations(db)[0]
 
 
 def newest_compatible(versions: Sequence[ThemePackage]) -> Optional[ThemePackage]:
@@ -295,12 +307,12 @@ def signature_verdict(package: ThemePackage) -> signature_verify.Verdict:
         return signature_verify.Verdict(signature_verify.STATE_INVALID)
 
 
-def _version_entry(db: Session, package: ThemePackage) -> Dict[str, Any]:
+def _version_entry(package: ThemePackage, revocation: Optional[ThemeRevocation]) -> Dict[str, Any]:
     return {
         "packageId": str(package.id),
         "engines": (package.manifest or {}).get("engines"),
         "compatible": is_compatible(package),
-        "revoked": revocation_body(revocation_of(db, package)),
+        "revoked": revocation_body(revocation),
         "signature": signature_verdict(package).view(),
         "createdAt": None if package.created_at is None else package.created_at.isoformat(),
     }
@@ -325,8 +337,11 @@ def installed_state(
     }
 
 
-def listing_summary(db: Session, workspace_id: UUID, versions: Sequence[ThemePackage]) -> Dict[str, Any]:
-    """One card of the Themes tab: the newest version this host runs (else the newest one)."""
+def listing_summary(
+    db: Session, workspace_id: UUID, versions: Sequence[ThemePackage], revoked: Revocations,
+) -> Dict[str, Any]:
+    """One card of the Themes tab: the newest version this host runs (else the newest one). ``revoked`` holds
+    each version's live revocation (``revocations_of``)."""
     latest = newest_compatible(versions)
     shown = latest or versions[0]
     manifest = shown.manifest or {}
@@ -345,7 +360,7 @@ def listing_summary(db: Session, workspace_id: UUID, versions: Sequence[ThemePac
         "pricing": manifest.get("pricing") or FREE_LABEL,
         "cover": cover_url(shown, WEB_PREVIEWS),
         "phoneCover": cover_url(shown, PHONE_PREVIEWS),
-        "revoked": revocation_body(revocation_of(db, shown)),
+        "revoked": revocation_body(revoked[shown.id]),
         "installed": installed_state(db, workspace_id, shown.theme_id, latest),
         "source": shown.source,
     }
@@ -353,7 +368,8 @@ def listing_summary(db: Session, workspace_id: UUID, versions: Sequence[ThemePac
 
 def list_listings(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
     """Every listing, by theme id."""
-    return [listing_summary(db, workspace_id, versions) for versions in all_listings(db).values()]
+    listed, revoked = _listings_and_revocations(db)
+    return [listing_summary(db, workspace_id, versions, revoked) for versions in listed.values()]
 
 
 def _versions_or_404(db: Session, listing_id: str) -> List[ThemePackage]:
@@ -367,7 +383,8 @@ def _versions_or_404(db: Session, listing_id: str) -> List[ThemePackage]:
 def listing_detail(db: Session, workspace_id: UUID, listing_id: str) -> Dict[str, Any]:
     """The detail page: the card, previews per preset, docs, layout facts and the versions map."""
     versions = _versions_or_404(db, listing_id)
-    summary = listing_summary(db, workspace_id, versions)
+    revoked = revocations_of(db, versions)
+    summary = listing_summary(db, workspace_id, versions, revoked)
     shown = next(row for row in versions if str(row.id) == summary["packageId"])
     manifest = shown.manifest or {}
     latest = newest_compatible(versions)
@@ -382,7 +399,7 @@ def listing_detail(db: Session, workspace_id: UUID, listing_id: str) -> Dict[str
         "pages": sorted((manifest.get("pages") or {}).keys()),
         "routes": list(manifest.get("routes") or []),
         "latest": None if latest is None else latest.version,
-        "versions": {row.version: _version_entry(db, row) for row in versions},
+        "versions": {row.version: _version_entry(row, revoked[row.id]) for row in versions},
     }
 
 

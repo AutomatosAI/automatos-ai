@@ -20,6 +20,8 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+ZIP_SIGNATURE = b"PK\x03\x04"
+
 # Sentinel prefixes returned by extract_text when it could not produce real
 # document text. Callers MUST test with is_extraction_failure() rather than
 # sniffing for a leading "[" — a markdown file legitimately opens with one
@@ -60,7 +62,7 @@ def extract_text(
     """
     try:
         if mime == "application/pdf":
-            text = _extract_pdf(content)
+            text = _extract_pdf(content, max_chars)
         elif mime in (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/msword",
@@ -81,11 +83,9 @@ def extract_text(
         ):
             text = _extract_text_file(content)
         else:
-            # Unknown format — try as text, fall back to placeholder
-            try:
-                text = content.decode("utf-8", errors="replace")
-            except Exception:
-                text = f"[Binary file: {filename}]"
+            # Unknown format — read as text, unless its bytes are no text at all
+            text = (f"[Binary file: {filename}]" if _is_binary(content)
+                    else content.decode("utf-8", errors="replace"))
 
         # Truncate if needed
         if max_chars and len(text) > max_chars:
@@ -98,8 +98,13 @@ def extract_text(
         return f"[Extraction failed for {filename}: {e}]"
 
 
-def _extract_pdf(content: bytes) -> str:
-    """Extract text from PDF using pdfplumber."""
+def _is_binary(content: bytes) -> bool:
+    """True for a zip (which most office formats are inside) and for bytes holding a NUL."""
+    return content.startswith(ZIP_SIGNATURE) or b"\x00" in content
+
+
+def _extract_pdf(content: bytes, max_chars: Optional[int] = None) -> str:
+    """Extract text from PDF using pdfplumber, page by page until there is more than ``max_chars``."""
     try:
         import pdfplumber
     except ImportError:
@@ -107,11 +112,15 @@ def _extract_pdf(content: bytes) -> str:
         return "[PDF extraction requires pdfplumber]"
 
     text_parts = []
+    length = 0
     with pdfplumber.open(io.BytesIO(content)) as pdf:
         for i, page in enumerate(pdf.pages):
             page_text = page.extract_text() or ""
             if page_text.strip():
                 text_parts.append(f"--- Page {i + 1} ---\n{page_text}")
+                length += len(text_parts[-1])
+            if max_chars and length > max_chars:
+                break  # the caller cuts the text there, and says so
 
     if not text_parts:
         # PDF might be image-only — note this for the user

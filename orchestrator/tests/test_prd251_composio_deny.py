@@ -75,7 +75,7 @@ from tests.helpers_unreadable_settings import (  # noqa: E402
     settings_unreadable,
 )
 
-BILLING = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
+PURCHASE = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
 LINKEDIN_POST = "LINKEDIN_CREATE_LINKED_IN_POST"
 SHOPIFY_BULK = "SHOPIFY_BULK_QUERY_OPERATION"
 SHOPIFY_PROBE = "SHOPIFY_GET_SHOP_DETAILS"
@@ -168,7 +168,7 @@ def _client(sdk):
     return client
 
 
-def _assert_blocked(message, slug=BILLING):
+def _assert_blocked(message, slug=PURCHASE):
     assert message.startswith(BLOCKED), message
     assert slug in message
 
@@ -280,28 +280,28 @@ def test_removing_the_slug_from_the_setting_unblocks_it_within_one_ttl_with_no_r
     sdk = _sdk()
     client = _client(sdk)
 
-    blocked = client.execute_action(BILLING, {}, "entity-1")
+    blocked = client.execute_action(PURCHASE, {}, "entity-1")
     assert blocked["success"] is False and blocked["error_type"] == "action_denied"
     _assert_blocked(blocked["error"])
     sdk.tools.execute.assert_not_called()
 
-    _set_denied(settings_db, [slug for slug in D16 if slug != BILLING])
+    _set_denied(settings_db, [slug for slug in D16 if slug != PURCHASE])
 
-    still_cached = client.execute_action(BILLING, {}, "entity-1")  # within the TTL the cached list answers
+    still_cached = client.execute_action(PURCHASE, {}, "entity-1")  # within the TTL the cached list answers
     assert still_cached["error_type"] == "action_denied"
     sdk.tools.execute.assert_not_called()
 
     clock[0] += config_module.config.COMPOSIO_DENY_LIST_CACHE_TTL_SECONDS + 1
-    allowed = client.execute_action(BILLING, {}, "entity-1")  # same process, same client
+    allowed = client.execute_action(PURCHASE, {}, "entity-1")  # same process, same client
     assert allowed["success"] is True
     sdk.tools.execute.assert_called_once()
-    assert sdk.tools.execute.call_args.kwargs["slug"] == BILLING
+    assert sdk.tools.execute.call_args.kwargs["slug"] == PURCHASE
 
 
 @pytest.mark.parametrize("stored, asked", [
-    ([BILLING.lower()], BILLING),
-    ([BILLING], BILLING.lower()),
-    ([f"  {BILLING.title()} "], BILLING),
+    ([PURCHASE.lower()], PURCHASE),
+    ([PURCHASE], PURCHASE.lower()),
+    ([f"  {PURCHASE.title()} "], PURCHASE),
 ])
 def test_slug_matching_is_case_insensitive(settings_db, stored, asked):
     _set_denied(settings_db, stored)
@@ -316,7 +316,7 @@ def test_no_row_denies_nothing(monkeypatch):
     engine = _settings_engine()
     monkeypatch.setattr(database_mod, "SessionLocal", sessionmaker(bind=engine))
     try:
-        assert deny_list.composio_action_denial(BILLING) is None
+        assert deny_list.composio_action_denial(PURCHASE) is None
     finally:
         engine.dispose()
 
@@ -330,7 +330,7 @@ def test_a_malformed_list_fails_closed_for_every_action(settings_db, raw):
 
 def test_an_empty_list_denies_nothing(settings_db):
     _set_denied(settings_db, [])
-    assert deny_list.composio_action_denial(BILLING) is None
+    assert deny_list.composio_action_denial(PURCHASE) is None
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -345,8 +345,8 @@ def test_parse_denied_actions(raw, expected):
 
 
 def test_the_refusal_names_the_slug_and_the_reason(settings_db):
-    denial = deny_list.composio_action_denial(BILLING)
-    assert denial == BLOCKED + deny_list.DENIED_REASON.format(slug=BILLING)
+    denial = deny_list.composio_action_denial(PURCHASE)
+    assert denial == BLOCKED + deny_list.DENIED_REASON.format(slug=PURCHASE)
     assert "stay with a person" in denial
 
 
@@ -366,7 +366,7 @@ def unreadable_settings(request, monkeypatch):
         yield mode
 
 
-@pytest.mark.parametrize("slug", [BILLING, "SLACK_SEND_MESSAGE"])
+@pytest.mark.parametrize("slug", [PURCHASE, "SLACK_SEND_MESSAGE"])
 def test_a_read_that_cannot_complete_refuses_every_action_and_logs_at_error(unreadable_settings, monkeypatch, slug):
     logger = MagicMock(name="logger")
     monkeypatch.setattr(deny_list, "logger", logger)
@@ -381,7 +381,7 @@ def test_a_read_that_cannot_complete_refuses_every_action_and_logs_at_error(unre
 def test_the_composio_client_refuses_when_the_list_cannot_be_read(unreadable_settings):
     sdk = _sdk()
 
-    result = _client(sdk).execute_action(BILLING, {"amount": 100}, "entity-1")
+    result = _client(sdk).execute_action(PURCHASE, {"amount": 100}, "entity-1")
 
     assert result == {"success": False, "data": None, "error": READ_FAILED, "error_type": "action_denied"}
     sdk.tools.execute.assert_not_called()
@@ -394,11 +394,11 @@ async def test_the_agent_executor_refuses_when_the_list_cannot_be_read(unreadabl
     executor = ComposioToolExecutor(db=db, client=_client(sdk))
 
     result = await executor.execute(
-        action=BILLING, params={"amount": 100}, agent_id=1, workspace_id=uuid.uuid4(),
+        action=PURCHASE, params={"amount": 100}, agent_id=1, workspace_id=uuid.uuid4(),
     )
 
     assert result["success"] is False and result["error_type"] == "action_denied"
-    assert result["error"] == READ_FAILED and result["action"] == BILLING
+    assert result["error"] == READ_FAILED and result["action"] == PURCHASE
     db.query.assert_not_called()  # no access validation ran
     sdk.tools.execute.assert_not_called()
 
@@ -432,7 +432,7 @@ def test_the_strict_read_tells_no_row_from_a_failed_read_and_other_callers_keep_
 
 def test_the_composio_client_refuses_before_the_sdk(settings_db):
     sdk = _sdk()
-    result = _client(sdk).execute_action(BILLING.lower(), {"amount": 100}, "entity-1")
+    result = _client(sdk).execute_action(PURCHASE.lower(), {"amount": 100}, "entity-1")
     assert result == {"success": False, "data": None, "error": result["error"], "error_type": "action_denied"}
     _assert_blocked(result["error"])
     sdk.tools.execute.assert_not_called()
@@ -445,11 +445,11 @@ async def test_the_agent_executor_refuses_before_validation_uploads_or_the_sdk(s
     executor = ComposioToolExecutor(db=db, client=_client(sdk))
 
     result = await executor.execute(
-        action=BILLING.lower(), params={"amount": 100}, agent_id=1, workspace_id=uuid.uuid4(),
+        action=PURCHASE.lower(), params={"amount": 100}, agent_id=1, workspace_id=uuid.uuid4(),
     )
 
     assert result["success"] is False and result["error_type"] == "action_denied"
-    assert result["action"] == BILLING
+    assert result["action"] == PURCHASE
     _assert_blocked(result["error"])
     db.query.assert_not_called()  # no access validation ran
     sdk.tools.execute.assert_not_called()
@@ -535,11 +535,11 @@ async def test_the_agent_tool_paths_refuse(settings_db):
     ws = uuid.uuid4()
 
     per_action = await exec_composio.execute_composio_tool(
-        executor, SimpleNamespace(name=f"composio_{BILLING}", metadata={"action": BILLING}),
+        executor, SimpleNamespace(name=f"composio_{PURCHASE}", metadata={"action": PURCHASE}),
         {}, agent_id=1, workspace_id=ws,
     )
     meta_tool = await exec_composio.execute_composio_execute(
-        executor, "composio_execute", {"action": BILLING.lower(), "params": {}}, agent_id=1, workspace_id=ws,
+        executor, "composio_execute", {"action": PURCHASE.lower(), "params": {}}, agent_id=1, workspace_id=ws,
     )
 
     for result in (per_action, meta_tool):
@@ -548,8 +548,7 @@ async def test_the_agent_tool_paths_refuse(settings_db):
     sdk.tools.execute.assert_not_called()
 
 
-def test_the_tool_router_and_tool_service_paths_refuse(settings_db, monkeypatch):
-    from modules.tools.composio_tool_router import ComposioToolRouter
+def test_the_tool_service_path_refuses(settings_db, monkeypatch):
     import modules.tools.services.composio_tool_service as tool_service_mod
 
     sdk = _sdk()
@@ -557,14 +556,10 @@ def test_the_tool_router_and_tool_service_paths_refuse(settings_db, monkeypatch)
     monkeypatch.setattr(client_mod, "get_composio_client", lambda: client)
     monkeypatch.setattr(tool_service_mod, "get_composio_client", lambda: client)
 
-    routed = ComposioToolRouter(db_session=MagicMock(), workspace_id=uuid.uuid4(), assigned_apps=[]).execute_tool(
-        BILLING, {}, entity_id="entity-1",
-    )
-    serviced = tool_service_mod.ComposioToolService(MagicMock()).execute_action(BILLING, {}, "entity-1")
+    serviced = tool_service_mod.ComposioToolService(MagicMock()).execute_action(PURCHASE, {}, "entity-1")
 
-    for result in (routed, serviced):
-        assert result["success"] is False
-        _assert_blocked(result["error"])
+    assert serviced["success"] is False
+    _assert_blocked(serviced["error"])
     sdk.tools.execute.assert_not_called()
 
 
@@ -651,7 +646,7 @@ class _Playbook:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name, tool_args, denied", [
-    (BILLING, {"amount": 100}, None),
+    (PURCHASE, {"amount": 100}, None),
     (LINKEDIN_POST, {"text": "hi", "images": ["/workspace/a.png"]}, [LINKEDIN_POST]),
 ])
 async def test_a_playbook_step_refuses_before_dedup_linkedin_uploads_or_the_spine(
@@ -754,7 +749,7 @@ async def test_the_cloud_file_rest_download_refuses_before_any_request(settings_
     downloader._get_entity_id = MagicMock(name="_get_entity_id")
 
     with pytest.raises(RuntimeError) as refused:
-        await downloader._execute_via_rest_api(BILLING, "higgsfield_mcp", {}, uuid.uuid4())
+        await downloader._execute_via_rest_api(PURCHASE, "higgsfield_mcp", {}, uuid.uuid4())
 
     _assert_blocked(str(refused.value))
     http.assert_not_called()
@@ -769,7 +764,7 @@ async def test_the_v2_api_service_refuses_before_the_http_call(settings_db):
     service._client = MagicMock(name="httpx")
     service._client.post = AsyncMock(name="post")
 
-    result = await service.execute_action("entity-1", BILLING, {})
+    result = await service.execute_action("entity-1", PURCHASE, {})
 
     assert result["success"] is False and result["error_type"] == "action_denied"
     _assert_blocked(result["error"])
@@ -788,8 +783,8 @@ _REST_EXECUTE = re.compile(r"/tools/execute/|/actions/\{[^}]*\}/execute")
 # Every detection below needs one of these tokens in the file's text, so a file
 # without any of them cannot hold a site — only candidates are parsed (a full
 # parse of all ~900 files overran CI's 60 s per-test timeout).
-_CANDIDATE = re.compile(r"tools\s*\.\s*execute|execute_action|execute_linkedin_image_post|_initialize_image_upload|/execute")
-_LINKEDIN_DIRECT = {"execute_linkedin_image_post", "_initialize_image_upload"}
+_CANDIDATE = re.compile(r"tools\s*\.\s*execute|execute_action|execute_linkedin_image_post|_start_image_upload|/execute")
+_LINKEDIN_DIRECT = {"execute_linkedin_image_post", "_start_image_upload"}
 _LINKEDIN_MODULE = "core/composio/linkedin_image_workaround.py"
 
 # Sites that execute (SDK tools.execute, a Composio REST URL, the LinkedIn direct
@@ -807,7 +802,6 @@ DIRECT = {
 # Sites that run an action only through ComposioClient.execute_action (DIRECT).
 VIA_CLIENT = {
     ("api/workspace_github.py", "list_github_repos"),
-    ("modules/tools/composio_tool_router.py", "ComposioToolRouter.execute_tool"),
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"),
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"),
 }

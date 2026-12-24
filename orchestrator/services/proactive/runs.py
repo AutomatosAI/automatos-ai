@@ -8,7 +8,8 @@ agent's (``agent_check_in``). PRD-268 W3: a follow-up firing (``follow_up``, Aut
 
 ``error_class`` holds what stopped a run: for an ``error`` the error's class (the streak's,
 US-C05, or ``cost_ceiling``); for a skip, the check that refused it (``switched_off``,
-``no_addressee``, ``paused``, ``trial_only``, ``spend_ceiling`` or the cap's name).
+``no_addressee``, ``paused``, ``trial_only``, ``spend_ceiling``, ``spending_limit`` or the
+cap's name).
 
 The runner reads back where a check-in's window starts (its last successful run of the same
 kind, ``modules.proactive.window``), the check-ins that reached the model in the last day

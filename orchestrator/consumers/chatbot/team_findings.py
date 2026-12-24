@@ -27,6 +27,7 @@ or not ("Show me the Taunton quote."): ``named_work_note``, one note after this 
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import re
@@ -74,13 +75,14 @@ def findings_note(findings: List[Dict[str, Any]], asked: bool) -> str:
     return "\n".join([NOTE_HEAD, *rows, NOTE_RULE, *([ASKED_RULE] if asked else [])])
 
 
-def _read(chat: Any, latest_text: str) -> Optional[List[Dict[str, Any]]]:
-    """The cards that answer, read in a savepoint; None when the board can't be read."""
+def _read(workspace_id: Any, latest_text: str) -> Optional[List[Dict[str, Any]]]:
+    """The cards that answer, read on a session of their own; None when the board can't be read.
+    Blocking: run in a thread."""
+    from core.jobs.worker import on_own_session
     from services.team_findings import team_findings
 
     try:
-        with chat.db.begin_nested():
-            return team_findings(chat.db, chat.workspace_id, latest_text)
+        return on_own_session(team_findings, workspace_id, latest_text)
     except Exception:
         logger.exception("[F317] the team's findings could not be read for this turn")
         return None
@@ -103,12 +105,13 @@ def _wanted(chat: Any, latest_text: str) -> bool:
     return is_question(latest_text) or asks_what_the_team_found(latest_text)
 
 
-def reads_the_team(chat: Any, latest_text: str, prefetched: List[Any]) -> tuple:
-    """For a question: (the note, or None; the frames to yield). The read goes in ``prefetched``."""
+async def reads_the_team(chat: Any, latest_text: str, prefetched: List[Any]) -> tuple:
+    """For a question: (the note, or None; the frames to yield). The board is read off the event loop,
+    and the read goes in ``prefetched``."""
     if not _wanted(chat, latest_text):
         return None, []
     started = time.monotonic()
-    findings = _read(chat, latest_text)
+    findings = await asyncio.to_thread(_read, chat.workspace_id, latest_text)
     asked = asks_what_the_team_found(latest_text)
     if findings is None or not (findings or asked):
         return None, []
@@ -130,8 +133,8 @@ def reads_what_the_team_found(retrieval_first: Turn) -> Turn:
     @functools.wraps(retrieval_first)
     async def wrapped(chat: Any, latest_text: str, llm_messages: List[Dict[str, Any]], agent_runtime: Any,
                       chat_id: str, prefetched: List[Any]) -> AsyncGenerator[Any, None]:
-        note, frames = reads_the_team(chat, latest_text, prefetched)
-        named = reads_the_named_work(chat, latest_text, prefetched, already=note or "")
+        note, frames = await reads_the_team(chat, latest_text, prefetched)
+        named = await reads_the_named_work(chat, latest_text, prefetched, already=note or "")
         for frame in frames:
             yield frame
         async for frame in retrieval_first(chat, latest_text, llm_messages, agent_runtime, chat_id, prefetched):

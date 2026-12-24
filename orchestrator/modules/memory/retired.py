@@ -79,7 +79,6 @@ async def retire(workspace_id: Any, rows: List[Dict[str, Any]], replaced_by: str
     namespace = service.namespace(str(workspace_id)).resolve(None)
     retired = await service._durable.retire(namespace, rows, replaced_by)
     if retired:
-        await service._invalidate_search_cache(str(workspace_id))   # a cached recall must not bring it back
         logger.info("[N15-9] retired %d replaced memor(ies) in workspace %s", len(retired), workspace_id)
     return retired
 

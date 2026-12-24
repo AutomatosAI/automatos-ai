@@ -92,14 +92,11 @@ def test_fbt_integrity_clean_and_unknown_states():
 
 
 def _patch_tile_graph(monkeypatch, graph):
-    """Point the tile's lazy GraphifyService at a fixed graph."""
-    import modules.knowledge.graph_service as graph_service_mod
+    """Have the shared graph service answer the tile with a fixed graph."""
+    async def _load(_workspace_id):
+        return graph
 
-    class _StubService:
-        async def load_graph(self, _workspace_id):
-            return graph
-
-    monkeypatch.setattr(graph_service_mod, "GraphifyService", _StubService)
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service", lambda: SimpleNamespace(load_graph=_load))
 
 
 @pytest.mark.asyncio
@@ -218,6 +215,7 @@ async def test_fbt_integrity_clean_after_resync(monkeypatch):
     }
 
     # And the Commerce tile reads the same clean state.
+    monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service", lambda: svc)
     tile = await get_commerce_integrity(
         ctx=SimpleNamespace(workspace_id=workspace_id), db=db
     )

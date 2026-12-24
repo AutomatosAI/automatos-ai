@@ -239,13 +239,15 @@ def _current_settler(expected_rev: Optional[Tuple[bool, Any]]) -> Callable[..., 
 def build_feed_updates(
     db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed], now: datetime
 ) -> List[Dict[str, Any]]:
-    """Build per-feed A2UI 1.0 ``updateDataModel`` patches at ``/feeds/<key>`` (never clobbers sibling feeds)."""
+    """Build per-feed A2UI 1.0 ``updateDataModel`` patches at ``/feeds/<key>`` (never clobbers sibling feeds). Reads
+    the rows of ``feeds`` alone: a run pushes one feed at a time, and a sibling's stored figures can be large."""
     rows_q = (
         db.query(DashboardFeedValue)
         .filter(
             DashboardFeedValue.workspace_id == workspace_id,
             DashboardFeedValue.dashboard_id == dashboard_id,
             DashboardFeedValue.feed_kind == KIND_DATASOURCE,
+            DashboardFeedValue.feed_key.in_([feed.key for feed in feeds]),
         )
         .all()
     )

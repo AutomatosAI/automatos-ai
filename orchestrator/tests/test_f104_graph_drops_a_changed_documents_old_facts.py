@@ -8,6 +8,7 @@ facts are removed before its new extraction is merged.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import networkx as nx
@@ -66,15 +67,21 @@ async def test_a_replaced_documents_new_facts_take_the_place_of_its_old_ones():
     }
     source = {"type": "document", "id": 716, "path": "christmas-box-2026.md", "text": "Christmas Box: £48",
               "team_access": [], "replaced": True}
-    with patch.object(svc, "_collect_sources", AsyncMock(return_value=[source])), patch(
+    export = AsyncMock()
+    with patch.object(svc._graphs, "current", AsyncMock(return_value=existing)), patch.object(
+        svc, "_collect_sources", AsyncMock(return_value=[source])), patch(
         "modules.knowledge.graph_extraction.extract_from_document", AsyncMock(return_value=new_version)
     ), patch("core.llm.create_llm_manager", return_value=MagicMock()), patch.object(
-        svc, "_export_graph", AsyncMock()
+        svc, "_export_graph", export
     ), patch.object(svc, "_write_json", AsyncMock()), patch.object(
         svc, "_snapshot_and_diff", AsyncMock(return_value=None)
-    ), patch.object(svc, "_write_build_report", AsyncMock()), patch.object(svc, "_prune_history", AsyncMock()):
+    ), patch.object(svc, "_write_build_report", AsyncMock()), patch.object(svc, "_prune_history", AsyncMock()), patch(
+        "modules.knowledge.graph_turns.turn_to_change", lambda _ws: nullcontext()
+    ), patch("modules.knowledge.deleted_documents.documents_kept", lambda _ws, numbers: set(numbers)):
         await svc._incremental_build("ws-1", existing, [{"type": "document", "id": 716}])
-    assert "price_45" not in existing
-    assert existing.has_edge("christmas_box", "price_48")
-    assert existing.nodes["price_48"][SOURCE_DOC_ATTR] == 716
-    assert existing.has_edge("christmas_box", "the_salt_loft")   # the other document's fact stays
+    published = export.await_args.args[1]
+    assert "price_45" not in published
+    assert published.has_edge("christmas_box", "price_48")
+    assert published.nodes["price_48"][SOURCE_DOC_ATTR] == 716
+    assert published.has_edge("christmas_box", "the_salt_loft")  # the other document's fact stays
+    assert "price_45" in existing                                # the readers' copy is not changed

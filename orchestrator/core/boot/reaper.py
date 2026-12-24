@@ -46,6 +46,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, FrozenSet, List, Optional, Union
 
 from config import config
+from core.boot.stuck_documents import reap_stuck_documents
 from core.models.business_profiles import BusinessProfile
 from core.models.core import BoardTask, RecipeExecution, WorkflowExecution
 from core.utils.exception_telemetry import record_error
@@ -478,6 +479,7 @@ async def reap_orphaned_runs(db, *, now: Optional[datetime] = None) -> int:
     reaped += await _run_surface(db, cutoff, now, "socials", _reap_social_publishes)
     # P251W1-RVW-3: the render minutes such a render still held against its quota.
     reaped += await _run_surface(db, cutoff, now, "media_render", _reap_render_reservations)
+    reaped += await _run_surface(db, cutoff, now, "documents", reap_stuck_documents)
 
     if reaped:
         logger.warning("Boot reaper: marked %d orphaned run(s) terminal", reaped)

@@ -311,6 +311,21 @@ def test_delivery_honors_chat_owned_by_the_owner(monkeypatch):
     assert state["saved_chat_id"] == str(own_chat.id)
 
 
+def test_the_notice_of_a_new_message_is_committed_by_the_post(monkeypatch):
+    """An open chat hears of the message only once the notice is committed, and not
+    every producer commits after its post."""
+    own_chat = types.SimpleNamespace(id=uuid.uuid4(), user_id=7)
+    db, _ = _wire_messenger(monkeypatch, owner_int=7, candidate_chat=own_chat)
+    order = []
+    monkeypatch.setattr("services.board_events.notify_chat_event", lambda _db, **kw: order.append("notice"))
+    db.commit.side_effect = lambda: order.append("commit")
+
+    cm.post_background_message(db, workspace_id=uuid.uuid4(), text="Mission complete", source={"origin": "watcher"},
+                               chat_id=str(own_chat.id), clerk_user_id="user_owner")
+
+    assert order == ["notice", "commit"]
+
+
 def test_delivery_no_owner_keeps_legacy_workspace_honor(monkeypatch):
     """Regression guard: a producer with NO resolvable owner (agent-created
     scheduled tasks, server-captured origin) keeps the legacy workspace-only

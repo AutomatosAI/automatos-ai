@@ -46,7 +46,7 @@ from api.agents import router as agents_router
 from api.agent_execute import router as agent_execute_router
 from api.end_user_memory import router as end_user_memory_router
 from api.jobs import router as jobs_router
-from core.jobs.worker import also_starts_the_job_worker
+from core.jobs.worker import also_starts_the_job_worker, stop_job_worker
 from api.run_callbacks import router as run_callbacks_router
 from api.partner_packs import router as partner_packs_router
 from api.workflows import router as workflows_router
@@ -176,13 +176,6 @@ from api.database_analytics import router as database_analytics_router  # PRD-21
 from api.document_generation import router as document_generation_router  # PRD-63: Document Generation
 from api.widget_workflows import router as widget_workflows_router  # US-014: Widget Workflow Control
 
-# Import Dashboard Integration (PRD-06)
-from api.dashboard_integration import (
-    register_dashboard_routes,
-    startup_dashboard,
-    shutdown_dashboard
-)
-
 # WebSocket manager removed - using AI SDK SSE streaming instead
 from core.observability.otel import (
     FASTAPI_TELEMETRY, instrument_app, instrument_libraries, with_tracing,
@@ -199,6 +192,8 @@ from core.monitoring.request_context import RequestContextMiddleware  # PRD-282 
 from core.monitoring.automatos_logging import setup_logging
 setup_logging(service="automatos-backend")
 logger = logging.getLogger(__name__)
+
+TOOL_SIGNAL_STOP_SECONDS = 5  # how long a shutdown waits for the queued tool signals to be written
 
 def _seed_social_starters_where_on() -> bool:
     """PRD-251B: a social starter that shipped after a workspace turned Socials on (the photo
@@ -397,7 +392,7 @@ def _trust_gate() -> None:
 
 async def _boot_phase_2_extensions(app_instance: "FastAPI") -> "DeferredInitResult":
     """
-    Phase 2: Extensions — dashboard, scheduler, channels.
+    Phase 2: Extensions — scheduler, dashboard telemetry.
 
     PRD-123 Pattern #2: Each extension is independently faulted.
     A single extension failure does not crash startup.
@@ -405,14 +400,6 @@ async def _boot_phase_2_extensions(app_instance: "FastAPI") -> "DeferredInitResu
     from core.models.bootstrap import DeferredInitResult
 
     result = DeferredInitResult()
-
-    # Initialize Dashboard Services (PRD-06)
-    try:
-        await startup_dashboard(app_instance)
-        result.dashboard_initialized = True
-        logger.info("Dashboard services initialized successfully")
-    except Exception as e:
-        logger.warning(f"Dashboard init failed (non-fatal): {e}")
 
     # PRD-276 §6.4: the process holding the scheduler lock (a Postgres advisory lock) runs the
     # unified scheduler and every scheduled service on it; the others wait to take over.
@@ -432,9 +419,10 @@ async def _boot_phase_2_extensions(app_instance: "FastAPI") -> "DeferredInitResu
     except Exception:
         logger.exception("DashboardTelemetryScheduler failed to start (non-fatal)")
 
-    # Mark remaining flags that don't have dedicated init yet
+    # Flags /health still answers with, whose parts need no start of their own
     result.skills_loaded = True
     result.tools_synced = True
+    result.dashboard_initialized = True
 
     return result
 
@@ -615,11 +603,12 @@ async def _stop_background_boot(app_instance: "FastAPI") -> None:
 
 async def _stop_board_dispatch(app_instance: "FastAPI") -> None:
     """PRD-161: stop the board dispatch loop at shutdown: its stop event, then a cancel.
+    It claims no more tickets; the runs it already launched are not waited for.
 
     The loop re-raises the cancel (services/board_dispatcher.py), and CancelledError
     is no Exception, so awaiting the task directly ended the lifespan's shutdown there
-    and ChannelManager and the dashboard services were never stopped. asyncio.wait
-    never raises the task's own outcome; a loop that had failed is logged instead.
+    and the steps after it never ran. asyncio.wait never raises the task's own
+    outcome; a loop that had failed is logged instead.
     """
     task = getattr(app_instance.state, "board_dispatch_task", None)
     if task is None:
@@ -634,6 +623,19 @@ async def _stop_board_dispatch(app_instance: "FastAPI") -> None:
     logger.info("Board dispatch loop stopped")
 
 
+async def _stop_tool_signal_recorder() -> None:
+    """Write the tool signals still queued. The shutdown waits TOOL_SIGNAL_STOP_SECONDS for it and no longer:
+    asyncio.wait, as stop() goes on past a cancel to write what is left."""
+    from modules.tools.discovery.signal_recorder import get_tool_signal_recorder
+
+    stopping = asyncio.create_task(get_tool_signal_recorder().stop())
+    done, _ = await asyncio.wait({stopping}, timeout=TOOL_SIGNAL_STOP_SECONDS)
+    if not done:
+        logger.warning("Tool signal recorder did not stop in time")
+    elif stopping.exception() is not None:
+        logger.error("Tool signal recorder did not stop cleanly", exc_info=stopping.exception())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -643,8 +645,8 @@ async def lifespan(app: FastAPI):
     Phase 1: Core (DB, seeds) — must succeed.
     Trust Gate: Verify DB reachable + config valid.
     Then the lifespan yields and uvicorn listens (PRD-262 US-034): /health answers.
-    The starters, the Composio catalogue, Phase 2 extensions (dashboard, scheduler,
-    channels; independently faulted) and board dispatch run as one background task,
+    The starters, the Composio catalogue, Phase 2 extensions (scheduler, channels;
+    independently faulted) and board dispatch run as one background task,
     which sets app.state.ready, so /health/ready 200, once all of them finished.
     """
     from core.models.bootstrap import BootstrapReport
@@ -716,6 +718,8 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Shutting down Automatos AI API Server...")
     await _stop_background_boot(app)
+    await _stop_board_dispatch(app)  # at once, and first: no ticket is claimed while the running jobs are waited for
+    await stop_job_worker(app)  # early, so no job is claimed while the steps below run
     await health_dependencies.stop(app.state)
 
     _watchdog = getattr(app.state, "loop_watchdog", None)
@@ -738,7 +742,8 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
 
-    await _stop_board_dispatch(app)
+    # After the wait for the jobs, whose signals it writes. A board run still going is not waited for, nor its signals.
+    await _stop_tool_signal_recorder()
 
     try:
         from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
@@ -746,10 +751,6 @@ async def lifespan(app: FastAPI):
         await get_dashboard_telemetry_scheduler().stop()
     except Exception:
         logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
-
-    # Shutdown Dashboard Services (PRD-06)
-    await shutdown_dashboard(app)
-    logger.info("Dashboard services shutdown complete")
 
 # Create FastAPI app with enhanced documentation
 app = FastAPI(
@@ -1193,9 +1194,6 @@ try:
     logger.info("Loki log query API enabled at /api/logs/query")
 except Exception as e:
     logger.warning(f"Loki log query API disabled: {e}")
-
-# Register Dashboard Routes (PRD-06)
-register_dashboard_routes(app)
 
 # PRD-274 W1: the routes a server key reaches limit per IP inside their gate, after it knows who calls.
 from core.auth.server_key_ip_limit import exempt_server_key_routes  # noqa: E402

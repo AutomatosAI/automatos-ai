@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 PAUSED_TEXT = ("Paused: the AI provider's account ran out of credit. Nothing is lost: top up the provider "
                "account, then press Resume to carry on from the step it stopped at.")
+REPEATS_ON_RESUME = ("The step had already made changes, and pressing Resume runs it from its beginning, so check "
+                     "what it did first.")
+PAUSED_AFTER_ACTING = f"{PAUSED_TEXT} {REPEATS_ON_RESUME}"
 QUEUED_AGAIN = "Out of AI credit: queued again with its attempt unspent; the mission is paused"
 RESUME_OR_CANCEL = "Press Resume to run the step again when the limit allows it, or cancel the mission."
 QUEUED_AT_LIMIT = "At the workspace's spending limit: queued again with its attempt unspent; the mission is paused"
@@ -76,7 +79,8 @@ def _stop_of(result: Any, task: Any) -> Optional[_Stop]:
     if stopped_by_limit(result):
         return _at_the_limit(result, stops_of(task.output_metadata))
     if ran_out_of_credit(result):
-        return _Stop(StopReason.OUT_OF_CREDIT.value, PAUSED_TEXT, OUT_OF_CREDIT_TEXT, QUEUED_AGAIN,
+        detail = PAUSED_AFTER_ACTING if result.get("stopped_part_way") else PAUSED_TEXT
+        return _Stop(StopReason.OUT_OF_CREDIT.value, detail, OUT_OF_CREDIT_TEXT, QUEUED_AGAIN,
                      "Out of AI credit: mission paused")
     return None
 
@@ -122,12 +126,17 @@ def _queue_again(db: Session, task: Any, stop: _Stop) -> None:
                     actor_id=str(agent_id or "unknown"), reason=stop.queued)
 
 
-def _now_a_person_decides(run: Any, stop: _Stop) -> bool:
-    """The limit paused the Mission at another step, to resume by itself, and this step is one a person restarts."""
+def _the_person_must_know_more(run: Any, stop: _Stop) -> bool:
+    """Another step paused the Mission first, and this one changes what its card must say: the limit's pause would
+    end by itself and this step (one a limit stopped, or one the credit stopped after it had acted) is one a person
+    restarts, or the credit's says nothing of a step that had acted."""
     from core.models.orchestration_enums import RunState, StopReason
 
-    return (run.state == RunState.PAUSED.value and run.stop_reason == StopReason.SPENDING_LIMIT.value
-            and stop.reason == StopReason.SPENDING_LIMIT_ASKS.value)
+    if run.state != RunState.PAUSED.value:
+        return False
+    if run.stop_reason == StopReason.SPENDING_LIMIT.value:
+        return stop.reason == StopReason.SPENDING_LIMIT_ASKS.value or stop.detail == PAUSED_AFTER_ACTING
+    return run.stop_detail == PAUSED_TEXT and stop.detail == PAUSED_AFTER_ACTING
 
 
 def _pause(db: Session, task: Any, stop: _Stop) -> None:
@@ -138,7 +147,7 @@ def _pause(db: Session, task: Any, stop: _Stop) -> None:
     from services.orchestration_state import transition_run
 
     run = db.query(OrchestrationRun).filter(OrchestrationRun.id == task.run_id).first()
-    if run is not None and _now_a_person_decides(run, stop):
+    if run is not None and _the_person_must_know_more(run, stop):
         run.stop_reason, run.stop_detail = stop.reason, stop.detail
         db.flush()
         sync_mission_board_status(db, run)
@@ -151,4 +160,4 @@ def _pause(db: Session, task: Any, stop: _Stop) -> None:
     logger.warning("[coordinator] run %s paused: %s (task %s queued again)", run.id, stop.reason, task.id)
 
 
-__all__ = ["PAUSED_TEXT", "pauses_when_credit_runs_out", "ran_out_of_credit"]
+__all__ = ["PAUSED_TEXT", "REPEATS_ON_RESUME", "pauses_when_credit_runs_out", "ran_out_of_credit"]

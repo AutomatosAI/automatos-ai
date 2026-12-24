@@ -22,8 +22,9 @@ class _SortedSets:
     async def time(self):
         return int(self.clock.now), 0
 
-    async def zadd(self, key, scores):
-        self.scores.setdefault(key, {}).update(scores)
+    async def zadd(self, key, scores, gt=False):
+        held = self.scores.setdefault(key, {})
+        held.update({m: max(s, held.get(m, s)) if gt else s for m, s in scores.items()})
 
     async def zremrangebyscore(self, key, _low, high):
         self.scores[key] = {m: s for m, s in self.scores.get(key, {}).items() if s > high}
@@ -78,3 +79,13 @@ async def test_hosts_whose_clocks_differ_agree_on_when_a_lease_ends(shared):
     shared.clock.host_ahead = 0.0
     shared.clock.now += 46
     assert await shared.two.active_viewer_dashboard_ids_async() == set()
+
+
+@pytest.mark.asyncio
+async def test_a_write_held_up_on_its_way_does_not_shorten_a_later_lease(shared):
+    workspace, dashboard = uuid4(), uuid4()
+    await shared.one.refresh_viewer_lease_async(workspace, dashboard)
+    shared.clock.now -= 20  # the other process read the time 20 seconds earlier, and its write arrives only now
+    await shared.two.refresh_viewer_lease_async(workspace, dashboard)
+    shared.clock.now += 50  # past the end of the held-up lease, inside the later one
+    assert await shared.one.active_viewer_dashboard_ids_async() == {dashboard}

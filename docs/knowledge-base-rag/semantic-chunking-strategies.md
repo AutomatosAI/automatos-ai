@@ -98,7 +98,7 @@ Sources:
 
 The default `DocumentProcessor` configuration sets both the recursive text splitter and the Python code splitter to `chunk_size=1000` and `chunk_overlap=200` [orchestrator/modules/rag/ingestion/manager.py:159-166](). For the recursive splitter, the length function is `len`, so these values are character-based in that configuration [orchestrator/modules/rag/ingestion/manager.py:159-162]().
 
-Separately, the RAG configuration model defines `chunk_size`, `min_chunk_size`, and `max_chunk_size` fields [orchestrator/modules/rag/service.py:162-168](). These settings are distinct configuration surfaces: the shown `DocumentProcessor` constructor establishes its own splitter defaults.
+Separately, the RAG configuration model defines a `chunk_size` field [orchestrator/modules/rag/service.py:162-168](). Ingestion does not read it: the `DocumentProcessor` constructor sets its own splitter sizes.
 
 | Setting | Shown default or behavior | Code location |
 |---|---|---|
@@ -106,7 +106,7 @@ Separately, the RAG configuration model defines `chunk_size`, `min_chunk_size`, 
 | Recursive text splitter overlap | 200 | [orchestrator/modules/rag/ingestion/manager.py:159-162]() |
 | Python code splitter size | 1,000 | [orchestrator/modules/rag/ingestion/manager.py:163-166]() |
 | Python code splitter overlap | 200 | [orchestrator/modules/rag/ingestion/manager.py:163-166]() |
-| RAG configuration size fields | `chunk_size`, `min_chunk_size`, `max_chunk_size` | [orchestrator/modules/rag/service.py:162-168]() |
+| RAG configuration size field | `chunk_size` | [orchestrator/modules/rag/service.py:162-168]() |
 
 Sources:
 - [orchestrator/modules/rag/ingestion/manager.py:159-166]()

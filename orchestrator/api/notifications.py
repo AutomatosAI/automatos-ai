@@ -260,21 +260,31 @@ def _bulk_update_preferences_validate(payload: PreferenceBulkUpdateRequest) -> N
             )
 
 
+def _connection_ids(payload: PreferenceBulkUpdateRequest) -> set:
+    """The channel connections the rows name, each in its one written form; 400 for a value that is no id."""
+    named = {p.channel_connection_id for p in payload.preferences if p.channel_connection_id}
+    ids = set()
+    for value in named:
+        try:
+            ids.add(str(UUID(value)))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"channel_connection_id is not a valid id: {value}") from exc
+    return ids
+
+
 def _bulk_update_preferences_check_connections(
     db: Session, ctx: RequestContext, payload: PreferenceBulkUpdateRequest
 ) -> None:
     """400 unless every referenced channel_connection_id belongs to this workspace."""
     # Validate any referenced channel_connection_id belongs to this workspace
-    referenced_connections = {
-        p.channel_connection_id for p in payload.preferences if p.channel_connection_id
-    }
+    referenced_connections = _connection_ids(payload)
     if referenced_connections:
         try:
             valid_rows = db.execute(
                 text(
                     "SELECT id FROM channel_connections "
                     "WHERE workspace_id = :ws_id "
-                    "  AND id = ANY(:ids)"
+                    "  AND id = ANY(CAST(:ids AS uuid[]))"
                 ),
                 {
                     "ws_id": str(ctx.workspace_id),

@@ -7,7 +7,8 @@
   field is never a filter or a sort (D36), so a cursor only ever holds a value a reader may see.
 * ``list_records`` pages with a keyset on (the sort value, the id) and an opaque cursor, so a page never skips
   or repeats a record however the list changes in between. A record with no value in the sorted field comes
-  after every record with one, in either order. A ``number`` sorts as a number (a stored value that is no longer
+  after every record with one, in either order; ``created_at`` always has one, so that list is read straight from
+  the index on it. A ``number`` sorts as a number (a stored value that is no longer
   a number counts as none); ``date`` and ``datetime`` sort as their text, which is time order (a ``datetime``
   is stored in UTC in one fixed form, ``fields.utc_text``).
 * A filter is an equality, as JSON containment on the data column (``@>``).
@@ -188,14 +189,18 @@ def _sort_key(record_type: RecordType, sort: str) -> Tuple[Any, str]:
     return element.astext, KEY_TEXT
 
 
-def _after(key: Any, cursor: _Cursor, descending: bool) -> Any:
-    """The records after ``cursor`` in the list's order: (has no value, the value, the id)."""
+def _after(key: Any, cursor: _Cursor, descending: bool, always_set: bool) -> Any:
+    """The records after ``cursor`` in the list's order: (has no value, the value, the id). A key that is
+    ``always_set`` (the record's own time) is bounded by the cursor's value alone, so the index can start there."""
     def beyond(left: Any, right: Any) -> Any:
         return left < right if descending else left > right
 
     id_beyond = beyond(ModuleRecord.id, cursor.record_id)
     if cursor.key is None:  # among the records with no value, which come last in either order
         return and_(key.is_(None), id_beyond)
+    if always_set:
+        up_to = key <= cursor.key if descending else key >= cursor.key
+        return and_(up_to, or_(beyond(key, cursor.key), id_beyond))
     return or_(key.is_(None), beyond(key, cursor.key), and_(key == cursor.key, id_beyond))
 
 
@@ -204,10 +209,12 @@ def list_records(db: Session, workspace_id: Any, module_id: str, record_type: Re
     ``RecordRefused("data")`` for a cursor this list did not give."""
     key, kind = _sort_key(record_type, query.sort)
     rows = db.query(ModuleRecord, key).filter(*_conditions(workspace_id, module_id, record_type.name, query.where))
+    always_set = query.sort == SORT_CREATED  # a NOT NULL column: no record of the list is without it
     if query.cursor is not None:
-        rows = rows.filter(_after(key, _read_cursor(query, kind), query.descending))
+        rows = rows.filter(_after(key, _read_cursor(query, kind), query.descending, always_set))
     direction = (lambda term: term.desc()) if query.descending else (lambda term: term.asc())
-    rows = rows.order_by(case((key.is_(None), 1), else_=0), direction(key), direction(ModuleRecord.id))
+    without_a_value_last = [] if always_set else [case((key.is_(None), 1), else_=0)]
+    rows = rows.order_by(*without_a_value_last, direction(key), direction(ModuleRecord.id))
     found = rows.limit(query.limit + 1).all()
     page = found[:query.limit]
     more = len(found) > query.limit

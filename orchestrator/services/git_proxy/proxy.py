@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from core.credentials.drivers.audit import DriverAuditError, record_driver_audit
 from core.credentials.drivers.github_app import GitHubAppError, mint_installation_token
-from core.credentials.encryption import get_encryption_service
 from core.models.credentials import Credential
 from core.models.sandbox_git_grants import SandboxGitGrant
 from core.security import web_access
@@ -31,6 +30,9 @@ from services.git_proxy.pktline import (
 logger = logging.getLogger(__name__)
 
 UPSTREAM_TIMEOUT_SECONDS = 120.0
+# The most a clone or fetch may stream. Its own limit, apart from the one on what a client sends: a repository's pack
+# is far larger than any request, and no worker ever holds it whole.
+MAX_PACK_BYTES = 2 * 1024 * 1024 * 1024
 ALLOWED_SERVICES = frozenset({"git-upload-pack", "git-receive-pack"})
 
 
@@ -47,6 +49,34 @@ class UpstreamResult:
     status_code: int
     content_type: str
     body: bytes
+
+
+@dataclass(frozen=True)
+class UpstreamStream:
+    """An upstream answer passed on as it arrives. Reading ``chunks`` to its end, or closing it part way, lets the
+    upstream connection go."""
+
+    status_code: int
+    content_type: str
+    chunks: AsyncIterator[bytes]
+
+
+@dataclass(frozen=True)
+class _Upstream:
+    """An open upstream answer, its body unread, and the client that holds its connection."""
+
+    client: httpx.AsyncClient
+    response: httpx.Response
+
+    @property
+    def content_type(self) -> str:
+        return self.response.headers.get("content-type", "application/octet-stream")
+
+    async def aclose(self) -> None:
+        try:
+            await self.response.aclose()
+        finally:
+            await self.client.aclose()
 
 
 def _derive_git_web_base(api_base_url: Optional[str]) -> str:
@@ -149,6 +179,48 @@ async def _read_response_capped(resp: httpx.Response, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+def _upstream_headers(token: str, headers: Dict[str, str]) -> Dict[str, str]:
+    """The headers sent upstream: the minted token and the few of the client's that Git needs."""
+    named = (("content-type", "Content-Type"), ("accept", "Accept"), ("git-protocol", "Git-Protocol"))
+    return {
+        "Authorization": _basic_auth_header(token),
+        "User-Agent": headers.get("user-agent") or "Automatos-GitProxy/1.0",
+        **{dst_key: headers[src_key] for src_key, dst_key in named if src_key in headers},
+    }
+
+
+async def _open_upstream(
+    method: str,
+    url: str,
+    *,
+    token: str,
+    headers: Dict[str, str],
+    body: Optional[bytes] = None,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> _Upstream:
+    """Send the request to the address the outbound policy checked, and return the answer with its body unread. The
+    caller closes it."""
+    sent = _upstream_headers(token, headers)
+    client_kwargs: Dict[str, Any] = {"timeout": UPSTREAM_TIMEOUT_SECONDS, "follow_redirects": False, "trust_env": False}
+    target = None
+    if transport is not None:
+        client_kwargs["transport"] = transport
+    else:
+        target = await web_access.resolve_outbound_async(url, purpose="git_proxy", enforce_switch=False)
+        if not target.ok:
+            raise GitProxyError(f"Git upstream host refused by outbound policy: {target.reason}", status_code=403)
+    client = httpx.AsyncClient(**client_kwargs)
+    try:
+        if target is None:
+            request = client.build_request(method, url, headers=sent, content=body)
+        else:
+            request = web_access.build_pinned_request(client, method, url, target, headers=sent, content=body)
+        return _Upstream(client, await client.send(request, stream=True))
+    except BaseException:  # a cancelled request included: its connection is not left open
+        await client.aclose()
+        raise
+
+
 async def _forward_upstream(
     method: str,
     url: str,
@@ -159,33 +231,35 @@ async def _forward_upstream(
     max_response_bytes: int = DEFAULT_MAX_BODY_BYTES,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> UpstreamResult:
-    upstream_headers = {
-        "Authorization": _basic_auth_header(token),
-        "User-Agent": headers.get("user-agent") or "Automatos-GitProxy/1.0",
-    }
-    for src_key, dst_key in (("content-type", "Content-Type"), ("accept", "Accept"), ("git-protocol", "Git-Protocol")):
-        if src_key in headers:
-            upstream_headers[dst_key] = headers[src_key]
+    upstream = await _open_upstream(method, url, token=token, headers=headers, body=body, transport=transport)
+    try:
+        data = await _read_response_capped(upstream.response, max_response_bytes)
+        return UpstreamResult(upstream.response.status_code, upstream.content_type, data)
+    finally:
+        await upstream.aclose()
 
-    client_kwargs: Dict[str, Any] = {"timeout": UPSTREAM_TIMEOUT_SECONDS, "follow_redirects": False, "trust_env": False}
-    if transport is not None:
-        client_kwargs["transport"] = transport
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            async with client.stream(method, url, headers=upstream_headers, content=body) as resp:
-                data = await _read_response_capped(resp, max_response_bytes)
-                return UpstreamResult(resp.status_code, resp.headers.get("content-type", "application/octet-stream"), data)
 
-    target = await web_access.resolve_outbound_async(url, purpose="git_proxy", enforce_switch=False)
-    if not target.ok:
-        raise GitProxyError(f"Git upstream host refused by outbound policy: {target.reason}", status_code=403)
-    async with httpx.AsyncClient(**client_kwargs) as client:
-        req = web_access.build_pinned_request(client, method, url, target, headers=upstream_headers, content=body)
-        resp = await client.send(req, stream=True)
-        try:
-            data = await _read_response_capped(resp, max_response_bytes)
-            return UpstreamResult(resp.status_code, resp.headers.get("content-type", "application/octet-stream"), data)
-        finally:
-            await resp.aclose()
+async def _passed_on(
+    db: Session, grant: SandboxGitGrant, upstream: _Upstream, max_bytes: int,
+) -> AsyncIterator[bytes]:
+    """The upstream body as it arrives, at most ``max_bytes`` of it. Past that, or when upstream fails, the stream
+    breaks off, which Git reports as a failed clone: its status line has been sent by then. The fetch was audited as
+    answered before its first byte, so one that breaks off is audited again, as failed."""
+    total = 0
+    try:
+        async for chunk in upstream.response.aiter_bytes():
+            total += len(chunk)
+            if total > max_bytes:
+                raise GitProxyError(f"Git upstream response exceeded {max_bytes} byte cap.", status_code=502)
+            yield chunk
+    except Exception as exc:
+        logger.exception("[git_proxy] a pack broke off after %d bytes", total)
+        _audit_proxy_event(db, grant, action="git_proxy_fetch", success=False,
+                           error_message=str(exc) or type(exc).__name__,
+                           metadata={"status": upstream.response.status_code})
+        raise
+    finally:
+        await upstream.aclose()
 
 
 async def handle_info_refs(
@@ -225,7 +299,16 @@ async def handle_info_refs(
     return res
 
 
-async def handle_upload_pack(
+def _decoded_request(raw_body: bytes, content_encoding: Optional[str], max_body_bytes: int) -> bytes:
+    try:
+        return decompress_body_capped(raw_body, content_encoding, max_bytes=max_body_bytes)
+    except PayloadTooLargeError as exc:
+        raise GitProxyError(str(exc), status_code=413) from exc
+    except PktLineError as exc:
+        raise GitProxyError(str(exc), status_code=400) from exc
+
+
+async def stream_upload_pack(
     db: Session,
     *,
     grant_id: str,
@@ -238,19 +321,18 @@ async def handle_upload_pack(
     git_protocol: Optional[str] = None,
     source_ip: Optional[str] = None,
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+    max_pack_bytes: int = MAX_PACK_BYTES,
     transport: Optional[httpx.AsyncBaseTransport] = None,
     token_transport: Optional[httpx.AsyncBaseTransport] = None,
-) -> UpstreamResult:
-    """Handle Smart-HTTP ``POST /git-upload-pack`` (clone/fetch), decoding optional gzip."""
+) -> UpstreamStream:
+    """Handle Smart-HTTP ``POST /git-upload-pack`` (clone/fetch), decoding optional gzip, the pack passed on as it
+    arrives. ``max_body_bytes`` limits the request, ``max_pack_bytes`` the pack. The fetch is audited once upstream
+    has answered and before any of the pack is passed on; one that cannot be audited passes nothing on. One whose
+    pack then breaks off is audited as failed too, on ``db``, which stays open until ``chunks`` ends."""
     grant = verify_git_grant(
         db, grant_id=grant_id, raw_token=raw_token, repo=f"{owner}/{repo}", require_write=False, source_ip=source_ip,
     )
-    try:
-        decoded_body = decompress_body_capped(raw_body, content_encoding, max_bytes=max_body_bytes)
-    except PayloadTooLargeError as exc:
-        raise GitProxyError(str(exc), status_code=413) from exc
-    except PktLineError as exc:
-        raise GitProxyError(str(exc), status_code=400) from exc
+    decoded_body = _decoded_request(raw_body, content_encoding, max_body_bytes)
     git_base, token = await _mint_upstream_auth(db, grant, write=False, transport=token_transport)
     headers = {
         "content-type": content_type or "application/x-git-upload-pack-request",
@@ -258,12 +340,18 @@ async def handle_upload_pack(
     }
     if git_protocol:
         headers["git-protocol"] = git_protocol
-    res = await _forward_upstream(
+    upstream = await _open_upstream(
         "POST", f"{git_base}/{grant.repo}.git/git-upload-pack",
-        token=token, headers=headers, body=decoded_body, max_response_bytes=max_body_bytes, transport=transport,
+        token=token, headers=headers, body=decoded_body, transport=transport,
     )
-    _audit_proxy_event(db, grant, action="git_proxy_fetch", success=200 <= res.status_code < 300, metadata={"status": res.status_code})
-    return res
+    status = upstream.response.status_code
+    try:
+        _audit_proxy_event(db, grant, action="git_proxy_fetch", success=200 <= status < 300,
+                           metadata={"status": status})
+    except Exception:
+        await upstream.aclose()
+        raise
+    return UpstreamStream(status, upstream.content_type, _passed_on(db, grant, upstream, max_pack_bytes))
 
 
 def _inspect_or_audit_refusal(

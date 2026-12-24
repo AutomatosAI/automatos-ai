@@ -5,7 +5,8 @@ The scheduler leader runs :func:`run_tick` every ``SOCIALS_PLAN_TICK_SECONDS``
 For each active plan of a workspace with Socials on, each due slot
 (``plans.due_slots``: its make time has come, its time has not, no post holds its key)
 is made, at most ``make.max_per_day`` a local day and ``SOCIALS_PLAN_MAX_SLOTS_PER_TICK``
-a tick:
+posts a tick, for every workspace together. A slot nothing can be made for (no channel, no
+topic) takes none of the tick's places, so it never holds another workspace's posts back:
 
 1. A channel it names must be connected and post its format, and the render it needs
    must fit the workspace's render minutes. Otherwise the slot is skipped and the
@@ -79,6 +80,8 @@ MADE, TAKEN, GONE, NO_TOPIC, SKIPPED, FAILED = "made", "taken", "gone", "no_topi
 WAITS = "waits_for_input"  # P256-FIX-SOC-2: the render refused the post; it waits for the owner as a draft
 # P256-FIX-SOC-5: the outcomes after which the slot's batch may be complete, so its notice is checked.
 TOUCHES_A_BATCH = (MADE, SKIPPED, WAITS, FAILED)
+# The outcomes that took a post's work, so they fill the tick (``SOCIALS_PLAN_MAX_SLOTS_PER_TICK``).
+FILLS_THE_TICK = (MADE, WAITS, FAILED)
 FILL_IN_NOTE = "Fill in {fields} before rendering."
 READY_NOTE = "Made from the plan's content bank: {topic}."
 # PRD-299: a topic a server key added (its created_by the key's sdk:<id>) is said in the post's first history line.
@@ -124,6 +127,22 @@ def _tell_once(db: Any, plan: SocialCampaign, event: tuple, title: str, now: dat
 # ── which slots ────────────────────────────────────────────────────────────
 
 
+def _with_topics(db: Any, plan: SocialCampaign, slots: List[plans.Slot]) -> List[plans.Slot]:
+    """``slots`` without those no unused topic of the plan suits, but for the first of each format,
+    whose turn tells the workspace so (``_tell_no_topic``): a dry bank costs a tick one slot's
+    work, not a month's."""
+    unused = topics.unused_topics(db, plan) if slots else []
+    kept: List[plans.Slot] = []
+    dry: Set[str] = set()
+    for slot in slots:
+        if not topics.fitting(unused, slot.format, slot.local_date):
+            if slot.format in dry:
+                continue
+            dry.add(slot.format)
+        kept.append(slot)
+    return kept
+
+
 def _plan_due(db: Any, plan: SocialCampaign, now: datetime) -> Tuple[List[plans.Slot], List[str]]:
     """The plan's slots to make now, within its daily cap, and (P256-FIX-SOC-5) the taken keys of its
     latest batch when that batch's moment has come and it is not announced yet (``batches.unannounced``),
@@ -137,12 +156,13 @@ def _plan_due(db: Any, plan: SocialCampaign, now: datetime) -> Tuple[List[plans.
         return [], []
     taken = plan_store.taken_keys(db, plan)
     if not batches.is_batched(plan):
-        return plans.within_daily_cap(plan, plans.due_slots(plan, now, taken), taken), []
-    return plans.within_daily_cap(plan, batches.due_slots(plan, now, taken), taken), batches.unannounced(plan, now, taken)
+        return _with_topics(db, plan, plans.within_daily_cap(plan, plans.due_slots(plan, now, taken), taken)), []
+    due = plans.within_daily_cap(plan, batches.due_slots(plan, now, taken), taken)
+    return _with_topics(db, plan, due), batches.unannounced(plan, now, taken)
 
 
 def collect_tick(now: datetime) -> Tuple[List[Tuple[UUID, str]], Dict[UUID, Set[str]]]:
-    """The (plan, slot key) pairs to make now, earliest first, at most a tick's worth; and, per plan,
+    """Every (plan, slot key) pair due now, earliest first (``run_tick`` stops at a tick's worth); and, per plan,
     the made keys of a batch whose moment came while nothing announced it (P256-FIX-SOC-5): a week
     whose only posts were made early is announced at its own moment."""
     db = _session()
@@ -154,14 +174,13 @@ def collect_tick(now: datetime) -> Tuple[List[Tuple[UUID, str]], Dict[UUID, Set[
             due += [(slot.at, plan.id, slot.key) for slot in slots]
             if made_early:
                 unannounced[plan.id] = set(made_early)
-        cap = int(config.SOCIALS_PLAN_MAX_SLOTS_PER_TICK)
-        return [(plan_id, key) for _at, plan_id, key in sorted(due)][:cap], unannounced
+        return [(plan_id, key) for _at, plan_id, key in sorted(due)], unannounced
     finally:
         db.close()
 
 
 def collect_due(now: datetime) -> List[Tuple[UUID, str]]:
-    """The (plan, slot key) pairs to make now, earliest first, at most a tick's worth."""
+    """Every (plan, slot key) pair due now, earliest first."""
     return collect_tick(now)[0]
 
 
@@ -568,9 +587,14 @@ async def run_tick(now: Optional[datetime] = None) -> Dict[str, int]:
     except Exception:  # noqa: BLE001 — the next tick tries again
         logger.exception("[Socials] the plan tick could not read its due slots")
         return outcomes
+    places = int(config.SOCIALS_PLAN_MAX_SLOTS_PER_TICK)
     for plan_id, key in due:
+        if places <= 0:
+            break
         outcome = await anyio.to_thread.run_sync(make_slot, plan_id, key, now)
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if outcome in FILLS_THE_TICK:
+            places -= 1
         if outcome == MADE:
             made[plan_id] = made.get(plan_id, 0) + 1
         if outcome in TOUCHES_A_BATCH:  # a post that waits, or failed, is not one waiting for approval

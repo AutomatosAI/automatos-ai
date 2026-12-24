@@ -160,28 +160,9 @@ def test_order_preserved_across_mixed_outcomes():
 
 
 # ---------------------------------------------------------------------------
-# The manager-side gate (source-level: no DB path to drive purely)
+# The gate's default (the manager's side of it, flag on and off, is in
+# test_an_ingest_never_holds_the_event_loop_or_a_connection.py)
 # ---------------------------------------------------------------------------
-
-def test_manager_gates_on_flag_and_annotates_before_embedding():
-    """The hook must be (a) gated by RAG_CONTEXTUAL_ANNOTATIONS_ENABLED — so
-    flag-off embeds raw chunks byte-identically — and (b) placed BEFORE
-    chunk_texts is built, so the annotated content is what gets embedded."""
-    manager_src = (
-        Path(_orchestrator_root) / "modules" / "rag" / "ingestion" / "manager.py"
-    ).read_text()
-
-    gate = manager_src.find("RAG_CONTEXTUAL_ANNOTATIONS_ENABLED")
-    call = manager_src.find("annotate_chunks(filtered_chunks")
-    embed_input = manager_src.find("chunk_texts = [c.content for c in filtered_chunks]")
-
-    assert gate != -1, "flag gate missing from ingestion manager"
-    assert call != -1, "annotator is not wired into ingestion"
-    assert gate < call < embed_input, (
-        "annotation must be flag-gated and must run before chunk_texts is "
-        "built for embedding"
-    )
-
 
 def test_flag_defaults_off(monkeypatch):
     """Default OFF until the corpus reprocess has run (a half-annotated store

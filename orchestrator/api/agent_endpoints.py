@@ -41,7 +41,7 @@ def get_agent_factory():
 
 
 @router.get("/{agent_id}/performance")
-async def get_agent_performance(
+def get_agent_performance(
     agent_id: int,
     period: str = "all",
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -65,20 +65,10 @@ async def get_agent_performance(
                 detail=f"Agent {agent_id} not found"
             )
 
-        # Get agent runtime status if active (with error handling)
-        factory = get_agent_factory()
-        agent_status = {}
-        try:
-            agent_status = await factory.get_agent_status(agent_id) or {}
-        except Exception as e:
-            logger.warning(f"Could not get agent runtime status: {e}")
-            agent_status = {"status": agent.status}
-        
         # The figures platform_get_agent_usage reads too (services.agent_usage_view).
         from services.agent_usage_view import performance_of
 
-        performance = performance_of(agent_id, agent, agent_status, period)
-        return performance
+        return performance_of(agent_id, agent, period)
         
     except HTTPException:
         raise

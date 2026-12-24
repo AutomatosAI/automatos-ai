@@ -100,6 +100,17 @@ def test_an_agents_run_that_answers_a_failure_keeps_the_factorys_sentence(monkey
     assert result["findings"] == [{"check": "exec_error", "detail": FOR_THE_OWNER}]
 
 
+def test_an_agent_its_module_paused_answers_that_it_was_skipped_and_why(monkeypatch):
+    why = "This agent is paused: its module is off."
+    stored = []
+    service = _service(monkeypatch, stored)
+    monkeypatch.setattr(heartbeat_service, "agent_pause_refusal", lambda _db, _agent: why)
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Session(False))
+    result = asyncio.run(service._agent_tick(7, WS, {"force_run": True}))
+    assert result["status"] == "skipped" and result["findings"] == [{"check": "paused", "detail": why}]
+    assert stored == [] and service._running_ticks == {}
+
+
 def test_an_agents_tick_that_stops_on_an_error_stores_the_stopped_sentence(monkeypatch):
     result = _agent_tick(monkeypatch, session_fails=True)
     assert result["status"] == "error"
@@ -134,3 +145,16 @@ def test_a_failed_runs_error_message_names_its_exec_error():
     row = NS(id=1, status="error", findings=[{"check": "exec_error", "detail": RUN_FAILED}], actions_taken=[],
              tokens_used=0, cost=0, created_at=datetime(2026, 12, 11, 9, 0))
     assert run_entry(row)["error_message"] == RUN_FAILED
+
+
+def test_a_runs_times_say_they_are_utc():
+    from datetime import datetime
+
+    from services.heartbeat_history import run_entry
+
+    row = NS(id=1, status="success", findings=[], actions_taken=[], tokens_used=0, cost=0,
+             created_at=datetime(2026, 12, 11, 9, 0))
+    run = run_entry(row)
+    assert {run["created_at"], run["started_at"], run["completed_at"]} == {"2026-12-11T09:00:00+00:00"}
+    row.created_at = None
+    assert run_entry(row)["created_at"] is None

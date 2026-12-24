@@ -10,12 +10,11 @@ is accepted. Both places that stage a file for Composio, the publisher's
 """
 from __future__ import annotations
 
-import inspect
 from types import SimpleNamespace
 
 import pytest
 
-from core.composio import tool_executor, upload_spec
+from core.composio import file_uploads, upload_spec
 
 ACTIONS = ("INSTAGRAM_POST_IG_USER_MEDIA", "TWITTER_UPLOAD_MEDIA", "LINKEDIN_UPLOAD_VIDEO")
 
@@ -48,6 +47,20 @@ def test_the_publisher_uploads_a_staged_file_under_the_canonical_slug(monkeypatc
     assert call["tool"] == action and call["toolkit"] == toolkit
 
 
-def test_the_executors_own_upload_conversion_uses_the_same_slug():
-    source = inspect.getsource(tool_executor._resolve_single_file_standalone)
-    assert source.count("tool=upload_spec.composio_tool_slug(action_slug)") == 2  # from_url and from_path
+def test_the_executors_own_upload_conversion_uses_the_same_slug(monkeypatch, tmp_path):
+    slugs = []
+
+    class Uploadable:
+        @staticmethod
+        def from_url(**kwargs):
+            slugs.append(kwargs["tool"])
+
+        from_path = from_url
+
+    monkeypatch.setattr(upload_spec, "_file_uploadable_class", lambda: Uploadable)
+    monkeypatch.setattr(file_uploads, "get_composio_client", lambda: SimpleNamespace(composio=SimpleNamespace(client="http")))
+
+    file_uploads._upload("https://files.example/card.png", "TWITTER_UPLOAD_MEDIA")
+    file_uploads._upload(tmp_path / "card.png", "TWITTER_UPLOAD_MEDIA")
+
+    assert slugs == ["TWITTER_UPLOAD_MEDIA"] * 2

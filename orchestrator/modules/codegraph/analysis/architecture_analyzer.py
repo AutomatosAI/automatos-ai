@@ -5,13 +5,18 @@ Inspired by Emerge's Louvain clustering and heatmap approach.
 Uses NetworkX for graph analysis on the CodeGraph relationship data.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import networkx as nx
 
 logger = logging.getLogger(__name__)
+
+# A well-connected project has more cycles than could ever be listed, so the search stops at this many.
+MAX_CYCLES = 20
 
 
 @dataclass
@@ -62,11 +67,8 @@ class ArchitectureAnalyzer:
                 total_nodes=0, total_edges=0,
             )
 
-        # Run analyses
-        communities, modularity = self._detect_communities(G)
-        metrics = self._compute_metrics(G)
-        hotspots = self._identify_hotspots(G, metrics)
-        cycles = self._detect_cycles(G)
+        # Off the event loop: a large graph takes seconds, and other requests go on meanwhile
+        communities, modularity, metrics, hotspots, cycles = await asyncio.to_thread(self._analyse, G)
 
         return ArchitectureReport(
             project_id=project_id,
@@ -79,6 +81,15 @@ class ArchitectureAnalyzer:
             total_edges=len(G.edges()),
             modularity_score=modularity,
         )
+
+    def _analyse(self, G: nx.DiGraph) -> Tuple[
+        List[Dict[str, Any]], float, Dict[str, Dict[int, float]], List[Dict[str, Any]], List[List[str]]
+    ]:
+        """The communities, their modularity, the metrics, the hotspots and the cycles of ``G``. Reads only the
+        graph, never the database session, so it can run in a thread of its own."""
+        communities, modularity = self._detect_communities(G)
+        metrics = self._compute_metrics(G)
+        return communities, modularity, metrics, self._identify_hotspots(G, metrics), self._detect_cycles(G)
 
     async def _build_graph(self, project_id: int, workspace_id: Optional[str]) -> nx.DiGraph:
         """Build a NetworkX DiGraph from codegraph_relationships."""
@@ -224,15 +235,16 @@ class ArchitectureAnalyzer:
         return hotspots[:20]  # Limit
 
     def _detect_cycles(self, G: nx.DiGraph) -> List[List[str]]:
-        """Detect circular dependencies."""
+        """The first ``MAX_CYCLES`` circular dependencies found."""
         try:
-            raw_cycles = list(nx.simple_cycles(G))
-        except Exception:
+            raw_cycles = list(islice(nx.simple_cycles(G), MAX_CYCLES))
+        except Exception:  # noqa: BLE001 -- the rest of the report stands without them
+            logger.exception("Could not look for dependency cycles")
             return []
 
-        # Convert node IDs to readable names, limit to 20
+        # Convert node IDs to readable names
         cycles = []
-        for cycle in raw_cycles[:20]:
+        for cycle in raw_cycles:
             named = []
             for node_id in cycle:
                 data = G.nodes.get(node_id, {})

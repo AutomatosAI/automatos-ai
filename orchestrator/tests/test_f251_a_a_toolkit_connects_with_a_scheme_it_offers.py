@@ -56,7 +56,7 @@ class _FakeSDK:
     def __init__(self, offered):
         self.auth_configs = _AuthConfigs(offered)
         self.toolkits = SimpleNamespace(
-            get=lambda: [_Obj(slug=slug.lower(), auth_schemes=schemes) for slug, schemes in offered.items()]
+            list=lambda **_: _Obj(items=[_Obj(slug=slug.lower(), auth_schemes=schemes) for slug, schemes in offered.items()])
         )
         self.links = []
         self.connected_accounts = SimpleNamespace(link=self._link)
@@ -64,6 +64,12 @@ class _FakeSDK:
     def _link(self, user_id, auth_config_id, callback_url):
         self.links.append((user_id, auth_config_id))
         return _Obj(redirect_url=f"https://connect.composio.example/{auth_config_id}")
+
+
+@pytest.fixture(autouse=True)
+def _nothing_synced(monkeypatch):
+    """The catalogue holds no toolkit yet, so Composio's own list is asked."""
+    monkeypatch.setattr(cc, "catalogued_auth_schemes", lambda app_slug: [])
 
 
 def _client(sdk) -> cc.ComposioClient:

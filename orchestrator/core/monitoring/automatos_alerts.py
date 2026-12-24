@@ -289,10 +289,13 @@ def _ingest_alerts(payload: "AlertManagerPayload", db, authorization: Optional[s
 
     for alert in payload.alerts:
         try:
-            _upsert_alert(db, alert, payload.receiver)
+            # A savepoint each: a statement Postgres refuses would otherwise abort the whole
+            # transaction, and the commit below would keep none of the alerts.
+            with db.begin_nested():
+                _upsert_alert(db, alert, payload.receiver)
             processed += 1
-        except Exception as e:  # noqa: BLE001 — one bad alert is counted; the batch goes on
-            logger.error(f"Failed to process alert {alert.labels}: {e}")
+        except Exception:  # noqa: BLE001 — one bad alert is counted; the batch goes on
+            logger.exception("Failed to process alert %s", alert.labels)
             errors += 1
 
     db.commit()

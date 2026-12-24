@@ -18,9 +18,14 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.codegraph_key_view import projects_without_their_address
-from modules.tools.discovery.codegraph_key_writes import AUTO_REINDEX, INDEX, REINDEX, held_to_the_keys_rule
+from modules.tools.discovery.codegraph_key_writes import (
+    AUTO_REINDEX, ENABLED_REQUIRED, EXCLUDES_REFUSED, INDEX, REINDEX, held_to_the_keys_rule,
+)
 
 logger = logging.getLogger(__name__)
+
+# How a model may write a yes or no: as a boolean, or as its text.
+_SWITCH_WORDS = {"true": True, "false": False}
 
 
 def _service(db: Session):
@@ -48,6 +53,13 @@ def _resolve_project(service, name: str, workspace_id: str) -> Optional[Dict[str
     except Exception:
         logger.debug("codegraph: list_projects failed resolving '%s'", name)
     return None
+
+
+def _switch(value: Any) -> Optional[bool]:
+    """``value`` as a yes or no, or None when it is neither: the text "false" is a no, not a value that is set."""
+    if isinstance(value, str):
+        return _SWITCH_WORDS.get(value.strip().lower())
+    return value if isinstance(value, bool) else None
 
 
 def _stale(project: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -259,13 +271,16 @@ async def codegraph_index(
     refusal = repository_refusal(github_url, branch)
     if refusal:  # checked before anything is stored
         return {"success": False, "error": refusal}
+    excludes = params.get("exclude_patterns")
+    if excludes is not None and not (isinstance(excludes, list) and all(isinstance(p, str) for p in excludes)):
+        return {"success": False, "error": EXCLUDES_REFUSED}
     try:
         service = _service(db)
         result = await service.index_github_project(
             project_name=project,
             github_url=github_url,
             branch=branch,
-            exclude_patterns=params.get("exclude_patterns"),
+            exclude_patterns=excludes,
             workspace_id=str(workspace_id),
         )
         return {"success": True, **(result if isinstance(result, dict) else {})}
@@ -329,16 +344,16 @@ async def codegraph_set_auto_reindex(
     project = (params.get("project") or "").strip()
     if not project:
         return {"success": False, "error": "project is required"}
-    enabled = params.get("enabled")
+    enabled = _switch(params.get("enabled"))
     if enabled is None:
-        return {"success": False, "error": "enabled (true/false) is required"}
+        return {"success": False, "error": ENABLED_REQUIRED}
 
     try:
         service = _service(db)
         proj = _resolve_project(service, project, str(workspace_id))
         if proj is None:
             return {"success": False, "error": f"Project '{project}' not found"}
-        return service.set_auto_reindex(proj["id"], bool(enabled), workspace_id=str(workspace_id))
+        return service.set_auto_reindex(proj["id"], enabled, workspace_id=str(workspace_id))
     except Exception as e:
         logger.error("codegraph_set_auto_reindex failed: %s", e, exc_info=True)
         return {"success": False, "error": str(e)}

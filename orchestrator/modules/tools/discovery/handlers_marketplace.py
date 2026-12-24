@@ -216,6 +216,7 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
     member who is no platform admin, ordered by name."""
     from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from modules.agents.services.skill_portability import tag_list
 
     refusal = _skill_browse_refusal(params)
     if refusal:
@@ -239,7 +240,7 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
                 "description": (s.description or "")[:200],
                 "category": s.category,
                 "skill_type": s.skill_type,
-                "tags": s.tags or [],
+                "tags": tag_list(s.tags) or [],
                 "skill_version": s.skill_version,
                 "skill_source": s.skill_source,
                 "files": _files_of(s),

@@ -14,6 +14,7 @@ Provides REST APIs for admin plugin management:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import tempfile
@@ -27,6 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from api.github_skill_import import GitHubImportResult, import_standalone_skills
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -68,15 +70,6 @@ def _assert_admin(ctx: RequestContext) -> None:
 
 class GitHubImportBody(BaseModel):
     github_url: str = Field(..., min_length=1, description="GitHub repo URL to import")
-
-
-class GitHubImportResult(BaseModel):
-    slug: str
-    plugin_id: Optional[str] = None
-    security_status: Optional[str] = None
-    approval_status: Optional[str] = None
-    status: str  # "uploaded", "already_exists", "error"
-    error: Optional[str] = None
 
 
 class PluginUploadOut(BaseModel):
@@ -567,7 +560,8 @@ async def import_github(
 
     try:
         repo_dir = tmp_dir / "repo"
-        if not clone_repo(repo_url, repo_dir):
+        # In a thread: a clone can take two minutes, and every other request waits on the loop.
+        if not await asyncio.to_thread(clone_repo, repo_url, repo_dir):
             raise HTTPException(status_code=400, detail=f"Failed to clone repository: {url}")
 
         # --- Phase 1: Discover plugins (manifest-based packages) ---
@@ -640,8 +634,7 @@ async def import_github(
                     ))
 
         # --- Phase 2: Discover standalone SKILL.md files ---
-        skill_results = _import_standalone_skills(repo_dir, repo_name, url, db)
-        results.extend(skill_results)
+        results.extend(import_standalone_skills(repo_dir, repo_name, db))
 
         if not results:
             raise HTTPException(
@@ -661,124 +654,6 @@ async def import_github(
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _import_standalone_skills(
-    repo_dir: Path,
-    repo_name: str,
-    source_url: str,
-    db: Session,
-) -> List[GitHubImportResult]:
-    """Discover and import standalone SKILL.md files from a cloned repo.
-
-    Creates Skill records directly (workspace_id=NULL for marketplace).
-    Uses the skill_loader's parse + security scan logic.
-    """
-    from modules.agents.services.skill_loader import (
-        parse_yaml_frontmatter,
-        scan_for_dangerous_patterns,
-    )
-    from core.models.core import Skill
-
-    skill_files = list(repo_dir.rglob("SKILL.md"))
-    if not skill_files:
-        return []
-
-    results: List[GitHubImportResult] = []
-    source_tag = f"github:{repo_name}"
-
-    for skill_file in skill_files:
-        try:
-            content = skill_file.read_text(encoding="utf-8")
-            yaml_data, markdown_body = parse_yaml_frontmatter(content)
-
-            if not yaml_data:
-                logger.warning("Skipping %s — no YAML frontmatter", skill_file)
-                continue
-
-            skill_name = yaml_data.get("name")
-            description = yaml_data.get("description", "")
-            if not skill_name:
-                logger.warning("Skipping %s — missing 'name' in frontmatter", skill_file)
-                continue
-
-            # Security scan
-            is_safe, dangerous_matches = scan_for_dangerous_patterns(content)
-            if not is_safe:
-                logger.warning(
-                    "Skill %s blocked — dangerous patterns: %s",
-                    skill_name, dangerous_matches,
-                )
-                results.append(GitHubImportResult(
-                    slug=skill_name,
-                    status="error",
-                    error=f"Security scan failed: {dangerous_matches}",
-                ))
-                continue
-
-            # Upsert: match on name + source
-            existing = db.query(Skill).filter(
-                Skill.name == skill_name,
-                Skill.skill_source == source_tag,
-            ).first()
-
-            if existing:
-                existing.description = description
-                existing.skill_version = yaml_data.get("version", "1.0.0")
-                existing.prompt_template = markdown_body
-                existing.tags = yaml_data.get("tags", [])
-                existing.skill_metadata = yaml_data
-                existing.workspace_id = None  # marketplace/global
-                skill = existing
-                status = "updated"
-            else:
-                skill = Skill(
-                    name=skill_name,
-                    description=description,
-                    skill_type=yaml_data.get("skill_type", "custom"),
-                    category=yaml_data.get("category", "general"),
-                    skill_version=yaml_data.get("version", "1.0.0"),
-                    skill_source=source_tag,
-                    prompt_template=markdown_body,
-                    tags=yaml_data.get("tags", []),
-                    skill_metadata=yaml_data,
-                    is_active=True,
-                    workspace_id=None,  # marketplace/global
-                )
-                db.add(skill)
-                status = "uploaded"
-
-            db.flush()
-
-            results.append(GitHubImportResult(
-                slug=skill_name,
-                plugin_id=str(skill.id),
-                security_status="safe",
-                approval_status="approved",
-                status=status,
-            ))
-
-        except Exception as e:
-            logger.error("Failed to import skill from %s: %s", skill_file, e, exc_info=True)
-            results.append(GitHubImportResult(
-                slug=str(skill_file.stem),
-                status="error",
-                error=str(e),
-            ))
-
-    if results:
-        try:
-            db.commit()
-        except Exception as e:
-            logger.error("Failed to commit skill imports: %s", e)
-            db.rollback()
-
-    logger.info(
-        "Imported %d standalone skills from %s",
-        sum(1 for r in results if r.status in ("uploaded", "updated")),
-        repo_name,
-    )
-    return results
 
 
 @router.delete("/{plugin_id}")

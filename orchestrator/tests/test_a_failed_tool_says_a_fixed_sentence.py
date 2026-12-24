@@ -148,6 +148,7 @@ def test_a_document_clean_up_that_fails_is_noted_without_its_detail(monkeypatch)
     from modules.tools.discovery.handlers_documents import delete_document
 
     monkeypatch.setattr("core.storage.get_s3_client", _raises, raising=False)
+    monkeypatch.setattr("config.config.S3_VECTORS_ENABLED", True)
     monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", _raises)
     db = _DocDb(_doc())
 

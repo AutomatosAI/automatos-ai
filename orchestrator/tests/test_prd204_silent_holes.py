@@ -294,5 +294,4 @@ def test_notify_budget_exceeded_is_deleted():
 
     assert not hasattr(escalation_service, "notify_budget_exceeded")
     # The live escalation helpers survive.
-    assert hasattr(escalation_service, "escalate_stalled_task")
     assert hasattr(escalation_service, "check_blocked_escalations")

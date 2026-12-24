@@ -7,15 +7,16 @@
   agent's note. A turn that ends in a failure note refuses the ask (``could_not_answer``).
 * **The room's lock**: an ask whose asker does not wait takes the lock; when it cannot, the job raises for its
   retry, and the ask is left unclaimed. An ask whose asker waits runs inside the asker's turn with no lock only
-  while the room is answering in this process and the ask is younger than the longest wait and its grace;
-  otherwise it takes the lock. Inside the wait it sets and clears no marker of the room's, is stopped when the
+  while a turn has the room, in this process or another worker, and the ask is younger than the longest wait and
+  its grace; otherwise it takes the lock. Inside the wait it sets and clears no marker of the room's, is stopped when the
   asker's wait and the grace are up, and its reply is not saved once the ask no longer waits.
 * **Rooms off**: the delivery and the follow-up run nothing; the expiry still ends the ask.
 * **Off the loop**: the reads and the claims run through ``asyncio.to_thread``.
 * **Follow-up** (step ``answer``): a late reply wakes the asker once, answering the reply, counted against the
   chain limit; past it, no turn and the ask's line says ``chain_limit``.
 * **Expiry** (its own kind, ``room_ask.expire``, with its own slots): a still-waiting ask times out
-  (``no_reply``), and the room is told (``room_changed`` for the ask's message).
+  (``no_reply``), and the room is told (``room_changed`` for the ask's message). One that fails is raised, so the
+  queue runs it again.
 
 Real Postgres, the room ``world``, the agent stand-in. Not run locally: CI is the first run.
 """
@@ -47,6 +48,7 @@ from tests.helpers_prd289_asks import (BODY, an_ask, ask_tables, asks, audit_row
                                        mark, messages, posted, queued, the_ask)
 from tests.helpers_prd289_rooms import db_session, rooms_on, settle, world  # noqa: F401
 from tests.helpers_prd289_turns import NOTE, FakeAgent, turns  # noqa: F401
+from tests.helpers_room_lock import SharedRedis, lock_of
 
 FIXTURES = (db_session, rooms_on, world, turns, asks, ask_tables)
 
@@ -234,7 +236,21 @@ def test_an_ask_whose_asker_waits_in_this_process_runs_without_the_rooms_lock(wo
     assert the_ask(world, ask.id).state == ASK_ANSWERED
 
 
-def test_a_waiting_ask_takes_the_rooms_lock_when_the_room_is_not_answering_here(world, asks, monkeypatch):
+def test_an_ask_whose_asker_waits_in_another_worker_runs_without_the_rooms_lock(world, asks, local_room,
+                                                                                monkeypatch):
+    ask, shared, lock = _waiting_ask(world, asks), SharedRedis(), lock_of(world.room.id)
+    shared.values[lock] = "the asker's turn"
+    monkeypatch.setattr(local_room, "_client", lambda: shared)
+    monkeypatch.setattr(room_turns, "get_session_queue", lambda: _NeverFree())
+
+    _deliver(ask)
+
+    assert [turn["agent_id"] for turn in asks.calls] == [asks.ada]
+    assert the_ask(world, ask.id).state == ASK_ANSWERED
+    assert shared.values[lock] == "the asker's turn", "the lock is the asker's to let go"
+
+
+def test_a_waiting_ask_takes_the_rooms_lock_when_no_turn_has_the_room(world, asks, monkeypatch):
     ask = _waiting_ask(world, asks)
     monkeypatch.setattr(room_turns, "get_session_queue", lambda: _NeverFree())
 
@@ -455,6 +471,20 @@ def test_the_expiry_leaves_an_answered_ask_as_it_is(world, asks):
     asyncio.run(ask_jobs.expire(str(ask.id)))
 
     assert the_ask(world, ask.id).state == ASK_ANSWERED and audit_rows(world, ROOM_ASK_TIMED_OUT) == []
+
+
+def test_an_expiry_that_fails_is_raised_for_the_queue_and_never_into_the_askers_turn(world, asks, monkeypatch):
+    ask = _accepted(world, asks)
+
+    def _broken(db, ask_id, **_):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(ask_states, "end_ask", _broken)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(ask_jobs.run_expire_job(NS(id="j1", payload={"ask_id": str(ask.id)})))
+    ask_states.end_ask_now(ask.id, state=ASK_TIMED_OUT, reason=REASON_NO_REPLY)
+    assert the_ask(world, ask.id).state == ASK_WAITING
 
 
 # ── the job kind ──────────────────────────────────────────────────────────────

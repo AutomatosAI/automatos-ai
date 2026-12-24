@@ -13,13 +13,9 @@ Two concerns are separated:
   ``..``, absolute paths outside ``/memories`` and URL-encoded traversal are
   rejected. This is pure and the security-critical, always-tested part.
 - :class:`MemoryToolBackend` — command dispatch against a swappable
-  :class:`MemoryStore`. The default :class:`DurableMemoryStoreBackend` delegates
-  to the platform's existing PRD-187 durable memory plane
-  (``UnifiedMemoryService``) rather than standing up a parallel memory vendor —
-  the §8-Q6 **recommendation**. Whether a semantic durable store is the right
-  substrate for the memory tool's *file* model (vs a scoped per-workspace scratch
-  surface, or a fresh file plane) is §8-Q6, Gerard's call; the store is behind a
-  Protocol so swapping it is one class.
+  :class:`MemoryStore`. The default :class:`DurableMemoryStoreBackend` keeps each
+  file as one entry of the platform's durable memory (``UnifiedMemoryService``),
+  found by its exact path; another store is one class.
 """
 from __future__ import annotations
 
@@ -27,7 +23,7 @@ import logging
 import posixpath
 from typing import Any, Dict, List, Optional
 
-from core.security.end_user_turn import stores_no_memory, why_nothing_is_kept
+from core.security.end_user_turn import current_end_user, stores_no_memory, why_nothing_is_kept
 from core.security.room_turn import in_a_room_turn
 
 logger = logging.getLogger(__name__)
@@ -81,12 +77,15 @@ class MemoryStore:
     """
 
     async def get_text(self, workspace_id: Any, path: str) -> Optional[str]:
+        """The file's text; None when there is no such file. A store that cannot be read raises."""
         raise NotImplementedError
 
     async def put_text(self, workspace_id: Any, path: str, text: str) -> None:
+        """Write the file, in place of the one there was. Raises when it was not saved."""
         raise NotImplementedError
 
     async def delete(self, workspace_id: Any, path: str) -> None:
+        """Delete the file. Raises when there is none, or when it was not deleted."""
         raise NotImplementedError
 
     async def list_paths(self, workspace_id: Any, prefix: str) -> List[str]:
@@ -96,6 +95,10 @@ class MemoryStore:
 class MemoryNotKept(Exception):
     """A write this turn does not keep (PRD-274 §5.5: a server key's own turn, or an erased end user's):
     the command saved nothing, and its answer says so (F103)."""
+
+
+class MemoryFileError(Exception):
+    """A command that could not be done: its words are the answer the model reads."""
 
 
 NOT_READ_IN_A_ROOM = "a turn in a room: the workspace's memory files are neither read nor changed in front of the room"
@@ -163,12 +166,12 @@ class MemoryToolBackend:
             if cmd == "rename":
                 return await self._rename(command_input)
             return f"Error: unknown memory command {cmd!r}"
-        except MemoryPathError as exc:
+        except (MemoryPathError, MemoryFileError) as exc:
             return f"Error: {exc}"
         except MemoryNotKept as exc:
             return f"Error: memory is not kept on this turn ({exc}); nothing was saved"
-        except Exception as exc:  # never fail the tool loop
-            logger.warning("[memory-tool] command %s failed: %s", cmd, exc)
+        except Exception as exc:  # noqa: BLE001 — never fail the tool loop: the model reads what failed
+            logger.exception("[memory-tool] command %s failed", cmd)
             return f"Error: memory command failed: {exc}"
 
     async def _view(self, inp: Dict[str, Any]) -> str:
@@ -212,30 +215,33 @@ class MemoryToolBackend:
     async def _rename(self, inp: Dict[str, Any]) -> str:
         old = resolve_memory_path(inp.get("old_path") or inp.get("path"))
         new = resolve_memory_path(inp.get("new_path"))
-        text = await self._store.get_text(self._workspace_id, old) or ""
+        text = await self._store.get_text(self._workspace_id, old)
+        if text is None:
+            raise MemoryFileError(f"there is no memory file at {old}; nothing was renamed")
+        if new == old:
+            return f"Renamed {old} -> {new}"
         await self._store.put_text(self._workspace_id, new, text)
         await self._store.delete(self._workspace_id, old)
         return f"Renamed {old} -> {new}"
 
 
+def _path_of(entry: Dict[str, Any]) -> str:
+    return str((entry.get("metadata") or {}).get(MEMORY_PATH_KEY) or "")
+
+
 class DurableMemoryStoreBackend(MemoryStore):
-    """:class:`MemoryStore` over the PRD-187 durable memory plane (§8-Q6 default).
+    """:class:`MemoryStore` over the platform's durable memory (``UnifiedMemoryService``).
 
-    Delegates to the existing ``UnifiedMemoryService`` so the memory tool reuses
-    the platform's durable store rather than opening a parallel file plane. Each
-    memory "file" is a durable long-term entry tagged with its ``memory_path`` in
-    metadata; exact-path get/list matches on that tag.
-
-    §8-Q6 caveat (surfaced, not hidden): a *semantic* durable store is an
-    imperfect substrate for the memory tool's *file* model — exact-path retrieval
-    over vector search is best-effort, and ``delete`` depends on the store
-    exposing a by-id/by-metadata delete. Gerard chooses the final substrate
-    (durable Qdrant vs a scoped per-workspace scratch surface vs a fresh file
-    plane); this adapter is the recommended reuse, swappable behind
-    :class:`MemoryStore`.
+    Each memory file is one durable entry whose metadata holds its ``memory_path``. A file is found by
+    that exact path, never by a search for similar words, so what was written is what is read, listed
+    and deleted. Files are the workspace's; on an end user's turn they are that person's own, and the
+    workspace's can be read but not changed.
     """
 
-    _CATEGORY = MEMORY_TOOL_CATEGORY
+    # Entries read for one path: one, or a few when two runs wrote it at once.
+    _PER_PATH = 100
+    # Files read for a listing.
+    _LISTED = 1000
 
     def __init__(self, service: Any = None) -> None:
         self._service = service
@@ -247,69 +253,65 @@ class DurableMemoryStoreBackend(MemoryStore):
             self._service = UnifiedMemoryService.get_instance()
         return self._service
 
-    @staticmethod
-    def _entry_path(entry: Any) -> Optional[str]:
-        md = (entry.get("metadata") or {}) if isinstance(entry, dict) else {}
-        return md.get(MEMORY_PATH_KEY)
+    def _namespaces(self, workspace_id: Any) -> List[str]:
+        """Where the turn's files are: where it writes them first, then the workspace's if that is another."""
+        workspace = self._svc().namespace(str(workspace_id)).workspace()
+        end_user = current_end_user()
+        return [workspace] if end_user is None else [end_user.namespace, workspace]
 
-    @staticmethod
-    def _entry_text(entry: Any) -> str:
-        if not isinstance(entry, dict):
-            return ""
-        return entry.get("content") or entry.get("memory") or entry.get("text") or ""
+    async def _at(self, namespace: str, path: str) -> List[Dict[str, Any]]:
+        """The entries at ``path``, newest first. A store that cannot be read raises."""
+        rows = await self._svc()._durable.get_where_any(
+            namespace, {}, limit=self._PER_PATH, where={f"metadata.{MEMORY_PATH_KEY}": path})
+        return sorted(rows, key=lambda row: str(row.get("created_at") or ""), reverse=True)
+
+    async def _drop(self, workspace_id: Any, namespace: str, ids: List[str], failed: str) -> None:
+        if ids and not await self._svc().delete_memories_scoped(ids, namespace, str(workspace_id)):
+            raise MemoryFileError(failed)
 
     async def get_text(self, workspace_id: Any, path: str) -> Optional[str]:
         _not_in_a_room()
-        results = await self._svc().search_long_term(
-            workspace_id=workspace_id, query=path, limit=25
-        )
-        for entry in results or []:
-            if self._entry_path(entry) == path:
-                return self._entry_text(entry)
+        for namespace in self._namespaces(workspace_id):
+            entries = await self._at(namespace, path)
+            if entries:
+                return entries[0].get("memory") or ""
         return None
 
     async def put_text(self, workspace_id: Any, path: str, text: str) -> None:
-        # PRD-274 §5.5: a server key's own turn keeps no memory, so it drops no prior entry either; nor does a
-        # turn in a room (PRD-289 §5.6).
+        # PRD-274 §5.5: a server key's own turn keeps no memory; nor does a turn in a room (PRD-289 §5.6).
         if stores_no_memory():
             raise MemoryNotKept(why_nothing_is_kept())
-        # Overwrite semantics: drop any prior entry at this path first.
-        await self.delete(workspace_id, path)
         result = await self._svc().store_long_term(
             workspace_id=workspace_id,
             content=text,
-            category=self._CATEGORY,
+            category=MEMORY_TOOL_CATEGORY,
             metadata={MEMORY_PATH_KEY: path},
         )
-        if isinstance(result, dict) and result.get("skipped"):  # F103: never "Created" over a held write
-            raise MemoryNotKept(result["skipped"])
+        if result.get("skipped"):  # F103: never "Created" over a held write
+            reason = result["skipped"]
+            raise MemoryNotKept(reason if isinstance(reason, str) else "durable memory is off on this install")
+        if not result.get("success"):
+            raise MemoryFileError(f"{path} was not saved: {result.get('error') or 'the memory store did not keep it'}")
+        # The new text is stored before the old goes, so a write that fails never loses the file.
+        namespace = self._namespaces(workspace_id)[0]
+        older = [row["id"] for row in await self._at(namespace, path) if row["id"] != result.get("id")]
+        await self._drop(workspace_id, namespace, older,
+                         f"{path} was saved, but its older text could not be removed")
 
     async def delete(self, workspace_id: Any, path: str) -> None:
         _not_in_a_room()
-        svc = self._svc()
-        deleter = getattr(svc, "delete_long_term", None) or getattr(svc, "delete", None)
-        if deleter is None:
-            logger.info(
-                "[memory-tool] durable store has no delete — leaving stale entry "
-                "for %s (§8-Q6: substrate is Gerard's call)", path,
-            )
-            return
-        try:
-            results = await svc.search_long_term(workspace_id=workspace_id, query=path, limit=25)
-            for entry in results or []:
-                if self._entry_path(entry) == path and isinstance(entry, dict) and entry.get("id"):
-                    await deleter(workspace_id=workspace_id, memory_id=entry["id"])
-        except Exception as exc:
-            logger.debug("[memory-tool] delete best-effort failed for %s: %s", path, exc)
+        namespace = self._namespaces(workspace_id)[0]
+        entries = await self._at(namespace, path)
+        if not entries:
+            raise MemoryFileError(f"there is no memory file at {path} that this turn may delete")
+        await self._drop(workspace_id, namespace, [row["id"] for row in entries], f"{path} was not deleted")
 
     async def list_paths(self, workspace_id: Any, prefix: str) -> List[str]:
         _not_in_a_room()
-        results = await self._svc().search_long_term(
-            workspace_id=workspace_id, query=prefix or MEMORY_ROOT, limit=50
-        )
-        paths = {
-            p
-            for entry in (results or [])
-            if (p := self._entry_path(entry)) and p.startswith(prefix)
-        }
-        return sorted(paths)
+        folder = (prefix or MEMORY_ROOT).rstrip("/")
+        paths = set()
+        for namespace in self._namespaces(workspace_id):
+            rows = await self._svc()._durable.get_where_any(
+                namespace, {}, limit=self._LISTED, where={"metadata.category": MEMORY_TOOL_CATEGORY})
+            paths.update(_path_of(row) for row in rows)
+        return sorted(path for path in paths if path == folder or path.startswith(f"{folder}/"))

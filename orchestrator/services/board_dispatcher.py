@@ -35,6 +35,7 @@ from core.database.channel_listener import ChannelListener
 from core.models.core import BoardTask
 from core.models.review_entries import REVIEW
 from services.agent_last_run import refreshes_the_flag
+from services.board_cancel import FINISHED
 from services.board_events import notify_board_event
 from services.notification_events.review_pending import announce as announce_review_pending
 from services.budgets.releases import start_released_playbooks
@@ -536,7 +537,7 @@ def renew_lease(db: Session, task_id: int, *, lease_seconds: int, run_id: Option
 
 
 def scan_sla_breaches(db: Session) -> List[dict]:
-    """Flag tasks past their SLA deadline that haven't reached a terminal state.
+    """Flag tasks past their SLA deadline that are still open (``board_cancel.FINISHED`` ones are not).
 
     Each overdue task is marked ``sla_breach_notified`` exactly once (so the
     sweeper doesn't re-fire every tick) and returned so the caller can dispatch a
@@ -552,11 +553,11 @@ def scan_sla_breaches(db: Session) -> List[dict]:
              WHERE sla_deadline IS NOT NULL
                AND sla_deadline < :now
                AND sla_breach_notified = false
-               AND status NOT IN ('done', 'failed')
+               AND status <> ALL(CAST(:finished AS text[]))
          RETURNING id, workspace_id, assigned_agent_id, title
             """
         ),
-        {"now": now},
+        {"now": now, "finished": list(FINISHED)},
     ).fetchall()
     db.commit()
     breached = [

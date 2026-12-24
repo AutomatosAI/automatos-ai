@@ -53,7 +53,7 @@ import core.models  # noqa: E402,F401  (registers every table the FKs name)
 from api import socials_publish  # noqa: E402
 from api.socials_targets import step_plan  # noqa: E402
 from config import config  # noqa: E402
-from core.composio import tool_executor, upload_spec  # noqa: E402
+from core.composio import file_uploads, tool_executor, upload_spec  # noqa: E402
 from core.composio.post_gate import PLATFORM_PUBLISHER  # noqa: E402
 from core.models.socials import SocialPost, SocialPostTarget  # noqa: E402
 from modules.socials import notify, publish_lifecycle, publish_records, publisher, service  # noqa: E402
@@ -456,7 +456,7 @@ def _upload(params, upload_params=("media",), action="TWITTER_UPLOAD_MEDIA"):
 
 def test_execute_with_uploads_converts_exactly_the_named_params_then_executes(monkeypatch):
     seen = _executor_harness(monkeypatch)
-    before = set(tool_executor.UPLOAD_ACTIONS)
+    before = set(file_uploads.UPLOAD_ACTIONS)
 
     result = _upload({"media": Path("/tmp/a.png"), "media_type": "image/png"})
 
@@ -465,7 +465,7 @@ def test_execute_with_uploads_converts_exactly_the_named_params_then_executes(mo
     (call,) = seen.executed
     assert call["params"] == {"media": {"s3key": "s3/media"}, "media_type": "image/png"}
     assert call["way_through"] is PLATFORM_PUBLISHER and call["skip_validation"] is True
-    assert set(tool_executor.UPLOAD_ACTIONS) == before
+    assert set(file_uploads.UPLOAD_ACTIONS) == before
 
 
 @pytest.mark.parametrize("gate", ["denial", "refusal"])
@@ -503,7 +503,7 @@ def test_a_call_with_its_own_upload_spec_gets_no_global_upload_conversion(monkey
     monkeypatch.setattr(tool_executor, "resolve_file_uploads", global_conversion)
     monkeypatch.setattr(tool_executor.ComposioToolExecutor, "execute", execute)
     copy = {"commentary": "https://harvest.example/club"}
-    assert "LINKEDIN_CREATE_LINKED_IN_POST" in tool_executor.UPLOAD_ACTIONS
+    assert "LINKEDIN_CREATE_LINKED_IN_POST" in file_uploads.UPLOAD_ACTIONS
 
     result = _upload(copy, (), "LINKEDIN_CREATE_LINKED_IN_POST")
     assert result["params"] == copy and converted == []

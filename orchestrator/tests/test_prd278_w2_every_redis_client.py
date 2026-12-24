@@ -197,24 +197,19 @@ def test_the_task_queue_follows_redis_url_over_the_host_settings(redis_settings)
     redis_settings.setenv("REDIS_URL", TLS_URL)
     _host_settings(redis_settings, port="6379", db="7")
     redis_settings.setattr(config, "REDIS_HOST", "parts.example", raising=False)
-    runner = _queue()
-    _assert_checked_tls(runner._redis.connection_pool, redis.SSLConnection)
-    _assert_checked_tls(runner._aredis.connection_pool, AsyncSSLConnection)
-    assert runner._redis.connection_pool.connection_kwargs["socket_timeout"] == 5
+    _assert_checked_tls(_queue()._aredis.connection_pool, AsyncSSLConnection)
 
 
 def test_the_task_queue_on_host_settings_reads_them_as_before(redis_settings):
     _host_settings(redis_settings)
-    runner = _queue()
-    assert _where(runner._redis) == _where(runner._aredis) == (HOST, 6380, 0, PASSWORD)
+    assert _where(_queue()._aredis) == (HOST, 6380, 0, PASSWORD)
 
 
 def test_the_task_queue_on_host_settings_uses_redis_db(redis_settings):
     """REDIS_DB is the queue's database on the host settings, as before (the main
     pool has always used 0 there)."""
     _host_settings(redis_settings, db="7")
-    runner = _queue()
-    assert _where(runner._redis) == _where(runner._aredis) == (HOST, 6380, 7, PASSWORD)
+    assert _where(_queue()._aredis) == (HOST, 6380, 7, PASSWORD)
     assert redis_client_module.get_redis_client().target.db == 0
 
 
@@ -236,8 +231,7 @@ def test_a_malformed_redis_url_never_stops_the_task_queue(redis_settings, caplog
     redis_settings.setenv("REDIS_URL", MALFORMED_URL)
     _host_settings(redis_settings, db="4")
     caplog.set_level(logging.ERROR, logger="core.task_runner.queued")
-    runner = _queue()
-    assert _where(runner._redis) == _where(runner._aredis) == (HOST, 6380, 4, PASSWORD)
+    assert _where(_queue()._aredis) == (HOST, 6380, 4, PASSWORD)
     _assert_logged_without_the_address(caplog)
 
 

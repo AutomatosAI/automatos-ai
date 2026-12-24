@@ -36,6 +36,13 @@ class _Query:
     def all(self):
         return list(self._rows)
 
+    def update(self, values, **kwargs):
+        """The filters are not read: whether a run may still change is proven against Postgres."""
+        for row in self._rows:
+            for name, value in values.items():
+                setattr(row, name, value)
+        return len(self._rows)
+
 
 class _Session:
     """The rows one run reads: its playbook, execution, workspace, agent, card."""
@@ -45,6 +52,12 @@ class _Session:
 
     def query(self, model):
         return _Query(self._rows.get(model, []))
+
+    def execute(self, statement, params=None):
+        pass
+
+    def flush(self):
+        pass
 
     def commit(self):
         pass

@@ -55,12 +55,14 @@ def skill_files(skill: Any) -> List[Row]:
 def skill_record(skill: Any) -> Row:
     """The skill's record, the fields of the route's ``EnhancedSkillResponse`` (its token estimate left to the
     caller)."""
+    from modules.agents.services.skill_portability import tag_list
+
     return {
         "id": skill.id, "name": skill.name, "description": skill.description, "skill_type": skill.skill_type,
         "category": getattr(skill, "category", None) or skill.skill_type,  # skill_type when no category is set
         "skill_version": skill.skill_version, "skill_source": skill.skill_source,
         "git_repo_url": skill.git_repo_url, "git_commit_sha": skill.git_commit_sha,
-        "filesystem_path": skill.filesystem_path, "tags": skill.tags or [], "is_active": skill.is_active,
+        "filesystem_path": skill.filesystem_path, "tags": tag_list(skill.tags) or [], "is_active": skill.is_active,
         "created_at": skill.created_at, "updated_at": skill.updated_at, "last_sync_at": skill.last_sync_at,
         "files": skill_files(skill),
     }
@@ -80,9 +82,11 @@ def visible_skill(db: Session, workspace_id: Any, skill_id: int) -> Optional[Ski
 
 
 def _score(skill: Any, words: str, task_type: Optional[str]) -> float:
+    from modules.agents.services.skill_portability import tag_list
+
     name = (skill.name or "").lower()
     description = (skill.description or "").lower()
-    tags = [tag.lower() for tag in (skill.tags or []) if isinstance(tag, str)]
+    tags = [tag.lower() for tag in tag_list(skill.tags) or []]
     score = 0.0
     if name and any(token in words for token in name.split()):
         score += NAME_SCORE

@@ -12,7 +12,6 @@ import pytest
 from docx import Document as WordDocument
 
 from modules.rag.ingestion import manager as mgr
-from modules.rag.ingestion.processor import DocumentProcessor as PipelineProcessor
 from modules.rag.ingestion.table_text import markdown_table
 
 
@@ -37,7 +36,6 @@ WORD_TEXT = ("Prices for June\n\n| Item | Price |\n| --- | --- |\n| Roses | 0 |\
 def test_a_word_files_tables_are_read_where_they_stand(tmp_path):
     path = _word_file(tmp_path / "prices.docx")
     assert mgr.DocumentProcessor().extract_text_from_docx(path) == WORD_TEXT
-    assert PipelineProcessor._extract_text_from_docx(NS(), path) == WORD_TEXT
 
 
 def test_a_merged_word_cell_is_given_once(tmp_path):
@@ -86,7 +84,6 @@ def test_a_zero_and_a_false_in_a_spreadsheet_are_kept(tmp_path):
     book.save(path)
     expected = "| Roses | 0 | False |  |\n| Tulips | 4 | True | two lines |"
     assert expected in mgr.DocumentProcessor()._extract_spreadsheet_xlsx(path)
-    assert expected in mgr.DocumentManager._extract_spreadsheet(NS(), path)
 
 
 def test_no_rows_make_no_table():
@@ -115,7 +112,6 @@ def test_the_plain_pdf_reader_keeps_repeated_characters_and_reads_a_double_drawn
     path = _pdf(tmp_path / "minutes.pdf", [(20, 150, "The committee approved 1000"), (20, 100, "Bold"),
                                            (20.2, 100, "Bold")])
     assert mgr.DocumentProcessor().extract_text_from_pdf(path) == "The committee approved 1000\nBold"
-    assert PipelineProcessor._extract_text_from_pdf(NS(), path) == "The committee approved 1000\nBold"
 
 
 # ── documents: a rebuild that fails keeps the old text ───────────────────────

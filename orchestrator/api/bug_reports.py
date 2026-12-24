@@ -8,13 +8,13 @@ Uses the admin pattern (agent_id=0, skip_validation=True) from CloudSyncService.
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List
-from uuid import UUID
+from typing import Optional, Dict, Any, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from api.bug_report_screenshot import attach_screenshot
 from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
@@ -55,6 +55,7 @@ class BugReportResponse(BaseModel):
     jira_key: Optional[str] = None
     jira_url: Optional[str] = None
     message: str
+    screenshot_attached: Optional[bool] = None  # None when the report came without a screenshot
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +96,16 @@ def _build_jira_description(req: BugReportRequest) -> str:
         lines.append("{noformat}")
 
     return "\n".join(lines)
+
+
+def _issue_link(data: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    """The new issue's key and a link a browser opens, from Composio's answer."""
+    jira_key = data.get("key") or data.get("id")
+    jira_url = data.get("browser_url") or data.get("self")
+    # Build a browser-friendly URL if we only got the REST self link
+    if jira_url and "/rest/api/" in jira_url and jira_key:
+        jira_url = f"{jira_url.split('/rest/api/')[0]}/browse/{jira_key}"
+    return jira_key, jira_url
 
 
 # ---------------------------------------------------------------------------
@@ -153,25 +164,17 @@ async def create_bug_report(
                 message=f"Failed to create Jira ticket: {error_msg}",
             )
 
-        # Extract key and URL from Composio response
-        data = result.get("data", {})
-        jira_key = data.get("key") or data.get("id")
-        jira_url = data.get("browser_url") or data.get("self")
-
-        # Build a browser-friendly URL if we only got the REST self link
-        if jira_url and "/rest/api/" in jira_url:
-            base = jira_url.split("/rest/api/")[0]
-            jira_url = f"{base}/browse/{jira_key}" if jira_key else jira_url
-        elif jira_key and not jira_url:
-            jira_url = None
-
+        jira_key, jira_url = _issue_link(result.get("data", {}))
         logger.info(f"Bug report created: {jira_key} for workspace {ctx.workspace_id}")
 
+        message, attached = f"Bug report created: {jira_key}", None
+        if req.screenshot_base64:
+            attached = await attach_screenshot(executor, ctx.workspace_id, jira_key, req.screenshot_base64)
+        if attached is False:
+            message = f"{message}. The screenshot could not be attached."
+
         return BugReportResponse(
-            success=True,
-            jira_key=jira_key,
-            jira_url=jira_url,
-            message=f"Bug report created: {jira_key}",
+            success=True, jira_key=jira_key, jira_url=jira_url, message=message, screenshot_attached=attached,
         )
 
     except ImportError:

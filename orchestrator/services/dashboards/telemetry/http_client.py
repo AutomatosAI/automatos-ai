@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import ipaddress
 import json
 from pathlib import Path
 import re
 import socket
+import ssl
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlencode, urlparse, urlunparse
 
@@ -380,6 +382,13 @@ def _read_bounded_sync(response: httpx.Response, cap: int) -> bytes:
     return bytes(buf)
 
 
+@functools.lru_cache(maxsize=1)
+def _tls_context() -> ssl.SSLContext:
+    """httpx's own verifying TLS context, made once for this process: httpx reads the CA bundle anew for every client
+    it is not given one for (tens of milliseconds, on the event loop), and each query opens its own client."""
+    return httpx.create_ssl_context()
+
+
 async def telemetry_get_json_async(
     base_url: str,
     path: str,
@@ -396,7 +405,7 @@ async def telemetry_get_json_async(
     cap = int(max_bytes or config.DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES)
     req_headers = dict(headers or {"Accept": "application/json", "Accept-Encoding": "identity"})
     try:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout) as client:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout, verify=_tls_context()) as client:
             req = build_pinned_request(client, "GET", full_url, target, headers=req_headers)
             async with client.stream(req.method, req.url, headers=req.headers, extensions=req.extensions) as resp:
                 raw = await _read_bounded_async(resp, cap)
@@ -423,7 +432,7 @@ def telemetry_get_json_sync(
     cap = int(max_bytes or config.DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES)
     req_headers = dict(headers or {"Accept": "application/json", "Accept-Encoding": "identity"})
     try:
-        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+        with httpx.Client(follow_redirects=False, timeout=timeout, verify=_tls_context()) as client:
             req = build_pinned_request(client, "GET", full_url, target, headers=req_headers)
             with client.stream(req.method, req.url, headers=req.headers, extensions=req.extensions) as resp:
                 return _parse_json_bytes(_read_bounded_sync(resp, cap))

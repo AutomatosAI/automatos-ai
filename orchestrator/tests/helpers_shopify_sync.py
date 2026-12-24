@@ -11,8 +11,7 @@ here mocks at the boundary only:
   real normalize/merge/cluster pipeline; only its DB-backed export/snapshot
   writers are stubbed on the instance (the ``test_prd164_flywheel.py`` posture),
   so merge semantics under test are the platform's, never a fake's.
-* **SQLAlchemy session** — a chainable fake; ``flag_modified`` is a no-op for
-  the non-instrumented fake workspace.
+* **SQLAlchemy session** — a chainable fake over one in-memory workspace.
 
 No DB, no network, no Composio, no live Shopify store.
 """
@@ -78,6 +77,9 @@ class FakeDb:
     def query(self, *args, **kwargs) -> FakeQuery:
         return FakeQuery(self._workspace)
 
+    def refresh(self, obj: Any, with_for_update: Any = None) -> None:
+        pass
+
     def commit(self) -> None:
         pass
 
@@ -90,34 +92,46 @@ class FakeDb:
 # ---------------------------------------------------------------------------
 
 
-def make_graph_service(
-    workspace_id: Optional[str] = None, existing_graph=None
-):
+def make_graph_service():
     """A REAL :class:`GraphifyService` whose DB-backed writers are inert.
 
     The import/merge pipeline (normalize → node_link_graph → merge branch →
-    cluster → meta → cache) runs the real code; ``_export_graph`` /
-    ``_write_json`` / ``_snapshot_and_diff`` / ``_write_build_report`` /
-    ``_prune_history`` are AsyncMocks on the instance so nothing touches
-    workspace files or the DB. ``load_graph`` serves from the seeded LRU
-    cache, exactly as production does after a build.
+    cluster → meta) runs the real code; ``_write_json`` /
+    ``_snapshot_and_diff`` / ``_write_build_report`` / ``_prune_history`` are
+    AsyncMocks on the instance so nothing touches workspace files or the DB.
+    A dict stands in for the stored graph: ``_export_graph`` writes it and
+    every read (``load_graph``, a merge) takes a copy from it.
     """
     from modules.knowledge.graph_service import GraphifyService
 
     svc = GraphifyService()
-    svc._export_graph = AsyncMock()
+    stored: Dict[str, Any] = {}
+
+    async def _export(ws, graph, *_args) -> None:
+        stored[str(ws.workspace_id)] = graph.copy()
+
+    async def _current(workspace_id):
+        graph = stored.get(str(workspace_id))
+        return None if graph is None else graph.copy()
+
+    svc._export_graph = AsyncMock(side_effect=_export)
+    svc._graphs.current = _current
     svc._write_json = AsyncMock()
     svc._snapshot_and_diff = AsyncMock(return_value=None)
     svc._write_build_report = AsyncMock()
     svc._prune_history = AsyncMock()
-    if workspace_id is not None and existing_graph is not None:
-        svc._cache[workspace_id] = existing_graph
     return svc
 
 
 def silence_graph_primitive(monkeypatch) -> None:
-    """No-op the graph primitive heartbeat emit (it opens a DB session)."""
+    """No-op what a graph's change opens a DB connection for beside its store: the primitive heartbeat, and the turn
+    among workers (``graph_turns``, tested in test_knowledge_graph_workers_take_turns.py)."""
+    from contextlib import nullcontext
+
     import modules.knowledge.graph_service as graph_service_mod
+    from modules.knowledge import graph_turns
+
+    monkeypatch.setattr(graph_turns, "turn_to_change", lambda _workspace_id: nullcontext())
 
     monkeypatch.setattr(
         graph_service_mod, "_emit_graph_primitive", lambda *a, **k: None
@@ -141,15 +155,12 @@ def mock_sync_boundaries(
       ``jsonl_texts`` (one per sync call, in order).
     * ``GraphifyService`` (resolved lazily inside the impls) → the prepared
       real service from :func:`make_graph_service`.
-    * ``flag_modified`` → no-op (the fake workspace isn't SQLAlchemy-
-      instrumented; the settings dict is asserted directly).
 
     Returns a ``calls`` dict recording the bulk-op queries executed.
     """
     import core.composio.client as composio_client_mod
     import core.composio.entity_manager as em_mod
     import httpx
-    import sqlalchemy.orm.attributes as sa_attrs
     import modules.knowledge.graph_service as graph_service_mod
 
     calls: Dict[str, Any] = {"bulk_queries": [], "downloads": 0}
@@ -214,7 +225,6 @@ def mock_sync_boundaries(
     )
     monkeypatch.setattr(em_mod, "EntityManager", _FakeEntityManager)
     monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
-    monkeypatch.setattr(sa_attrs, "flag_modified", lambda obj, key: None)
     monkeypatch.setattr(
         graph_service_mod, "GraphifyService", lambda: graph_service
     )

@@ -5,7 +5,8 @@ and by whom, the categories, the encryption block when sealed, and every part's 
 plaintext size and SHA-256. Per table: its category, the columns it carries with their SQL
 types, and the ones it left behind and why. Then what was not carried and why: workspace
 tables no rule classifies (``skipped_tables``), files that could not be read
-(``skipped_files``), rows the bundle format refused (``unbundled``).
+(``skipped_files``), rows the bundle format refused (``unbundled``). ``over_row_limit`` names the
+parts with more rows than an import takes unless its install raises ``ROW_LIMIT_SETTING``.
 
 Core has no release number of its own: its Alembic head is the version an import compares
 (§5.4 step 1: the target's head must be the file's or newer).
@@ -25,6 +26,8 @@ WORKSPACE_PART = "workspace.json"
 AUTO_PART = "auto.json"
 MAX_SLUG = 60
 DEFAULT_SLUG = "workspace"
+# The setting an import's row limit is read from, named where a part is over it.
+ROW_LIMIT_SETTING = "WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE"
 
 
 def sql_part(table: str) -> str:
@@ -57,6 +60,7 @@ class Contents:
     memory: Optional[Mapping[str, bool]] = None
     files: int = 0
     encryption: Optional[Mapping[str, Any]] = field(default=None)
+    over_row_limit: Tuple[Mapping[str, Any], ...] = ()
 
 
 def _tables(plans: Mapping[str, TablePlan]) -> Dict[str, Dict[str, Any]]:
@@ -84,11 +88,13 @@ def build_manifest(source: Source, contents: Contents) -> Dict[str, Any]:
         "skipped_tables": [dict(entry) for entry in contents.skipped_tables],
         "skipped_files": [dict(entry) for entry in contents.skipped_files],
         "unbundled": [dict(entry) for entry in contents.unbundled],
+        "over_row_limit": [dict(entry) for entry in contents.over_row_limit],
     }
 
 
 def summary(contents: Contents) -> Dict[str, Any]:
-    """The job's short record: rows per category, files carried, and what was left out."""
+    """The job's short record: rows per category, files carried, what was left out, and the parts an
+    import would refuse for their number of rows."""
     rows: Dict[str, int] = {category: 0 for category in contents.categories}
     for table, plan in contents.plans.items():
         record = contents.parts.get(sql_part(table), {})
@@ -99,6 +105,7 @@ def summary(contents: Contents) -> Dict[str, Any]:
         "skipped_tables": len(contents.skipped_tables),
         "skipped_files": len(contents.skipped_files),
         "unbundled": len(contents.unbundled),
+        "over_row_limit": [dict(entry) for entry in contents.over_row_limit],
     }
 
 
@@ -111,6 +118,6 @@ def file_name(workspace_name: str, when: datetime) -> str:
 
 
 __all__ = [
-    "AUTO_PART", "Contents", "FILE_EXTENSION", "FORMAT", "Source", "WORKSPACE_PART", "build_manifest",
-    "file_name", "sql_part", "summary",
+    "AUTO_PART", "Contents", "FILE_EXTENSION", "FORMAT", "ROW_LIMIT_SETTING", "SQL_PREFIX", "Source",
+    "WORKSPACE_PART", "build_manifest", "file_name", "sql_part", "summary",
 ]

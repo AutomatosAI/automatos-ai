@@ -128,14 +128,23 @@ def next_run(
     cron_expression: str,
     *,
     now: Optional[datetime] = None,
+    cron_tz: str = "UTC",
     tz: str = "UTC",
     active_hours: Optional[Dict[str, Any]] = None,
+    until: Optional[datetime] = None,
 ) -> Optional[datetime]:
-    """Next firing of ``cron_expression`` at/after ``now`` as a UTC-aware datetime.
+    """Next firing of ``cron_expression`` after ``now`` as a UTC-aware datetime.
+
+    ``cron_tz`` is the zone the cron's clock times are in: a Playbook fires in
+    its own. ``tz`` is the zone of ``active_hours`` alone: a heartbeat's cron
+    fires in server time whatever zone its hours are in. A cron that names both
+    a day of the month and a weekday needs both, as ``scheduler_cron_trigger``
+    does.
 
     When ``active_hours`` is given, occurrences whose local time falls outside
     the window are skipped (so a paused/quiet window doesn't surface a fake
-    "next run"). Returns ``None`` if the expression can't be evaluated.
+    "next run"). Returns ``None`` if the expression can't be evaluated, or if
+    nothing fires by ``until``.
     """
     base = now or datetime.now(timezone.utc)
     if base.tzinfo is None:
@@ -148,15 +157,17 @@ def next_run(
         return None
 
     try:
-        itr = croniter(cron_expression, base)
+        itr = croniter(cron_expression, _to_local(base, cron_tz), day_or=False)
         candidate = itr.get_next(datetime)
         if active_hours:
             for _ in range(_MAX_ACTIVE_HOURS_SKIPS):
-                if _within_active_hours(candidate, active_hours, tz):
+                if _past(candidate, until) or _within_active_hours(candidate, active_hours, tz):
                     break
                 candidate = itr.get_next(datetime)
             else:
                 return None  # window never matched within the bound
+        if _past(candidate, until):
+            return None
         if candidate.tzinfo is None:
             candidate = candidate.replace(tzinfo=timezone.utc)
         return candidate.astimezone(timezone.utc)
@@ -165,8 +176,14 @@ def next_run(
         return None
 
 
+def _past(dt: datetime, until: Optional[datetime]) -> bool:
+    return until is not None and dt > until
+
+
 def _within_active_hours(dt: datetime, active_hours: Dict[str, Any], tz: str) -> bool:
-    """Whether ``dt`` (UTC-aware) falls inside the active-hours window.
+    """Whether ``dt`` (timezone-aware) falls inside the active-hours window. Its
+    last minute counts, as it does when a heartbeat fires
+    (``HeartbeatService._is_within_active_hours``).
 
     Lenient by design: a missing/malformed field means "no constraint on that
     axis", and a fully unparseable window means "always active" (never hide a
@@ -187,8 +204,8 @@ def _within_active_hours(dt: datetime, active_hours: Dict[str, Any], tz: str) ->
     if start is not None and end is not None:
         minutes_of_day = local.hour * 60 + local.minute
         if start <= end:
-            return start <= minutes_of_day < end
-        return minutes_of_day >= start or minutes_of_day < end  # window crosses midnight
+            return start <= minutes_of_day <= end
+        return minutes_of_day >= start or minutes_of_day <= end  # window crosses midnight
     return True
 
 

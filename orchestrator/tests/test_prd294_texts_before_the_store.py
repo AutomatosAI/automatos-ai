@@ -35,6 +35,7 @@ from modules.context.sections.identity import IdentitySection
 from modules.memory.thread_checkpoint import CHECKPOINT_ANSWER_FORMAT
 from services.calibration import prompt as calibration
 from services.watch_decider import _TWEAK_ANSWER_FORMAT
+from tests.helpers_prd294_store import replace_store_read
 from tests.helpers_prd294_texts_before_auto import OLD_AUTO_TEXTS
 from tests.helpers_prd294_texts_before_other import OLD_OTHER_TEXTS
 
@@ -86,8 +87,7 @@ def _down(_slug):
 def empty_store(request, monkeypatch):
     """A fresh process registry over a store that holds nothing, or cannot be read."""
     monkeypatch.setattr(registry_module, "prompt_registry", PromptRegistry())
-    monkeypatch.setattr(registry_module, "_load_live_version", _down if request.param == "store-unreadable"
-                        else (lambda _slug: None))
+    replace_store_read(monkeypatch, _down if request.param == "store-unreadable" else (lambda _slug: None))
 
 
 # ── Auto's chat prompt, built from the old texts the old way ────────────────

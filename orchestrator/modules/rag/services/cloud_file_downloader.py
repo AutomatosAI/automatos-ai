@@ -10,9 +10,9 @@ Strategy per provider:
   Fallback: SDK (which saves full file to disk on the container).
 """
 
+import asyncio
 import base64
 import logging
-import os
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -157,7 +157,8 @@ class CloudFileDownloader:
 
         # ---- Layer 1: Composio v3 REST API ----
         data = await self._execute_via_rest_api(action, app_upper, params, workspace_id)
-        binary = self._extract_binary(data, label="v3 REST")
+        # Reading the content may fetch a link: blocking work, so off the event loop.
+        binary = await asyncio.to_thread(self._extract_binary, data, label="v3 REST")
 
         # ---- Layer 2: SDK fallback (Google Drive only) ----
         # Composio v3 API truncates Google Drive inline content to ~500 bytes.
@@ -197,7 +198,17 @@ class CloudFileDownloader:
                 "not the file — nothing was ingested"
             )
 
-        # Write to temp file
+        tmp_path = self._save(binary, file_name)
+        logger.info(f"Downloaded {app_upper}/{external_file_id} → {tmp_path} ({len(binary):,} bytes)")
+        return tmp_path
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _save(binary: bytes, file_name: Optional[str]) -> str:
+        """Write the bytes to a temp file with the file's own extension; its path."""
         suffix = ""
         if file_name and "." in file_name:
             suffix = file_name[file_name.rfind("."):]
@@ -207,17 +218,7 @@ class CloudFileDownloader:
             tmp.write(binary)
         finally:
             tmp.close()
-
-        file_size = os.path.getsize(tmp.name)
-        logger.info(
-            f"Downloaded {app_upper}/{external_file_id} → {tmp.name} "
-            f"({file_size:,} bytes)"
-        )
         return tmp.name
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
 
     def _get_api_key(self) -> str:
         """Get Composio API key from config."""
@@ -518,17 +519,19 @@ class CloudFileDownloader:
         entity_id = self._get_entity_id(workspace_id)
         params = self._build_params(app_name, file_id)
 
-        result = client.execute_action(
-            action=action,
-            params=params,
-            entity_id=entity_id,
+        # The SDK's call and the reading of its answer both block: off the event loop.
+        result = await asyncio.to_thread(
+            client.execute_action, action=action, params=params, entity_id=entity_id,
         )
 
         logger.info(
             f"SDK response: success={result.get('success')}, "
             f"data type={type(result.get('data')).__name__}"
         )
+        return await asyncio.to_thread(self._binary_from_sdk, result)
 
+    def _binary_from_sdk(self, result: Dict[str, Any]) -> Optional[bytes]:
+        """The file's bytes from the SDK's answer: behind a link, on disk, or inline."""
         sdk_data = result.get("data", {})
         if isinstance(sdk_data, dict):
             logger.info(f"SDK data keys: {list(sdk_data.keys())}")
@@ -581,4 +584,4 @@ class CloudFileDownloader:
             return {"fileId": external_file_id}
         if app_name in ("DROPBOX", "ONEDRIVE"):
             return {"path": external_file_id}
-        return {"id": external_file_id}
+        return {"file_id": external_file_id}  # Box

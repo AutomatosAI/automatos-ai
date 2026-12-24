@@ -224,11 +224,11 @@ The widget system includes specialized components for workspace code, file viewi
 
 ### 1. Coding Canvas Widget (`CodingCanvasWidget`)
 
-`CodingCanvasWidget` is a workspace-file browser and editor with a right-side session or terminal area. It reads `workspaceId` and optional `rootPath` from `CodingCanvasWidgetData`, defaulting the root to `WORKSPACE_ROOT`, and initializes `useWorkspaceFiles` and `useCanvasSession`. Its `RootPicker` changes the widget’s stored `rootPath` and title. [frontend/components/widgets/CodeWidget/index.tsx:1]()
+`CodingCanvasWidget` is a workspace-file browser and editor with a right-side session or terminal area. It reads `workspaceId` and optional `rootPath` from `CodingCanvasWidgetData`, defaulting the root to `WORKSPACE_ROOT`, and initializes `useCanvasSession`. The file tree and its `useWorkspaceFiles` hook belong to `WorkspaceExplorer`. Its `RootPicker` changes the widget’s stored `rootPath` and title. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
 The main layout embeds `WorkspaceExplorer` beside the session/terminal panel. On phones the split is vertical; otherwise it is horizontal. The widget can expose the SDK session view when applicable, and it chooses an initial right-side tab based on session and SDK availability. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
-Session file edits are bridged to `WorkspaceExplorer` as a `lastEvent` with type `file_write` and a changing timestamp. `WorkspaceExplorer` watches that event, opens or reloads the changed file, invalidates its cache, and fetches the root directory again. [frontend/components/widgets/CodeWidget/index.tsx:1]()
+The files a session has written reach `WorkspaceExplorer` as `writtenFiles`, and a `file_write` event in the widget’s own data as `lastEvent`. For either one `WorkspaceExplorer` opens the file, or loads its new version when it is already open. A file with unsaved edits keeps them, and a notice offers Reload. It then reads the root and the folders loaded so far again, without collapsing them. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
 `WorkspaceExplorer` maintains open editor tabs and fetches file content when a file is selected. `CodeEditor` loads Monaco dynamically without SSR, handles content changes, and registers Ctrl/Cmd+S to call its save callback with the active file path and editor contents. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
@@ -244,16 +244,16 @@ flowchart LR
     subgraph "Code Entity Space"
         Canvas["CodingCanvasWidget"]
         Session["useCanvasSession"]
-        Event["lastEvent file_write"]
+        Event["writtenFiles"]
         Explorer["WorkspaceExplorer"]
         Files["useWorkspaceFiles"]
         Editor["CodeEditor"]
     end
 
     AgentEdit -->|"session file_edit turn"| Session
-    Session -->|"treeRefreshTick and turn path"| Canvas
-    Canvas -->|"normalizes refresh event"| Event
-    Event -->|"lastEvent prop"| Explorer
+    Session -->|"files the session has written"| Canvas
+    Canvas -->|"passes them on"| Event
+    Event -->|"writtenFiles prop"| Explorer
     Explorer -->|"fetches file content and directory"| Files
     Explorer -->|"renders selected file"| Editor
     Editor -->|"updated file view"| FileView

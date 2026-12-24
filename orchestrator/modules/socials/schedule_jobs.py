@@ -28,7 +28,8 @@ the scheduler starts.
   own limit (``SOCIALS_PUBLISH_RUN_MAX_SECONDS`` plus :data:`LOST_MARGIN_SECONDS`),
   whose run died with its process or never ended it: no run can still hold it
   (:func:`end_lost_publishes`, ``publish_records.end_lost``). The boot reaper does
-  the same for the posts it finds at boot.
+  the same for the posts it finds at boot. A preview render lost the same way is marked
+  failed (``preview.end_lost``).
 * **A lost render.** The same pass ends a post still rendering past the boot reaper's stale
   cutoff (``core.boot.reaper.end_lost_renders``): a restart inside that cutoff left it. Never one
   another worker may still be rendering, however short that cutoff is set (:func:`_renders_as_of`).
@@ -47,7 +48,7 @@ from config import config
 from core.boot.reaper import end_lost_renders
 from core.models.socials import SocialPost
 from core.models.workspaces import Workspace
-from modules.socials import ai_media, notify, plan_late, publish_lifecycle, publisher, service
+from modules.socials import ai_media, notify, plan_late, preview, publish_lifecycle, publisher, service
 from modules.socials.publish_records import PublishJob, end_lost
 from modules.socials.publishing import run_publish
 from modules.socials.settings import socials_off_reason
@@ -179,7 +180,8 @@ def reconcile(scheduler: Any, db: Any) -> Dict[str, Any]:
     ended = end_lost_publishes(db, now) + end_lost_renders(db, _renders_as_of(now))
     passed = pass_planned_slots(db, now)
     late = plan_late.schedule_late_approvals(db, now)  # PRD-251B (US-B206): approved after the slot passed
-    return {"added": added, "moved": moved, "removed": removed, "ended": ended, "passed": passed, "late": late}
+    return {"added": added, "moved": moved, "removed": removed, "ended": ended, "passed": passed, "late": late,
+            "previews": preview.end_lost(db, now)}
 
 
 def _renders_as_of(now: datetime) -> datetime:

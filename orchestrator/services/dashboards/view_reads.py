@@ -19,14 +19,19 @@ An outline of either answer (asked by a trial) shows only the keys core knows fr
 list core writes (``RECORD_LIST_KEYS``, ``RECORD_KEYS``); for an automatos feed the keys of the read's declared
 outline.
 
+Feeds of one page view that ask the same source share one read (``PageReads``): each has its own check and shape,
+so they show one moment's figures, and nothing is kept after the view.
+
 Each read runs inside a SAVEPOINT, so a read that fails in the database leaves the session good for the next
 feed. A failure is ``failed`` with a plain sentence; the detail is logged. Nothing here raises, writes or commits.
 """
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, FrozenSet, Iterable, Optional, Tuple
 
@@ -65,6 +70,32 @@ RECORDS_FAILED = "These records could not be read just now. Open the dashboard a
 
 class _NotYours(Exception):
     """The viewer may not read this feed's source."""
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What one read gave a viewer: its ``answer`` (``partial`` when records were cut; ``known``, for a module's, the
+    keys an outline of it may show), or ``ended``, the status and the sentence it ended with instead."""
+
+    answer: Any = None
+    partial: bool = False
+    known: FrozenSet[str] = frozenset()
+    ended: Optional[Tuple[str, str]] = None
+
+
+class PageReads:
+    """The reads of one page view, by one viewer: feeds with the same source share one read, a refused or a failed one
+    too. Make one for each view and never keep it: an answer is this viewer's, as they asked."""
+
+    def __init__(self) -> None:
+        self._read: Dict[str, _Read] = {}
+
+    def once(self, feed: Feed, read: Callable[[], _Read]) -> _Read:
+        """What ``read`` gives for the feed's source, run the first time a feed of this view asks for it."""
+        source = json.dumps(feed.source, sort_keys=True)
+        if source not in self._read:
+            self._read[source] = read()
+        return self._read[source]
 
 
 def in_savepoint(db: Session, work: Callable[[], Any]) -> Any:
@@ -135,45 +166,64 @@ def module_answer(db: Session, viewer: PageCaller, feed: Feed) -> Tuple[Dict[str
     return in_savepoint(db, read)
 
 
+def _automatos_read(db: Session, ctx: RequestContext, viewer: PageCaller, feed: Feed) -> _Read:
+    """``automatos_answer`` as a ``_Read``. Never raises."""
+    try:
+        return _Read(automatos_answer(db, ctx, viewer, feed))
+    except _NotYours:
+        return _Read(ended=(STATUS_NOT_YOURS, NOT_YOURS_READ))
+    except Exception:  # a read that fails is the failure of its feeds alone, logged
+        logger.exception("[dashboards] the read %s of the feed %s failed", feed.source.get("read"), feed.key)
+        return _Read(ended=(STATUS_FAILED, READ_FAILED))
+
+
+def _module_read(db: Session, viewer: PageCaller, feed: Feed) -> _Read:
+    """``module_answer`` as a ``_Read``. Never raises."""
+    try:
+        answer, partial, known = module_answer(db, viewer, feed)
+    except _NotYours:
+        return _Read(ended=(STATUS_NOT_YOURS, NOT_YOURS_RECORDS))
+    except Exception:  # a read that fails (a ``where`` the type refuses among them) is its feeds' alone, logged
+        logger.exception("[dashboards] the records of the feed %s could not be read", feed.key)
+        return _Read(ended=(STATUS_FAILED, RECORDS_FAILED))
+    return _Read(answer, partial, known)
+
+
 def automatos_outcome(db: Session, ctx: Optional[RequestContext], viewer: PageCaller, feed: Feed, now: datetime,
-                      with_outline: bool = False) -> FeedOutcome:
+                      with_outline: bool = False, reads: Optional[PageReads] = None) -> FeedOutcome:
     """An automatos feed read now as the viewer (module docstring), with the outline of the read's answer when
     asked. With no request context (a server key, an agent: nobody to run the read as) it is not run: ``ok`` with no
-    data. Never raises."""
+    data. ``reads`` shares the read with the view's other feeds. Never raises."""
     started = time.monotonic()
     problem = feed_problem(db, viewer.workspace_id, feed)
     if problem is not None:
         return FeedOutcome(problem.status, None, problem.message, took_since(started))
     if ctx is None:
         return not_run_outcome(feed, took_since(started), with_outline=with_outline)
-    try:
-        answer = automatos_answer(db, ctx, viewer, feed)
-    except _NotYours:
-        return FeedOutcome(STATUS_NOT_YOURS, None, NOT_YOURS_READ, took_since(started))
-    except Exception:  # a read that fails is this feed's failure alone, logged
-        logger.exception("[dashboards] the read %s of the feed %s failed", feed.source.get("read"), feed.key)
-        return FeedOutcome(STATUS_FAILED, None, READ_FAILED, took_since(started))
+    found = (reads or PageReads()).once(feed, lambda: _automatos_read(db, ctx, viewer, feed))
+    if found.ended is not None:
+        return FeedOutcome(found.ended[0], None, found.ended[1], took_since(started))
     known = outline_names(NAMED_READS[feed.source["read"]].outline) if with_outline else None
-    return _shaped(feed, answer, False, now, started, known)
+    return _shaped(feed, found.answer, False, now, started, known)
 
 
 def module_outcome(db: Session, viewer: PageCaller, feed: Feed, now: datetime,
-                   with_outline: bool = False) -> FeedOutcome:
+                   with_outline: bool = False, reads: Optional[PageReads] = None) -> FeedOutcome:
     """A module feed read now as the viewer (module docstring), with the outline of the records' answer when
-    asked. Never raises."""
+    asked. ``reads`` shares the read with the view's other feeds. Never raises."""
     started = time.monotonic()
     try:
         problem = feed_problem(db, viewer.workspace_id, feed)
-        if problem is not None:
-            return FeedOutcome(problem.status, None, problem.message, took_since(started))
-        answer, partial, known = module_answer(db, viewer, feed)
-    except _NotYours:
-        return FeedOutcome(STATUS_NOT_YOURS, None, NOT_YOURS_RECORDS, took_since(started))
-    except Exception:  # a read that fails (a ``where`` the type refuses among them) is this feed's alone, logged
-        logger.exception("[dashboards] the records of the feed %s could not be read", feed.key)
+    except Exception:  # a check that fails is this feed's failure alone, logged
+        logger.exception("[dashboards] the records of the feed %s could not be checked", feed.key)
         return FeedOutcome(STATUS_FAILED, None, RECORDS_FAILED, took_since(started))
-    return _shaped(feed, answer, partial, now, started, known if with_outline else None,
-                   records_schema(known))
+    if problem is not None:
+        return FeedOutcome(problem.status, None, problem.message, took_since(started))
+    found = (reads or PageReads()).once(feed, lambda: _module_read(db, viewer, feed))
+    if found.ended is not None:
+        return FeedOutcome(found.ended[0], None, found.ended[1], took_since(started))
+    return _shaped(feed, found.answer, found.partial, now, started, found.known if with_outline else None,
+                   records_schema(found.known))
 
 
 def outline_only(feed: Feed) -> Optional[Any]:
@@ -201,7 +251,8 @@ def _sample_note(feed: Feed, sample: Any) -> Optional[str]:
 
 
 __all__ = [
-    "MODULE_RECORDS_MAX", "NOT_YOURS_READ", "NOT_YOURS_RECORDS", "READ_FAILED", "RECORDS_FAILED", "STATUS_NOT_YOURS",
+    "MODULE_RECORDS_MAX", "NOT_YOURS_READ", "NOT_YOURS_RECORDS", "PageReads", "READ_FAILED", "RECORDS_FAILED",
+    "STATUS_NOT_YOURS",
     "automatos_answer", "automatos_outcome", "in_savepoint", "module_answer", "module_outcome", "not_run_outcome",
     "outline_only", "records_schema",
 ]

@@ -160,7 +160,7 @@ The frontend calls them through `apiClient` (`frontend/lib/api-client.ts`) and t
 
 ## Performance
 
-`GET /api/agents/{agent_id}/performance` takes `period` (`all`, `7d`, `30d`, `24h`) but answers for all time. It reads the agent's `performance_metrics` and `model_usage_stats`, and its runtime status from the agent factory.
+`GET /api/agents/{agent_id}/performance` takes `period` (`all`, `7d`, `30d`, `24h`) but answers for all time. It reads the agent's `performance_metrics` and `model_usage_stats`, and its stored status; `runtime` and `llm_info` are always null.
 
 ```json
 {
@@ -185,7 +185,7 @@ The frontend calls them through `apiClient` (`frontend/lib/api-client.ts`) and t
 }
 ```
 
-`overall_score` is 85 when the agent has no metrics. The Activity tab reads the success rate, task counts, average response time and usage.
+`overall_score` is null when the agent has no metrics. The Activity tab reads the success rate, task counts, average response time and usage.
 
 ---
 

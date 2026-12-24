@@ -168,14 +168,11 @@ def unlimited(monkeypatch):
 def manager(new_session, monkeypatch):
     """The ingestion manager: it deletes by bare id on committed rows, as the real one does, so
     only the route's own scoping keeps other rows safe; and it records what it is asked."""
-    asked = SimpleNamespace(deleted=[], processed=[], cleared=[])
+    asked = SimpleNamespace(deleted=[], processed=[])
 
     class _Manager:
         def __init__(self, workspace_id):
             self.workspace_id = workspace_id
-
-        def clear_chunks(self, document_id):  # F087: a replacement clears the old text first
-            asked.cleared.append((self.workspace_id, document_id))
 
         def delete_document(self, document_id):
             asked.deleted.append((self.workspace_id, document_id))
@@ -604,7 +601,6 @@ def test_a_key_replaces_a_document_it_reaches_and_the_replacement_names_the_key(
     assert answer.message.startswith("Replaced pricing.md (version 2)")
     [earlier] = _row(new_session, library.ids["shared"]).doc_metadata["versions"]
     assert earlier["replaced_by"] == caller.user.id and caller.user.id.startswith("sdk:")
-    assert uploads.manager.cleared == [(library.ws, library.ids["shared"])]
     assert uploads.manager.processed == [(library.ws, library.ids["shared"])]
     assert _names_in(new_session, library.ws).count("pricing.md") == 1
     assert _remaining(new_session, library) == (ALL, True)                         # theirs, of the same name, too

@@ -19,7 +19,8 @@ The same channel carries ``chat_changed`` (PRD-205 S7) and ``suggestion_changed`
 (PRD-268 US-C08); the SSE forwards each under its own name. It also carries ``room_changed``
 (PRD-289 Wave 1, US-107), which the SSE sends under its own name to a listener only when the server
 has just read that the listener is an active member of the room, still active in the workspace
-(``services.rooms.delivery``); to anyone else, or on any error, it is dropped.
+(``services.rooms.delivery``), or that the event itself names them as having lost the room
+(``services.rooms.departures``); to anyone else, or on any error, it is dropped.
 """
 from __future__ import annotations
 
@@ -319,16 +320,18 @@ async def _room_predicate(
     payload: str, workspace_id: str, listener: Optional["RoomListener"]
 ) -> RoomPredicate:
     """For a room's event in this workspace: whether this listener receives it, read
-    now on the server (``services.rooms.delivery``; any error there is False). For
-    any other payload no read is made, and no room's event is sent."""
+    now on the server (``services.rooms.delivery``; any error there is False). A person
+    the event names as having lost the room receives that one event. For any other
+    payload no read is made, and no room's event is sent."""
     chat_id = room_event_chat(payload, workspace_id)
     if chat_id is None or listener is None:
         return _no_room
     # Imported here, as the listener imports its engine: the rooms and auth packages
     # stay out of this module's import, which every notifier loads.
     from services.rooms.delivery import may_receive_room_event
+    from services.rooms.departures import lost_by
 
-    allowed = await may_receive_room_event(listener, chat_id)
+    allowed = await may_receive_room_event(listener, chat_id, lost_by=lost_by(payload))
     return lambda wanted: allowed and wanted == chat_id
 
 

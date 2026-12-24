@@ -10,7 +10,7 @@ and recipe executions.
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func
@@ -165,13 +165,17 @@ def get_activity_schedule(
         "7d",
         description="Schedule range: 7d, 14d, 30d",
     ),
+    days: Annotated[
+        Optional[int],
+        Query(ge=1, le=366, description="Look this many days ahead when that is further than the range"),
+    ] = None,
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
     """Return upcoming scheduled routines and recipes for the calendar widget."""
     try:
         days_map = {"7d": 7, "14d": 14, "30d": 30}
-        range_days = days_map.get(range, 7)
+        range_days = max(days_map.get(range, 7), days or 0)
 
         # PRD-289 §5.11: a room's scheduled task is on the calendar of its room's members alone.
         svc = ScheduleForReader(db, ctx.workspace_id, caller_person_id(db, ctx))

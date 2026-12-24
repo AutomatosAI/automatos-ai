@@ -227,6 +227,30 @@ def test_erase_workspace_failure_does_not_leak_the_exception(monkeypatch):
     assert ei.value.detail == "Workspace erasure failed"
 
 
+@pytest.mark.parametrize("route", ["the shop's app", "the workspace's own"])
+def test_an_export_that_cannot_be_made_is_a_plain_503(monkeypatch, route):
+    from types import SimpleNamespace
+
+    import services.gdpr_service as gdpr_service
+    from api import gdpr
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(gdpr_service, "export_workspace", _boom)
+    monkeypatch.setattr(gdpr, "_actor_ref", lambda db, ctx: "user:1")
+    db = _FakeDb(_FakeWorkspace(wid="ws-abc", shop=SHOP))
+
+    with pytest.raises(HTTPException) as ei:
+        if route == "the shop's app":
+            verticals.gdpr_export_workspace(vertical="shopify", external_id=SHOP, customer_id=None, db=db, _auth=None)
+        else:
+            gdpr.export_my_workspace(ctx=SimpleNamespace(workspace_id="ws-abc"), db=db)
+
+    assert (ei.value.status_code, ei.value.detail) == (
+        503, "The export could not be made just now. Please try again in a few minutes.")
+
+
 def test_export_resolves_and_delegates(monkeypatch):
     ws = _FakeWorkspace(wid="ws-abc", shop=SHOP)
     db = _FakeDb(ws)

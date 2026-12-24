@@ -11,8 +11,10 @@ limit, so a partner tool runs on its seam (``runs_partner_tools``, the innermost
 2. The executor's own gates judge the call first: a widget turn's scopes, a lean turn's
    grants, the policy plane.
 3. The arguments are checked against the operation before the key is read.
-4. The key is read through the credential store, the GET is sent (``client``), and the
-   answer is cut to the pack's caps (``shape``).
+4. The key is read through the credential store, the request is sent (``client``), and the
+   answer is cut to the pack's caps (``shape``). A write the partner accepted (a 2xx) is a
+   success even when its answer is empty or cannot be read: reported as a failure, it would be
+   sent again. A write whose end is not known says so.
 5. One audit row is written for the call (``store.record_call``). A call whose row cannot be
    written gives no answer.
 
@@ -47,7 +49,7 @@ from modules.tools.partner.request import (
     render_repository_template,
     request_url,
 )
-from modules.tools.partner.shape import UNEXPECTED_ANSWER, shaped
+from modules.tools.partner.shape import UNEXPECTED_ANSWER, Shaped, shaped
 from modules.tools.partner.store import (
     credential_fields,
     github_accepted,
@@ -76,6 +78,9 @@ CREDENTIAL_FAILED = "partner_credential_failed"
 AUDIT_FAILED = "partner_audit_failed"
 FAILED = "partner_tool_failed"
 ENTERPRISE_WRITES_DISABLED = "partner_enterprise_writes_disabled"
+
+MAY_HAVE_SUCCEEDED = " The external write may have succeeded — verify state before retrying."
+NO_CONTENT_NOTE = "The partner accepted the write and sent no content back."
 
 
 @dataclass(frozen=True)
@@ -180,15 +185,47 @@ def _http_refusal(resolved: Resolved, status_code: int) -> PartnerRefusal:
     return PartnerRefusal(HTTP_ERROR, f"The partner answered HTTP {status_code}.", status_code)
 
 
-def _result_of(resolved: Resolved, operation: Operation, answer: client.Answer) -> Dict[str, Any]:
-    """The result for the partner's answer; a refusal for anything but a 2xx with JSON in it."""
-    if not OK <= answer.status_code < AFTER_OK:
-        raise _http_refusal(resolved, answer.status_code)
+def _is_write(operation: Operation) -> bool:
+    return operation.method != "GET"
+
+
+def _accepted(status_code: Optional[int]) -> bool:
+    return status_code is not None and OK <= status_code < AFTER_OK
+
+
+def _read_answer(operation: Operation, answer: client.Answer) -> Shaped:
+    """The kept fields of a 2xx answer, or a refusal when it is not the JSON the operation describes."""
     try:
         body = json.loads(answer.body.decode("utf-8"))
     except ValueError:
         raise PartnerRefusal(UNEXPECTED_ANSWER, "The partner's answer was not JSON.", answer.status_code) from None
-    kept = shaped(body, operation.response)
+    return shaped(body, operation.response)
+
+
+def _write_with_no_data(resolved: Resolved, operation: Operation, status_code: int, note: str) -> Dict[str, Any]:
+    """The result of a write the partner accepted without an answer the model can be given."""
+    return succeeded(resolved.pack_name, resolved.name, operation, status_code, Shaped(None), note=note)
+
+
+def _unread_write(resolved: Resolved, operation: Operation, status_code: int, refusal: PartnerRefusal) -> Dict[str, Any]:
+    note = (f"The partner accepted the write (HTTP {status_code}), but its answer could not be read: "
+            f"{refusal.message} Look the record up before sending the write again.")
+    return _write_with_no_data(resolved, operation, status_code, note)
+
+
+def _result_of(resolved: Resolved, operation: Operation, answer: client.Answer) -> Dict[str, Any]:
+    """The result for the partner's answer; a refusal for anything but a 2xx, and for a read
+    whose 2xx is not the JSON the operation describes."""
+    if not _accepted(answer.status_code):
+        raise _http_refusal(resolved, answer.status_code)
+    if _is_write(operation) and not answer.body.strip():
+        return _write_with_no_data(resolved, operation, answer.status_code, NO_CONTENT_NOTE)
+    try:
+        kept = _read_answer(operation, answer)
+    except PartnerRefusal as refusal:
+        if not _is_write(operation):
+            raise
+        return _unread_write(resolved, operation, answer.status_code, refusal)
     return succeeded(resolved.pack_name, resolved.name, operation, answer.status_code, kept)
 
 
@@ -278,6 +315,46 @@ async def _resolve_request_auth(
     return checked_base_url(credential.get("base_url")), headers
 
 
+def _call_slot(resolved: Resolved, workspace_id: Any) -> Any:
+    """The pack's place under its caps for one call; a v1 pack declares none."""
+    if not resolved.is_v2:
+        return nullcontext()
+    return limits.pack_call_slot(
+        workspace_id,
+        resolved.pack_name,
+        max_concurrency=resolved.max_concurrency,
+        max_calls_per_minute=resolved.max_calls_per_minute,
+    )
+
+
+async def _send(operation: Operation, url: str, headers: Mapping[str, str],
+                arguments: Mapping[str, Any]) -> client.Answer:
+    body = arguments.get(BODY_KEY) if operation.body is not None else None
+    if not _is_write(operation) and body is None:
+        return await client.get(url, headers)
+    return await client.request(operation.method, url, headers, json_body=body)
+
+
+def _end_not_known(refusal: PartnerRefusal) -> bool:
+    """A request that was sent and ended without the partner saying yes or no: no status came
+    back, or a redirect (which a partner may answer once it has done the write)."""
+    if refusal.code == client.HOST_REFUSED:
+        return False  # the address was refused before the request
+    return refusal.status_code is None or refusal.code == client.REDIRECT_REFUSED
+
+
+def _refused_outcome(resolved: Resolved, operation: Operation, refusal: PartnerRefusal, *, sent: bool) -> Outcome:
+    """How a refused call ended. ``sent``: the request had been handed to the client."""
+    if _is_write(operation) and sent:
+        if _accepted(refusal.status_code):  # the partner did it, but the client could not read its answer
+            result = _unread_write(resolved, operation, refusal.status_code, refusal)
+            return Outcome(result, operation, refusal.status_code)
+        if _end_not_known(refusal):
+            refusal = PartnerRefusal(refusal.code, refusal.message + MAY_HAVE_SUCCEEDED, refusal.status_code)
+    result = refused(resolved.pack_name, resolved.name, refusal, operation)
+    return Outcome(result, operation, refusal.status_code, refusal.code)
+
+
 async def _call(
     resolved: Resolved,
     operation: Operation,
@@ -291,38 +368,21 @@ async def _call(
     except PartnerRefusal as refusal:
         result = refused(resolved.pack_name, resolved.name, refusal, operation)
         return Outcome(result, operation, error_code=refusal.code, key_read=False)
+    sent = False
     try:
         base_url, headers = await _resolve_request_auth(
             resolved, operation, arguments, credential, workspace_id, acting_user_id=acting_user_id,
         )
         url = request_url(base_url, operation, arguments)
-        body = arguments.get(BODY_KEY) if operation.body is not None else None
-        slot = (
-            limits.pack_call_slot(
-                workspace_id,
-                resolved.pack_name,
-                max_concurrency=resolved.max_concurrency,
-                max_calls_per_minute=resolved.max_calls_per_minute,
-            )
-            if resolved.is_v2
-            else nullcontext()
-        )
-        async with slot:
-            if operation.method == "GET" and body is None:
-                answer = await client.get(url, headers)
-            else:
-                answer = await client.request(operation.method, url, headers, json_body=body)
+        async with _call_slot(resolved, workspace_id):
+            sent = True
+            answer = await _send(operation, url, headers, arguments)
         return Outcome(_result_of(resolved, operation, answer), operation, answer.status_code)
     except PartnerRefusal as refusal:
-        msg = refusal.message
-        if operation.method != "GET" and refusal.status_code is None and refusal.code != limits.RATE_LIMITED_LOCAL:
-            msg += " The external write may have succeeded — verify state before retrying."
-            refusal = PartnerRefusal(refusal.code, msg, refusal.status_code)
-        result = refused(resolved.pack_name, resolved.name, refusal, operation)
-        return Outcome(result, operation, refusal.status_code, refusal.code)
+        return _refused_outcome(resolved, operation, refusal, sent=sent)
     except Exception:  # noqa: BLE001 — logged; the call fails clearly and is still recorded
         logger.exception("[partner-tools] %s failed after its key was read", resolved.name)
-        suffix = " The external write may have succeeded — verify state before retrying." if operation.method != "GET" else ""
+        suffix = MAY_HAVE_SUCCEEDED if sent and _is_write(operation) else ""
         failure = PartnerRefusal(FAILED, f"The partner tool failed.{suffix}")
         return Outcome(refused(resolved.pack_name, resolved.name, failure, operation), operation, error_code=FAILED)
 
@@ -339,7 +399,7 @@ async def _recorded(resolved: Resolved, outcome: Outcome, started: float, agent_
                 success=succeeded_call, agent_id=agent_id, error_code=outcome.error_code)
         except Exception:  # noqa: BLE001 — logged; an unrecorded call's answer is withheld
             logger.exception("[partner-tools] the audit row for %s could not be written", resolved.name)
-            suffix = " The external write may have succeeded — verify state before retrying." if outcome.operation.method != "GET" else ""
+            suffix = MAY_HAVE_SUCCEEDED if _is_write(outcome.operation) else ""
             unrecorded = PartnerRefusal(AUDIT_FAILED, f"The call could not be recorded, so its answer is withheld.{suffix}")
             return refused(resolved.pack_name, resolved.name, unrecorded, outcome.operation)
     logger.info("[partner-tools] %s %s: status=%s success=%s %dms", resolved.name, outcome.operation.name,
