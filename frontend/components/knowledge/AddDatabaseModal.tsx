@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -51,6 +51,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
     }
   })
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null)
+  const listEpochRef = useRef(0)
 
   useEffect(() => {
     if (isOpen) {
@@ -59,12 +60,15 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }, [isOpen])
 
   const fetchCredentials = async () => {
+    const epoch = ++listEpochRef.current
     try {
       // Use apiClient instead of fetch to handle authentication
       const { listAllCredentials } = await import('@/lib/api/list-all-credentials')
       const raw = await listAllCredentials({ active_only: true })
+      if (epoch !== listEpochRef.current) return
       setCredentials(filterDatabaseCredentials(raw))
     } catch {
+      if (epoch !== listEpochRef.current) return
       setCredentials([])
     }
   }
@@ -82,6 +86,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }
 
   const handleCredentialCreated = (created: Credential) => {
+    listEpochRef.current += 1
     const inferred = dialectForCredential(created)
     setCredentials((prev) => {
       const rest = prev.filter((c) => c.id !== created.id)
@@ -132,6 +137,14 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }
 
   const handleCreate = async () => {
+    const selected = credentials.find((c) => String(c.id) === formData.credential_id)
+    const expectedDialect = selected ? dialectForCredential(selected) : null
+    if (expectedDialect && expectedDialect !== formData.dialect) {
+      const msg = `Selected credential is for ${credentialTypeLabel(selected!)}, which does not match database type ${formData.dialect}.`
+      setCreateError(msg)
+      toast.error(msg)
+      return
+    }
     setIsLoading(true)
     setCreateError(null)
     
@@ -185,6 +198,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
   }
 
   const handleClose = () => {
+    listEpochRef.current += 1
     setStep(1)
     setCreatingCredential(false)
     setCreateError(null)

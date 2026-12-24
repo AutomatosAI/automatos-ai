@@ -5,7 +5,7 @@
  * so an admin can add their first database without leaving the dialog or losing form state.
  * Uses `useCredentialRequests` so step-up confirmation works automatically on hosted/enterprise.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
@@ -211,6 +211,11 @@ export function InlineCreateDbCredential({
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const activeRef = useRef(true)
+  useEffect(() => {
+    activeRef.current = true
+    return () => { activeRef.current = false }
+  }, [])
   const { create } = useCredentialRequests()
 
   const patchForm = (patch: Partial<DbFormState>) => setForm((prev) => ({ ...prev, ...patch }))
@@ -228,11 +233,12 @@ export function InlineCreateDbCredential({
     setError(null)
     setSaving(true)
     try {
-      onCreated(await createDbCredentialFromForm(form, create))
+      const created = await createDbCredentialFromForm(form, create)
+      if (activeRef.current) onCreated(created)
     } catch (err) {
-      setError(errorReason(err, 'Could not create database credential.'))
+      if (activeRef.current) setError(errorReason(err, 'Could not create database credential.'))
     } finally {
-      setSaving(false)
+      if (activeRef.current) setSaving(false)
     }
   }
 
