@@ -873,6 +873,7 @@
     "POST /api/notifications/read-all": "own_choice",
     "POST /api/notifications/{notification_id}/dismiss": "own_choice",
     "POST /api/notifications/{notification_id}/read": "own_choice",
+    "POST /api/partner-packs/import-openapi": "reads",
     "POST /api/partner-packs/{name}/dry-run": "reads",
     "POST /api/policy/abtest/set": [
       "context_policy:variant_chosen"

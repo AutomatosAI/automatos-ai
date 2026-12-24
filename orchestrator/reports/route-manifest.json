@@ -1,5 +1,5 @@
 {
-  "route_count": 1221,
+  "route_count": 1222,
   "routes": [
     {
       "method": "GET",
@@ -2456,6 +2456,10 @@
     {
       "method": "GET",
       "path": "/api/partner-packs/connections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/partner-packs/import-openapi"
     },
     {
       "method": "DELETE",

@@ -337,6 +337,7 @@ describe('PRD-318 US-102: edit, tick list, not reaching, missing connection, mod
     fireEvent.click(screen.getByRole('button', { name: 'Open add connector' }))
     const freshEditor = await screen.findByTestId('connector-pack-editor')
     expect(within(freshEditor).queryByText(/Editing connector:/)).toBeNull()
+    fireEvent.click(within(freshEditor).getByRole('button', { name: /Advanced: Pack JSON/i }))
     expect(within(freshEditor).getByLabelText('Pack JSON')).toHaveValue('')
   })
 })

@@ -44,7 +44,7 @@ interface AddCase {
 const SLUG_PLACEHOLDER = 'e.g. githubmcp'
 
 const CASES: readonly AddCase[] = [
-  { label: ADD_CONNECTOR, block: 'connectors', form: ADD_FORMS.connector, field: () => screen.getByLabelText('Connection Credential') },
+  { label: ADD_CONNECTOR, block: 'connectors', form: ADD_FORMS.connector, field: () => screen.getByLabelText('Upload OpenAPI file') },
   { label: ADD_CONNECTION, block: 'connectors', form: ADD_FORMS.connection, field: () => screen.getByLabelText('Connection Type') },
   { label: ADD_SERVER, block: 'servers', form: ADD_FORMS.server, field: () => screen.getByPlaceholderText(SLUG_PLACEHOLDER) },
   { label: ADD_DATASOURCE, block: 'datasources', form: ADD_FORMS.datasource, field: () => screen.getByPlaceholderText('e.g. Prod Prometheus') },
