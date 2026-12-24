@@ -213,6 +213,7 @@ class _TrackedSlowSession:
         time.sleep(self.delay_s * 0.25)
 
 
+@pytest.mark.usefixtures("collector_paused")
 @pytest.mark.asyncio
 async def test_tick_offloads_slow_db_and_archive_without_blocking_event_loop():
     """Concurrent 10ms ticker keeps firing while tick() runs slow DB + 50-run archive."""

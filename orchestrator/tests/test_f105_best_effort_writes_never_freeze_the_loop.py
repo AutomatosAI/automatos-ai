@@ -65,6 +65,7 @@ async def _worst_stall(ticks: int = 60, tick: float = 0.01) -> float:
     return worst
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_a_stalled_telemetry_write_does_not_delay_an_unrelated_turn():
     from modules.tools.execution.telemetry import fire_telemetry
 
@@ -79,6 +80,7 @@ def test_a_stalled_telemetry_write_does_not_delay_an_unrelated_turn():
     assert best_effort.drain(5) and _DryPool.sessions[0].added      # and the row was still written
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_a_usage_row_waiting_for_a_connection_does_not_hold_the_loop(monkeypatch):
     import core.database.database as database
     from core.llm.usage_tracker import UsageTracker
@@ -97,6 +99,7 @@ def test_a_usage_row_waiting_for_a_connection_does_not_hold_the_loop(monkeypatch
     assert _DryPool.sessions[0].added[0].request_type == "embedding"
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_a_heartbeat_finding_waiting_for_a_connection_does_not_hold_the_loop(monkeypatch):
     import core.database.database as database
     from services.heartbeat_service import emit_primitive_finding
@@ -115,6 +118,7 @@ def test_a_heartbeat_finding_waiting_for_a_connection_does_not_hold_the_loop(mon
     assert best_effort.drain(5) and _DryPool.sessions[0].executed
 
 
+@pytest.mark.usefixtures("collector_paused")
 def test_the_nl2sql_audit_waits_for_its_row_without_holding_the_loop(monkeypatch):
     import core.database.database as database
     from modules.nl2sql.service import DatabaseKnowledgeService
