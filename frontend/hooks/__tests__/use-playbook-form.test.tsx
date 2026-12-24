@@ -203,3 +203,38 @@ describe('a review gate in the editor', () => {
     expect(toast.error).toHaveBeenCalledWith('Error Updating Playbook', { description: server.refuse })
   })
 })
+
+/**
+ * PRD-319 US-107: the server answers a save with `recipe` (orchestrator/api/workflow_recipes.py), and the address of a
+ * webhook Playbook is in it. The form keeps the new Playbook, so a second save changes it and makes no other.
+ */
+describe('a new webhook Playbook', () => {
+  const MADE = 'weekly-instagram-posts-abc'
+  const created = { message: 'Recipe created successfully', recipe: {
+    id: 114, template_id: MADE, schedule_config: { type: 'trigger', trigger_config: {}, webhook_id: 'hook-made' } } }
+
+  it('returns its address, and a second save is an update', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url, 'http://app.test').pathname
+      calls.push(`${init?.method ?? 'GET'} ${path}`)
+      return answer(init?.method === 'PUT' ? { ...created, message: 'Recipe updated successfully.' } : created)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children)
+    const { result } = renderHook(() => usePlaybookForm(), { wrapper })
+    const values = inTheEditor({ schedule_config: { type: 'trigger', cron_expression: '', trigger_config: {} } })
+    const done = vi.fn()
+
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+
+    expect(result.current.lastSavedWebhookId).toBe('hook-made')
+    expect(done).toHaveBeenCalledWith('hook-made')
+
+    await act(async () => { await result.current.submitPlaybook(values, done) })
+
+    expect(calls.filter((c) => c.startsWith('POST'))).toHaveLength(1)
+    expect(calls).toContain(`PUT /api/workflow-recipes/${MADE}`)
+  })
+})

@@ -81,8 +81,8 @@ function PlaybookEditorDialog({ dialog, onChanged, onCreateClosed }: EditorDialo
     <CreatePlaybookModal
       open={state.kind === 'create' || editing !== null}
       onClose={closeEditor}
-      onSave={() => {
-        closeEditor()
+      onSave={(_data, staysOpen) => {
+        if (!staysOpen) closeEditor()
         onChanged?.()
       }}
       initialData={editing?.initialData}
