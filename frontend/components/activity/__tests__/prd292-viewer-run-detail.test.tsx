@@ -9,7 +9,7 @@ import type { ActivityFeedItem } from '@/hooks/use-activity-api'
 const workspace = vi.hoisted(() => ({ canEdit: true }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('@/hooks/use-playbook-api', () => ({ useExecutePlaybook: () => ({ mutate: vi.fn(), isLoading: false }) }))
+vi.mock('@/hooks/use-playbook-api', () => ({ useRerunPlaybook: () => ({ mutate: vi.fn(), isLoading: false }) }))
 vi.mock('@/components/workspace-provider', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/workspace-provider')>()),
   useWorkspaceOptional: () => ({ isLoading: false, canEdit: workspace.canEdit }),

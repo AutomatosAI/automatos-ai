@@ -10,6 +10,7 @@
  * runs and Auto's runs follow. Switched on, this run's card stops in Review for
  * the owner's check instead of closing itself (#0185 went straight to Done).
  * A refusal (a step with no agent, F270) is shown in the server's words.
+ * A Playbook that declares inputs shows their form (PRD-319 US-109).
  */
 
 import { useState } from 'react'
@@ -27,6 +28,7 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { PlaybookRunForm, usePlaybookRunForm } from '@/components/workflows/playbook-run-form'
 import { useExecutePlaybook, useWorkflowPlaybook } from '@/hooks/use-playbook-api'
 
 export interface RunnablePlaybook {
@@ -34,6 +36,7 @@ export interface RunnablePlaybook {
   template_id?: string
   name?: string
   description?: string | null
+  inputs?: unknown
   execution_config?: { wait_for_me?: boolean } | null
 }
 
@@ -60,11 +63,14 @@ export function RunPlaybookDialog({ address, onClose }: RunPlaybookDialogProps) 
   const [choice, setChoice] = useState<boolean | null>(null)
   const waitForMe = choice ?? waitsByDefault(playbook)
   const execute = useExecutePlaybook()
+  const form = usePlaybookRunForm(playbook?.inputs)
 
   const run = async () => {
     if (!playbook) return
+    const inputData = form.collect()
+    if (!inputData) return
     try {
-      const started = (await execute.mutateAsync({ playbookId: address, waitForMe })) as {
+      const started = (await execute.mutateAsync({ playbookId: address, waitForMe, inputData })) as {
         recipe_execution_id?: string
       } | null
       toast('Playbook started', {
@@ -92,6 +98,7 @@ export function RunPlaybookDialog({ address, onClose }: RunPlaybookDialogProps) 
           <DialogTitle>{playbook?.name ? `Run ${playbook.name}` : 'Run playbook'}</DialogTitle>
           <DialogDescription>{about}</DialogDescription>
         </DialogHeader>
+        <PlaybookRunForm form={form} />
         <div className="flex items-start justify-between gap-4 rounded-md border border-border p-3">
           <div className="space-y-1">
             <Label htmlFor="run-playbook-wait-for-me">Wait for me</Label>

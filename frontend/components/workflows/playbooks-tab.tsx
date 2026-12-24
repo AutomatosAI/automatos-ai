@@ -44,6 +44,8 @@ import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { useAgents } from '@/hooks/use-agent-api'
 import { toast } from 'sonner'
 import { PlaybookDialogs } from './playbook-dialogs'
+import { declaredRunInputs } from './playbook-run-inputs'
+import { PlaybookRunInputsDialog } from './playbook-run-inputs-dialog'
 import { usePlaybookDialogState } from './playbook-dialog-state'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
 import { PlaybookRunDots } from './playbook-run-dots'
@@ -149,13 +151,17 @@ export function PlaybooksTab({
 
   const playbooks = (playbooksData as any)?.items || []
 
-  const handleRunPlaybook = async (playbook: any) => {
+  // PRD-319 US-109: the Playbook whose inputs are being asked for, before it runs.
+  const [asking, setAsking] = useState<any>(null)
+
+  const startPlaybook = async (playbook: any, inputData?: Record<string, unknown>) => {
     if (cookingRef.current) return
     cookingRef.current = true
     const playbookId = playbook.template_id || playbook.id?.toString()
     setCookingPlaybookId(playbookId)
     try {
-      const result: any = await executePlaybookMutation.mutateAsync({ playbookId: playbookId })
+      const result: any = await executePlaybookMutation.mutateAsync({ playbookId: playbookId, ...(inputData ? { inputData } : {}) })
+      setAsking(null)
       toast('Playbook Started', { description: `"${playbook.name}" is now running.` })
       if (onExecuteRecipe && result?.recipe_execution_id) {
         onExecuteRecipe(0, {
@@ -176,6 +182,11 @@ export function PlaybooksTab({
       setCookingPlaybookId(null)
       cookingRef.current = false
     }
+  }
+
+  const handleRunPlaybook = (playbook: any) => {
+    if (declaredRunInputs(playbook.inputs).length) setAsking(playbook)
+    else void startPlaybook(playbook)
   }
 
   const handleViewExecution = (playbook: any, executionId: string) => {
@@ -510,6 +521,15 @@ export function PlaybooksTab({
         onChanged={refetch}
         onCreateClosed={onCreateModalClosed}
       />
+
+      {asking && (
+        <PlaybookRunInputsDialog
+          playbook={asking}
+          running={cookingPlaybookId !== null}
+          onRun={(inputData) => void startPlaybook(asking, inputData)}
+          onClose={() => setAsking(null)}
+        />
+      )}
     </div>
   )
 }
