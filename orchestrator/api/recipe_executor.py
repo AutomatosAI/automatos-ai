@@ -42,6 +42,7 @@ from core.security.surface import keyed_turn, origin_surface, widget_scopes, wid
 from core.security.widget_scopes import widget_tool_surface
 from core.services.playbook_placeholders import step_prompt, unresolved_input_placeholders
 from core.services.playbook_step_refs import resolve_step_references, step_values
+from services.install_checkout import refresh_install_checkout
 from services.step_lessons import a_playbook_step_carries_its_lessons
 from services.playbook_usage import books_spend_to_the_run, books_the_step_to_its_agent  # F321
 from services.brand_hooks import a_playbook_step_is_on_brand
@@ -1615,51 +1616,7 @@ async def _execute_recipe_inner(
                         _persist_step_results(db, execution, step_results)
                         continue
 
-            # Ensure git push credentials are set — uses the GITHUB PAT from
-            # Railway env vars (long-lived, has push scope).  Runs once per
-            # step that has a git-related pre_exec.
-            if workspace_id and step.get("pre_exec") and "git" in step.get("pre_exec", ""):
-                try:
-                    from config import config as _cfg
-                    github_pat = _cfg.GITHUB_PAT
-                    github_owner = _cfg.GITHUB_REPO_OWNER or "AutomatosAI"
-                    github_repo = _cfg.GITHUB_REPO_NAME or "automatos-ai"
-                    if github_pat:
-                        from core.workspace_client import WorkspaceClient
-                        import re as _re
-
-                        ws_client_cred = WorkspaceClient(str(workspace_id))
-                        # Discover repo dir from pre_exec command
-                        _m = _re.search(r"cd\s+(repos/[^\s&]+)", step.get("pre_exec", ""))
-                        repo_dir = _m.group(1) if _m else f"repos/{github_repo}"
-
-                        refresh_cmd = (
-                            f"cd {repo_dir} && "
-                            f"git remote set-url origin "
-                            f"https://x-access-token:{github_pat}@github.com/{github_owner}/{github_repo}.git"
-                        )
-                        await ws_client_cred.exec_command(command=refresh_cmd, timeout=10)
-                        logger.info("[recipe_direct] Step %d: set GitHub push credentials for %s/%s", step_order, github_owner, github_repo)
-
-                        # Reset workspace to clean main — previous recipe steps
-                        # (e.g. bug fixers) may leave the workspace on a dirty
-                        # branch, causing "git checkout main" in the pre_exec to
-                        # fail silently (masked by || true).
-                        reset_cmd = (
-                            f"cd {repo_dir} && "
-                            f"git checkout -f main 2>&1; "
-                            f"git clean -fd 2>&1"
-                        )
-                        reset_result = await ws_client_cred.exec_command(
-                            command=reset_cmd, timeout=30,
-                        )
-                        logger.info(
-                            "[recipe_direct] Step %d: workspace reset to main (exit=%s)",
-                            step_order, reset_result.get("exit_code"),
-                        )
-                except Exception as cred_err:
-                    # Non-blocking — push may still work with cached credentials
-                    logger.info("[recipe_direct] Git setup skipped: %s", cred_err)
+            await refresh_install_checkout(workspace_id, step.get("pre_exec") or "", step_order)
 
             # Pre-exec: run deterministic workspace command before the LLM loop.
             # The output is appended to the prompt so the LLM only does analysis.

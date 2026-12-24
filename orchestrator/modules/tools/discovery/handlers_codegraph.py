@@ -238,16 +238,6 @@ async def codegraph_search(
 # ------------------------------------------------------------------
 
 
-async def _github_token() -> Optional[str]:
-    """Resolve a GitHub token the same way the HTTP index route does."""
-    try:
-        from modules.codegraph.github_auth import resolve_github_token
-        return await resolve_github_token()
-    except Exception:
-        logger.debug("codegraph: github token resolution failed; proceeding unauthenticated")
-        return None
-
-
 @held_to_the_keys_rule(INDEX)  # PRD-299: a server key's call meets its rule again; no stored address
 async def codegraph_index(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
@@ -275,7 +265,6 @@ async def codegraph_index(
             project_name=project,
             github_url=github_url,
             branch=branch,
-            auth_token=await _github_token(),
             exclude_patterns=params.get("exclude_patterns"),
             workspace_id=str(workspace_id),
         )
@@ -313,7 +302,6 @@ async def codegraph_reindex(
             project_name=proj["name"],
             github_url=proj["source_url"],
             branch=proj.get("branch") or "main",
-            auth_token=await _github_token(),
             workspace_id=str(workspace_id),
         )
         return {"success": True, **(result if isinstance(result, dict) else {})}

@@ -101,6 +101,12 @@ def install_workspace_id() -> Optional[uuid.UUID]:
         return None
 
 
+def is_install_workspace(workspace_id: Any) -> bool:
+    """Whether ``workspace_id`` is the install's own workspace; never when the install has none."""
+    own = install_workspace_id()
+    return own is not None and str(workspace_id).lower() == str(own)
+
+
 def install_key_names(provider: str) -> Tuple[str, ...]:
     """The names the install's stored key for ``provider`` is read under, in order."""
     return tuple(form.format(slug=provider) for form in CREDENTIAL_NAME_FORMS)
@@ -320,6 +326,6 @@ def warn_of_keys_kept_elsewhere() -> None:
 __all__ = [
     "CACHE_SECONDS", "CREDENTIAL_NAME_FORMS", "NO_INSTALL_WORKSPACE", "SAVED_NAME_FORM", "forget",
     "install_credential_data", "install_credential_data_of_type", "install_key", "install_key_names", "install_key_rows",
-    "install_workspace_id", "keys_kept_elsewhere", "providers_with_install_key", "saved_credential_name",
+    "install_workspace_id", "is_install_workspace", "keys_kept_elsewhere", "providers_with_install_key", "saved_credential_name",
     "warn_of_keys_kept_elsewhere",
 ]

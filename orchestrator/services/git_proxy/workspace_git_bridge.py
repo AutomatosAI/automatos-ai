@@ -47,23 +47,20 @@ def _find_repo_token_in_args(args: str, *, allowed_host: str = "github.com") -> 
 
 
 def _find_workspace_github_app_target(db: Any, workspace_id: Any) -> Tuple[Optional[int], str]:
-    from core.credentials.resolver import resolve_credential_row_sync
-    from services.native_github import find_workspace_github_app
+    """The workspace's GitHub App credential and its git host; no credential when there is none, or when its
+    saved API address is not valid: a clone then goes ahead without the proxy."""
+    from core.credentials.drivers.github_app import GitHubAppError
+    from services.native_github import expected_git_host, find_workspace_github_app
 
-    cred = find_workspace_github_app(db, workspace_id)
-    if cred is None:
+    found = find_workspace_github_app(db, workspace_id)
+    if found is None:
         return None, "github.com"
-    host = "github.com"
+    credential, fields = found
     try:
-        fields = resolve_credential_row_sync(db, cred, service_name="git_bridge")
-        api_base = str(fields.get("api_base_url") or "").strip()
-        if api_base:
-            parsed_host = (urlparse(api_base).hostname or "").lower()
-            if parsed_host and parsed_host != "api.github.com":
-                host = parsed_host
-    except Exception:  # noqa: BLE001 — fall back to github.com host check
-        pass
-    return int(cred.id), host
+        return int(credential.id), expected_git_host(fields.get("api_base_url"))
+    except GitHubAppError as exc:
+        logger.warning("Cloning without the Git proxy: GitHub App credential %s cannot be used: %s", credential.id, exc)
+        return None, "github.com"
 
 
 def derive_task_id_from_context(caller_context: Optional[dict[str, Any]]) -> Optional[str]:

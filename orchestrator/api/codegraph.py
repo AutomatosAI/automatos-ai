@@ -225,7 +225,8 @@ async def index_github_repository(
                 logger.exception(f"[CodeGraph] Background indexing FAILED for {req_project_name}: {e}")
                 try:
                     db.execute(
-                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() WHERE id = :id"),
+                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                             "WHERE id = :id AND status = 'indexing'"),
                         {"id": project_id}
                     )
                     db.commit()
@@ -431,7 +432,8 @@ async def reindex_project(
     - Need to refresh embeddings
     - Fix indexing errors
     
-    **Note:** Existing data will be replaced. Returns immediately, indexing runs in background.
+    **Note:** Returns immediately, indexing runs in background. The existing data is replaced only when
+    the whole run has succeeded; until then, and when it fails, it stays as it is.
     """
     try:
         # Get project details
@@ -452,27 +454,12 @@ async def reindex_project(
         github_url = project["source_url"]
         branch = project["branch"] or "main"
         
-        # Clear existing data so re-index does a full re-parse
-        # (incremental indexing skips unchanged files, which means new parser
-        # features like relationship extraction never get applied to old data)
-        service.db.execute(
-            text("DELETE FROM codegraph_relationships WHERE project_id = :pid"),
-            {"pid": project_id}
-        )
-        service.db.execute(
-            text("DELETE FROM codegraph_symbols WHERE project_id = :pid"),
-            {"pid": project_id}
-        )
-        service.db.execute(
-            text("DELETE FROM codegraph_files WHERE project_id = :pid"),
-            {"pid": project_id}
-        )
         service.db.execute(
             text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
             {"id": project_id}
         )
         service.db.commit()
-        logger.info(f"[CodeGraph] Cleared existing data for project {project_id}, starting full re-index")
+        logger.info(f"[CodeGraph] Starting full re-index of project {project_id}")
         
         # Store background tasks to prevent garbage collection
         background_tasks: set = getattr(router, '_background_tasks', set())
@@ -488,13 +475,16 @@ async def reindex_project(
                     project_name=project_name,
                     github_url=github_url,
                     branch=branch,
-                    workspace_id=ctx.workspace_id
+                    workspace_id=ctx.workspace_id,
+                    # every file again: skipping the unchanged ones would leave out what a newer parser finds
+                    replace_all=True,
                 )
             except Exception as e:
                 logger.exception(f"Background indexing failed for project {project_id}: {e}")
                 try:
                     db.execute(
-                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() WHERE id = :id"),
+                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                             "WHERE id = :id AND status = 'indexing'"),
                         {"id": project_id}
                     )
                     db.commit()

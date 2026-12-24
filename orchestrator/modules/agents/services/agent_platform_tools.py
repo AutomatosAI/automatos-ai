@@ -536,7 +536,8 @@ class AgentPlatformTools:
                 except Exception:
                     workspace_id = None
 
-                # If project_name not provided, pick the most recently indexed active project
+                # If project_name not provided, pick the most recently indexed project, an active one first: one
+                # being indexed again, or whose last run failed, still has its map
                 if not project_name and workspace_id:
                     try:
                         from sqlalchemy import text as _text
@@ -545,8 +546,8 @@ class AgentPlatformTools:
                                 """
                                 SELECT name
                                 FROM codegraph_projects
-                                WHERE workspace_id = :workspace_id AND status = 'active'
-                                ORDER BY last_indexed DESC NULLS LAST, updated_at DESC NULLS LAST
+                                WHERE workspace_id = :workspace_id AND last_indexed IS NOT NULL
+                                ORDER BY (status = 'active') DESC, last_indexed DESC, updated_at DESC NULLS LAST
                                 LIMIT 1
                                 """
                             ),
@@ -556,7 +557,7 @@ class AgentPlatformTools:
                             project_name = row[0]
                             self.logger.info(f"  📂 Resolved CodeGraph project: '{project_name}' for workspace {workspace_id}")
                         else:
-                            self.logger.warning(f"  ⚠️ No active CodeGraph project found for workspace {workspace_id}")
+                            self.logger.warning(f"  ⚠️ No indexed CodeGraph project found for workspace {workspace_id}")
                     except Exception as e:
                         self.logger.warning(f"  ⚠️ Failed to look up CodeGraph project: {e}", exc_info=True)
                         project_name = None

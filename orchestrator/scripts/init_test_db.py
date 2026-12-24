@@ -80,8 +80,8 @@ def init_db():
     # the vector-free shape here, mirroring the migration's columns 1:1.
     #
     # The pgvector `embedding` column on codegraph_symbols is deliberately
-    # omitted: codegraph_service._ensure_embedding_dimension() adds it at runtime
-    # via `ALTER TABLE ... TYPE vector(N)`, which needs the pgvector extension the
+    # omitted: modules/codegraph/map_store.py adds it at the first index
+    # via `ALTER TABLE ... ADD COLUMN embedding vector(N)`, which needs the pgvector extension the
     # stock CI service does not have. Tests that exercise that path (full
     # indexing / semantic search) skip when pgvector is unavailable; the
     # table-only tests (list/delete) just need these relations to exist.
