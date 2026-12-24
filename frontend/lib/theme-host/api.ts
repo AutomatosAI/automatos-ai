@@ -33,7 +33,7 @@ import { useReverification } from '@clerk/nextjs'
 
 import { isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
-import { useEnterpriseStepUp } from '@/lib/enterprise/step-up'
+import { useEnsureEnterpriseStepUp, useEnterpriseStepUp } from '@/lib/enterprise/step-up'
 
 export const STEP_UP_REQUIRED_CODE = 'step_up_required'
 export const STEP_UP_UNAVAILABLE_CODE = 'step_up_unavailable'
@@ -200,3 +200,13 @@ export const useStepUp: <Args extends unknown[], Result>(
   action: StepUpAction<Args, Result>,
   options?: StepUpOptions,
 ) => StepUpAction<Args, Result> = isSaaS ? useClerkStepUp : isEnterprise ? useEnterpriseStepUp : useLocalStepUp
+
+function useNoopFreshStepUp(_active: boolean): void {}
+
+/**
+ * PRD-318 US-204.3 — When a step-up-protected form opens in Enterprise with an elapsed step-up
+ * window, ask the person to sign in again before they type anything. No-op in Local and SaaS.
+ */
+export const useRequireFreshStepUp: (active: boolean) => void = isEnterprise
+  ? useEnsureEnterpriseStepUp
+  : useNoopFreshStepUp

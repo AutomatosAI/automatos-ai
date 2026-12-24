@@ -43,13 +43,13 @@ export interface AddItemsInput {
  */
 export function addItemsOf({ canConnect, canManage, developer, onConnectApp }: AddItemsInput): readonly AddItem[] {
   const { connectors, servers, datasources, add } = developer
-  const hasConnectors = connectors.available === true
+  const hasConnectors = connectors.available === true && !connectors.loadError
   const offered: readonly (AddItem | false)[] = [
     canConnect && { label: CONNECT_AN_APP, line: CONNECT_AN_APP_LINE, run: onConnectApp },
     hasConnectors && { label: ADD_CONNECTOR, line: ADD_CONNECTOR_LINE, run: add.connector },
     hasConnectors && { label: ADD_CONNECTION, line: ADD_CONNECTION_LINE, run: add.connection },
-    servers.available === true && { label: ADD_SERVER, line: ADD_SERVER_LINE, run: add.server },
-    canManage && datasources.available === true && { label: ADD_DATASOURCE, line: ADD_DATASOURCE_LINE, run: add.datasource },
+    servers.available === true && !servers.loadError && { label: ADD_SERVER, line: ADD_SERVER_LINE, run: add.server },
+    canManage && datasources.available === true && !datasources.loadError && { label: ADD_DATASOURCE, line: ADD_DATASOURCE_LINE, run: add.datasource },
   ]
   return offered.filter((item): item is AddItem => item !== false)
 }

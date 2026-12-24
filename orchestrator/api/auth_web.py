@@ -25,7 +25,7 @@ Both are plain ``def``. Registered through ``RouterSpec("api.auth_web")`` in ``r
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -72,6 +72,8 @@ def _iso_utc(value: Optional[datetime]) -> Optional[str]:
 def _who(db: Session, person: User, auth_time: Optional[datetime] = None) -> Dict[str, Any]:
     """The answer for a live session's active person."""
     held = person_resolver.workspaces_of(db, person_resolver.by_user_pk(person.id))
+    max_age = config.STEP_UP_MAX_AGE_MINUTES
+    expires_at = auth_time + timedelta(minutes=max_age) if auth_time is not None else None
     return {
         "edition": editions.current_name(),
         "person": {
@@ -82,6 +84,8 @@ def _who(db: Session, person: User, auth_time: Optional[datetime] = None) -> Dic
         },
         "session": {
             "auth_time": _iso_utc(auth_time),
+            "step_up_max_age_minutes": max_age,
+            "step_up_expires_at": _iso_utc(expires_at),
         },
         "workspaces": [{"id": one.id, "name": one.name, "role": one.role} for one in held],
         "in_no_workspace": not held,

@@ -6,19 +6,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
+import { useDatasourceRequests } from '@/components/shared/credentials/use-credential-requests'
 import type { ApiHttpError } from '@/lib/api-client'
-import { listCredentials, type Credential } from '@/lib/api/credentials'
+import type { Credential } from '@/lib/api/credentials'
+import { listAllCredentials } from '@/lib/api/list-all-credentials'
 import {
-  createTelemetryDatasource,
-  deleteTelemetryDatasource,
   getClusterProxyDefaults,
   listTelemetryDatasources,
   testTelemetryDatasource,
-  updateTelemetryDatasource,
   type ClusterProxyDefaults,
   type TelemetryDatasource,
   type TelemetryDatasourceTestResult,
 } from '@/lib/api/datasources'
+import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import { initialFormValues, type DatasourceFormValues } from './telemetry-datasource-form'
 
 /** What a delete is asked about: enough to ask again once the list no longer holds the datasource. */
@@ -43,9 +43,12 @@ function parseDeleteConflict(err: unknown, ds: DeleteTarget): DeleteConflictStat
   return { datasource: { id: ds.id, name: ds.name }, dependentDashboards: deps }
 }
 
+type DatasourceRequests = ReturnType<typeof useDatasourceRequests>
+
 async function submitDatasourceForm(
   editing: TelemetryDatasource | null,
   form: DatasourceFormValues,
+  requests: DatasourceRequests,
 ): Promise<string> {
   const tenantValues = form.tenantValuesInput.split(',').map((s) => s.trim()).filter(Boolean)
   if (!form.name.trim() || !form.baseUrl.trim() || !form.tenantLabel.trim() || tenantValues.length === 0) {
@@ -65,15 +68,15 @@ async function submitDatasourceForm(
     allow_agent_read: form.allowAgentRead,
   }
   if (editing) {
-    await updateTelemetryDatasource(editing.id, base)
+    await requests.update(editing.id, base)
     return `Updated datasource "${form.name.trim()}".`
   }
-  await createTelemetryDatasource({ ...base, engine: form.engine })
+  await requests.create({ ...base, engine: form.engine })
   return `Connected datasource "${form.name.trim()}".`
 }
 
-async function connectClusterDefault(defaults: ClusterProxyDefaults): Promise<string> {
-  await createTelemetryDatasource({
+async function connectClusterDefault(defaults: ClusterProxyDefaults, requests: DatasourceRequests): Promise<string> {
+  await requests.create({
     name: 'Cluster Prometheus',
     engine: defaults.engine,
     base_url: defaults.base_url ?? '',
@@ -88,11 +91,10 @@ async function connectClusterDefault(defaults: ClusterProxyDefaults): Promise<st
 async function loadExtras(): Promise<{ defaults: ClusterProxyDefaults | null; creds: Credential[] }> {
   const [defaultsRes, credsRes] = await Promise.allSettled([
     getClusterProxyDefaults(),
-    listCredentials({ active_only: true }),
+    listAllCredentials({ active_only: true }),
   ])
   const defaults = defaultsRes.status === 'fulfilled' ? defaultsRes.value : null
-  const rawCreds = credsRes.status === 'fulfilled' ? credsRes.value : []
-  const creds = Array.isArray(rawCreds) ? rawCreds : rawCreds?.items ?? []
+  const creds = credsRes.status === 'fulfilled' ? credsRes.value : []
   return { defaults, creds }
 }
 
@@ -103,6 +105,7 @@ function formatTestStatus(name: string, res: TelemetryDatasourceTestResult): str
 }
 
 function useDatasourceActions(args: {
+  requests: DatasourceRequests
   clusterDefaults: ClusterProxyDefaults | null
   editing: TelemetryDatasource | null
   form: DatasourceFormValues
@@ -124,11 +127,11 @@ function useDatasourceActions(args: {
   const handleOneClickClusterConnect = () => {
     const d = args.clusterDefaults
     if (!d?.available || !d.base_url || !d.tenant_label) return Promise.resolve()
-    return runBusy(async () => { args.setStatusMsg(await connectClusterDefault(d)); await args.refresh() }, 'Failed to connect Cluster Prometheus.')
+    return runBusy(async () => { args.setStatusMsg(await connectClusterDefault(d, args.requests)); await args.refresh() }, 'Failed to connect Cluster Prometheus.')
   }
 
   const handleSave = () => runBusy(async () => {
-    const msg = await submitDatasourceForm(args.editing, args.form)
+    const msg = await submitDatasourceForm(args.editing, args.form, args.requests)
     args.setShowForm(false); args.setEditing(null); args.setStatusMsg(msg); await args.refresh()
   }, 'Failed to save telemetry datasource.')
 
@@ -143,7 +146,7 @@ function useDatasourceActions(args: {
   const handleDelete = async (ds: DeleteTarget, force = false) => {
     args.setBusy(true); args.setStatusMsg(null)
     try {
-      await deleteTelemetryDatasource(ds.id, force ? { force: true } : undefined)
+      await args.requests.remove(ds.id, force ? { force: true } : undefined)
       args.setDeleteConflict(null); args.setStatusMsg(`Removed datasource "${ds.name}".`); await args.refresh()
     } catch (err) {
       const conflict = parseDeleteConflict(err, ds)
@@ -157,7 +160,9 @@ function useDatasourceActions(args: {
 }
 
 export function useTelemetryDatasources() {
+  const requests = useDatasourceRequests()
   const [available, setAvailable] = useState<boolean | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [datasources, setDatasources] = useState<TelemetryDatasource[]>([])
   const [clusterDefaults, setClusterDefaults] = useState<ClusterProxyDefaults | null>(null)
   const [credentials, setCredentials] = useState<Credential[]>([])
@@ -172,8 +177,12 @@ export function useTelemetryDatasources() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
-    try { setDatasources(await listTelemetryDatasources()); setAvailable(true) }
-    catch { setAvailable(false); return }
+    try { setDatasources(await listTelemetryDatasources()); setLoadError(null); setAvailable(true) }
+    catch (err) {
+      if (isHiddenStatus(err)) { setLoadError(null); setAvailable(false) }
+      else { setLoadError(LOAD_FAILED_LINE); setAvailable(true) }
+      return
+    }
     const { defaults, creds } = await loadExtras()
     if (defaults) setClusterDefaults(defaults)
     setCredentials(creds)
@@ -189,11 +198,11 @@ export function useTelemetryDatasources() {
   const openAddForm = () => { if (!showForm || editing) openForm(null) }
 
   const actions = useDatasourceActions({
-    clusterDefaults, editing, form, refresh, setBusy, setStatusMsg, setShowForm, setEditing, setTestResults, setDeleteConflict,
+    requests, clusterDefaults, editing, form, refresh, setBusy, setStatusMsg, setShowForm, setEditing, setTestResults, setDeleteConflict,
   })
 
   return {
-    available, datasources, clusterDefaults, credentials, setCredentials,
+    available, loadError, refresh, datasources, clusterDefaults, credentials, setCredentials,
     showForm, setShowForm, editing, setEditing, form, setForm, busy, statusMsg,
     testResults, deleteConflict, setDeleteConflict, pendingDeleteId, setPendingDeleteId, openForm, openAddForm, ...actions,
   }

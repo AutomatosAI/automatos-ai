@@ -32,9 +32,8 @@ function agentsSaveWillAdd(
   const namesById = new Map<number, string>()
   for (const a of agents) namesById.set(a.id, a.name)
   for (const a of editingPack.agent_details ?? []) namesById.set(a.id, a.name)
-  const hasKnownAgents = namesById.size > 0
   return ids
-    .filter((id) => !alreadyReaching.has(id) && (!hasKnownAgents || namesById.has(id)))
+    .filter((id) => !alreadyReaching.has(id))
     .map((id) => namesById.get(id) ?? `Agent #${id}`)
 }
 

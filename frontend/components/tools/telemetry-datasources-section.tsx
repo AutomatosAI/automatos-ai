@@ -16,7 +16,7 @@ import {
   ADD_DATASOURCE, DATASOURCES_LINE, DATASOURCES_TITLE, DATASOURCE_USED_LINE, DELETE_DATASOURCE_LINE, NO_DATASOURCES,
   datasourcesSummary, deleteDatasourceTitle, deleteUsedDatasourceTitle,
 } from './developer-copy'
-import { BlockBody, FormFrame, NoneYet, StatusLine } from './developer-parts'
+import { BlockBody, FormFrame, LoadFailedBlock, NoneYet, StatusLine } from './developer-parts'
 import { TelemetryDatasourceForm } from './telemetry-datasource-form'
 import { ClusterQuickConnectCard, DependentDashboards, TelemetryDatasourceRow } from './telemetry-datasource-cards'
 import { ADD_FORMS } from './use-show-form'
@@ -27,6 +27,8 @@ interface TelemetryDatasourcesSectionProps {
   readonly opening: CardOpening
   /** Null for someone who may not add a datasource. */
   readonly onAdd: (() => void) | null
+  /** Owners and admins may test, edit, delete, and quick-connect datasources (PRD-318 US-204.4). */
+  readonly canManage?: boolean
 }
 
 type StateOnly = Pick<TelemetryDatasourcesSectionProps, 'state'>
@@ -75,7 +77,7 @@ function DatasourceForm({ state: s }: StateOnly) {
   )
 }
 
-function DatasourceList({ state: s }: StateOnly) {
+function DatasourceList({ state: s, canManage }: StateOnly & { readonly canManage: boolean }) {
   return (
     <ul className="m-0 list-none space-y-2 p-0">
       {s.datasources.map((ds) => (
@@ -84,6 +86,7 @@ function DatasourceList({ state: s }: StateOnly) {
           ds={ds}
           test={s.testResults[ds.id]}
           busy={s.busy}
+          canManage={canManage}
           onTest={() => void s.handleTest(ds)}
           onEdit={() => s.openForm(ds)}
           onDelete={() => { s.setDeleteConflict(null); s.setPendingDeleteId(ds.id) }}
@@ -93,31 +96,39 @@ function DatasourceList({ state: s }: StateOnly) {
   )
 }
 
-export function TelemetryDatasourcesSection({ state, opening, onAdd }: TelemetryDatasourcesSectionProps) {
+export function TelemetryDatasourcesSection({ state, opening, onAdd, canManage }: TelemetryDatasourcesSectionProps) {
   if (state.available !== true) return null
-  const { datasources, clusterDefaults, showForm } = state
-  const clusterReady = clusterDefaults?.available === true && !datasources.some((d) => d.auth_mode === 'cluster_proxy')
+  const manages = canManage ?? onAdd !== null
+  const { datasources, clusterDefaults, showForm, loadError } = state
+  const clusterReady = manages && clusterDefaults?.available === true && !datasources.some((d) => d.auth_mode === 'cluster_proxy')
+  const summary = loadError ? 'Could not be loaded' : datasourcesSummary(datasources, clusterReady)
   return (
     <SettingsCard
       id={DEVELOPER_BLOCKS.datasources} testId="telemetry-datasources-section" title={DATASOURCES_TITLE}
-      description={DATASOURCES_LINE} summary={datasourcesSummary(datasources, clusterReady)}
+      description={DATASOURCES_LINE} summary={summary}
       unsaved={showForm && !opening.open} {...opening}
     >
       <BlockBody>
-        {clusterReady && clusterDefaults && (
-          <ClusterQuickConnectCard
-            defaults={clusterDefaults}
-            busy={state.busy}
-            onConnect={() => void state.handleOneClickClusterConnect()}
-          />
-        )}
-        <StatusLine message={state.statusMsg} />
-        <DeleteQuestions state={state} />
-        {showForm && <DatasourceForm state={state} />}
-        {datasources.length === 0 ? (
-          <NoneYet text={NO_DATASOURCES} action={ADD_DATASOURCE} onAdd={showForm ? null : onAdd} />
+        {loadError ? (
+          <LoadFailedBlock onRetry={() => void state.refresh()} message={loadError} testId="telemetry-datasources-load-error" />
         ) : (
-          <DatasourceList state={state} />
+          <>
+            {clusterReady && clusterDefaults && (
+              <ClusterQuickConnectCard
+                defaults={clusterDefaults}
+                busy={state.busy}
+                onConnect={() => void state.handleOneClickClusterConnect()}
+              />
+            )}
+            <StatusLine message={state.statusMsg} />
+            <DeleteQuestions state={state} />
+            {manages && showForm && <DatasourceForm state={state} />}
+            {datasources.length === 0 ? (
+              <NoneYet text={NO_DATASOURCES} action={ADD_DATASOURCE} onAdd={showForm ? null : onAdd} />
+            ) : (
+              <DatasourceList state={state} canManage={manages} />
+            )}
+          </>
         )}
       </BlockBody>
     </SettingsCard>

@@ -14,6 +14,7 @@ import type {
   TelemetryDatasource,
   TelemetryEngine,
 } from '@/lib/api/datasources'
+import { useRequireFreshStepUp } from '@/lib/theme-host/api'
 import { InlineCreateCredential } from './inline-create-credential'
 
 export interface DatasourceFormValues {
@@ -173,6 +174,7 @@ export function TelemetryDatasourceForm({
   readonly onSubmit: () => void
   readonly onCancel: () => void
 }) {
+  useRequireFreshStepUp(true)
   const [creatingCred, setCreatingCred] = useState(false)
   const isClusterProxy = values.authMode === 'cluster_proxy'
   const needsCredential = values.authMode !== 'none' && !isClusterProxy

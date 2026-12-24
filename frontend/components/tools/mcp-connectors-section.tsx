@@ -11,7 +11,7 @@ import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { DEVELOPER_BLOCKS } from './developer-block-ids'
 import { ADD_SERVER, NO_SERVERS, SERVERS_LINE, SERVERS_TITLE, serversSummary } from './developer-copy'
-import { BlockBody, FormFrame, NoneYet, StatusLine } from './developer-parts'
+import { BlockBody, FormFrame, LoadFailedBlock, NoneYet, StatusLine } from './developer-parts'
 import { McpServerForm } from './mcp-server-form'
 import { McpServerList } from './mcp-server-list'
 import type { McpConnectorsState } from './use-mcp-connectors'
@@ -58,24 +58,31 @@ function ServerForm({ state }: Pick<McpConnectorsSectionProps, 'state'>) {
 
 export function McpConnectorsSection({ state, opening, onAdd }: McpConnectorsSectionProps) {
   if (state.available !== true) return null
+  const summary = state.loadError ? 'Could not be loaded' : serversSummary(state.servers)
   return (
     <SettingsCard
       id={DEVELOPER_BLOCKS.servers} testId="mcp-servers-section" title={SERVERS_TITLE} description={SERVERS_LINE}
-      summary={serversSummary(state.servers)} unsaved={state.showForm && !opening.open} {...opening}
+      summary={summary} unsaved={state.showForm && !opening.open} {...opening}
     >
       <BlockBody>
-        <StatusLine message={state.statusMsg} />
-        {state.showForm && <ServerForm state={state} />}
-        {state.servers.length === 0 ? (
-          <NoneYet text={NO_SERVERS} action={ADD_SERVER} onAdd={state.showForm ? null : onAdd} />
+        {state.loadError ? (
+          <LoadFailedBlock onRetry={() => void state.refresh()} message={state.loadError} testId="mcp-servers-load-error" />
         ) : (
-          <McpServerList
-            servers={state.servers}
-            busy={state.busy}
-            onEdit={state.startEdit}
-            onRefreshTools={(name) => void state.handleRefreshTools(name)}
-            onRemove={state.handleRemove}
-          />
+          <>
+            <StatusLine message={state.statusMsg} />
+            {state.showForm && <ServerForm state={state} />}
+            {state.servers.length === 0 ? (
+              <NoneYet text={NO_SERVERS} action={ADD_SERVER} onAdd={state.showForm ? null : onAdd} />
+            ) : (
+              <McpServerList
+                servers={state.servers}
+                busy={state.busy}
+                onEdit={state.startEdit}
+                onRefreshTools={(name) => void state.handleRefreshTools(name)}
+                onRemove={state.handleRemove}
+              />
+            )}
+          </>
         )}
       </BlockBody>
     </SettingsCard>

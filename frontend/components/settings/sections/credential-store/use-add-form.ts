@@ -45,9 +45,17 @@ function defaultsOf(type: CredentialType | undefined): Record<string, unknown> {
   return Object.fromEntries(fields.filter((field) => field.default !== undefined).map((field) => [field.name, field.default]))
 }
 
+function isFieldRequired(typeName: string, fieldName: string, schemaRequired: boolean | undefined, data: Readonly<Record<string, unknown>>): boolean {
+  if (typeName === 'shopifyAccessTokenApi' && fieldName === 'appSecretKey') {
+    const token = String(data.accessToken ?? '').trim()
+    return token !== '' && !token.startsWith('shpat_')
+  }
+  return Boolean(schemaRequired)
+}
+
 export function missingOf(type: CredentialType, data: Readonly<Record<string, unknown>>): string[] {
   return type.schema_definition
-    .filter((field) => field.required && isShown(field, data) && !data[field.name])
+    .filter((field) => isFieldRequired(type.name, field.name, field.required, data) && isShown(field, data) && !data[field.name])
     .map((field) => withOverride(type.name, field).displayName)
 }
 

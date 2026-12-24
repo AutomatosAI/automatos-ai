@@ -162,7 +162,11 @@ def test_me_returns_session_auth_time_iso_utc(monkeypatch):
     assert answer.status_code == 200, answer.text
     body = answer.json()
     assert body["person"]["id"] == 7
-    assert body["session"] == {"auth_time": "2026-12-02T11:30:00+00:00"}
+    assert body["session"] == {
+        "auth_time": "2026-12-02T11:30:00+00:00",
+        "step_up_max_age_minutes": config.STEP_UP_MAX_AGE_MINUTES,
+        "step_up_expires_at": (auth_at + timedelta(minutes=config.STEP_UP_MAX_AGE_MINUTES)).isoformat(),
+    }
     assert answer.headers["cache-control"] == "no-store"
 
 

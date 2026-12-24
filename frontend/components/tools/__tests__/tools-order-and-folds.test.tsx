@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
 const ws = vi.hoisted(() => ({ role: 'owner' }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { role: ws.role }, isLoading: false }) }))
 vi.mock('@/contexts/role-context', () => {

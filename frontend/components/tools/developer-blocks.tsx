@@ -32,7 +32,7 @@ export function DeveloperBlocks({ developer, canManage }: DeveloperBlocksProps) 
           state={connectors} opening={openings.connectors} onAddConnector={add.connector} onAddConnection={add.connection}
         />
         <McpConnectorsSection state={servers} opening={openings.servers} onAdd={add.server} />
-        <TelemetryDatasourcesSection state={datasources} opening={openings.datasources} onAdd={canManage ? add.datasource : null} />
+        <TelemetryDatasourcesSection state={datasources} opening={openings.datasources} onAdd={canManage ? add.datasource : null} canManage={canManage} />
         <CodingSandboxesSection state={sandboxes} opening={openings.sandboxes} />
       </div>
     </section>

@@ -18,6 +18,11 @@ import { useMemo } from 'react'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { createCredential, deleteCredential, updateCredential } from '@/lib/api/credentials'
 import {
+  createTelemetryDatasource,
+  deleteTelemetryDatasource,
+  updateTelemetryDatasource,
+} from '@/lib/api/datasources'
+import {
   StepUpFailedError, isStepUpCancelled, isStepUpUnavailable, themeErrorMessage, useStepUp, type StepUpAction,
 } from '@/lib/theme-host/api'
 
@@ -48,6 +53,20 @@ export function useCredentialRequests() {
   const create = useStepUp(createCredential)
   const update = useStepUp(updateCredential)
   const remove = useStepUp(deleteCredential)
+  return useMemo(
+    () => ({ create: sayingWhy(create), update: sayingWhy(update), remove: sayingWhy(remove) }),
+    [create, update, remove],
+  )
+}
+
+/**
+ * PRD-318 US-204.2 — The requests that change a telemetry datasource (create/one-press connect,
+ * update, delete), each through `useStepUp` with the same confirmation and refusal copy as credentials.
+ */
+export function useDatasourceRequests() {
+  const create = useStepUp(createTelemetryDatasource)
+  const update = useStepUp(updateTelemetryDatasource)
+  const remove = useStepUp(deleteTelemetryDatasource)
   return useMemo(
     () => ({ create: sayingWhy(create), update: sayingWhy(update), remove: sayingWhy(remove) }),
     [create, update, remove],
