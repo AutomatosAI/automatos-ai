@@ -113,6 +113,15 @@ def what_to_do(status: int, again: str, *, text: str = "", known: bool = True) -
     return f"{again[0].upper()}{again[1:]}; if it keeps happening, check the agent's model and the provider's key in Settings."
 
 
+def rate_limit_run_failure(error: Any) -> Optional[str]:
+    """What a ticket or a run says for the rate limit our own client raises (``ProviderRateLimitError``): its
+    sentence, as chat shows it, and what to do. None for any other error."""
+    if type(error).__name__ != "ProviderRateLimitError":
+        return None
+    said = str(error).rstrip(". ")
+    return f"{said}. {what_to_do(RATE_LIMITED_STATUS, RUN_AGAIN)}"
+
+
 def run_failure(status: int, *, provider: Any = None, text: str = "", known: bool = True) -> str:
     """What a ticket or a Playbook run says for a call the provider answered with ``status``."""
     reason = provider_reason(status, provider=provider, text=text, known=known)

@@ -38,7 +38,7 @@ import re
 import threading
 from typing import Any, Dict, List, Optional, Set
 
-from core.llm.provider_reasons import from_model_provider, run_failure, sdk_status
+from core.llm.provider_reasons import from_model_provider, rate_limit_run_failure, run_failure, sdk_status
 from core.llm.provider_reasons import runtime_provider as runtime_provider  # the agent factory's, with the words
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,9 @@ def plain_failure(error: Any, *, scheduled: bool = False, provider: Any = None) 
     status = sdk_status(error) or provider_status(text)
     if status:
         return run_failure(int(status), provider=provider, text=text, known=from_model_provider(error))
+    limited = rate_limit_run_failure(error)
+    if limited:
+        return limited
     return _ACCOUNT_ID.sub("user_…", text)
 
 

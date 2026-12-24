@@ -123,3 +123,18 @@ def test_a_wrapper_raised_from_the_providers_error_still_names_the_key():
 
     assert "rejected its API key" in plain_failure(wrapper)
     assert "rejected its API key" in describe_turn_error(wrapper, agent_name="Auto").message
+
+
+def test_the_rate_limit_the_openrouter_client_raises_reads_the_same_on_a_ticket():
+    from core.llm import providers
+    from core.llm.clients.openai_compatible_client import OpenAICompatibleProvider, ProviderRateLimitError
+
+    client = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+    client.spec, client.config = providers.get_spec("openrouter"), NS(model="some/model", base_url=None)
+    raised = client._classified(_refusal(429))
+    assert type(raised) is ProviderRateLimitError
+
+    said = describe_turn_error(raised, agent_name="Auto").message
+    run = plain_failure(raised, provider="openrouter")
+    assert str(raised) in said and run == f"{str(raised).rstrip('.')}. Run it again in a minute.", run
+    assert _clean(run)
