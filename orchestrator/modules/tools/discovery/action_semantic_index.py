@@ -14,13 +14,17 @@ import logging
 import threading
 import time
 from contextvars import ContextVar
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
 import numpy as np
 
 from .action_registry import ActionDefinition, action_is_available, get_action_registry, hidden_categories_now
 
 logger = logging.getLogger(__name__)
+
+# Seconds a failed index build is remembered. With no embedding provider, or one that answers errors, every ranking
+# of every turn built each action's text, read every kept vector and asked the provider again, to fail again.
+BUILD_RETRY_SECONDS = 30.0
 
 
 # PRD-232 US-003: per-request scope for the shared rank_actions computation.
@@ -281,27 +285,33 @@ class ActionSemanticIndex:
             texts = list(text_by_name.values())
             # Redis round trips and JSON decoding of every vector: off the loop (PRD-262 US-034).
             cached = await asyncio.to_thread(self._cache.get_embeddings_batch, texts, model=model_key)
-            misses_by_text: Dict[str, str] = {
-                text: name for name, text in text_by_name.items() if not cached.get(text)
-            }
-            new_embeddings: Dict[str, List[float]] = {}
-            if misses_by_text:
-                miss_texts = list(misses_by_text.keys())
-                vectors = await self._embedding_manager.generate_embeddings_batch(miss_texts)
-                if len(vectors) != len(miss_texts):
-                    raise RuntimeError(
-                        f"Embedding manager returned {len(vectors)} vectors for "
-                        f"{len(miss_texts)} texts; index would silently drop entries"
-                    )
-                new_embeddings = dict(zip(miss_texts, vectors))
-                await asyncio.to_thread(self._cache.set_embeddings_batch, new_embeddings, model=model_key)
-            for name, text in text_by_name.items():
-                vec = cached.get(text) or new_embeddings.get(text)
-                if vec is not None:
-                    self._action_embeddings[name] = np.asarray(vec, dtype=np.float32)
+            # Held before anything is embedded: should that fail, the next build reads only what is still missing.
+            self._hold_vectors(text_by_name, cached)
+            misses = {name: text for name, text in text_by_name.items() if not cached.get(text)}
+            if misses:
+                self._hold_vectors(misses, await self._embedded_now(list(dict.fromkeys(misses.values())), model_key))
             if not self._indexed:
                 logger.info("ActionSemanticIndex: indexed %d actions", len(self._action_embeddings))
                 self._indexed = True
+
+    def _hold_vectors(self, text_by_name: Dict[str, str], vectors: Mapping[str, Optional[List[float]]]) -> None:
+        """Keep each action's vector, found by its text, to rank with. An action with none stays missing."""
+        for name, text in text_by_name.items():
+            vector = vectors.get(text)
+            if vector:
+                self._action_embeddings[name] = np.asarray(vector, dtype=np.float32)
+
+    async def _embedded_now(self, texts: List[str], model_key: str) -> Dict[str, List[float]]:
+        """``texts`` embedded by the provider, and written to the cache every worker reads."""
+        vectors = await self._embedding_manager.generate_embeddings_batch(texts)
+        if len(vectors) != len(texts):
+            raise RuntimeError(
+                f"Embedding manager returned {len(vectors)} vectors for "
+                f"{len(texts)} texts; index would silently drop entries"
+            )
+        embedded = dict(zip(texts, vectors))
+        await asyncio.to_thread(self._cache.set_embeddings_batch, embedded, model=model_key)
+        return embedded
 
     async def _ensure_indexed_bounded(self, timeout_s: Optional[float]) -> bool:
         """Index every action, waiting at most ``timeout_s`` (#927).
@@ -316,7 +326,12 @@ class ActionSemanticIndex:
 
         Each build is waited on once: after one waiter has spent the full budget on
         it, it is known to be slow, and later rankings (the rest of that turn, other
-        turns) return at once until it ends, instead of each waiting the budget."""
+        turns) return at once until it ends, instead of each waiting the budget.
+
+        A build that failed is not tried again for ``BUILD_RETRY_SECONDS``: False at once
+        meanwhile. The ranking that waited for it raised, so the reason was reported once."""
+        if self._build_failed_lately():
+            return False
         task = self._index_build()
         overdue = self._overdue_builds()
         if task in overdue:
@@ -369,6 +384,8 @@ class ActionSemanticIndex:
             builds.pop(_key, None)
             self._overdue_builds().discard(t)
             exc = None if t.cancelled() else t.exception()
+            if exc is not None:
+                self._build_failed_at = time.monotonic()
             provider = getattr(self._embedding_manager, "provider", None)
             no_provider = getattr(provider, "is_degraded", False) is True
             if exc is not None and not no_provider:
@@ -376,6 +393,11 @@ class ActionSemanticIndex:
 
         task.add_done_callback(_finalize)
         return task
+
+    def _build_failed_lately(self) -> bool:
+        """The last build to fail did so less than ``BUILD_RETRY_SECONDS`` ago (lazy, like ``_inflight``)."""
+        failed_at = getattr(self, "_build_failed_at", None)
+        return failed_at is not None and time.monotonic() - failed_at < BUILD_RETRY_SECONDS
 
     def _overdue_builds(self) -> set:
         """Builds a waiter already gave the full budget to (lazy, like ``_inflight``)."""

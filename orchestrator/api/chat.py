@@ -26,12 +26,11 @@ from consumers.chatbot.chat_history import (
     HISTORY_WORDS_MAX_CHARS, ChatCursorNotFound, free_title, history_row, search_messages,
 )
 from consumers.chatbot.chat_titles import UNTITLED_CHAT as _UNTITLED_CHAT, first_words, has_its_starting_title
+from consumers.chatbot.turn_embeddings import reads_its_settings_once
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, UNFINISHED, TurnError, TurnFailed
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
 from consumers.chatbot.turn_work import ends_its_tasks
-from api.chat_dispatch import (
-    TurnLane, apps_skipped, chosen_agent_lane, on_the_dashboards_model, response_headers,
-)
+from api.chat_dispatch import TurnLane, apps_skipped, chosen_agent_lane, on_the_dashboards_model, response_headers
 from api.chat_dashboards_model import dashboards_page_turn  # PRD-300: a turn from the Dashboards page skips the apps search
 from api.chat_message import current_message, message_parts, message_text, words_alone
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart, UpdateTitleRequest
@@ -341,33 +340,39 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
             yield chunk
 
 
+async def _turn_frames(service: StreamingChatService, task_db: Session, turn: _Turn):
+    """The turn's frames once it holds its chat's queue: the turns before it have ended, so the conversation it reads
+    has their replies and failure notes. One that waits for AutoBrain's verdict names its chat first, for a Stop."""
+    turn_clock.mark(turn_clock.MARK_LOCKED)
+    if turn.lane.awaits_verdict:
+        yield service.streaming_handler.format_aisdk_chat_id(turn.chat_id)
+    messages = await off_the_loop(  # voice latency C-4: a spoken turn's recent messages
+        turn_history, ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
+        turn.message_id, recent=spoken_window(turn.spoken_mode))
+    turn_clock.mark(turn_clock.MARK_HISTORY)
+    if turn.lane.awaits_verdict:
+        turn = await with_autos_verdict(service, turn, messages, SessionLocal)
+        for frame in verdict_frames(service.streaming_handler, turn.lane.assessment):
+            yield frame
+    turn_clock.mark(turn_clock.MARK_ROUTED)
+    async with aclosing(_turn_chunks(service, task_db, turn, messages)) as chunks:
+        async for chunk in chunks:
+            yield chunk
+
+
 async def _produce_turn(turn: _Turn):
     """PRD-237 S7: the turn is a producer task with its own DB session; the HTTP response only consumes it
     (services.chat_turns). A reload or navigation that drops the connection no longer kills the reply; Stop is
     explicit via POST /{chat_id}/cancel, and the turn's frames end before its session closes. Concurrent
-    requests for the same chat are serialized by the session queue, and the turn reads its conversation once it
-    holds it: the turns before it have ended, so their replies and failure notes are in it. A turn that waits
-    for AutoBrain's verdict names its chat first, so Stop can reach it meanwhile. A failure out here (the
-    conversation's read, the verdict) is told in one plain sentence: its own text stays in the log."""
+    requests for the same chat are serialized by the session queue. A failure out here (the conversation's
+    read, the verdict) is told in one plain sentence: its own text stays in the log."""
     task_db = SessionLocal()
     try:
         service = StreamingChatService(task_db, workspace_id=turn.workspace_id)
-        async with get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"), ends_its_tasks():
-            turn_clock.mark(turn_clock.MARK_LOCKED)
-            if turn.lane.awaits_verdict:
-                yield service.streaming_handler.format_aisdk_chat_id(turn.chat_id)
-            messages = await off_the_loop(  # voice latency C-4: a spoken turn's recent messages
-                turn_history, ChatService(task_db), turn.chat_id, turn.message, turn.page_context,
-                turn.message_id, recent=spoken_window(turn.spoken_mode))
-            turn_clock.mark(turn_clock.MARK_HISTORY)
-            if turn.lane.awaits_verdict:
-                turn = await with_autos_verdict(service, turn, messages, SessionLocal)
-                for frame in verdict_frames(service.streaming_handler, turn.lane.assessment):
-                    yield frame
-            turn_clock.mark(turn_clock.MARK_ROUTED)
-            async with aclosing(_turn_chunks(service, task_db, turn, messages)) as chunks:
-                async for chunk in chunks:
-                    yield chunk
+        async with (get_session_queue().acquire(f"{turn.workspace_id}:{turn.chat_id}"), ends_its_tasks(),
+                    aclosing(reads_its_settings_once(_turn_frames(service, task_db, turn))) as frames):
+            async for frame in frames:
+                yield frame
     except Exception as error:  # logged with its cause by services.chat_turns, which ends the turn as failed
         raise TurnFailed(UNFINISHED) from error
     finally:

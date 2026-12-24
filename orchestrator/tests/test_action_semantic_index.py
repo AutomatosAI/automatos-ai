@@ -573,7 +573,67 @@ def test_a_build_that_fails_after_the_turn_moved_on_is_logged(caplog):
         _fake_em.generate_embeddings_batch = orig
     assert "background index build failed: upstream timed out late" in caplog.text
     assert "never retrieved" not in caplog.text
-    assert not getattr(idx, "_index_builds", {}), "a finished build is forgotten, so the next turn retries"
+    assert not getattr(idx, "_index_builds", {}), "a finished build is forgotten, so a later turn retries"
+
+
+class _FailingBatch:
+    """The provider's batch call: refuses while ``down``, and keeps what it was asked for."""
+
+    def __init__(self) -> None:
+        self.down, self.asked = True, []
+
+    async def __call__(self, texts, max_concurrent: int = 5):
+        self.asked.append(list(texts))
+        if self.down:
+            raise RuntimeError("upstream said no")
+        return [_FakeEmbeddingManager._vec(text) for text in texts]
+
+
+@pytest.fixture
+def failing_batch(monkeypatch):
+    batch = _FailingBatch()
+    monkeypatch.setattr(_fake_em, "generate_embeddings_batch", batch)
+    return batch
+
+
+def _rank(idx):
+    return _run(idx.rank_actions(query="agent stuff", top_k=5, embed_timeout_s=1.0))
+
+
+def test_a_failed_build_is_not_tried_again_by_every_ranking(failing_batch, monkeypatch):
+    """With no embedding provider every ranking of every turn built the whole index again, to fail again."""
+    idx = _make_index([_make("platform_agent_thing", category="agents")])
+    with pytest.raises(RuntimeError, match="upstream said no"):
+        _rank(idx)
+    read = len(_fake_cache.get_calls)
+
+    assert [_rank(idx) for _ in range(3)] == [[], [], []]
+    assert len(failing_batch.asked) == 1 and len(_fake_cache.get_calls) == read
+
+    failing_batch.down = False
+    monkeypatch.setattr(action_semantic_index_mod, "BUILD_RETRY_SECONDS", 0.0)  # the wait is over
+    ranked = _rank(idx)
+
+    assert [name for name, _score in ranked] == ["platform_agent_thing"]
+    assert len(failing_batch.asked) == 2
+
+
+def test_the_vectors_the_cache_had_are_kept_when_the_others_cannot_be_embedded(failing_batch, monkeypatch):
+    held, missing = _make("platform_agent_held", category="agents"), _make("platform_agent_new", category="agents")
+    idx = _make_index([held, missing])
+    _fake_cache.store[_MODEL_KEY] = {idx._build_embedding_text(held): [1.0, 0.0, 0.0, 0.0]}
+    monkeypatch.setattr(action_semantic_index_mod, "BUILD_RETRY_SECONDS", 0.0)
+    with pytest.raises(RuntimeError, match="upstream said no"):
+        _rank(idx)
+    assert set(idx._action_embeddings) == {"platform_agent_held"}
+
+    failing_batch.down = False
+    ranked = _rank(idx)
+
+    assert {name for name, _score in ranked} == {"platform_agent_held", "platform_agent_new"}
+    needed = [idx._build_embedding_text(missing)]
+    assert failing_batch.asked == [needed, needed]  # never the one the cache had
+    assert needed in [texts for _model, texts in _fake_cache.get_calls]
 
 
 def test_warm_indexes_the_widest_view_ahead_of_the_first_turn():

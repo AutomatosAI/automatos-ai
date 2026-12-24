@@ -3,6 +3,8 @@
 * Every settings read of a turn, over all its frames, is answered from one load, made in a thread as
   the turn starts, whether or not ``TURN_EMBED_ONCE`` is on. A load that fails there is made again
   by the first read; a turn that ends meanwhile does not wait for it.
+* The chat route's turn does so from the moment it holds the chat's queue (``api.chat._produce_turn``):
+  AutoBrain's verdict and the reply read from the same load, not one session for each read.
 * Whoever reads the frames sees no snapshot between them, and the next turn loads again, so a
   setting saved while a turn ran counts there.
 * Work the turn leaves behind reads the database.
@@ -15,14 +17,18 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
+from contextlib import asynccontextmanager
 from types import SimpleNamespace as NS
 
 import pytest
 
 import core.database.database as database
+from api import chat, chat_turn_verdict
+from api.chat_dispatch import TurnLane
 from config import config
 from consumers.chatbot import service as svc
-from consumers.chatbot.turn_embeddings import embeds_each_text_once
+from consumers.chatbot.streaming import get_streaming_handler
+from consumers.chatbot.turn_embeddings import embeds_each_text_once, reads_its_settings_once
 from core.llm import settings_snapshot as snapshots
 from core.llm.manager import get_system_setting
 from core.settings_register import resolver
@@ -57,6 +63,68 @@ def test_every_read_of_a_turn_is_one_query(table):
         return [frame async for frame in _a_turn(object())]
 
     assert asyncio.run(scenario()) == [(BEFORE, BEFORE)] * 3
+    assert table.opened == 1
+
+
+def test_a_reply_inside_a_turn_reads_the_turns_settings_and_leaves_them_open(table):
+    async def turn():
+        yield _model()
+        async for frame in _a_turn(object()):
+            yield frame
+        yield _model()
+
+    async def scenario():
+        return [frame async for frame in reads_its_settings_once(turn())]
+
+    assert asyncio.run(scenario()) == [BEFORE, *[(BEFORE, BEFORE)] * 3, BEFORE]
+    assert table.opened == 1
+
+
+@pytest.fixture
+def route(monkeypatch):
+    """The chat route's turn with its collaborators stood in; ``said`` is what the verdict read."""
+    said = []
+
+    @asynccontextmanager
+    async def acquire(_key):
+        yield
+
+    async def no_apps(*_args, **_given):
+        return False
+
+    async def lane(*_args, **_given):
+        said.append((_model(), _model()))
+        return TurnLane(agent_id=42)
+
+    class _Service:
+        def __init__(self, db, workspace_id=None):
+            self.db, self.workspace_id, self.streaming_handler = db, workspace_id, get_streaming_handler()
+
+        async def stream_response_with_agent(self, **_given):
+            async for first, _second in _a_turn(self):
+                yield first
+
+    monkeypatch.setattr(chat, "SessionLocal", lambda: NS(close=lambda: None, rollback=lambda: None))
+    monkeypatch.setattr(chat, "ChatService", lambda _db: None)
+    monkeypatch.setattr(chat, "StreamingChatService", _Service)
+    monkeypatch.setattr(chat, "get_session_queue", lambda: NS(acquire=acquire))
+    monkeypatch.setattr(chat, "turn_history", lambda *_args, **_given: [])
+    monkeypatch.setattr(chat, "apps_skipped", no_apps)
+    monkeypatch.setattr(chat, "answered_by", lambda reply, *_who: reply)
+    monkeypatch.setattr(chat_turn_verdict, "auto_lane", lane)
+    return NS(said=said, turn=chat._Turn(
+        workspace_id="ws", chat_id="c-1", user_id=7, message=None, message_id=None,
+        lane=TurnLane(agent_id=42, awaits_verdict=True), message_text="Hello", mission_mode=False, plan_mode=False,
+        is_super_admin=False, page_context=None, spoken_mode=False))
+
+
+def test_the_verdict_and_the_reply_of_the_chat_routes_turn_are_one_query(table, route):
+    async def scenario():
+        return [frame async for frame in chat._produce_turn(route.turn)]
+
+    _the_chats_id, *reply = asyncio.run(scenario())
+
+    assert route.said == [(BEFORE, BEFORE)] and reply == [BEFORE] * 3
     assert table.opened == 1
 
 
