@@ -22,8 +22,17 @@ import type { TileSize } from '@/components/shared/page/columns'
 import { ConnectControl } from '@/components/tools/connect-control'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
 import { Input } from '@/components/ui/input'
+import type { AppAccessMode } from '../page/draft/settings-draft-model'
 import type { AgentAssignedTool, PickerApp } from './agent-tool'
-import { NO_APPS_CONNECTED, SEARCH_PLACEHOLDER } from './picker-copy'
+import {
+  EVERY_APP_HELP,
+  EVERY_APP_LABEL,
+  NARROW_ACCESS_WARNING,
+  NO_APPS_CONNECTED,
+  SEARCH_PLACEHOLDER,
+  SELECTED_APPS_HELP,
+  SELECTED_APPS_LABEL,
+} from './picker-copy'
 import { PickerAppLists } from './picker-app-lists'
 import type { PickerFold } from './picker-app-lists'
 import { AppTickRow } from './picker-rows'
@@ -52,6 +61,11 @@ export interface AgentToolsPickerProps {
   readonly wide?: boolean
   /** A viewer's read: every tick box is disabled and nothing is hidden. */
   readonly readOnly?: boolean
+  /** PRD-318 US-302.4 (D1): whether this agent inherits every connected app or only ticked ones. */
+  readonly appAccessMode?: AppAccessMode
+  /** The agent's saved access mode, used to warn when narrowing from 'all' to 'selected'. */
+  readonly savedAppAccessMode?: AppAccessMode
+  readonly onAppAccessModeChange?: (mode: AppAccessMode) => void
 }
 
 const NO_TOOLS: readonly AgentAssignedTool[] = []
@@ -82,13 +96,15 @@ const NONE_CONNECTED_HERE: readonly number[] = []
  * Connect, wired to this tab: the id to tick is remembered per app when its connect starts. An app connected here
  * stays beside the agent's own, where the person can see it is ticked, not in the card with the other apps.
  */
-function useTickingConnect(onChange: ToolIdsUpdate) {
+function useTickingConnect(onChange: ToolIdsUpdate, appAccessMode?: AppAccessMode) {
   const startedIds = useRef(new Map<string, number>())
+  const modeRef = useRef(appAccessMode)
+  modeRef.current = appAccessMode
   const [connectedHere, setConnectedHere] = useState(NONE_CONNECTED_HERE)
   const onConnected = useCallback((app: string) => {
     const id = startedIds.current.get(app)
     if (id === undefined) return
-    onChange((ids) => withId(ids, id))
+    if (modeRef.current !== 'all') onChange((ids) => withId(ids, id))
     setConnectedHere((ids) => withId(ids, id))
   }, [onChange])
   const control = usePickerConnect(onConnected)
@@ -112,16 +128,83 @@ function LoadingRows() {
   )
 }
 
-export function AgentToolsPicker({ selectedIds, onChange, fold, agentTools = NO_TOOLS, wide = false, readOnly = false }: AgentToolsPickerProps) {
+function AppAccessModeControl({
+  baseId,
+  mode,
+  savedMode,
+  disabled,
+  onChange,
+}: {
+  readonly baseId: string
+  readonly mode: AppAccessMode
+  readonly savedMode?: AppAccessMode
+  readonly disabled: boolean
+  readonly onChange: (mode: AppAccessMode) => void
+}) {
+  const showWarning = savedMode === 'all' && mode === 'selected'
+  return (
+    <fieldset className="space-y-2 rounded-md border border-border/60 p-3" data-testid="app-access-mode">
+      <legend className="px-1 text-xs font-medium text-muted-foreground">App access</legend>
+      <label className="flex items-start gap-2 text-xs cursor-pointer" htmlFor={`${baseId}-mode-all`}>
+        <input
+          id={`${baseId}-mode-all`}
+          type="radio"
+          name={`${baseId}-app-access-mode`}
+          checked={mode === 'all'}
+          disabled={disabled}
+          onChange={() => onChange('all')}
+          className="mt-0.5"
+        />
+        <span>
+          <span className="font-medium text-foreground block">{EVERY_APP_LABEL}</span>
+          <span className="text-muted-foreground">{EVERY_APP_HELP}</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2 text-xs cursor-pointer" htmlFor={`${baseId}-mode-selected`}>
+        <input
+          id={`${baseId}-mode-selected`}
+          type="radio"
+          name={`${baseId}-app-access-mode`}
+          checked={mode === 'selected'}
+          disabled={disabled}
+          onChange={() => onChange('selected')}
+          className="mt-0.5"
+        />
+        <span>
+          <span className="font-medium text-foreground block">{SELECTED_APPS_LABEL}</span>
+          <span className="text-muted-foreground">{SELECTED_APPS_HELP}</span>
+        </span>
+      </label>
+      {showWarning && (
+        <p role="alert" className="rounded bg-warning/10 px-2.5 py-1.5 text-xs text-warning" data-testid="narrow-access-warning">
+          {NARROW_ACCESS_WARNING}
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+export function AgentToolsPicker({
+  selectedIds,
+  onChange,
+  fold,
+  agentTools = NO_TOOLS,
+  wide = false,
+  readOnly = false,
+  appAccessMode,
+  savedAppAccessMode,
+  onAppAccessModeChange,
+}: AgentToolsPickerProps) {
   const baseId = useId()
   const lists = usePickerLists(agentTools)
   const search = usePickerSearch(lists.listedNames)
   const permission = useCanConnectApps()
-  const { connecting, connect, connectedHere, notice, clearNotice } = useTickingConnect(onChange)
+  const { connecting, connect, connectedHere, notice, clearNotice } = useTickingConnect(onChange, appAccessMode)
   const toggle = useCallback((app: PickerApp) => {
     clearNotice()
+    if (appAccessMode === 'all' && onAppAccessModeChange) onAppAccessModeChange('selected')
     onChange((ids) => toggledIds(ids, app.id))
-  }, [onChange, clearNotice])
+  }, [onChange, clearNotice, appAccessMode, onAppAccessModeChange])
   const { setSearch } = search
   const typeSearch = useCallback((value: string) => {
     clearNotice()
@@ -155,6 +238,9 @@ export function AgentToolsPicker({ selectedIds, onChange, fold, agentTools = NO_
       connect={notConnected.has(app.name) ? connectFor(app) : undefined}
     />
   )
+  const showModeControl = Boolean(
+    !lists.loading && onAppAccessModeChange && appAccessMode && (lists.connected.length > 0 || appAccessMode === 'selected'),
+  )
 
   return (
     <div className="space-y-4" data-testid="agent-tools-picker">
@@ -170,11 +256,22 @@ export function AgentToolsPicker({ selectedIds, onChange, fold, agentTools = NO_
       </div>
       <SearchResults search={search} connectFor={connectFor} tile={pickerTileSize(wide)} />
       <PickerNoticeLine notice={notice} />
+      {showModeControl && appAccessMode && onAppAccessModeChange && (
+        <AppAccessModeControl
+          baseId={baseId}
+          mode={appAccessMode}
+          savedMode={savedAppAccessMode}
+          disabled={readOnly}
+          onChange={onAppAccessModeChange}
+        />
+      )}
       {lists.loading ? <LoadingRows /> : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground py-4" data-testid="picker-empty">{NO_APPS_CONNECTED}</p>
       ) : (
         <PickerAppLists
           apps={rows} selectedIds={selectedIds} fold={fold} search={search.search} tile={pickerTileSize(wide)} drawRow={drawRow}
+          appAccessMode={appAccessMode}
+          connectedCount={lists.connected.length}
           isOwn={(app) => notConnected.has(app.name) || connectedHere.includes(app.id)}
         />
       )}

@@ -16,8 +16,9 @@ import { ShowMore, useFirstRows } from '@/components/shared/fold/show-more'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { TileGrid } from '@/components/shared/page/columns'
 import type { TileSize } from '@/components/shared/page/columns'
+import type { AppAccessMode } from '../page/draft/settings-draft-model'
 import type { PickerApp } from './agent-tool'
-import { NO_APP_TICKED, OTHER_APPS_TITLE, onOf, otherAppsSummary } from './picker-copy'
+import { EVERY_APP_STATUS, NO_APP_TICKED, OTHER_APPS_TITLE, onOf, otherAppsSummary } from './picker-copy'
 import { MIN_SEARCH_LENGTH } from './use-picker-search'
 
 /** What the agent has, as last saved, and whether the card with the rest is open. */
@@ -37,6 +38,10 @@ export interface PickerAppListsProps {
   readonly search: string
   readonly tile: TileSize
   readonly drawRow: (app: PickerApp) => ReactNode
+  /** PRD-318 US-302.4 (D1): 'all' means every connected app is active without ticking rows. */
+  readonly appAccessMode?: AppAccessMode
+  /** Number of connected workspace apps (used for the count line when appAccessMode === 'all'). */
+  readonly connectedCount?: number
 }
 
 /** How many apps each part shows first, and how many "Show more" adds: whole rows of two, three or four tiles. */
@@ -49,7 +54,9 @@ function matcherOf(search: string): (app: PickerApp) => boolean {
   return (app) => needle.length >= MIN_SEARCH_LENGTH && app.displayName.toLowerCase().includes(needle)
 }
 
-export function PickerAppLists({ apps, selectedIds, fold, isOwn, search, tile, drawRow }: PickerAppListsProps) {
+export function PickerAppLists({
+  apps, selectedIds, fold, isOwn, search, tile, drawRow, appAccessMode, connectedCount,
+}: PickerAppListsProps) {
   const hasIt = (app: PickerApp) => isOwn(app) || fold.savedIds.includes(app.id)
   const matches = matcherOf(search)
   const has = useFirstRows(apps.filter(hasIt), FIRST_APPS)
@@ -62,11 +69,16 @@ export function PickerAppLists({ apps, selectedIds, fold, isOwn, search, tile, d
   // A match past the first rows is shown too, so a search never misses an app the agent has.
   const hasShown = [...has.shown, ...apps.filter((app) => hasIt(app) && matches(app) && !has.shown.includes(app))]
   const line = otherAppsSummary(others.length - waiting, waiting)
+  const everyApp = appAccessMode === 'all'
+  const countText = onOf(everyApp ? (connectedCount ?? apps.length) : ticked, apps.length)
   return (
     <div className="space-y-3">
-      <p role="status" className="text-xs text-muted-foreground" data-testid="picker-count">{onOf(ticked, apps.length)}</p>
+      <p role="status" className="text-xs text-muted-foreground" data-testid="picker-count">{countText}</p>
+      {everyApp && (
+        <p className="text-sm text-muted-foreground" data-testid="picker-every-app">{EVERY_APP_STATUS}</p>
+      )}
       {has.total === 0
-        ? <p className="text-sm text-muted-foreground" data-testid="picker-none-ticked">{NO_APP_TICKED}</p>
+        ? (!everyApp && <p className="text-sm text-muted-foreground" data-testid="picker-none-ticked">{NO_APP_TICKED}</p>)
         : (
           <div>
             <TileGrid tile={tile}>{hasShown.map(drawRow)}</TileGrid>

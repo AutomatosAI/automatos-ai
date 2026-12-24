@@ -28,7 +28,10 @@ import { AppFeatureTabs, AppOverview } from './app-details-lists'
 import type { DetailsTab } from './app-details-lists'
 import { firstCategory } from './app-view'
 import type { AppView } from './app-view'
-import { ASK_TO_CONNECT, ASK_TO_MANAGE, CONNECT, CONNECTING, DISCONNECT, RECONNECT, expiredDetail } from './copy'
+import {
+  ASK_TO_CONNECT, ASK_TO_MANAGE, CONNECT, CONNECTING, DISCONNECT, NO_AGENT_USES_YET, RECONNECT,
+  WHO_CAN_USE_TITLE, expiredDetail,
+} from './copy'
 import type { ConnectPermission } from './use-tools-connect'
 import { useAppActions } from './use-app-actions'
 import type { AppActionsState } from './use-app-actions'
@@ -115,6 +118,19 @@ function ExpiredLine({ app }: { app: AppView }) {
   )
 }
 
+function ConnectedAgentsSummary({ app }: { app: AppView }) {
+  if (!app.connected) return null
+  const names = app.agents.map((a) => a.name)
+  return (
+    <div data-testid="tool-details-agents" className="rounded-lg border border-border/50 bg-muted/30 px-3 py-2 text-xs">
+      <span className="font-medium text-foreground">{WHO_CAN_USE_TITLE}: </span>
+      <span className="text-muted-foreground">
+        {names.length > 0 ? names.join(', ') : NO_AGENT_USES_YET}
+      </span>
+    </div>
+  )
+}
+
 export function ToolDetailsModal({ app, onClose, ...actions }: ToolDetailsModalProps) {
   const open = app !== null
   const appName = app?.name ?? null
@@ -147,6 +163,7 @@ export function ToolDetailsModal({ app, onClose, ...actions }: ToolDetailsModalP
         </DialogHeader>
         <div className="flex-1 overflow-y-auto pt-4 space-y-6">
           <ExpiredLine app={app} />
+          <ConnectedAgentsSummary app={app} />
           <AppOverview app={app} />
           <AppFeatureTabs app={app} state={state} tab={tab} onTab={setTab} editable={editable} />
         </div>

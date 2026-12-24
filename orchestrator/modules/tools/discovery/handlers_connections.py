@@ -159,10 +159,10 @@ async def connect_app(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
 
 
 def _agents_keeping(db: Session, workspace_id: UUID, app: str) -> List[str]:
-    """The names of this workspace's agents in use that have the app assigned and switched on."""
-    from core.composio.workspace_apps import agents_by_app
+    """The names of this workspace's agents in use that can use the app (ticked or inheriting every app)."""
+    from core.composio.workspace_apps import agents_who_can_use_apps
 
-    return [str(agent["name"]) for agent in agents_by_app(db, workspace_id).get(app, [])]
+    return [str(agent["name"]) for agent in agents_who_can_use_apps(db, workspace_id, [app]).get(app, [])]
 
 
 def _held(db: Session, workspace_id: UUID, app: str) -> bool:

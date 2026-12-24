@@ -18,6 +18,13 @@ export function onOf(ticked: number, total: number): string {
 
 /** The agent's apps come first; the rest is a card, closed until it is asked for (PRD-315 6.4). */
 export const NO_APP_TICKED = 'This agent has no app on.'
+export const EVERY_APP_STATUS = 'This agent can use every connected app.'
+export const EVERY_APP_LABEL = 'Every connected app'
+export const EVERY_APP_HELP = 'This agent can use every app connected to the workspace, including new ones connected later.'
+export const SELECTED_APPS_LABEL = 'Only the apps ticked here'
+export const SELECTED_APPS_HELP = 'Limit this agent to the apps you tick below.'
+export const NARROW_ACCESS_WARNING =
+  'Ticking specific apps removes this agent’s access to all other connected apps when you save.'
 export const OTHER_APPS_TITLE = 'Other connected apps'
 
 /** That card's line: how many of its apps are not ticked, and how many were ticked and wait for Save. */

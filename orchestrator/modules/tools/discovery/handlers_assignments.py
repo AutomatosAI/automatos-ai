@@ -110,6 +110,35 @@ def _connection(db: Session, workspace_id: UUID, app_name: str, said: str,
     return {**answer, "display_name": shown} if shown else answer
 
 
+def _closest_catalogue_names(db: Session, raw_app: str, limit: int = 5) -> list[str]:
+    """PRD-318 US-302.6: closest app names in the catalogue cache for a typo/unknown app refusal."""
+    import difflib
+    from core.models.composio_cache import ComposioAppCache
+
+    rows = db.query(ComposioAppCache.app_name, ComposioAppCache.display_name).all()
+    if not rows:
+        return []
+    needle = raw_app.strip().upper()
+    by_key: Dict[str, str] = {}
+    for app_name, display_name in rows:
+        canonical = str(app_name or "").upper().strip()
+        if not canonical:
+            continue
+        label = f"{display_name} ({canonical})" if display_name and display_name.upper() != canonical else canonical
+        by_key[canonical] = label
+        if display_name:
+            by_key[str(display_name).upper().strip()] = label
+    matches = difflib.get_close_matches(needle, list(by_key.keys()), n=limit, cutoff=0.45)
+    # Also include substring matches when fuzzy matching finds fewer than limit.
+    if len(matches) < limit:
+        for key in sorted(by_key.keys()):
+            if needle in key and key not in matches:
+                matches.append(key)
+                if len(matches) >= limit:
+                    break
+    return list(dict.fromkeys(by_key[m] for m in matches))[:limit]
+
+
 async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Assign a Composio tool/app to an agent."""
     from core.models.composio_cache import AgentAppAssignment
@@ -118,15 +147,35 @@ async def assign_tool_to_agent(db: Session, workspace_id: UUID, params: Dict[str
     if err:
         return err
 
-    app_name = params.get("app_name")
-    if not app_name or not str(app_name).strip():
+    raw_app = params.get("app_name")
+    if not raw_app or not str(raw_app).strip():
         return {"success": False, "error": "Missing required parameter: app_name"}
 
     # The app as the catalogue names it ('google drive' is GOOGLEDRIVE), as platform_connect_app and
     # the connection rows name it. Read before anything is written: if it fails, nothing was assigned.
-    from modules.tools.discovery.handlers_connections import named_in_catalogue
+    from modules.tools.discovery.handlers_connections import _catalogue_synced, named_in_catalogue
 
-    app_name, shown = named_in_catalogue(db, str(app_name).strip().upper())
+    requested = str(raw_app).strip()
+    app_name, shown = named_in_catalogue(db, requested.upper())
+    if shown is None:
+        if not _catalogue_synced(db):
+            return {
+                "success": False,
+                "error": (
+                    f"{requested.upper()} cannot be assigned right now because the app catalogue "
+                    "has not finished syncing. Sync the catalogue on Tools & Integrations and try again."
+                ),
+            }
+        suggestions = _closest_catalogue_names(db, requested)
+        hint = f" Closest catalogue names: {', '.join(suggestions)}." if suggestions else ""
+        return {
+            "success": False,
+            "error": (
+                f"'{requested}' is not in the app catalogue, so nothing was assigned "
+                f"(and '{agent.name}' keeps its current app access).{hint}"
+            ),
+            "closest_matches": suggestions,
+        }
 
     # Idempotency: check existing assignment
     existing = (

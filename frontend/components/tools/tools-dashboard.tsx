@@ -13,7 +13,7 @@
  * and the cc-toolbar. State, sections and popups are shared. Each section is its own file
  * in this folder; this file only puts the page together.
  */
-import { Suspense, useCallback } from 'react'
+import { Suspense, useCallback, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Grid3X3, List } from 'lucide-react'
 
@@ -32,6 +32,7 @@ import { FollowHash } from './follow-hash'
 import { IntegrationsDisabledCard } from './integrations-disabled-card' // PRD-233 S2: honest no-key state
 import { LinkedAppOpener } from './linked-app-opener'
 import { NeedsConnectingSection } from './needs-connecting-section'
+import { PostConnectAgentsDialog } from './post-connect-agents-dialog'
 import { ToolDetailsModal } from './tool-details-modal'
 import { SortControl } from './sort-control'
 import type { ToolsVariant } from './sort-control'
@@ -61,6 +62,8 @@ interface ToolsPageModel {
   readonly catalogueShown: boolean
   readonly developer: DeveloperBlocksState
   readonly addItems: readonly AddItem[]
+  readonly justConnected: { readonly appName: string; readonly label: string } | null
+  readonly clearJustConnected: () => void
 }
 
 /** With no search and no category, the catalogue holds nothing at all. */
@@ -81,7 +84,12 @@ function useToolsPageModel(): ToolsPageModel {
   const lists = useAppLists(controls)
   const dialogs = useAppDialogs()
   const permission = useCanConnectApps()
-  const { connecting, connect } = useToolsConnect()
+  const [justConnected, setJustConnected] = useState<{ readonly appName: string; readonly label: string } | null>(null)
+  const onAppConnected = useCallback((appName: string, label: string) => {
+    setJustConnected({ appName, label })
+  }, [])
+  const clearJustConnected = useCallback(() => setJustConnected(null), [])
+  const { connecting, connect } = useToolsConnect(onAppConnected)
   const onConnect = useCallback((app: AppView) => connect(app.name, app.displayName), [connect])
   const integrationsQuery = useIntegrationsStatus()
   const integrations = integrationsQuery.data
@@ -92,7 +100,10 @@ function useToolsPageModel(): ToolsPageModel {
   const addItems = addItemsOf({
     canConnect: canManage && catalogueShown, canManage, developer, onConnectApp: goToAllApps,
   })
-  return { controls, lists, dialogs, permission, connecting, onConnect, integrations, appsShown, catalogueShown, developer, addItems }
+  return {
+    controls, lists, dialogs, permission, connecting, onConnect, integrations, appsShown, catalogueShown,
+    developer, addItems, justConnected, clearJustConnected,
+  }
 }
 
 /** The row of what waits for a sign-in, Your apps, All apps and the developer blocks: the same in both styles. */
@@ -155,6 +166,13 @@ function ToolsModals({ model }: { model: ToolsPageModel }) {
         onDisconnect={dialogs.askDisconnect}
       />
       <DisconnectDialog app={dialogs.disconnecting} onClose={dialogs.closeDisconnect} />
+      {permission === 'yes' && (
+        <PostConnectAgentsDialog
+          target={model.justConnected}
+          connectedApp={model.justConnected ? lists.find(model.justConnected.appName) : undefined}
+          onClose={model.clearJustConnected}
+        />
+      )}
       <Suspense fallback={null}>
         <LinkedAppOpener find={lists.find} ready={!lists.workspaceLoading} open={dialogs.openDetails} />
         <ConnectCallbackNotice find={lists.find} ready={!lists.workspaceLoading} />

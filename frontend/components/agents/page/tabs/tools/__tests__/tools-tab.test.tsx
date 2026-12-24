@@ -21,6 +21,9 @@ const world = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
+vi.mock('../agent-connectors-mcp-section', () => ({
+  AgentConnectorsMcpSection: () => null,
+}))
 vi.mock('@/hooks/use-modules', () => ({
   useModulesCatalog: () => ({ data: { modules: world.modulesRows }, isLoading: false, isError: false }),
   useModules: () => ({ data: world.modulesRows, isLoading: false, isError: false }),
@@ -50,6 +53,7 @@ vi.mock('../../../draft/settings-draft', () => ({
     dirtyFields: world.dirtyFields,
     setField: world.setField,
     updateToolIds: world.updateToolIds,
+    setAppAccessMode: vi.fn(),
   }),
 }))
 vi.mock('@/components/agents/tools-picker/agent-tools-picker', () => ({

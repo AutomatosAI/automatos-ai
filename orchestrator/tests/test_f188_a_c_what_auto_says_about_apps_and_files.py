@@ -48,8 +48,10 @@ class _Db:
     def query(self, model, *a):
         from core.models.composio_cache import ComposioAppCache
 
-        # The catalogue read (the app's own name, before anything is written) finds no entry here.
-        return _Query(None if model is ComposioAppCache else self.existing)
+        # PRD-318 US-302.6: assign_tool_to_agent requires the app to exist in the catalogue.
+        if model is ComposioAppCache:
+            return _Query(NS(app_name="GMAIL", display_name="Gmail"))
+        return _Query(self.existing)
 
     def add(self, obj):
         self.added.append(obj)

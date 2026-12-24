@@ -16,21 +16,23 @@ import { useCardState } from '@/components/shared/fold/use-card-state'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
+import { AgentConnectorsMcpSection } from './tools/agent-connectors-mcp-section'
 import { AgentModulesSection } from './tools/agent-modules-section'
 import { AgentTelemetryDatasourcesSection } from './tools/agent-telemetry-datasources-section'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
 const APPS_CARD = 'apps'
+const INTEGRATIONS_CARD = 'integrations'
 const MODULES_CARD = 'modules'
 const TELEMETRY_CARD = 'telemetry'
-/** The cards that open and close: the apps the agent does not have, and the two lists below the apps. */
-const CARDS: readonly string[] = [APPS_CARD, MODULES_CARD, TELEMETRY_CARD]
+/** The cards that open and close: the apps the agent does not have, integrations, and the two lists below. */
+const CARDS: readonly string[] = [APPS_CARD, INTEGRATIONS_CARD, MODULES_CARD, TELEMETRY_CARD]
 /** The name their state is kept under in this browser. */
 const KEPT_AS = 'agent.tools'
 
 export default function ToolsTab() {
   const { agent, canEdit } = useAgentPage()
-  const { form, saved, dirtyFields, setField, updateToolIds } = useSettingsDraft()
+  const { form, saved, dirtyFields, setField, updateToolIds, setAppAccessMode } = useSettingsDraft()
   const agentTools = useMemo(() => agentToolsOf(agent.raw), [agent.raw])
   const cards = useCardState(CARDS, 'closed', KEPT_AS)
   return (
@@ -40,7 +42,7 @@ export default function ToolsTab() {
         alwaysOpen
         title={TOOLS_TITLE}
         description={<span className={`block ${READABLE_CLASS}`} data-testid="tools-hint">{TOOLS_HINT}</span>}
-        unsaved={dirtyFields.includes('assigned_tools')}
+        unsaved={dirtyFields.includes('assigned_tools') || dirtyFields.includes('app_access_mode')}
       >
         <div className="pb-3 pt-2">
           <AgentToolsPicker
@@ -50,9 +52,13 @@ export default function ToolsTab() {
             fold={{ savedIds: saved.assigned_tools, opening: cards.bind(APPS_CARD) }}
             wide
             readOnly={!canEdit}
+            appAccessMode={form.app_access_mode}
+            savedAppAccessMode={saved.app_access_mode}
+            onAppAccessModeChange={setAppAccessMode}
           />
         </div>
       </SettingsCard>
+      <AgentConnectorsMcpSection agentId={agent.id} opening={cards.bind(INTEGRATIONS_CARD)} />
       <AgentModulesSection
         selectedIds={form.modules ?? []}
         onChange={(next) => setField('modules', next)}

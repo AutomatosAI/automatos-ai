@@ -796,6 +796,7 @@ class AgentUpdate(BaseModel):
     configuration: AgentConfiguration = None
     skill_ids: Optional[List[int]] = None
     tool_ids: Optional[List[int]] = None  # NEW: Allow updating tool assignments
+    app_access_mode: Optional[str] = None  # PRD-318 US-302.4 (D1): 'all' or 'selected'
     tags: Optional[List[str]] = None
     # #831: org-chart fields, previously writable only through Auto's tools.
     # An empty string clears team (matches job_title); reports_to_id=0 clears the manager.
@@ -821,6 +822,7 @@ class AgentResponse(BaseModel):
     created_by: Optional[str] = None
     skills: List[Dict[str, Any]] = []
     tools: List[Dict[str, Any]] = []  # Assigned apps/integrations (Composio)
+    app_access_mode: str = "all"  # PRD-318 US-302.4 (D1): 'all' (no assignment rows) or 'selected'
     plugins: List[Dict[str, Any]] = []  # Assigned marketplace plugins
     agent_model_config: Optional[Dict[str, Any]] = None  # PRD-15: Model configuration (renamed from model_config - Pydantic reserved)
     model_usage_stats: Optional[Dict[str, Any]] = None  # PRD-54: LLM usage stats

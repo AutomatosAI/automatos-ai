@@ -159,17 +159,17 @@ def test_the_disconnect_card_names_the_app_and_the_agents_that_keep_it(monkeypat
 
     seen = []
 
-    def agents_by_app(db, workspace_id):
+    def agents_who_can_use_apps(db, workspace_id, app_names):
         seen.append(workspace_id)
         return {"GMAIL": [{"id": 4, "name": "Inbox Agent"}, {"id": 5, "name": "Orders"}]}
-    monkeypatch.setattr(workspace_apps, "agents_by_app", agents_by_app)
+    monkeypatch.setattr(workspace_apps, "agents_who_can_use_apps", agents_who_can_use_apps)
 
     asked = platform_question(None, "ws-1", DISCONNECT, {"app_name": " gmail"}, "disconnect an app from the workspace")
 
     assert READERS[DISCONNECT] is not None and seen == ["ws-1"]
     assert "GMAIL, disconnected for the whole workspace" in asked
     assert "agents that keep it assigned and cannot use it until it is connected again: Inbox Agent, Orders" in asked
-    monkeypatch.setattr(workspace_apps, "agents_by_app", lambda db, ws: {})
+    monkeypatch.setattr(workspace_apps, "agents_who_can_use_apps", lambda db, ws, apps: {})
     assert "no agent has it assigned" in platform_question(None, "ws-1", DISCONNECT, PARAMS, "disconnect")
 
 

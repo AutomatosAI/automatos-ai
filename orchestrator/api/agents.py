@@ -281,18 +281,30 @@ def completed_task_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
     return {int(row.agent_id): int(row.completed) for row in rows}
 
 
-def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
-    """Active tool assignments (agent_app_assignments), enriched from the Composio app cache, each
-    marked ``connected`` when the CALLER's workspace has the app connected (PRD-286 §4.2: the Tools
-    tab). ``connected`` is ``active_app_names(db, ctx.workspace_id)``, never the agent's own
-    workspace: a global agent has none. A list reads it once for every agent it builds."""
-    assignments = (
+def _build_agent_tools_and_mode(
+    agent: Agent, db: Session, connected: AbstractSet[str]
+) -> tuple[List[Dict[str, Any]], str]:
+    """Active tool assignments (agent_app_assignments) plus PRD-318 US-302.4 ``app_access_mode``
+    from a single query on ``agent_app_assignments`` (no extra round-trip per agent).
+
+    Active rows are enriched from the Composio app cache and marked ``connected`` when the
+    CALLER's workspace has the app connected (PRD-286 §4.2). Any EXTERNAL row (active or
+    inactive) means the agent was explicitly configured (``'selected'``); no EXTERNAL rows
+    means it inherits every connected app (``'all'``).
+    """
+    all_rows = (
         db.query(AgentAppAssignment)
-        .filter(AgentAppAssignment.agent_id == agent.id, AgentAppAssignment.is_active == True)
+        .filter(AgentAppAssignment.agent_id == agent.id)
         .all()
     )
+    has_external = any(
+        getattr(a, "app_type", "EXTERNAL") == "EXTERNAL" and str(getattr(a, "app_name", "") or "").strip()
+        for a in all_rows
+    )
+    mode = "selected" if has_external else "all"
+    assignments = [a for a in all_rows if getattr(a, "is_active", True)]
     if not assignments:
-        return []
+        return [], mode
     app_names = [a.app_name.upper() for a in assignments if a.app_name]
     cache = {
         a.app_name: a
@@ -315,6 +327,12 @@ def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[st
             "assigned_at": assignment.assigned_at,
             "connected": app_name in connected,
         })
+    return tools, mode
+
+
+def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
+    """Back-compat helper returning only the active tools list."""
+    tools, _ = _build_agent_tools_and_mode(agent, db, connected)
     return tools
 
 
@@ -362,7 +380,7 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
     # PRD-15: Debug logging for model_config
     logger.debug(f"Agent {agent.id} model_config: {getattr(agent, 'model_config', None)}")
 
-    tools = _build_agent_tools_list(agent, db, connected)
+    tools, mode = _build_agent_tools_and_mode(agent, db, connected)
     plugins = _build_agent_plugins_list(agent, db)
 
     configuration = _configuration_without_tags(agent)
@@ -390,6 +408,7 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
             updated_at=skill.updated_at
         ).model_dump() for skill in agent.skills] if agent.skills else [],
         tools=tools,
+        app_access_mode=mode,
         plugins=plugins,
         tags=_normalize_tags(agent.tags) if getattr(agent, 'tags', None) else [],
         created_at=agent.created_at,
@@ -486,34 +505,75 @@ def _resolve_agent_org_fields(db: Session, workspace_id: Any, agent_data: AgentC
     return clean_team, manager_id
 
 
-def _sync_agent_tool_assignments(db: Session, ctx: RequestContext, agent: Agent, tool_ids: List[int]) -> None:
-    """Reconcile ``agent_app_assignments`` with ``tool_ids``: disable anything no
-    longer selected, re-enable or create everything that is."""
-    desired_apps = _resolve_tool_ids_to_app_names(db, ctx, tool_ids, agent.id)
-    desired_set = {a.upper() for a in desired_apps}
+def _seed_inactive_app_row(db: Session, ctx: RequestContext, agent_id: int) -> None:
+    seed_app = (sorted(active_app_names(db, ctx.workspace_id)) or ["__NONE__"])[0]
+    db.add(AgentAppAssignment(
+        agent_id=agent_id, app_name=seed_app, app_type="EXTERNAL",
+        assigned_by=_assigned_by_user_id(ctx), is_active=False, priority=0, config={},
+    ))
 
-    current = db.query(AgentAppAssignment).filter(AgentAppAssignment.agent_id == agent.id).all()
-    current_map = {c.app_name.upper(): c for c in current if c.app_name}
 
+def _apply_desired_apps(
+    db: Session,
+    ctx: RequestContext,
+    agent_id: int,
+    current_map: Dict[str, AgentAppAssignment],
+    desired_set: set[str],
+) -> None:
+    if desired_set and "__NONE__" in current_map:
+        db.delete(current_map.pop("__NONE__"))
     for app_name, row in current_map.items():
         if app_name not in desired_set:
             row.is_active = False
-
     for app_name in desired_set:
         if app_name in current_map:
             current_map[app_name].is_active = True
         else:
-            db.add(
-                AgentAppAssignment(
-                    agent_id=agent.id,
-                    app_name=app_name,
-                    app_type="EXTERNAL",
-                    assigned_by=_assigned_by_user_id(ctx),
-                    is_active=True,
-                    priority=0,
-                    config={},
-                )
-            )
+            db.add(AgentAppAssignment(
+                agent_id=agent_id, app_name=app_name, app_type="EXTERNAL",
+                assigned_by=_assigned_by_user_id(ctx), is_active=True, priority=0, config={},
+            ))
+
+
+def _sync_agent_tool_assignments(
+    db: Session,
+    ctx: RequestContext,
+    agent: Agent,
+    tool_ids: Optional[List[int]],
+    app_access_mode: Optional[str] = None,
+) -> None:
+    """Reconcile ``agent_app_assignments`` with ``tool_ids`` and ``app_access_mode`` (PRD-318 US-302.4 D1).
+
+    - ``app_access_mode == 'all'`` deletes EXTERNAL assignment rows so the agent inherits every connected app.
+    - ``app_access_mode == 'selected'`` with no ticked apps keeps/creates one inactive EXTERNAL row so the
+      agent is explicitly opted out of inheritance (all-off state) without migrating existing rows.
+    """
+    if app_access_mode is not None and app_access_mode not in ("all", "selected"):
+        raise HTTPException(status_code=422, detail="app_access_mode must be 'all' or 'selected'.")
+
+    if app_access_mode == "all":
+        db.query(AgentAppAssignment).filter(
+            AgentAppAssignment.agent_id == agent.id,
+            AgentAppAssignment.app_type == "EXTERNAL",
+        ).delete(synchronize_session=False)
+        return
+
+    current = (
+        db.query(AgentAppAssignment)
+        .filter(AgentAppAssignment.agent_id == agent.id, AgentAppAssignment.app_type == "EXTERNAL")
+        .all()
+    )
+    current_map = {c.app_name.upper(): c for c in current if c.app_name}
+
+    if tool_ids is None:
+        if app_access_mode == "selected" and not current_map:
+            _seed_inactive_app_row(db, ctx, agent.id)
+        return
+
+    desired_set = {a.upper() for a in _resolve_tool_ids_to_app_names(db, ctx, tool_ids, agent.id)}
+    _apply_desired_apps(db, ctx, agent.id, current_map, desired_set)
+    if app_access_mode == "selected" and not desired_set and not current_map:
+        _seed_inactive_app_row(db, ctx, agent.id)
 
 
 def _add_agent_tool_assignments(db: Session, ctx: RequestContext, agent_id: int, tool_ids: List[int]) -> None:
@@ -847,6 +907,26 @@ async def get_agent(agent_id: int, groups: Optional[str] = Query(None), ctx: Req
         logger.error(f"Error getting agent: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
+@router.get("/{agent_id}/integrations")
+def get_agent_integrations(
+    agent_id: int,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """PRD-318 US-302.5 (D12): Read-only summary of custom connectors and MCP servers for one agent.
+
+    Accessible to workspace members (including editors) while keeping ``/api/partner-packs`` and
+    ``/api/mcp-connectors`` gated on ``workspace:manage``. Returns only names and reachability
+    (no addresses, no URLs, no credential IDs).
+    """
+    from modules.tools.agent_integrations import agent_integrations_summary
+
+    agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id).first()
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent_integrations_summary(db, ctx.workspace_id, agent)
+
+
 @router.get("/{agent_id}/skills")
 def get_agent_skills(agent_id: int, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
     """Get skills for a specific agent"""
@@ -1003,9 +1083,11 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         _reject_unavailable_telemetry_datasources(db, ctx, agent_update.configuration, previous=previous)  # PRD-311 D1
         agent.configuration = canonicalize_telemetry_datasources_configuration(merged)
 
-    # Handle tool updates (NEW: agent_app_assignments)
-    if agent_update.tool_ids is not None:
-        _sync_agent_tool_assignments(db, ctx, agent, agent_update.tool_ids)
+    # Handle tool updates (NEW: agent_app_assignments + PRD-318 US-302.4 app_access_mode)
+    if agent_update.tool_ids is not None or agent_update.app_access_mode is not None:
+        _sync_agent_tool_assignments(
+            db, ctx, agent, agent_update.tool_ids, app_access_mode=agent_update.app_access_mode,
+        )
 
 
 @router.put("/{agent_id}", response_model=AgentResponse, dependencies=[Depends(require_workspace_permission("agents:update"))])

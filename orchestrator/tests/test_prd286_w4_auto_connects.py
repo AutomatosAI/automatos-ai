@@ -275,16 +275,16 @@ def switched(routes):  # noqa: F811
 
 @pytest.fixture()
 def keeping(monkeypatch):
-    """The agents that have each app assigned, as ``agents_by_app`` answers them."""
+    """The agents that can use each app, as ``agents_who_can_use_apps`` answers them."""
     import core.composio.workspace_apps as workspace_apps
 
     held = {"GITHUB": [{"id": 4, "name": "Builder"}, {"id": 9, "name": "Release Notes"}]}
     asked = []
 
-    def agents_by_app(db, workspace_id):
+    def agents_who_can_use_apps(db, workspace_id, app_names):
         asked.append(workspace_id)
-        return held
-    monkeypatch.setattr(workspace_apps, "agents_by_app", agents_by_app)
+        return {app: held.get(app, []) for app in app_names}
+    monkeypatch.setattr(workspace_apps, "agents_who_can_use_apps", agents_who_can_use_apps)
     return asked
 
 
@@ -386,7 +386,9 @@ def test_the_owners_disconnect_waits_for_the_click_then_runs_once(cafe, monkeypa
     from core.services.approval_grants import grant_grant
     from modules.tools.discovery.owner_only import QUESTION
 
-    monkeypatch.setattr(workspace_apps, "agents_by_app", lambda db, ws: {"GMAIL": [{"id": 4, "name": "Inbox Agent"}]})
+    monkeypatch.setattr(
+        workspace_apps, "agents_who_can_use_apps", lambda db, ws, apps: {"GMAIL": [{"id": 4, "name": "Inbox Agent"}]},
+    )
     _holds_gmail(monkeypatch, held=True)  # the card is raised only for an app the workspace holds
     handler = AsyncMock(return_value={"success": True, "status": "disconnected", "app_name": "GMAIL"})
     executor = _executor(cafe, full_autonomy=True, handler=handler, action=DISCONNECT)
@@ -412,6 +414,9 @@ def test_the_owners_disconnect_waits_for_the_click_then_runs_once(cafe, monkeypa
 
 
 class _Query:
+    def __init__(self, row=None):
+        self.row = row
+
     def filter(self, *a, **k):
         return self
 
@@ -419,7 +424,7 @@ class _Query:
         return self
 
     def first(self):
-        return None
+        return self.row
 
 
 class _Db:
@@ -427,7 +432,11 @@ class _Db:
         self.added = []
 
     def query(self, *a):
-        return _Query()
+        from core.models.composio_cache import ComposioAppCache
+
+        if a and a[0] is ComposioAppCache:
+            return _Query(NS(app_name="GMAIL", display_name="Gmail"))
+        return _Query(None)
 
     def add(self, obj):
         self.added.append(obj)

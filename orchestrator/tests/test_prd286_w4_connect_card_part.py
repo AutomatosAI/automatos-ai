@@ -288,12 +288,17 @@ def test_an_app_asked_for_by_its_display_name_is_assigned_under_the_catalogues_n
     assert _parts((ASSIGN, {}, answer), (CONNECT, {}, {**DOCU_CONNECTED, "app_name": "GOOGLEDRIVE"})) == ()
 
 
-def test_an_app_the_catalogue_does_not_hold_is_assigned_as_typed_with_no_card(monkeypatch):
+def test_an_app_the_catalogue_does_not_hold_is_refused_with_no_card(monkeypatch):
+    """PRD-318 US-302.6: an unknown app name is refused with closest catalogue names and no DB row."""
+    from modules.tools.discovery import handlers_assignments, handlers_connections
+
+    monkeypatch.setattr(handlers_connections, "_catalogue_synced", lambda db: True)
+    monkeypatch.setattr(handlers_assignments, "_closest_catalogue_names", lambda db, raw: ["DOCUSIGN"])
     answer, db = _assign(monkeypatch, None, app="docusgn")
 
-    assert answer["success"] is True and answer["connected"] is False and "display_name" not in answer
-    assert [row.app_name for row in db.added] == ["DOCUSGN"]
-    assert "Tools & Integrations → Docusgn → Connect" in answer["message"]
+    assert answer["success"] is False
+    assert db.added == []
+    assert "DOCUSIGN" in answer["error"] and answer["closest_matches"] == ["DOCUSIGN"]
     assert _parts((ASSIGN, {}, answer)) == ()
 
 

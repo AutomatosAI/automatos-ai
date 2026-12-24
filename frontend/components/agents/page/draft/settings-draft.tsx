@@ -25,9 +25,9 @@ import type { PageAgent } from '../agent-page-types'
 import {
   agentUpdatePayload, dirtyFieldsOf, dirtySettingsTabs, isAgentUpdateField, settingsFormOf,
 } from './settings-draft-model'
-import type { SettingsField, SettingsForm } from './settings-draft-model'
+import type { AppAccessMode, SettingsField, SettingsForm } from './settings-draft-model'
 
-export type { AgentModelConfig, SettingsField, SettingsForm } from './settings-draft-model'
+export type { AgentModelConfig, AppAccessMode, SettingsField, SettingsForm } from './settings-draft-model'
 
 export const SETTINGS_PART_ID = 'settings'
 export const NAME_REQUIRED = 'Agent name is required'
@@ -48,6 +48,8 @@ export interface SettingsDraft {
   setModelConfig(key: string, value: unknown): void
   /** The Tools picker's `onChange`: changes the ticked ids from what they are when it lands. */
   updateToolIds: ToolIdsUpdate
+  /** PRD-318 US-302.4 (D1): atomically switches app access mode, clearing ticked ids when returning to 'all'. */
+  setAppAccessMode(mode: AppAccessMode): void
 }
 
 const SettingsDraftContext = createContext<SettingsDraft | null>(null)
@@ -89,6 +91,12 @@ function useSettingsSetters(setState: SetBaseline) {
     setModelConfig: (key: string, value: unknown) =>
       edit((form) => ({ ...form, model_config: { ...form.model_config, [key]: value } })),
     updateToolIds: ((update) => edit((form) => ({ ...form, assigned_tools: update(form.assigned_tools) }))) as ToolIdsUpdate,
+    setAppAccessMode: (mode: AppAccessMode) =>
+      edit((form) => ({
+        ...form,
+        app_access_mode: mode,
+        assigned_tools: mode === 'all' ? [] : form.assigned_tools,
+      })),
   }), [edit])
 }
 
