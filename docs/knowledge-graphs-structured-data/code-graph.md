@@ -92,17 +92,29 @@ Sources: [orchestrator/modules/codegraph/codegraph_service.py:35-66](), [orchest
 
 ## 2. GitHub Authentication & Reindexing
 
-`index_github_project()` accepts a project name, GitHub URL, branch, optional auth token, exclude patterns, and optional workspace ID. If no token is supplied, it calls `resolve_github_token()` to obtain one before starting indexing. [orchestrator/modules/codegraph/codegraph_service.py:123-153]()
+`index_github_project()` accepts a project name, GitHub URL, branch, optional auth token, exclude patterns, optional workspace ID, and whether to read every file again. [orchestrator/modules/codegraph/codegraph_service.py]() A token typed when adding a repository is used for that run only and is not stored. If no token is supplied, `resolve_github_token(workspace_id, repo_url)` looks one up, in this order: [orchestrator/modules/codegraph/github_auth.py]()
+
+1. **The workspace's own GitHub App** (its active `github_app` credential), when the repository is on the App's host: a token that reads that one repository and lasts an hour.
+2. **The install's token,** only for the install's own workspace (`PLATFORM_KEY_WORKSPACE_ID`, else `DEFAULT_WORKSPACE_ID` on the local edition) and only for `github.com`: its GitHub App's (`GITHUB_APP_*`) when configured, else the personal access token (`GITHUB`).
+3. **None.** The repository is read as anyone can read it, so a private one fails.
+
+The first index, Re-index, the agent tools and the push webhook all use this lookup.
+
+**Who can read what.** Indexing needs `knowledge:create` and Re-index `knowledge:update`, which editors have. So any member who may add knowledge can index, and then search, every repository the workspace's GitHub App can read. To limit that, list the repositories in the credential's **Allowed Repositories** field: the App then gives no token for any other. In the install's own workspace, what the install's token can read can be indexed too. [orchestrator/core/credentials/drivers/github_app.py]()
 
 The service looks up the project by name and workspace. If an existing project is marked `indexing`, it resets that record to `pending`; when a project already exists, it loads stored file hashes from `codegraph_files` for incremental indexing. [orchestrator/modules/codegraph/codegraph_service.py:155-180]()
 
 The API indexing endpoint also creates or updates the project record as `indexing` before starting background work. It rejects duplicate work when the project is already indexing, applies a per-workspace `git_clone` rate limit, and passes the request’s GitHub URL, branch, token, and exclude patterns into the indexing flow. [orchestrator/api/codegraph.py:116-144](), [orchestrator/api/codegraph.py:146-189]()
 
-`github_auth.py` is the token-resolution module used by `index_github_project()`. The existing page describes its App-token/PAT fallback and token caching behavior; those implementation details are referenced here, but the module’s contents were not included in the supplied excerpts. [orchestrator/modules/codegraph/codegraph_service.py:147-152](), [orchestrator/modules/codegraph/github_auth.py:20-48]()
+### When the stored map changes
+
+A run clones, parses and embeds first, then writes everything in one transaction. The stored map is replaced only when the whole run succeeds: if any step fails, the project is marked `failed` and its old map stays and can still be searched. The write has its own database session, so a run that is stopped meanwhile leaves the whole old map or the whole new one. Two runs on one project write one after the other. [orchestrator/modules/codegraph/map_store.py]()
+
+All workspaces' symbols share one vector size. When the install changes to an embedding model with another size, the first run that writes clears the older vectors of every project, because the new model cannot search them. Those projects keep their symbols, files and links, become `pending`, and have no semantic search results until they are indexed again; any kind of run then reads the files that need it. [orchestrator/modules/codegraph/map_store.py]()
 
 ### Reindexing & Auto-Reindex Configuration
 
-The visible service code establishes workspace-scoped project lookup and incremental file-hash loading for existing projects. [orchestrator/modules/codegraph/codegraph_service.py:155-180]() The existing page also identifies `set_auto_reindex()` and workspace-scoped write actions as PRD-183 capabilities; their definitions are in files listed as additional cluster files but not shown in the supplied excerpts. [orchestrator/tests/test_prd183_s4_codegraph_reindex.py:1-180]()
+Re-index in the app reads every file again. The agent tool `platform_codegraph_reindex` and the push webhook read only the files that changed since the last run. [orchestrator/modules/codegraph/codegraph_service.py](), [orchestrator/api/codegraph.py]() The existing page also identifies `set_auto_reindex()` and workspace-scoped write actions as PRD-183 capabilities; their definitions are in files listed as additional cluster files but not shown in the supplied excerpts. [orchestrator/tests/test_prd183_s4_codegraph_reindex.py:1-180]()
 
 ### Diagram: GitHub Indexing and Token Resolution
 

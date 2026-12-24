@@ -24,6 +24,7 @@ from core.security.git_sanitizer import validate_git_url, validate_branch
 from core.workspaces.audit_capture import changes_to, record_new
 from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from modules.codegraph.github_auth import GITHUB_HOST, resolve_github_token
+from modules.codegraph.map_store import MapChange, embedding_column_size, write_map
 from services.native_github import inject_clone_token
 from dataclasses import dataclass
 import time
@@ -70,20 +71,6 @@ class ParseResult:
     file_hash: str
     lines_of_code: int
     language: str
-
-
-@dataclass(frozen=True)
-class MapChange:
-    """What one index run found in a repository, ready to be written over the project's stored map."""
-    project_id: int
-    files: List[Dict[str, Any]]
-    symbols: List[Dict[str, Any]]
-    vectors: List[array]  # one per symbol, in the same order
-    relationships: List[Dict[str, Any]]
-    gone_paths: List[str]  # indexed before, no longer in the repository
-    total_files: int
-    started_at: float
-    replace_all: bool  # a full re-index: nothing of the old map stays
 
 
 class CodeGraphService:
@@ -154,7 +141,7 @@ class CodeGraphService:
         """
         Index a GitHub repository
 
-        The stored map changes only when the whole run has succeeded (``_write_map``).
+        The stored map changes only when the whole run has succeeded (``map_store.write_map``).
         
         Args:
             project_name: Unique project identifier
@@ -203,8 +190,10 @@ class CodeGraphService:
                 ).fetchall()
                 existing_hashes = {r.file_path: r.file_hash for r in rows}
                 logger.info(f"Loaded {len(existing_hashes)} existing file hashes for incremental indexing")
-            except Exception as e:
-                logger.warning(f"Could not load file hashes, will do full re-index: {e}")
+                # Vectors of another size are cleared by the write, those of unchanged files too
+                replace_all = replace_all or self._embedding_size_changed()
+            except Exception:
+                logger.exception("Could not read the stored map of project %s to compare with", project_id)
 
             self.db.execute(
                 text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
@@ -324,15 +313,15 @@ class CodeGraphService:
                 raise ValueError("None of the repository's code files could be read")
 
             # The slow calls come before the write, so its one transaction waits on nothing outside the
-            # database. It runs in a thread: a route waiting on the rows it locks holds up the event loop,
-            # and the write must still be able to finish.
+            # database. It runs in a thread, on its own session: a run cancelled meanwhile cannot cut it short.
             change = MapChange(
                 project_id=project_id, files=files_data, symbols=symbols_data,
-                vectors=await self._embed_symbols(symbols_data), relationships=relationships_data,
+                vectors=await self._embed_symbols(symbols_data),
+                vector_size=self._wanted_embedding_dimension(), relationships=relationships_data,
                 gone_paths=sorted(set(existing_hashes) - discovered_paths), total_files=total_files,
                 started_at=start_time, replace_all=replace_all,
             )
-            actual_symbols, actual_relationships = await asyncio.to_thread(self._write_map, change)
+            actual_symbols, actual_relationships = await asyncio.to_thread(write_map, change)
             duration = time.time() - start_time
 
             # Cleanup temp directory
@@ -349,22 +338,24 @@ class CodeGraphService:
                 "status": "success"
             }
             
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             # Rollback any failed transaction before trying the status update
             try:
                 self.db.rollback()
             except Exception:
                 pass
             try:
+                # Only while it is still this run's: a cancelled run's write goes on, and has the last word
                 self.db.execute(
-                    text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() WHERE id = :id"),
+                    text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                         "WHERE id = :id AND status = 'indexing'"),
                     {"id": project_id}
                 )
                 self.db.commit()
             except Exception as update_err:
                 logger.warning(f"Could not mark project as failed: {update_err}")
 
-            logger.error(f"Failed to index {project_name}: {e}", exc_info=True)
+            logger.error(f"Failed to index {project_name}: {e!r}", exc_info=True)
             raise
     
     async def _clone_github_repo(
@@ -788,68 +779,19 @@ class CodeGraphService:
             logger.info(f"Code index embedding size from the embedding manager: {current_dim}")
             return current_dim
         logger.info(f"Read embedding dimension from database settings: {dimension_str}")
-        return int(dimension_str)
-
-    def _embedding_column_dimension(self) -> Optional[int]:
-        """The embedding column's size now; None when it has none."""
-        result = self.db.execute(
-            text("""
-                SELECT atttypmod
-                FROM pg_attribute
-                WHERE attrelid = 'codegraph_symbols'::regclass
-                AND attname = 'embedding'
-            """)
-        ).fetchone()
-        # atttypmod: -1 means no dimension; for vector types it is the dimension + 4
-        if result and result[0]:
-            return result[0] - 4 if result[0] > 0 else None
-        return None
-
-    def _retype_embedding_column(self, current_dim: int) -> None:
-        """Make the embedding column ``vector(current_dim)``, with its IVFFlat index when pgvector allows one."""
-        for idx_name in ['idx_codegraph_symbols_embedding', 'codegraph_symbols_embedding_idx',
-                         'idx_codegraph_symbols_embedding_hnsw']:
-            try:
-                self.db.execute(text(f"DROP INDEX IF EXISTS {idx_name}"))
-            except Exception as e:  # noqa: BLE001 — as before: a missing index is no reason to stop
-                logger.warning(f"Could not drop index {idx_name}: {e}")
-        # A safe integer before it goes into DDL (type definitions take no bind parameters)
-        current_dim = int(current_dim)
-        if not (1 <= current_dim <= 10000):
-            raise ValueError(f"Invalid embedding dimension: {current_dim}")
-        self.db.execute(
-            text("ALTER TABLE codegraph_symbols ALTER COLUMN embedding TYPE vector(" + str(current_dim) + ")")
-        )
-        # pgvector limits: IVFFlat max 2000, HNSW max 2000
-        if current_dim <= 2000:
-            try:
-                self.db.execute(text(
-                    "CREATE INDEX idx_codegraph_symbols_embedding ON codegraph_symbols "
-                    "USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)"
-                ))
-                logger.info(f"Created IVFFlat index for {current_dim}-dim embeddings")
-            except Exception as e:  # noqa: BLE001 — as before: search falls back to a sequential scan
-                logger.warning(f"Could not create IVFFlat index: {e}")
-        else:
-            logger.info(
-                f"Embedding dimension {current_dim} exceeds pgvector index limit (2000). "
-                f"Using sequential scan — fine for code repos."
-            )
-        logger.info(f"Updated embedding column dimension to {current_dim}")
-
-    def _ensure_embedding_dimension(self):
-        """Ensure the embedding column's size is the one the embeddings need (``_wanted_embedding_dimension``)."""
         try:
-            current_dim = self._wanted_embedding_dimension()
-            current_col_dim = self._embedding_column_dimension()
-            if current_col_dim != current_dim:
-                logger.info(f"Altering embedding column dimension from {current_col_dim} to {current_dim}")
-                self._retype_embedding_column(current_dim)
-            else:
-                logger.debug(f"Embedding column dimension already correct: {current_dim}")
-        except Exception as e:  # noqa: BLE001 — as before: indexing goes on, the write reports a mismatch
-            logger.warning(f"Could not verify/update embedding dimension: {e}. Continuing anyway...")
-    
+            return int(dimension_str)
+        except ValueError:
+            logger.warning("The embeddings 'dimensions' setting is not a number: using the embedding manager's size")
+            return self.embedding_manager.get_dimension()
+
+    def _embedding_size_changed(self) -> bool:
+        """Whether the stored vectors have another size than this install's embeddings now have. The stored
+        setting can name a size that the provider does not use, so either counts as unchanged."""
+        stored = embedding_column_size(self.db)
+        return stored is not None and stored not in (
+            self._wanted_embedding_dimension(), self.embedding_manager.get_dimension())
+
     async def _embed_symbols(self, symbols: List[Dict[str, Any]]) -> List[array]:
         """An embedding for each symbol, in order. Raises when any cannot be made: a map without its
         embeddings would take the place of one that has them."""
@@ -873,220 +815,6 @@ class CodeGraphService:
         parts.append(f"Code: {symbol['code_snippet'][:500]}")
         return "\n".join(parts)
 
-    def _write_map(self, change: MapChange) -> Tuple[int, int]:
-        """Write one index run over the project's stored map, in one transaction; its symbol and link counts.
-
-        Readers see the old map until the commit, and any failure leaves it as it was.
-        """
-        project = {"pid": change.project_id}
-        # One run writes a project at a time: a second one must see, and replace, the first one's rows.
-        locked = self.db.execute(text("SELECT id FROM codegraph_projects WHERE id = :pid FOR UPDATE"), project)
-        if locked.fetchone() is None:
-            raise ValueError("The project was deleted while it was being indexed")
-        had_map = self._delete_old_rows(change)
-        # After the old rows go, as a column with vectors of another size in it cannot be resized
-        try:
-            with self.db.begin_nested():
-                self._ensure_embedding_dimension()
-        except Exception:  # noqa: BLE001 — as before: a vector that does not fit fails the insert below
-            logger.exception("Could not make the embedding column fit the embeddings")
-        for file_data in change.files:
-            self.db.execute(
-                text("""
-                    INSERT INTO codegraph_files
-                    (project_id, file_path, file_hash, file_size, lines_of_code, language, workspace_id)
-                    VALUES (:project_id, :file_path, :file_hash, :file_size, :lines_of_code, :language, :workspace_id)
-                """),
-                file_data
-            )
-        self._store_symbols(change)
-        self._store_links(change, must_succeed=had_map)
-        symbols = self.db.execute(
-            text("SELECT COUNT(*) FROM codegraph_symbols WHERE project_id = :pid"), project).scalar()
-        relationships = self.db.execute(
-            text("SELECT COUNT(*) FROM codegraph_relationships WHERE project_id = :pid"), project).scalar()
-        self.db.execute(
-            text("""
-                UPDATE codegraph_projects
-                SET status = 'active', total_files = :files, total_symbols = :symbols,
-                    total_relationships = :relationships, last_indexed = NOW(),
-                    index_duration_seconds = :duration, updated_at = NOW()
-                WHERE id = :pid
-            """),
-            {**project, "files": change.total_files, "symbols": symbols, "relationships": relationships,
-             "duration": time.time() - change.started_at}
-        )
-        self.db.commit()
-        return symbols, relationships
-
-    def _delete_old_rows(self, change: MapChange) -> bool:
-        """Delete what this run replaces: the whole map, or the rows of the files that changed or went.
-        Whether any symbol was there to delete."""
-        paths = [f["file_path"] for f in change.files] + change.gone_paths
-        scope = {"pid": change.project_id, "every": change.replace_all, "paths": paths}
-        self.db.execute(
-            text("""
-                DELETE FROM codegraph_relationships WHERE project_id = :pid
-                AND (:every OR from_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = ANY(:paths))
-                  OR to_symbol_id IN (SELECT id FROM codegraph_symbols WHERE project_id = :pid AND file_path = ANY(:paths)))
-            """),
-            scope
-        )
-        symbols = self.db.execute(
-            text("DELETE FROM codegraph_symbols WHERE project_id = :pid AND (:every OR file_path = ANY(:paths))"),
-            scope
-        )
-        self.db.execute(
-            text("DELETE FROM codegraph_files WHERE project_id = :pid AND (:every OR file_path = ANY(:paths))"),
-            scope
-        )
-        return symbols.rowcount > 0
-
-    def _store_symbols(self, change: MapChange) -> None:
-        """Insert the run's symbols with their embeddings."""
-        for symbol, vector in zip(change.symbols, change.vectors):
-            self.db.execute(
-                text("""
-                    INSERT INTO codegraph_symbols
-                    (project_id, symbol_type, name, qualified_name, file_path, line_number,
-                     signature, docstring, code_snippet, embedding, metadata, workspace_id)
-                    VALUES (:project_id, :symbol_type, :name, :qualified_name, :file_path,
-                            :line_number, :signature, :docstring, :code_snippet,
-                            CAST(:embedding AS vector), :metadata, :workspace_id)
-                """),
-                {**symbol, "embedding": "[" + ",".join(map(str, vector)) + "]",
-                 "metadata": json.dumps(symbol["metadata"])}
-            )
-
-    def _store_links(self, change: MapChange, must_succeed: bool) -> None:
-        """Insert the run's links. When they cannot be stored, a first index keeps its symbols without
-        them, as before; one that replaces part of a map fails, so the old map keeps its own links."""
-        try:
-            with self.db.begin_nested():
-                self._store_relationships(change.project_id, change.relationships)
-        except Exception:
-            logger.exception("Could not store the links of project %s", change.project_id)
-            if must_succeed:
-                raise
-
-    def _store_relationships(self, project_id: int, relationships_data: List[Dict[str, Any]]):  # noqa: C901 — as before
-        """
-        Store code relationships in database
-        
-        Maps qualified symbol names to symbol IDs and creates relationships.
-        """
-        import json
-        
-        try:
-            # Build TWO maps: qualified_name -> id AND name -> ids
-            symbol_map = {}  # qualified_name -> symbol_id
-            name_map = {}    # simple name -> [symbol_ids]
-            
-            result = self.db.execute(
-                text("SELECT id, qualified_name, name FROM codegraph_symbols WHERE project_id = :project_id"),
-                {"project_id": project_id}
-            )
-            for row in result:
-                symbol_map[row.qualified_name] = row.id
-                # Store by simple name too (for fuzzy matching)
-                if row.name not in name_map:
-                    name_map[row.name] = []
-                name_map[row.name].append(row.id)
-            
-            # Insert relationships (only if both symbols exist)
-            relationships_inserted = 0
-            skipped_external = 0
-            skipped_notfound = 0
-            
-            # DEBUG: Log first few symbol names for comparison
-            if relationships_data:
-                logger.info(f"🔍 DEBUG: Sample qualified names in symbol_map: {list(symbol_map.keys())[:3]}")
-                sample_rels = [f"{r['from_symbol']} -> {r['to_symbol']}" for r in relationships_data[:3]]
-                logger.info(f"🔍 DEBUG: Sample relationship names: {sample_rels}")
-            
-            matched_fuzzy = 0
-            for idx, rel in enumerate(relationships_data):
-                # Try exact qualified name match first
-                from_symbol_id = symbol_map.get(rel['from_symbol'])
-                to_symbol_id = symbol_map.get(rel['to_symbol'])
-                
-                # If to_symbol not found by qualified name, try fuzzy match by simple name
-                if not to_symbol_id:
-                    # Extract simple name from qualified or use as-is
-                    to_name = rel['to_symbol'].split('::')[-1] if '::' in rel['to_symbol'] else rel['to_symbol']
-                    to_candidates = name_map.get(to_name, [])
-                    # If only one match, use it (unambiguous)
-                    if len(to_candidates) == 1:
-                        to_symbol_id = to_candidates[0]
-                        matched_fuzzy += 1
-                        if matched_fuzzy <= 3:
-                            logger.info(f"✅ Fuzzy matched '{rel['to_symbol']}' -> '{to_name}' (id={to_symbol_id})")
-               
-                # Debug first few
-                if idx < 3:
-                    logger.info(f"🔍 Rel {idx}: from={rel['from_symbol']} (id={from_symbol_id}), to={rel['to_symbol']} (id={to_symbol_id})")
-               
-                # Only create relationship if both symbols are found
-                # (to_symbol might be external library, base class not in project, etc.)
-                if from_symbol_id and to_symbol_id:
-                    try:
-                        self.db.execute(
-                            text("""
-                                INSERT INTO codegraph_relationships 
-                                (project_id, from_symbol_id, to_symbol_id, relationship_type, metadata, workspace_id)
-                                VALUES (:project_id, :from_symbol_id, :to_symbol_id, :relationship_type, CAST(:metadata AS jsonb), :workspace_id)
-                            """),
-                            {
-                                "project_id": project_id,
-                                "from_symbol_id": from_symbol_id,
-                                "to_symbol_id": to_symbol_id,
-                                "relationship_type": rel['relationship_type'],
-                                "metadata": json.dumps(rel['metadata']),
-                                "workspace_id": rel.get('workspace_id')
-                            }
-                        )
-                        relationships_inserted += 1
-                    except Exception as e:
-                        logger.warning(f"Failed to insert relationship: {e}")
-                        continue
-                elif from_symbol_id and not to_symbol_id:
-                    # PRD-62 Bug #4: Store as external_reference instead of silently skipping
-                    to_name = rel['to_symbol'].split('::')[-1] if '::' in rel['to_symbol'] else rel['to_symbol']
-                    try:
-                        self.db.execute(
-                            text("""
-                                INSERT INTO codegraph_relationships
-                                (project_id, from_symbol_id, to_symbol_id, relationship_type, metadata, workspace_id)
-                                VALUES (:project_id, :from_symbol_id, NULL, 'external_reference', CAST(:metadata AS jsonb), :workspace_id)
-                            """),
-                            {
-                                "project_id": project_id,
-                                "from_symbol_id": from_symbol_id,
-                                "relationship_type": 'external_reference',
-                                "metadata": json.dumps({
-                                    **rel.get('metadata', {}),
-                                    'status': 'unresolved',
-                                    'reason': 'not_in_project',
-                                    'target_name': to_name,
-                                    'original_type': rel['relationship_type'],
-                                }),
-                                "workspace_id": rel.get('workspace_id')
-                            }
-                        )
-                        relationships_inserted += 1
-                    except Exception:
-                        pass
-                    logger.debug(f"Unresolved reference: {to_name} (from {rel['from_symbol']})")
-                    skipped_external += 1
-                else:
-                    skipped_notfound += 1
-
-            logger.info(f"Stored {relationships_inserted} relationships (from {len(relationships_data)} extracted, {matched_fuzzy} fuzzy-matched, {skipped_external} external refs, {skipped_notfound} unresolved)")
-            
-        except Exception as e:
-            logger.error(f"Failed to store relationships: {e}")
-            # Don't raise - relationships are supplementary, don't fail indexing
-    
     async def search_symbols(
         self,
         project_name: str,

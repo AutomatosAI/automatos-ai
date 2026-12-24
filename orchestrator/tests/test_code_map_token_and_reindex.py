@@ -5,6 +5,10 @@
   through the first index, Re-index, the agent's tools, the push webhook and a playbook step's git setup.
 - A re-index writes its map in one transaction, after the clone, the parse and the embeddings: whatever
   fails, the old map stays.
+- That transaction is the write's own: a run cancelled meanwhile leaves the whole old map or the whole
+  new one. Writes of one project take turns, and hold up nothing else that updates its row.
+- An embedding model with another vector size: every project can be indexed again, and until then it
+  keeps its symbols and says that it needs it.
 - The git bridge reads the workspace's GitHub App as the real lookup returns it.
 
 Real Postgres; the clone, the embeddings and GitHub are stood in. No network.
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -29,6 +34,7 @@ from config import config
 from core.credentials.drivers import github_app
 from core.credentials.encryption import get_encryption_service, reset_encryption_service
 from core.models.credentials import Credential, CredentialType
+from modules.codegraph import map_store
 from modules.codegraph.codegraph_service import CodeGraphService
 from modules.codegraph.github_auth import resolve_github_token
 from modules.tools.discovery import handlers_codegraph
@@ -294,6 +300,14 @@ def test_a_clone_goes_through_the_proxy_with_the_workspaces_stored_app(new_sessi
     assert clone("https://gitlab.com/acme/shop.git") == ("https://gitlab.com/acme/shop.git", None)
 
 
+def test_an_app_whose_address_is_not_valid_leaves_clones_without_the_proxy(new_session, spaces, pem):
+    _github_app(new_session, spaces.other, pem, api_base_url="http://ghes.example.com/api/v3")
+    for address in ("https://gitlab.com/acme/shop.git", "https://github.com/acme/shop.git"):
+        assert workspace_git_bridge.maybe_rewrite_workspace_git_clone(
+            new_session(), workspace_id=uuid.UUID(spaces.other), task_id="88", args=address,
+            proxy_base_url="https://git-proxy:8443") == (address, None)
+
+
 # ---------------------------------------------------------------------------
 # The map
 # ---------------------------------------------------------------------------
@@ -309,6 +323,9 @@ class _Embedder:
 
     def get_provider_info(self):
         return {"provider": "stood in"}
+
+    def get_dimension(self):
+        return len(self.vector or OLD_VECTOR)
 
     async def generate_embeddings_batch(self, texts, max_concurrent=5):
         if self.vector is None:
@@ -385,15 +402,29 @@ def embedding_column(engine, new_session):
         s.commit()
 
 
-@pytest.mark.parametrize("vector", [NEW_VECTOR, [*NEW_VECTOR, 0.7]])  # the same size, or a new model's
-def test_a_re_index_that_succeeds_replaces_the_whole_map(new_session, spaces, repository, embedding_column, vector):
-    repository(APP, vector)
-    pid = _project(new_session, spaces.other)
+def _project_with_vectors(new_session, ws):
+    """An indexed project whose symbols have the old model's vectors."""
+    pid = _project(new_session, ws)
     s = new_session()
     s.execute(text("UPDATE codegraph_symbols SET embedding = CAST(:v AS vector) WHERE project_id = :p"),
               {"v": str(OLD_VECTOR), "p": pid})
     s.commit()
     s.close()
+    return pid
+
+
+def _without_vector(new_session, pid):
+    s = new_session()
+    count = s.execute(text("SELECT COUNT(*) FROM codegraph_symbols WHERE project_id = :p AND embedding IS NULL"),
+                      {"p": pid}).scalar()
+    s.close()
+    return count
+
+
+@pytest.mark.parametrize("vector", [NEW_VECTOR, [*NEW_VECTOR, 0.7]])  # the same size, or a new model's
+def test_a_re_index_that_succeeds_replaces_the_whole_map(new_session, spaces, repository, embedding_column, vector):
+    repository(APP, vector)
+    pid = _project_with_vectors(new_session, spaces.other)
     asyncio.run(_reindex(new_session, spaces.other, pid))
     now = _map(new_session, pid)
     assert (now.status, now.files, now.symbols) == ("active", {"app.py"}, ["helper", "new_app"])
@@ -414,3 +445,182 @@ def test_an_incremental_index_writes_only_what_changed(new_session, spaces, repo
     asyncio.run(DOORS["agent re-index"](new_session, spaces.other, pid))
     second = _map(new_session, pid)
     assert (second.files, second.symbols) == ({"app.py", "more.py"}, ["helper", "more", "new_app"])
+
+
+NEW_MAP = NS(status="active", files={"app.py"}, symbols=["helper", "new_app"], links=1)
+
+
+@pytest.mark.parametrize("door", ["re-index", "agent re-index"])
+def test_a_new_vector_size_lets_every_project_be_indexed_again(
+        new_session, spaces, repository, embedding_column, door):
+    ours, theirs = (_project_with_vectors(new_session, ws) for ws in (spaces.own, spaces.other))
+    repository(APP, [*NEW_VECTOR, 0.7])
+
+    asyncio.run(DOORS[door](new_session, spaces.own, ours))
+    assert _map(new_session, ours) == NEW_MAP
+    # The other project's map stays, without its vectors, and says that it needs another run.
+    assert _map(new_session, theirs) == NS(**{**vars(OLD_MAP), "status": "pending"})
+    assert _without_vector(new_session, theirs) == 2
+
+    asyncio.run(DOORS[door](new_session, spaces.other, theirs))
+    for pid in (ours, theirs):
+        assert _map(new_session, pid) == NEW_MAP and _without_vector(new_session, pid) == 0
+
+
+def test_after_a_new_vector_size_an_agents_re_index_reads_the_unchanged_files_too(
+        new_session, spaces, repository, embedding_column):
+    ours, theirs = (_project(new_session, ws) for ws in (spaces.own, spaces.other))
+    repository(APP, NEW_VECTOR)
+    asyncio.run(DOORS["agent re-index"](new_session, spaces.own, ours))
+    asyncio.run(DOORS["agent re-index"](new_session, spaces.other, theirs))
+    repository(APP, [*NEW_VECTOR, 0.7])  # the same files, another model
+    for ws, pid in ((spaces.own, ours), (spaces.other, theirs)):
+        asyncio.run(DOORS["agent re-index"](new_session, ws, pid))
+    s = new_session()
+    sizes = s.execute(text("SELECT vector_dims(embedding) FROM codegraph_symbols WHERE project_id = ANY(:p)"),
+                      {"p": [ours, theirs]}).scalars().all()
+    s.close()
+    assert sizes == [4] * 4 and _map(new_session, ours) == _map(new_session, theirs) == NEW_MAP
+
+
+def test_a_new_vector_size_that_fails_later_clears_no_vector(
+        new_session, spaces, repository, embedding_column):
+    ours, theirs = (_project_with_vectors(new_session, ws) for ws in (spaces.own, spaces.other))
+    repository(APP, [*NEW_VECTOR, float("nan")])
+    asyncio.run(_reindex(new_session, spaces.own, ours))
+    assert _map(new_session, ours) == OLD_MAP and _map(new_session, theirs).status == "active"
+    assert _without_vector(new_session, ours) == _without_vector(new_session, theirs) == 0
+
+
+def test_a_first_index_adds_the_column_a_new_database_does_not_have(new_session, spaces, repository, embedding_column):
+    s = new_session()
+    s.execute(text("ALTER TABLE codegraph_symbols DROP COLUMN embedding"))
+    s.commit()
+    s.close()
+    repository(APP, NEW_VECTOR)
+    pid = _project(new_session, spaces.other)
+    asyncio.run(_reindex(new_session, spaces.other, pid))
+    assert _map(new_session, pid) == NEW_MAP and _without_vector(new_session, pid) == 0
+
+
+@pytest.mark.parametrize("write_fails", [False, True])
+def test_a_run_cancelled_during_the_write_leaves_one_whole_map(
+        new_session, spaces, repository, embedding_column, monkeypatch, write_fails):
+    writing, go_on = threading.Event(), threading.Event()
+    store_symbols = map_store._store_symbols
+
+    def held(db, change):
+        writing.set()
+        assert go_on.wait(20)
+        store_symbols(db, change)
+        if write_fails:
+            raise ValueError("the write failed")
+
+    monkeypatch.setattr(map_store, "_store_symbols", held)
+    repository(APP, NEW_VECTOR)
+    pid = _project_with_vectors(new_session, spaces.other)
+
+    async def agent_call():  # as execute_tool runs a tool: its session closes whatever happens
+        s = new_session()
+        try:
+            await handlers_codegraph.codegraph_reindex(s, uuid.UUID(spaces.other), {"project": "shop"})
+        finally:
+            s.close()
+
+    async def cancelled_while_it_writes():
+        call = asyncio.create_task(agent_call())
+        try:
+            assert await asyncio.to_thread(writing.wait, 20)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+        finally:
+            go_on.set()
+
+    asyncio.run(cancelled_while_it_writes())  # returns when the write's thread has ended
+    assert _map(new_session, pid) == (OLD_MAP if write_fails else NEW_MAP)
+
+
+def test_two_runs_on_one_project_take_turns_and_hold_up_no_update_of_its_row(
+        new_session, spaces, repository, embedding_column, monkeypatch):
+    entered, go_on = [], threading.Event()
+    store_symbols = map_store._store_symbols
+
+    def held(db, change):
+        entered.append(change)
+        assert go_on.wait(20)
+        store_symbols(db, change)
+
+    monkeypatch.setattr(map_store, "_store_symbols", held)
+    repository(APP, NEW_VECTOR)
+    pid = _project_with_vectors(new_session, spaces.other)
+
+    def waiting_for_the_lock():
+        s = new_session()
+        count = s.execute(text("SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                               "AND classid = :n AND objid = :p AND database = "
+                               "(SELECT oid FROM pg_database WHERE datname = current_database())"),
+                          {"n": map_store.WRITE_LOCK_NAMESPACE, "p": pid}).scalar()
+        s.close()
+        return count
+
+    async def two_runs():
+        runs = [asyncio.create_task(DOORS["agent re-index"](new_session, spaces.other, pid)) for _ in range(2)]
+        try:
+            for _ in range(200):
+                if waiting_for_the_lock():
+                    break
+                await asyncio.sleep(0.05)
+            assert waiting_for_the_lock() == 1 and len(entered) == 1
+            s = new_session()
+            s.execute(text("SET LOCAL lock_timeout = '2s'"))
+            s.execute(text("UPDATE codegraph_projects SET status = 'indexing' WHERE id = :p"), {"p": pid})
+            s.commit()
+        finally:
+            go_on.set()
+        await asyncio.gather(*runs)
+
+    asyncio.run(two_runs())
+    assert len(entered) == 2
+    assert _map(new_session, pid) == NEW_MAP
+
+
+@pytest.mark.parametrize("indexed_before", [False, True])
+def test_links_the_database_refuses(new_session, spaces, repository, embedding_column, monkeypatch, indexed_before):
+    """A first index keeps its symbols without them; a re-index fails, and the old map keeps its own."""
+    link = map_store._link
+    monkeypatch.setattr(map_store, "_link", lambda *a: {**link(*a), "relationship_type": None})
+    repository(APP, NEW_VECTOR)
+    if indexed_before:
+        pid = _project_with_vectors(new_session, spaces.other)
+        asyncio.run(_reindex(new_session, spaces.other, pid))
+        assert _map(new_session, pid) == OLD_MAP
+        return
+    asyncio.run(DOORS["first index"](new_session, spaces.other, None))
+    s = new_session()
+    pid = s.execute(text("SELECT id FROM codegraph_projects WHERE workspace_id = CAST(:w AS uuid)"),
+                    {"w": spaces.other}).scalar()
+    s.close()
+    assert _map(new_session, pid) == NS(**{**vars(NEW_MAP), "links": 0})
+
+
+def test_an_agents_search_finds_the_map_a_failed_run_kept(new_session, spaces):
+    from modules.agents.services.agent_platform_tools import AgentPlatformTools
+
+    pid = _project(new_session, spaces.other)
+    s = new_session()
+    s.execute(text("UPDATE codegraph_projects SET status = 'failed', last_indexed = NOW() WHERE id = :p"), {"p": pid})
+    s.commit()
+    asked = []
+
+    async def search_symbols(**kwargs):
+        asked.append(kwargs["project_name"])
+        return {"results": [], "count": 0}
+
+    tools = AgentPlatformTools.__new__(AgentPlatformTools)
+    tools.logger = codegraph_api.logger
+    tools.db = NS(query=lambda _model: NS(filter=lambda *_a: NS(first=lambda: NS(workspace_id=spaces.other))),
+                  execute=s.execute)
+    tools.code_graph = NS(search_symbols=search_symbols)
+    asyncio.run(tools.execute_tool("search_codebase", {"query": "old"}, agent_id=1))
+    assert asked == ["shop"]

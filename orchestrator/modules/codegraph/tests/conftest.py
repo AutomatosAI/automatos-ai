@@ -25,10 +25,9 @@ from modules.codegraph import CodeGraphService
 #
 # The F056 orchestrator-module-tests job stands up stock ``postgres:15`` and
 # configures no embedding provider. codegraph_service.index_github_project()
-# calls _ensure_embedding_dimension(), which runs
-# ``ALTER TABLE codegraph_symbols ALTER COLUMN embedding TYPE vector(N)`` — that
-# needs the pgvector extension — and then generate_embeddings_batch(), which
-# needs a live embedder. Those tests therefore CANNOT pass in this job; they are
+# calls generate_embeddings_batch(), which needs a live embedder, and then
+# map_store.write_map(), which gives ``codegraph_symbols.embedding`` its
+# ``vector(N)`` type: that needs the pgvector extension. Those tests therefore CANNOT pass in this job; they are
 # real tests gated on a service the job doesn't provide, so we SKIP them
 # cleanly (never xfail/delete/weaken) with an honest reason. The table-only
 # tests (list/delete-nothing) still run against the schema init_test_db.py now

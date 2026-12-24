@@ -225,7 +225,8 @@ async def index_github_repository(
                 logger.exception(f"[CodeGraph] Background indexing FAILED for {req_project_name}: {e}")
                 try:
                     db.execute(
-                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() WHERE id = :id"),
+                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                             "WHERE id = :id AND status = 'indexing'"),
                         {"id": project_id}
                     )
                     db.commit()
@@ -482,7 +483,8 @@ async def reindex_project(
                 logger.exception(f"Background indexing failed for project {project_id}: {e}")
                 try:
                     db.execute(
-                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() WHERE id = :id"),
+                        text("UPDATE codegraph_projects SET status = 'failed', updated_at = NOW() "
+                             "WHERE id = :id AND status = 'indexing'"),
                         {"id": project_id}
                     )
                     db.commit()

@@ -62,6 +62,7 @@ UNRECORDED: Dict[Tuple[str, str], str] = {
     ("core/seeds/seed_local_first_run.py", "workspaces"): "the install's own first workspace, at start",
     ("integrations/vertical_products.py", "workspaces"): "which product a workspace came from, as the product is joined",
     ("modules/codegraph/codegraph_service.py", "codegraph_projects"): "indexing state",
+    ("modules/codegraph/map_store.py", "codegraph_projects"): "indexing state",
     ("modules/documents/thumbnails/job.py", "deliverables"): "the picture shown for it",
     ("modules/tools/discovery/document_generate_key_view.py", "deliverables"): "which key made it, in the call that did",
     ("services/board_dispatcher.py", "board_tasks"): "the dispatcher moving a run along",
