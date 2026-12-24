@@ -18,11 +18,11 @@
 * **A save that calls** :func:`forget` drops it, so the next read in this process checks again. The
   saves of a workspace's settings (``api/workspaces.py``), model keys (``api/user_api_keys.py``) and
   channels (``api/channels.py``, ``api/slack_connect.py`` and Auto's channel tools) drop its own check; the
-  saves of the install's settings (``api/system_settings.py``), stored keys and push answer
-  (``api/mobile_push.py``) drop every workspace's. Auto's two settings tools (``handlers_workspace.py``) do
-  as the screens do: a workspace's setting drops its own, an install's setting every one. A change to what a
-  probe reads that does not call it, and a save made in another process, is seen when the held check
-  lapses, within the window.
+  saves of the install's stored keys and push answer (``api/mobile_push.py``) drop every workspace's. So does
+  every save and reset of the install's settings, from a screen or by Auto: the settings resolver calls
+  :func:`forget` whenever it forgets them (``resolver.after_forget``). Auto's tool for a workspace's setting
+  (``handlers_workspace.py``) drops that workspace's own. A change to what a probe reads that does not call
+  it, and a save made in another process, is seen when the held check lapses, within the window.
 * **The detail** is the finding's sentence in the request's language. The local edition adds
   where the probe reached and how long it took (``localhost:5432 · 12 ms``); SaaS never
   shows a host or a latency. A fix is shown only on an item that needs setting up.
@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core import editions
 from core.security.rate_limiter import DEFAULT_LIMITS
+from core.settings_register import resolver
 from services.readiness import probes
 from services.readiness.contract import Readiness, ReadinessFix, ReadinessItem
 from services.readiness.items import FIXES, NEEDS_SETUP, NOT_ANSWERED, NOT_CHECKED, UNREADABLE, Finding, Item
@@ -215,6 +216,9 @@ def forget(workspace_id: Optional[UUID] = None) -> None:
     """Something a probe reads was saved: this process's next read of the workspace's readiness checks
     again. With no workspace, every workspace's (a setting or a key of the whole install)."""
     held.forget(workspace_id)
+
+
+resolver.after_forget(forget)
 
 
 def renewal_due(workspace_id: UUID) -> bool:

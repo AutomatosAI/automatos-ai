@@ -13,7 +13,7 @@ INTEGRATION NOTE:
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, BackgroundTasks
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import logging
@@ -503,9 +503,11 @@ def list_skills(
     try:
         query = _list_skills_query(db, ctx, category, source, search, tags)
         
-        # Apply pagination; the page's files come with it in one more query
-        page = query.options(selectinload(Skill.files)).order_by(Skill.created_at.desc())
-        skills = page.offset(offset).limit(limit).all()
+        # Get total count before pagination
+        total = query.count()
+        
+        # Apply pagination
+        skills = query.order_by(Skill.created_at.desc()).offset(offset).limit(limit).all()
         
         # Build enhanced responses with file info
         result = []

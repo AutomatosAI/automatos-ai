@@ -628,7 +628,7 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         setting.updated_at = datetime.utcnow()
         record_set(setting, _driver_pk(params))
         db.commit()
-        _forget_settings(str(category), str(key))
+        resolver.forget(str(category), str(key))
 
         logger.info(
             "[workspace] system setting %s.%s updated via platform tool (workspace %s)",
@@ -649,11 +649,7 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         return {"success": False, "error": str(exc)}
 
 
-def _forget_settings(category: Optional[str] = None, key: Optional[str] = None) -> None:
-    """Drop what this process holds of the install's settings: the resolver's rows (every one, or the setting
-    named) and every workspace's readiness check, which reads them."""
+def _forget_settings() -> None:
     from core.settings_register import resolver
-    from services.readiness import service as readiness
 
-    resolver.forget(category, key)
-    readiness.forget()
+    resolver.forget()
