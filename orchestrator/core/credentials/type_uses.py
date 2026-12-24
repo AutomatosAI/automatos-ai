@@ -73,11 +73,13 @@ MODEL_TYPES: FrozenSet[str] = frozenset({
     "xai_api",
 })
 
-# Types with backend/driver code but no end-to-end UI or consumer yet (PRD-318 §7, US-303.4).
+# Types with backend/driver code but no end-to-end UI or consumer yet (PRD-318 §7, US-303.4),
+# plus app types that belong in Tools & Integrations / Channels rather than the MCP fallback.
 UNOFFERED_EXPLICIT: FrozenSet[str] = frozenset({
     "oauth2_app_connection",
     "mtls_client_cert",
     "aws_iam_workload_identity",
+    "slack_api",
 })
 
 EXPLICIT_TYPE_TO_GROUP: Dict[str, str] = {

@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
+const workspace = vi.hoisted(() => ({ workspaceId: 'ws-a' as string | null, loading: false, error: null as string | null }))
 
 vi.mock('@/lib/api/credentials', () => ({
   listCredentials: api.list,
@@ -34,7 +35,7 @@ vi.mock('@/lib/api/credentials', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
-vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-a', loading: false, error: null }) }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => workspace }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
   usePathname: () => '/settings/credentials',
@@ -92,6 +93,9 @@ function renderSection(open: string) {
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
   nav.search = ''
+  workspace.workspaceId = 'ws-a'
+  workspace.loading = false
+  workspace.error = null
   api.list.mockResolvedValue({ items: [], total: 0 })
 })
 
@@ -211,5 +215,40 @@ describe('PRD-318 US-303 Add credential grouped list and pointers', () => {
     renderSection('77')
     expect(await screen.findByDisplayValue('Legacy Stripe')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Delete/i })).toBeInTheDocument()
+  })
+
+  it('suppresses exact-word elsewhere hints when an offered type matches, and waits for workspace discovery before loading types', async () => {
+    const HUBSPOT_MCP = makeType({
+      id: 9,
+      name: 'hubspot_api',
+      display_name: 'HubSpot',
+      use_group: 'mcp',
+      use_group_label: 'MCP servers',
+      offer_in_add: true,
+    })
+    api.types.mockResolvedValue([PG, HUBSPOT_MCP])
+    renderSection('new')
+
+    const filter = await screen.findByLabelText('Filter credential types')
+    fireEvent.change(filter, { target: { value: 'hubspot' } })
+    expect(screen.queryByTestId('credential-elsewhere-hint')).toBeNull()
+    cleanup()
+
+    // While workspace discovery is still loading, types query does not fire yet
+    api.types.mockClear()
+    workspace.workspaceId = null
+    workspace.loading = true
+    workspace.error = null
+    renderSection('new')
+    expect(api.types).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('credential-add-form')).toBeNull()
+    cleanup()
+
+    // When workspace discovery fails, surface the error state instead of spinning forever
+    workspace.workspaceId = null
+    workspace.loading = false
+    workspace.error = 'Failed to load workspace configuration'
+    renderSection('new')
+    expect(await screen.findByTestId('credential-types-failed')).toBeInTheDocument()
   })
 })

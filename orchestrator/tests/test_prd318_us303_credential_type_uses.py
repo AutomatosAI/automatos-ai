@@ -167,7 +167,7 @@ def test_seed_split_hides_unused_types_and_gates_models_by_workspace():
     offered_member = _offered_map(seed, include_model_keys=False)
 
     assert all(offered_install.get(m) == "models" and m not in offered_member for m in type_uses.MODEL_TYPES)
-    hidden = ("oauth2_app_connection", "mtls_client_cert", "aws_iam_workload_identity", "slackApi", "stripeApi", "gmailOAuth2")
+    hidden = ("oauth2_app_connection", "mtls_client_cert", "aws_iam_workload_identity", "slack_api", "slackApi", "stripeApi", "gmailOAuth2")
     assert all(h not in offered_install and h not in offered_member for h in hidden)
     assert len(seed) - len(offered_install) >= 360
     assert all(row.get("is_active", True) for row in seed)

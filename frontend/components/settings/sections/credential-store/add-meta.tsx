@@ -106,7 +106,8 @@ export function elsewhereHintFor(
 ): ElsewhereHint | null {
   const q = query.trim().toLowerCase()
   if (q.length < 2) return null
-  const allowPrefix = !hasOfferedMatch
+  if (hasOfferedMatch) return null
+  const allowPrefix = true
 
   if (matchesTerm(q, 'slack', allowPrefix)) {
     return {

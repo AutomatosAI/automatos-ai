@@ -38,10 +38,13 @@ export function useCredentialList() {
 }
 
 export function useCredentialTypes() {
-  const { workspaceId } = useWorkspace()
+  const { workspaceId, loading: workspaceLoading, error: workspaceError } = useWorkspace()
   return useQuery<CredentialType[], ApiHttpError>({
     queryKey: typesKey(workspaceId),
+    enabled: !workspaceLoading,
     queryFn: async () => {
+      if (workspaceError) throw new Error(workspaceError)
+      if (!workspaceId) throw new Error('No active workspace found')
       const types = await listCredentialTypes({ active_only: true })
       if (!Array.isArray(types)) throw new Error('Unexpected answer from the credential types')
       return types
