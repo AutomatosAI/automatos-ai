@@ -659,9 +659,9 @@ describe('the Classic frame', () => {
   })
 })
 
-describe('Enterprise edition_disabled (#1813 / #1816)', () => {
+describe('Enterprise edition_disabled (#1813 / #1816 & PRD-318 D2)', () => {
   it.each(['studio', 'classic'] as const)(
-    '%s: hides Composio banner, Sync, search toolbar, empty catalogue sections, and skips /api/partner-packs',
+    '%s: keeps unified search visible while hiding Composio banner, Sync, empty catalogue sections, and skipping /api/partner-packs',
     async (variant) => {
       sys.isAdmin = true
       workspaceApps = { apps: [], total: 0, needs_connecting: [] }
@@ -683,7 +683,8 @@ describe('Enterprise edition_disabled (#1813 / #1816)', () => {
       await waitFor(() => expect(api.getIntegrationsStatus).toHaveBeenCalled())
       expect(screen.queryByTestId('integrations-disabled-card')).not.toBeInTheDocument()
       expect(screen.queryByTestId('tools-sync')).not.toBeInTheDocument()
-      expect(screen.queryByPlaceholderText('Search apps…')).not.toBeInTheDocument()
+      expect(screen.getByPlaceholderText('Search apps…')).toBeInTheDocument()
+      expect(screen.queryByText(/GitHub, Slack, Stripe/)).not.toBeInTheDocument()
       expect(screen.queryByTestId('needs-connecting')).not.toBeInTheDocument()
       expect(screen.queryByTestId('your-apps')).not.toBeInTheDocument()
       expect(screen.queryByTestId('all-apps')).not.toBeInTheDocument()

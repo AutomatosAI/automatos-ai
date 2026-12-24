@@ -210,13 +210,36 @@ function useConnectorDraftState() {
 type DraftState = ReturnType<typeof useConnectorDraftState>
 type BusyRunner = ReturnType<typeof useBusyRunner>
 
+function slugFromQuery(raw: string): string {
+  const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20)
+  return cleaned.length >= 2 && /^[a-z]/.test(cleaned) ? cleaned : `api${cleaned}`.slice(0, 20)
+}
+
+function scaffoldPackJson(title: string): string {
+  const cleanTitle = title.trim()
+  return JSON.stringify(
+    {
+      schema: 'automatos-partner-pack/v2',
+      name: slugFromQuery(cleanTitle),
+      title: cleanTitle,
+      version: '1.0.0',
+      auth_driver: 'generic_api',
+      tools: [],
+    },
+    null,
+    2,
+  )
+}
+
 function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
   const draftGen = useRef(0)
 
-  const openAddForm = () => {
-    if (draft.showEditor && draft.editingPack === null) return
+  const openAddForm = (initialTitle?: string) => {
+    const prefill = typeof initialTitle === 'string' && initialTitle.trim() ? initialTitle.trim() : ''
+    if (!prefill && draft.showEditor && draft.editingPack === null) return
     draftGen.current += 1
     draft.resetDraft()
+    if (prefill) draft.setPackJson(scaffoldPackJson(prefill))
     draft.setStatusMsg(null)
     draft.setShowEditor(true)
   }

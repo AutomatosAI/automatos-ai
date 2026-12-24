@@ -89,6 +89,11 @@ export function useDeveloperBlocks(partnerToolsEnabled: boolean | null | undefin
     },
     add: {
       connector: addIn(connectorsCard, connectors.openAddForm, ADD_FORMS.connector),
+      connectorWithName: (name: string) => {
+        if (connectorsCard !== null) cards.setOpen(connectorsCard, true)
+        connectors.openAddForm(name)
+        showForm(ADD_FORMS.connector)
+      },
       connection: addIn(connectorsCard, () => connectors.setShowNewConnection(true), ADD_FORMS.connection),
       server: addIn(serversCard, servers.openAddForm, ADD_FORMS.server),
       datasource: addIn(datasourcesCard, datasources.openAddForm, ADD_FORMS.datasource),

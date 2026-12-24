@@ -7,7 +7,7 @@
  *
  * PRD-315 4.3: it shows its first rows, then Show more, so the developer blocks under it can be reached.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
@@ -102,10 +102,11 @@ interface CatalogueSectionProps extends ConnectProps {
   readonly onCategory: (category: string | null) => void
   readonly viewMode: ViewMode
   readonly onOpen: (app: AppView) => void
+  readonly noMatchFallback?: ReactNode
 }
 
 export function CatalogueSection(props: CatalogueSectionProps) {
-  const { apps, total, loading, error, onRetry, fetching, hasMore, categories, category, onCategory, viewMode, onOpen, permission, connecting, onConnect } = props
+  const { apps, total, loading, error, onRetry, fetching, hasMore, categories, category, onCategory, viewMode, onOpen, noMatchFallback, permission, connecting, onConnect } = props
   const rows = useCatalogueRows(props)
   const nextPageLoading = fetching && hasMore && rows.shown.length === apps.length
   return (
@@ -121,7 +122,10 @@ export function CatalogueSection(props: CatalogueSectionProps) {
       {!loading && error && apps.length === 0 ? (
         <LoadFailedBlock onRetry={onRetry ?? (() => {})} testId="catalogue-load-error" />
       ) : !loading && apps.length === 0 ? (
-        <p className="text-sm text-muted-foreground text-center py-8">{NO_CATALOGUE_MATCH}</p>
+        <div className="space-y-3 py-4">
+          <p className="text-sm text-muted-foreground text-center">{NO_CATALOGUE_MATCH}</p>
+          {noMatchFallback}
+        </div>
       ) : (
         <AppGrid viewMode={viewMode} testId="catalogue-grid">
           {rows.shown.map((app, index) => (
