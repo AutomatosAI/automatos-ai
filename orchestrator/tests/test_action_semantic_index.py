@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 # Load action_semantic_index directly without importing the parent package
@@ -222,6 +223,17 @@ def test_rank_actions_returns_top_k_descending():
     # All returned names should be from our registry
     names = {a.name for a in actions}
     assert all(n in names for n in (n for n, _ in results))
+
+
+# ---- the index keeps its vectors as float32 arrays ----
+
+def test_the_action_vectors_are_held_as_float32_arrays():
+    idx = _make_index([_make("platform_agent_a", category="agents"), _make("platform_task_b", category="tasks")])
+    ranked = _run(idx.rank_actions(query="agent management", top_k=2))
+    assert ranked
+    vectors = list(idx._action_embeddings.values())
+    assert len(vectors) == 2
+    assert all(isinstance(v, np.ndarray) and v.dtype == np.float32 for v in vectors)
 
 
 # ---- AC 13: cache key format ----

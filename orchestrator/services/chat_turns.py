@@ -13,7 +13,9 @@ and DB session; the HTTP response is only a **consumer** reading from a queue.
 * An explicit Stop must still stop the model: ``TurnRegistry.request_cancel``
   cancels a turn running in THIS process directly and, because production runs
   several uvicorn workers, also sets a short-lived Redis marker that a watcher
-  task beside the producer polls. Redis is optional — without it, cancel is
+  task beside the producer polls. The marker holds the time Stop was pressed: it
+  ends the turns asked for before it, never the next message in the same chat.
+  Redis is optional — without it, cancel is
   process-local (the same scope the existing per-process session queue already
   has) — and every marker op is bounded, so Redis never delays a chunk.
 * ``TurnRegistry.is_in_flight`` answers ``GET /api/chat/{id}``'s ``turnInFlight``
@@ -28,7 +30,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, FrozenSet, Optional
 
 from core.monitoring import turn_clock
 from modules.voice.spoken_stream import TEXT_FRAME_PREFIX
@@ -37,10 +39,13 @@ logger = logging.getLogger(__name__)
 
 #: A turn older than this is presumed dead if its marker is still around.
 INFLIGHT_TTL_S = 15 * 60
-#: A cancel request that nobody consumed within this window is forgotten.
+#: A cancel marker is forgotten after this long.
 CANCEL_TTL_S = 120
 #: How often the cancel watcher looks for a cross-process cancel marker.
 CANCEL_POLL_S = 0.5
+#: How long a turn that Stop has reached may take to clean up before it is cancelled again
+#: (a library that swallows a cancellation would otherwise carry the turn on).
+STOP_GRACE_S = 5.0
 #: How a turn ended, on its timing line (core.monitoring.turn_clock).
 OUTCOME_COMPLETED, OUTCOME_CANCELLED, OUTCOME_FAILED = "completed", "cancelled", "failed"
 #: Hard bound on every Redis marker op. The markers are an optimisation; the
@@ -74,7 +79,8 @@ class TurnRegistry:
     """
 
     def __init__(self) -> None:
-        self._tasks: Dict[str, asyncio.Task] = {}
+        #: A chat's turns in this process: the one replying and any waiting behind it.
+        self._tasks: Dict[str, FrozenSet[asyncio.Task]] = {}
         self._redis = None
         self._redis_resolved = False
 
@@ -124,11 +130,18 @@ class TurnRegistry:
     # -- lifecycle ----------------------------------------------------------
 
     def attach(self, chat_id: str, task: asyncio.Task) -> None:
-        self._tasks[chat_id] = task
+        self._tasks[chat_id] = self._tasks.get(chat_id, frozenset()) | {task}
 
     def detach(self, chat_id: str, task: asyncio.Task) -> None:
-        if self._tasks.get(chat_id) is task:
-            del self._tasks[chat_id]
+        left = self._tasks.get(chat_id, frozenset()) - {task}
+        if left:
+            self._tasks[chat_id] = left
+        else:
+            self._tasks.pop(chat_id, None)
+
+    def _running(self, chat_id: str) -> list[asyncio.Task]:
+        """The chat's turns of this process that have not ended."""
+        return [task for task in self._tasks.get(chat_id, frozenset()) if not task.done()]
 
     async def mark_inflight(self, chat_id: str) -> None:
         await self._redis_call("set", _INFLIGHT_KEY.format(chat_id=chat_id), "1", ex=INFLIGHT_TTL_S)
@@ -137,33 +150,43 @@ class TurnRegistry:
         await self._redis_call("delete", _INFLIGHT_KEY.format(chat_id=chat_id))
 
     async def is_in_flight(self, chat_id: str) -> bool:
-        task = self._tasks.get(chat_id)
-        if task is not None and not task.done():
+        if self._running(chat_id):
             return True
         return bool(await self._redis_call("exists", _INFLIGHT_KEY.format(chat_id=chat_id)))
 
     # -- cancel -------------------------------------------------------------
 
     async def request_cancel(self, chat_id: str) -> bool:
-        """Stop the turn for ``chat_id``. True when something was reachable."""
-        task = self._tasks.get(chat_id)
-        local = task is not None and not task.done()
-        if local:
+        """Stop the chat's turns, the one replying and any waiting behind it. True when
+        something was reachable. The marker says when Stop was pressed (``cancel_requested``)."""
+        pressed_at = time.time()
+        running = self._running(chat_id)
+        for task in running:
             task.cancel()
-        marked = await self._redis_call("set", _CANCEL_KEY.format(chat_id=chat_id), "1", ex=CANCEL_TTL_S)
-        return local or bool(marked)
+        marked = await self._redis_call(
+            "set", _CANCEL_KEY.format(chat_id=chat_id), repr(pressed_at), ex=CANCEL_TTL_S)
+        return bool(running) or bool(marked)
 
-    async def cancel_requested(self, chat_id: str) -> bool:
-        """Consume a cross-process cancel marker (one-shot; GET+DEL works on any Redis)."""
-        key = _CANCEL_KEY.format(chat_id=chat_id)
-        if not await self._redis_call("get", key):
-            return False
-        await self._redis_call("delete", key)
-        return True
+    async def cancel_requested(self, chat_id: str, asked_at: float = 0.0) -> bool:
+        """Whether Stop was pressed for the chat after ``asked_at``, on any worker.
+
+        The marker outlives the turn it stopped, so a turn compares it with the time its own
+        message was asked: an earlier Stop belongs to an earlier turn. The marker is left to
+        expire, because another turn of the chat may still have to read it."""
+        pressed_at = _marker_time(await self._redis_call("get", _CANCEL_KEY.format(chat_id=chat_id)))
+        return pressed_at is not None and pressed_at >= asked_at
 
     @property
     def local_turns(self) -> int:
-        return sum(1 for t in self._tasks.values() if not t.done())
+        return sum(len(self._running(chat_id)) for chat_id in self._tasks)
+
+
+def _marker_time(raw: Any) -> Optional[float]:
+    """The time a cancel marker holds; None when there is no marker, or it holds no time."""
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 _registry: Optional[TurnRegistry] = None
@@ -247,16 +270,17 @@ async def _produce_into(
     return outcome
 
 
-async def _watch_cancel(chat_id: str, registry: TurnRegistry, producer: asyncio.Task) -> None:
-    """Poll the cross-process cancel marker OFF the delivery path and cancel
-    the producer when it appears. Each poll is bounded (``_redis_call``); the
-    producer never waits for one."""
-    while True:
+async def _watch_cancel(chat_id: str, registry: TurnRegistry, producer: asyncio.Task, asked_at: float) -> None:
+    """Poll the cross-process cancel marker OFF the delivery path and cancel the producer
+    once a Stop pressed after ``asked_at`` appears. Each poll is bounded (``_redis_call``);
+    the producer never waits for one. A producer that Stop has already reached in this
+    process gets ``STOP_GRACE_S`` to clean up, then is cancelled again if it still runs."""
+    while not await registry.cancel_requested(chat_id, asked_at):
         await asyncio.sleep(CANCEL_POLL_S)
-        if await registry.cancel_requested(chat_id):
-            logger.info("[chat_turns] cancel marker seen for chat %s — cancelling the turn", chat_id)
-            producer.cancel()
-            return
+    if producer.cancelling():
+        await asyncio.sleep(STOP_GRACE_S)
+    logger.info("[chat_turns] cancel marker seen for chat %s — cancelling the turn", chat_id)
+    producer.cancel()
 
 
 def _ended_as(outcome: dict) -> str:
@@ -274,6 +298,7 @@ async def _run_producer(
     on_complete: Optional[OnComplete],
     client_gone: asyncio.Event,
     registry: TurnRegistry,
+    asked_at: float,
 ) -> None:
     task = asyncio.current_task()
     watcher: Optional[asyncio.Task] = None
@@ -281,12 +306,13 @@ async def _run_producer(
         registry.attach(chat_id, task)
         if registry._client() is not None:
             watcher = asyncio.create_task(
-                _watch_cancel(chat_id, registry, task), name=f"chat-turn-cancel-watch:{chat_id}"
+                _watch_cancel(chat_id, registry, task, asked_at), name=f"chat-turn-cancel-watch:{chat_id}"
             )
-    await registry.mark_inflight(chat_id)
-    turn_clock.mark(turn_clock.MARK_PRODUCER)
     outcome = {"completed": False, "cancelled": True}
     try:
+        # Inside the try: a Stop that lands here still ends the client's stream.
+        await registry.mark_inflight(chat_id)
+        turn_clock.mark(turn_clock.MARK_PRODUCER)
         outcome = await _produce_into(queue, chat_id=chat_id, produce=produce, registry=registry)
     finally:
         turn_clock.finish(chat_id, _ended_as(outcome))  # the turn's one timing line, whatever its ending
@@ -323,6 +349,11 @@ def _log_task_outcome(task: "asyncio.Task") -> None:
         logger.debug("[chat_turns] producer task %s finished", task.get_name())
 
 
+def _asked_at() -> float:
+    """When the turn's message arrived: the turn clock's start, or now when the turn has no clock."""
+    return time.time() - (turn_clock.elapsed_seconds() or 0.0)
+
+
 async def run_detached_turn(
     *,
     chat_id: str,
@@ -336,6 +367,7 @@ async def run_detached_turn(
     ``on_complete(completed=, cancelled=, client_gone=)`` runs when the producer
     ends, whatever happened to the consumer. Closing this generator early (the
     HTTP client went away) only records ``client_gone`` — the turn carries on.
+    A Stop pressed on any worker since the turn's message arrived ends the turn.
     """
     turn_clock.mark(turn_clock.MARK_RESPONSE_STARTED)
     reg = registry or get_turn_registry()
@@ -349,6 +381,7 @@ async def run_detached_turn(
             on_complete=on_complete,
             client_gone=client_gone,
             registry=reg,
+            asked_at=_asked_at(),
         ),
         name=f"chat-turn:{chat_id}",
     )

@@ -1,8 +1,7 @@
 """Spoken turns read the recent conversation (voice latency C-4).
 
-A turn sent with ``spokenMode`` read its whole chat twice before its first model call: once in
-the route, for the lane, and once in the detached turn. A quick-ask lands in the person's typed
-chat, which can be long. With ``SPOKEN_MODE_HISTORY_MESSAGES`` at 4 or more it reads that many
+A turn sent with ``spokenMode`` read its whole chat before its first model call. A quick-ask lands
+in the person's typed chat, which can be long. With ``SPOKEN_MODE_HISTORY_MESSAGES`` at 4 or more it reads that many
 of the chat's newest messages instead.
 
 * ``spoken_window`` is the count for a spoken turn and None (the whole chat) for a typed turn,
@@ -11,10 +10,10 @@ of the chat's newest messages instead.
   oldest first.
 * The turn's read (it has its saved message's id) starts at a person's message and ends with
   its own; when its message is not in the window it reads the whole chat, as before.
-* The route's read (no id yet) is the window as it is.
-* Through the real route: a spoken turn for a chosen agent makes one read (the lane of a chosen
-  agent uses none of it); a typed turn, and any turn with the setting off, reads twice with
-  ``recent=None``, as before.
+* A read that names no saved message is the window as it is.
+* Through the real route every turn reads its conversation once, once it runs: a spoken turn within
+  the window, a typed turn and any turn with the setting off with ``recent=None``. AutoBrain is told
+  its length from that same read.
 
 DB-free: the session is a fake that keeps what it was asked.
 """
@@ -28,7 +27,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from api import chat, chat_turn_history
+from api import chat, chat_turn_history, chat_turn_verdict
+from api.chat_dispatch import TurnLane
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
 from config import config
 from consumers.chatbot.model_history import FAILED_TURN_MARKER
@@ -258,10 +258,10 @@ def test_a_later_message_of_the_persons_inside_the_window_is_left_to_its_own_tur
     assert chat.whole_reads == 0
 
 
-# --------------------------------------------------------------------------- the route's read
+# --------------------------------------------------------------------------- a read with no saved message
 
 
-def test_the_routes_read_is_the_window_as_it_is():
+def test_a_read_with_no_saved_message_is_the_window_as_it_is():
     chat = _long_chat()
 
     history = _read(chat, recent=WINDOW)
@@ -272,7 +272,7 @@ def test_the_routes_read_is_the_window_as_it_is():
     assert chat.whole_reads == 0
 
 
-def test_the_routes_read_of_one_post_and_one_message_has_both():
+def test_a_read_with_no_saved_message_of_one_post_and_one_message_has_both():
     chat = _SavedChat()
     chat.add("assistant", "Your morning brief is ready.")
     chat.add("user", NEWEST, id=SAVED_ID)
@@ -308,21 +308,22 @@ def test_a_caller_that_names_no_window_reads_the_whole_chat():
 # --------------------------------------------------------------------------- through the route
 
 
+class _ChatService:
+    def __init__(self, db):
+        self.db = db
+
+    def save_message(self, **kwargs):
+        return NS(id=SAVED_ID)
+
+
 @pytest.fixture
 def route(monkeypatch):
     """``POST /api/chat`` with its collaborators patched (the fixture of
-    ``test_spoken_turns_skip_the_apps_search.py``); every ``turn_history`` call is kept, and the
-    lane keeps the history length it was given."""
+    ``test_spoken_turns_skip_the_apps_search.py``); every ``turn_history`` call is kept, and
+    AutoBrain's lane keeps the history length it was given."""
     reads = []
     lane_lengths = []
     handler = StreamingHandler()
-
-    class _ChatService:
-        def __init__(self, db):
-            self.db = db
-
-        def save_message(self, **kwargs):
-            return NS(id=SAVED_ID)
 
     class _StreamingService:
         def __init__(self, db, workspace_id=None):
@@ -341,10 +342,12 @@ def route(monkeypatch):
         reads.append((args, kwargs))
         return [{"role": "user", "parts": [{"type": "text", "text": NEWEST}]}]
 
-    async def _the_lane(db, ctx, request, message_text, history_length, before=""):
+    def _the_lane(db, ctx, request, said):
+        return TurnLane(agent_id=request.agentId or AUTO, awaits_verdict=not request.agentId)
+
+    async def _autos_lane(db, workspace_id, *, auto_agent_id, history_length, **kwargs):
         lane_lengths.append(history_length)
-        return NS(agent_id=request.agentId or AUTO, assessment=None, dashboards_model=None, session_agent=None,
-                  suggest_mission=False, skip_composio=False)
+        return TurnLane(agent_id=auto_agent_id)
 
     async def _inline(*, chat_id, produce, on_complete=None):
         async for chunk in produce():
@@ -358,6 +361,7 @@ def route(monkeypatch):
     monkeypatch.setattr(chat, "_open_chat", lambda *args, **kwargs: CHAT_ID)
     monkeypatch.setattr(chat, "turn_history", _history)
     monkeypatch.setattr(chat, "_turn_lane", _the_lane)
+    monkeypatch.setattr(chat_turn_verdict, "auto_lane", _autos_lane)
     monkeypatch.setattr(chat, "run_detached_turn", _inline)
     return NS(reads=reads, lane_lengths=lane_lengths)
 
@@ -378,54 +382,41 @@ def _body(**over) -> dict:
 
 
 def _is_the_turns_read(read) -> bool:
-    """The turn's read names its saved message (the fifth argument); the route's has none yet."""
+    """The turn's read names its saved message (the fifth argument)."""
     args, _ = read
     return len(args) == 5 and args[4] == SAVED_ID
 
 
-def test_a_spoken_turn_for_a_chosen_agent_reads_once_in_the_turn(route, monkeypatch):
+@pytest.mark.parametrize("agent,told", [(CHOSEN, []), (None, [1])])
+def test_a_spoken_turn_reads_once_within_the_window(route, monkeypatch, agent, told):
     monkeypatch.setattr(config, "SPOKEN_MODE_HISTORY_MESSAGES", WINDOW)
 
-    frames = _ask(_body(spokenMode=True, agentId=CHOSEN))
+    frames = _ask(_body(spokenMode=True, **({"agentId": agent} if agent else {})))
 
     (read,) = route.reads
     assert _is_the_turns_read(read) and read[1] == {"recent": WINDOW}
-    assert route.lane_lengths == [0]
+    assert route.lane_lengths == told, "AutoBrain is told the length of the one read; a chosen agent needs no lane"
     assert frames
 
 
-def test_a_spoken_turn_for_auto_reads_twice_both_within_the_window(route, monkeypatch):
-    monkeypatch.setattr(config, "SPOKEN_MODE_HISTORY_MESSAGES", WINDOW)
-
-    _ask(_body(spokenMode=True))
-
-    lanes_read, turns_read = route.reads
-    assert len(lanes_read[0]) == 4 and lanes_read[1] == {"recent": WINDOW}
-    assert _is_the_turns_read(turns_read) and turns_read[1] == {"recent": WINDOW}
-    assert route.lane_lengths == [1]
-
-
-@pytest.mark.parametrize("agent", [None, CHOSEN])
-def test_a_typed_turn_still_reads_the_whole_chat_twice(route, monkeypatch, agent):
+@pytest.mark.parametrize("agent,told", [(CHOSEN, []), (None, [1])])
+def test_a_typed_turn_reads_the_whole_chat_once(route, monkeypatch, agent, told):
     monkeypatch.setattr(config, "SPOKEN_MODE_HISTORY_MESSAGES", WINDOW)
 
     _ask(_body(spokenMode=False, **({"agentId": agent} if agent else {})))
 
-    lanes_read, turns_read = route.reads
-    assert len(lanes_read[0]) == 4 and lanes_read[1] == {"recent": None}
-    assert _is_the_turns_read(turns_read) and turns_read[1] == {"recent": None}
-    assert route.lane_lengths == [1]
+    (read,) = route.reads
+    assert _is_the_turns_read(read) and read[1] == {"recent": None}
+    assert route.lane_lengths == told
 
 
 @pytest.mark.parametrize("setting", [0, 3])
 @pytest.mark.parametrize("spoken", [False, True])
 @pytest.mark.parametrize("agent", [None, CHOSEN])
-def test_setting_off_every_turn_reads_the_whole_chat_twice(route, monkeypatch, setting, spoken, agent):
+def test_setting_off_every_turn_reads_the_whole_chat_once(route, monkeypatch, setting, spoken, agent):
     monkeypatch.setattr(config, "SPOKEN_MODE_HISTORY_MESSAGES", setting)
 
     _ask(_body(spokenMode=spoken, **({"agentId": agent} if agent else {})))
 
-    lanes_read, turns_read = route.reads
-    assert len(lanes_read[0]) == 4 and _is_the_turns_read(turns_read)
-    assert [kwargs for _, kwargs in route.reads] == [{"recent": None}, {"recent": None}]
-    assert route.lane_lengths == [1]
+    (read,) = route.reads
+    assert _is_the_turns_read(read) and read[1] == {"recent": None}

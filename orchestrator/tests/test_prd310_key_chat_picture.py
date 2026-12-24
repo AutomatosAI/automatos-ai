@@ -28,6 +28,7 @@ from PIL import Image
 from sqlalchemy import text
 
 from api import chat, chat_server_key
+from api.chat_message import current_message, message_parts, message_text
 from api.chat_models import ChatRequest
 from consumers.chatbot.lean_request import LeanRequest, TurnModel
 from core.auth.scopes import AGENTS_CHAT
@@ -62,7 +63,7 @@ def _named(ctx, **request):
 
 def test_a_keys_picture_is_checked_and_its_marker_follows_the_words_with_no_bytes():
     named = _named(KEY, picture=PICTURE)
-    parts = chat._message_parts(chat._current_message(named))
+    parts = message_parts(current_message(named))
     assert [part.type for part in parts] == ["text", "picture"]
     assert parts[0].text == ASKED["content"] and parts[1].mediaType == "image/jpeg"
     saved = json.dumps([part.dict() for part in parts])  # what api.chat._chat_turn saves
@@ -75,7 +76,7 @@ def test_a_keys_picture_with_text_parts_and_with_no_words():
     assert [part.type for part in with_parts.message.parts] == ["text", "picture"]
     alone = _named(KEY, message={"content": ""}, picture=PICTURE)
     assert [part.type for part in alone.message.parts] == ["picture"]
-    assert chat._message_text(alone.message.parts) == ""  # AutoBrain and the title read words only
+    assert message_text(alone.message.parts) == ""  # AutoBrain and the title read words only
 
 
 def test_a_turn_with_no_picture_is_unchanged():

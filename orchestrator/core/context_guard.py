@@ -12,7 +12,9 @@ Strategy:
    turns; small windows compact earlier and keep fewer
 3. If below the threshold → pass through unchanged; above → compact: summarize
    older turns, keep recent context
-4. Flush key facts to durable memory before discarding messages
+
+Compaction shortens the request, not the record: a chat's turns are stored in memory as they
+happen (the chat's own turn end), so nothing is written from here.
 
 This prevents context_length_exceeded errors and keeps conversations going
 indefinitely without manual truncation.
@@ -441,6 +443,17 @@ def _thresholds_for_model(context_window: int) -> Tuple[float, int]:
     return 0.70, 3
 
 
+def _split_before_a_turn(conversation: List[Dict[str, Any]], keep: int) -> int:
+    """Where the kept tail of ``conversation`` begins: its last ``keep`` messages, or more when that
+    cut falls among a tool round's results. A provider refuses a result whose call is not in the
+    request, so the assistant message that made the calls is kept with all of them. 0 or less:
+    nothing comes before the tail."""
+    split = len(conversation) - keep
+    while split > 0 and conversation[split].get("role") == "tool":
+        split -= 1
+    return split
+
+
 def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[int, int, int]:
     """(context window, compaction threshold in tokens, recent turns kept) for the manager's call.
 
@@ -467,15 +480,6 @@ def _route_sizes(model_name: Any, db_session: Any, route: Any) -> Tuple[int, int
     if checks_the_fit(context_window, route):
         threshold = fitted_threshold(context_window, threshold, route)
     return context_window, threshold, keep_recent_turns
-
-
-# PRD-123 Pattern #7: Proactive compaction thresholds
-PROACTIVE_COMPACT_AFTER_TURNS = int(
-    __import__("os").getenv("PROACTIVE_COMPACT_AFTER_TURNS", "8")
-)
-PROACTIVE_COMPACT_KEEP_RECENT = int(
-    __import__("os").getenv("PROACTIVE_COMPACT_KEEP_RECENT", "4")
-)
 
 
 class ContextGuard:
@@ -509,8 +513,8 @@ class ContextGuard:
             model_name: Current model name for context window lookup
             llm_manager: LLMManager instance for summarization calls; its provider, workspace,
                 server and output budget size the call (PRD-285 §5.5). None sizes it as before.
-            workspace_id: For memory flush
-            agent_id: For memory flush
+            workspace_id: The workspace the call is made for
+            agent_id: The agent the call is made for
             db_session: Optional DB session for model registry lookup
             tools: Optional list of tool schemas (counted toward context budget)
 
@@ -591,35 +595,23 @@ class ContextGuard:
         Strategy:
         1. Split messages into: system_msgs | old_turns | recent_turns
         2. Summarize old_turns into a single context message
-        3. Flush key facts from old_turns to durable memory
-        4. Return: system_msgs + [summary] + recent_turns
+        3. Return: system_msgs + [summary] + recent_turns
         """
         # Separate system messages (always keep) from conversation turns
-        system_msgs = []
-        conversation = []
-        for msg in messages:
-            if msg.get("role") == "system":
-                system_msgs.append(msg)
-            else:
-                conversation.append(msg)
+        system_msgs = [msg for msg in messages if msg.get("role") == "system"]
+        conversation = [msg for msg in messages if msg.get("role") != "system"]
 
-        # If conversation is short enough, keep everything
-        if len(conversation) <= keep_recent_turns:
+        split = _split_before_a_turn(conversation, keep_recent_turns)
+        # A conversation short enough, or one tool round from its start, is kept whole
+        if split <= 0:
             return messages
 
         # Split: old turns (to summarize) | recent turns (to keep)
-        old_turns = conversation[:-keep_recent_turns]
-        recent_turns = conversation[-keep_recent_turns:]
-
-        # Build text from old turns for summarization
-        old_text = self._turns_to_text(old_turns)
+        old_turns = conversation[:split]
+        recent_turns = conversation[split:]
 
         # Summarize old turns
-        summary = await self._summarize(old_text, llm_manager)
-
-        # Flush key facts to memory (fire-and-forget)
-        if workspace_id:
-            await self._flush_to_memory(old_text, workspace_id, agent_id)
+        summary = await self._summarize(self._turns_to_text(old_turns), llm_manager)
 
         # Construct compacted message list with tombstone boundary
         # Tombstone preserves the compacted range for audit/replay
@@ -674,110 +666,3 @@ class ContextGuard:
             # Fallback: extract last few lines
             lines = text.strip().split("\n")
             return "Key points from earlier conversation:\n" + "\n".join(lines[-8:])
-
-    async def _flush_to_memory(
-        self,
-        text: str,
-        workspace_id: str,
-        agent_id: Optional[int] = None,
-    ):
-        """Flush key facts from compacted turns to durable memory for long-term retention."""
-        try:
-            from consumers.chatbot.smart_memory import get_smart_memory_manager
-
-            memory_mgr = get_smart_memory_manager()
-            # Extract a compact summary for memory storage
-            key_facts = text[:2000]  # First 2000 chars contain most relevant context
-            await memory_mgr.store_conversation(
-                workspace_id=workspace_id,
-                agent_id=agent_id,
-                user_message="[Context compaction — key facts from earlier conversation]",
-                assistant_response=key_facts,
-            )
-            logger.info("[ContextGuard] Flushed key facts to durable memory")
-        except Exception as exc:
-            logger.warning("[ContextGuard] Memory flush failed (non-fatal): %s", exc)
-
-
-# ---------------------------------------------------------------------------
-# PRD-123 Pattern #7: Proactive Transcript Compaction
-# TODO: Wire into SmartChatOrchestrator.prepare_request() or post-response hook
-#       to call every N turns. Needs turn_count tracking in ConversationState.
-# ---------------------------------------------------------------------------
-
-
-async def maybe_compact_session(
-    messages: List[Dict[str, Any]],
-    turn_count: int,
-    llm_manager: Any,
-    workspace_id: Optional[str] = None,
-    agent_id: Optional[int] = None,
-) -> Tuple[List[Dict[str, Any]], bool]:
-    """
-    Proactively compact conversation every N turns to prevent context bloat.
-
-    Unlike ContextGuard (reactive, triggers at 80% capacity), this function
-    compacts based on turn count — ensuring long conversations stay lean
-    even when individual messages are small.
-
-    Args:
-        messages: Full message list (system + conversation).
-        turn_count: Number of user turns in this session so far.
-        llm_manager: LLMManager for summarization.
-        workspace_id: For memory flush.
-        agent_id: For memory flush.
-
-    Returns:
-        (messages, was_compacted) — compacted messages if threshold met.
-    """
-    if turn_count < PROACTIVE_COMPACT_AFTER_TURNS:
-        return messages, False
-
-    # Only compact on exact multiples to avoid compacting every turn
-    if turn_count % PROACTIVE_COMPACT_AFTER_TURNS != 0:
-        return messages, False
-
-    # Separate system messages from conversation
-    system_msgs = []
-    conversation = []
-    for msg in messages:
-        if msg.get("role") == "system":
-            system_msgs.append(msg)
-        else:
-            conversation.append(msg)
-
-    keep = PROACTIVE_COMPACT_KEEP_RECENT * 2  # user + assistant pairs
-    if len(conversation) <= keep:
-        return messages, False
-
-    old_turns = conversation[:-keep]
-    recent_turns = conversation[-keep:]
-
-    # Build text and summarize
-    guard = ContextGuard()
-    old_text = guard._turns_to_text(old_turns)
-    summary = await guard._summarize(old_text, llm_manager)
-
-    # Flush to memory
-    if workspace_id:
-        await guard._flush_to_memory(old_text, workspace_id, agent_id)
-
-    summary_msg = {
-        "role": "system",
-        "content": (
-            "## Earlier Conversation Summary\n"
-            "The following is a summary of the earlier part of this conversation. "
-            "Use it for context but prioritize the recent messages below.\n\n"
-            f"{summary}"
-        ),
-    }
-
-    compacted = system_msgs + [summary_msg] + recent_turns
-    old_tokens = count_message_tokens(messages)
-    new_tokens = count_message_tokens(compacted)
-    logger.info(
-        "[ProactiveCompact] Turn %d: compacted %d → %d tokens (saved %d)",
-        turn_count, old_tokens, new_tokens, old_tokens - new_tokens,
-    )
-
-    return compacted, True

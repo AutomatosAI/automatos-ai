@@ -23,6 +23,7 @@ link to the card that changes it; None when only the server's configuration does
 It names providers and models only: never a key, never an address's path, nothing from a
 workspace's own keys. The install's own server is named by scheme, host and port
 (``endpoint_check.address_label``). It reads settings and the database: call it off the event loop.
+The settings are read once for the whole answer (``settings_snapshot``).
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from config import config
 from core.llm.endpoint_check import address_label
 from core.llm.providers import get_spec, normalize_slug
+from core.llm.settings_snapshot import settings_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +260,8 @@ def own_server_summary() -> Dict[str, Any]:
 
 def where_calls_go() -> Dict[str, Any]:
     """The answer of ``GET /api/models/where-calls-go``: the install's own server, then each caller."""
-    callers: List[Dict[str, Any]] = [caller_entry(caller) for caller in CALLERS]
+    with settings_snapshot():
+        callers: List[Dict[str, Any]] = [caller_entry(caller) for caller in CALLERS]
     return {"own_server": own_server_summary(), "callers": callers}
 
 

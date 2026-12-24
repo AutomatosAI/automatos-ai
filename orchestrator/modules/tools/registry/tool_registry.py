@@ -22,13 +22,9 @@ Design Principles:
 """
 
 import logging
-import hashlib
-import re
-from typing import Dict, Any, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 from dataclasses import dataclass, field
 from enum import Enum
-from datetime import datetime
-from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 from config import config
 from services.past_work_schemas import core_search_takes_a_scope  # F305 (night 9)
@@ -146,32 +142,6 @@ class ToolSpec:
                 "required": required
             }
         }
-    
-    def to_markdown_doc(self) -> str:
-        """Generate markdown documentation for the tool"""
-        lines = [
-            f"### {self.name}",
-            f"**Category**: {self.category.value}",
-            f"**Security**: {self.security_level.value}",
-            "",
-            self.description,
-            "",
-            "**Parameters**:",
-        ]
-        
-        for param in self.parameters:
-            req_marker = "required" if param.required else "optional"
-            lines.append(f"- `{param.name}` ({param.type}, {req_marker}): {param.description}")
-        
-        if self.examples:
-            lines.append("")
-            lines.append("**Examples**:")
-            for example in self.examples:
-                lines.append(f"```json")
-                lines.append(f'{example}')
-                lines.append(f"```")
-        
-        return "\n".join(lines)
 
 
 class ToolRegistry:
@@ -181,9 +151,7 @@ class ToolRegistry:
     Responsibilities:
     - Register tools from all executors (platform, action, integrations)
     - Provide unified query interface
-    - Map task types to tool requirements
-    - Export tools in multiple formats (OpenAI, markdown, etc.)
-    - Track tool usage and availability
+    - Decide whether an agent may be offered a tool
     """
     
     def __init__(self, db_session: Optional[Session] = None):
@@ -207,22 +175,6 @@ class ToolRegistry:
         
         self.logger.info(f"ToolRegistry initialized with {len(self.tools)} tools")
 
-    def _build_composio_tool_name(self, action_name: str) -> str:
-        """
-        Build a safe OpenAI function name for Composio actions.
-        OpenAI enforces a max length of 64 chars on function names.
-        """
-        if not action_name:
-            return "composio_action"
-        normalized = re.sub(r"[^A-Za-z0-9_]+", "_", action_name.strip())
-        base = f"composio_{normalized}"
-        if len(base) <= 64:
-            return base
-        digest = hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:10]
-        max_slug_len = 64 - len("composio__") - len(digest)
-        trimmed = normalized[:max_slug_len].rstrip("_")
-        return f"composio_{trimmed}_{digest}"
-    
     def register_tool(self, tool: ToolSpec) -> None:
         """
         Register a tool in the registry.
@@ -261,165 +213,6 @@ class ToolRegistry:
             tools = [t for t in tools if t.is_active]
         
         return tools
-    
-    def get_tools_for_task_type(self, task_type: str) -> List[str]:
-        """
-        Get recommended tool categories for a task type.
-        
-        Args:
-            task_type: Type of task (code_review, bug_fix, server_restart, etc.)
-        
-        Returns:
-            List of tool category names
-        """
-        # Import mapper to avoid circular dependency
-        from modules.tools.services.tool_capability_mapper import ToolCapabilityMapper
-        
-        mapper = ToolCapabilityMapper()
-        return mapper.get_tool_categories_for_task(task_type)
-    
-    def get_tools_for_categories(self, categories: List[str]) -> List[ToolSpec]:
-        """
-        Get all tools for specified categories.
-        
-        Args:
-            categories: List of category names (strings)
-        
-        Returns:
-            List of ToolSpec objects
-        """
-        tools = []
-        for cat_name in categories:
-            try:
-                category = ToolCategory(cat_name)
-                tools.extend(self.get_tools_by_category(category))
-            except ValueError:
-                self.logger.warning(f"Unknown tool category: {cat_name}")
-        
-        return tools
-    
-    def build_tool_prompt(
-        self,
-        tool_categories: List[str],
-        include_examples: bool = True,
-        format: str = "markdown"
-    ) -> str:
-        """
-        Build a prompt section describing available tools.
-        
-        Args:
-            tool_categories: List of category names to include
-            include_examples: Whether to include usage examples
-            format: Output format ("markdown", "json")
-        
-        Returns:
-            Formatted tool documentation string
-        """
-        tools = self.get_tools_for_categories(tool_categories)
-        
-        if not tools:
-            return ""
-        
-        if format == "markdown":
-            return self._build_markdown_prompt(tools, include_examples)
-        elif format == "json":
-            return self._build_json_prompt(tools)
-        else:
-            return self._build_markdown_prompt(tools, include_examples)
-    
-    def _build_markdown_prompt(self, tools: List[ToolSpec], include_examples: bool) -> str:
-        """Build markdown-formatted tool documentation"""
-        lines = [
-            "",
-            "## 🔧 Available Tools",
-            "",
-            "You have access to the following tools to complete this task:",
-            ""
-        ]
-        
-        # Group by category
-        tools_by_category: Dict[ToolCategory, List[ToolSpec]] = {}
-        for tool in tools:
-            if tool.category not in tools_by_category:
-                tools_by_category[tool.category] = []
-            tools_by_category[tool.category].append(tool)
-        
-        # Build documentation for each category
-        for category, category_tools in tools_by_category.items():
-            lines.append(f"### {category.value.replace('_', ' ').title()} Tools")
-            lines.append("")
-            
-            for tool in category_tools:
-                lines.append(f"**{tool.name}** - {tool.description}")
-                lines.append(f'```json')
-                lines.append(f'{{"action": "{tool.name}", "params": {{')
-                
-                param_lines = []
-                for param in tool.parameters:
-                    param_lines.append(f'  "{param.name}": "<{param.type}>"  // {param.description}')
-                lines.append(",\n".join(param_lines))
-                
-                lines.append(f'}}}}')
-                lines.append(f'```')
-                
-                if include_examples and tool.examples:
-                    lines.append(f"Example: `{tool.examples[0]}`")
-                
-                lines.append("")
-        
-        lines.extend([
-            "## Usage Instructions:",
-            "",
-            "1. Use tools by outputting JSON blocks in your response",
-            "2. You can call multiple tools in sequence",
-            "3. Wait for tool results before proceeding",
-            "4. Use tool results to inform your final answer",
-            ""
-        ])
-        
-        return "\n".join(lines)
-    
-    def _build_json_prompt(self, tools: List[ToolSpec]) -> str:
-        """Build JSON-formatted tool list"""
-        import json
-        return json.dumps([t.to_openai_format() for t in tools], indent=2)
-    
-    def export_openai_functions(self, tool_categories: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """
-        Export tools in OpenAI function calling format.
-        
-        Args:
-            tool_categories: Optional filter by categories
-        
-        Returns:
-            List of function definitions for OpenAI API
-        """
-        if tool_categories:
-            tools = self.get_tools_for_categories(tool_categories)
-        else:
-            tools = self.get_all_tools()
-        
-        return [t.to_openai_format() for t in tools]
-    
-    def get_statistics(self) -> Dict[str, Any]:
-        """Get registry statistics"""
-        category_counts = {
-            cat.value: len(tools)
-            for cat, tools in self.categories.items()
-        }
-        
-        security_counts = {}
-        for tool in self.tools.values():
-            level = tool.security_level.value
-            security_counts[level] = security_counts.get(level, 0) + 1
-        
-        return {
-            "total_tools": len(self.tools),
-            "active_tools": len([t for t in self.tools.values() if t.is_active]),
-            "categories": category_counts,
-            "security_levels": security_counts,
-            "last_updated": datetime.now().isoformat()
-        }
     
     @core_search_takes_a_scope  # F305: search_knowledge's scope 'past_work'
     def _register_core_tools(self):
@@ -1195,32 +988,30 @@ class ToolRegistry:
             metadata={"added_in": "PRD-008-A.2"},
         ))
 
-    def _extract_methods(self, capabilities: Dict[str, Any]) -> List[str]:
-            
-        # Try different keys
-        methods = (
-            capabilities.get('methods') or 
-            capabilities.get('tools') or 
-            capabilities.get('actions') or 
-            []
-        )
-        
-        # Handle dict (use keys)
-        if isinstance(methods, dict):
-            return list(methods.keys())
-            
-        # Handle list
-        if isinstance(methods, list):
-            return [str(m) for m in methods]
-            
-        return []
-    
+    def tool_tiers(self, names: Iterable[str], db: Optional[Session]) -> Dict[str, str]:
+        """The tier stored for each of ``names`` that has one, read in one query.
+
+        A name with no row, no session, or a query that fails gives no entry, which
+        ``validate_tool_access`` reads as the marketplace tier: the tool then meets every check.
+        """
+        if not db:
+            return {}
+        from core.models.tools import Tool as ToolModel
+
+        try:
+            rows = db.query(ToolModel.name, ToolModel.tier).filter(ToolModel.name.in_(list(names))).all()
+        except Exception:
+            logger.exception("Tool tiers could not be read; every tool is checked as a marketplace tool")
+            return {}
+        return {name: tier for name, tier in rows if tier}
+
     def validate_tool_access(
         self,
         agent_id: int,
         tool_name: str,
         db: Optional[Session] = None,
-        workspace_id: Optional[Any] = None
+        workspace_id: Optional[Any] = None,
+        tiers: Optional[Mapping[str, str]] = None,
     ) -> tuple[bool, Optional[str]]:
         """
         Validate if an agent has access to a tool.
@@ -1230,6 +1021,8 @@ class ToolRegistry:
             tool_name: Name of the tool
             db: Database session
             workspace_id: Optional workspace context for granular checks
+            tiers: The stored tiers (``tool_tiers``), for a caller that checks many
+                tools; without it the tool's own tier is looked up here
         
         Returns:
             Tuple of (has_access, error_message)
@@ -1247,16 +1040,9 @@ class ToolRegistry:
         # platform → available by default (skip assignment checks)
         # marketplace/custom → require explicit assignment (existing logic)
         # -----------------------------------------------------------------
-        tool_tier = getattr(tool, "tier", None) or "marketplace"
-        # Resolve from DB model if the registry tool doesn't carry tier
-        if tool_tier == "marketplace" and db:
-            try:
-                from core.models.tools import Tool as ToolModel
-                db_tool = db.query(ToolModel).filter(ToolModel.name == tool_name).first()
-                if db_tool and db_tool.tier:
-                    tool_tier = db_tool.tier
-            except Exception:
-                pass  # fall through to default marketplace behavior
+        if tiers is None:
+            tiers = self.tool_tiers([tool_name], db)
+        tool_tier = tiers.get(tool_name, "marketplace")
 
         if tool_tier == "system":
             return True, None  # system tools always pass

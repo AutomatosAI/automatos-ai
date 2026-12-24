@@ -20,7 +20,7 @@ import time
 from types import SimpleNamespace
 from typing import List, Mapping, Optional, Dict, Any, AsyncGenerator, Set, Tuple
 from datetime import datetime, timedelta, timezone
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from sqlalchemy import and_, or_
 
 # Converged tool-loop spine — chat + agent share this (PRD-142 W3-S4 / G6)
@@ -44,7 +44,7 @@ from modules.tools.discovery.card_note import grounds_the_cards  # F241 (night 8
 
 # Import from consumer's own modules
 from consumers.chatbot.atom_prompt import (
-    atom_memory_block, atom_system_prompt, resolve_atom_attachments, todays_line_off_loop,
+    _last_user_text, atom_memory_block, atom_system_prompt, resolve_atom_attachments, todays_line_off_loop,
 )
 from consumers.chatbot.chat_history import history_page  # PRD-266 US-007b: the paged chat list
 from consumers.chatbot.calls_counted import counts_to_cap  # PRD-300: guide reads spend no cap
@@ -62,6 +62,11 @@ from consumers.chatbot.early_lookups import once_the_agent_is_active, starts_its
 from consumers.chatbot.turn_embeddings import embeds_each_text_once  # voice latency D-3
 from consumers.chatbot.turn_timing import keeps_the_turns_timing, records_the_first_token
 from consumers.chatbot.reply_id import says_its_replys_id  # the reply's id on its chat-id frame
+from consumers.chatbot.atom_tools import AtomTools, atom_tools as tools_of_a_short_turn, names_the_ranked_actions
+from consumers.chatbot.small_talk import only_thanks_or_bye
+from consumers.chatbot.together import together
+from consumers.chatbot.turn_tokens import counts_the_tokens, starts_the_count, turn_tokens
+from consumers.chatbot.turn_work import begins, ends_its_work_with_the_turn  # Stop ends the turn's tasks
 from consumers.chatbot.message_workspace import message_workspace
 from consumers.chatbot.lean_request import NOTHING_ASKED
 from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject, turn_viewer
@@ -270,27 +275,10 @@ def _session_agent_mismatch(db: Any, agent_id: Any) -> Optional[Exception]:
     return None
 
 
-def _usage_tokens(response: Any) -> Optional[int]:
-    """Total tokens reported on ``response.usage``, falling back to prompt/completion sums."""
-    usage = getattr(response, "usage", None)
-    if not isinstance(usage, Mapping):
-        return None
-    total = usage.get("total_tokens")
-    if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
-        return int(total)
-    for in_key, out_key in (("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")):
-        left, right = usage.get(in_key), usage.get(out_key)
-        parts = [v for v in (left, right) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
-        if parts:
-            return int(sum(parts))
-    return None
-
-
-def _update_runtime_metrics(agent_runtime: Any, response: Any) -> None:
+def _update_runtime_metrics(agent_runtime: Any, tokens_used: Optional[int]) -> None:
     """Count the turn on the agent runtime's in-process metrics, when it keeps any."""
     if hasattr(agent_runtime, 'update_metrics'):
-        tokens_used = _usage_tokens(response) or 0
-        agent_runtime.update_metrics(execution_time=1.0, tokens_used=tokens_used, success=True)
+        agent_runtime.update_metrics(execution_time=1.0, tokens_used=tokens_used or 0, success=True)
 
 
 def nothing_said_fallback(tool_data: Any) -> str:
@@ -467,14 +455,12 @@ class ChatService:
             source=source,
             created_at=datetime.utcnow()
         )
-        self.db.add(message)
-        self.db.commit()
-        self.db.refresh(message)
-
         chat = self.get_chat(chat_id)
         if chat:
             chat.updated_at = datetime.utcnow()
-            self.db.commit()
+        self.db.add(message)
+        self.db.commit()  # the message and its chat's time together
+        self.db.refresh(message)
 
         logger.debug(f"Saved {role} message {message.id} to chat {chat_id}")
         return message
@@ -484,13 +470,16 @@ class ChatService:
         chat_id: str,
         limit: Optional[int] = None
     ) -> List[Message]:
-        """Get all messages for a chat."""
+        """Get all messages for a chat, without the two records a reply carries for later (what its
+        prompt was built from, what it retrieved): no reader of the list uses them, and on a long
+        chat they are most of what the database would send."""
         try:
             chat_uuid = uuid.UUID(chat_id)
         except ValueError:
             return []
 
-        query = self.db.query(Message).filter(Message.chat_id == chat_uuid)
+        query = self.db.query(Message).options(defer(Message.context_trace), defer(Message.retrieval_context))
+        query = query.filter(Message.chat_id == chat_uuid)
         query = query.order_by(Message.created_at.asc())
         if limit:
             query = query.limit(limit)
@@ -690,7 +679,6 @@ class StreamingChatService:
         return []
 
     def _resolve_workspace_id(self, agent_id: int) -> Optional[str]:
-        logger.info(f"[chat] resolve_workspace_id current={self.workspace_id} agent={agent_id}")
         if self.workspace_id:
             return self.workspace_id
         try:
@@ -945,35 +933,39 @@ class StreamingChatService:
         from modules.tools.data_routes import with_data_routes
         from modules.tools.first_class_tools import with_first_class  # PRD-256 US-006: Auto's writes, first-class
 
-        # F302 (night 9): "Have we got enough Guji?" ran in this lane with the dispatcher alone,
-        # tried 10 calls over 55 s; the database and Knowledge Graph routes are held here too.
-        tools = await with_data_routes(with_first_class(atom_tools, self.workspace_id, self.db),
-                                       self.workspace_id, self.db) if atom_tools else atom_tools
+        # The three reads need nothing from each other. The tools and today's date share the turn's
+        # session, so those two stay one after the other; the facts and the memory read on their own.
+        async def _product_facts() -> str:
+            return "" if self.widget_mode else await product_facts_off_loop(
+                self.db, self.workspace_id, driving_user_id=getattr(self, "_driving_user_id", None),
+                is_super_admin=bool(getattr(self, "_is_super_admin", False)),
+                agent_id=getattr(agent_runtime, "agent_id", None),
+            )
+
+        async def _memory() -> str:
+            return "" if force_text_only else await atom_memory_block(
+                # a thank-you or a goodbye keeps the standing rules and recalls nothing
+                None if only_thanks_or_bye(_last_user_text(messages)) else smart_chat.orchestrator, messages,
+                workspace_id=self.workspace_id, agent_id=agent_runtime.agent_id, widget_mode=self.widget_mode,
+                viewer_subject_id=getattr(self, "_viewer_subject_id", None),
+            )
+
+        async def _tools_then_today() -> Tuple[Optional[List[Dict[str, Any]]], str]:
+            # F302 (night 9): "Have we got enough Guji?" ran in this lane with the dispatcher alone,
+            # tried 10 calls over 55 s; the database and Knowledge Graph routes are held here too.
+            held = await with_data_routes(with_first_class(atom_tools, self.workspace_id, self.db),
+                                          self.workspace_id, self.db) if atom_tools else atom_tools
+            return held, await todays_line_off_loop(self.db, self.workspace_id)  # F337: in the workspace's zone
+
+        _facts, memory_block, (tools, _today) = await together(_product_facts, _memory, _tools_then_today)
         logger.info(
             "[PRD-68] ATOM path — lightweight (tools=%d, memory=%s)",
-            len(tools or []),
-            "skipped" if force_text_only else "on",
-        )
-        memory_block = "" if force_text_only else await atom_memory_block(
-            smart_chat.orchestrator, messages,
-            workspace_id=self.workspace_id,
-            agent_id=agent_runtime.agent_id,
-            widget_mode=self.widget_mode,
-            viewer_subject_id=getattr(self, "_viewer_subject_id", None),
-        )
-        _facts = "" if self.widget_mode else await product_facts_off_loop(
-            self.db,
-            self.workspace_id,
-            driving_user_id=getattr(self, "_driving_user_id", None),
-            is_super_admin=bool(getattr(self, "_is_super_admin", False)),
-            agent_id=getattr(agent_runtime, "agent_id", None),
+            len(tools or []), "skipped" if force_text_only else "on",
         )
         _atom_prompt = await asyncio.to_thread(  # PRD-294: it reads its stored prompts, off the loop
             atom_system_prompt, agent_runtime.metadata,
             identity=atom_identity_clause(smart_chat.get_user_name()),
-            memory_block=memory_block,
-            facts=_facts,
-            today=await todays_line_off_loop(self.db, self.workspace_id),  # F337: in the workspace's zone
+            memory_block=memory_block, facts=_facts, today=_today,
         )
         llm_messages = self.prompt_analyzer.convert_to_llm_messages(
             messages, system_prompt=_atom_prompt, available_tools=tools,
@@ -1215,7 +1207,8 @@ class StreamingChatService:
         async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
             yield chunk
 
-        _update_runtime_metrics(agent_runtime, response)
+        tokens_used = turn_tokens(self, response)  # every model call of the turn, not the first alone
+        _update_runtime_metrics(agent_runtime, tokens_used)
 
         # Persist task counter and rolling averages to DB
         try:
@@ -1229,7 +1222,7 @@ class StreamingChatService:
                     success=True,
                     now_iso=datetime.now(timezone.utc).isoformat(),
                     duration_ms=turn_duration_ms,
-                    tokens_used=_usage_tokens(response),
+                    tokens_used=tokens_used,
                     usage_stats=getattr(agent_row, "model_usage_stats", None),
                 )
                 flag_modified(agent_row, "performance_metrics")
@@ -1304,13 +1297,16 @@ class StreamingChatService:
             finally:
                 await frames.put(END)
 
-        task = asyncio.create_task(_run())
-        while True:
-            item = await frames.get()
-            if item is END:
-                break
-            yield item
-        yield {"_response": await task}
+        call = begins(self, "the model call", _run())
+        try:
+            while True:
+                item = await frames.get()
+                if item is END:
+                    break
+                yield item
+            yield {"_response": counts_the_tokens(self, await call.result())}
+        finally:
+            await call.stop()  # Stop ends the call too, not only its reader
 
     @its_reads_are_receipted  # PRD-256 US-001: the automatic reads fold into one read receipt
     @no_prefetch_on_a_lean_turn  # PRD-274 Wave 2: outside every read below, so a lean agent's turn runs none of them
@@ -1450,7 +1446,7 @@ class StreamingChatService:
             # the call, cache discounts included) beats the estimate — the
             # estimate let a $4-recorded turn through a $1.50 ceiling.
             turn_llm_cost_usd += call_cost_usd(usage, _estimate)
-            return resp
+            return counts_the_tokens(self, resp)
 
         # State shared by callbacks within this turn.
         last_tool_name: Optional[str] = None
@@ -1561,7 +1557,8 @@ class StreamingChatService:
             _turn_budget = estimate_turn_budget(agent_runtime.llm_manager, llm_messages)
             # PRD-177 S2 (F017): thread user_query + conversation/turn ids so the
             # edge builder can cluster intent and pair per-turn used_after edges.
-            result = await self.tool_router.execute_and_format(
+            result = await loop_work.sends_out(
+                self.tool_router.execute_and_format,
                 tool_name=dispatch_name,
                 tool_args=dispatch_args,
                 agent_id=agent_runtime.agent_id if hasattr(agent_runtime, "agent_id") else 1,
@@ -1921,8 +1918,9 @@ class StreamingChatService:
             await sse_queue.put(self.streaming_handler.format_aisdk_progress(text))
 
         _turn_progress.register(_turn_id, _emit_progress)
-        runner_task = asyncio.create_task(_runner())
+        loop_work = begins(self, "the tool loop", _runner())
 
+        item: Any = None
         try:
             while True:
                 item = await sse_queue.get()
@@ -1932,9 +1930,11 @@ class StreamingChatService:
                 await asyncio.sleep(0)
         finally:
             _turn_progress.unregister(_turn_id)
+            if item is not DONE:  # the turn ends before its loop did: the loop ends too
+                await loop_work.stop()
 
         try:
-            result = await runner_task
+            result = await loop_work.result()
         except Exception as loop_err:
             # F169 (B10/B26): the reply says what failed in plain words
             # (turn_errors); the raw provider text stays in this log line.
@@ -2004,7 +2004,7 @@ class StreamingChatService:
             final = await agent_runtime.llm_manager.generate_response(
                 messages=llm_messages, tools=None,
             )
-            yield {"_final_response": final}
+            yield {"_final_response": counts_the_tokens(self, final)}
             return
 
         verdict = None
@@ -2349,6 +2349,7 @@ class StreamingChatService:
     # ─────────────────────────────────────────────────────────────────────
 
     @writes_its_receipts  # PRD-256 US-001: every turn has receipts, DELEGATE turns too
+    @ends_its_work_with_the_turn  # the model call and the tool loop never outlive the turn
     async def stream_response_with_agent(
         self,
         chat_id: str,
@@ -2482,6 +2483,7 @@ class StreamingChatService:
 
         # PRD-185 S7: start the turn with clean retrieval provenance.
         self._reset_turn_retrieval()
+        starts_the_count(self)
 
         self._bind_turn_person(user_id)
         self._bind_turn_super_admin(is_super_admin)
@@ -2502,13 +2504,11 @@ class StreamingChatService:
             # meters + pins chat turns (Auto the system agent carries no workspace
             # of its own — without this, chat ran unmetered/unpinned on the primary
             # surface). self.workspace_id is resolved above.
-            agent_task = asyncio.create_task(
-                self.agent_factory.activate_agent(
-                    agent_id,
-                    use_orchestrator_llm=use_orchestrator_llm,
-                    workspace_id=self.workspace_id,
-                )
-            )
+            activation = begins(self, "the agent's activation", self.agent_factory.activate_agent(
+                agent_id,
+                use_orchestrator_llm=use_orchestrator_llm,
+                workspace_id=self.workspace_id,
+            ))
 
             # Send chat_id to frontend
             yield self.streaming_handler.format_aisdk_chat_id(chat_id)
@@ -2526,7 +2526,7 @@ class StreamingChatService:
                 logger.debug("[chat] withdraw offer skipped", exc_info=True)
 
             # Await agent activation
-            agent_runtime = await agent_task
+            agent_runtime = await activation.result()
             if not agent_runtime:
                 # F071: a session agent is never activated in the LLM runtime by
                 # design, and saying "Failed to activate agent N" sent the owner
@@ -2597,6 +2597,7 @@ class StreamingChatService:
                 _complexity = Complexity.ATOM
             agent_ctx = await self._load_agent_context(agent_runtime)
             all_tools = []
+            short_turn: Optional[AtomTools] = None
             if _complexity != Complexity.ATOM:
                 all_tools = await self._get_tools(
                     agent_id,
@@ -2609,33 +2610,11 @@ class StreamingChatService:
                     page_actions=_page_actions_from_context(page_context),
                 )
             else:
-                # ATOM path skips full tool loading, but always include
-                # platform_execute so the agent can respond to platform
-                # queries even when the classifier under-estimates complexity.
-                # PRD-138 US-009: ATOM path also narrows the dispatcher's
-                # action enum when SEMANTIC_TOOL_ROUTING is on, so a model
-                # in the lightweight ATOM lane sees the same focused
-                # surface as the full path.
-                try:
-                    from modules.tools.discovery.action_registry import get_action_registry
-                    from modules.tools.tool_router import _narrow_dispatcher_actions_async
-                    # Shared narrowing contract (PR-B): same ranking + fallback
-                    # posture as the full path, so ATOM turns honor closed-pins
-                    # instead of failing open to the full enum.
-                    _allowed, _nreason, _from_pins = await _narrow_dispatcher_actions_async(
-                        latest_text, is_admin=False, is_super_admin=is_super_admin
-                    )
-                    _dispatcher = get_action_registry().to_dispatcher_schema(
-                        exclude_admin=True,
-                        allowed_names=_allowed,
-                        include_super_admin=is_super_admin,
-                        allow_promoted_in_allowlist=_from_pins,
-                    )
-                    # PRD-007 v0.5: proactive openers get zero tools — directive
-                    # is self-contained (page context + graph related products).
-                    all_tools = [] if force_text_only else [_dispatcher]
-                except Exception:
-                    logger.debug("[chat] Could not load platform_execute for ATOM path")
+                # The dispatcher alone, so a platform question the classifier under-estimated can
+                # still be answered; none for a proactive opener (PRD-007: its directive is all it needs).
+                short_turn = await tools_of_a_short_turn(
+                    self, latest_text, is_super_admin=is_super_admin, text_only=force_text_only)
+                all_tools = short_turn.tools
 
             # Prepare messages (orchestration, persona, CTO override, context guard)
             llm_messages, use_tools, orchestrated = await self._prepare_messages(
@@ -2757,6 +2736,7 @@ class StreamingChatService:
             if use_tools:
                 from modules.tools.turn_narrowing import narrowed_actions_prompt_line
 
+                await names_the_ranked_actions(short_turn)
                 _narrow_line = narrowed_actions_prompt_line()
                 if _narrow_line:
                     llm_messages.append({"role": "system", "content": _narrow_line})
@@ -2773,10 +2753,9 @@ class StreamingChatService:
 
             # Generate LLM response
             logger.info(f"Generating response with agent {agent_runtime.metadata.name}")
-            logger.info(f"Agent tools - count: {len(use_tools) if use_tools else 0}")
             if use_tools:
-                tool_names = [t.get("function", {}).get("name") for t in use_tools if isinstance(t, dict)]
-                logger.info(f"Available tools: {tool_names}")
+                logger.debug("Available tools: %s", [t.get("function", {}).get("name") for t in use_tools
+                                                     if isinstance(t, dict)])
 
             # PRD-238 S2: the first call streams its text and reasoning live.
             # F186: each streamed round is kept whole: which ones called tools
@@ -2802,9 +2781,9 @@ class StreamingChatService:
                 # a successful blank turn mid-onboarding. Retry once, then say so.
                 logger.warning("[chat] empty completion (no text, no tool calls) — retrying once")
                 self._before_model_call()
-                response = await agent_runtime.llm_manager.generate_response(
+                response = counts_the_tokens(self, await agent_runtime.llm_manager.generate_response(
                     messages=llm_messages, tools=use_tools,
-                )
+                ))
                 if is_empty_completion(response):
                     logger.error("[chat] empty completion twice — streaming the fallback sentence")
                     response = with_fallback_content(response)
@@ -2868,7 +2847,8 @@ class StreamingChatService:
                         'content': 'Based on the tool results above, provide a comprehensive response to the user.',
                     })
                     self._before_model_call()
-                    forced = await agent_runtime.llm_manager.generate_response(messages=llm_messages, tools=None)
+                    forced = counts_the_tokens(
+                        self, await agent_runtime.llm_manager.generate_response(messages=llm_messages, tools=None))
                     final_text = forced.content or nothing_said_fallback(tool_data)
                     final_streamed = False
                     final_round = forced
@@ -2993,56 +2973,3 @@ class StreamingChatService:
         """PRD-239 S4: keep the failure in the conversation (an assistant note with
         provenance) so it survives a reload and the detached-turn path (turn_notes)."""
         save_turn_note(self.chat_service, chat_id, self.workspace_id, err)
-
-    async def _execute_pretriggered_tools(
-        self,
-        detected_tools: List[str],
-        query: str,
-        llm_messages: List[Dict],
-        tool_data: Dict,
-        agent_id: int
-    ) -> AsyncGenerator[str, None]:
-        """Execute pre-triggered tools and inject results."""
-        for tool_name in detected_tools:
-            tool_call_id = str(uuid.uuid4())
-            start_time = time.time()
-
-            logger.info(f"Pre-triggering {tool_name}")
-            yield self.streaming_handler.format_aisdk_tool_start(
-                tool_call_id=tool_call_id,
-                tool_name=tool_name,
-                tool_input={"query": query},
-            )
-
-            result = await self.tool_router.execute_and_format(
-                tool_name, {"query": query},
-                agent_id=agent_id, workspace_id=self.workspace_id,
-                original_intent=query,
-            )
-            # PRD-185 S7: capture retrieved doc ids (retrieval tools only).
-            self._collect_tool_retrieval(tool_name, result)
-
-            if result['success']:
-                tool_data.update(result['frontend_data'])
-
-                context_msg = self.tool_router.build_tool_context_message(tool_name, result)
-                if context_msg:
-                    llm_messages.insert(1, context_msg)
-
-                if result['frontend_data']:
-                    yield self.streaming_handler.format_aisdk_tool_data(result['frontend_data'])
-
-                yield self.streaming_handler.format_aisdk_tool_end(
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    success=True,
-                    duration_ms=int((time.time() - start_time) * 1000),
-                )
-            else:
-                yield self.streaming_handler.format_aisdk_tool_end(
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    success=False,
-                    error=(result.get("raw_result", {}) or {}).get("error") if isinstance(result, dict) else "Tool failed",
-                    duration_ms=int((time.time() - start_time) * 1000),
-                )

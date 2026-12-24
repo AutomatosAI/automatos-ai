@@ -118,7 +118,6 @@ def test_the_assessor_call_is_the_render(store):  # noqa: F811
     db = MagicMock()
     db.query.return_value.filter.return_value.limit.return_value.all.return_value = [OPS]
     brain = AutoBrain(db=db, workspace_id="ws-us204")
-    brain._redis = None
     model = _Model(json.dumps({"complexity": "atom", "action": "respond", "tool_hints": []}))
     with patch("core.llm.create_llm_manager", return_value=model):
         asyncio.run(brain._llm_classify(GET_OPS, 2))

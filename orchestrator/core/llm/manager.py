@@ -15,7 +15,9 @@ from typing import Tuple, Dict, Any, List, Optional
 from functools import lru_cache
 
 from config import config
+from core.llm.credit import is_out_of_credit, provider_status
 from core.llm.owner_words_stream import in_owner_words
+from core.llm.settings_snapshot import once, settings_snapshot, stored_value
 
 from .clients.base import LLMProvider, LLMConfig, live_stream
 from .clients.openai_client import OpenAIProvider
@@ -102,7 +104,8 @@ def get_system_setting(
     default_value: Optional[str] = None
 ) -> Optional[str]:
     """
-    Get a system setting value from database.
+    Get a system setting value from database, or from the snapshot of the
+    settings its caller opened (``core.llm.settings_snapshot``).
 
     Args:
         category: Setting category (e.g., 'orchestrator_llm', 'codegraph')
@@ -114,7 +117,7 @@ def get_system_setting(
         (use ``read_system_setting`` to tell the two apart)
     """
     try:
-        return read_system_setting(category, key) or default_value
+        return stored_value(category, key, read_system_setting) or default_value
     except ImportError:
         # Database module not available yet - return default during startup
         logger.debug(f"Database module not available yet for {category}.{key}")
@@ -269,17 +272,6 @@ def _settings_provider(provider_str: str, model_override: Optional[str]) -> LLMP
     )
 
 
-def _settings_model(service_name: str) -> str:
-    """The model a service's settings tier names; an error when none is set."""
-    _, model = get_provider_and_model_from_settings(service_name)
-    if not model:
-        raise ValueError(
-            f"No model configured for service '{service_name}'. "
-            "Please set the model in Settings → Models."
-        )
-    return model
-
-
 def _bedrock_fields(cred_data: Dict[str, Any]) -> _CredentialFields:
     """AWS Bedrock: a Bedrock API key (the recommended single key), else an IAM key pair.
     The region rides in ``base_url`` for compatibility with LLMConfig. With
@@ -327,7 +319,7 @@ def _with_platform_keys(provider: LLMProvider, fields: _CredentialFields, for_ch
     R7). HuggingFace has no env key: a missing credential is an error."""
     from core.llm.workspace_keys import get_platform_workspace_key
 
-    ws_key = get_platform_workspace_key(provider.value)
+    ws_key = once(("platform_workspace_key", provider.value), lambda: get_platform_workspace_key(provider.value))
     if ws_key:
         fields = _CredentialFields(api_key=ws_key)
     if not fields.api_key and provider != LLMProvider.HUGGINGFACE and (env_key_counts_for_chat(provider.value) or not for_chat):
@@ -395,8 +387,9 @@ class LLMManager:
         
         built_from_settings = config is None
         if config is None:
-            config = with_workload_identity(  # PRD-278: a keyless Bedrock tier on the install's role
-                keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model))
+            with settings_snapshot():
+                config = with_workload_identity(  # PRD-278: a keyless Bedrock tier on the install's role
+                    keyless_via_openrouter(self._load_config_from_settings, service_name, provider, model))
         elif not config.api_key and not config.workload_identity:
             config = self._with_stored_credential(config, service_name)
         if is_byok and not config.base_url:
@@ -446,13 +439,12 @@ class LLMManager:
         Returns:
             LLMConfig instance
         """
-        # Get provider and model from settings (or overrides)
-        if provider_override:
-            provider_str = provider_override.lower()
-        else:
-            provider_str, _ = get_provider_and_model_from_settings(service_name)
+        # Provider and model: the overrides, and from settings what they leave open
+        provider_str, model = provider_override.lower() if provider_override else None, model_override
+        if not (provider_str and model):
+            stored_provider, stored_model = get_provider_and_model_from_settings(service_name)
+            provider_str, model = provider_str or stored_provider, model or stored_model
         provider = _settings_provider(provider_str, model_override)
-        model = model_override if model_override else _settings_model(service_name)
 
         # Get other settings with defaults
         category = SERVICE_CATEGORY_MAP.get(service_name, "orchestrator_llm")
@@ -478,6 +470,8 @@ class LLMManager:
         re.compile(r"does not exist", re.IGNORECASE),
         re.compile(r"model .+ is not available", re.IGNORECASE),
         re.compile(r"invalid model", re.IGNORECASE),
+        # HuggingFace's synchronous call raises a ValueError with no status, only requests' own words.
+        re.compile(r"\b404 Client Error:"),
     ]
 
     # No default fallback models — fail clearly so user picks the right model.
@@ -514,12 +508,17 @@ class LLMManager:
         raise ValueError(f"Unsupported provider: {config.provider}")
 
     def _is_retriable_model_error(self, exc: Exception) -> bool:
-        """Return True if the exception indicates a dead/removed model (not transient)."""
-        error_text = str(exc)
-        # Also check for 404 status codes embedded in exception messages
-        if "404" in error_text:
-            return True
-        return any(p.search(error_text) for p in self._DEAD_MODEL_PATTERNS)
+        """Return True if the exception indicates a dead/removed model (not transient).
+
+        A 404 counts by the error's status, never by the digits in its text (a token count or a
+        request id can hold them). A credit refusal and the typed refusals keep their own words."""
+        if type(exc).__name__ in failover.REFUSAL_ERRORS or is_out_of_credit(exc):
+            return False
+        error_text, not_found = str(exc), own_server_errors.HTTP_NOT_FOUND
+        if not_found in (getattr(exc, "status_code", None), getattr(exc, "code", None)):
+            return True  # the OpenAI and Anthropic SDKs name it status_code, Google's code
+        return provider_status(error_text) == str(not_found) or any(
+            p.search(error_text) for p in self._DEAD_MODEL_PATTERNS)
 
     @reprompts_in_the_users_turn  # F295 (8): a re-prompt after the model's reply is the user's turn
     @traced_llm_call  # PRD-256 O3: one GenAI span per call
@@ -676,7 +675,7 @@ class LLMManager:
     def _note_refusal(self, exc: Exception, budget: Optional[int]) -> None:
         """F197: a call refused for credit records how much it reserved."""
         try:
-            from .credit import is_out_of_credit, note_refused
+            from .credit import note_refused
 
             if is_out_of_credit(exc):
                 note_refused(self._credit_workspace(), self._reserved(budget))
@@ -902,18 +901,17 @@ def create_llm_manager(
             workspace_id = workspace_id_var.get() or None
         except Exception:
             pass
-    if model and not provider:
-        provider, model = fitted(service_name, model)
-
-    return LLMManager(
-        service_name=service_name,
-        provider=provider,
-        model=model,
-        workspace_id=workspace_id,
-        agent_id=agent_id,
-        request_type=request_type,
-    )
-
+    with settings_snapshot():  # one settings query for the fit and the build
+        if model and not provider:
+            provider, model = fitted(service_name, model)
+        return LLMManager(
+            service_name=service_name,
+            provider=provider,
+            model=model,
+            workspace_id=workspace_id,
+            agent_id=agent_id,
+            request_type=request_type,
+        )
 
 
 # =============================================================================

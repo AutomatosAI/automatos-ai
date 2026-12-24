@@ -13,7 +13,6 @@ natively, and runs async calls off the event loop via ``run_blocking``.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,13 +22,14 @@ from config import config
 from .azure_v1 import v1_base_url
 from .base import BaseEmbeddingProvider, EmbeddingConfig, run_blocking
 from .embedding_bounds import client_kwargs as bounded_client_kwargs, single_text_timeout, timeout_note
+from .embedding_fallback import embed_each, is_batch_shape_error
 from .embedding_usage import record_embedding_usage
 from .openai_embedding import openai_model_dimension
 
 try:
-    from openai import APITimeoutError, BadRequestError, OpenAI
+    from openai import APITimeoutError, OpenAI
 except ImportError:
-    APITimeoutError, BadRequestError, OpenAI = TimeoutError, None, None
+    APITimeoutError, OpenAI = TimeoutError, None
 
 logger = logging.getLogger(__name__)
 
@@ -63,15 +63,6 @@ def _safe_v1_base_url(endpoint: str) -> str:
     if "@" in parts.netloc:
         raise ValueError(CREDENTIAL_IN_ENDPOINT)
     return v1_base_url(raw)
-
-
-def _is_batch_shape_error(exc: Exception) -> bool:
-    """True only for batch-shape rejections that warrant individual single-text fallback."""
-    if isinstance(exc, ValueError):
-        return True
-    if BadRequestError is not None and isinstance(exc, BadRequestError):
-        return True
-    return getattr(exc, "status_code", None) == 400
 
 
 def _ordered_embeddings(response: Any, texts: List[str], single: bool) -> List[List[float]]:
@@ -188,22 +179,17 @@ class AzureEmbeddingProvider(BaseEmbeddingProvider):
             logger.info("Batch embedded %d texts via Azure (%s)", len(texts), self.config.model)
             return vectors
         except Exception as exc:
-            if len(processed) == 1 or not _is_batch_shape_error(exc):
+            if len(processed) == 1 or not is_batch_shape_error(exc):
                 raise
             logger.warning(
                 "Azure batch embedding failed (%s), falling back to parallel individual calls",
                 type(exc).__name__,
             )
 
-        semaphore = asyncio.Semaphore(max(1, max_concurrent))
-        results: List[Optional[List[float]]] = [None] * len(processed)
+        async def embed_one(text: str) -> List[float]:
+            return (await run_blocking(self._embed_sync, [text], True))[0]
 
-        async def embed_one(idx: int, text: str) -> None:
-            async with semaphore:
-                results[idx] = (await run_blocking(self._embed_sync, [text], True))[0]
-
-        await asyncio.gather(*(embed_one(i, t) for i, t in enumerate(processed)))
-        return [vec for vec in results if vec is not None]
+        return await embed_each(processed, embed_one, max_concurrent)
 
     def get_dimension(self) -> int:
         """Return requested dimension when sent, else known model size or configured size."""

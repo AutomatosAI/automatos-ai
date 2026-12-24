@@ -11,10 +11,10 @@ Auto receives every message and determines its complexity level:
   - ORGAN: Multi-agent coordination
   - ORGANISM: Full PRD-59 Neural Swarm pipelines
 
-3-Tier Assessment:
-  Tier 1: Redis cache lookup (<5ms, free)
+Assessment (a verdict is never cached: the same words, "yes" or "do it", mean
+something else in the next conversation):
   Tier 2: Regex fast-paths (<5ms, free)
-  Tier 3: LLM classification (~200ms, ~$0.001)
+  Tier 3: LLM classification (a model call)
 
 The ComplexityAssessment flows through the existing wiring:
   api/chat.py → service.py → integration.py → smart_orchestrator.py
@@ -24,21 +24,22 @@ where needs_memory and tool_hints drive downstream behavior.
 import asyncio
 import logging
 import re
-import json
-import hashlib
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
 from consumers.chatbot import auto_decisions
 from consumers.chatbot.board_questions import about_the_board
 from consumers.chatbot.handoffs import CHANGE_GOES_BACK, agents_named_in, auto_always_answers, hands_off, social_media_role  # PRD-256 US-010/011, F449
+from consumers.chatbot.roster_rows import RosterAgent, roster_rows
+from core.database.read_release import release_if_read_only
 from core.llm.decisions import MODE_LIVE, MODE_OFF, MODE_SHADOW, get_decision_engine
 from core.services.prompt_contracts import fill_prompt
 from core.services.prompt_registry import live_prompt
+from services.off_the_loop import off_the_loop
 
 # PRD-226 US-003: the ASSIGN lane's ticket description and the planner's task
 # descriptions share ONE dispatch-contract fragment (single source, never copied).
@@ -195,7 +196,7 @@ class ComplexityAssessment:
     tool_hints: List[str] = field(default_factory=list)
     needs_multi_agent: bool = False
     # PRD-224 US-004: the ASSIGN-lane system-prompt directive, set per-turn by
-    # api/chat.py (never by the classifier), so it is deliberately NOT cached.
+    # api/chat_dispatch.py, never by the classifier.
     context_directive: Optional[str] = None
 
     def to_dict(self):
@@ -207,8 +208,7 @@ class ComplexityAssessment:
             "needs_memory": self.needs_memory,
             "needs_multi_agent": self.needs_multi_agent,
             "confidence": self.confidence,
-            # PRD-224: the resolved ASSIGN target survives the Redis round-trip so
-            # a cached "have <agent> do X" keeps its named-agent routing.
+            # PRD-224: the resolved ASSIGN target.
             "target_agent_id": self.target_agent_id,
             "target_agent_name": self.target_agent_name,
         }
@@ -720,6 +720,16 @@ _PLATFORM_KEYWORDS = {
 
 _atom_re = [re.compile(p, re.IGNORECASE) for p in _ATOM_PATTERNS]
 
+
+def _any_of(phrases: List[str]) -> "re.Pattern[str]":
+    """One pattern that finds any of ``phrases`` as whole words, not inside another word."""
+    return re.compile(r"\b(?:" + "|".join(re.escape(phrase) for phrase in phrases) + r")\b")
+
+
+# Compiled once: the table holds more phrases than ``re`` caches, so compiling per message
+# held the event loop for tens of milliseconds. In the table's order: the first match wins.
+_PLATFORM_PATTERNS = tuple((tool_name, _any_of(phrases)) for tool_name, phrases in _PLATFORM_KEYWORDS.items())
+
 _MEMORY_PATTERN = re.compile(
     r"\b(do you remember|recall when|my name is|last time we|"
     r"previously we discussed|earlier (i|we|you) said|what did (i|we|you) (say|tell|ask))\b",
@@ -763,25 +773,22 @@ def build_assessment_prompt(
 
 class AutoBrain:
     """
-    PRD-68: 3-Tier Progressive Complexity Assessor.
+    PRD-68: the Progressive Complexity Assessor.
 
     Evaluates every incoming request to determine the required execution depth
     (Atom → Organism), bypassing heavy tools and memory for simple requests.
 
-    Tier 1: Redis cache (<5ms)
     Tier 2: Regex heuristics (<5ms)
-    Tier 3: LLM classification (~200ms, configurable model via system settings)
+    Tier 3: LLM classification (configurable model via system settings)
+
+    One brain reads one message: the roster it read is kept for that message.
     """
+
+    _roster: Optional[Tuple[RosterAgent, ...]] = None  # read once, on first use
 
     def __init__(self, db: Session, workspace_id: str):
         self._db = db
         self._workspace_id = workspace_id
-        self._redis = None
-        try:
-            from core.redis.client import get_redis_client
-            self._redis = get_redis_client()
-        except Exception:
-            logger.debug("[AutoBrain] Redis not available, cache disabled")
 
     # ------------------------------------------------------------------
     # Main entry point
@@ -794,7 +801,7 @@ class AutoBrain:
         message: str,
         conversation_length: int = 0,
     ) -> ComplexityAssessment:
-        """Run the 3-Tier complexity assessment."""
+        """Run the complexity assessment, the cheapest tier first."""
         if not message or not message.strip():
             return ComplexityAssessment(
                 complexity=Complexity.ATOM, action=Action.RESPOND,
@@ -815,16 +822,15 @@ class AutoBrain:
         # OnboardingSection + the platform tools that advance the stage). The
         # ATOM lane bypasses both, and every tier below is onboarding-blind —
         # the Tier-3 rubric reads a business intro ("We're X, we sell Y…") as
-        # a greeting and says atom, then Tier 1 caches that verdict for 24h.
+        # a greeting and says atom.
         # While THIS workspace is mid-onboarding, Auto owns the turn with full
         # context: forced ≥ MOLECULE, RESPOND (never delegate/assign away the
         # spine), "platform" hint so the onboarding tools survive narrowing.
-        # Checked BEFORE the cache and never cached itself — the stage moves.
         # PRD-234 (2026-09-03): a message that NAMES an active agent is work being
         # handed to that agent, never an onboarding answer — the ASSIGN lane must
         # see it. A workspace that never ran onboarding reads as not_started and
         # would otherwise pin every turn forever ("ask Bob to…" became a mission).
-        if self._onboarding_active() and not self._names_active_agent(message):
+        if await off_the_loop(self._mid_onboarding, message):
             return self._with_shadow(
                 ComplexityAssessment(
                     complexity=Complexity.MOLECULE, action=Action.RESPOND,
@@ -835,27 +841,19 @@ class AutoBrain:
                 0, shadow, message, started,
             )
 
-        # ── Tier 1: Redis cache lookup (<5ms) ──
-        cached = self._cache_lookup(msg_lower)
-        if cached:
-            return self._with_shadow(cached, 1, shadow, message, started)
-
         # ── Tier 2: Regex fast-paths (FREE, <5ms) ──
         heur = self._run_fast_heuristics(msg_lower)
         if heur:
-            self._cache_store(msg_lower, heur)
             return self._with_shadow(heur, 2, shadow, message, started)
 
         # ── Tier 2.5 (PRD-248, live mode only): a typed decision above the
         # confidence floor replaces the Tier-3 completion; otherwise None.
         decided = await self._decision_classify(message, conversation_length)
         if decided is not None:
-            self._cache_store(msg_lower, decided)
             return decided
 
-        # ── Tier 3: LLM classification (~200ms) ──
+        # ── Tier 3: LLM classification ──
         llm_result = await self._llm_classify(message, conversation_length)
-        self._cache_store(msg_lower, llm_result)
         return self._with_shadow(llm_result, 3, shadow, message, started)
 
     # ------------------------------------------------------------------
@@ -883,12 +881,13 @@ class AutoBrain:
         The shadow path passes ``entries`` (plain dicts) read on the request's
         own session BEFORE its task exists, so the task never borrows the
         caller's session (the PR #618 trap). The live path passes nothing and
-        reads the roster inline; its ORM rows come back for the ASSIGN-lane
-        name match."""
+        reads the roster here; it comes back for the ASSIGN-lane name match, and
+        the connection it was read on goes back to the pool for the engine's wait."""
         roster = None
         if entries is None:
-            roster = self._active_agents()
+            roster = await off_the_loop(self._active_agents)
             entries = auto_decisions.roster_entries(roster)
+            release_if_read_only(self._db)
         questions = auto_decisions.build_questions(entries)
         state = auto_decisions.build_state(message, conversation_length, entries)
         result = await get_decision_engine().decide(
@@ -1076,6 +1075,11 @@ class AutoBrain:
             )
             return False
 
+    def _mid_onboarding(self, message: str) -> bool:
+        """Whether the onboarding pin holds this turn: the workspace is mid-onboarding and the
+        message hands no work to an active agent by name."""
+        return self._onboarding_active() and not self._names_active_agent(message)
+
     # ------------------------------------------------------------------
     # Tier 2: Fast heuristics
     # ------------------------------------------------------------------
@@ -1160,14 +1164,16 @@ class AutoBrain:
         """True when the message names an active roster agent (handoffs.agents_named_in)."""
         return bool(agents_named_in(message, self._active_agents()))
 
-    def _active_agents(self) -> List[Any]:
-        """The whole active roster (F362) — the shared source for the Tier-3
-        routing context block AND ASSIGN-lane name matching. Fail-soft: an empty
-        list on any error, so the classifier never breaks because of this."""
+    def _active_agents(self) -> Sequence[RosterAgent]:
+        """The whole active roster (F362) as plain values, read once — the shared
+        source for the Tier-3 routing context block AND ASSIGN-lane name matching.
+        Fail-soft: empty on any error, so the classifier never breaks because of this."""
+        if self._roster is not None:
+            return self._roster
         try:
             from core.models.core import Agent
 
-            return (
+            self._roster = roster_rows(
                 self._db.query(Agent)
                 .filter(
                     Agent.workspace_id == self._workspace_id,
@@ -1176,12 +1182,13 @@ class AutoBrain:
                 .limit(_ROSTER_READ_CAP)
                 .all()
             )
+            return self._roster
         except Exception:
             logger.debug(
                 "[AutoBrain] roster unavailable — classifying without it",
                 exc_info=True,
             )
-            return []
+            return ()
 
     def _match_roster_agent(
         self, name: Optional[str], agents=None, message: Optional[str] = None
@@ -1284,7 +1291,7 @@ class AutoBrain:
         logger.info("[AutoBrain] Tier 3 LLM classifying: '%s'", message[:80])
         t0 = time.monotonic()
         # PRD-224 US-004: one roster read drives the routing context AND the ASSIGN name match.
-        roster = self._active_agents()
+        roster = await off_the_loop(self._active_agents)
         platform_context = await self._planning_context_block(message, roster)
         try:
             from core.llm import create_llm_manager
@@ -1292,6 +1299,7 @@ class AutoBrain:
             assessor_prompt = await asyncio.to_thread(live_prompt, "complexity-analyzer")  # a miss reads the store
             prompt = build_assessment_prompt(assessor_prompt.text, message, conversation_length, platform_context)
             llm = create_llm_manager(service_name="complexity_assessor", workspace_id=self._workspace_id, request_type="complexity_assessor")
+            release_if_read_only(self._db)  # the wait for the model holds no database connection
             response = await llm.generate_response(messages=[{"role": "user", "content": prompt}])
             verdict = read_verdict(response.content if hasattr(response, "content") else str(response))
         except Exception as exc:
@@ -1309,68 +1317,6 @@ class AutoBrain:
         return assessment
 
     # ------------------------------------------------------------------
-    # Redis cache (Tier 1)
-    # ------------------------------------------------------------------
-
-    def _cache_lookup(self, msg_lower: str) -> Optional[ComplexityAssessment]:
-        """
-        Look up a previously stored ComplexityAssessment for a lowercased message in Redis and return it if present.
-        
-        Parameters:
-            msg_lower (str): The input message normalized to lowercase used to construct the cache key.
-        
-        Returns:
-            ComplexityAssessment or None: The reconstructed assessment from cache with "` (cached)`" appended to the reasoning if found; returns `None` when Redis is unavailable, the key is missing, or lookup/parsing fails.
-        """
-        if not self._redis:
-            return None
-        try:
-            cache_key = self._make_cache_key(msg_lower)
-            raw = self._redis.get(cache_key)
-            if raw:
-                data = json.loads(raw)
-                logger.info(
-                    "[AutoBrain] assessed",
-                    extra={
-                        "tier": 1, "complexity": data.get("complexity", "?"),
-                        "confidence": data.get("confidence", 0.90),
-                        "latency_ms": 0, "cache_hit": True,
-                        "workspace_id": self._workspace_id,
-                    },
-                )
-                # PRD-125: cached "workflow" → "mission" (deprecated alias).
-                return ComplexityAssessment(
-                    complexity=Complexity(data["complexity"]),
-                    action=self._normalize_action(data["action"]),
-                    reasoning=data.get("reasoning", "cached") + " (cached)",
-                    confidence=data.get("confidence", 0.90),
-                    # PRD-224: restore the resolved ASSIGN target from cache.
-                    target_agent_id=data.get("target_agent_id"),
-                    target_agent_name=data.get("target_agent_name"),
-                    needs_memory=data.get("needs_memory", False),
-                    tool_hints=data.get("tool_hints", []),
-                    needs_multi_agent=data.get("needs_multi_agent", False),
-                )
-        except Exception:
-            logger.debug("[AutoBrain] Cache lookup failed")
-        return None
-
-    def _cache_store(self, msg_lower: str, assessment: ComplexityAssessment) -> None:
-        if not self._redis or assessment.action == Action.DELEGATE:  # PRD-256 D2: never keep a routed-away verdict
-            return
-        try:
-            cache_key = self._make_cache_key(msg_lower)
-            from config import config
-            ttl = int(config.COMPLEXITY_CACHE_TTL_HOURS or 24) * 3600
-            self._redis.setex(cache_key, ttl, json.dumps(assessment.to_dict()))
-        except Exception:
-            logger.debug("[AutoBrain] Cache store failed, non-critical")
-
-    def _make_cache_key(self, msg_lower: str) -> str:
-        h = hashlib.sha256(msg_lower.encode()).hexdigest()[:16]
-        return f"complexity:{self._workspace_id}:{h}"
-
-    # ------------------------------------------------------------------
     # Pattern matchers (Tier 2)
     # ------------------------------------------------------------------
 
@@ -1385,13 +1331,12 @@ class AutoBrain:
     def _match_platform_query(msg_lower: str) -> Optional[str]:
         from modules.tools.discovery.handlers_monitoring import prometheus_available
 
-        for tool_name, phrases in _PLATFORM_KEYWORDS.items():
+        for tool_name, asked_for in _PLATFORM_PATTERNS:
+            if asked_for.search(msg_lower) is None:
+                continue
             if tool_name == "platform_query_prometheus" and not prometheus_available():
                 continue
-            for phrase in phrases:
-                # Word-boundary match to avoid false triggers on substrings
-                if re.search(r'\b' + re.escape(phrase) + r'\b', msg_lower):
-                    return tool_name
+            return tool_name
 
         # Catch-all: if the message explicitly mentions a platform_* action name
         # (e.g. "use platform_configure_agent_heartbeat"), treat as platform query.
@@ -1405,17 +1350,6 @@ class AutoBrain:
             return BOARD_QUERY
 
         return None
-
-    @staticmethod
-    def _has_action_keywords(message: str) -> bool:
-        """Cheap scan for action-oriented keywords. Used only as Tier 3 fallback."""
-        msg = message.lower()
-        return any(kw in msg for kw in (
-            "send", "email", "search", "find", "create", "open",
-            "run", "fetch", "query", "calendar", "schedule",
-            "deploy", "build", "delete", "update", "upload",
-            "download", "generate", "analyze", "report",
-        ))
 
     @staticmethod
     def _is_memory_recall(msg_lower: str) -> bool:

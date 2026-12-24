@@ -237,8 +237,8 @@ async def test_a_persons_turn_writes_every_layer_as_before():
 
 @pytest.mark.asyncio
 async def test_a_write_made_during_a_keys_own_turn_is_not_made(monkeypatch):
-    """A tool's outcome, the context guard's flush, a flywheel ingest: each is made during the turn, not
-    after it, through a held write. Each answers as when it stores nothing."""
+    """A tool's outcome, a flywheel ingest: each is made during the turn, not after it,
+    through a held write. Each answers as when it stores nothing."""
     from modules.memory.tool_outcome_capture import write_tool_outcome
     from services import knowledge_flywheel
 

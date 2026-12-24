@@ -18,14 +18,15 @@ from datetime import timedelta
 import redis
 from redis import Redis
 
+from config import config
+
 logger = logging.getLogger(__name__)
 
 
 class CacheService:
     """Redis-based caching service with workspace isolation"""
 
-    # Cache TTLs (Time To Live)
-    TTL_EMBEDDINGS = None  # Never expire (only invalidate on model change)
+    # Cache TTLs (Time To Live). An embedding's is config.EMBEDDING_CACHE_TTL_SECONDS.
     TTL_CHUNKS = None  # Never expire (only invalidate on document change)
     TTL_CLOUD_LISTINGS = 300  # 5 minutes (cloud files don't change often)
     TTL_SEARCH_RESULTS = 600  # 10 minutes
@@ -76,12 +77,12 @@ class CacheService:
         embedding: List[float],
         model: str = "default"
     ) -> None:
-        """Cache embedding (never expires)"""
+        """Cache embedding for ``EMBEDDING_CACHE_TTL_SECONDS``"""
         text_hash = self._hash(text)
         key = self._key("embedding", f"{model}:{text_hash}")
 
         try:
-            self.redis.set(key, json.dumps(embedding))
+            self.redis.set(key, json.dumps(embedding), ex=config.EMBEDDING_CACHE_TTL_SECONDS)
             logger.debug(f"💾 Cached embedding for text hash {text_hash}")
         except Exception as e:
             logger.warning(f"Cache set error: {e}")
@@ -120,13 +121,13 @@ class CacheService:
         embeddings: Dict[str, List[float]],
         model: str = "default"
     ) -> None:
-        """Cache multiple embeddings at once"""
+        """Cache multiple embeddings at once, each for ``EMBEDDING_CACHE_TTL_SECONDS``"""
         try:
             pipeline = self.redis.pipeline()
             for text, embedding in embeddings.items():
                 text_hash = self._hash(text)
                 key = self._key("embedding", f"{model}:{text_hash}")
-                pipeline.set(key, json.dumps(embedding))
+                pipeline.set(key, json.dumps(embedding), ex=config.EMBEDDING_CACHE_TTL_SECONDS)
             pipeline.execute()
             logger.info(f"💾 Cached {len(embeddings)} embeddings")
         except Exception as e:

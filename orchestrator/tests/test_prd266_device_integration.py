@@ -212,7 +212,7 @@ def turns(monkeypatch):
 
     seen = []
 
-    async def _auto_answers(db, ctx, request, message_text, history_length, before=""):
+    def _auto_answers(db, ctx, request, said):
         return SimpleNamespace(agent_id=None, assessment=None)
 
     async def _the_reply(turn):

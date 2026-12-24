@@ -87,10 +87,10 @@ def switches(monkeypatch):
 
 
 class _NoDatabase:
-    """What a brain reads from the database and Redis, given by the test instead."""
+    """What a brain reads from the database, given by the test instead."""
 
     def __init__(self, db, workspace_id):
-        self._db, self._workspace_id, self._redis = db, workspace_id, None
+        self._db, self._workspace_id = db, workspace_id
 
     def _active_agents(self):
         return list(ROSTER)

@@ -159,11 +159,31 @@ async def test_tools_found_for_a_turn_with_no_tools_are_the_turns_tools(composio
 
     messages, tools, found = await _inject(None)
 
-    assert tools == [SEND_EMAIL] and tools is composio.found.tools
+    assert tools == [SEND_EMAIL]
     assert found is composio.found
     assert messages == [MESSAGES[0], MESSAGES[1], SCOPE_MESSAGE, MESSAGES[2]]
     assert composio.asked == [("tools", {"agent_id": AGENT, "workspace_id": WS, "task_prompt": PROMPT,
                                          "tool_hints": []})]
+
+
+def _typed(name):
+    return {"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given", [None, [COMPOSIO_EXECUTE, LIST_AGENTS]])
+async def test_the_same_tools_found_in_another_order_are_offered_in_the_same_order(composio, given):
+    """The tools stand before the prompt in the request: another order is another prompt to the provider's cache."""
+    offered = []
+    for order in (("SLACK_SEND", "GMAIL_SEND_EMAIL", "GMAIL_FETCH"), ("GMAIL_FETCH", "SLACK_SEND", "GMAIL_SEND_EMAIL")):
+        composio.found = _tools_found()
+        composio.found.tools = [_typed(name) for name in order]
+        _messages, tools, found = await _inject(given)
+        offered.append([tool["function"]["name"] for tool in tools])
+        assert [tool["function"]["name"] for tool in found.tools] == list(order)   # what was found is not changed
+
+    assert offered[0] == offered[1]
+    assert offered[0][-3:] == ["GMAIL_FETCH", "GMAIL_SEND_EMAIL", "SLACK_SEND"]
 
 
 @pytest.mark.asyncio

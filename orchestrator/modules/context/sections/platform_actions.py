@@ -1,15 +1,20 @@
 """
 PlatformActionsSection — Markdown catalog of available platform_execute actions.
 
-Priority 5. Wraps ActionRegistry.build_prompt_summary() so every code path
+Priority 5. Renders the action registry's summary so every code path
 gets the same action catalog injected into the system prompt.
 
 When ``config.SEMANTIC_TOOL_ROUTING`` is enabled and a ``query`` is supplied
 through ``ctx.kwargs``, the section first asks ``ActionSemanticIndex`` to
-rank actions by similarity and renders only the top-K via
-``ActionRegistry.build_filtered_prompt_summary()`` (PRD-138 US-004). Any
+rank actions by similarity and renders only the top-K (PRD-138 US-004). Any
 failure in that path falls back to the full catalog so prompt assembly
 never breaks because of the index.
+
+A promoted action is called directly only while its own schema is attached
+to the turn. While the tool block is kept the same from turn to turn that is
+the pinned ones alone: every other promoted action is a name in the
+``platform_execute`` enum, so it is described here, with its parameters,
+among the actions called through ``platform_execute``.
 
 Replaces inline injection in:
 - smart_orchestrator.py
@@ -19,8 +24,9 @@ Replaces inline injection in:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Optional, Set
 
 from modules.context.sections.base import BaseSection, SectionContext
 
@@ -57,6 +63,50 @@ def _visible_chains(chains: list, registry: Any, hidden: Optional[Iterable[str]]
     return [(primary, score, actions) for primary, score, actions in chains if all(shown(a) for a in actions)]
 
 
+def _tool_block_is_stable() -> bool:
+    """Whether the tools attached to a turn are the same whatever it asks: the pins alone."""
+    from modules.tools.turn_narrowing import enum_is_cache_stable
+
+    return enum_is_cache_stable()
+
+
+def _attached_pins(registry: Any) -> Set[str]:
+    """The promoted actions that carry their own schema on every turn."""
+    from modules.tools.tool_router import _promotion_pins
+
+    pins = _promotion_pins()
+    return {action.name for action in registry.get_all() if action.promoted and action.name in pins}
+
+
+def _called_directly(registry: Any) -> Set[str]:
+    """The promoted actions a ranked or keyed turn calls by their own name: the pins while the
+    tool block is stable; else any of them, for one that ranks in is then attached."""
+    if _tool_block_is_stable():
+        return _attached_pins(registry)
+    return {action.name for action in registry.get_all() if action.promoted}
+
+
+def _catalog(
+    registry: Any, names: Optional[Iterable[str]], *, attached: Set[str],
+    exclude_names: Optional[Iterable[str]], hidden: Optional[Iterable[str]],
+) -> str:
+    """The summary of ``names`` (every action when None), those in ``attached`` as tools called
+    directly and the rest as actions of ``platform_execute``. PRD-143: never the su tier."""
+    wanted = None if names is None else set(names)
+    actions = [
+        dataclasses.replace(action, promoted=action.name in attached)
+        for action in registry.get_all() if wanted is None or action.name in wanted
+    ]
+    return registry._format_actions_summary(
+        actions,
+        exclude_admin=True,
+        exclude_promoted=False,
+        include_super_admin=False,
+        exclude_names=list(exclude_names or ()),
+        **_hidden_kwargs(hidden),
+    )
+
+
 def _a_keys_actions() -> Iterable[str]:
     """The actions the current key's turn may call: a server key's by its scopes (PRD-299), a
     widget's by its key's (F155)."""
@@ -74,8 +124,7 @@ def _a_keys_actions() -> Iterable[str]:
 class PlatformActionsSection(BaseSection):
     """Markdown catalog of available platform_execute actions.
 
-    Delegates to ``ActionRegistry.build_prompt_summary()`` which returns
-    a formatted markdown string grouped by category.  If the registry is
+    Renders ``ActionRegistry``'s markdown summary, grouped by category.  If the registry is
     unavailable or raises, the section degrades to an empty string so the
     rest of the prompt is unaffected.
     """
@@ -169,8 +218,8 @@ class PlatformActionsSection(BaseSection):
     _PREAMBLE = (
         "## Platform Actions\n\n"
         "Use `platform_execute(action, params)` to call these actions.\n"
-        "Your other tools (workspace_*, platform_store_memory, etc.) are called "
-        "directly by name — they have their own function schemas.\n"
+        "A tool that has its own function schema is called directly by name "
+        "instead, never through `platform_execute`.\n"
         "If a call fails, check the error and retry with corrected parameters "
         "— do not guess or fabricate results.\n\n"
     )
@@ -213,6 +262,8 @@ class PlatformActionsSection(BaseSection):
         agent_id = ctx.kwargs.get("agent_id") if ctx.kwargs else None
         router = get_graph_router()
         top_k = self._top_k()
+        registry = get_action_registry()
+        direct = _called_directly(registry)
         # PRD-177 S5: per-tenant graph — scope reads to this workspace. The
         # learned edges are the tenant's own; never read another workspace's.
         chains = await router.rank_chains(
@@ -220,11 +271,12 @@ class PlatformActionsSection(BaseSection):
             workspace_id=ctx.workspace_id,
             agent_id=agent_id,
             top_k=top_k,
+            exclude_promoted=not _tool_block_is_stable(),
         )
 
         if not chains:
             return None
-        chains = _visible_chains(chains, get_action_registry(), hidden)
+        chains = _visible_chains(chains, registry, hidden)
         if not chains:
             return None
 
@@ -236,18 +288,8 @@ class PlatformActionsSection(BaseSection):
         # Build chain hints for multi-action sequences
         hints = self._build_chain_hints(chains)
 
-        # Build filtered summary from registry
-        # PRD-143: Auto context paths NEVER include the su tier — pinned
-        # explicitly so a future default change cannot widen this surface.
-        registry = get_action_registry()
-        catalog = registry.build_filtered_prompt_summary(
-            action_names,
-            exclude_admin=True,
-            exclude_promoted=True,
-            include_super_admin=False,
-            exclude_names=exclude_names,
-            **_hidden_kwargs(hidden),
-        )
+        catalog = _catalog(registry, action_names, attached=direct,
+                           exclude_names=[*(exclude_names or ()), *sorted(direct)], hidden=hidden)
 
         if not catalog:
             return None
@@ -310,14 +352,9 @@ class PlatformActionsSection(BaseSection):
         granted = sorted(name for name in _a_keys_actions() if name.startswith("platform_"))
         if server_key_turn() and not granted:
             return ""
-        catalog = get_action_registry().build_filtered_prompt_summary(
-            granted,
-            exclude_admin=True,
-            exclude_promoted=False,
-            include_super_admin=False,
-            exclude_names=exclude_names,
-            **_hidden_kwargs(hidden),
-        )
+        registry = get_action_registry()
+        catalog = _catalog(registry, granted, attached=_called_directly(registry),
+                           exclude_names=exclude_names, hidden=hidden)
         return self._WIDGET_PREAMBLE + catalog if catalog else ""
 
     def _build_pins_text(self, exclude_names: Optional[list] = None, hidden: Optional[Iterable[str]] = None) -> str:
@@ -334,14 +371,9 @@ class PlatformActionsSection(BaseSection):
             pins = _fallback_pins()
             if not pins:
                 return ""
-            catalog = get_action_registry().build_filtered_prompt_summary(
-                pins,
-                exclude_admin=True,
-                exclude_promoted=False,  # pins are largely promoted by design
-                include_super_admin=False,
-                exclude_names=exclude_names,
-                **_hidden_kwargs(hidden),
-            )
+            registry = get_action_registry()
+            catalog = _catalog(registry, pins, attached=_called_directly(registry),
+                               exclude_names=exclude_names, hidden=hidden)
             if not catalog:
                 return ""
             return (
@@ -361,25 +393,18 @@ class PlatformActionsSection(BaseSection):
 
     def _build(self, exclude_names: Optional[list] = None, hidden: Optional[Iterable[str]] = None) -> str:
         from modules.tools.discovery.action_registry import get_action_registry
-        from modules.tools.tool_router import _promotion_pins
 
-        registry = get_action_registry()
         # PRD-232 US-014: this is the UNNARROWED catalog, paired with the unnarrowed
         # platform_execute enum (all eligible actions EXCEPT the first-class pins).
         # The config PINS attach as their own first-class OpenAI schemas (self-
         # documenting), so keep them OUT here. But every OTHER promoted action now
         # lives in the dispatcher enum — so it MUST be documented here, or the model
         # sees a bare enum name with no description/params (the "reachable like any
-        # action" contract). So: document all eligible actions EXCEPT the pins.
-        # PRD-143: su tier pinned out explicitly (fail-closed).
-        catalog_excludes = list(exclude_names or ()) + sorted(_promotion_pins())
-        catalog: str = registry.build_prompt_summary(
-            exclude_promoted=False,
-            exclude_admin=True,
-            include_super_admin=False,
-            exclude_names=catalog_excludes,
-            **_hidden_kwargs(hidden),
-        )
+        # action" contract).
+        registry = get_action_registry()
+        pins = _attached_pins(registry)
+        catalog = _catalog(registry, None, attached=pins,
+                           exclude_names=[*(exclude_names or ()), *sorted(pins)], hidden=hidden)
 
         if not catalog:
             logger.warning(
@@ -416,13 +441,17 @@ class PlatformActionsSection(BaseSection):
             )
 
             index = get_action_semantic_index()
+            registry = get_action_registry()
+            direct = _called_directly(registry)
+            stable = _tool_block_is_stable()
             top_k = self._top_k()
-            # PRD-143: Auto context path — su tier pinned out explicitly.
+            # PRD-143: Auto context path — su tier pinned out explicitly. An attached pin
+            # describes itself, so the places it takes in the ranking go to the next actions.
             ranked = await index.rank_actions(
                 query,
-                top_k=top_k,
+                top_k=top_k + len(direct) if stable else top_k,
                 exclude_admin=True,
-                exclude_promoted=True,
+                exclude_promoted=not stable,
                 include_super_admin=False,
                 workspace_id=workspace_id,
                 **_hidden_kwargs(hidden),
@@ -435,16 +464,10 @@ class PlatformActionsSection(BaseSection):
                 return None
 
             # F380: a brief for a social post always shows the actions that make one.
-            top_names = with_socials_actions(query, [name for name, _score in ranked], hidden)
-            registry = get_action_registry()
-            catalog = registry.build_filtered_prompt_summary(
-                top_names,
-                exclude_admin=True,
-                exclude_promoted=True,
-                include_super_admin=False,
-                exclude_names=exclude_names,
-                **_hidden_kwargs(hidden),
-            )
+            top_names = with_socials_actions(
+                query, [name for name, _score in ranked if name not in direct][:top_k], hidden)
+            catalog = _catalog(registry, top_names, attached=direct,
+                               exclude_names=[*(exclude_names or ()), *sorted(direct)], hidden=hidden)
             if not catalog:
                 return None
 

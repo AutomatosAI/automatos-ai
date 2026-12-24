@@ -78,9 +78,6 @@ async def test_j2_chat_reasoning_entry_routes_message():
     from consumers.chatbot.auto import Action, AutoBrain, Complexity
 
     brain = AutoBrain(db=MagicMock(), workspace_id="ws-golden")
-    brain._redis = None
-    brain._cache_lookup = lambda *a, **k: None
-    brain._cache_store = lambda *a, **k: None
 
     greeting = await brain.assess("hey there")
     assert greeting.complexity is Complexity.ATOM

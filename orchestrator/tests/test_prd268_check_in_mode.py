@@ -48,7 +48,6 @@ OTHER_MODES = {
     ContextMode.ROUTER: ("none", None),
     ContextMode.ORCHESTRATOR_STAGE: ("none", None),
     ContextMode.NL2SQL: ("none", None),
-    ContextMode.COORDINATOR: ("full", 131072),
     ContextMode.PLANNING: ("none", None),
 }
 

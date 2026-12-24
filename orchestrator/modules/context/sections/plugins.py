@@ -1,33 +1,38 @@
 """
 PluginsSection -- Plugin tier-1 summary and tier-2 content for the agent.
 
-Priority 5. Renders non-materialized plugin context so the LLM
-understands what plugin capabilities are available. Materialized
-plugins (those with ``materialized_skill_ids``) are handled by
-SkillsSection instead.
+Priority 5. Renders plugin context so the LLM understands what plugin
+capabilities are available. A plugin the agent holds whole as skills
+(``materialized_skill_ids``) is left to SkillsSection.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 from modules.context.sections.base import BaseSection, SectionContext
 
 logger = logging.getLogger(__name__)
 
 
-def _not_materialized(plugin_rows: list) -> list:
-    """The plugin rows whose skills are not materialized: only those bring prompt content."""
-    non_materialized = []
-    for row in plugin_rows:
-        _aap, plugin = (
-            row if isinstance(row, tuple) else (row, getattr(row, "plugin", row))
-        )
-        materialized_ids = getattr(plugin, "materialized_skill_ids", None) or []
-        if not materialized_ids:
-            non_materialized.append(row)
-    return non_materialized
+def _held_skill_ids(agent: Any) -> set[int]:
+    """The ids of the agent's active skills: the ones SkillsSection puts in the prompt."""
+    skills = getattr(agent, "skills", None) or []
+    return {skill.id for skill in skills if getattr(skill, "is_active", True)}
+
+
+def _not_held_as_skills(plugin_rows: Sequence[Any], agent: Any) -> list:
+    """The ``(assignment, plugin)`` rows whose content the agent does not already hold as skills.
+
+    A plugin can be assigned without its materialized skills being linked to the agent, or with
+    one of them detached or switched off since; the rest of its content then reaches the prompt
+    only from here, so a plugin is left out only when the agent holds every one of its skills."""
+    held = _held_skill_ids(agent)
+    return [
+        row for row in plugin_rows
+        if not row[1].materialized_skill_ids or not held.issuperset(row[1].materialized_skill_ids)
+    ]
 
 
 class PluginsSection(BaseSection):
@@ -37,8 +42,7 @@ class PluginsSection(BaseSection):
     - ``build_tier1_summary()`` -- lightweight overview (~200 tokens)
     - ``build_tier2_content()`` -- detailed content (~2000 tokens), awaited
 
-    Only includes non-materialized plugins (those without
-    ``materialized_skill_ids``).
+    Leaves out a plugin whose materialized skills the agent holds, every one.
     """
 
     name: str = "plugins"
@@ -76,6 +80,7 @@ class PluginsSection(BaseSection):
         if not agent_id:
             return ""
 
+        from core.security.surface import keyed_turn
         from core.services.plugin_context_service import PluginContextService
 
         plugin_svc = PluginContextService(db)
@@ -83,19 +88,20 @@ class PluginsSection(BaseSection):
         if not plugin_rows:
             return ""
 
-        non_materialized = _not_materialized(plugin_rows)
-        if not non_materialized:
+        # A widget's or a server key's turn is shown no skills, so nothing is said twice there.
+        shown = plugin_rows if keyed_turn() else _not_held_as_skills(plugin_rows, agent)
+        if not shown:
             return ""
 
         parts: list[str] = []
 
-        tier1 = plugin_svc.build_tier1_summary(non_materialized)
+        tier1 = plugin_svc.build_tier1_summary(shown)
         if tier1:
             parts.append(tier1)
 
         task_context = ctx.task_description or ""
         tier2 = await plugin_svc.build_tier2_content(
-            non_materialized, task_context=task_context
+            shown, task_context=task_context
         )
         if tier2:
             parts.append(tier2)

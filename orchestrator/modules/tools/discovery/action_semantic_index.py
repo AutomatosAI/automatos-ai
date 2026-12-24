@@ -43,10 +43,15 @@ def rank_actions_scope():
     """Open a per-request rank_actions memo for the duration of the block.
 
     Sync context manager (setting a ContextVar needs no await) that wraps an
-    async body: ``with rank_actions_scope(): ... await build ...``. Nesting is
-    safe — each entry installs a fresh dict and the token restores the previous
-    on exit. asyncio.gather child tasks copy the context, so sections rendered
-    concurrently share the one dict."""
+    async body: ``with rank_actions_scope(): ... await build ...``. A scope opened
+    inside another one joins it, so a turn that opens one around its tool load and
+    its prompt build ranks once for both; the outermost scope owns the memo and
+    drops it. asyncio.gather child tasks copy the context, so sections rendered
+    concurrently share the one dict. An async generator must not yield inside the
+    block: the token can only be reset in the context that set it."""
+    if _rank_scope.get() is not None:
+        yield
+        return
     token = _rank_scope.set({})
     try:
         yield
@@ -120,7 +125,9 @@ class ActionSemanticIndex:
         self._embedding_manager = create_embedding_manager()
         self._cache = get_cache_service()
         self._registry = get_action_registry()
-        self._action_embeddings: Dict[str, List[float]] = {}
+        # float32 arrays: a vector held as a Python float list takes about eight times
+        # the memory and had to be converted again for every ranking.
+        self._action_embeddings: Dict[str, np.ndarray] = {}
         self._indexed: bool = False
         # PRD-232 US-006: corpus content hash the per-process dict was built
         # under. When the seeded utterance corpus changes (a deploy swaps the
@@ -291,7 +298,7 @@ class ActionSemanticIndex:
             for name, text in text_by_name.items():
                 vec = cached.get(text) or new_embeddings.get(text)
                 if vec is not None:
-                    self._action_embeddings[name] = vec
+                    self._action_embeddings[name] = np.asarray(vec, dtype=np.float32)
             if not self._indexed:
                 logger.info("ActionSemanticIndex: indexed %d actions", len(self._action_embeddings))
                 self._indexed = True
@@ -610,7 +617,7 @@ class ActionSemanticIndex:
 
         The candidate set is the widest su-gated view (exclude_admin=False,
         exclude_promoted=False) so a single computation serves every per-call
-        slice. Ranks the full eligible set (≤ ~110 actions, sub-ms) — no
+        slice. Ranks the full eligible set — no
         pre-scoring truncation, matching the PRD-138 Appendix A baselines.
 
         #927: the index build waits within the same budget as the query embed,

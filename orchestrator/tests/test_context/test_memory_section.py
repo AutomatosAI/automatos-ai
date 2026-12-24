@@ -143,7 +143,42 @@ class TestMemorySectionAttributes:
         assert memory.priority == 6
 
     def test_max_tokens(self, memory):
-        assert memory.max_tokens == 1500
+        """The setting bounds what is remembered; the platform's words around it come on top."""
+        assert memory.remembered_max_tokens == 1500
+        assert memory.max_tokens > 1500
+        assert memory.max_tokens < 1500 + 600
+
+    def test_no_cap_stays_no_cap(self, monkeypatch):
+        monkeypatch.setattr("config.config.MEMORY_SECTION_MAX_TOKENS", 0)
+        assert MemorySection().max_tokens == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("memory_off", [False, True])
+    async def test_a_full_block_keeps_its_last_line(self, memory, monkeypatch, memory_off):
+        """The rule and the memory-off note are put around the recalled text after it is cut to its
+        cap. The budget then cut the whole block to that same cap, from its end."""
+        from core.context_guard import count_tokens, truncate_to_token_budget
+        from modules.context.budget import RenderedSection, TokenBudget, TokenBudgetManager
+        from modules.context.remembered_figures import REMEMBERED_RULE
+        from modules.context.sections.memory import _MEMORY_OFF_BLOCK
+
+        monkeypatch.setattr("modules.context.sections.memory.memory_off_note",
+                            AsyncMock(return_value=_MEMORY_OFF_BLOCK if memory_off else ""))
+        heading = "## What You Know About This User\n\n"
+        full = truncate_to_token_budget(heading + "- likes the window seat\n" * 1000, 1450, suffix="")
+        ctx = _ctx(query="what do you know about me")
+        with patch.object(memory, "_try_context_router", return_value=None), \
+                patch.object(memory, "_build_from_smart_memory", return_value=full):
+            rendered = await memory.render(ctx)
+
+        section = RenderedSection(name=memory.name, priority=memory.priority, content=rendered,
+                                  token_estimate=count_tokens(rendered), max_tokens=memory.max_tokens)
+        budget = TokenBudget(total=100_000, reserved_for_response=0, reserved_for_messages=0)
+        [kept], _trimmed = TokenBudgetManager().allocate([section], budget)
+        assert kept.content == rendered
+        assert REMEMBERED_RULE in kept.content
+        assert full[len(heading):] in kept.content  # every remembered line, to the last
+        assert (_MEMORY_OFF_BLOCK in kept.content) is memory_off
 
 
 class TestMemorySectionExtractQuery:

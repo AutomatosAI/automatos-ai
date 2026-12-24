@@ -172,8 +172,7 @@ def test_the_rule_is_the_last_block_of_a_new_prompt():
 
 def test_machine_read_stages_carry_no_rule_and_agent_modes_do():
     db = _db(workspace=WORKSPACE)
-    for mode in (ContextMode.ROUTER, ContextMode.NL2SQL, ContextMode.PLANNING, ContextMode.COORDINATOR,
-                 ContextMode.ORCHESTRATOR_STAGE):
+    for mode in (ContextMode.ROUTER, ContextMode.NL2SQL, ContextMode.PLANNING, ContextMode.ORCHESTRATOR_STAGE):
         assert with_rule_for_mode("SQL only.", mode, db, WORKSPACE_ID, False) == "SQL only."
     for mode in (ContextMode.CHATBOT, ContextMode.TASK_EXECUTION, ContextMode.HEARTBEAT_AGENT,
                  ContextMode.HEARTBEAT_ORCHESTRATOR, ContextMode.RECIPE, "task_execution"):

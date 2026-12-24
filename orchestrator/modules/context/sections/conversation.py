@@ -122,7 +122,9 @@ class ConversationSection(BaseSection):
     ) -> list[dict[str, str]]:
         """Drop oldest messages until total fits within *budget_tokens*.
 
-        The most recent messages are preserved (trimming from the front).
+        The most recent messages are preserved (trimming from the front), and the
+        last one always is: it is what the person has just asked. When it alone is
+        over the budget, the context guard decides what becomes of the request.
         """
         total = sum(
             count_tokens(m.get("content", "")) + _MESSAGE_OVERHEAD_TOKENS
@@ -134,7 +136,7 @@ class ConversationSection(BaseSection):
 
         # Walk from oldest to newest, dropping until within budget.
         trimmed: list[dict[str, str]] = list(messages)
-        while trimmed and total > budget_tokens:
+        while len(trimmed) > 1 and total > budget_tokens:
             dropped = trimmed.pop(0)
             total -= (
                 count_tokens(dropped.get("content", ""))

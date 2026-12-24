@@ -22,11 +22,12 @@ room answers as an unknown chat does), and its title never numbers a new chat's.
 list and search, by membership, on ``/api/rooms``.
 """
 
+import itertools
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, desc, or_, text
+from sqlalchemy import and_, desc, or_, select, text
 from sqlalchemy.orm import Query, Session
 
 from core.models import Chat
@@ -65,7 +66,7 @@ _SEARCH = text("""
     ORDER BY m.created_at DESC
     LIMIT :lim
 """)
-_TITLE_TAKEN = text("SELECT 1 FROM chats WHERE user_id = :user_id AND title = :title AND kind <> :room LIMIT 1")
+_FIRST_TITLE_NUMBER = 2  # the second chat called "Standup" is "Standup (2)"
 
 
 class ChatCursorNotFound(LookupError):
@@ -100,11 +101,14 @@ def _after(cursor: Chat):
     )
 
 
+def _literally(words: str) -> str:
+    """``words`` in a LIKE pattern, taken as they are: ``%``, ``_`` and a backslash match only themselves."""
+    return words.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2).replace("%", r"\%").replace("_", r"\_")
+
+
 def _holding(words: str):
-    """The filter for the chats whose title or messages hold ``words`` (any case). The words are taken
-    as they are: ``%``, ``_`` and a backslash match only themselves."""
-    literal = words.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2).replace("%", r"\%").replace("_", r"\_")
-    pattern = f"%{literal}%"
+    """The filter for the chats whose title or messages hold ``words`` (any case)."""
+    pattern = f"%{_literally(words)}%"
     return or_(Chat.title.ilike(pattern, escape=_LIKE_ESCAPE), _SAID_IN_CHAT.bindparams(said=pattern))
 
 
@@ -146,9 +150,22 @@ def history_row(chat: Chat, preview: Optional[str]) -> Dict[str, Any]:
     }
 
 
-def title_taken(db: Session, user_id: int, title: str) -> bool:
-    """Whether one of the user's own chats (in any workspace, as titles always were) has ``title``."""
-    return db.execute(_TITLE_TAKEN, {"user_id": user_id, "title": title, "room": CHAT_KIND_ROOM}).fetchone() is not None
+def free_title(db: Session, user_id: int, base: str) -> str:
+    """``base``, or ``base (N)`` with the smallest free number when one of the user's own chats (in any
+    workspace, as titles always were) is called that already. One read, however many chats start with the
+    same words. A room's title is not its creator's, so it takes none."""
+    numbered = f"{_literally(base)} (%)"
+    taken = frozenset(db.execute(
+        select(Chat.title).where(
+            Chat.user_id == user_id,
+            Chat.kind != CHAT_KIND_ROOM,
+            or_(Chat.title == base, Chat.title.like(numbered, escape=_LIKE_ESCAPE)),
+        )
+    ).scalars())
+    if base not in taken:
+        return base
+    titles = (f"{base} ({number})" for number in itertools.count(_FIRST_TITLE_NUMBER))
+    return next(title for title in titles if title not in taken)
 
 
 def _search_row(row: Any) -> Dict[str, Any]:

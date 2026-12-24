@@ -7,7 +7,7 @@ runs the engine as a shadow beside every tier without changing a verdict, and
 as Tier 2.5 in live mode only above the confidence floor.
 
 PURE tests: HTTP through ``httpx.MockTransport``, the LLM through a fake
-manager, AutoBrain over a fake session with the cache and Tier 3 stubbed.
+manager, AutoBrain over a fake session with Tier 3 stubbed.
 """
 from __future__ import annotations
 
@@ -591,9 +591,6 @@ TIER3 = ComplexityAssessment(
 @pytest.fixture
 def brain(monkeypatch):
     b = AutoBrain(_Session([JIM]), WS)
-    monkeypatch.setattr(b, "_cache_lookup", lambda m: None)
-    stored = []
-    monkeypatch.setattr(b, "_cache_store", lambda m, a: stored.append(a))
     monkeypatch.setattr(b, "_onboarding_active", lambda: False)
     tier3_calls = []
 
@@ -602,7 +599,7 @@ def brain(monkeypatch):
         return TIER3
 
     monkeypatch.setattr(b, "_llm_classify", fake_tier3)
-    b._test_stored, b._test_tier3 = stored, tier3_calls  # type: ignore[attr-defined]
+    b._test_tier3 = tier3_calls  # type: ignore[attr-defined]
     return b
 
 
@@ -747,7 +744,6 @@ async def test_live_mode_replaces_tier3_above_the_floor(brain, monkeypatch, tmp_
     assert verdict.complexity == Complexity.ATOM and verdict.action == Action.RESPOND
     assert verdict.confidence == pytest.approx(0.92) and verdict.tool_hints == []
     assert "fake/fake-1" in verdict.reasoning
-    assert brain._test_stored == [verdict]  # cached like a Tier-3 verdict
     assert _shadow_rows(tmp_path) == []  # live mode writes no shadow rows
 
 

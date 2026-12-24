@@ -372,7 +372,6 @@ def _smart_memory(service):
 
 async def _every_write(plane, db, manager):
     """Each memory write a chat turn can make, from where the turn makes it."""
-    from core.context_guard import ContextGuard
     from modules.memory.memory_tool import DurableMemoryStoreBackend, MemoryToolBackend
     from modules.memory.tool_outcome_capture import capture_tool_outcome, write_tool_outcome
     from modules.tools.discovery.handlers_workspace import checkpoint_thread, store_memory
@@ -388,7 +387,6 @@ async def _every_write(plane, db, manager):
                              service=service)
     capture_tool_outcome(tool_name="composio_execute", parameters={"action": "EVERY_WRITE_PROBE"},
                          result={"success": False, "error": "every-write probe"}, workspace_id=WS, agent_id=42)
-    await ContextGuard.__new__(ContextGuard)._flush_to_memory("Earlier: the exam is in June.", WS, 42)
     await store_memory(None, WS, {"content": FACT})
     await MemoryToolBackend(DurableMemoryStoreBackend(service), WS).handle(
         {"command": "create", "path": "/memories/plan.md", "file_text": "Week 1"})

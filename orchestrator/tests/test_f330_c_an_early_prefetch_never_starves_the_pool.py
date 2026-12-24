@@ -144,7 +144,7 @@ def _in_place(monkeypatch, engine):
 def test_with_a_connection_to_spare_the_early_prefetch_finds_the_passages_and_the_loop_keeps_running(
         two_connections, monkeypatch):
     in_place = _in_place(monkeypatch, two_connections)
-    monkeypatch.setattr(el, "pool_has_room", lambda: True)        # two connections is no room by the guard's count
+    monkeypatch.setattr(el, "pool_has_room", lambda *_need: True)        # two connections is no room by the guard's count
     with Session(two_connections) as turn:
         turn.execute(text("SELECT 1")).all()                      # the turn's opening reads: it holds a connection
         chat, counted = _chat(monkeypatch, two_connections, turn)
@@ -172,7 +172,7 @@ def test_with_a_connection_to_spare_the_early_prefetch_finds_the_passages_and_th
 def test_with_no_connection_to_spare_the_early_count_fails_off_the_loop_and_the_turn_searches_in_place(
         one_connection, monkeypatch):
     in_place = _in_place(monkeypatch, one_connection)
-    monkeypatch.setattr(el, "pool_has_room", lambda: True)        # the guard bypassed on purpose
+    monkeypatch.setattr(el, "pool_has_room", lambda *_need: True)        # the guard bypassed on purpose
     with Session(one_connection) as turn:
         turn.execute(text("SELECT 1")).all()                      # the turn holds the pool's only connection
         chat, counted = _chat(monkeypatch, one_connection, turn)

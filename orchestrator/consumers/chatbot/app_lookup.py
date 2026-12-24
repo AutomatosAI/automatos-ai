@@ -11,7 +11,8 @@ They are two things here:
   tool hints, and needs nothing from the turn's prompt. Each lookup still runs on the Composio
   lookup threads with a session of its own (``core.composio.off_loop``).
 * ``apply_app_lookup`` only merges: it rebuilds the tool list and puts one system message at
-  index 2, the statements ``_inject_composio_tools`` held, in the same order.
+  index 2, the statements ``_inject_composio_tools`` held, in the same order. The found tools go in
+  by name.
 
 Nothing a turn is given changes. The split exists so the lookup can be started before the
 prompt is built (D-2) while the merge stays where it is.
@@ -90,6 +91,13 @@ async def look_up_apps(agent_id: int, workspace_id: Any, latest_text: str, tool_
         return AppLookup(found=found, failed=True)
 
 
+def _by_name(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The found tools in the order of their names, a new list. The search answers in an order of its
+    own, and the tools stand before the prompt in the request: the same ones in another order make the
+    provider read the whole prompt again instead of its cached copy."""
+    return sorted(tools, key=lambda tool: str((tool.get("function") or {}).get("name") or ""))
+
+
 def apply_app_lookup(llm_messages: List[Dict[str, Any]], use_tools: Optional[List[Dict[str, Any]]],
                      lookup: AppLookup, agent_id: int) -> Optional[List[Dict[str, Any]]]:
     """Put what the lookup found into the turn: the typed per-action tools in place of the
@@ -100,13 +108,14 @@ def apply_app_lookup(llm_messages: List[Dict[str, Any]], use_tools: Optional[Lis
     try:
         found = lookup.found
         if found and found.tools:
+            typed_tools = _by_name(found.tools)
             if use_tools:
                 use_tools = [
                     t for t in use_tools
                     if t.get("function", {}).get("name") != COMPOSIO_EXECUTE
-                ] + found.tools
+                ] + typed_tools
             else:
-                use_tools = found.tools
+                use_tools = typed_tools
             from api.recipe_executor import _composio_scope_message
 
             llm_messages.insert(SCOPE_MESSAGE_INDEX, {
