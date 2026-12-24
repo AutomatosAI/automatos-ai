@@ -110,8 +110,8 @@ def test_the_providers_status_is_read_from_its_message_as_before():
     assert provider_status(VECTOR["provider_error"]) == "401"
     assert provider_status("the provider said no (HTTP 401)") is None and provider_status(None) is None
     assert plain_failure(VECTOR["provider_error"]) == (
-        "The AI provider rejected its API key (HTTP 401), so this stopped. "
-        "Check the provider's key in Settings, then run it again.")
+        "The AI provider refused the request (HTTP 401), so this stopped. "
+        "Run it again; if it keeps happening, check the agent's model in Settings.")
 
 
 # ── The copy ────────────────────────────────────────────────────────────────

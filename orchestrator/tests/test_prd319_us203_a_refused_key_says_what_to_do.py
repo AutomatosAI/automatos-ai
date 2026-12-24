@@ -49,12 +49,10 @@ def test_chat_a_ticket_and_a_run_give_the_same_reason(status, reason):
     said = describe_turn_error(_refusal(status), agent_name="Auto").message
     assert f"the AI provider {reason}" in said and "ask again" in said.lower() and _clean(said), said
 
-    for run in (plain_failure(_refusal(status)), plain_failure(str(_refusal(status))), plain_failure(_wrapped(status))):
+    for run in (plain_failure(_refusal(status)), plain_failure(_refusal(status), scheduled=True)):
         assert run.startswith(f"The AI provider {reason} (HTTP {status}), so this stopped."), run
         assert "run it again" in run.lower() and "ask again" not in run.lower() and _clean(run), run
 
-    wrapped = describe_turn_error(RuntimeError(_wrapped(status)), agent_name="Auto").message
-    assert f"the AI provider {reason}" in wrapped and _clean(wrapped), wrapped
 
 
 def test_a_credit_refusal_says_the_credit_ran_out_on_both_and_still_counts_as_one():
@@ -88,3 +86,40 @@ def test_no_sentence_about_a_failed_turn_or_run_names_a_log():
 
     for sentence in (str(UNFINISHED.message), INTERNAL_ERROR_TEXT, plain_failure(_refusal(418))):
         assert "log" not in sentence.lower(), sentence
+
+
+# ── another service's refusal is not the model key's ────────────────────────
+
+
+def _shop_refusal(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://shop.example/admin/orders.json")
+    response = httpx.Response(status, request=request)
+    return httpx.HTTPStatusError(f"Client error '{status}' for url '{request.url}'", request=request,
+                                 response=response)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_another_services_refusal_never_sends_the_person_to_the_model_key(status):
+    shop = _shop_refusal(status)
+    assert plain_failure(shop, provider="openrouter") == str(shop)
+
+    said = describe_turn_error(shop, agent_name="Auto", provider="openrouter").message
+    assert said == (f"Auto could not finish this reply: another service it called answered with an error "
+                    f"(HTTP {status}). Ask again.")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_status_nothing_ties_to_the_provider_names_no_key(status):
+    for run in (plain_failure(_wrapped(status)), plain_failure(RuntimeError(_wrapped(status)), provider="openrouter")):
+        assert run == (f"The AI provider refused the request (HTTP {status}), so this stopped. "
+                       "Run it again; if it keeps happening, check the agent's model in Settings."), run
+    said = describe_turn_error(RuntimeError(_wrapped(status)), agent_name="Auto").message
+    assert "key" not in said.lower() and "refused the request" in said and _clean(said), said
+
+
+def test_a_wrapper_raised_from_the_providers_error_still_names_the_key():
+    wrapper = RuntimeError(_wrapped(401))
+    wrapper.__cause__ = _refusal(401)
+
+    assert "rejected its API key" in plain_failure(wrapper)
+    assert "rejected its API key" in describe_turn_error(wrapper, agent_name="Auto").message

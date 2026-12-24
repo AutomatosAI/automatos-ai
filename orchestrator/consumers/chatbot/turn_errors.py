@@ -16,6 +16,7 @@ from typing import Any, Optional
 from core.llm.credit import is_out_of_credit, provider_status
 from core.llm.no_key import NO_KEY_LEAD
 from core.llm.provider_reasons import ASK_AGAIN, RATE_LIMITED_STATUS, provider_reason, sdk_status, what_to_do
+from core.llm.provider_reasons import from_model_provider
 from core.llm.provider_reasons import runtime_provider as runtime_provider  # the chat service's, with the error
 from core.security.surface import widget_turn
 from services.budgets.errors import VISITOR_MESSAGE, is_spending_stop
@@ -98,7 +99,7 @@ def _short(text: str) -> str:
     return text if len(text) <= RAW_MESSAGE_CHARS else text[:RAW_MESSAGE_CHARS].rstrip() + "…"
 
 
-def _provider_error(status: int, text: str, who: str, provider: Any = None) -> TurnError:
+def _provider_error(status: int, text: str, who: str, provider: Any = None, known: bool = True) -> TurnError:
     """What an AI provider's HTTP error means for the owner: the reason a ticket or a run gives too
     (``core.llm.provider_reasons``), ending "ask again"."""
     head = f"{who} could not finish this reply:"
@@ -108,8 +109,27 @@ def _provider_error(status: int, text: str, who: str, provider: Any = None) -> T
                                                "for the model calls is out of credits). Top up the provider account, "
                                                "then ask again.")
     code = CODE_RATE_LIMITED if status == RATE_LIMITED_STATUS else CODE_PROVIDER_FAILED
-    reason = provider_reason(status, provider=provider, text=text)
-    return TurnError(code, f"{head} {reason}. {what_to_do(status, ASK_AGAIN, text=text)}")
+    reason = provider_reason(status, provider=provider, text=text, known=known)
+    return TurnError(code, f"{head} {reason}. {what_to_do(status, ASK_AGAIN, text=text, known=known)}")
+
+
+def _status_error(exc: BaseException, text: str, who: str, provider: Any) -> Optional[TurnError]:
+    """The sentence for an HTTP status in ``exc``, or None when it carries none."""
+    # F197 (night 6): the provider's credit refusal often arrives wrapped in another
+    # error ("Task execution failed after 2 attempts: Error code: 402 - {...}"), so
+    # the chat showed the raw 402. It reads as the provider's own 402 now.
+    if is_out_of_credit(text):
+        return _provider_error(CREDIT_REFUSED_STATUS, text, who)
+    # A status may also be inside a wrapper: "failed after 2 attempts: Error code: …".
+    status = sdk_status(exc) or provider_status(text)
+    if status:
+        return _provider_error(int(status), text, who, provider, from_model_provider(exc))
+    # A shop or a connected app, not the model's provider: its address stays off the screen.
+    other = getattr(getattr(exc, "response", None), "status_code", None)
+    if type(exc).__module__.split(".")[0] == "httpx" and isinstance(other, int):
+        return TurnError(CODE_TURN_FAILED, f"{who} could not finish this reply: another service it called "
+                                           f"answered with an error (HTTP {other}). Ask again.")
+    return None
 
 
 def _no_key_error(text: str, who: str) -> Optional[TurnError]:
@@ -153,11 +173,5 @@ def describe_turn_error(exc: BaseException, *, agent_name: Optional[str] = None,
             CODE_ACTIVATION_FAILED,
             f"{who} could not be started — check its model and provider key in the agent's Model tab.",
         )
-    # F197 (night 6): the provider's credit refusal often arrives wrapped in another
-    # error ("Task execution failed after 2 attempts: Error code: 402 - {...}"), so
-    # the chat showed the raw 402. It reads as the provider's own 402 now.
-    # A status may also be inside a wrapper: "failed after 2 attempts: Error code: …".
-    status = CREDIT_REFUSED_STATUS if is_out_of_credit(text) else sdk_status(exc) or provider_status(text)
-    if status:
-        return _provider_error(int(status), text, who, provider)
-    return TurnError(CODE_TURN_FAILED, f"{who} could not finish this reply: {_short(text)}")
+    unfinished = TurnError(CODE_TURN_FAILED, f"{who} could not finish this reply: {_short(text)}")
+    return _status_error(exc, text, who, provider) or unfinished

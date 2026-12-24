@@ -38,7 +38,7 @@ import re
 import threading
 from typing import Any, Dict, List, Optional, Set
 
-from core.llm.provider_reasons import run_failure, sdk_status
+from core.llm.provider_reasons import from_model_provider, run_failure, sdk_status
 from core.llm.provider_reasons import runtime_provider as runtime_provider  # the agent factory's, with the words
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ def plain_failure(error: Any, *, scheduled: bool = False, provider: Any = None) 
         return OUT_OF_CREDIT_SCHEDULED_TEXT if scheduled else OUT_OF_CREDIT_TEXT
     status = sdk_status(error) or provider_status(text)
     if status:
-        return run_failure(int(status), provider=provider, text=text)
+        return run_failure(int(status), provider=provider, text=text, known=from_model_provider(error))
     return _ACCOUNT_ID.sub("user_…", text)
 
 
