@@ -10,12 +10,13 @@ Edition-neutral: nothing here reads config or the database.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
-from core.llm.credit import is_out_of_credit
+from core.llm.credit import is_out_of_credit, provider_status
 from core.llm.no_key import NO_KEY_LEAD
+from core.llm.provider_reasons import ASK_AGAIN, RATE_LIMITED_STATUS, provider_reason, sdk_status, what_to_do
+from core.llm.provider_reasons import runtime_provider as runtime_provider  # the chat service's, with the error
 from core.security.surface import widget_turn
 from services.budgets.errors import VISITOR_MESSAGE, is_spending_stop
 from services.credits.routing import CREDITS_EXHAUSTED_CODE, is_credit_stop
@@ -45,10 +46,6 @@ RAW_MESSAGE_CHARS = 200
 # SDK's text, "Error: Error code: 502 - {'error': {'message': 'Server tool
 # \"openrouter:web_search\" failed: upstream returned an invalid response', …".
 # It is said in plain words now; the raw text stays in the log.
-PROVIDER_SDK_MODULES = ("openai", "anthropic", "httpx")
-_STATUS_IN_TEXT = re.compile(r"^Error code: (\d{3})\b")
-_SERVER_TOOL = re.compile(r'Server tool \\?"[\w.-]+:(?P<tool>[\w.-]+)\\?" failed')
-ASK_AGAIN = "Nothing needs changing on your side; ask again in a minute."
 CREDIT_REFUSED_STATUS = 402
 
 
@@ -85,8 +82,7 @@ class TurnFailed(Exception):
 
 # The notes for a turn that ended with no reply and no note of its own (consumers.chatbot.turn_notes).
 STOPPED = TurnError(CODE_TURN_STOPPED, "This reply was stopped before it finished.")
-UNFINISHED = TurnError(CODE_TURN_FAILED, "This reply did not finish. Ask again; if it keeps happening, "
-                                         "the details are in the server log.")
+UNFINISHED = TurnError(CODE_TURN_FAILED, "This reply did not finish. Ask again.")
 
 
 def _who(agent_name: Optional[str]) -> str:
@@ -102,43 +98,18 @@ def _short(text: str) -> str:
     return text if len(text) <= RAW_MESSAGE_CHARS else text[:RAW_MESSAGE_CHARS].rstrip() + "…"
 
 
-def _provider_status(exc: BaseException) -> Optional[int]:
-    """The HTTP status an AI provider answered with, when ``exc`` is its SDK's
-    error (``openai.APIStatusError`` and kin); None for anything else."""
-    if type(exc).__module__.split(".")[0] not in PROVIDER_SDK_MODULES:
-        return None
-    status = getattr(exc, "status_code", None)
-    if not isinstance(status, int):
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-    if isinstance(status, int):
-        return status
-    match = _STATUS_IN_TEXT.match(str(exc) or "")
-    return int(match.group(1)) if match else None
-
-
-def _provider_error(status: int, text: str, who: str) -> TurnError:
-    """What an AI provider's HTTP error means for the owner, in one sentence."""
+def _provider_error(status: int, text: str, who: str, provider: Any = None) -> TurnError:
+    """What an AI provider's HTTP error means for the owner: the reason a ticket or a run gives too
+    (``core.llm.provider_reasons``), ending "ask again"."""
     head = f"{who} could not finish this reply:"
-    server_tool = _SERVER_TOOL.search(text)
-    if server_tool:
-        tool = server_tool.group("tool").replace("_", " ")
-        return TurnError(CODE_PROVIDER_FAILED, f"{head} the AI provider's {tool} failed on its side. {ASK_AGAIN}")
-    if status == 402:
+    if status == CREDIT_REFUSED_STATUS:
         # F244: whose credit, so it is never read as a customer's or a supplier's.
         return TurnError(CODE_PROVIDER_FAILED, f"{head} your AI credit ran out (the AI provider account that pays "
                                                "for the model calls is out of credits). Top up the provider account, "
                                                "then ask again.")
-    if status in (401, 403):
-        return TurnError(CODE_PROVIDER_FAILED, f"{head} the AI provider rejected its API key. Check the provider's "
-                                               "key in Settings, then ask again.")
-    if status == 429:
-        return TurnError(CODE_RATE_LIMITED, f"{who} is rate-limited by the AI provider right now. Ask again in a minute.")
-    if status in (408, 504):
-        return TurnError(CODE_PROVIDER_FAILED, f"{head} the AI provider took too long to answer. {ASK_AGAIN}")
-    if status >= 500:
-        return TurnError(CODE_PROVIDER_FAILED, f"{head} the AI provider had a problem on its side. {ASK_AGAIN}")
-    return TurnError(CODE_PROVIDER_FAILED, f"{head} the AI provider refused the request. Ask again; if it keeps "
-                                           "happening, the details are in the server log.")
+    code = CODE_RATE_LIMITED if status == RATE_LIMITED_STATUS else CODE_PROVIDER_FAILED
+    reason = provider_reason(status, provider=provider, text=text)
+    return TurnError(code, f"{head} {reason}. {what_to_do(status, ASK_AGAIN, text=text)}")
 
 
 def _no_key_error(text: str, who: str) -> Optional[TurnError]:
@@ -152,7 +123,7 @@ def _no_key_error(text: str, who: str) -> Optional[TurnError]:
     return None
 
 
-def describe_turn_error(exc: BaseException, *, agent_name: Optional[str] = None) -> TurnError:
+def describe_turn_error(exc: BaseException, *, agent_name: Optional[str] = None, provider: Any = None) -> TurnError:
     """One plain sentence + a code for an exception a chat turn raised."""
     if isinstance(exc, TurnFailed):
         return exc.error
@@ -185,9 +156,8 @@ def describe_turn_error(exc: BaseException, *, agent_name: Optional[str] = None)
     # F197 (night 6): the provider's credit refusal often arrives wrapped in another
     # error ("Task execution failed after 2 attempts: Error code: 402 - {...}"), so
     # the chat showed the raw 402. It reads as the provider's own 402 now.
-    if is_out_of_credit(text):
-        return _provider_error(CREDIT_REFUSED_STATUS, text, who)
-    status = _provider_status(exc)
-    if status is not None:
-        return _provider_error(status, text, who)
+    # A status may also be inside a wrapper: "failed after 2 attempts: Error code: …".
+    status = CREDIT_REFUSED_STATUS if is_out_of_credit(text) else sdk_status(exc) or provider_status(text)
+    if status:
+        return _provider_error(int(status), text, who, provider)
     return TurnError(CODE_TURN_FAILED, f"{who} could not finish this reply: {_short(text)}")

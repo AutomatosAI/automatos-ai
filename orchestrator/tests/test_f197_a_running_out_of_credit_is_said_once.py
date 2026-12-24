@@ -81,7 +81,8 @@ def test_another_provider_refusal_gives_its_status_not_its_payload():
     from core.llm.credit import plain_failure
 
     said = plain_failure("Error code: 500 - {'error': {'message': 'upstream', 'user_id': 'user_2mYFakeAccount0000'}}")
-    assert said == "The AI provider refused the request (HTTP 500), so this stopped. The details are in the server log."
+    assert said == ("The AI provider had a problem on its side (HTTP 500), so this stopped. "
+                    "Nothing needs changing on your side; run it again in a minute.")
     assert plain_failure("the file was not found for user_2mYFakeAccount0000") == "the file was not found for user_…"
 
 

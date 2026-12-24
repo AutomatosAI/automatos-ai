@@ -65,7 +65,7 @@ RUN_STOPPED_TEXT = (
 )
 INTERNAL_ERROR_TEXT = (
     "The run stopped on an internal error, so nothing after it ran. "
-    "The details are in the server log."
+    "Run it again."
 )
 # F155: a Claude Code session's tools are not the widget key's, so a run a
 # widget turn started never files a session ticket.
