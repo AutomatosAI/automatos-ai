@@ -78,7 +78,8 @@ def _paid_for(db: Any, workspace_id: Any) -> bool:
     from services.credits.routing import background_allowed
 
     try:
-        return background_allowed(db, workspace_id)
+        with db.begin_nested():  # a refused statement is taken back alone, and the page goes on reading
+            return background_allowed(db, workspace_id)
     except Exception:  # noqa: BLE001 — as the timers do: a check that fails does not stop the work
         logger.warning("[schedule-state] credit check failed for workspace %s", workspace_id, exc_info=True)
         return True

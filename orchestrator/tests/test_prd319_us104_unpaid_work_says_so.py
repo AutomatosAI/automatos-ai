@@ -152,6 +152,62 @@ def test_a_recovery_that_cannot_mark_the_notice_read_still_lets_the_work_run(cre
     assert _on_the_loop(_scheduled_task, new_session, ws) is False
 
 
+def test_a_recovery_whose_write_failed_is_tried_again(credit, new_session, ws, monkeypatch):
+    from core.database import database
+
+    _on_the_loop(_playbook_timer, new_session, ws)
+    credit.allowed = True
+    with monkeypatch.context() as broken:
+        broken.setattr(database, "SessionLocal", lambda: (_ for _ in ()).throw(RuntimeError("no database")))
+        _on_the_loop(_playbook_timer, new_session, ws)
+    _on_the_loop(_playbook_timer, new_session, ws)
+    credit.allowed = False
+    _on_the_loop(_playbook_timer, new_session, ws)
+
+    assert len(_notices(new_session, ws)) == 2
+
+
+def test_a_worker_leaves_the_notice_to_the_one_already_sending_it_and_looks_again(
+    credit, new_session, ws, monkeypatch,
+):
+    from core.services.notification_dispatcher import NotificationDispatcher
+
+    real, other_worker = NotificationDispatcher.dispatch, set()
+
+    async def both_at_once(self, **notice):
+        mine, unpaid_work_notice._told = unpaid_work_notice._told, other_worker
+        monkeypatch.setattr(NotificationDispatcher, "dispatch", real)
+        other_worker.add(ws)
+        await unpaid_work_notice._send(ws)  # the other worker, before this one has written anything
+        unpaid_work_notice._told = mine
+        return await real(self, **notice)
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", both_at_once)
+    _on_the_loop(_playbook_timer, new_session, ws)
+
+    assert len(_notices(new_session, ws)) == 1
+    assert other_worker == set()  # it has not told the workspace, so its next refusal looks again
+
+
+def test_a_notice_written_after_the_recovery_does_not_hide_the_next_outage(credit, new_session, ws, monkeypatch):
+    from core.services.notification_dispatcher import NotificationDispatcher
+
+    real = NotificationDispatcher.dispatch
+
+    async def recovers_first(self, **notice):
+        monkeypatch.setattr(NotificationDispatcher, "dispatch", real)
+        credit.allowed = True
+        assert _playbook_timer(new_session, ws) is False
+        return await real(self, **notice)
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", recovers_first)
+    _on_the_loop(_playbook_timer, new_session, ws)
+    credit.allowed = False
+    _on_the_loop(_playbook_timer, new_session, ws)
+
+    assert len(_notices(new_session, ws)) == 2
+
+
 def test_a_local_install_never_sends_it(credit, new_session, ws, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 

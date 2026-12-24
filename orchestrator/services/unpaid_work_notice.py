@@ -34,6 +34,9 @@ _MARK_READ = text(
     "UPDATE notifications SET read_at = NOW() WHERE workspace_id = CAST(:ws AS uuid) AND event_type = :event "
     "AND read_at IS NULL AND dismissed_at IS NULL")
 
+# One sender for a workspace at a time, held until its notice is committed. It does not wait for another worker's.
+_SENDING = text("SELECT pg_try_advisory_xact_lock(hashtext(:event), hashtext(:ws))")
+
 # The workspaces already told of the outage they are in.
 _told: Set[str] = set()
 
@@ -49,14 +52,14 @@ def background_allowed_or_say(db: Any, workspace_id: Any) -> bool:
     allowed = background_allowed(db, workspace_id)
     if not allowed:
         _say_once(str(workspace_id))
-    elif str(workspace_id) in _told:  # any other allowed run costs nothing
+    elif str(workspace_id) in _told and _mark_read(str(workspace_id)):  # any other allowed run costs nothing
         _told.discard(str(workspace_id))
-        _mark_read(str(workspace_id))
     return allowed
 
 
-def _mark_read(workspace_id: str) -> None:
-    """The outage is over: its notice, if still unread, is marked read, in a session of its own."""
+def _mark_read(workspace_id: str) -> bool:
+    """The outage is over: its notice, if still unread, is marked read, in a session of its own. False when that
+    failed, for the next allowed check to try again."""
     try:
         from core.database.database import SessionLocal
 
@@ -64,10 +67,12 @@ def _mark_read(workspace_id: str) -> None:
         try:
             db.execute(_MARK_READ, {"ws": workspace_id, "event": EVENT_TYPE})
             db.commit()
+            return True
         finally:
             db.close()
     except Exception:  # noqa: BLE001 — a notice never stops or starts a run
         logger.exception("[unpaid-work] the notice for workspace %s was not marked read", workspace_id)
+        return False
 
 
 def _say_once(workspace_id: str) -> None:
@@ -94,6 +99,9 @@ async def _send(workspace_id: str) -> None:
 
         db = SessionLocal()
         try:
+            if not db.execute(_SENDING, {"ws": workspace_id, "event": EVENT_TYPE}).scalar():
+                _told.discard(workspace_id)  # another worker is sending it: look again at the next refusal
+                return
             if db.execute(_UNREAD, {"ws": workspace_id, "event": EVENT_TYPE}).first():
                 return
             sent = await NotificationDispatcher(db, workspace_id).dispatch(
@@ -103,7 +111,9 @@ async def _send(workspace_id: str) -> None:
             db.commit()
         finally:
             db.close()
-        if sent.get("undelivered"):
+        if workspace_id not in _told:  # the credit came back while this was being sent
+            _mark_read(workspace_id)
+        elif sent.get("undelivered"):
             _told.discard(workspace_id)
     except Exception:  # noqa: BLE001 — a notice never stops or starts a run
         _told.discard(workspace_id)
