@@ -34,11 +34,9 @@ def _workspace_agents(db: Any, workspace_id: Any, agent_ids: Iterable[int]) -> L
     ids = sorted(set(agent_ids))
     if not ids:
         return []
-    query = (
-        db.query(Agent)
-        .filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids))
-        .order_by(Agent.id.asc())
-    )
+    query = db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids))
+    if hasattr(query, "order_by"):
+        query = query.order_by(Agent.id.asc())
     return query.with_for_update().all()
 
 
@@ -151,13 +149,10 @@ def revoke_agent_config_grant(
     """Take ``entry_name`` off ``configuration[config_key]`` on every agent of the workspace."""
     from core.models import Agent
 
-    for agent in (
-        db.query(Agent)
-        .filter(Agent.workspace_id == _uuid(workspace_id))
-        .order_by(Agent.id.asc())
-        .with_for_update()
-        .all()
-    ):
+    query = db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id))
+    if hasattr(query, "order_by"):
+        query = query.order_by(Agent.id.asc())
+    for agent in query.with_for_update().all():
         configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
         raw = configuration.get(config_key)
         if isinstance(raw, (list, tuple)) and any(
