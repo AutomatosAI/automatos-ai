@@ -129,6 +129,7 @@
     {"match": "POST /api/agents/{agent_id}/add-skills", "action": "platform_assign_skill_to_agent"},
     {"match": "GET /api/agents/{agent_id}/assembled-context", "reason": "past-a-keys-reads"},
     {"match": "POST /api/agents/{agent_id}/execute", "action": "platform_create_task"},
+    {"match": "GET /api/agents/{agent_id}/integrations", "action": "platform_get_agent"},
     {"match": "GET /api/agents/{agent_id}/model-config", "action": "platform_get_agent"},
     {"match": "GET /api/agents/{agent_id}/skills", "action": "platform_get_agent"},
     {"match": "POST /api/agents/{agent_id}/skills", "action": "platform_assign_skill_to_agent"},

@@ -281,18 +281,30 @@ def completed_task_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
     return {int(row.agent_id): int(row.completed) for row in rows}
 
 
-def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
-    """Active tool assignments (agent_app_assignments), enriched from the Composio app cache, each
-    marked ``connected`` when the CALLER's workspace has the app connected (PRD-286 §4.2: the Tools
-    tab). ``connected`` is ``active_app_names(db, ctx.workspace_id)``, never the agent's own
-    workspace: a global agent has none. A list reads it once for every agent it builds."""
-    assignments = (
+def _build_agent_tools_and_mode(
+    agent: Agent, db: Session, connected: AbstractSet[str]
+) -> tuple[List[Dict[str, Any]], str]:
+    """Active tool assignments (agent_app_assignments) plus PRD-318 US-302.4 ``app_access_mode``
+    from a single query on ``agent_app_assignments`` (no extra round-trip per agent).
+
+    Active rows are enriched from the Composio app cache and marked ``connected`` when the
+    CALLER's workspace has the app connected (PRD-286 §4.2). Any EXTERNAL row (active or
+    inactive) means the agent was explicitly configured (``'selected'``); no EXTERNAL rows
+    means it inherits every connected app (``'all'``).
+    """
+    all_rows = (
         db.query(AgentAppAssignment)
-        .filter(AgentAppAssignment.agent_id == agent.id, AgentAppAssignment.is_active == True)
+        .filter(AgentAppAssignment.agent_id == agent.id)
         .all()
     )
+    has_external = any(
+        getattr(a, "app_type", "EXTERNAL") == "EXTERNAL" and str(getattr(a, "app_name", "") or "").strip()
+        for a in all_rows
+    )
+    mode = "selected" if has_external else "all"
+    assignments = [a for a in all_rows if getattr(a, "is_active", True)]
     if not assignments:
-        return []
+        return [], mode
     app_names = [a.app_name.upper() for a in assignments if a.app_name]
     cache = {
         a.app_name: a
@@ -315,6 +327,12 @@ def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[st
             "assigned_at": assignment.assigned_at,
             "connected": app_name in connected,
         })
+    return tools, mode
+
+
+def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
+    """Back-compat helper returning only the active tools list."""
+    tools, _ = _build_agent_tools_and_mode(agent, db, connected)
     return tools
 
 
@@ -362,9 +380,8 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
     # PRD-15: Debug logging for model_config
     logger.debug(f"Agent {agent.id} model_config: {getattr(agent, 'model_config', None)}")
 
-    tools = _build_agent_tools_list(agent, db, connected)
+    tools, mode = _build_agent_tools_and_mode(agent, db, connected)
     plugins = _build_agent_plugins_list(agent, db)
-    from core.composio.agent_apps import app_access_mode as _agent_app_access_mode
 
     configuration = _configuration_without_tags(agent)
 
@@ -391,7 +408,7 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
             updated_at=skill.updated_at
         ).model_dump() for skill in agent.skills] if agent.skills else [],
         tools=tools,
-        app_access_mode=_agent_app_access_mode(db, agent.id),
+        app_access_mode=mode,
         plugins=plugins,
         tags=_normalize_tags(agent.tags) if getattr(agent, 'tags', None) else [],
         created_at=agent.created_at,

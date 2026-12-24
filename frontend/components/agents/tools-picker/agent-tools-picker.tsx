@@ -176,7 +176,7 @@ function AppAccessModeControl({
         </span>
       </label>
       {showWarning && (
-        <p role="alert" className="rounded bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300" data-testid="narrow-access-warning">
+        <p role="alert" className="rounded bg-warning/10 px-2.5 py-1.5 text-xs text-warning" data-testid="narrow-access-warning">
           {NARROW_ACCESS_WARNING}
         </p>
       )}
