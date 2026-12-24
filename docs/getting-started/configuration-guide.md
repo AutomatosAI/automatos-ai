@@ -206,7 +206,6 @@ Operational parameters governing memory retention, context budgets, and backgrou
 | Parameter | Default Value | Description |
 |---|---|---|
 | `MEMORY_SESSION_TTL_SECONDS` | `86400` | Time-to-live for active L1 memory sessions (24 hours) [orchestrator/config.py:94-94]()|
-| `MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS` | `3600` | Consolidation window after `end_session()` is called (1 hour) [orchestrator/config.py:96-96]()|
 | `MEMORY_DECAY_RATE` | `0.004` | Hourly decay rate for archived L2 memories [orchestrator/config.py:115-115]()|
 | `MEMORY_PROMOTION_MIN_IMPORTANCE` | `0.7` | Minimum importance score to promote memories to L3 [orchestrator/config.py:126-126]()|
 

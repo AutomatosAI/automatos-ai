@@ -106,6 +106,16 @@ def _wrote(connection: Any) -> bool:
         return True
 
 
+def has_no_transaction(session: Any) -> bool:
+    """True when ``session`` has nothing open: it holds no connection and no unsaved change (an object
+    added to a session opens its transaction). False for anything that cannot say; never raises."""
+    try:
+        return session.in_transaction() is False
+    except Exception:  # noqa: BLE001 — cannot tell: treat it as in use
+        logger.debug("could not tell whether a session is in a transaction", exc_info=True)
+        return False
+
+
 def release_if_read_only(session: Any) -> bool:
     """End ``session``'s transaction if it has only read, returning its
     connection to the pool. True when released; never raises."""

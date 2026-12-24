@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import functools
 import uuid
+from contextlib import aclosing
 from typing import Any, AsyncGenerator, Callable, Mapping, Optional
 
 from modules.tools.execution.grill_me_card import GRILL_ME_CARD_PART  # stdlib only
@@ -110,8 +111,9 @@ def says_its_replys_id(turn: Stream) -> Stream:
         if chats is not None:
             chat.chat_service = _ReplyChats(chats, reply)
         try:
-            async for chunk in turn(chat, *args, **kwargs):
-                yield chunk
+            async with aclosing(turn(chat, *args, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
         finally:
             if handler is not None:
                 chat.streaming_handler = handler

@@ -227,7 +227,6 @@ def test_every_frame_that_opens_or_closes_an_assistant_message_says_ai_generated
     assert AI_GENERATED_FIELD == "ai_generated"
     assert _frame(handler.format_aisdk_chat_id("c-1")) == {"type": "chat-id", "chatId": "c-1", "ai_generated": True}
     assert _frame(handler.format_aisdk_finish()) == {"type": "finish", "finishReason": "stop", "ai_generated": True}
-    assert _frame(handler.format_done_with_metadata(stop_reason="end_turn"))["ai_generated"] is True
 
 
 def test_one_sse_message_read_back_as_the_web_chat_reads_it():

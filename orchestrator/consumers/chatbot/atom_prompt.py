@@ -7,11 +7,12 @@ home?") is exactly the kind of turn that takes this path.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, List, Optional
 
+from consumers.chatbot.together import together
 from core.services.prompt_contracts import fill_prompt
 from core.services.prompt_registry import live_prompt
 from modules.context.remembered_figures import labels_what_is_remembered  # F316 (night 9b)
@@ -30,12 +31,15 @@ def _last_user_text(messages: List[Dict[str, Any]]) -> Any:
 async def atom_memory_block(orchestrator: Any, messages: List[Dict[str, Any]], *, workspace_id: Any,
                             agent_id: Any, widget_mode: bool, viewer_subject_id: Any) -> str:
     """The owner's standing rules (PRD-256 FX-015: every turn, as the full path's section) and the
-    "What you remember about this user" block; "" when there is nothing to add."""
+    "What you remember about this user" block; "" when there is nothing to add. The two are read at the
+    same time: each reads the memory store on its own, neither the turn's database session."""
     from modules.context.sections.memory import standing_rules_block
 
-    rules = await standing_rules_block(workspace_id, viewer_subject_id=viewer_subject_id, widget_mode=widget_mode)
-    recalled = await _recalled_block(orchestrator, messages, workspace_id=workspace_id, agent_id=agent_id,
-                                     widget_mode=widget_mode, viewer_subject_id=viewer_subject_id)
+    rules, recalled = await together(
+        partial(standing_rules_block, workspace_id, viewer_subject_id=viewer_subject_id, widget_mode=widget_mode),
+        partial(_recalled_block, orchestrator, messages, workspace_id=workspace_id, agent_id=agent_id,
+                widget_mode=widget_mode, viewer_subject_id=viewer_subject_id),
+    )
     return (f"\n\n{rules}\n" if rules else "") + recalled
 
 
@@ -72,10 +76,12 @@ def time_of_day(now: Optional[datetime] = None) -> str:
 
 async def todays_line_off_loop(db: Any, workspace_id: Any) -> str:
     """Today's date in the workspace's zone (``services.todays_date``), read on a worker thread:
-    the zone is a database read, and a pool wait on the event loop stops the process (F105)."""
+    the zone is a database read, and a pool wait on the event loop stops the process (F105). It reads on
+    the turn's own session, so a Stop waits for it: that session is closed as the turn ends."""
+    from services.off_the_loop import off_the_loop
     from services.todays_date import today_line
 
-    return await asyncio.to_thread(today_line, db, workspace_id)
+    return await off_the_loop(today_line, db, workspace_id)
 
 
 def atom_system_prompt(metadata: Any, *, identity: str, memory_block: str, facts: str,

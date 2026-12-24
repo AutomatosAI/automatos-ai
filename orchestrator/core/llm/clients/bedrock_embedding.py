@@ -46,7 +46,8 @@ from config import config
 
 from . import bedrock_client
 from .base import BaseEmbeddingProvider, EmbeddingUnavailableError, LLMConfig, LLMProvider
-from .bedrock_embedding_calls import HEALTH, BedrockEmbeddingUnavailable, cancel_all, in_pool, refusal
+from .bedrock_embedding_calls import HEALTH, BedrockEmbeddingUnavailable, in_pool, refusal
+from .embedding_fallback import cancel_all
 from .embedding_usage import record_embedding_usage
 
 logger = logging.getLogger(__name__)

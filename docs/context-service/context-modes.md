@@ -64,7 +64,6 @@ graph TB
         Chat["SmartChatOrchestrator"]
         AgentFactory["AgentFactory"]
         Heartbeat["HeartbeatService"]
-        Coordinator["CoordinatorService"]
         Planner["MissionPlanner"]
         ModesEnum["ContextMode"]
         ModeConfigClass["ModeConfig"]
@@ -83,7 +82,6 @@ graph TB
     Chat -->|"ContextMode.CHATBOT"| ModesEnum
     AgentFactory -->|"ContextMode.TASK_EXECUTION"| ModesEnum
     Heartbeat -->|"ContextMode.HEARTBEAT_AGENT"| ModesEnum
-    Coordinator -->|"ContextMode.COORDINATOR"| ModesEnum
     Planner -->|"ContextMode.PLANNING"| ModesEnum
 
     ModesEnum --> ModeConfigClass
@@ -128,7 +126,7 @@ The platform defines specialized modes via the `ContextMode` string enum (`[orch
 ### NL2SQL
 * **Purpose**: Database schema inspection and natural-language-to-SQL query generation, constrained by tight token limits (`2,000` reserved message budget) `[orchestrator/modules/context/budget.py:180-184]()`.
 
-### COORDINATOR & PLANNING
+### PLANNING
 * **Purpose**: Mission decomposition and task graph planning surfaces, utilizing specialized planning context packs and `AgentRosterSection` integrations `[orchestrator/modules/context/sections/agent_roster.py:20-30]`, `[orchestrator/tests/test_prd164_planning_pack.py:1-18]()`.
 
 ### CHECK_IN

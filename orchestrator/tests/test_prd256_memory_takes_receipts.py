@@ -198,17 +198,10 @@ async def test_the_integration_and_the_orchestrator_pass_the_receipts_on():
 
 def _turn_service(store, widget=False):
     from consumers.chatbot.service import StreamingChatService
-    from consumers.chatbot.streaming import get_streaming_handler
 
     svc = StreamingChatService.__new__(StreamingChatService)
-    svc.widget_mode, svc.streaming_handler = widget, get_streaming_handler()
-    svc._smart_chat = NS(store=store, orchestrator=NS(memory_manager=NS(_last_l3_facts_stored=1,
-                                                                         _last_tier="global")))
+    svc.widget_mode, svc._smart_chat = widget, NS(store=store)
     return svc
-
-
-async def _drain(gen):
-    return [chunk async for chunk in gen]
 
 
 @pytest.mark.asyncio
@@ -219,11 +212,11 @@ async def test_the_turn_passes_its_receipts_and_its_answer_to_memory(monkeypatch
     monkeypatch.setattr(service, "current_receipts", lambda: receipts)
     store = AsyncMock(return_value=True)
 
-    frames = await _drain(_turn_service(store)._remember_the_turn(ASKED, SAID_MADE, "c1", 7))
+    await _turn_service(store)._remember_the_turn(ASKED, SAID_MADE, "c1", 7)
 
+    store.assert_awaited_once()
     assert store.await_args.args == (ASKED, SAID_MADE, "c1")
     assert store.await_args.kwargs == {"subject_id": "user:7", "receipts": receipts}
-    assert len(frames) == 1 and "memory-stored" in frames[0]      # the memory-stored event, as before
 
 
 @pytest.mark.asyncio
@@ -233,7 +226,7 @@ async def test_a_widget_visitors_turn_still_stores_no_memory(monkeypatch):
     monkeypatch.setattr(service, "current_receipts", lambda: [])
     store = AsyncMock(return_value=True)
 
-    assert await _drain(_turn_service(store, widget=True)._remember_the_turn(ASKED, SAID_MADE, "c1", 7)) == []
+    await _turn_service(store, widget=True)._remember_the_turn(ASKED, SAID_MADE, "c1", 7)
     store.assert_not_awaited()
 
 
@@ -244,5 +237,5 @@ async def test_a_failed_memory_store_does_not_break_the_turn(monkeypatch):
     monkeypatch.setattr(service, "current_receipts", lambda: [])
     store = AsyncMock(side_effect=RuntimeError("memory down"))
 
-    assert await _drain(_turn_service(store)._remember_the_turn(ASKED, SAID_MADE, "c1", None)) == []
+    await _turn_service(store)._remember_the_turn(ASKED, SAID_MADE, "c1", None)      # raises nothing
     assert store.await_args.kwargs == {"subject_id": None, "receipts": []}

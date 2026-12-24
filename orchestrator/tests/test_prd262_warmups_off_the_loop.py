@@ -25,6 +25,8 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 # startup_tasks imports the error telemetry, which builds the engine; it refuses to
 # without POSTGRES_* values. Nothing here connects; a real .env still wins.
 for _key, _value in {"POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test", "POSTGRES_HOST": "localhost",
@@ -272,6 +274,61 @@ def test_the_index_build_reads_and_writes_its_cache_in_threads(monkeypatch):
     assert set(idx._action_embeddings) == {"platform_one", "platform_two"}
     assert len(cache.threads) == 2 and loop_thread not in cache.threads  # one read, one write
     assert manager.threads["embed"] == [loop_thread]
+
+
+def test_ranking_a_turns_actions_sets_up_the_provider_in_a_thread(monkeypatch):
+    _corpus(monkeypatch)
+    manager = _EmbeddingManager()
+    idx = _index(manager, _Cache(), [_action("platform_one")])
+
+    ranked, loop_thread = _run(lambda: idx.rank_actions("do one", exclude_admin=False, exclude_promoted=False))
+
+    assert [name for name, _score in ranked] == ["platform_one"]
+    assert manager.threads["ensure_provider"] and loop_thread not in manager.threads["ensure_provider"]
+
+
+def test_embedding_a_turns_question_sets_up_the_provider_in_a_thread():
+    manager = _EmbeddingManager()
+    idx = _index(manager, _Cache(), [])
+
+    (vector, model_key), loop_thread = _run(lambda: idx.embed_query("do one"))
+
+    assert vector == [1.0] * DIM and model_key == f"fake:fake:{DIM}"
+    assert manager.threads["ensure_provider"] and loop_thread not in manager.threads["ensure_provider"]
+
+
+# --------------------------------------------------------------------------- a document's embeddings
+
+
+@pytest.mark.parametrize("embed", [
+    lambda documents: documents._generate_embedding("a passage"),
+    lambda documents: documents._generate_embeddings_batch(["a passage"]),
+], ids=["one", "batch"])
+def test_a_documents_embedding_sets_up_the_provider_in_a_thread(monkeypatch, embed):
+    import core.cache
+    from core.llm.embedding_manager import EmbeddingManager
+    from modules.rag.ingestion.manager import DocumentManager
+
+    vector, loads = [1.0] * DIM, []
+    manager = EmbeddingManager()
+
+    def load():
+        loads.append(_here())
+        manager.provider = SimpleNamespace(
+            config=SimpleNamespace(provider=SimpleNamespace(value="fake"), model="fake", dimension=DIM))
+
+    monkeypatch.setattr(manager, "_load_provider", load)
+    monkeypatch.setattr(manager, "get_dimension", lambda: DIM)
+    monkeypatch.setattr(core.cache, "get_cache_service", lambda: SimpleNamespace(
+        get_embedding=lambda text, model: vector,
+        get_embeddings_batch=lambda texts, model: {text: vector for text in texts}))
+    documents = DocumentManager.__new__(DocumentManager)
+    documents.embedding_manager = manager
+
+    answer, loop_thread = _run(lambda: embed(documents))
+
+    assert answer in (vector, [vector])
+    assert len(loads) == 1 and loads[0] != loop_thread
 
 
 # --------------------------------------------------------------------------- the shared context

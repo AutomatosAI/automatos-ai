@@ -183,50 +183,6 @@ def quick_scan(content: str, filename: str = "SKILL.md") -> List[StaticFinding]:
     return findings
 
 
-async def scan_skill_content(
-    content: str,
-    filename: str = "SKILL.md",
-    run_llm_scan: bool = False,
-) -> StaticScanResult:
-    """
-    PRD-71: Full security scan for skill content — 42-pattern static scan
-    plus optional LLM-based analysis.
-
-    Args:
-        content: The skill content to scan
-        filename: Name of the source file
-        run_llm_scan: If True, also run the LLM scan (async, slower).
-                      Default False — callers in hot paths should leave this off.
-                      Set True for one-time admin operations (e.g. git import).
-
-    Returns:
-        StaticScanResult with all findings
-    """
-    findings = quick_scan(content, filename)
-
-    if run_llm_scan:
-        try:
-            llm_result = await llm_security_scan({filename: content})
-            if llm_result.findings:
-                for llm_finding in llm_result.findings:
-                    findings.append(
-                        StaticFinding(
-                            type=llm_finding.category,
-                            severity=llm_finding.severity,
-                            file=llm_finding.file or filename,
-                            line=0,
-                            pattern="llm_analysis",
-                            matched_text=llm_finding.evidence[:200] if llm_finding.evidence else "",
-                            description=llm_finding.description,
-                        )
-                    )
-        except Exception as e:
-            logger.warning("LLM scan failed for %s (non-blocking): %s", filename, e)
-
-    status = "passed" if not findings else "flagged"
-    return StaticScanResult(status=status, findings=findings)
-
-
 # ---------------------------------------------------------------------------
 # LLM scan models (Stage 2)
 # ---------------------------------------------------------------------------

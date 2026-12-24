@@ -25,6 +25,7 @@ import io
 import logging
 from dataclasses import dataclass
 from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image, ImageFile
@@ -367,15 +368,11 @@ def test_an_empty_text_stores_no_memory_and_starts_no_search():
 def test_a_turn_whose_text_is_empty_distils_no_memory():
     from consumers.chatbot.service import StreamingChatService
 
-    class _Store:
-        async def store(self, *args, **kwargs):
-            raise AssertionError("an empty text is never distilled")
+    store = AsyncMock(return_value=True)
+    chat = NS(_smart_chat=NS(store=store), widget_mode=False)
+    asyncio.run(StreamingChatService._remember_the_turn(chat, "", "Pasta.", "c-1", 7))
 
-    async def _remembered():
-        chat = NS(_smart_chat=_Store(), widget_mode=False)
-        return [frame async for frame in StreamingChatService._remember_the_turn(chat, "", "Pasta.", "c-1", 7)]
-
-    assert asyncio.run(_remembered()) == []
+    store.assert_not_awaited()
 
 
 def test_the_full_paths_conversation_renders_the_marker():

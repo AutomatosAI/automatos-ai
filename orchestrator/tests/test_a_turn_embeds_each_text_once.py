@@ -667,3 +667,42 @@ def test_the_chat_turn_is_wrapped_directly_beneath_its_timing():
     embeds = te.embeds_each_text_once(_stub).__code__
     assert embeds in codes
     assert codes.index(embeds) == codes.index(keeps_the_turns_timing(_stub).__code__) + 1
+
+
+# ── work outside a chat turn: one scope per run ────────────────────────────
+
+
+def _a_run(monkeypatch, switch: bool, *, inside_a_turn: bool = False):
+    """A decorated run embedding one text twice, alone or inside a turn that already embedded it."""
+    provider, manager = _manager()
+    monkeypatch.setattr(config, "TURN_EMBED_ONCE", switch)
+
+    @embed_once.embeds_once_per_run
+    async def run(times, *, text):
+        return [await manager.generate_embedding(text) for _ in range(times)]
+
+    async def go():
+        if not inside_a_turn:
+            return await run(2, text=TEXT), embed_once.current()
+        with embed_once.turn_scope():
+            await manager.generate_embedding(TEXT)
+            memo = embed_once.current()
+            vectors = await run(2, text=TEXT)
+            assert embed_once.current() is memo and not memo.closed
+        return vectors, embed_once.current()
+
+    vectors, afterwards = asyncio.run(go())
+    assert len(vectors) == 2 and afterwards is None
+    return provider
+
+
+def test_with_the_switch_off_a_run_embeds_as_before(monkeypatch):
+    assert _a_run(monkeypatch, False).calls == [TEXT, TEXT]
+
+
+def test_with_the_switch_on_a_run_embeds_a_text_once(monkeypatch):
+    assert _a_run(monkeypatch, True).calls == [TEXT]
+
+
+def test_a_run_inside_a_turn_uses_what_the_turn_embedded(monkeypatch):
+    assert _a_run(monkeypatch, True, inside_a_turn=True).calls == [TEXT]

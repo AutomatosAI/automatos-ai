@@ -18,10 +18,13 @@ silent fallbacks (PRD-236 Q2: free must never silently become paid).
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .base import BaseLLMProvider, LLMConfig, LLMResponse, accepts_sampling_params, start_blocking
+from .live_read import read_live
 from .openai_chat_request import chat_kwargs, level_off_kwargs
+from .openai_shared import openai_client
 from core.llm import providers as registry
 from core.llm.reasoning import coalesce_reasoning, reasoning_from_fields, split_think_tags
 from core.llm.reasoning_openrouter import StreamedDetails, details_of
@@ -105,11 +108,33 @@ class ProviderRateLimitError(ValueError):
     """The serving provider refused the call with HTTP 429."""
 
 
+# The words of a rate limit, for an error that carries no HTTP status.
+_SAYS_RATE_LIMIT = re.compile(r"error code:\s*429\b|rate[ _-]limit|too many requests", re.IGNORECASE)
+
+
 def _is_rate_limited(exc: Exception) -> bool:
-    if getattr(exc, "status_code", None) == 429:
-        return True
-    text = str(exc)
-    return "429" in text or "rate limit" in text.lower() or "rate_limit" in text.lower()
+    """A refusal is a rate limit by its HTTP status when it has one: "429" can stand in any error's
+    text (a request id, a token count). Without a status, by its code or its words."""
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status == 429
+    return str(getattr(exc, "code", None)) == "429" or bool(_SAYS_RATE_LIMIT.search(str(exc)))
+
+
+# The answers of a route whose model takes no tools.
+_NO_TOOLS_PHRASES = ("not support tool use", "No endpoints found that support tool")
+
+
+def _refuses_tools(exc: Exception, kwargs: Dict[str, Any]) -> bool:
+    """Whether ``exc`` refuses the tools of the request ``kwargs``. The OUTGOING tools count: a call
+    the caller gave none may still carry the provider's own search tool (PRD-240)."""
+    return bool(kwargs.get("tools")) and any(phrase in str(exc) for phrase in _NO_TOOLS_PHRASES)
+
+
+def _without_tools(kwargs: Dict[str, Any], model: Optional[str]) -> Dict[str, Any]:
+    """The request without its tools (a new dict), logged: the model answers without them."""
+    logger.warning("Model %s does not support tool use — retrying without tools", model)
+    return {key: value for key, value in kwargs.items() if key not in ("tools", "tool_choice")}
 
 
 class ProviderModelUnavailableError(ValueError):
@@ -348,7 +373,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         headers = registry.headers_for(self.spec.slug)
         if headers:
             client_kwargs["default_headers"] = headers
-        self.client = SearchRecoveringClient(OpenAI(**client_kwargs))  # F264: a failed web search fails no call
+        self.client = SearchRecoveringClient(openai_client(OpenAI, **client_kwargs))  # F264: a failed web search fails no call
         logger.info("Initialized %s client with model: %s", self.spec.label, self.config.model)
 
     def _base_url(self) -> Optional[str]:
@@ -376,7 +401,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def _call_pool(self) -> Any:
         """The executor this provider's blocking calls run on: the bounded pool of calls to a workspace's
-        own model server (``own_server_limits.call_pool``) for such a call, else None (the default one)."""
+        own model server (``own_server_limits.call_pool``) for such a call, else None (``start_blocking``'s own)."""
         if not self._workspace_server_call:
             return None
         from core.llm.own_server_limits import call_pool
@@ -467,13 +492,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def _request_kwargs(self, messages: List[Dict[str, str]], tools: Optional[List[Dict]]) -> Dict[str, Any]:
         """The chat-completions request for ``messages`` (+ tools and tool_choice)."""
         from config import config as platform_config
-        from core.llm.prompt_cache import apply_openai_cache_control, strip_cache_hints
+        from core.llm.prompt_cache import apply_openai_cache_control
 
         # Prompt caching (2026-09-16): on a provider that passes Anthropic
         # breakpoints through, an Anthropic model's first system message becomes
         # content parts with the marker on the assembler's stable prefix, and the
-        # request asks for automatic caching of the conversation tail. The
-        # assembler's hint never leaves the process on any route.
+        # request asks for automatic caching of the conversation tail.
+        # (``chat_kwargs`` keeps the assembler's hint in the process on every route.)
         auto_cache: Optional[Dict[str, str]] = None
         if getattr(self.spec, "prompt_cache_control", False):
             messages, auto_cache = apply_openai_cache_control(
@@ -481,8 +506,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 getattr(self.config, "model", None),
                 ttl_1h=bool(getattr(platform_config, "PROMPT_CACHE_TTL_1H", False)),
             )
-        else:
-            messages = strip_cache_hints(messages)
         kwargs = self._base_kwargs(messages)
         if tools:
             kwargs["tools"] = self._sanitize_tools(tools)
@@ -550,17 +573,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                     typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
                     if typed is not None:
                         raise typed from exc
-                    err_str = str(exc)
-                    # Judge the OUTGOING tools: a tool-less call may still carry the
-                    # provider's search tool (PRD-240) and needs the same recovery.
-                    if kwargs.get("tools") and ("not support tool use" in err_str or "No endpoints found that support tool" in err_str):
-                        logger.warning(
-                            "Model %s does not support tool use — retrying without tools",
-                            self.config.model,
-                        )
-                        kwargs.pop("tools", None)
-                        kwargs.pop("tool_choice", None)
-                        return self._create(kwargs)
+                    if _refuses_tools(exc, kwargs):
+                        return self._create(_without_tools(kwargs, self.config.model))
                     raise
 
             response = await start_blocking(_call, executor=self._call_pool())
@@ -672,60 +686,52 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         arrives, and return the same ``LLMResponse`` the non-streaming path
         would — tool calls re-assembled from their argument fragments, the
         reasoning channel separated, ``streamed=True`` when anything was
-        delivered live. The sync SDK iterator runs in a worker thread; deltas
-        cross to the event loop through a queue so nothing blocks it.
+        delivered live. The sync SDK iterator runs in a worker thread
+        (``live_read``): when this call is cancelled, or ``on_delta`` raises, the
+        thread closes the response at its next chunk, which ends the generation.
         """
         self._require_client()
+        assembler, streamed = _StreamAssembler(), False
 
-        import asyncio
-        import queue as _queue
+        async def _heard(chunk: Any) -> None:
+            nonlocal streamed
+            for kind, text in assembler.feed(chunk):
+                streamed = True
+                if on_delta is not None:
+                    await on_delta(kind, text)
 
-        loop = asyncio.get_running_loop()
-        handoff: "asyncio.Queue[Any]" = asyncio.Queue()
-        _END = object()
+        def _read(emit: Callable[[Any], None], stopped: Callable[[], bool]) -> None:
+            self._read_chunks(messages, tools, emit, stopped)
 
-        def _run_stream():
-            kwargs = self._request_kwargs(messages, tools)
-            kwargs["stream"] = True
-            kwargs["stream_options"] = {"include_usage": True}
-            iterator = self._open_stream(kwargs)
-            try:
-                for chunk in iterator:
-                    loop.call_soon_threadsafe(handoff.put_nowait, chunk)
-            except Exception as exc:  # PRD-285 US-105: your own server failing while its reply is read
-                self._raise_own_server(exc, kwargs, after_start=True)
-                raise
-
-        async def _produce():
-            try:
-                await start_blocking(_run_stream, executor=self._call_pool())
-            except Exception as exc:  # surfaced to the consumer below
-                loop.call_soon_threadsafe(handoff.put_nowait, exc)
-            finally:
-                loop.call_soon_threadsafe(handoff.put_nowait, _END)
-
-        producer = asyncio.ensure_future(_produce())
-        assembler = _StreamAssembler()
-        streamed = False
-        try:
-            while True:
-                item = await handoff.get()
-                if item is _END:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                for kind, text in assembler.feed(item):
-                    streamed = True
-                    if on_delta is not None:
-                        await on_delta(kind, text)
-            # PRD-240: the citations arrive with the closing chunk — the live
-            # reader gets the same Sources footer the persisted text carries.
-            sources = assembler.sources()
-            if sources and streamed and on_delta is not None:
-                await on_delta("text", sources)
-        finally:
-            await producer
+        await read_live(_read, _heard, executor=self._call_pool())
+        # PRD-240: the citations arrive with the closing chunk — the live
+        # reader gets the same Sources footer the persisted text carries.
+        sources = assembler.sources()
+        if sources and streamed and on_delta is not None:
+            await on_delta("text", sources)
         return assembler.response(self.spec.slug, streamed=streamed)
+
+    def _read_chunks(self, messages: List[Dict[str, str]], tools: Optional[List[Dict]],
+                     emit: Callable[[Any], None], stopped: Callable[[], bool]) -> None:
+        """Open the streamed call and hand each chunk to ``emit``, in the calling (worker) thread, until
+        it ends or ``stopped()`` says nobody listens; the response is closed either way. A call nobody
+        listens to before a thread was free for it is never sent."""
+        if stopped():
+            return
+        kwargs = {**self._request_kwargs(messages, tools), "stream": True, "stream_options": {"include_usage": True}}
+        chunks = self._open_stream(kwargs)
+        try:
+            for chunk in chunks:
+                if stopped():
+                    return
+                emit(chunk)
+        except Exception as exc:  # PRD-285 US-105: your own server failing while its reply is read
+            self._raise_own_server(exc, kwargs, after_start=True)
+            raise
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
 
     def _raise_own_server(self, exc: Exception, kwargs: Dict[str, Any], after_start: bool = False) -> None:
         """Raise your own model server's plain sentence for ``exc`` when there is one; else return.
@@ -735,18 +741,22 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             raise plain from exc
 
     def _open_stream(self, kwargs: Dict[str, Any]) -> Any:
-        """Open a streamed call. A server that refuses ``stream_options`` is asked once more without it.
-        The first call's refusals are typed as before; the second call's failure is your own server's
-        plain sentence too (PRD-285 US-105), and any other provider's is left as it was."""
+        """Open a streamed call. A model that takes no tools is asked once more without them, as the
+        whole call is; a server that refuses ``stream_options`` is asked once more without it. The
+        first call's refusals are typed as before; the second call's failure is your own server's plain
+        sentence too (PRD-285 US-105), and any other provider's is left as it was."""
         try:
             return self._create(kwargs)
         except Exception as exc:
             typed = self._classified(exc, tools_sent=bool(kwargs.get("tools")))
             if typed is not None:
                 raise typed from exc
-            if "stream_options" not in str(exc):
+            if _refuses_tools(exc, kwargs):
+                retry = _without_tools(kwargs, self.config.model)
+            elif "stream_options" in str(exc):
+                retry = {key: value for key, value in kwargs.items() if key != "stream_options"}
+            else:
                 raise
-        retry = {key: value for key, value in kwargs.items() if key != "stream_options"}
         try:
             return self._create(retry)
         except Exception as exc:

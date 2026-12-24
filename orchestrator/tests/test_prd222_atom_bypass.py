@@ -6,15 +6,15 @@ The spine lives ONLY in the full ContextService path: the OnboardingSection
 lane bypasses ContextService AND strips those tools — and every classifier
 tier is onboarding-blind: the Tier-3 rubric reads a business intro ("We're
 Harbourline Coffee Roasters, we sell…") as a greeting ("when in doubt, choose
-atom"), and Tier 1 then caches that verdict per exact message text for 24h.
+atom").
 Live result (2026-08-29): a mid-onboarding workspace greeted its intro like
 small talk and the flow never engaged.
 
 The fix is Tier 0 in ``AutoBrain.assess``: while the workspace's onboarding
 stage is non-terminal, the turn is pinned to MOLECULE / RESPOND with the
-"platform" hint — before the cache, never cached, fail-soft on any load error.
+"platform" hint — before the other tiers, fail-soft on any load error.
 
-These are PURE tests: ``AutoBrain`` over a fake session; cache and LLM tiers
+These are PURE tests: ``AutoBrain`` over a fake session; the regex and LLM tiers
 are stubbed to explode if consulted.
 """
 from __future__ import annotations
@@ -76,16 +76,10 @@ class _BoomSession:
         raise RuntimeError("db down")
 
 
-def _brain(session, monkeypatch=None, *, cache=None):
+def _brain(session, monkeypatch=None):
     brain = AutoBrain(session, WS_ID)
-    brain._redis = None  # Tier 1 off unless a test stubs the lookup itself
     if monkeypatch is not None:
-        monkeypatch.setattr(
-            brain,
-            "_cache_lookup",
-            cache if cache is not None else _explode("cache consulted"),
-        )
-        monkeypatch.setattr(brain, "_cache_store", _explode("pin was cached"))
+        monkeypatch.setattr(brain, "_run_fast_heuristics", _explode("regex tier consulted"))
         monkeypatch.setattr(brain, "_llm_classify", _explode("LLM tier consulted"))
     return brain
 
@@ -104,28 +98,15 @@ def _explode(why):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ACTIVE_STAGES)
-async def test_active_onboarding_pins_full_path_before_cache_and_llm(
+async def test_active_onboarding_pins_full_path_before_any_other_tier(
     monkeypatch, stage
 ):
-    # Cache, cache-store and LLM stubs all raise — the pin must return before
-    # ANY other tier runs and must never be cached (the stage moves).
+    # The regex and LLM stubs raise — the pin must return before ANY other tier runs.
     brain = _brain(_FakeSession(_WS(stage)), monkeypatch)
     result = await brain.assess(INTRO)
     assert result.complexity == Complexity.MOLECULE
     assert result.action == Action.RESPOND
     assert "platform" in result.tool_hints
-
-
-@pytest.mark.asyncio
-async def test_poisoned_cached_atom_cannot_strip_the_spine(monkeypatch):
-    # The live failure: yesterday's run cached atom for this exact intro text.
-    # The pin sits ABOVE Tier 1, so the poisoned entry is never even read.
-    def _cached_atom(_msg):
-        raise AssertionError("Tier 1 ran — the pin must precede the cache")
-
-    brain = _brain(_FakeSession(_WS("questions")), monkeypatch, cache=_cached_atom)
-    result = await brain.assess(INTRO)
-    assert result.complexity == Complexity.MOLECULE
 
 
 @pytest.mark.asyncio
@@ -177,10 +158,7 @@ class _Agent:
 
 def _brain_with_roster(session, monkeypatch, roster, classified=None):
     brain = AutoBrain(session, WS_ID)
-    brain._redis = None
     monkeypatch.setattr(brain, "_active_agents", lambda: roster)
-    monkeypatch.setattr(brain, "_cache_lookup", lambda _m: None)
-    monkeypatch.setattr(brain, "_cache_store", lambda *_a, **_k: None)
     monkeypatch.setattr(brain, "_run_fast_heuristics", lambda _m: None)
 
     async def _classify(*_a, **_k):

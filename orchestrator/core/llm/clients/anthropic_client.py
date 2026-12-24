@@ -11,23 +11,23 @@ Anthropic fetches. The Messages API answers 400 to an ``image_url`` block, and t
 block that is empty or only whitespace, so a blank text block is left out.
 """
 
-import asyncio
 import base64
 import dataclasses
 import functools
 import json
 import logging
-import threading
 import time
-from typing import Awaitable, Callable, Dict, Any, List, Optional
+from typing import Awaitable, Callable, Dict, Any, List, Optional, Tuple
 
 import httpx
 
 from config import config
+from .anthropic_cache import settled_messages, with_cached_conversation
 from .anthropic_limits import within_nonstreaming
 from .anthropic_stream import AnthropicStreamInterrupted, read_stream, spent
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
 from .image_blocks import decoded_image
+from .live_read import read_live
 from .shared_clients import shared_client
 from core.llm.anthropic_workspace import CACHE_SECONDS, workspace_for_key, workspace_headers
 from core.llm.no_key import no_key_sentence
@@ -50,6 +50,11 @@ _IMAGE_BLOCKS = frozenset({"image", "image_url"})
 # LLM_CLIENT_KEEPALIVE_SECONDS lengthens the pool's idle time.
 _POOL_CONNECTIONS = 1000
 _POOL_KEPT_ALIVE = 100
+# The SDK's own time to connect, kept when a request sets its other limits.
+_CONNECT_SECONDS = 5.0
+# How long a stream may say nothing before it counts as stalled, when the config sets no timeout: the
+# API sends events (pings included) all through an answer. The other clients' default is the same.
+_STREAM_SILENCE_SECONDS = 180.0
 # The only links sent as a URL source: Anthropic fetches the image from outside.
 _HTTPS = "https://"
 # What the model reads where an image couldn't be sent: it says so, never guesses (PRD-223 S0.3).
@@ -58,8 +63,6 @@ _IMAGE_LEFT_OUT = ("[IMAGE UNAVAILABLE] An image was attached here, but it could
 # The values of ANTHROPIC_STREAMING that let a listened-to call stream (``streams_now``); any
 # other value, "off" included, answers whole.
 _STREAM_ALL, _STREAM_SPOKEN, _STREAM_QUICK_ASK = "all", "spoken", "quick-ask"
-# The end of a stream's text on the queue between the reader thread and the event loop.
-_END = object()
 _MS = 1000
 # The route a refused thinking setting is logged under (core.llm.reasoning_retry).
 _ROUTE = "anthropic"
@@ -255,13 +258,6 @@ def _usage_dict(usage: Any) -> Dict[str, int]:
     }
 
 
-def _ended(task: "asyncio.Future[Any]") -> None:
-    """Read a finished stream producer's exception, so one nobody awaits any more (its caller
-    was cancelled, or its listener raised) never warns "exception was never retrieved"."""
-    if not task.cancelled() and task.exception() is not None:
-        logger.debug("[anthropic] a stream nobody waits for ended with %s", type(task.exception()).__name__)
-
-
 def _log_retry(model: str, exc: AnthropicStreamInterrupted) -> None:
     """A stream that broke before any text is asked again whole: its first attempt's tokens are
     booked nowhere, so they are logged here under a tag a search finds."""
@@ -364,6 +360,16 @@ class AnthropicProvider(BaseLLMProvider):
                 turns = _with_message(turns, msg)
         return system_message, turns
 
+    def _conversation(self, messages: List[Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]], int]:
+        """The system prompt, the turns, and how many of the turns come before the text that changes
+        from turn to turn (``anthropic_cache.settled_messages``). That text is a user turn once it is
+        converted, like any other, so its place is read here."""
+        settled = settled_messages(messages) if messages and messages[0].get("role") == "system" else 0
+        if not settled:
+            return (*self._convert_messages_to_anthropic_format(messages), 0)
+        system_message, before = self._convert_messages_to_anthropic_format(messages[:settled])
+        return system_message, functools.reduce(_with_message, messages[settled:], before), len(before)
+
     def _convert_tools_to_anthropic_format(self, tools: List[Dict]) -> List[Dict]:
         """
         Convert OpenAI-style tools to Anthropic format.
@@ -408,7 +414,7 @@ class AnthropicProvider(BaseLLMProvider):
     @staticmethod
     def _extract_cache_prefix(messages: List[Dict[str, Any]]) -> Optional[str]:
         """PRD-201 S4: the cache-stable prefix hint the assembler stamped on the
-        system message (``cache_prefix`` key). Non-Anthropic providers ignore the
+        system message (``cache_prefix`` key). Every other client strips the
         key; this is the only reader. Returns the last non-empty one (there is one
         system message)."""
         prefix: Optional[str] = None
@@ -424,7 +430,7 @@ class AnthropicProvider(BaseLLMProvider):
         from core.llm.request_scope import is_headless_run
 
         try:
-            system_message, user_messages = self._convert_messages_to_anthropic_format(messages)
+            system_message, user_messages, settled = self._conversation(messages)
             # PRD-201 S4: the assembler's cache-stable prefix, if the caller
             # stamped it on the system message. PRD-201 S5: is this a headless
             # agent run? Both are read once, before the executor hop.
@@ -432,7 +438,8 @@ class AnthropicProvider(BaseLLMProvider):
             headless = is_headless_run()
 
             def _call(effort: Optional[str]) -> LLMResponse:
-                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless, effort)
+                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless, effort,
+                                              settled=settled)
                 if headless:
                     reply = self.client.beta.messages.create(betas=["context-management-2025-06-27"], **kwargs)
                 else:
@@ -512,41 +519,31 @@ class AnthropicProvider(BaseLLMProvider):
 
     async def _read_live(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict]],
                          heard: Callable[[str], Awaitable[None]], effort: Optional[str] = None) -> LLMResponse:
-        """One stream, read in a worker thread; each text delta crosses to the event loop through
-        a queue and goes to ``heard`` in the order it came. Returns the reader's reply, or raises
-        what it raised. On the way out (also when cancelled, or when ``heard`` raises) the reader
-        is told to stop and is NOT waited for: it sees that at its next stream event and closes
-        its response, which can be as late as the SDK's read timeout on a stalled connection.
+        """One stream, read in a worker thread (``live_read``); each text delta goes to ``heard`` in
+        the order it came. Returns the reader's reply, or raises what it raised. On the way out
+        (also when cancelled, or when ``heard`` raises) the reader is told to stop and is NOT waited
+        for: it closes its response at its next stream event.
         With ``effort`` the request asks the model to think; its thinking never reaches ``heard``."""
-        system_message, turns = self._convert_messages_to_anthropic_format(messages)
+        system_message, turns, settled = self._conversation(messages)
         cache_prefix = self._extract_cache_prefix(messages)
-        loop, handoff, stop = asyncio.get_running_loop(), asyncio.Queue(), threading.Event()
         to_response = functools.partial(self._llm_response, keep_thinking=effort is not None)
 
         def _open() -> Any:  # runs in the worker thread: this call's budget is read there (F196)
             return self.client.messages.stream(
-                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort, streamed=True))
+                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort, streamed=True,
+                                       settled=settled))
 
-        def _emit(text: str) -> None:
-            try:
-                loop.call_soon_threadsafe(handoff.put_nowait, text)
-            except RuntimeError:  # the loop is closed (an Auto Live call that ended): nobody listens
-                stop.set()
+        def _read(emit: Callable[[str], None], stopped: Callable[[], bool]) -> Optional[LLMResponse]:
+            return read_stream(_open, emit, stopped, to_response)
 
-        async def _produce() -> Optional[LLMResponse]:
-            try:
-                return await run_blocking(read_stream, _open, _emit, stop.is_set, to_response)
-            finally:
-                loop.call_soon_threadsafe(handoff.put_nowait, _END)
+        return await read_live(_read, heard)
 
-        producer = asyncio.ensure_future(_produce())
-        producer.add_done_callback(_ended)
-        try:
-            while (text := await handoff.get()) is not _END:
-                await heard(text)
-            return await producer
-        finally:
-            stop.set()
+    def _time_limit(self, streamed: bool) -> Dict[str, Any]:
+        """The request's ``timeout``: the config's when it sets one, else a stream's silence limit. A
+        whole call with none keeps the SDK's ten minutes: nothing arrives until the answer is complete,
+        and a long one can take most of that. Set on the request, so a shared client serves both."""
+        seconds = getattr(self.config, "timeout", None) or (_STREAM_SILENCE_SECONDS if streamed else None)
+        return {"timeout": httpx.Timeout(float(seconds), connect=_CONNECT_SECONDS)} if seconds else {}
 
     def _max_tokens(self, effort: Optional[str], streamed: bool) -> int:
         """This call's budget: enlarged for the thinking level only when the call carries it (else the
@@ -557,10 +554,13 @@ class AnthropicProvider(BaseLLMProvider):
 
     def _request_kwargs(self, system_message: Any, user_messages: List[Dict[str, Any]],
                         cache_prefix: Optional[str], tools: Optional[List[Dict]], headless: bool,
-                        effort: Optional[str] = None, *, streamed: bool = False) -> Dict[str, Any]:
+                        effort: Optional[str] = None, *, streamed: bool = False,
+                        settled: int = 0) -> Dict[str, Any]:
         """The Messages API request: model, budget, cached system prompt, messages, tools, and
         the thinking setting for ``effort`` (Auto's thinking level; none when it is None).
-        ``streamed``: the request is opened as a stream (``_max_tokens``)."""
+        ``streamed``: the request is opened as a stream (``_max_tokens``, ``_time_limit``). With the
+        caller's tools the end of the conversation is cached too, for the next round of the tool
+        loop, and so are its first ``settled`` messages, for the next turn (``anthropic_cache``)."""
         from core.llm.prompt_cache import build_cached_system
         from modules.memory.memory_tool import memory_tool_definition
 
@@ -573,11 +573,13 @@ class AnthropicProvider(BaseLLMProvider):
             # tools → system → messages caches tools+system together.
             "system": build_cached_system(system_message, cache_prefix),
             "messages": user_messages,
+            **self._time_limit(streamed),
         }
         if accepts_sampling_params(self.config.model):
             kwargs["temperature"] = self.config.temperature
         # PRD-17: Add tools if provided (convert to Anthropic format)
         anthropic_tools = self._convert_tools_to_anthropic_format(tools) if tools else []
+        in_a_tool_loop = bool(anthropic_tools)
         if headless:
             # PRD-201 S5: context editing (clear stale tool results,
             # cache-preservingly) + the memory tool on the Anthropic-routed
@@ -588,7 +590,8 @@ class AnthropicProvider(BaseLLMProvider):
             kwargs["context_management"] = {"edits": [{"type": "clear_tool_uses_20250919"}]}
         if anthropic_tools:
             kwargs["tools"] = anthropic_tools
-        return thinking_request(kwargs, effort)
+        request = thinking_request(kwargs, effort)
+        return with_cached_conversation(request, settled) if in_a_tool_loop else request
 
     @staticmethod
     def _llm_response(response: Any, keep_thinking: bool = False) -> LLMResponse:
@@ -625,7 +628,8 @@ class AnthropicProvider(BaseLLMProvider):
 
             def _call(effort: Optional[str]) -> LLMResponse:
                 kwargs = {"model": self.config.model, "max_tokens": self._max_tokens(effort, streamed=False),
-                          "system": system_message, "messages": user_messages, **sampling}
+                          "system": system_message, "messages": user_messages, **self._time_limit(streamed=False),
+                          **sampling}
                 reply = self.client.messages.create(**thinking_request(kwargs, effort))
                 return self._llm_response(reply, keep_thinking=effort is not None)
 

@@ -72,7 +72,7 @@ _HELP = {
 # The files that read each tier's key. A tier carries no top P or penalty (PRD-293 D18).
 _READERS = {
     ORCHESTRATOR_LLM: {
-        "provider": (_CONFIG, _MANAGER, _FACTORY, "orchestrator/core/llm/auto_model_sync.py",
+        "provider": (_MANAGER, _FACTORY, "orchestrator/core/llm/auto_model_sync.py",
                      "orchestrator/core/llm/new_agent_model.py"),
         "model": (_CONFIG, _MANAGER, _FACTORY, "orchestrator/core/llm/auto_model_sync.py",
                   "orchestrator/core/llm/new_agent_model.py"),
@@ -83,7 +83,7 @@ _READERS = {
         "provider": (_MANAGER, _FACTORY, "orchestrator/core/llm/vendor_fit.py"),
         "model": (_CONFIG, _MANAGER, _FACTORY),
         "temperature": (_MANAGER,),
-        "max_tokens": (_CONFIG, _MANAGER),
+        "max_tokens": (_MANAGER,),
     },
 }
 # No tier key names an environment twin: LLM_PROVIDER and LLM_MODEL are read only when the row holds

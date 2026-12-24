@@ -8,7 +8,7 @@ its own tools. On the dispatch now:
 - an ask that names an agent is that agent's ticket (ASSIGN), filed by Auto;
 - "Give #0192 to the Support Agent" is the ASSIGN lane on #0192 itself: no copy;
 - an agent the owner chose in the UI (``request.agentId``) answers, and only then;
-- no DELEGATE verdict is cached, and the Jev shadow still records the classifier's own.
+- the Jev shadow still records the classifier's own verdict.
 
 No model is called and no database is opened: AutoBrain's tiers are replaced by the
 verdict each test gives, while its roster match and the D2 decorator are the real ones.
@@ -21,6 +21,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from api.chat_models import ChatRequest
 from consumers.chatbot.auto import (
     ASSIGN_TOOL_HINTS,
     Action,
@@ -194,20 +195,22 @@ def test_every_other_board_message_stays_autos(monkeypatch, said):
 
 # ── the owner's own choice, through api/chat.py ───────────────────────────────
 
+def _asked_of(agent_id, said):
+    """The owner's request, as ``POST /api/chat`` reads it."""
+    return ChatRequest(message={"parts": [{"type": "text", "text": said}]}, agentId=agent_id)
+
+
 def test_an_agent_the_owner_chose_answers(monkeypatch):
     import api.chat as chat
     import services.cli_ticket_lane as cli
 
-    async def never(*a, **k):
-        raise AssertionError("Auto must not classify a turn the owner gave to an agent")
-
     monkeypatch.setattr(chat, "_explicitly_chosen_agent", lambda db, ws, agent_id: agent_id)
     monkeypatch.setattr(cli, "is_cli_agent", lambda db, agent_id: False)
-    monkeypatch.setattr(chat, "auto_lane", never)
 
-    lane = asyncio.run(chat._turn_lane(None, NS(workspace_id="ws-1"), NS(agentId=77), "hi", 1))
+    lane = chat._turn_lane(None, NS(workspace_id="ws-1"), _asked_of(77, "Check the stock"), "Check the stock")
 
     assert (lane.agent_id, lane.assessment, lane.session_agent) == (77, None, False)
+    assert lane.awaits_verdict is False, "Auto must not classify a turn the owner gave to an agent"
 
 
 def test_no_agent_chosen_is_auto(monkeypatch):
@@ -217,8 +220,11 @@ def test_no_agent_chosen_is_auto(monkeypatch):
     monkeypatch.setattr(chat, "get_default_agent_id", lambda db, ws: AUTO)
     monkeypatch.setattr(dispatch, "AutoBrain", type("Brain", (_Brain,), {"verdict": _verdict(Action.DELEGATE)}))
 
-    lane = asyncio.run(chat._turn_lane(None, NS(workspace_id="ws-1"), NS(agentId=None), "Check the stock", 1))
+    opened = chat._turn_lane(None, NS(workspace_id="ws-1"), _asked_of(None, "Check the stock"), "Check the stock")
+    lane = asyncio.run(dispatch.auto_lane(None, "ws-1", auto_agent_id=opened.agent_id,
+                                          message_text="Check the stock", history_length=1))
 
+    assert (opened.agent_id, opened.awaits_verdict) == (AUTO, True)
     assert (lane.agent_id, lane.assessment.action) == (AUTO, Action.RESPOND)
 
 
@@ -252,22 +258,11 @@ def test_only_chitchat_platform_and_memory_turns_skip_the_apps(verdict, skips):
     assert needs_no_apps(verdict) is skips
 
 
-# ── the cache and the shadow ──────────────────────────────────────────────────
-
-class _Redis:
-    def __init__(self):
-        self.stored = []
-
-    def setex(self, key, ttl, value):
-        self.stored.append(key)
-
-    def get(self, key):
-        return None
-
+# ── the shadow ────────────────────────────────────────────────────────────────
 
 def _real_brain(monkeypatch, tier_two_verdict, shadowed):
     brain = AutoBrain.__new__(AutoBrain)
-    brain._db, brain._workspace_id, brain._redis = None, "ws-1", _Redis()
+    brain._db, brain._workspace_id = None, "ws-1"
     monkeypatch.setattr(brain, "_onboarding_active", lambda: False)
     monkeypatch.setattr(brain, "_active_agents", lambda: ROSTER)
     monkeypatch.setattr(brain, "_start_shadow", lambda message, length: "shadow-task")
@@ -281,20 +276,11 @@ def _real_brain(monkeypatch, tier_two_verdict, shadowed):
     return brain
 
 
-def test_a_delegate_verdict_is_never_cached_and_the_shadow_still_records_it(monkeypatch):
+def test_auto_answers_a_delegate_verdict_and_the_shadow_still_records_it(monkeypatch):
     shadowed = []
     brain = _real_brain(monkeypatch, _verdict(Action.DELEGATE, hints=["email"]), shadowed)
 
     out = asyncio.run(brain.assess("Send an email to John", 1))
 
     assert out.action == Action.RESPOND
-    assert brain._redis.stored == [], "a routed-away verdict is never kept for 24 hours"
     assert shadowed == [(Action.DELEGATE, 2, "shadow-task")], "the shadow records the classifier unchanged"
-
-
-def test_a_verdict_auto_keeps_is_still_cached(monkeypatch):
-    brain = _real_brain(monkeypatch, _verdict(Action.RESPOND, hints=["platform"]), [])
-
-    asyncio.run(brain.assess("What agents do I have?", 1))
-
-    assert len(brain._redis.stored) == 1

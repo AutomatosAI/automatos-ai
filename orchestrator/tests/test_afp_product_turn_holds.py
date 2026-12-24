@@ -326,11 +326,9 @@ def _streaming_service(monkeypatch, ends):
 
 def _person_service(store):
     from consumers.chatbot.service import StreamingChatService
-    from consumers.chatbot.streaming import get_streaming_handler
 
     svc = StreamingChatService.__new__(StreamingChatService)
-    svc.widget_mode, svc.streaming_handler = False, get_streaming_handler()
-    svc._smart_chat = NS(store=store, orchestrator=NS(memory_manager=NS(_last_l3_facts_stored=0)))
+    svc.widget_mode, svc._smart_chat = False, NS(store=store)
     return svc
 
 
@@ -350,7 +348,7 @@ def test_a_turn_that_ends_early_leaves_no_hold_behind(monkeypatch, ends):
                     await turn.__anext__()
             assert on_a_keys_own_turn() is False and current_end_user() is None
         # the next turn in the same context, a person's, stores as always
-        return [c async for c in _person_service(store)._remember_the_turn(FACT, "Noted.", "chat-2", 9)]
+        await _person_service(store)._remember_the_turn(FACT, "Noted.", "chat-2", 9)
 
     asyncio.run(turns())
     assert store.await_args.kwargs["subject_id"] == "user:9"
@@ -363,7 +361,6 @@ def _smart_memory(service):
 
     manager = object.__new__(SmartMemoryManager)
     manager._unified_service, manager._cache = service, {}
-    manager._last_tier, manager._last_l3_facts_stored = None, 0
     manager._distill_durable_facts = AsyncMock(return_value=[{"fact": FACT, "type": DEFAULT_FACT_TYPE,
                                                               "importance": 0.7}])
     manager._get_store_max_chars = lambda: 6000
@@ -372,7 +369,6 @@ def _smart_memory(service):
 
 async def _every_write(plane, db, manager):
     """Each memory write a chat turn can make, from where the turn makes it."""
-    from core.context_guard import ContextGuard
     from modules.memory.memory_tool import DurableMemoryStoreBackend, MemoryToolBackend
     from modules.memory.tool_outcome_capture import capture_tool_outcome, write_tool_outcome
     from modules.tools.discovery.handlers_workspace import checkpoint_thread, store_memory
@@ -388,7 +384,6 @@ async def _every_write(plane, db, manager):
                              service=service)
     capture_tool_outcome(tool_name="composio_execute", parameters={"action": "EVERY_WRITE_PROBE"},
                          result={"success": False, "error": "every-write probe"}, workspace_id=WS, agent_id=42)
-    await ContextGuard.__new__(ContextGuard)._flush_to_memory("Earlier: the exam is in June.", WS, 42)
     await store_memory(None, WS, {"content": FACT})
     await MemoryToolBackend(DurableMemoryStoreBackend(service), WS).handle(
         {"command": "create", "path": "/memories/plan.md", "file_text": "Week 1"})

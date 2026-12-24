@@ -49,6 +49,7 @@ from modules.context.planning import (
 )
 from modules.context.ai_identity_rule import with_rule_for_mode
 from modules.context.lean_mode import builds_a_lean_turn_in_lean_mode
+from modules.context.prompt_order import VOLATILE_SECTIONS, calls_your_own_server, volatile_after_history
 from modules.context.result import ContextResult
 from modules.context.sections import SECTION_REGISTRY, SectionContext
 from core.observability.tracer import fire_assembly_trace
@@ -71,25 +72,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _budget_manager = TokenBudgetManager()
-
-# PRD-201 S4: sections whose rendered content changes per-turn or per-query.
-# They render AFTER the cache-stable prefix so a change in them never
-# invalidates the cached static blocks (identity/skills/catalog). ``datetime``
-# changes every turn (the canonical volatile block); ``memory``/``business_graph``
-# are query-dependent; ``conversation`` renders no system text at all. Every
-# other section is treated as cache-stable.
-VOLATILE_SECTIONS = frozenset(
-    {
-        "datetime_context",
-        "platform_actions",      # semantic routing re-ranks the catalog against each turn's query
-        "documents_inventory",   # F085-B: counts move every time an agent saves a report
-        "memory",
-        "business_graph",
-        "field_memory",
-        "planning_history",
-        "conversation",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -233,6 +215,8 @@ class ContextService:
             assembly.prompt_tokens
             + sum(count_tokens(m.get("content", "")) for m in formatted_messages)
         )
+        # What changes every turn goes after the history, so the history stays in the prompt cache.
+        assembly, formatted_messages = volatile_after_history(ctx, assembly, formatted_messages)
 
         # --- 10. PRD-127: Inject attachment parts into messages ---
         formatted_messages, attachment_failures = await self._inject_attachments(
@@ -792,6 +776,7 @@ class ContextService:
             # page-prior threaded in) — ToolsSection uses it instead of
             # rebuilding blind.
             prebuilt_tools=ctx.kwargs.get("prebuilt_tools"),
+            own_server=calls_your_own_server(ctx.kwargs.get("llm_manager")),
         )
         # PRD-229: mode-scoped admission — strip execution-only tools (e.g.
         # ask_orchestrator) from the callable surface outside the execution

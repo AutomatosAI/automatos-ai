@@ -241,8 +241,9 @@ def keeps_the_turns_timing(turn: Stream) -> Stream:
         if chats is not None:
             chat.chat_service = _TimedChats(chats, chat)
         try:
-            async for chunk in turn(chat, *args, **kwargs):
-                yield chunk
+            async with contextlib.aclosing(turn(chat, *args, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
         finally:
             if chats is not None:
                 chat.chat_service = chats

@@ -99,10 +99,6 @@ class SmartMemoryManager:
         self._cache_ttl = 120  # 2 minutes
         self._storage_queue: List[Tuple] = []
         self._storage_task = None
-        # PRD-159 S5: honest memory_stored SSE — the tier that actually persisted
-        # and how many durable facts were written this turn (0 → no SSE).
-        self._last_tier: Optional[str] = None
-        self._last_l3_facts_stored: int = 0
 
     @property
     def unified_service(self):
@@ -455,8 +451,6 @@ class SmartMemoryManager:
             if widget_mode:
                 logger.info("[SmartMemory] Widget mode: forcing agent-only storage")
                 tier = "agent"
-            # US-015: Store last tier so callers can emit SSE events
-            self._last_tier = tier
             logger.info("[SmartMemory] Memory classified as: %s", tier)
 
             max_chars = self._get_store_max_chars()
@@ -579,11 +573,6 @@ class SmartMemoryManager:
             # visible failure via False return (§H: never silent), even though
             # L2 still got the verbatim turn.
             l3_ok = any(r[1] and not r[1].get("error") for r in results)
-            # PRD-159 S5: how many durable facts actually persisted to L3 this
-            # turn — drives the honest memory_stored SSE (0 → no event fired).
-            # Counts facts ATTEMPTED (malformed and exclusion-dropped facts are
-            # out), so the SSE stays honest under PRD-206 S1's validator.
-            self._last_l3_facts_stored = facts_attempted if l3_ok else 0
             # facts_attempted == 0 covers both "nothing durable" and "every
             # fact excluded" — in both cases the L2 transcript is the record.
             success = (l3_ok or facts_attempted == 0) and not l3_raised

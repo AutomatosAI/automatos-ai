@@ -48,6 +48,8 @@ def _replying(frames, closed=None):
     """A streaming service class whose reply is ``frames``; ``closed`` hears when the reply is closed."""
 
     class _Streams:
+        _before_model_call = tool_router = None  # a phone call's bridge holds both; this reply calls neither
+
         def __init__(self, db, **kwargs):
             self.db = db
 
@@ -146,7 +148,8 @@ def phone(monkeypatch):
 
     def start(frames, closed=None):
         monkeypatch.setattr(chatbot, "StreamingChatService", _replying(frames, closed))
-        return voice._start_spoken_turn(MagicMock(), NS(user_text="Is the board clear?", agent_id=None), binding)
+        ask = NS(user_text="Is the board clear?", agent_id=None)
+        return voice._start_spoken_turn(MagicMock(), ask, binding, voice._TurnWork())
 
     return NS(sessions=sessions, start=start)
 

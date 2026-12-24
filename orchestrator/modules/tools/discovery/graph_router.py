@@ -23,7 +23,7 @@ the global layer identifies a user. A None (system/eval) read sees the global la
 at full weight (there is no tenant layer to prefer).
 
 Cache: traversal results cached in CacheService for 5 minutes keyed on
-(query_embedding_hash, agent_id, top_k, workspace_id).
+(query, agent_id, top_k, workspace_id) and which actions the caller asked to leave out or see.
 """
 from __future__ import annotations
 
@@ -123,11 +123,16 @@ class GraphRouter:
         top_k: int,
         include_super_admin: bool = False,
         workspace_id: Optional[str] = None,
+        *,
+        exclude_admin: bool,
+        exclude_promoted: bool,
     ) -> str:
         # PRD-143: the su flag is part of the key — a super-admin result
         # cached under an operator key (or vice versa) would cross the tier.
         # PRD-177 S5: workspace_id is part of the key — a per-tenant graph result
         # cached under one workspace must never be served to another (moat leak).
+        # The action list asks for promoted actions too and the router asks without them,
+        # so neither may be served the other's answer; the same holds for admin actions.
         raw = json.dumps(
             {
                 "q": query,
@@ -135,6 +140,8 @@ class GraphRouter:
                 "k": top_k,
                 "su": include_super_admin,
                 "ws": str(workspace_id) if workspace_id else None,
+                "xa": exclude_admin,
+                "xp": exclude_promoted,
             },
             sort_keys=True,
         )
@@ -208,7 +215,8 @@ class GraphRouter:
         Returns:
             List of (primary_action, score, chain_actions) sorted descending by score.
         """
-        cache_key = self._cache_key(query, agent_id, top_k, include_super_admin, workspace_id)
+        cache_key = self._cache_key(query, agent_id, top_k, include_super_admin, workspace_id,
+                                    exclude_admin=exclude_admin, exclude_promoted=exclude_promoted)
         cached = self._read_cache(cache_key)
         if cached is not None:
             return cached

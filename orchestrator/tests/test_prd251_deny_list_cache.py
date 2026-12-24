@@ -35,7 +35,7 @@ import core.composio.deny_list as deny_list  # noqa: E402
 from core.composio.client import ComposioClient  # noqa: E402
 from core.composio.tool_executor import ComposioToolExecutor  # noqa: E402
 
-BILLING = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
+PURCHASE = "HIGGSFIELD_MCP_CONFIRM_BILLING_PURCHASE"
 ALLOWED = "SLACK_SEND_MESSAGE"
 BLOCKED = "This action is blocked in Automatos: "
 READ_FAILED = BLOCKED + deny_list.READ_FAILED_REASON
@@ -64,7 +64,7 @@ class Reader:
 
 @pytest.fixture
 def reader(monkeypatch):
-    stub = Reader(value=json.dumps([BILLING]))
+    stub = Reader(value=json.dumps([PURCHASE]))
     monkeypatch.setattr(deny_list, "_read_denied_actions", stub)
     return stub
 
@@ -113,11 +113,11 @@ def test_the_ttl_is_config_between_30_and_60_seconds():
 
 
 def test_a_warm_cache_answers_from_memory_with_no_database_read(reader, clock):
-    assert deny_list.composio_action_denial(BILLING).startswith(BLOCKED)
+    assert deny_list.composio_action_denial(PURCHASE).startswith(BLOCKED)
     assert reader.calls == 1
 
     clock[0] += _ttl() - 1  # still inside the TTL
-    assert deny_list.composio_action_denial(BILLING).startswith(BLOCKED)
+    assert deny_list.composio_action_denial(PURCHASE).startswith(BLOCKED)
     assert deny_list.composio_action_denial(ALLOWED) is None
     assert reader.calls == 1  # both answered from memory
 
@@ -128,13 +128,13 @@ def test_a_warm_cache_answers_from_memory_with_no_database_read(reader, clock):
 
 
 def test_a_failed_refresh_keeps_the_cached_decision_and_logs_a_warning(reader, clock, inline_refresh, log):
-    assert deny_list.composio_action_denial(BILLING).startswith(BLOCKED)  # warm: BILLING denied
+    assert deny_list.composio_action_denial(PURCHASE).startswith(BLOCKED)  # warm: PURCHASE denied
 
     reader.error = TimeoutError("QueuePool limit reached")  # the pool is exhausted
     clock[0] += _ttl() + 1  # stale: this call refreshes
 
-    denial = deny_list.composio_action_denial(BILLING)
-    assert denial.startswith(BLOCKED) and BILLING in denial  # the cached decision, not a blanket refusal
+    denial = deny_list.composio_action_denial(PURCHASE)
+    assert denial.startswith(BLOCKED) and PURCHASE in denial  # the cached decision, not a blanket refusal
     assert denial != READ_FAILED
     assert deny_list.composio_action_denial(ALLOWED) is None  # nothing else is refused
     assert reader.calls == 2  # one refresh attempt, then the retry waits a TTL
@@ -148,7 +148,7 @@ def test_a_cold_cache_with_an_unreadable_setting_fails_closed(reader, log):
     reader.error = TimeoutError("QueuePool limit reached")
 
     assert deny_list.composio_action_denial(ALLOWED) == READ_FAILED
-    assert deny_list.composio_action_denial(BILLING) == READ_FAILED
+    assert deny_list.composio_action_denial(PURCHASE) == READ_FAILED
     assert reader.calls == 2  # a failed read is never cached: each call tries again
     assert log.error.call_count == 2
     assert "could not be read" in log.error.call_args.args[0]
@@ -161,7 +161,7 @@ def test_a_malformed_value_is_cached_as_a_refusal_until_it_is_fixed(reader, cloc
     assert deny_list.composio_action_denial(ALLOWED) == UNREADABLE
     assert reader.calls == 1
 
-    reader.value = json.dumps([BILLING])  # a super-admin fixes it
+    reader.value = json.dumps([PURCHASE])  # a super-admin fixes it
     clock[0] += _ttl() + 1
     assert deny_list.composio_action_denial(ALLOWED) is None
 
@@ -176,14 +176,14 @@ async def test_the_agent_executors_read_never_runs_on_the_event_loop_thread(read
     loop_thread = threading.get_ident()
     executor, sdk = _executor()
 
-    result = await executor.execute(action=BILLING, params={}, agent_id=1, workspace_id=uuid.uuid4())
+    result = await executor.execute(action=PURCHASE, params={}, agent_id=1, workspace_id=uuid.uuid4())
 
     assert result["success"] is False and result["error_type"] == "action_denied"
     sdk.tools.execute.assert_not_called()
     assert reader.calls == 1
     assert reader.threads[0] != loop_thread  # read in a worker thread, not on the loop
 
-    again = await executor.execute(action=BILLING, params={}, agent_id=1, workspace_id=uuid.uuid4())
+    again = await executor.execute(action=PURCHASE, params={}, agent_id=1, workspace_id=uuid.uuid4())
     assert again["error_type"] == "action_denied"
     assert reader.calls == 1  # warm: answered from memory
 
@@ -191,10 +191,10 @@ async def test_the_agent_executors_read_never_runs_on_the_event_loop_thread(read
 @pytest.mark.asyncio
 async def test_a_stale_cache_answers_at_once_and_refreshes_off_the_loop(reader, clock):
     loop_thread = threading.get_ident()
-    assert (await deny_list.composio_action_denial_async(BILLING)).startswith(BLOCKED)  # warm
+    assert (await deny_list.composio_action_denial_async(PURCHASE)).startswith(BLOCKED)  # warm
 
     release = threading.Event()
-    reader.value = json.dumps([])  # the super-admin removed BILLING
+    reader.value = json.dumps([])  # the super-admin removed PURCHASE
 
     def slow_read():
         reader.threads.append(threading.get_ident())
@@ -205,7 +205,7 @@ async def test_a_stale_cache_answers_at_once_and_refreshes_off_the_loop(reader, 
     clock[0] += _ttl() + 1
 
     started = time.monotonic()
-    denial = await deny_list.composio_action_denial_async(BILLING)
+    denial = await deny_list.composio_action_denial_async(PURCHASE)
     assert time.monotonic() - started < 1  # answered from the stale list at once
     assert denial.startswith(BLOCKED)
 
@@ -215,7 +215,7 @@ async def test_a_stale_cache_answers_at_once_and_refreshes_off_the_loop(reader, 
             break
         await asyncio.sleep(0.01)
     assert reader.calls == 2 and reader.threads[1] != loop_thread
-    assert await deny_list.composio_action_denial_async(BILLING) is None  # the refreshed list
+    assert await deny_list.composio_action_denial_async(PURCHASE) is None  # the refreshed list
 
 
 # ---------------------------------------------------------------------------
@@ -225,10 +225,10 @@ async def test_a_stale_cache_answers_at_once_and_refreshes_off_the_loop(reader, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stored, error, slug", [
-    (json.dumps([BILLING]), None, BILLING),
-    (json.dumps([BILLING]), None, ALLOWED),
+    (json.dumps([PURCHASE]), None, PURCHASE),
+    (json.dumps([PURCHASE]), None, ALLOWED),
     ("not json", None, ALLOWED),
-    (None, None, BILLING),
+    (None, None, PURCHASE),
     (None, TimeoutError("QueuePool limit reached"), ALLOWED),
 ])
 async def test_the_async_form_gives_the_sync_forms_decision(monkeypatch, stored, error, slug):
@@ -242,8 +242,8 @@ async def test_the_async_form_gives_the_sync_forms_decision(monkeypatch, stored,
 def test_reset_drops_a_refresh_that_started_before_it(monkeypatch):
     def read_then_reset():
         deny_list.reset_cache()  # a reset lands while this read is in flight
-        return json.dumps([BILLING])
+        return json.dumps([PURCHASE])
 
     monkeypatch.setattr(deny_list, "_read_denied_actions", read_then_reset)
-    assert deny_list.composio_action_denial(BILLING).startswith(BLOCKED)  # this call still gets its answer
+    assert deny_list.composio_action_denial(PURCHASE).startswith(BLOCKED)  # this call still gets its answer
     assert deny_list._cache is None  # but the pre-reset read is not cached

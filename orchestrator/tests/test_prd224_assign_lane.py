@@ -79,22 +79,11 @@ def test_normalize_action_unknown_raises():
         AutoBrain._normalize_action("banana")
 
 
-def test_assign_survives_cache_round_trip():
-    """to_dict carries the resolved ASSIGN target so a cached 'have <agent> do X'
-    keeps its routing (the _cache_lookup reconstruction path)."""
-    a = _assessment(target_agent_id=7, target_agent_name="Jim")
-    d = a.to_dict()
+def test_an_assign_verdict_as_a_dict_names_its_agent():
+    """to_dict carries the resolved ASSIGN target (the shadow's comparison row holds it)."""
+    d = _assessment(target_agent_id=7, target_agent_name="Jim").to_dict()
     assert d["action"] == "assign"
     assert d["target_agent_id"] == 7 and d["target_agent_name"] == "Jim"
-    rebuilt = ComplexityAssessment(
-        complexity=Complexity(d["complexity"]),
-        action=AutoBrain._normalize_action(d["action"]),
-        reasoning="cached",
-        target_agent_id=d.get("target_agent_id"),
-        target_agent_name=d.get("target_agent_name"),
-    )
-    assert rebuilt.action == Action.ASSIGN
-    assert rebuilt.target_agent_id == 7 and rebuilt.target_agent_name == "Jim"
 
 
 # ---------------------------------------------------------------------------

@@ -41,8 +41,8 @@ MEMORY_OFF = (
 def provider_ready(manager: Any) -> bool:
     """True when ``manager`` (an ``EmbeddingManager``) has a real provider; False when it fell back
     to the degraded stand-in. Loads the provider as the first embed would: a settings and key-store
-    read, so call it off the event loop. The manager keeps what it loaded, so a key added later
-    needs a restart."""
+    read, so call it off the event loop. The manager keeps what it loaded; settings it could not
+    read and a key it did not find are looked for again after a wait."""
     manager._ensure_provider()
     return not getattr(manager.provider, "is_degraded", False)
 

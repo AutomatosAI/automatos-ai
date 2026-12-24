@@ -101,7 +101,6 @@
         "ANTHROPIC_API_KEY",
         "API_KEY",
         "API_PORT",
-        "AUTOMATOS_DOCUMENTS_DIR",
         "AWS_ACCESS_KEY_ID",
         "AWS_REGION",
         "AWS_SECRET_ACCESS_KEY",

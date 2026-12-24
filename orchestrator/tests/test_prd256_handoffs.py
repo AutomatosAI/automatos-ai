@@ -572,13 +572,12 @@ def test_a_widget_visitors_brand_ask_gets_no_note(designer, templates):
 
 def _autobrain(monkeypatch, onboarding=False):
     brain = AutoBrain(object(), str(WS))
-    brain._redis = None
     monkeypatch.setattr(brain, "_onboarding_active", lambda: onboarding)
 
     def no_tier(*_a, **_k):
-        raise AssertionError("a brand ask is decided before the cache and the tiers")
+        raise AssertionError("a brand ask is decided before the tiers")
 
-    for tier in ("_cache_lookup", "_run_fast_heuristics", "_decision_classify", "_llm_classify"):
+    for tier in ("_run_fast_heuristics", "_decision_classify", "_llm_classify"):
         monkeypatch.setattr(brain, tier, no_tier)
     return brain
 
@@ -598,7 +597,7 @@ def test_an_opening_warmer_please_is_pinned_and_a_later_one_is_left_to_the_tiers
     opening = asyncio.run(_autobrain(monkeypatch).assess("Warmer, please", 1))
     assert opening.target_agent_name == "Brand Designer"
 
-    with pytest.raises(AssertionError, match="decided before the cache"):
+    with pytest.raises(AssertionError, match="decided before the tiers"):
         asyncio.run(_autobrain(monkeypatch).assess("Warmer, please", 4))
 
 
@@ -606,7 +605,7 @@ def test_an_opening_warmer_please_is_pinned_and_a_later_one_is_left_to_the_tiers
 def test_without_an_active_designer_the_tiers_decide(designer, monkeypatch, found):
     designer["agent"] = found
 
-    with pytest.raises(AssertionError, match="decided before the cache"):
+    with pytest.raises(AssertionError, match="decided before the tiers"):
         asyncio.run(_autobrain(monkeypatch).assess(NIGHT_10C[0], 3))
 
 

@@ -10,7 +10,7 @@ Date: 2025-10-06
 """
 
 import logging
-from typing import List, Dict, Optional, Any
+from typing import List, Optional, Any
 from dataclasses import dataclass
 from sqlalchemy.orm import Session
 from core.models import LLMModel
@@ -66,7 +66,6 @@ class ModelRegistry:
         """
         self.db = db_session
         self.workspace_id = workspace_id
-        self._cache: Optional[Dict[str, ModelInfo]] = None
         self.logger = logging.getLogger(__name__)
     
     def get_all_models(self, 
@@ -164,18 +163,6 @@ class ModelRegistry:
             return None
         return self._model_to_info(row)
 
-    def get_models_by_provider(self, provider: str) -> List[ModelInfo]:
-        """
-        Get all models for a specific provider.
-        
-        Args:
-            provider: Provider name (openai, anthropic, huggingface)
-            
-        Returns:
-            List of ModelInfo objects
-        """
-        return self.get_all_models(provider=provider)
-    
     def _model_to_info(self, model: LLMModel) -> ModelInfo:
         """
         Convert database model to ModelInfo dataclass.
@@ -203,12 +190,6 @@ class ModelRegistry:
             description=model.description or ''
         )
     
-    def refresh_cache(self):
-        """Refresh the internal cache (if implemented)"""
-        self._cache = None
-        self.logger.info("Model cache refreshed")
-
-
 # Convenience function for quick access
 def get_model_registry(db_session: Session, workspace_id: Any = None) -> ModelRegistry:
     """
@@ -222,4 +203,3 @@ def get_model_registry(db_session: Session, workspace_id: Any = None) -> ModelRe
         ModelRegistry instance
     """
     return ModelRegistry(db_session, workspace_id)
-

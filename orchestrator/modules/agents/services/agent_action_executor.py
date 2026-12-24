@@ -163,8 +163,7 @@ class ActionExecutor:
                 f"The agent workspace is: {self.workspace_root}. "
                 f"To access files outside the workspace, either:\n"
                 f"  1. Use a relative path within the workspace, OR\n"
-                f"  2. Copy the file into the workspace first, OR\n"
-                f"  3. Configure AUTOMATOS_WORKSPACE environment variable to a different directory."
+                f"  2. Copy the file into the workspace first."
             )
 
         return resolved
@@ -480,30 +479,3 @@ class ActionExecutor:
         except Exception as e:
             logger.error(f"Error getting workspace info: {e}")
             return {"error": str(e)}
-    
-    def get_audit_log(self, limit: int = 100) -> List[Dict[str, Any]]:
-        """Get recent audit log entries"""
-        return self.audit_log[-limit:]
-    
-    def cleanup_workspace(self):
-        """Clean up the workspace (use with caution)"""
-        try:
-            if self.workspace_root and self.workspace_root.exists():
-                shutil.rmtree(self.workspace_root)
-                logger.info(f"Cleaned up workspace: {self.workspace_root}")
-        except Exception as e:
-            logger.error(f"Error cleaning up workspace: {e}")
-
-
-# Global instance for shared workspace
-_action_executor = None
-
-def get_action_executor() -> ActionExecutor:
-    """Get or create the action executor singleton"""
-    global _action_executor
-    if _action_executor is None:
-        # Use a persistent workspace in /tmp
-        from config import config
-        workspace = config.AUTOMATOS_WORKSPACE or "/tmp/automatos_workspace"
-        _action_executor = ActionExecutor(workspace_root=workspace)
-    return _action_executor

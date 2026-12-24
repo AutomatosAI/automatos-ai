@@ -1,9 +1,7 @@
-"""PRD-159 S5 — honest memory_stored signal (orchestrator side).
+"""PRD-159 S1/S5 — what a turn writes to the durable tier.
 
-The memory_stored SSE must fire ONLY after durable facts actually persisted to
-L3, with the real tier. SmartMemoryManager exposes ``_last_l3_facts_stored``
-(0 on zero-fact turns) + ``_last_tier`` which the streaming layer gates on.
-(The retired fork's UPDATE/DELETE → SQL-view sync no longer applies — PRD-187 S1.)
+Only the facts distilled from it, each in one tier: a turn with nothing durable, or
+whose distilling failed, writes none.
 """
 import os
 import sys
@@ -55,40 +53,40 @@ def _patch(monkeypatch, content):
 
 
 @pytest.mark.asyncio
-async def test_no_facts_means_no_sse_signal(monkeypatch):
+async def test_no_facts_writes_nothing_durable(monkeypatch):
     _patch(monkeypatch, "[]")          # nothing durable
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="fire a mission to do the thing",
         assistant_response="OK, firing now.",
     )
-    # Zero durable facts persisted → the streaming layer must NOT emit.
-    assert mgr._last_l3_facts_stored == 0
+    assert service.two_tier_calls == []
 
 
 @pytest.mark.asyncio
-async def test_facts_stored_sets_count_and_tier(monkeypatch):
+async def test_a_fact_is_written_once_in_one_tier(monkeypatch):
     _patch(
         monkeypatch,
         '[{"fact": "User prefers concise posts.", "type": "preference", '
         '"importance": 0.6}]',
     )
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="keep my posts concise please",
         assistant_response="Will do.",
     )
-    assert mgr._last_l3_facts_stored == 1
-    assert isinstance(mgr._last_tier, str) and mgr._last_tier
+    [write] = service.two_tier_calls
+    assert write["tier"] == "global"
+    assert write["messages"] == [{"role": "user", "content": "User prefers concise posts."}]
 
 
 @pytest.mark.asyncio
-async def test_distill_failure_means_no_sse_signal(monkeypatch):
-    # LLM raises → distill returns None → S1 stores nothing → no SSE.
+async def test_distill_failure_writes_nothing_durable(monkeypatch):
+    # LLM raises → distill returns None → S1 stores nothing.
     def _raise(**kw):
         class _Boom:
             async def generate_response(self, *a, **k):
@@ -96,13 +94,13 @@ async def test_distill_failure_means_no_sse_signal(monkeypatch):
         return _Boom()
     monkeypatch.setattr(core_llm, "create_llm_manager", _raise)
     mgr = SmartMemoryManager()
-    mgr._unified_service = _FakeUnified()
+    service = mgr._unified_service = _FakeUnified()
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="a substantive message",
         assistant_response="a substantive reply",
     )
-    assert mgr._last_l3_facts_stored == 0
+    assert service.two_tier_calls == []
 
 
 # --- PRD-159 S5: no 'both'-tier double-write -------------------------------

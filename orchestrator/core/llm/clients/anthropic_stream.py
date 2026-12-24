@@ -94,10 +94,13 @@ def read_stream(open_stream: Callable[[], Any], emit: Callable[[str], None], sto
     thinking model's thinking and signature deltas (the SDK's ``thinking`` and ``signature``
     events) never do: they stay in the accumulated message, whose thinking blocks
     ``to_response`` may keep for the next tool round (PRD-293 US-206).
-    Returns ``to_response(final message)``; None when ``stopped()`` said to stop. Leaving the
+    Returns ``to_response(final message)``; None when ``stopped()`` said to stop, before the
+    request was made (it waited for a thread until nobody listened) or during it. Leaving the
     ``with`` closes the response (which ends the generation), never the client: the client may
     be shared between calls (``LLM_CLIENT_REUSE``).
     """
+    if stopped():
+        return None
     with open_stream() as stream:
         try:
             for event in stream:

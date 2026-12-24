@@ -148,33 +148,6 @@ class AutomatosPersonality:
                            personality_block=personality_block, comm_suffix=comm_suffix)
 
     @staticmethod
-    def get_memory_context_prompt(memories: List[str]) -> str:
-        """
-        Format memory context with personality.
-
-        Args:
-            memories: List of memory strings
-        """
-        if not memories:
-            return """
-## What I Remember About You
-
-We haven't chatted before or I don't have specific memories yet. Tell me a bit about yourself - I'll remember for next time!
-"""
-
-        memory_text = "\n".join(f"- {m}" for m in memories[:10])
-
-        return f"""
-## What I Remember About You
-
-Here's what I know from our conversations:
-
-{memory_text}
-
-I'll use this context naturally in our chat. If anything's outdated or wrong, just let me know and I'll update my understanding!
-"""
-
-    @staticmethod
     def get_tool_guidance_prompt(has_tools: bool = True, tool_names: Optional[List[str]] = None) -> str:
         """
         Return a short prose section that primes the assistant on when and how to use tools.

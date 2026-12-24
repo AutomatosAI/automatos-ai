@@ -15,7 +15,6 @@ import copy
 import logging
 import threading
 import time
-from datetime import datetime
 from importlib.util import find_spec
 from typing import List, Optional, Dict, Any, Tuple
 
@@ -109,8 +108,6 @@ class ComposioClient:
         self._composio = None
         self._composio_once = None  # PRD-251 D8: the handle that never re-sends a call
         self._toolset = None
-        self._action_count_cache: Dict[str, Any] = {}
-        self._action_count_ttl_seconds = 600
         # PERFORMANCE: Cache auth_config_id resolution to avoid repeated API calls.
         # Entries are (auth_config_id | None, stored_at). A miss is cached only
         # briefly: on 2026-09-17 a miss cached with no expiry outlived the config
@@ -193,26 +190,6 @@ class ComposioClient:
                         max_retries=0,
                     )
         return self._toolset
-    
-    def get_entity(self, entity_id: str):
-        """
-        Get or create a Composio entity (user).
-        
-        In the new API, entities are just user IDs. This method validates
-        that the entity/user exists.
-        
-        Args:
-            entity_id: Unique identifier (typically workspace_id as string)
-            
-        Returns:
-            Dict with entity_id
-        """
-        if not self.composio:
-            raise ValueError("Composio client not initialized. Set COMPOSIO_API_KEY.")
-        
-        # In new API, entity is just a user_id string
-        # Return a simple dict for compatibility
-        return {"user_id": entity_id, "composio_entity_id": entity_id}
     
     def _resolve_auth_config_id(
         self,
@@ -883,24 +860,6 @@ class ComposioClient:
 
         return out
 
-    def get_app_action_count(self, app_name: str) -> int:
-        """Get cached action count for an app."""
-        if not app_name:
-            return 0
-
-        key = app_name.lower()
-        now = datetime.utcnow().timestamp()
-        cached = self._action_count_cache.get(key)
-        if cached:
-            timestamp, count = cached
-            if now - timestamp < self._action_count_ttl_seconds:
-                return count
-
-        actions = self.get_app_actions(app_name)
-        count = len(actions)
-        self._action_count_cache[key] = (now, count)
-        return count
-
     # ------------------------------------------------------------------
     # Exact action schema lookup (bypasses broken SDK semantic search)
     # ------------------------------------------------------------------
@@ -1042,48 +1001,6 @@ class ComposioClient:
                 "[ComposioClient] Schema cache failed for app=%s: %s",
                 app_upper, e, exc_info=True,
             )
-
-    def get_all_schemas_for_apps(
-        self,
-        app_names: List[str],
-        entity_id: str,
-    ) -> List[Dict[str, Any]]:
-        """
-        Get ALL OpenAI function-calling schemas for the given apps.
-
-        Populates the per-app schema cache (via SDK ``toolset.tools.get``),
-        then returns every cached action schema.  The LLM decides which
-        action to call — no semantic search, no query rewriting.
-
-        Returns:
-            List of dicts with ``action_name`` and ``schema`` keys.
-        """
-        if not self.toolset:
-            logger.warning("[ComposioClient] Toolset not initialized")
-            return []
-
-        import time as _time
-        now = _time.monotonic()
-
-        results: List[Dict[str, Any]] = []
-        seen: set = set()
-
-        for app in app_names:
-            app_upper = app.upper()
-            cache_age = now - self._schema_cache_ts.get(app_upper, 0)
-            if app_upper not in self._schema_cache or cache_age > self._schema_cache_ttl:
-                self._populate_schema_cache(app, entity_id)
-
-            for action_name, schema in self._schema_cache.get(app_upper, {}).items():
-                if action_name not in seen:
-                    results.append({"action_name": action_name, "schema": schema, "app_name": app_upper})
-                    seen.add(action_name)
-
-        logger.info(
-            "[ComposioClient] get_all_schemas_for_apps: apps=%s → %d actions",
-            [a.upper() for a in app_names], len(results),
-        )
-        return results
 
     def search_actions_for_step(
         self,

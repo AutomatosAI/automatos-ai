@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 # Token counting: the platform's one counter, whose tokenizer loads on first use and
 # never at import (PRD-262 US-033). gpt-4's encoding is the same cl100k_base.
 from core.context_guard import count_tokens as _count_tokens
+from core.llm.embed_once import embeds_once_per_run
 
 logger = logging.getLogger(__name__)
 
@@ -312,6 +313,7 @@ class RAGService:
             
         self._initialized = True
         
+    @embeds_once_per_run  # TURN_EMBED_ONCE: one embedding per text for the search's legs
     async def retrieve(
         self,
         query: str,

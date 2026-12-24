@@ -164,7 +164,7 @@ class TestPluginCacheService:
         assert result == "# S3 Fallback"
 
     def test_invalidate_clears_all_keys(self):
-        """invalidate_plugin() deletes content, manifest, and file keys."""
+        """invalidate_plugin() deletes the manifest and file keys."""
         from core.services.plugin_cache import PluginContentCache
 
         mock_s3 = MagicMock()
@@ -179,8 +179,5 @@ class TestPluginCacheService:
 
         cache.invalidate_plugin("email-auto", "1.0.0")
 
-        mock_redis.delete.assert_any_call(
-            "plugin_content:email-auto:1.0.0",
-            "plugin_manifest:email-auto:1.0.0",
-        )
+        mock_redis.delete.assert_any_call("plugin_manifest:email-auto:1.0.0")
         assert mock_redis.delete.call_count == 2

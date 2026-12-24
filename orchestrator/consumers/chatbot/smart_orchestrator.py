@@ -19,9 +19,10 @@ import asyncio
 import logging
 import time
 import types
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
-from datetime import datetime
+
+from modules.context.remembered_figures import MEMORY_HEADINGS
 
 from .intent_classifier import Intent, IntentResult, get_intent_classifier
 
@@ -49,6 +50,20 @@ def _spawn_background(coro, *, label: str) -> None:
         return
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
+def _remembered_in(memory_block: str) -> List[Dict[str, Any]]:
+    """The memories listed under the memory block's "What You Know About This User" heading. The
+    block's other parts (the day's log, the session, what the documents hold) are lists too, and
+    none of their lines is a memory of the person."""
+    remembered: List[Dict[str, Any]] = []
+    under_the_heading = False
+    for line in (raw.strip() for raw in memory_block.split("\n")):
+        if line.startswith("## "):
+            under_the_heading = line in MEMORY_HEADINGS
+        elif under_the_heading and line.startswith("- "):
+            remembered.append({"memory": line[2:]})
+    return remembered
 
 
 @dataclass
@@ -176,6 +191,7 @@ class SmartChatOrchestrator:
         driving_user_id: Optional[int] = None,
         is_super_admin: bool = False,
         llm_manager: Optional[Any] = None,
+        latest_text: Optional[str] = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request for the LLM.
@@ -196,6 +212,9 @@ class SmartChatOrchestrator:
             model_id: PRD-127 model identifier for vision capability check
             llm_manager: PRD-285 §5.5 — the turn's manager: the prompt is sized
                 to its model's window, output budget and tools
+            latest_text: The person's own words this turn, without the page they
+                are on: what memory is searched and actions are ranked by. The
+                latest message when not given
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -258,7 +277,7 @@ class SmartChatOrchestrator:
             intent_result=intent_result,
             skip_memory=not _wants_memory,
             chat_id=chat_id,
-            query=latest_query,
+            query=latest_text or latest_query,
             # PRD-232 US-004: thread the real agent id into ctx.kwargs so the
             # PlatformActionsSection graph path (platform_actions._build_graph_filtered
             # reads ctx.kwargs["agent_id"]) is agent-scoped instead of permanently
@@ -363,24 +382,9 @@ class SmartChatOrchestrator:
         """
         from .smart_memory import MemoryResult, UserContext
 
-        # Use raw memories stashed by MemorySection if available
-        raw_memories = []
-        formatted_context = ""
-
-        if hasattr(context, "memory_context") and context.memory_context:
-            formatted_context = context.memory_context
-
-        # ContextService stashes raw memory dicts in kwargs via MemorySection
-        # We access them through the formatted_context as fallback
-        if formatted_context and not raw_memories:
-            # Parse bullet points from formatted memory text
-            for line in formatted_context.split("\n"):
-                line = line.strip()
-                if line.startswith("- "):
-                    raw_memories.append({"memory": line[2:]})
-
+        formatted_context = getattr(context, "memory_context", None) or ""
         return MemoryResult(
-            memories=raw_memories,
+            memories=_remembered_in(formatted_context),
             user_context=UserContext(
                 name=context.user_name or self.state.user_name
             ),
@@ -486,25 +490,3 @@ class SmartChatOrchestrator:
     def get_user_name(self) -> Optional[str]:
         """Get the user's name if known."""
         return self.state.user_name
-
-
-# Convenience function for quick orchestration
-async def orchestrate_chat_request(
-    workspace_id: str,
-    agent_id: Optional[int],
-    messages: List[Dict],
-    available_tools: List[Dict],
-    agent_name: Optional[str] = None,
-    chat_id: Optional[str] = None
-) -> OrchestratedRequest:
-    """
-    Quick helper to orchestrate a single chat request.
-
-    For stateless usage when you don't need to maintain ConversationState.
-    """
-    orchestrator = SmartChatOrchestrator(
-        workspace_id=workspace_id,
-        agent_id=agent_id,
-        agent_name=agent_name
-    )
-    return await orchestrator.prepare_request(messages, available_tools, chat_id)

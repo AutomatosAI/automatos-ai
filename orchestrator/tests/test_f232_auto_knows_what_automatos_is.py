@@ -194,10 +194,11 @@ def test_the_atom_prompt_carries_the_same_facts():
 
     source = (ORCH / "consumers" / "chatbot" / "service.py").read_text(encoding="utf-8")
     assert re.search(
-        r"_facts\s*=\s*\"\"\s*if\s+self\.widget_mode\s+else\s+await\s+product_facts_off_loop\(\s*self\.db,\s*self\.workspace_id,",
+        r"return\s*\"\"\s*if\s+self\.widget_mode\s+else\s+await\s+product_facts_off_loop\(\s*self\.db,\s*self\.workspace_id,",
         source,
     )
     atom_path = source[source.index("def _prepare_atom_path"):source.index("def _prepare_full_path")]
+    assert "_facts, memory_block, (tools, _today) = await together(_product_facts," in atom_path
     assert re.search(r"atom_system_prompt,.*facts=_facts,", atom_path, re.S)
 
 

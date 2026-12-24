@@ -47,7 +47,6 @@ MACHINE_READ_MODES: frozenset[str] = frozenset(
         ContextMode.ROUTER.value,
         ContextMode.NL2SQL.value,
         ContextMode.PLANNING.value,
-        ContextMode.COORDINATOR.value,
         ContextMode.ORCHESTRATOR_STAGE.value,
     }
 )

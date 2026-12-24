@@ -12,7 +12,9 @@ these tests see what each request carries: its key, its turns, its system instru
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
+import sys
 
 import httpx
 import pytest
@@ -35,6 +37,7 @@ def _answer(finish: str = "STOP") -> dict:
 @pytest.fixture
 def gemini(monkeypatch):
     """The real SDK over a fake Gemini API. Yields the requests it saw and the answer to give."""
+    from google import genai
     from google.genai import types
 
     seen, reply = [], {"status": 200, "body": _answer()}
@@ -45,14 +48,14 @@ def gemini(monkeypatch):
             return httpx.Response(reply["status"], json={"models": [{"name": f"models/{MODEL}"}]})
         return httpx.Response(reply["status"], json=reply["body"])
 
-    real = google_client.genai.Client
+    real = genai.Client
 
     def client(**kwargs):
         options = kwargs.pop("http_options", None) or types.HttpOptions()
         transport = httpx.Client(transport=httpx.MockTransport(handle))
         return real(**kwargs, http_options=options.model_copy(update={"httpx_client": transport}))
 
-    monkeypatch.setattr(google_client.genai, "Client", client)
+    monkeypatch.setattr(genai, "Client", client)
     monkeypatch.setattr(google_client.config, "GOOGLE_API_KEY", None, raising=False)
     yield seen, reply
 
@@ -142,3 +145,22 @@ def test_the_key_check_lists_models_with_that_key_and_fails_on_a_refusal(gemini)
     reply["status"] = 403
     with pytest.raises(ClientError):
         key_check._check_google("google", "bad-key", None)
+
+
+def test_the_sdk_is_loaded_at_the_first_gemini_use_not_with_the_client(monkeypatch):
+    """The model manager imports this module when the server starts, on installs with no Gemini too."""
+    for name in [name for name in sys.modules if name == "google.genai" or name.startswith("google.genai.")]:
+        monkeypatch.delitem(sys.modules, name)
+    spec = importlib.util.spec_from_file_location("core.llm.clients.google_client_afresh", google_client.__file__)
+    afresh = importlib.util.module_from_spec(spec)
+
+    spec.loader.exec_module(afresh)
+
+    assert callable(afresh.gemini_client) and "google.genai" not in sys.modules
+
+
+def test_a_key_with_no_sdk_installed_says_what_to_install(monkeypatch):
+    monkeypatch.setitem(sys.modules, "google.genai", None)
+    monkeypatch.delattr("google.genai", raising=False)
+    with pytest.raises(ImportError, match="pip install google-genai"):
+        google_client.gemini_client("key-a")

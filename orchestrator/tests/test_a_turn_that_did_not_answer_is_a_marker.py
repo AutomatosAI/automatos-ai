@@ -193,7 +193,7 @@ def _message(text):
 
 
 def _turn(route, own, *, session_agent=False):
-    lane = NS(session_agent=session_agent, suggest_mission=False, agent_id=11, skip_composio=False, assessment=None, dashboards_model=None)
+    lane = NS(awaits_verdict=False, session_agent=session_agent, suggest_mission=False, agent_id=11, skip_composio=False, assessment=None, dashboards_model=None)
     return route._Turn(workspace_id=WS, chat_id=CHAT_ID, user_id=7, message=_message(own.parts[0]["text"]),
                        message_id=own.id, lane=lane, message_text=own.parts[0]["text"], mission_mode=False,
                        plan_mode=False, is_super_admin=False, page_context={}, spoken_mode=False)

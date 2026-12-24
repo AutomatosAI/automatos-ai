@@ -116,31 +116,6 @@ class InvitationService:
         
         return invitation
     
-    async def accept_invitation(self, token: str, user_id: int):
-        """
-        Accept an invitation. 
-        Returns the invitation object. Caller is responsible for creating the WorkspaceMember.
-        """
-        
-        invitation = self.db.query(WorkspaceInvitation).filter(
-            WorkspaceInvitation.token == token,
-            WorkspaceInvitation.accepted_at.is_(None)
-        ).first()
-        
-        if not invitation:
-            raise ValueError("Invitation not found or already used")
-        
-        if invitation.expires_at < datetime.utcnow():
-            raise ValueError("Invitation has expired")
-            
-        return invitation
-
-    def mark_accepted(self, invitation: WorkspaceInvitation, user_id: int):
-        """Mark invitation as accepted."""
-        invitation.accepted_at = datetime.utcnow()
-        invitation.accepted_by_user_id = user_id
-        self.db.commit()
-
     def revoke_invitation(self, invitation: "WorkspaceInvitation") -> None:
         """Delete a local invitation (e.g. after Clerk invite fails to avoid orphans)."""
         if invitation is None:
