@@ -199,7 +199,7 @@ class NLCodeSearch:
                 return match.group(1)
 
         # Fallback: find PascalCase or snake_case words that look like symbol names
-        symbol_matches = [word for word in re.findall(r'\b([A-Z][a-zA-Z0-9]+(?:[A-Z][a-z][a-zA-Z0-9]*)*)\b', q)
+        symbol_matches = [word for word in re.findall(r'\b([A-Z][a-zA-Z0-9]+)\b', q)
                           if word.lower() not in _QUESTION_WORDS]
         if symbol_matches:
             return symbol_matches[0]

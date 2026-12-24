@@ -747,9 +747,12 @@ class DocumentGenerationService:
         one title made in the same second apart: the name is also the upload's key and the Deliverable's."""
         safe_title = re.sub(r"[^\w\s-]", "", title).strip().replace(" ", "_")[:80]
         timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        directory = os.path.join(GENERATED_DIR, str(workspace_id), "generated")
+        directory = os.path.normpath(os.path.join(GENERATED_DIR, str(workspace_id), "generated"))
+        path = os.path.normpath(os.path.join(directory, f"{timestamp}_{uuid4().hex[:8]}_{safe_title}.{ext}"))
+        if not path.startswith(directory + os.sep):
+            raise ValueError("a generated document is written in its workspace's own folder")
         os.makedirs(directory, exist_ok=True)
-        return os.path.join(directory, f"{timestamp}_{uuid4().hex[:8]}_{safe_title}.{ext}")
+        return path
 
     @marked_before_it_is_kept  # PRD-264 EUAI-09: marked and recorded after its last write, before upload
     def _build_result(

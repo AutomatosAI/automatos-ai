@@ -154,7 +154,9 @@ async def _workspace_copy(path: str, workspace_id: UUID) -> Path:
     download = await WorkspaceClient(workspace_id).download_file(path)
     if not download.get("success"):
         raise upload_spec.FileUploadFailed(f"the workspace file {path} could not be read ({download.get('error')})")
-    with tempfile.NamedTemporaryFile(delete=False, suffix=Path(path).suffix or ".png") as copy:
+    named = Path(path).suffix.lower()
+    suffix = next((known for known in _FILE_EXTENSIONS if known == named), ".png")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as copy:
         copy.write(download["content"])
     return Path(copy.name)
 

@@ -272,6 +272,7 @@ def test_a_playbook_step_gets_the_installs_token_only_in_the_installs_workspace(
     monkeypatch.setattr(type(config), "GITHUB_PAT", INSTALL_TOKEN)
     monkeypatch.setattr(type(config), "PLATFORM_KEY_WORKSPACE_ID",
                         str(playbook.WS if install_is_this_workspace else uuid.uuid4()))
+    monkeypatch.setattr(type(config), "GITHUB_REPO_NAME", "shop")  # the install's own repository
     command = "cd repos/shop && git pull"
     steps = [{**playbook.MONDAY_DISPATCH[0], "pre_exec": command}]
     playbook.run_playbook(monkeypatch, outcomes=[playbook.done("Pulled.")], step_seconds=1, exec_config={}, steps=steps)
