@@ -1,7 +1,8 @@
 """A chat turn reads the system settings in one query (``consumers.chatbot.turn_embeddings``).
 
-* Every settings read of a turn, over all its frames, is answered from one load, whether or not
-  ``TURN_EMBED_ONCE`` is on.
+* Every settings read of a turn, over all its frames, is answered from one load, made in a thread as
+  the turn starts, whether or not ``TURN_EMBED_ONCE`` is on. A load that fails there is made again
+  by the first read; a turn that ends meanwhile does not wait for it.
 * Whoever reads the frames sees no snapshot between them, and the next turn loads again, so a
   setting saved while a turn ran counts there.
 * Work the turn leaves behind reads the database.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
@@ -56,6 +58,68 @@ def test_every_read_of_a_turn_is_one_query(table):
 
     assert asyncio.run(scenario()) == [(BEFORE, BEFORE)] * 3
     assert table.opened == 1
+
+
+def test_the_turns_settings_are_loaded_off_the_event_loop(table, monkeypatch):
+    load, loaded_on, loaded = snapshots._load_rows, [], threading.Event()
+
+    def noted():
+        loaded_on.append(threading.get_ident())
+        rows = load()
+        loaded.set()
+        return rows
+
+    monkeypatch.setattr(snapshots, "_load_rows", noted)
+
+    @embeds_each_text_once
+    async def turn(_chat):
+        await asyncio.to_thread(loaded.wait, 10)  # a real turn awaits its history and its tools first
+        yield _model()
+
+    async def scenario():
+        return threading.get_ident(), [frame async for frame in turn(object())]
+
+    loop_thread, frames = asyncio.run(scenario())
+    assert frames == [BEFORE]
+    assert len(loaded_on) == 1 and loaded_on != [loop_thread]
+
+
+def test_settings_that_could_not_be_loaded_ahead_are_loaded_by_the_first_read(table, monkeypatch):
+    load, tries = snapshots._load_rows, []
+
+    def fails_at_first():
+        tries.append(True)
+        if len(tries) == 1:
+            raise RuntimeError("the database is away")
+        return load()
+
+    monkeypatch.setattr(snapshots, "_load_rows", fails_at_first)
+    snapshot = snapshots.SettingsSnapshot()
+
+    snapshot.load_ahead()
+
+    assert snapshot.value(*PLACE) == BEFORE and len(tries) == 2
+
+
+def test_a_turn_that_ends_does_not_wait_for_its_settings(table, monkeypatch):
+    began, go_on = threading.Event(), threading.Event()
+
+    def slow():
+        began.set()
+        go_on.wait(10)
+        return {}
+
+    monkeypatch.setattr(snapshots, "_load_rows", slow)
+    snapshot = snapshots.SettingsSnapshot()
+    loading = threading.Thread(target=snapshot.load_ahead)
+    loading.start()
+    assert began.wait(10)
+
+    snapshot.close()  # returns while the load still runs
+
+    assert loading.is_alive()
+    go_on.set()
+    loading.join(10)
 
 
 def test_a_setting_saved_while_a_turn_runs_counts_in_the_next_turn(table):

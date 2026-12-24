@@ -2,9 +2,10 @@
 
 One wrapper on ``StreamingChatService._stream_response_with_agent_scoped``.
 
-* The system settings (always): the turn's first settings read loads them all in one query and
-  the rest of the turn is answered from it (``core.llm.settings_snapshot``). The next turn reads
-  them again, so a saved setting counts there; work the turn leaves behind reads the database.
+* The system settings (always): a thread loads them all in one query as the turn starts, off the
+  event loop, and every settings read of the turn is answered from it
+  (``core.llm.settings_snapshot``). The next turn reads them again, so a saved setting counts
+  there; work the turn leaves behind reads the database.
 * The embeddings (voice latency D-3), while ``TURN_EMBED_ONCE`` is true: the turn runs inside
   ``core.llm.embed_once.turn_scope()``, where memory L3 and L2, the knowledge search and the
   owner's-documents leg share one embedding of the same text instead of asking the provider
@@ -13,6 +14,7 @@ One wrapper on ``StreamingChatService._stream_response_with_agent_scoped``.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 from typing import Any, AsyncGenerator, Callable
@@ -31,9 +33,11 @@ async def _next_frame(frames: AsyncGenerator[Any, None], snapshot: SettingsSnaps
 
 
 async def _reads_its_settings_once(turn: AsyncGenerator[Any, None]) -> AsyncGenerator[Any, None]:
-    """``turn``'s frames, each made while its settings come from one snapshot. The snapshot is in
-    reach only while a frame is being made, never while one is handed on, and it closes with the turn."""
+    """``turn``'s frames, each made while its settings come from one snapshot, loaded in a thread as the
+    turn starts. The snapshot is in reach only while a frame is being made, never while one is handed on,
+    and it closes with the turn."""
     snapshot = SettingsSnapshot()
+    asyncio.get_running_loop().run_in_executor(None, snapshot.load_ahead)
     try:
         async with contextlib.aclosing(turn) as frames:
             while True:

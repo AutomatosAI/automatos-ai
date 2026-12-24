@@ -55,11 +55,13 @@ logger = logging.getLogger(__name__)
 # fetch too: tests/test_prd262_offline_boot.py holds the two lists together.
 TOKENIZER_ENCODING = "cl100k_base"
 
-# F105: how many tool sets' token counts are kept (count_tool_tokens). A turn's tool list
-# is nearly the same every turn, so a handful of sets covers a worker's traffic.
-TOOL_TOKEN_CACHE_SIZE = 64
-_tool_token_counts: "OrderedDict[str, int]" = OrderedDict()
-_tool_token_lock = threading.Lock()
+# F105: how many texts' token counts are kept (count_tokens), and from what length: under it, encoding costs
+# about as little as the lookup. A chat turn counts its tool list, its prompt's sections and its messages several
+# times, and the next turn counts most of them again. Kept by the text's hash, never the text.
+TOKEN_COUNT_CACHE_SIZE = 4096
+TOKEN_COUNT_CACHE_MIN_CHARS = 200
+_token_counts: "OrderedDict[bytes, int]" = OrderedDict()
+_token_counts_lock = threading.Lock()
 
 
 @functools.lru_cache(maxsize=1)
@@ -82,15 +84,55 @@ def get_tokenizer() -> Optional["Encoding"]:
         return None
 
 
+def _encoded(encoding: "Encoding", text: str) -> List[int]:
+    """``text``'s tokens. A control token's name in it (``<|endoftext|>``) is text like any other: tiktoken
+    refuses it by default, and one message or document that quotes it would stop every count it is part of."""
+    return encoding.encode(text, disallowed_special=())
+
+
+def _count_key(text: str) -> Optional[bytes]:
+    """What ``text``'s count is kept under; None for one too short to keep."""
+    if len(text) < TOKEN_COUNT_CACHE_MIN_CHARS:
+        return None
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
+def _kept_count(key: Optional[bytes]) -> Optional[int]:
+    """The count kept under ``key``, now the most recently used; None when there is none."""
+    if key is None:
+        return None
+    with _token_counts_lock:
+        counted = _token_counts.get(key)
+        if counted is not None:
+            _token_counts.move_to_end(key)
+        return counted
+
+
+def _keep_count(key: Optional[bytes], counted: int) -> None:
+    """Keep a text's count, dropping the least recently used past the cache's size."""
+    if key is None:
+        return
+    with _token_counts_lock:
+        _token_counts[key] = counted
+        _token_counts.move_to_end(key)
+        while len(_token_counts) > TOKEN_COUNT_CACHE_SIZE:
+            _token_counts.popitem(last=False)
+
+
 def count_tokens(text: str) -> int:
-    """Count tokens in a text string."""
+    """Count tokens in a text string. A long text is encoded once while its count is kept (a bounded LRU
+    shared by every thread)."""
     if not text:
         return 0
     encoding = get_tokenizer()
-    if encoding:
-        return len(encoding.encode(text))
-    # Rough fallback: ~4 chars per token
-    return max(1, len(text) // 4)
+    if encoding is None:
+        return max(1, len(text) // 4)  # rough fallback: ~4 chars per token
+    key = _count_key(text)
+    counted = _kept_count(key)
+    if counted is None:
+        counted = len(_encoded(encoding, text))
+        _keep_count(key, counted)
+    return counted
 
 
 def truncate_to_token_budget(
@@ -116,7 +158,12 @@ def truncate_to_token_budget(
     if encoding is None:
         limit = max_tokens * 4
         return text if len(text) <= limit else text[:limit] + suffix
-    tokens = encoding.encode(text)
+    key = _count_key(text)
+    counted = _kept_count(key)
+    if counted is not None and counted <= max_tokens:
+        return text
+    tokens = _encoded(encoding, text)
+    _keep_count(key, len(tokens))
     if len(tokens) <= max_tokens:
         return text
     return encoding.decode(tokens[:max_tokens]) + suffix
@@ -151,31 +198,10 @@ def count_tool_tokens(tools: Optional[List[Dict[str, Any]]]) -> int:
     """Estimate tokens consumed by the tools/functions parameter.
 
     F105: encoding the serialized tool list took up to 3.6 s on every chat turn, and the
-    list is nearly the same every turn. The count is kept per tool set (the SHA-256 of
-    the serialized list, a bounded LRU shared by every thread), so a repeat costs the
-    serialization and the hash, never the encoding.
+    list is nearly the same every turn. Its count is kept like any long text's
+    (``count_tokens``), so a repeat costs the serialization and the hash, never the encoding.
     """
-    if not tools:
-        return 0
-    serialized = json.dumps(tools)
-    key = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-    with _tool_token_lock:
-        cached = _tool_token_counts.get(key)
-        if cached is not None:
-            _tool_token_counts.move_to_end(key)
-            return cached
-    counted = count_tokens(serialized)
-    _remember_tool_tokens(key, counted)
-    return counted
-
-
-def _remember_tool_tokens(key: str, counted: int) -> None:
-    """Keep a tool set's count, dropping the least recently used past the cache's size."""
-    with _tool_token_lock:
-        _tool_token_counts[key] = counted
-        _tool_token_counts.move_to_end(key)
-        while len(_tool_token_counts) > TOOL_TOKEN_CACHE_SIZE:
-            _tool_token_counts.popitem(last=False)
+    return count_tokens(json.dumps(tools)) if tools else 0
 
 
 def _count_payload(

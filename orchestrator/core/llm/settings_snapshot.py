@@ -13,6 +13,8 @@ Rules the callers rely on:
 
 * **No snapshot, or a closed one, is exactly a plain read.** Work that outlives the block (a task it
   started copied its context) reads the database as if there had been none.
+* Work on the event loop has a thread load its settings first (``load_ahead``), so its first read finds them
+  instead of holding the loop for the query.
 * A block inside another shares the outer snapshot.
 * Work that hands out answers as it goes (a chat turn's frames) must not hold a block open while it
   does: what reads the frames would read from its snapshot. It makes one ``SettingsSnapshot``, does
@@ -30,10 +32,13 @@ Rules the callers rely on:
 from __future__ import annotations
 
 import contextvars
+import logging
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any, Callable, Dict, FrozenSet, Hashable, Iterator, Mapping, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 Place = Tuple[str, str]  # (category, key)
 ReadOne = Callable[[str, str], Optional[str]]
@@ -85,6 +90,17 @@ class SettingsSnapshot:
                 self._rows = self._loaded()
             return self._rows.get((category, key))
 
+    def load_ahead(self) -> None:
+        """Load the settings before anything reads one: for a thread, since it waits for the database. A read
+        that comes meanwhile waits for this load. One that fails is left to the first read, which asks again."""
+        with self._lock:
+            if self._rows is not None or self.closed:
+                return
+            try:
+                self._rows = self._loaded()
+            except Exception:
+                logger.warning("The settings could not be loaded ahead of their first read", exc_info=True)
+
     def _loaded(self) -> Mapping[Place, Optional[str]]:
         if self._one_try and self.failed:
             raise SettingsNotRead("the settings could not be read a moment ago")
@@ -109,13 +125,21 @@ class SettingsSnapshot:
     def drop(self) -> None:
         """Forget everything read so far: the next read loads again."""
         with self._lock:
-            self._rows = None
-            self._answers.clear()
+            self._forget_all()
+
+    def _forget_all(self) -> None:
+        self._rows = None
+        self._answers.clear()
 
     def close(self) -> None:
-        """The block ended: readers that still hold this context read the database again."""
+        """The block ended: readers that still hold this context read the database again. It never waits: what
+        a load still running in a thread brings back is read by nobody."""
         self.closed = True
-        self.drop()
+        if self._lock.acquire(blocking=False):
+            try:
+                self._forget_all()
+            finally:
+                self._lock.release()
 
 
 _open: contextvars.ContextVar[Optional[SettingsSnapshot]] = contextvars.ContextVar("settings_snapshot", default=None)
