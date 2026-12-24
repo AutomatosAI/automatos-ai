@@ -255,12 +255,38 @@ describe('PRD-318 US-301 — ToolsDashboard end-to-end integration', () => {
     fireEvent.change(input, { target: { value: 'openai' } })
     expect(await screen.findByTestId('somewhere-else-models')).toBeInTheDocument()
 
-    // Unknown name offers "Add your own API" and carries the typed query into the connector editor
+    // 1-char query must NOT show AddOwnApiPrompt
+    fireEvent.change(input, { target: { value: 'a' } })
+    expect(screen.queryByTestId('add-own-api-fallback')).toBeNull()
+
+    // Unknown name offers "Add your own API" (after debounce) and carries the typed query into the connector editor
     fireEvent.change(input, { target: { value: 'My Internal ERP' } })
     const fallback = await screen.findByTestId('add-own-api-fallback')
     fireEvent.click(within(fallback).getByRole('button', { name: /Add your own API/i }))
 
     const packTextarea = await screen.findByLabelText('Pack JSON')
     expect((packTextarea as HTMLTextAreaElement).value).toContain('My Internal ERP')
+
+    // Editing the open draft and clicking the fallback again preserves the edited draft
+    fireEvent.change(packTextarea, { target: { value: '{"custom":"edited"}' } })
+    fireEvent.click(within(fallback).getByRole('button', { name: /Add your own API/i }))
+    expect((packTextarea as HTMLTextAreaElement).value).toBe('{"custom":"edited"}')
+  })
+
+  it('guards against reserved pack names and installed connector name collisions in scaffolded JSON', async () => {
+    wireDashboardMocks({ editionDisabled: true, partnerToolsEnabled: true, connectedApps: [] })
+    renderDashboard()
+
+    const input = await screen.findByPlaceholderText('Search apps…')
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/partner-packs'))
+
+    // "Acme-ERP" misses substring match for "Acme ERP" / "acmeerp", so scaffold must suffix to avoid overwriting acmeerp
+    fireEvent.change(input, { target: { value: 'Acme-ERP' } })
+    const fallback = await screen.findByTestId('add-own-api-fallback')
+    fireEvent.click(within(fallback).getByRole('button', { name: /Add your own API/i }))
+
+    const packTextarea = await screen.findByLabelText('Pack JSON')
+    const parsed = JSON.parse((packTextarea as HTMLTextAreaElement).value)
+    expect(parsed.name).toBe('acmeerp_2')
   })
 })

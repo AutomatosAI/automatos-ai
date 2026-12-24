@@ -132,12 +132,20 @@ function shouldShowAddApiFallback(
   model: ToolsPageModel,
   unifiedMatchCount: number,
 ): boolean {
-  const { controls, lists, appsShown, catalogueShown } = model
+  const { controls, lists, appsShown, catalogueShown, developer } = model
   const trimmed = controls.search.trim()
-  if (!trimmed || unifiedMatchCount > 0) return false
+  if (trimmed.length < 2 || unifiedMatchCount > 0) return false
+  if (trimmed !== controls.serverSearch) return false
+  if (controls.category !== null) return false
+  if (
+    developer.connectors.available === null
+    || developer.servers.available === null
+    || developer.datasources.available === null
+  ) {
+    return false
+  }
   if (appsShown && (lists.workspaceLoading || lists.connected.length > 0 || lists.needed.length > 0)) return false
   if (catalogueShown) {
-    if (trimmed !== controls.serverSearch) return false
     if (lists.catalogueLoading || lists.catalogueFetching || lists.catalogueError || lists.catalogue.length > 0) {
       return false
     }

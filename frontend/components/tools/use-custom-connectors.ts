@@ -210,17 +210,28 @@ function useConnectorDraftState() {
 type DraftState = ReturnType<typeof useConnectorDraftState>
 type BusyRunner = ReturnType<typeof useBusyRunner>
 
-function slugFromQuery(raw: string): string {
+// Must stay aligned with RESERVED_PACK_NAMES in orchestrator/modules/tools/partner/pack.py.
+const RESERVED_PACK_NAMES = new Set(['platform', 'workspace', 'composio', 'widget', 'telemetry'])
+
+function slugFromQuery(raw: string, existingNames: ReadonlySet<string>): string {
   const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20)
-  return cleaned.length >= 2 && /^[a-z]/.test(cleaned) ? cleaned : `api${cleaned}`.slice(0, 20)
+  const rawSlug = cleaned.length >= 2 && /^[a-z]/.test(cleaned) ? cleaned : `api${cleaned}`.slice(0, 20)
+  const base = RESERVED_PACK_NAMES.has(rawSlug) ? `${rawSlug}api`.slice(0, 20) : rawSlug
+  if (!existingNames.has(base)) return base
+  for (let n = 2; n < 100; n += 1) {
+    const suffix = `_${n}`
+    const candidate = `${base.slice(0, 20 - suffix.length)}${suffix}`
+    if (!existingNames.has(candidate)) return candidate
+  }
+  return `${base.slice(0, 16)}_new`
 }
 
-function scaffoldPackJson(title: string): string {
-  const cleanTitle = title.trim()
+function scaffoldPackJson(title: string, existingNames: ReadonlySet<string>): string {
+  const cleanTitle = title.trim().slice(0, 80)
   return JSON.stringify(
     {
       schema: 'automatos-partner-pack/v2',
-      name: slugFromQuery(cleanTitle),
+      name: slugFromQuery(cleanTitle, existingNames),
       title: cleanTitle,
       version: '1.0.0',
       auth_driver: 'generic_api',
@@ -241,29 +252,21 @@ function applyEditDraft(draft: DraftState, pack: InstalledPackView) {
   draft.setShowEditor(true)
 }
 
-function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>) {
+function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refresh: () => Promise<void>, installedNames: ReadonlySet<string>) {
   const draftGen = useRef(0)
 
   const openAddForm = (initialTitle?: string) => {
+    if (draft.showEditor && draft.editingPack === null) return
     const prefill = typeof initialTitle === 'string' && initialTitle.trim() ? initialTitle.trim() : ''
-    if (!prefill && draft.showEditor && draft.editingPack === null) return
     draftGen.current += 1
     draft.resetDraft()
-    if (prefill) draft.setPackJson(scaffoldPackJson(prefill))
+    if (prefill) draft.setPackJson(scaffoldPackJson(prefill, installedNames))
     draft.setStatusMsg(null)
     draft.setShowEditor(true)
   }
 
-  const startEdit = (pack: InstalledPackView) => {
-    draftGen.current += 1
-    applyEditDraft(draft, pack)
-  }
-
-  const cancelEditor = () => {
-    draftGen.current += 1
-    draft.resetDraft()
-    draft.setShowEditor(false)
-  }
+  const startEdit = (pack: InstalledPackView) => { draftGen.current += 1; applyEditDraft(draft, pack) }
+  const cancelEditor = () => { draftGen.current += 1; draft.resetDraft(); draft.setShowEditor(false) }
 
   const loadStarter = (starter: StarterPackView) => {
     draftGen.current += 1
@@ -349,7 +352,8 @@ export function useCustomConnectors(enabled?: boolean | null) {
 
   useEffect(() => { void refresh() }, [refresh])
   const { testingCredId, handleTestConnection } = useConnectionTester(refresh, draft.setStatusMsg)
-  const editorActions = useConnectorEditorActions(draft, withBusy, refresh)
+  const installedNames = new Set(packs.map((p) => p.name.toLowerCase()))
+  const editorActions = useConnectorEditorActions(draft, withBusy, refresh, installedNames)
   const packActions = useConnectorPackActions(draft, withBusy, refresh)
 
   return {

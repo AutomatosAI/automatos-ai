@@ -133,8 +133,7 @@ export function AddOwnApiPrompt({
   onAddOwnApi,
 }: AddOwnApiPromptProps) {
   const trimmed = query.trim()
-  if (!trimmed || permission === 'unknown') return null
-  if (permission === 'yes' && connectorsLoading) return null
+  if (trimmed.length < 2 || permission === 'unknown' || connectorsLoading) return null
 
   if (connectorsAvailable && !connectorsLoadError && permission === 'yes') {
     return (
