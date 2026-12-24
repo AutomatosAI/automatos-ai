@@ -107,6 +107,9 @@ function declaredPackForFilter(packJson: string): Pick<InstalledPackView, 'schem
 
 function ConnectorForm({ state }: StateOnly) {
   const declared = declaredPackForFilter(state.packJson)
+  const wizardConnections = state.connections.filter(
+    (c) => c.pack_compatible !== false && (c.health !== 'disabled' || String(c.id) === state.selectedCredId),
+  )
   const activeConnections = state.connections.filter((c) => {
     if (String(c.id) === state.selectedCredId) return c.pack_compatible !== false
     if (declared) return isCompatiblePackConnection(c, declared)
@@ -116,6 +119,7 @@ function ConnectorForm({ state }: StateOnly) {
     <FormFrame id={ADD_FORMS.connector}>
       <ConnectorPackEditor
         connections={activeConnections}
+        wizardConnections={wizardConnections}
         agents={state.agents}
         editingPack={state.editingPack}
         packJson={state.packJson}

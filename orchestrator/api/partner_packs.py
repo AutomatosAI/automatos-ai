@@ -3,6 +3,7 @@
 - ``GET    /api/partner-packs``                list installed packs (v1 and v2)
 - ``GET    /api/partner-packs/catalog``        list bundled starter packs (e.g. github_pdlc_v2)
 - ``GET    /api/partner-packs/connections``    list workspace connector credentials with 4-state health
+- ``POST   /api/partner-packs/import-openapi`` parse an OpenAPI 3.x file into operations and a v2 pack
 - ``PUT    /api/partner-packs/{name}``         install or replace a pack
 - ``DELETE /api/partner-packs/{name}``         remove a pack
 - ``POST   /api/partner-packs/{name}/dry-run`` execute ONE read-only operation against an installed pack
@@ -27,6 +28,7 @@ from core.database.database import get_db
 from modules.tools.formatting.result_formatter import ToolResultFormatter
 from modules.tools.partner import runner as partner_runner
 from modules.tools.partner.offer import partner_tools_enabled, taken_names
+from modules.tools.partner.openapi_import import MAX_OPENAPI_BYTES, import_openapi_preview
 from modules.tools.partner.pack import PackError, full_tool_name, parse_pack
 from modules.tools.partner.store import (
     MAX_AGENTS_PER_PACK,
@@ -64,6 +66,15 @@ class DryRunRequest(BaseModel):
     tool: str = Field(..., min_length=1, max_length=64)
     operation: str = Field(..., min_length=1, max_length=64)
     arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ImportOpenApiRequest(BaseModel):
+    content: str = Field(..., min_length=1)
+    pack_name: Optional[str] = Field(default=None, max_length=64)
+    title: Optional[str] = Field(default=None, max_length=80)
+    version: str = Field(default="1.0.0", max_length=32)
+    auth_driver: str = Field(default="generic_api", max_length=64)
+    selected_operations: Optional[List[str]] = Field(default=None)
 
 
 def _require_on() -> None:
@@ -295,6 +306,34 @@ def list_connector_connections(
             "last_tested": cred.last_tested.isoformat() if cred.last_tested else None,
         })
     return {"connections": connections}
+
+
+@router.post("/import-openapi", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def import_openapi_pack(
+    body: ImportOpenApiRequest,
+    _ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> Dict[str, Any]:
+    """Parse an OpenAPI 3.x JSON or YAML file into a preview list of operations and a validated v2 pack (PRD-318 US-304).
+
+    Never fetches external URLs or remote ``$ref``s; enforces ``MAX_OPENAPI_BYTES`` and ``yaml.safe_load``.
+    """
+    _require_on()
+    if len(body.content.encode("utf-8")) > MAX_OPENAPI_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"OpenAPI file exceeds the maximum size of {MAX_OPENAPI_BYTES // (1024 * 1024)} MB.",
+        )
+    try:
+        return import_openapi_preview(
+            body.content,
+            pack_name=body.pack_name,
+            title=body.title,
+            version=body.version,
+            auth_driver=body.auth_driver,
+            selected_operations=body.selected_operations,
+        )
+    except (ValueError, PackError) as refused:
+        raise HTTPException(status_code=UNPROCESSABLE, detail=str(refused)) from None
 
 
 @router.put("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

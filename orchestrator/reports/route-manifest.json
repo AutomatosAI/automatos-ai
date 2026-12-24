@@ -2458,6 +2458,10 @@
       "path": "/api/partner-packs/connections"
     },
     {
+      "method": "POST",
+      "path": "/api/partner-packs/import-openapi"
+    },
+    {
       "method": "DELETE",
       "path": "/api/partner-packs/{name}"
     },
