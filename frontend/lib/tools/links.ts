@@ -7,6 +7,7 @@
 
 export const TOOLS_PATH = '/tools'
 export const TOOLS_APP_PARAM = 'app'
+export const TOOLS_QUERY_PARAM = 'q'
 
 /** An app's slug: its name in lower case. */
 export function appSlug(appName: string): string {
@@ -16,4 +17,11 @@ export function appSlug(appName: string): string {
 /** `/tools?app=<slug>`. */
 export function toolsAppPath(appName: string): string {
   return `${TOOLS_PATH}?${new URLSearchParams({ [TOOLS_APP_PARAM]: appSlug(appName) })}`
+}
+
+/** `/tools?q=<query>` — opens Tools & Integrations with the unified search filled in (PRD-318 US-301). */
+export function toolsSearchPath(query: string): string {
+  const trimmed = query.trim()
+  if (!trimmed) return TOOLS_PATH
+  return `${TOOLS_PATH}?${new URLSearchParams({ [TOOLS_QUERY_PARAM]: trimmed })}`
 }

@@ -25,6 +25,30 @@ export const TOOLS_EYEBROW = 'Workforce · what they can reach'
 export const TOOLS_LEDE =
   'The third-party services your agents are authorised to call: GitHub, Slack, Stripe, Shopify, Notion, and the rest. Connect once, scope access, your agents do the work.'
 
+/** PRD-318 US-301.4 (D2): describe what THIS install actually offers when the app catalogue is off. */
+export function toolsLedeOf({
+  appsShown,
+  hasConnectors,
+  hasServers,
+  hasDatasources,
+}: {
+  readonly appsShown: boolean
+  readonly hasConnectors: boolean
+  readonly hasServers: boolean
+  readonly hasDatasources: boolean
+}): string {
+  if (appsShown) return TOOLS_LEDE
+  const parts: string[] = []
+  if (hasConnectors) parts.push('custom API connectors')
+  if (hasServers) parts.push('MCP servers')
+  if (hasDatasources) parts.push('telemetry datasources')
+  if (parts.length === 0) {
+    return 'Search for databases, chat channels, AI models, or integrations available on this install.'
+  }
+  const joined = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+  return `What your agents can reach on this install: ${joined}. Search to find any integration or where it connects.`
+}
+
 /** "Last synced 3h ago" and Sync, for system admins only. */
 export function ToolsSyncControls() {
   const isAdmin = useSystemRoleOptional()?.isAdmin === true
@@ -61,16 +85,17 @@ function useCatalogueSize(): string | null {
 interface ToolsHeadProps {
   /** The Add button and its menu. */
   readonly add?: ReactNode
+  readonly lede?: string
 }
 
-export function StudioToolsHead({ add }: ToolsHeadProps) {
+export function StudioToolsHead({ add, lede = TOOLS_LEDE }: ToolsHeadProps) {
   const size = useCatalogueSize()
   return (
     <div className="cc-headrow">
       <div className="cc-head">
         <p className="cc-eyebrow">{size ? `${TOOLS_EYEBROW} · ${size}` : TOOLS_EYEBROW}</p>
         <h1 className="cc-h1">Tools &amp; Integrations</h1>
-        <p className="cc-sub">{TOOLS_LEDE}</p>
+        <p className="cc-sub">{lede}</p>
       </div>
       <div className="cc-actions">
         <ToolsSyncControls />
@@ -80,14 +105,14 @@ export function StudioToolsHead({ add }: ToolsHeadProps) {
   )
 }
 
-export function ClassicToolsHead({ add }: ToolsHeadProps) {
+export function ClassicToolsHead({ add, lede = TOOLS_LEDE }: ToolsHeadProps) {
   const size = useCatalogueSize()
   return (
     <PageHeader
       title={TOOLS_TITLE}
       titleAccent={TOOLS_TITLE_ACCENT}
       eyebrow={size ? `${TOOLS_EYEBROW} · ${size}` : TOOLS_EYEBROW}
-      lede={TOOLS_LEDE}
+      lede={lede}
       actions={
         <div className="flex items-center gap-3 flex-wrap">
           {size && (
