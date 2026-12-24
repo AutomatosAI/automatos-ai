@@ -15,10 +15,12 @@ HIGHEST_FIRST = ("workspace:tasks:critical", "workspace:tasks:high", "workspace:
 class _Queues:
     """The worker's Redis: each BRPOP takes the next answer, or raises it."""
 
-    def __init__(self, *answers):
-        self.answers, self.asked, self.put_back = list(answers), [], []
+    def __init__(self, *answers, takes_back=True):
+        self.answers, self.asked, self.put_back, self.takes_back = list(answers), [], [], takes_back
 
     async def rpush(self, key, body):
+        if not self.takes_back:
+            raise ConnectionError("redis is stopping too")
         self.put_back.append((key, body))
 
     async def brpop(self, keys, timeout):
@@ -68,3 +70,12 @@ async def test_a_task_that_arrives_while_the_worker_stops_goes_back_to_the_front
     worker._redis = _Queues(("workspace:tasks:high", json.dumps(TASK)))
     assert await worker._dequeue_task() is None
     assert worker._redis.put_back == [("workspace:tasks:high", json.dumps(TASK))]  # tasks are taken from this end
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_cannot_go_back_is_run_before_the_worker_stops(worker, caplog):
+    worker._running = False
+    worker._redis = _Queues(("workspace:tasks:high", json.dumps(TASK)), takes_back=False)
+    with caplog.at_level(logging.ERROR, logger="workspace-worker"):
+        assert await worker._dequeue_task() == TASK
+    assert "could not go back to workspace:tasks:high" in caplog.text

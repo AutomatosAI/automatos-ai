@@ -14,10 +14,13 @@ from services.dashboards.telemetry.stream_hub import DashboardStreamHub
 
 
 class _SortedSets:
-    """The three sorted-set commands the hub uses; any other (a SCAN) is an AttributeError the hub would log."""
+    """The sorted-set commands the hub uses, and TIME; any other (a SCAN) is an AttributeError the hub would log."""
 
-    def __init__(self):
-        self.scores = {}
+    def __init__(self, clock):
+        self.scores, self.clock = {}, clock
+
+    async def time(self):
+        return int(self.clock.now), 0
 
     async def zadd(self, key, scores):
         self.scores.setdefault(key, {}).update(scores)
@@ -34,11 +37,13 @@ class _SortedSets:
 
 @pytest.fixture
 def shared(monkeypatch):
-    """Two processes' hubs over one Redis, and the clock they read."""
-    redis, clock = _SortedSets(), NS(now=1_000_000.0)
+    """Two processes' hubs over one Redis, Redis's clock (``now``), and how far the host's is ahead of it."""
+    clock = NS(now=1_000_000.0, host_ahead=0.0)
+    redis = _SortedSets(clock)
     monkeypatch.setattr(stream_hub, "_redis_configured", lambda: True)
     monkeypatch.setattr(stream_hub, "_new_async_redis", lambda: redis)
-    monkeypatch.setattr(stream_hub, "time", NS(time=lambda: clock.now, monotonic=lambda: clock.now))
+    monkeypatch.setattr(stream_hub, "time", NS(time=lambda: clock.now + clock.host_ahead,
+                                                 monotonic=lambda: clock.now))
     return NS(one=DashboardStreamHub(grace_seconds=30.0), two=DashboardStreamHub(grace_seconds=30.0),
               redis=redis, clock=clock)
 
@@ -61,3 +66,15 @@ async def test_a_lease_nobody_extends_lapses_and_is_removed(shared):
     shared.clock.now += 10
     assert await shared.two.active_viewer_dashboard_ids_async() == {still_open}
     assert len(shared.redis.scores[stream_hub.VIEWERS_KEY]) == 1
+
+
+@pytest.mark.asyncio
+async def test_hosts_whose_clocks_differ_agree_on_when_a_lease_ends(shared):
+    dashboard = uuid4()
+    shared.clock.host_ahead = 60.0  # the host that writes the lease
+    await shared.one.refresh_viewer_lease_async(uuid4(), dashboard)
+    shared.clock.host_ahead = 300.0  # the host that reads it
+    assert await shared.two.active_viewer_dashboard_ids_async() == {dashboard}
+    shared.clock.host_ahead = 0.0
+    shared.clock.now += 46
+    assert await shared.two.active_viewer_dashboard_ids_async() == set()

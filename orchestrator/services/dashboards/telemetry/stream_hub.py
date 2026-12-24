@@ -324,6 +324,13 @@ class DashboardStreamHub:
             except Exception:  # noqa: BLE001
                 pass
 
+    @staticmethod
+    async def _redis_now(client: Any) -> float:
+        """Now, on Redis's clock: every host writes and reads the leases by it, so none lapses early or late
+        because two hosts' clocks differ."""
+        seconds, microseconds = await client.time()
+        return seconds + microseconds / 1_000_000
+
     async def refresh_viewer_lease_async(self, workspace_id: Any, dashboard_id: Any) -> None:
         """Extend the dashboard's viewer lease in Redis (no-op when Redis is not configured)."""
         if not _redis_configured():
@@ -333,7 +340,7 @@ class DashboardStreamHub:
             if client is None:
                 return
             ttl = max(15, int(self.grace_seconds()) + 15)
-            await client.zadd(VIEWERS_KEY, {f"{workspace_id}:{dashboard_id}": time.time() + ttl})
+            await client.zadd(VIEWERS_KEY, {f"{workspace_id}:{dashboard_id}": await self._redis_now(client) + ttl})
         except Exception:  # noqa: BLE001 — transient Redis failure degrades to in-process leases
             logger.debug("Telemetry viewer lease refresh skipped (Redis unavailable)")
             await self._reset_pub_client()
@@ -345,7 +352,7 @@ class DashboardStreamHub:
             client = await self._get_pub_client()
             if client is None:
                 return set()
-            now = time.time()
+            now = await self._redis_now(client)
             await client.zremrangebyscore(VIEWERS_KEY, "-inf", now)
             leased = await client.zrangebyscore(VIEWERS_KEY, now, "+inf")
             return {member.partition(":")[2] for member in leased}

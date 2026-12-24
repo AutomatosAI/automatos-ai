@@ -197,7 +197,8 @@ class WorkspaceWorker:
         BRPOP looks at the queues in the order given: critical → high → normal → low.
         Returns None when nothing arrived, the payload is unreadable, or Redis is unavailable
         for now (after a pause, so an outage is not a busy loop). A task that arrives once the
-        worker is stopping goes back to the front of its queue, for another worker.
+        worker is stopping goes back to the front of its queue, for another worker; if it cannot,
+        it is run here, because stopping waits for the tasks that run.
         """
         try:
             popped = await self._redis.brpop(QUEUE_NAMES, timeout=QUEUE_WAIT_SECONDS)
@@ -208,8 +209,7 @@ class WorkspaceWorker:
         if popped is None:
             return None
         queue_name, body = popped
-        if not self._running:
-            await self._redis.rpush(queue_name, body)
+        if not self._running and await self._handed_back(queue_name, body):
             return None
         try:
             payload = json.loads(body)
@@ -221,6 +221,15 @@ class WorkspaceWorker:
         except (json.JSONDecodeError, KeyError, TypeError) as e:  # TypeError: JSON, but no task's fields
             logger.error("Invalid task payload from %s: %s", queue_name, e)
             return None
+
+    async def _handed_back(self, queue_name: str, body: str) -> bool:
+        """Puts a task back at the front of its queue. False when Redis would not take it."""
+        try:
+            await self._redis.rpush(queue_name, body)
+            return True
+        except Exception:  # logged; the caller runs the task rather than lose it
+            logger.exception("A task could not go back to %s; running it before stopping", queue_name)
+            return False
 
     async def _execute_task_wrapper(self, payload: Dict[str, Any]) -> None:
         """Wrapper that handles task execution lifecycle + cleanup."""

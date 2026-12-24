@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 WAIT_SECONDS = 1.0  # the longest one wait lasts, so a stop is seen within it
 MAX_RETRY_SECONDS = 30.0
+MAX_DOUBLINGS = 5  # of the wait; more is past the longest wait, and in a long outage past what a float holds
 
 
 class ChannelListener(threading.Thread):
@@ -59,7 +60,7 @@ class ChannelListener(threading.Thread):
                     self._hear(connection)
             except Exception:  # noqa: BLE001 — logged; the thread connects again below
                 failures += 1
-                wait = min(2.0 ** failures, MAX_RETRY_SECONDS)
+                wait = min(2.0 ** min(failures, MAX_DOUBLINGS), MAX_RETRY_SECONDS)
                 logger.log(logging.WARNING if failures == 1 else logging.DEBUG,
                            "[listen] %s is not heard; connecting again in %.0fs", self._channel, wait, exc_info=True)
                 self._stopping.wait(wait)

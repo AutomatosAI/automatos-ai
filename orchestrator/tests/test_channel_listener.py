@@ -111,6 +111,24 @@ def test_a_first_connection_that_fails_is_tried_again_and_reported(engine, monke
         listener.join(WAIT)
 
 
+def test_an_outage_of_many_hours_does_not_end_the_thread(monkeypatch):
+    listener, waits = ChannelListener("listener_test_outage", lambda _payload: None, lambda: None), []
+
+    def refused(_self):
+        raise ConnectionError("the database is down")
+
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == 1100:  # two to the power of 1024 is more than a float holds
+            listener.stop()
+
+    monkeypatch.setattr(ChannelListener, "_connection", refused)
+    monkeypatch.setattr(listener._stopping, "wait", wait)
+    listener.run()  # on this thread, so an error that would end the listener fails the test
+    assert waits[:5] == [2.0, 4.0, 8.0, 16.0, 30.0]
+    assert len(waits) == 1100 and waits[-1] == 30.0
+
+
 def test_a_stop_ends_the_thread_and_closes_its_connection(engine, heard):
     heard.listener.stop()
     heard.listener.join(WAIT)
