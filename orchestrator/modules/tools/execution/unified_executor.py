@@ -58,6 +58,7 @@ from modules.tools.sandbox_tools import (  # PRD-296 S2.1
 )
 from modules.memory.tool_outcome_capture import capture_tool_outcome
 from core.observability.tracer import fire_tool_trace
+from core.database.read_release import release_if_read_only
 from core.database.session_health import rollback_if_aborted
 
 # F088 (night 3): names a model reaches for that are not tools. Auto called `search_documents` four times
@@ -959,7 +960,7 @@ class UnifiedToolExecutor:
                 f"[tool-trace {trace}] Executing tool '{tool_name}' for agent={agent_id} "
                 f"workspace={workspace_id}"
             )
-            logger.info(f"[tool-trace {trace}] Parameters keys={list(parameters.keys()) if isinstance(parameters, dict) else type(parameters).__name__}")
+            logger.debug(f"[tool-trace {trace}] Parameters keys={list(parameters.keys()) if isinstance(parameters, dict) else type(parameters).__name__}")
 
             # F088: a name a model reaches for that is not a tool runs the tool
             # that does that job — before any gate or route sees it.
@@ -987,6 +988,9 @@ class UnifiedToolExecutor:
             )
             if _policy_block is not None:
                 return _policy_block
+            # The checks have only read: the tool may wait on something outside, and it does so
+            # holding no connection. A transaction that wrote is kept.
+            release_if_read_only(getattr(self, "db", None))
 
             # PRD-233 S2: ONE Composio availability seam for EVERY caller. The
             # router refuses routed calls; agent_factory and approval-grant
@@ -1088,7 +1092,7 @@ class UnifiedToolExecutor:
                     result = {"success": False, "error": "\n".join(errors), "tool": tool_name}
                     return result
 
-                logger.info(f"[tool-trace {trace}] platform_execute -> {action_name}")
+                logger.debug(f"[tool-trace {trace}] platform_execute -> {action_name}")
                 # Workspace actions registered in ActionRegistry need workspace routing
                 if action_name.startswith("workspace_"):
                     result = await self._execute_workspace_action(
@@ -1119,7 +1123,7 @@ class UnifiedToolExecutor:
             from services.module_host.built_in.tools import is_built_in_tool
 
             if tool_name.startswith("platform_") or is_built_in_tool(tool_name):
-                logger.info(f"[tool-trace {trace}] Routing to PlatformActionExecutor: {tool_name}")
+                logger.debug(f"[tool-trace {trace}] Routing to PlatformActionExecutor: {tool_name}")
                 # F182: a direct call is held to platform_execute's rule. Night 6's
                 # update_task_status sent "reason", which it does not take, and the
                 # reason was dropped without a word.
@@ -1141,7 +1145,7 @@ class UnifiedToolExecutor:
 
             # Workspace tools: proxy to worker via WorkspaceClient
             if tool_name.startswith("workspace_"):
-                logger.info(f"[tool-trace {trace}] Routing to WorkspaceClient: {tool_name}")
+                logger.debug(f"[tool-trace {trace}] Routing to WorkspaceClient: {tool_name}")
                 result = await self._execute_workspace_action(
                     tool_name, parameters, workspace_id=workspace_id, trace_id=trace,
                     agent_id=agent_id, caller_context=caller_context,
@@ -1153,7 +1157,7 @@ class UnifiedToolExecutor:
             # Parameters are flat -- no nested action/params wrapping.
             if tool_name in self.composio_actions:
                 resolved_app = self.composio_actions[tool_name]
-                logger.info(f"[tool-trace {trace}] Routing Composio per-action tool: {tool_name} (app={resolved_app})")
+                logger.debug(f"[tool-trace {trace}] Routing Composio per-action tool: {tool_name} (app={resolved_app})")
                 result = await self._execute_composio_execute(
                     tool_name,
                     {"action": tool_name, "params": parameters, "app_name": resolved_app},
@@ -1175,7 +1179,7 @@ class UnifiedToolExecutor:
 
             # PRD-36: Legacy composio_execute meta-tool (fallback for older agents)
             if tool_name == "composio_execute":
-                logger.info(f"[tool-trace {trace}] Routing to Composio executor: {tool_name}")
+                logger.debug(f"[tool-trace {trace}] Routing to Composio executor: {tool_name}")
                 result = await self._execute_composio_execute(
                     tool_name,
                     parameters,
@@ -1186,7 +1190,7 @@ class UnifiedToolExecutor:
                 return result
 
             if tool_spec.metadata and tool_spec.metadata.get("integration_type") == "composio":
-                logger.info(f"[tool-trace {trace}] Routing to Composio executor: {tool_name}")
+                logger.debug(f"[tool-trace {trace}] Routing to Composio executor: {tool_name}")
                 result = await self._execute_composio_tool(
                     tool_spec,
                     parameters,
@@ -1212,7 +1216,7 @@ class UnifiedToolExecutor:
                     )
                 except TypeError:
                     result = await executor_func(tool_name, parameters, agent_id)
-                logger.info(f"  Tool '{tool_name}' executed successfully")
+                logger.debug(f"  Tool '{tool_name}' executed successfully")
                 return result
             else:
                 result = {

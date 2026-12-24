@@ -7,8 +7,9 @@ on calling tools and the model for a reply nobody would see.
 Whoever opens the turn's database session ends those tasks before closing it (``ends_its_tasks``):
 a chat's turn (``api.chat``) and a room's (``services.rooms``). It is not left to the generators in
 between: a Stop may land in any of them, and one that is dropped rather than closed is cleaned up
-only later. A turn nobody opened that way (a voice call, a widget) keeps its tasks: a caller who
-speaks over Auto did not ask for the action under way to be cut short.
+only later. A turn nobody opened that way (a widget) keeps its tasks. A voice call ends its own
+(``api.voice_retell``): the tool call under way finishes, since a caller who speaks over Auto did not
+ask for it to be cut short, and nothing follows it.
 """
 from __future__ import annotations
 

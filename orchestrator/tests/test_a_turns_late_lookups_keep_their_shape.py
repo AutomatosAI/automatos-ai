@@ -137,7 +137,7 @@ async def _inject(given, *, latest_text=PROMPT, skip_composio=False, assessment=
 
 
 @pytest.mark.asyncio
-async def test_tools_found_replace_the_generic_tool_and_the_scope_message_goes_third(composio, caplog):
+async def test_tools_found_replace_the_generic_tool_and_the_scope_message_goes_before_the_question(composio, caplog):
     composio.found = _tools_found()
     given = [COMPOSIO_EXECUTE, LIST_AGENTS]
 
@@ -187,7 +187,7 @@ async def test_the_same_tools_found_in_another_order_are_offered_in_the_same_ord
 
 
 @pytest.mark.asyncio
-async def test_no_tools_and_hint_lines_put_the_hints_third(composio, caplog):
+async def test_no_tools_and_hint_lines_put_the_hints_before_the_question(composio, caplog):
     composio.hints = _hint_lines()
     given = [COMPOSIO_EXECUTE, LIST_AGENTS]
 

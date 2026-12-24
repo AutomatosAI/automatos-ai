@@ -13,7 +13,7 @@ Can be enhanced with ML models later.
 
 import re
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -208,44 +208,5 @@ class IntentClassifier:
         )
         
         logger.info(f"[intent] Classified as {result.category}/{result.action_type} (confidence={result.confidence:.2f})")
-        
-        return result
-    
-    def classify_with_context(
-        self,
-        query: str,
-        conversation_history: Optional[list] = None,
-        agent_assignments: Optional[list] = None
-    ) -> IntentClassification:
-        """
-        Classify with additional context.
-        
-        Args:
-            query: User's query
-            conversation_history: Recent messages for context
-            agent_assignments: Apps assigned to this agent
-            
-        Returns:
-            IntentClassification
-        """
-        # Base classification
-        result = self.classify(query)
-        
-        # Boost confidence if agent has matching tools
-        if agent_assignments:
-            matching_apps = [
-                app for app in agent_assignments
-                if result.category.lower() in [c.lower() for c in app.get("categories", [])]
-            ]
-            if matching_apps:
-                result.confidence = min(0.95, result.confidence + 0.1)
-                result.reasoning += f" (Agent has {len(matching_apps)} matching tools)"
-        
-        # Consider conversation history (simple keyword persistence)
-        if conversation_history:
-            recent_text = " ".join([msg.get("content", "") for msg in conversation_history[-3:]])
-            if result.category.lower() in recent_text.lower():
-                result.confidence = min(0.95, result.confidence + 0.05)
-                result.reasoning += " (Context from conversation)"
         
         return result

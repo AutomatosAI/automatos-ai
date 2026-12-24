@@ -17,12 +17,12 @@ import functools
 import json
 import logging
 import time
-from typing import Awaitable, Callable, Dict, Any, List, Optional
+from typing import Awaitable, Callable, Dict, Any, List, Optional, Tuple
 
 import httpx
 
 from config import config
-from .anthropic_cache import with_cached_tail
+from .anthropic_cache import settled_messages, with_cached_conversation
 from .anthropic_limits import within_nonstreaming
 from .anthropic_stream import AnthropicStreamInterrupted, read_stream, spent
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, request_max_tokens, run_blocking
@@ -360,6 +360,16 @@ class AnthropicProvider(BaseLLMProvider):
                 turns = _with_message(turns, msg)
         return system_message, turns
 
+    def _conversation(self, messages: List[Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]], int]:
+        """The system prompt, the turns, and how many of the turns come before the text that changes
+        from turn to turn (``anthropic_cache.settled_messages``). That text is a user turn once it is
+        converted, like any other, so its place is read here."""
+        settled = settled_messages(messages) if messages and messages[0].get("role") == "system" else 0
+        if not settled:
+            return (*self._convert_messages_to_anthropic_format(messages), 0)
+        system_message, before = self._convert_messages_to_anthropic_format(messages[:settled])
+        return system_message, functools.reduce(_with_message, messages[settled:], before), len(before)
+
     def _convert_tools_to_anthropic_format(self, tools: List[Dict]) -> List[Dict]:
         """
         Convert OpenAI-style tools to Anthropic format.
@@ -420,7 +430,7 @@ class AnthropicProvider(BaseLLMProvider):
         from core.llm.request_scope import is_headless_run
 
         try:
-            system_message, user_messages = self._convert_messages_to_anthropic_format(messages)
+            system_message, user_messages, settled = self._conversation(messages)
             # PRD-201 S4: the assembler's cache-stable prefix, if the caller
             # stamped it on the system message. PRD-201 S5: is this a headless
             # agent run? Both are read once, before the executor hop.
@@ -428,7 +438,8 @@ class AnthropicProvider(BaseLLMProvider):
             headless = is_headless_run()
 
             def _call(effort: Optional[str]) -> LLMResponse:
-                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless, effort)
+                kwargs = self._request_kwargs(system_message, user_messages, cache_prefix, tools, headless, effort,
+                                              settled=settled)
                 if headless:
                     reply = self.client.beta.messages.create(betas=["context-management-2025-06-27"], **kwargs)
                 else:
@@ -513,13 +524,14 @@ class AnthropicProvider(BaseLLMProvider):
         (also when cancelled, or when ``heard`` raises) the reader is told to stop and is NOT waited
         for: it closes its response at its next stream event.
         With ``effort`` the request asks the model to think; its thinking never reaches ``heard``."""
-        system_message, turns = self._convert_messages_to_anthropic_format(messages)
+        system_message, turns, settled = self._conversation(messages)
         cache_prefix = self._extract_cache_prefix(messages)
         to_response = functools.partial(self._llm_response, keep_thinking=effort is not None)
 
         def _open() -> Any:  # runs in the worker thread: this call's budget is read there (F196)
             return self.client.messages.stream(
-                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort, streamed=True))
+                **self._request_kwargs(system_message, turns, cache_prefix, tools, False, effort, streamed=True,
+                                       settled=settled))
 
         def _read(emit: Callable[[str], None], stopped: Callable[[], bool]) -> Optional[LLMResponse]:
             return read_stream(_open, emit, stopped, to_response)
@@ -542,12 +554,13 @@ class AnthropicProvider(BaseLLMProvider):
 
     def _request_kwargs(self, system_message: Any, user_messages: List[Dict[str, Any]],
                         cache_prefix: Optional[str], tools: Optional[List[Dict]], headless: bool,
-                        effort: Optional[str] = None, *, streamed: bool = False) -> Dict[str, Any]:
+                        effort: Optional[str] = None, *, streamed: bool = False,
+                        settled: int = 0) -> Dict[str, Any]:
         """The Messages API request: model, budget, cached system prompt, messages, tools, and
         the thinking setting for ``effort`` (Auto's thinking level; none when it is None).
         ``streamed``: the request is opened as a stream (``_max_tokens``, ``_time_limit``). With the
         caller's tools the end of the conversation is cached too, for the next round of the tool
-        loop (``anthropic_cache``)."""
+        loop, and so are its first ``settled`` messages, for the next turn (``anthropic_cache``)."""
         from core.llm.prompt_cache import build_cached_system
         from modules.memory.memory_tool import memory_tool_definition
 
@@ -578,7 +591,7 @@ class AnthropicProvider(BaseLLMProvider):
         if anthropic_tools:
             kwargs["tools"] = anthropic_tools
         request = thinking_request(kwargs, effort)
-        return with_cached_tail(request) if in_a_tool_loop else request
+        return with_cached_conversation(request, settled) if in_a_tool_loop else request
 
     @staticmethod
     def _llm_response(response: Any, keep_thinking: bool = False) -> LLMResponse:

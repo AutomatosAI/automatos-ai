@@ -1,17 +1,16 @@
 """Spoken turns skip the classifier's model call (voice latency C-1).
 
 A turn sent with ``spokenMode`` on ``POST /api/chat`` and no ``agentId`` is classified by
-AutoBrain before the response headers go out. Its last tier is a model call. While
+AutoBrain once the turn runs, before Auto answers. Its last tier is a model call. While
 ``SPOKEN_MODE_SKIP_CLASSIFIER`` is true a spoken turn runs the tiers that cost no model call
-and stops there: the hand-off table, the onboarding pin, the cache, the regex fast paths and
-the lane's own rewrites (a named teammate's ticket, "answer it here") all still run. The
-decision engine, as a shadow or as Tier 2.5, and the Tier 3 completion do not.
+and stops there: the hand-off table, the onboarding pin, the regex fast paths and the lane's
+own rewrites (a named teammate's ticket, "answer it here") all still run. The decision engine,
+as a shadow or as Tier 2.5, and the Tier 3 completion do not.
 
 A turn no tier matched gets ``UNCLASSIFIED``: MOLECULE/RESPOND with one marker in its
 reasoning. ``api.chat_dispatch.auto_lane`` reads the marker and gives the turn no assessment,
 the shape Auto Live and ``agentId`` turns already run. The marker is read by containment,
-because the lane's rewrites append to ``reasoning``. An unclassified verdict is never cached:
-it would answer typed turns from Tier 1 for a day.
+because the lane's rewrites append to ``reasoning``.
 
 What this gives up on spoken turns, on purpose: Tier 3's light ATOM path for a general
 question, its memory skip and tool hints, new mission cards, and a hand-off by role or by a
@@ -58,11 +57,6 @@ class SpokenAutoBrain(AutoBrain):
     async def _llm_classify(self, message: str, conversation_length: int) -> ComplexityAssessment:
         """No Tier 3: the turn is unclassified (MOLECULE/RESPOND, the tools kept)."""
         return dataclasses.replace(lost_the_lane(), reasoning=UNCLASSIFIED)
-
-    def _cache_store(self, msg_lower: str, assessment: ComplexityAssessment) -> None:
-        """Every verdict but the unclassified one is cached, as before."""
-        if not is_unclassified(assessment):
-            super()._cache_store(msg_lower, assessment)
 
 
 __all__ = ["SpokenAutoBrain", "UNCLASSIFIED", "is_unclassified", "skips_the_classifier"]

@@ -13,6 +13,7 @@ session agent. Other sources share the router and are left alone.
 from __future__ import annotations
 
 import asyncio
+import logging
 from types import SimpleNamespace as NS
 from uuid import uuid4
 
@@ -156,6 +157,15 @@ def test_tier3_rejects_a_session_agent_the_llm_names_anyway(monkeypatch):
 def test_tier3_routes_to_the_api_agent_it_was_offered(monkeypatch):
     decision, _ = _run_tier3(monkeypatch, f'{{"agent_id": {API}, "confidence": 0.95}}')
     assert decision.route_type == "agent" and decision.agent_id == API
+
+
+def test_tier3_does_not_write_the_roster_to_the_log_on_every_decision(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO, logger=engine.logger.name):
+        _run_tier3(monkeypatch, f'{{"agent_id": {API}, "confidence": 0.95}}')
+
+    logged = [record.getMessage() for record in caplog.records]
+    assert any("LLM response" in line for line in logged)
+    assert not any(ROSTER[API].name in line for line in logged)
 
 
 def test_tier3_builds_its_prompt_with_the_manager_that_calls_the_model(monkeypatch):

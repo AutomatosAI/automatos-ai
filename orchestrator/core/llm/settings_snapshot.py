@@ -14,6 +14,9 @@ Rules the callers rely on:
 * **No snapshot, or a closed one, is exactly a plain read.** Work that outlives the block (a task it
   started copied its context) reads the database as if there had been none.
 * A block inside another shares the outer snapshot.
+* Work that hands out answers as it goes (a chat turn's frames) must not hold a block open while it
+  does: what reads the frames would read from its snapshot. It makes one ``SettingsSnapshot``, does
+  each step inside ``reading_from(snapshot)``, and closes the snapshot when it ends.
 * ``core.llm.manager.read_system_setting``, the strict read of the guards that fail closed, never
   asks the snapshot: a guard sees the row as it is now, however long the turn has been running.
 * A setting saved inside the block is seen by its next read once the writer calls ``forget()``.
@@ -147,6 +150,17 @@ def settings_snapshot(*, one_try: bool = False) -> Iterator[SettingsSnapshot]:
                 _open.set(None)
 
 
+@contextmanager
+def reading_from(snapshot: SettingsSnapshot) -> Iterator[None]:
+    """Settings read inside the block come from ``snapshot``, which its maker closes. An async
+    generator may await inside the block but never yield: only the context that entered can leave."""
+    token = _open.set(snapshot)
+    try:
+        yield
+    finally:
+        _open.reset(token)
+
+
 def stored_value(category: str, key: str, read_one: ReadOne) -> Optional[str]:
     """The setting's stored value: from the open snapshot, else ``read_one(category, key)``."""
     snapshot = current()
@@ -168,4 +182,7 @@ def forget() -> None:
         snapshot.drop()
 
 
-__all__ = ["SettingsNotRead", "SettingsSnapshot", "current", "forget", "once", "settings_snapshot", "stored_value"]
+__all__ = [
+    "SettingsNotRead", "SettingsSnapshot", "current", "forget", "once", "reading_from", "settings_snapshot",
+    "stored_value",
+]

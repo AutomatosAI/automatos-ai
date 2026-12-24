@@ -6,7 +6,6 @@ import logging
 import redis
 import redis.asyncio as aioredis
 from typing import Optional, Dict, Any
-from contextlib import contextmanager, asynccontextmanager
 
 from core.redis.connection import (
     ConnectionKind,
@@ -48,17 +47,6 @@ class RedisClient:
     def get_redis(self):
         """Get a Redis connection from the pool"""
         return redis.Redis(connection_pool=self.pool)
-
-    @contextmanager
-    def pubsub_client(self):
-        """Context manager for pub/sub client (synchronous)"""
-        redis_client = self.get_redis()
-        pubsub = redis_client.pubsub()
-        try:
-            yield pubsub
-        finally:
-            pubsub.close()
-            redis_client.close()
 
     async def get_async_pubsub(self, channel: str):
         """

@@ -67,7 +67,7 @@ def test_load_shape_one_session_per_flush(monkeypatch):
             r._queue.put_nowait(ToolSignal(f"act{i % 3}", i % 2 == 0, agent_id=1, workspace_id="ws"))
         flushes = 0
         while not r._queue.empty():
-            batch = await r._collect_batch()      # fills to batch_size by size (all pre-queued)
+            batch = await r._collect_batch(r._queue)  # fills to batch_size by size (all pre-queued)
             await r._flush(batch)
             flushes += 1
         return flushes, r.stats()

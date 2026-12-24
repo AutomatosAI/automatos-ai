@@ -6,8 +6,8 @@ of the chat's newest messages instead.
 
 * ``spoken_window`` is the count for a spoken turn and None (the whole chat) for a typed turn,
   the setting at 0, or a value under ``MIN_SPOKEN_WINDOW``.
-* ``_recent_rows`` asks for the newest rows, newest first with a limit, and hands them back
-  oldest first.
+* ``_recent_rows`` asks for the newest rows, newest first with a limit, without the two bulky
+  records no turn reads, and hands them back oldest first.
 * The turn's read (it has its saved message's id) starts at a person's message and ends with
   its own; when its message is not in the window it reads the whole chat, as before.
 * A read that names no saved message is the window as it is.
@@ -26,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from sqlalchemy import select
 
 from api import chat, chat_turn_history, chat_turn_verdict
 from api.chat_dispatch import TurnLane
@@ -57,6 +58,10 @@ class _Query:
     def __init__(self, db: "_Db") -> None:
         self.db, self.order, self.count = db, "", None
 
+    def options(self, *options):
+        self.db.options.extend(options)
+        return self
+
     def filter(self, *criteria):
         self.db.filters.append(criteria)
         return self
@@ -79,6 +84,7 @@ class _Query:
 class _Db:
     def __init__(self, chat: "_SavedChat") -> None:
         self.chat, self.queried, self.filters, self.orders, self.limits = chat, [], [], [], []
+        self.options = []
 
     def query(self, model):
         self.queried.append(model)
@@ -173,6 +179,16 @@ def test_the_bounded_read_asks_for_the_newest_rows_and_hands_them_back_oldest_fi
     assert chat.db.limits == [WINDOW]
     assert len(chat.db.filters) == 1
     assert chat.whole_reads == 0
+
+
+def test_the_bounded_read_leaves_out_the_two_records_a_turn_never_reads():
+    chat = _long_chat()
+
+    _read(chat, SAVED_ID, recent=WINDOW)
+
+    asked = str(select(Message).options(*chat.db.options))
+    assert "messages.parts" in asked and "messages.source" in asked
+    assert "messages.context_trace" not in asked and "messages.retrieval_context" not in asked
 
 
 def test_the_bounded_read_of_a_short_chat_is_the_whole_chat():

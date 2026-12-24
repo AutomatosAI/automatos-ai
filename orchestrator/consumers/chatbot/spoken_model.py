@@ -45,6 +45,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
+from contextlib import aclosing
 from typing import Any, AsyncGenerator, Callable, Optional
 
 from config import config
@@ -273,8 +274,9 @@ def answers_on_the_turns_model(turn: Stream) -> Stream:
                                             requested=_requested_model(chat),
                                             dashboards=getattr(chat, "_dashboards_model", None))
         try:
-            async for chunk in turn(chat, *args, **kwargs):
-                yield chunk
+            async with aclosing(turn(chat, *args, **kwargs)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
         finally:
             set_spoken_turn(before)
             if factory is not None:

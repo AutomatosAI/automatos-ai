@@ -5,6 +5,8 @@
   holds no tools and ranks nothing.
 * The product facts, the memory and the tools are read at the same time; the reads on the turn's own session stay one
   after the other.
+* The owner's standing rules and the recalled memories are read at the same time. A Stop waits for the read of
+  today's date to end before it closes the turn's session.
 * A thank-you or a goodbye keeps the owner's standing rules and recalls nothing. A greeting still recalls.
 
 The registry, the ranking and every read are stand-ins. No database, no model.
@@ -13,15 +15,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
 
-from consumers.chatbot import atom_tools as short, service as svc
+from consumers.chatbot import atom_prompt, atom_tools as short, service as svc
 from consumers.chatbot.small_talk import is_small_talk, only_thanks_or_bye
 from modules.tools import turn_narrowing
 
 QUESTION = "how many cards are waiting?"
+WORKSPACE = "5d1c2f9e-0000-4000-8000-000000000001"
 RANKED = (["platform_list_tasks", "platform_get_task"], None, False)
 
 
@@ -49,6 +53,9 @@ class _Registry:
     def __init__(self):
         self.built = []
 
+    def get_all(self):
+        return []
+
     def to_dispatcher_schema(self, *, allowed_names=None, **_given):
         self.built.append(allowed_names)
         if allowed_names:
@@ -58,11 +65,13 @@ class _Registry:
 
 @pytest.fixture
 def platform(monkeypatch):
-    """``ranked``: the messages ranked. ``rank``: what the ranking does (awaited), changed by a test."""
-    world = NS(ranked=[], registry=_Registry(), stable=True, rank=None)
+    """``ranked``: the messages ranked; ``ranked_for``: for which workspace.
+    ``rank``: what the ranking does (awaited), changed by a test."""
+    world = NS(ranked=[], ranked_for=[], registry=_Registry(), stable=True, rank=None)
 
-    async def narrow(query, is_admin, is_super_admin):
+    async def narrow(query, is_admin, is_super_admin, workspace_id=None):
         world.ranked.append(query)
+        world.ranked_for.append(workspace_id)
         return RANKED if world.rank is None else await world.rank()
 
     monkeypatch.setattr("modules.tools.tool_router._narrow_dispatcher_actions_async", narrow)
@@ -74,7 +83,7 @@ def platform(monkeypatch):
 async def _turn(message, *, text_only=False):
     """The turn's tools, and the prompt's late line once its ranking has been collected."""
     turn_narrowing.publish_narrowed_actions(["an_earlier_turns_action"])
-    atom = await short.atom_tools(message, is_super_admin=False, text_only=text_only)
+    atom = await short.atom_tools(message, is_super_admin=False, text_only=text_only, workspace_id=WORKSPACE)
     await short.names_the_ranked_actions(atom)
     return [tool["function"]["name"] for tool in atom.tools], turn_narrowing.narrowed_actions_prompt_line()
 
@@ -83,6 +92,13 @@ def test_a_question_is_still_told_its_most_relevant_actions(platform):
     tools, line = asyncio.run(_turn(QUESTION))
     assert tools == ["platform_execute"] and platform.ranked == [QUESTION]
     assert "`platform_list_tasks`, `platform_get_task`" in line
+
+
+@pytest.mark.parametrize("stable", [True, False], ids=["ranked beside the turn", "the ranking is the list"])
+def test_the_question_is_ranked_for_the_chats_workspace(platform, stable):
+    platform.stable = stable
+    asyncio.run(_turn(QUESTION))
+    assert platform.ranked_for == [WORKSPACE]
 
 
 def test_the_tools_do_not_wait_for_the_ranking(platform):
@@ -94,7 +110,8 @@ def test_the_tools_do_not_wait_for_the_ranking(platform):
             return RANKED
 
         platform.rank = rank
-        atom = await asyncio.wait_for(short.atom_tools(QUESTION, is_super_admin=False, text_only=False), 5)
+        atom = await asyncio.wait_for(
+            short.atom_tools(QUESTION, is_super_admin=False, text_only=False, workspace_id=WORKSPACE), 5)
         assert atom.tools and not atom.ranking.done()       # offered while the ranking is still being made
         slow.set()
         await short.names_the_ranked_actions(atom)
@@ -151,7 +168,8 @@ def lane(monkeypatch):
     monkeypatch.setattr(svc, "todays_line_off_loop", lambda db, ws: read("today", "TODAY"))
     monkeypatch.setattr("modules.context.sections.product_facts.product_facts_off_loop",
                         lambda db, ws, **_given: read("facts", "FACTS"))
-    monkeypatch.setattr("modules.tools.first_class_tools.with_first_class", lambda tools, ws, db: tools)
+    monkeypatch.setattr("modules.tools.first_class_tools.with_first_class", lambda tools: tools)
+    monkeypatch.setattr(svc, "within_the_plan", lambda tools, ws, db: tools)
     monkeypatch.setattr("modules.tools.data_routes.with_data_routes", lambda tools, ws, db: read("tools", tools))
     monkeypatch.setattr(svc, "atom_system_prompt", lambda metadata, *, identity, memory_block, facts, today:
                         " ".join((facts, memory_block.strip(), today)))
@@ -189,3 +207,51 @@ def test_only_a_thank_you_or_a_goodbye_recalls_nothing(lane, message, recalls):
 def test_an_opener_reads_no_memory(lane):
     assert lane.prepare("", force_text_only=True)[0] == "FACTS  TODAY"
     assert lane.recalled_with == []
+
+
+def test_the_standing_rules_and_the_recall_are_read_at_the_same_time(monkeypatch):
+    """Each read ends only once the other has begun; the rules still stand first."""
+    rules_begun, recall_begun = asyncio.Event(), asyncio.Event()
+
+    async def rules(_workspace_id, **_given):
+        rules_begun.set()
+        await asyncio.wait_for(recall_begun.wait(), 5)
+        return "THE RULES"
+
+    async def recall(**_given):
+        recall_begun.set()
+        await asyncio.wait_for(rules_begun.wait(), 5)
+        return NS(formatted_context="WHAT WAS SAID", memories=[{}])
+
+    monkeypatch.setattr("modules.context.sections.memory.standing_rules_block", rules)
+    block = asyncio.run(atom_prompt.atom_memory_block(
+        NS(memory_manager=NS(retrieve_memories=recall)), [{"role": "user", "content": QUESTION}],
+        workspace_id=WORKSPACE, agent_id=7, widget_mode=False, viewer_subject_id="user:7"))
+
+    assert block.index("THE RULES") < block.index("WHAT WAS SAID")
+
+
+def test_a_stop_waits_for_the_read_of_todays_date(monkeypatch):
+    """The read is on the turn's own session, which the turn closes as soon as it has stopped."""
+    begun, let_go, read = threading.Event(), threading.Event(), []
+
+    def today_line(_db, _workspace_id):
+        begun.set()
+        let_go.wait(5)
+        read.append("ended")
+        return "TODAY"
+
+    monkeypatch.setattr("services.todays_date.today_line", today_line)
+
+    async def scenario():
+        turn = asyncio.create_task(atom_prompt.todays_line_off_loop(object(), WORKSPACE))
+        await asyncio.to_thread(begun.wait, 5)
+        turn.cancel()
+        await asyncio.wait([turn], timeout=0.05)
+        still_waiting = not turn.done()
+        let_go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        return still_waiting, list(read)
+
+    assert asyncio.run(scenario()) == (True, ["ended"])

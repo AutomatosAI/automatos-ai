@@ -227,7 +227,7 @@ def test_the_typed_tools_replace_the_generic_one_and_every_other_tool_keeps_its_
     assert messages[:2] + messages[3:] == MESSAGES
 
 
-def test_hint_lines_go_third_and_the_tools_stay():
+def test_hint_lines_go_before_the_persons_message_and_the_tools_stay():
     given, messages = [LIST_AGENTS, COMPOSIO_EXECUTE], copy.deepcopy(MESSAGES)
     lookup = AppLookup(found=ComposioToolResult(), hints=ComposioHintResult(hint_lines=list(HINT_LINES)))
 
@@ -237,6 +237,23 @@ def test_hint_lines_go_third_and_the_tools_stay():
     assert messages == [MESSAGES[0], MESSAGES[1],
                         {"role": "system", "content": "Use GMAIL_SEND_EMAIL.\nIts params: to, subject, body."},
                         MESSAGES[2]]
+
+
+@pytest.mark.parametrize("lookup", [
+    AppLookup(found=_tools_found()),
+    AppLookup(found=ComposioToolResult(), hints=ComposioHintResult(hint_lines=list(HINT_LINES))),
+], ids=["tools found", "hints only"])
+def test_what_was_found_goes_after_the_conversation_so_far(lookup):
+    """What a provider kept of the last turn's prompt still matches: nothing before the newest message moves."""
+    so_far = [{"role": "system", "content": "identity"}, {"role": "user", "content": "Hello"},
+              {"role": "assistant", "content": "Hi."}]
+    messages = [*copy.deepcopy(so_far), {"role": "user", "content": ASKED}]
+
+    app_lookup.apply_app_lookup(messages, [LIST_AGENTS], lookup, AGENT)
+
+    assert messages[:3] == so_far
+    assert [m["role"] for m in messages[3:]] == ["system", "user"]
+    assert messages[-1]["content"] == ASKED
 
 
 @pytest.mark.parametrize("lookup", [

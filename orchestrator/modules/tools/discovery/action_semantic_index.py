@@ -276,7 +276,7 @@ class ActionSemanticIndex:
             missing = [a for a in actions if a.name not in self._action_embeddings]
             if not missing:
                 return
-            model_key = self._cache_model_key()
+            model_key = await asyncio.to_thread(self._cache_model_key)  # may load the provider
             text_by_name = {a.name: self._build_embedding_text(a) for a in missing}
             texts = list(text_by_name.values())
             # Redis round trips and JSON decoding of every vector: off the loop (PRD-262 US-034).
@@ -486,7 +486,7 @@ class ActionSemanticIndex:
         with ``vector`` None on timeout/failure, so the caller falls back to the
         embedding floor (no cluster) rather than guessing.
         """
-        model_key = self._cache_model_key()
+        model_key = await asyncio.to_thread(self._cache_model_key)  # may load the provider
         if embed_timeout_s is None:
             embed_timeout_s = self._embed_timeout_s()
         elif embed_timeout_s <= 0:
@@ -575,7 +575,7 @@ class ActionSemanticIndex:
         A timeout/empty result is NOT cached (a degraded embed never poisons the
         turn). Outside a scope, only the in-flight dedup applies, so sequential
         callers recompute exactly as before US-003."""
-        model_key = self._cache_model_key()
+        model_key = await asyncio.to_thread(self._cache_model_key)  # may load the provider
         cache_key = (
             query,
             model_key,

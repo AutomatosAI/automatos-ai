@@ -8,7 +8,7 @@ words that say it, the agent role that owns it, and the note the ticket carries.
 of work is one row here, not a new module.
 
 The table is read once per turn, by the classifier (``hands_off`` on ``AutoBrain.assess``,
-ahead of its cache and its tiers): the first row whose role resolves to an active agent pins
+ahead of its tiers): the first row whose role resolves to an active agent pins
 the turn to the ASSIGN lane for that agent; mid-onboarding, Auto owns every turn. The reading
 is the turn's (a context variable): the turn's last note (``named_template_note.read_note``)
 reads it back instead of reading the words again. A turn no classifier read (an agent the owner
@@ -21,7 +21,7 @@ files the ticket, and only when the turn names no template (a named template Aut
 
 US-010 (Decision D2): Auto always answers. A classifier DELEGATE verdict used to hand the owner's
 chat to the Universal Router, so a specialist answered in its own persona; that lane is gone.
-``auto_always_answers`` wraps ``AutoBrain.assess`` below its cache, its tiers and the Jev shadow:
+``auto_always_answers`` wraps ``AutoBrain.assess`` below its tiers and the Jev shadow:
 a DELEGATE verdict that hands work to an agent by name ("ask Jim to …") becomes that agent's
 ticket (ASSIGN); a name only mentioned ("what did Jim say?") hands nothing over; any other
 DELEGATE verdict is Auto's to answer (RESPOND) with its platform tools; a card handed to a named
@@ -470,7 +470,7 @@ def _assignment(row: HandOff, agent: Any) -> Any:
 
 def hands_off(assess: Assess) -> Assess:
     """Wrap ``AutoBrain.assess``: read the table once for the turn; the first matching row whose role
-    resolves pins the ASSIGN lane for that agent, ahead of the cache and the tiers. Mid-onboarding,
+    resolves pins the ASSIGN lane for that agent, ahead of the tiers. Mid-onboarding,
     and for every other message, the tiers decide."""
     @functools.wraps(assess)
     async def wrapped(brain: Any, message: str, conversation_length: int = 0) -> Any:
@@ -733,7 +733,7 @@ def with_card_directive(assessment: Any, message: Optional[str], *, deferred: bo
 
 
 def auto_always_answers(assess: Assess) -> Assess:
-    """Wrap ``AutoBrain.assess`` (below its cache, its tiers and the shadow): the verdict
+    """Wrap ``AutoBrain.assess`` (below its tiers and the shadow): the verdict
     it returns is the one Auto acts on, per ``the_lane``."""
     @functools.wraps(assess)
     async def wrapped(brain: Any, message: str, conversation_length: int = 0) -> Any:

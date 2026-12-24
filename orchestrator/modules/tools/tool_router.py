@@ -10,8 +10,7 @@ Handles:
 - Getting tools from modules.tools.ToolRegistry
 - Executing tools via modules.tools.UnifiedToolExecutor
 - Formatting results for frontend and LLM
-- Capability-based action filtering (PRD-37)
-- Execution-time validation (defense in depth)
+- Execution-time validation against the ask's capabilities (PRD-37)
 """
 
 import asyncio
@@ -47,7 +46,6 @@ try:
     from modules.tools.services.action_capability_filter import (
         ActionCapabilityFilter,
         get_action_capability_filter,
-        ActionFilterResult,
     )
     CAPABILITY_FILTER_AVAILABLE = True
 except ImportError:
@@ -1159,7 +1157,7 @@ def _get_tools_for_agent_core(
         )
         if denied:
             sample = denied[:10]
-            logger.info(f"[tool-trace {trace_id}] Denied sample: {sample}")
+            logger.debug(f"[tool-trace {trace_id}] Denied sample: {sample}")
         return openai_tools
     except Exception as e:
         logger.error(f"[tool-trace {trace_id}] Error loading tools from registry: {e}")
@@ -1829,112 +1827,8 @@ def get_tool_router() -> ToolRouter:
 
 
 # =============================================================================
-# CAPABILITY-BASED FILTERING (PRD-37)
+# CAPABILITY-BASED VALIDATION (PRD-37)
 # =============================================================================
-
-
-async def get_filtered_composio_actions(
-    intent: str,
-    enabled_apps: List[str],
-    db_session=None,
-    include_destructive: bool = False,
-    max_actions: int = 15,
-) -> Dict[str, Any]:
-    """
-    Get Composio actions filtered by capability for a given intent.
-
-    This is the core of the capability-based filtering system:
-    1. Extracts capabilities from intent text
-    2. Filters actions from local metadata (no API calls)
-    3. Excludes destructive actions unless explicitly allowed
-    4. Returns ranked, relevant actions
-
-    Args:
-        intent: User's intent text (e.g., "send a message to #general")
-        enabled_apps: List of Composio app IDs user has enabled
-        db_session: Optional database session
-        include_destructive: Whether to include destructive actions
-        max_actions: Maximum number of actions to return
-
-    Returns:
-        Dict with filtered actions and metadata
-    """
-    # PRD-233 S2: without Composio there is nothing to filter — say why.
-    if not composio_available():
-        reason = composio_unavailable_reason()
-        logger.info(f"Capability filter skipped — integrations unavailable: {reason}")
-        return {
-            "success": False,
-            "error": reason,
-            "error_code": INTEGRATIONS_UNAVAILABLE,
-            "actions": [],
-            "capabilities": [],
-        }
-
-    if not CAPABILITY_FILTER_AVAILABLE:
-        logger.warning("Capability filter not available, returning empty result")
-        return {
-            "success": False,
-            "error": "Capability filter not available",
-            "actions": [],
-            "capabilities": []
-        }
-
-    trace_id = _new_trace_id()
-    session_used = db_session or SessionLocal()
-
-    try:
-        filter_service = get_action_capability_filter(session_used)
-
-        result = await filter_service.get_actions_for_intent(
-            intent=intent,
-            enabled_apps=enabled_apps,
-            include_destructive=include_destructive,
-            max_actions=max_actions
-        )
-
-        logger.info(
-            f"[tool-trace {trace_id}] Capability filter: "
-            f"intent='{intent[:50]}...' caps={result.extracted_capabilities} "
-            f"matched={result.filtered_count}/{result.total_available} "
-            f"fallback={result.fallback_used}"
-        )
-
-        # Convert to dict for API response
-        actions_data = [
-            {
-                "action_id": a.action_id,
-                "app_id": a.app_id,
-                "capabilities": a.capabilities,
-                "relevance_score": a.relevance_score,
-                "description": a.description,
-                "destructive": a.destructive,
-                "requires_confirmation": a.requires_confirmation
-            }
-            for a in result.actions
-        ]
-
-        return {
-            "success": True,
-            "intent": result.intent,
-            "extracted_capabilities": result.extracted_capabilities,
-            "total_available": result.total_available,
-            "filtered_count": result.filtered_count,
-            "fallback_used": result.fallback_used,
-            "actions": actions_data
-        }
-
-    except Exception as e:
-        logger.error(f"[tool-trace {trace_id}] Capability filter error: {e}")
-        return {
-            "success": False,
-            "error": str(e),
-            "actions": [],
-            "capabilities": []
-        }
-    finally:
-        if db_session is None:
-            session_used.close()
 
 
 def _destructive_fail_closed(intent: Optional[str], allow_destructive: bool) -> bool:
@@ -2109,26 +2003,3 @@ async def execute_tool_with_validation(
     # Proceed with normal execution, in the router call's context: the owner's-click gate reads it (P256-FIX-RVW-2)
     return await execute_tool(tool_name=tool_name, tool_args=tool_args, agent_id=agent_id, workspace_id=workspace_id,
                               trace_id=trace_id, caller_context=the_callers_context())
-
-
-def get_capability_filter_stats(db_session=None) -> Dict[str, Any]:
-    """
-    Get statistics about the capability filter system.
-
-    Returns info about classified actions, coverage, etc.
-    """
-    if not CAPABILITY_FILTER_AVAILABLE:
-        return {"available": False, "error": "Capability filter not available"}
-
-    session_used = db_session or SessionLocal()
-
-    try:
-        filter_service = get_action_capability_filter(session_used)
-        stats = filter_service.get_statistics()
-        stats["available"] = True
-        return stats
-    except Exception as e:
-        return {"available": False, "error": str(e)}
-    finally:
-        if db_session is None:
-            session_used.close()

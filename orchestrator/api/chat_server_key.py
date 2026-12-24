@@ -34,7 +34,8 @@ never takes that path:
 
 Five decorators wire this into ``api/chat.py``, a line each: ``get_user_id``, ``_checked_lean_request``,
 ``_open_chat``, ``_chat_turn`` (the turn the route ``stream_chat`` runs) and ``_after_the_turn`` are wrapped;
-everyone else passes straight through. ``with_its_agents_id`` is the first line of ``_chat_turn``.
+everyone else passes straight through. ``with_its_agents_id`` is the first line of ``_opened_turn``,
+the preparation ``_chat_turn`` runs in the threadpool.
 """
 from __future__ import annotations
 
@@ -109,7 +110,7 @@ def acts_as_its_service_user(get_user_id: Callable[..., int]) -> Callable[..., i
 
 
 def with_its_agents_id(db: Any, ctx: Any, request: Any) -> Any:
-    """``request`` as the turn reads it, ``agentId`` the agent's integer id or none. ``api.chat._chat_turn``
+    """``request`` as the turn reads it, ``agentId`` the agent's integer id or none. ``api.chat._opened_turn``
     calls it first, so every reader after it sees an integer, and it logs the turn's workspace and agent.
 
     A person names the agent by integer, as before; a UUID is a 422. A key names it by UUID, found in the

@@ -6,8 +6,7 @@ SQLAlchemy model for storing classified action metadata.
 Enables capability-based filtering at runtime without API calls.
 """
 
-from datetime import datetime
-from typing import List, Optional, Dict, Any
+from typing import Dict, Any
 from sqlalchemy import Column, String, Boolean, Float, Text, DateTime, Index
 from sqlalchemy.dialects.postgresql import UUID, ARRAY, JSONB
 from sqlalchemy.sql import func
@@ -118,60 +117,3 @@ class ComposioActionMetadata(Base):
             'manually_overridden': self.manually_overridden,
             'synced_at': self.synced_at.isoformat() if self.synced_at else None,
         }
-
-    def matches_capabilities(self, required_caps: List[str]) -> bool:
-        """Check if this action matches any of the required capabilities."""
-        if not self.capabilities:
-            return False
-        return bool(set(self.capabilities) & set(required_caps))
-
-    def is_safe_for_intent(self, intent: str, allow_destructive: bool = False) -> bool:
-        """
-        Check if this action is safe to use for a given intent.
-
-        Args:
-            intent: The user's intent text
-            allow_destructive: Whether destructive actions are allowed
-
-        Returns:
-            True if action is safe to use
-        """
-        if self.destructive and not allow_destructive:
-            # Check if intent explicitly mentions destructive action
-            destructive_keywords = ['delete', 'remove', 'archive', 'revoke', 'destroy']
-            intent_lower = intent.lower()
-            if not any(kw in intent_lower for kw in destructive_keywords):
-                return False
-
-        return True
-
-    @classmethod
-    def from_classification(
-        cls,
-        app_id: str,
-        action_id: str,
-        classification: 'ActionClassification',
-        description_original: Optional[str] = None,
-        composio_hash: Optional[str] = None,
-    ) -> 'ComposioActionMetadata':
-        """Create metadata from a classification result."""
-        return cls(
-            app_id=app_id,
-            action_id=action_id,
-            action_name_normalized=classification.normalized_name,
-            capabilities=classification.capabilities,
-            intent_keywords=classification.intent_keywords,
-            risk_level=classification.risk_level,
-            destructive=classification.destructive,
-            requires_confirmation=classification.requires_confirmation,
-            required_params=classification.required_params,
-            optional_params=classification.optional_params,
-            description_short=classification.short_description,
-            description_original=description_original,
-            classification_method=classification.method,
-            classification_confidence=classification.confidence,
-            classification_model=classification.model,
-            composio_hash=composio_hash,
-            synced_at=datetime.utcnow(),
-            classified_at=datetime.utcnow(),
-        )

@@ -387,12 +387,16 @@ def _named(cached: Tuple[str, str], category: Optional[str], key: Optional[str])
 def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
     """Drop this process's cached rows and remembered failures: every one, a category's, or one setting's. A
     save or a reset calls it, so the next read here sees the change; no read begun before now caches its
-    answer or remembers its failure."""
+    answer or remembers its failure. The settings read once for the work now running (a chat turn, one
+    request) are loaded again at their next read, so a setting Auto saves counts in the turn that saved it."""
+    from core.llm import settings_snapshot
+
     with _cache_lock:
         _generation[0] += 1
         for store in (_cache, _failed):
             for cached in [k for k in list(store.keys()) if _named(k, category, key)]:
                 store.pop(cached, None)
+    settings_snapshot.forget()
 
 
 __all__ = [

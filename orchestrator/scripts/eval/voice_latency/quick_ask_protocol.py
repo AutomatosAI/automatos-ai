@@ -84,8 +84,8 @@ QUICK_ASK_MEASURES = (
 # keeps the server's ``first_text`` apart from the runner's own.
 SERVER_TRACE_NAMES = (
     ("srv_authorised", "marks", "authorised"),
-    ("srv_routed", "marks", "routed"),
     ("srv_locked", "marks", "locked"),
+    ("srv_routed", "marks", "routed"),
     ("srv_agent", "marks", "agent"),
     ("srv_model_start", "marks", "model_start"),
     ("srv_first_response", "marks", "first_response"),
@@ -361,8 +361,8 @@ class QuickAskResult:
     # full + tts_total: a client that holds the whole reply before it speaks.
     held_first_audio_ms: Optional[int]
     srv_authorised: Optional[int] = None
-    srv_routed: Optional[int] = None
     srv_locked: Optional[int] = None
+    srv_routed: Optional[int] = None
     srv_agent: Optional[int] = None
     srv_model_start: Optional[int] = None
     srv_first_response: Optional[int] = None

@@ -8,6 +8,7 @@ Secured with hybrid auth (Clerk JWT + API key).
 
 import logging
 import uuid as _uuid
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Optional
@@ -258,7 +259,7 @@ def _is_super_admin(ctx: RequestContext) -> bool:
     """PRD-143: the su surface is derived from system_role ONLY, never from workspace
     role, is_admin or autonomy level (fail-closed boundary)."""
     role = getattr(ctx.user, "system_role", "user") if ctx.user else "user"
-    logger.info("[PRD-67] user_role=%r, user_id=%s", role, getattr(ctx.user, "id", "?"))
+    logger.debug("[PRD-67] user_role=%r, user_id=%s", role, getattr(ctx.user, "id", "?"))
     return role == "super_admin"
 
 
@@ -330,24 +331,24 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # PRD-300: sent from the Dashboards page by an owner or admin, the model for dashboards (api.chat_dashboards_model).
         dashboards_model=lane.dashboards_model,
     )
-    if turn.spoken_mode:
-        # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
+    frames = reply
+    if turn.spoken_mode:  # the prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too
         handler = service.streaming_handler  # B-5: a narration frame names the text the phone was sent
-        reply = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
-    # PRD-291 US-306: then the chat records it
-    async for chunk in answered_by(reply, SessionLocal, turn.workspace_id, turn.chat_id, lane.agent_id):
-        yield chunk
+        frames = spoken_text_frames(reply, handler.format_aisdk_text, handler.narration_frame if config.SPOKEN_MODE_NARRATION_AS_SPOKEN else None)
+    recorded = answered_by(frames, SessionLocal, turn.workspace_id, turn.chat_id, lane.agent_id)
+    async with aclosing(reply), aclosing(recorded) as chunks:  # a Stop ends the reply here, a spoken one's too
+        async for chunk in chunks:
+            yield chunk
 
 
 async def _produce_turn(turn: _Turn):
-    """PRD-237 S7: the turn is a producer task with its own DB session; the HTTP response
-    only consumes it (services.chat_turns). A reload or navigation that drops the
-    connection no longer kills the reply; Stop is explicit via POST /{chat_id}/cancel.
-    Concurrent requests for the same chat are serialized by the session queue, and the
-    turn reads its conversation once it holds it: the turns before it have ended, so their
-    replies and failure notes are in it. A turn that waits for AutoBrain's verdict names its
-    chat first, so Stop can reach it meanwhile. A failure out here (the conversation's read, the verdict)
-    is told in one plain sentence: its own text, a refused query's SQL say, stays in the log."""
+    """PRD-237 S7: the turn is a producer task with its own DB session; the HTTP response only consumes it
+    (services.chat_turns). A reload or navigation that drops the connection no longer kills the reply; Stop is
+    explicit via POST /{chat_id}/cancel, and the turn's frames end before its session closes. Concurrent
+    requests for the same chat are serialized by the session queue, and the turn reads its conversation once it
+    holds it: the turns before it have ended, so their replies and failure notes are in it. A turn that waits
+    for AutoBrain's verdict names its chat first, so Stop can reach it meanwhile. A failure out here (the
+    conversation's read, the verdict) is told in one plain sentence: its own text stays in the log."""
     task_db = SessionLocal()
     try:
         service = StreamingChatService(task_db, workspace_id=turn.workspace_id)
@@ -364,8 +365,9 @@ async def _produce_turn(turn: _Turn):
                 for frame in verdict_frames(service.streaming_handler, turn.lane.assessment):
                     yield frame
             turn_clock.mark(turn_clock.MARK_ROUTED)
-            async for chunk in _turn_chunks(service, task_db, turn, messages):
-                yield chunk
+            async with aclosing(_turn_chunks(service, task_db, turn, messages)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
     except Exception as error:  # logged with its cause by services.chat_turns, which ends the turn as failed
         raise TurnFailed(UNFINISHED) from error
     finally:

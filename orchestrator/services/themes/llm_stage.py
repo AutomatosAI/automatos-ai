@@ -27,7 +27,7 @@ theme code and cut to fit:
   reaches the budget, and never spends past it.
 * **One score:** the highest chunk's risk score, so one hostile chunk decides; the findings of
   every chunk, capped at ``MAX_FINDINGS``; tokens summed.
-* **Thresholds:** as the plugin scanner (``plugin_security_scanner.py:500-503``): ``BLOCK_AT``
+* **Thresholds:** as ``PluginScanService`` in ``plugin_security_scanner.py``: ``BLOCK_AT``
   or more is an error (``blocked``), ``REVIEW_AT`` or more a warning (``review_required``).
 * **A reply is checked before it counts:** ``risk_score`` must be a whole number from 0 to 100
   and ``findings`` a list of objects, else the chunk got no usable answer. A ``critical``

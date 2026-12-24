@@ -10,9 +10,12 @@ They are two things here:
 * ``look_up_apps`` only reads. It takes the agent, the workspace, the person's message and the
   tool hints, and needs nothing from the turn's prompt. Each lookup still runs on the Composio
   lookup threads with a session of its own (``core.composio.off_loop``).
-* ``apply_app_lookup`` only merges: it rebuilds the tool list and puts one system message at
-  index 2, the statements ``_inject_composio_tools`` held, in the same order. The found tools go in
-  by name.
+* ``apply_app_lookup`` only merges: it rebuilds the tool list and puts one system message just
+  before the person's newest message. The found tools go in by name.
+
+The found apps differ from message to message, and a provider reuses its cached copy of a prompt only
+up to the first change. After the conversation so far, the message leaves that copy whole; near the
+top it made the provider read the whole history again.
 
 Nothing a turn is given changes. The split exists so the lookup can be started before the
 prompt is built (D-2) while the merge stays where it is.
@@ -26,8 +29,8 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 COMPOSIO_EXECUTE = "composio_execute"  # the generic tool the typed per-action tools replace
-SCOPE_MESSAGE_INDEX = 2                # after the identity and the context messages
 SYSTEM_ROLE = "system"
+USER_ROLE = "user"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -98,6 +101,13 @@ def _by_name(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(tools, key=lambda tool: str((tool.get("function") or {}).get("name") or ""))
 
 
+def _add_for_this_message(llm_messages: List[Dict[str, Any]], content: str) -> None:
+    """Add one system message just before the person's newest message; at the end when there is none."""
+    newest = next((index for index in range(len(llm_messages) - 1, -1, -1)
+                   if llm_messages[index].get("role") == USER_ROLE), len(llm_messages))
+    llm_messages.insert(newest, {"role": SYSTEM_ROLE, "content": content})
+
+
 def apply_app_lookup(llm_messages: List[Dict[str, Any]], use_tools: Optional[List[Dict[str, Any]]],
                      lookup: AppLookup, agent_id: int) -> Optional[List[Dict[str, Any]]]:
     """Put what the lookup found into the turn: the typed per-action tools in place of the
@@ -118,17 +128,14 @@ def apply_app_lookup(llm_messages: List[Dict[str, Any]], use_tools: Optional[Lis
                 use_tools = typed_tools
             from api.recipe_executor import _composio_scope_message
 
-            llm_messages.insert(SCOPE_MESSAGE_INDEX, {
-                "role": SYSTEM_ROLE,
-                "content": _composio_scope_message(found.app_names),
-            })
+            _add_for_this_message(llm_messages, _composio_scope_message(found.app_names))
             logger.info(
                 f"[ComposioToolService] Agent {agent_id}: strategy={found.strategy} "
                 f"actions={len(found.action_set)} search_ms={found.search_ms}"
             )
         elif lookup.hints is not None and lookup.hints.hint_lines:
             hints = lookup.hints
-            llm_messages.insert(SCOPE_MESSAGE_INDEX, {"role": SYSTEM_ROLE, "content": "\n".join(hints.hint_lines)})
+            _add_for_this_message(llm_messages, "\n".join(hints.hint_lines))
             logger.info(
                 f"[Composio Hints fallback] Agent {agent_id}: strategy={hints.strategy_used} "
                 f"apps={hints.allowed_apps} matches={len(hints.matched_actions)}"

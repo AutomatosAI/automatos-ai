@@ -4,9 +4,7 @@ Caching Service - Redis-based caching for expensive operations
 
 Reduces API costs and rate limits by caching:
 - Embeddings (OpenAI API)
-- Document chunks (processing time)
 - Cloud file listings (Composio API)
-- Search results (vector database queries)
 """
 
 import hashlib
@@ -27,9 +25,7 @@ class CacheService:
     """Redis-based caching service with workspace isolation"""
 
     # Cache TTLs (Time To Live). An embedding's is config.EMBEDDING_CACHE_TTL_SECONDS.
-    TTL_CHUNKS = None  # Never expire (only invalidate on document change)
     TTL_CLOUD_LISTINGS = 300  # 5 minutes (cloud files don't change often)
-    TTL_SEARCH_RESULTS = 600  # 10 minutes
     TTL_DOCUMENT_METADATA = 1800  # 30 minutes
 
     def __init__(self, redis_client: Redis):
@@ -134,43 +130,6 @@ class CacheService:
             logger.warning(f"Cache batch set error: {e}")
 
     # =========================================================================
-    # DOCUMENT CHUNKS CACHE
-    # =========================================================================
-
-    def get_chunks(
-        self,
-        document_hash: str,
-        strategy: str = "default"
-    ) -> Optional[List[Dict]]:
-        """Get cached document chunks"""
-        key = self._key("chunks", f"{document_hash}:{strategy}")
-
-        try:
-            cached = self.redis.get(key)
-            if cached:
-                logger.info(f"✅ Cache hit: chunks for document {document_hash[:8]}")
-                return json.loads(cached)
-            return None
-        except Exception as e:
-            logger.warning(f"Cache get error: {e}")
-            return None
-
-    def set_chunks(
-        self,
-        document_hash: str,
-        chunks: List[Dict],
-        strategy: str = "default"
-    ) -> None:
-        """Cache document chunks (never expires)"""
-        key = self._key("chunks", f"{document_hash}:{strategy}")
-
-        try:
-            self.redis.set(key, json.dumps(chunks))
-            logger.info(f"💾 Cached {len(chunks)} chunks for document {document_hash[:8]}")
-        except Exception as e:
-            logger.warning(f"Cache set error: {e}")
-
-    # =========================================================================
     # CLOUD FILE LISTINGS CACHE (Composio API savings)
     # =========================================================================
 
@@ -225,51 +184,6 @@ class CacheService:
                 logger.info(f"🗑️  Invalidated {len(keys)} cloud listings for connection {connection_id}")
         except Exception as e:
             logger.warning(f"Cache invalidation error: {e}")
-
-    # =========================================================================
-    # SEARCH RESULTS CACHE
-    # =========================================================================
-
-    def get_search_results(
-        self,
-        query: str,
-        filters: Optional[Dict] = None,
-        workspace_id: Optional[str] = None
-    ) -> Optional[List[Dict]]:
-        """Get cached search results"""
-        search_key = self._hash({"query": query, "filters": filters})
-        key = self._key("search", search_key, workspace_id)
-
-        try:
-            cached = self.redis.get(key)
-            if cached:
-                logger.info(f"✅ Cache hit: search results for query '{query[:30]}...'")
-                return json.loads(cached)
-            return None
-        except Exception as e:
-            logger.warning(f"Cache get error: {e}")
-            return None
-
-    def set_search_results(
-        self,
-        query: str,
-        results: List[Dict],
-        filters: Optional[Dict] = None,
-        workspace_id: Optional[str] = None
-    ) -> None:
-        """Cache search results (10 min TTL)"""
-        search_key = self._hash({"query": query, "filters": filters})
-        key = self._key("search", search_key, workspace_id)
-
-        try:
-            self.redis.setex(
-                key,
-                self.TTL_SEARCH_RESULTS,
-                json.dumps(results)
-            )
-            logger.info(f"💾 Cached search results for query '{query[:30]}...' (TTL: {self.TTL_SEARCH_RESULTS}s)")
-        except Exception as e:
-            logger.warning(f"Cache set error: {e}")
 
     # =========================================================================
     # STATISTICS & MONITORING

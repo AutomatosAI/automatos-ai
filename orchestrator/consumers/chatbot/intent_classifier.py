@@ -503,16 +503,6 @@ class SmartIntentClassifier:
         result = self.classify(query)
         return (result.requires_tools, result.reasoning)
 
-    def get_tool_hint(self, query: str) -> Optional[str]:
-        """
-        Get a hint about which tool category might be needed.
-        Used to filter available tools before sending to LLM.
-        """
-        result = self.classify(query)
-        if result.suggested_tools:
-            return result.suggested_tools[0]
-        return None
-
 
 # Module-level singleton
 _classifier = None

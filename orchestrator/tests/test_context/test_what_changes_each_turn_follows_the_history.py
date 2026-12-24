@@ -20,11 +20,13 @@ import pytest
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
 from core.llm.providers import NO_KEY_PLACEHOLDER
+from consumers.chatbot.integration import apply_orchestration_to_messages
 from modules.context.modes import ContextMode
 from modules.context.sections.base import BaseSection
 from modules.context.sections.tools import ToolsSection
 from modules.context.service import ContextService
 from services.agent_org_chart import GLOBAL_CTO_SLUG
+from tests.helpers_anthropic_stream import TOOLS, provider_on, reply_message, text_of
 
 MODEL = "openai/gpt-4o"
 IDENTITY = "You are the bakery's assistant."
@@ -137,6 +139,39 @@ def test_claude_called_directly_takes_the_blocks_after_the_history(build):
     result = build("## Actions\n- list the orders", LATER,
                    manager=lambda: _manager(LLMProvider.ANTHROPIC, "claude-sonnet-4-5"))
     assert _roles(result) == ["user", "assistant", "system", "user"]
+
+
+def _claudes_request(result):
+    """What the Anthropic client sends for the turn's own message list."""
+    provider = provider_on(whole=reply_message(text_of("ok")))
+    asyncio.run(provider.generate_response(apply_orchestration_to_messages(result), TOOLS))
+    return provider.client.messages.create.call_args.kwargs
+
+
+def _said(turn):
+    """A turn's text, whether it is a string or, with a cache marker, a block."""
+    content = turn["content"]
+    return turn["role"], content if isinstance(content, str) else content[0]["text"]
+
+
+def _marked_turns(request):
+    return [at for at, turn in enumerate(request["messages"])
+            if isinstance(turn["content"], list) and "cache_control" in turn["content"][-1]]
+
+
+def test_claude_finds_the_last_turns_history_in_its_cache(build):
+    """The marker before the changing blocks ends a prefix the next turn sends again unchanged."""
+    def claude():
+        return _manager(LLMProvider.ANTHROPIC, "claude-sonnet-4-5")
+
+    after = [*LATER, {"role": "assistant", "content": "Closed."}, {"role": "user", "content": "And on Monday?"}]
+    one = _claudes_request(build("## Actions\n- list the orders", LATER, manager=claude))
+    following = _claudes_request(build("## Actions\n- write a report", after, manager=claude))
+
+    assert _marked_turns(one) == [1, 3] and _marked_turns(following) == [3, 5]
+    assert one["system"] == following["system"]
+    assert [_said(turn) for turn in one["messages"][:2]] == [_said(turn) for turn in following["messages"][:2]]
+    assert _said(one["messages"][2]) != _said(following["messages"][4])
 
 
 def test_the_callers_messages_are_left_as_they_were(build):

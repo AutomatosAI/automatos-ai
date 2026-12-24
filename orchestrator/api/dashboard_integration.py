@@ -7,7 +7,6 @@ NOTE: WebSocket removed - using AI SDK SSE streaming instead
 
 import asyncio
 import logging
-from typing import Optional
 from fastapi import FastAPI
 
 from core.services.analytics_engine import AnalyticsEngine
@@ -63,68 +62,3 @@ def register_dashboard_routes(app: FastAPI):
     # WebSocket router removed - using AI SDK SSE streaming
     
     logger.info("Dashboard API routes registered")
-
-async def track_agent_execution(
-    agent_id: int,
-    task_id: int,
-    execution_time: float,
-    tokens_used: int = 0,
-    success: bool = True,
-    error_message: Optional[str] = None,
-    context_optimization_applied: bool = False,
-    memory_items_created: int = 0,
-    tools_used: int = 0
-):
-    """Track agent execution for analytics"""
-    if analytics_engine:
-        try:
-            await analytics_engine.track_agent_execution(
-                agent_id=agent_id,
-                task_id=task_id,
-                execution_time=execution_time,
-                tokens_used=tokens_used,
-                success=success,
-                error_message=error_message,
-                context_optimization_applied=context_optimization_applied,
-                memory_items_created=memory_items_created,
-                tools_used=tools_used
-            )
-        except Exception as e:
-            logger.error(f"Error tracking agent execution: {e}")
-
-async def track_workflow_execution(
-    workflow_id: int,
-    execution_id: int,
-    execution_time: float,
-    stages_completed: int = 0,
-    total_tokens: int = 0,
-    success: bool = True,
-    error_message: Optional[str] = None
-):
-    """Track workflow execution for analytics"""
-    if analytics_engine:
-        try:
-            await analytics_engine.track_workflow_execution(
-                workflow_id=workflow_id,
-                execution_id=execution_id,
-                execution_time=execution_time,
-                stages_completed=stages_completed,
-                total_tokens=total_tokens,
-                success=success,
-                error_message=error_message
-            )
-        except Exception as e:
-            logger.error(f"Error tracking workflow execution: {e}")
-
-async def broadcast_dashboard_update(update_type: str, data: dict):
-    """Broadcast update to dashboard - now via Redis pub/sub only"""
-    if redis_client:
-        try:
-            message = {"type": update_type, "data": data}
-            redis_client.publish("dashboard_updates", message)
-        except Exception as e:
-            logger.error(f"Error broadcasting dashboard update: {e}")
-
-def get_analytics_engine() -> Optional[AnalyticsEngine]:
-    """Get the global analytics engine instance"""
-    return analytics_engine

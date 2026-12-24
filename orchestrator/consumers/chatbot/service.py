@@ -17,6 +17,7 @@ import logging
 import uuid
 import re
 import time
+from contextlib import aclosing
 from types import SimpleNamespace
 from typing import List, Mapping, Optional, Dict, Any, AsyncGenerator, Set, Tuple
 from datetime import datetime, timedelta, timezone
@@ -43,6 +44,7 @@ from core.database.read_release import release_if_read_only
 from modules.tools.discovery.card_note import grounds_the_cards  # F241 (night 8): the cards the owner named
 
 # Import from consumer's own modules
+from consumers.chatbot.atom_history import newest_that_fit
 from consumers.chatbot.atom_prompt import (
     _last_user_text, atom_memory_block, atom_system_prompt, resolve_atom_attachments, todays_line_off_loop,
 )
@@ -63,7 +65,9 @@ from consumers.chatbot.early_lookups import once_the_agent_is_active, starts_its
 from consumers.chatbot.turn_embeddings import embeds_each_text_once  # voice latency D-3
 from consumers.chatbot.turn_timing import keeps_the_turns_timing, records_the_first_token
 from consumers.chatbot.reply_id import says_its_replys_id  # the reply's id on its chat-id frame
-from consumers.chatbot.atom_tools import AtomTools, atom_tools as tools_of_a_short_turn, names_the_ranked_actions
+from consumers.chatbot.atom_tools import (
+    AtomTools, atom_tools as tools_of_a_short_turn, names_the_ranked_actions, within_the_plan,
+)
 from consumers.chatbot.small_talk import only_thanks_or_bye
 from consumers.chatbot.together import together
 from consumers.chatbot.turn_tokens import counts_the_tokens, starts_the_count, turn_tokens
@@ -77,6 +81,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
+from modules.tools.discovery.action_semantic_index import rank_actions_scope
 from services.budgets.errors import SpendingStop
 from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
 from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
@@ -901,8 +906,8 @@ class StreamingChatService:
         """Context Window Guard: the messages and tools, compacted when they overflow the model."""
         from core.context_guard import ContextGuard
         _guard = ContextGuard()
-        _model_name = getattr(agent_runtime.llm_manager, 'config', None)
-        _model_name = getattr(_model_name, 'model', config.LLM_MODEL) if _model_name else config.LLM_MODEL
+        _cfg = getattr(agent_runtime.llm_manager, 'config', None)
+        _model_name = getattr(_cfg, 'model', None) or config.LLM_MODEL  # read only when the manager names none
         llm_messages, _was_compacted, use_tools = await _guard.check_and_compact(
             messages=llm_messages, model_name=_model_name, llm_manager=agent_runtime.llm_manager,
             workspace_id=str(self.workspace_id) if self.workspace_id else None,
@@ -953,8 +958,9 @@ class StreamingChatService:
         async def _tools_then_today() -> Tuple[Optional[List[Dict[str, Any]]], str]:
             # F302 (night 9): "Have we got enough Guji?" ran in this lane with the dispatcher alone,
             # tried 10 calls over 55 s; the database and Knowledge Graph routes are held here too.
-            held = await with_data_routes(with_first_class(atom_tools, self.workspace_id, self.db),
-                                          self.workspace_id, self.db) if atom_tools else atom_tools
+            held = await with_data_routes(
+                within_the_plan(with_first_class(atom_tools), self.workspace_id, self.db),
+                self.workspace_id, self.db) if atom_tools else atom_tools
             return held, await todays_line_off_loop(self.db, self.workspace_id)  # F337: in the workspace's zone
 
         _facts, memory_block, (tools, _today) = await together(_product_facts, _memory, _tools_then_today)
@@ -968,7 +974,7 @@ class StreamingChatService:
             memory_block=memory_block, facts=_facts, today=_today,
         )
         llm_messages = self.prompt_analyzer.convert_to_llm_messages(
-            messages, system_prompt=_atom_prompt, available_tools=tools,
+            newest_that_fit(messages), system_prompt=_atom_prompt, available_tools=tools,
             resolved_attachment_ids=attachment_ids,
         )
         if attachment_ids:
@@ -1008,6 +1014,7 @@ class StreamingChatService:
             driving_user_id=getattr(self, "_driving_user_id", None),
             is_super_admin=bool(getattr(self, "_is_super_admin", False)),
             llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
+            latest_text=self.prompt_analyzer.extract_latest_user_text(messages).strip(),  # as the tools are ranked: one search
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
         use_tools = orchestrated.tools if orchestrated.requires_tools else None
@@ -1195,8 +1202,8 @@ class StreamingChatService:
         agent_id: int,
         response,
         user_id: Optional[int] = None,
-    ) -> AsyncGenerator[str, None]:
-        """Store memory, emit memory-stored event, update metrics."""
+    ) -> None:
+        """Store memory, update metrics."""
         # Capture turn duration BEFORE memory distillation so background memory work is excluded.
         started = getattr(self, "_turn_started", None)
         turn_duration_ms = (
@@ -1204,8 +1211,7 @@ class StreamingChatService:
             if isinstance(started, (int, float)) and not isinstance(started, bool)
             else None
         )
-        async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
-            yield chunk
+        await self._remember_the_turn(latest_text, full_response, chat_id, user_id)
 
         tokens_used = turn_tokens(self, response)  # every model call of the turn, not the first alone
         _update_runtime_metrics(agent_runtime, tokens_used)
@@ -1236,9 +1242,9 @@ class StreamingChatService:
 
     async def _remember_the_turn(
         self, latest_text: str, full_response: str, chat_id: str, user_id: Optional[int],
-    ) -> AsyncGenerator[str, None]:
+    ) -> None:
         """Distil the turn into memory with its receipts (PRD-256 US-003: what was done, told
-        apart from what was said) and emit memory-stored when durable facts were stored."""
+        apart from what was said)."""
         smart_chat = getattr(self, '_smart_chat', None)
 
         # PRD-196 S6 (GDPR): tag the distilled chat memory with the human
@@ -1254,19 +1260,8 @@ class StreamingChatService:
         if not (latest_text and full_response and smart_chat) or self.widget_mode or stores_no_memory():
             return
         try:
-            _stored = await smart_chat.store(latest_text, full_response, chat_id, subject_id=subject_id,
-                                             receipts=current_receipts())
-            _mm = smart_chat.orchestrator.memory_manager
-            # PRD-159 S5: honest event — emit ONLY after durable facts were
-            # actually persisted to L3, with the real tier.
-            if _stored and getattr(_mm, '_last_l3_facts_stored', 0) > 0:
-                _tier = getattr(_mm, '_last_tier', 'conversation')
-                yield self.streaming_handler.format_aisdk_memory_stored(
-                    memory={"userMessage": latest_text[:200], "assistantResponse": full_response[:200],
-                            "chatId": chat_id},
-                    reason=_tier if isinstance(_tier, str) else "conversation",
-                )
-                await asyncio.sleep(0)
+            await smart_chat.store(latest_text, full_response, chat_id, subject_id=subject_id,
+                                   receipts=current_receipts())
         except Exception:
             logger.exception("Failed to store memory exchange")
 
@@ -2396,15 +2391,16 @@ class StreamingChatService:
                                   self.widget_agent_lock), \
                 self._hidden_action_scope(agent_id), lean_grants(self._lean_actions), memory_reader(reader), \
                 end_user_turn(getattr(self._lean_request, "end_user", None)), keys_own_turn(self._lean_request):  # PRD-274: whose turn it is
-            async for chunk in self._stream_response_with_agent_scoped(
+            async with aclosing(self._stream_response_with_agent_scoped(
                 chat_id, messages, agent_id, user_id,
                 use_orchestrator_llm=use_orchestrator_llm, skip_composio=skip_composio,
                 complexity_assessment=complexity_assessment, mission_mode=mission_mode,
                 plan_mode=plan_mode, team=team, suggest_mission=suggest_mission,
                 force_text_only=force_text_only, is_super_admin=is_super_admin,
                 page_context=page_context, spoken_mode=spoken_mode,
-            ):
-                yield chunk
+            )) as chunks:  # a reply closed early ends here, inside its scopes
+                async for chunk in chunks:
+                    yield chunk
 
     def _hidden_action_scope(self, agent_id: int):
         """PRD-251B US-B106: the turn's scope for the action categories its workspace is
@@ -2428,7 +2424,7 @@ class StreamingChatService:
     @keeps_one_answer_on_screen  # FX-017: the turn records what each streamed call put on the screen
     @answers_on_the_turns_model  # a spoken turn answers on the spoken model; every turn logs its model
     @keeps_the_turns_timing  # the saved reply's trace says when the first token came
-    @embeds_each_text_once  # TURN_EMBED_ONCE: one embedding per text for the turn's lookups
+    @embeds_each_text_once  # the turn's settings are read once; TURN_EMBED_ONCE: so is each text's embedding
     @starts_its_lookups_early  # CHAT_EARLY_LOOKUPS: innermost, so its tasks start inside the clock and the embedding scope
     async def _stream_response_with_agent_scoped(
         self,
@@ -2588,37 +2584,41 @@ class StreamingChatService:
             if force_text_only:
                 _complexity = Complexity.ATOM
             agent_ctx = await self._load_agent_context(agent_runtime)
-            all_tools = []
-            short_turn: Optional[AtomTools] = None
-            if _complexity != Complexity.ATOM:
-                all_tools = await self._get_tools(
-                    agent_id,
-                    agent_ctx.get("skill_tools"),
-                    query=latest_text,
-                    is_super_admin=is_super_admin,
-                    # PRD-221 S4: the current page's manifest actions get folded
-                    # into the dispatcher enum (gate-filtered) so page-relevant
-                    # tools survive semantic narrowing.
-                    page_actions=_page_actions_from_context(page_context),
-                )
-            else:
-                # The dispatcher alone, so a platform question the classifier under-estimated can
-                # still be answered; none for a proactive opener (PRD-007: its directive is all it needs).
-                short_turn = await tools_of_a_short_turn(
-                    latest_text, is_super_admin=is_super_admin, text_only=force_text_only)
-                all_tools = short_turn.tools
+            # The tools and the prompt's list of actions come from one ranking of the platform's actions.
+            # No yield may stand inside: the scope is this context's.
+            with rank_actions_scope():
+                all_tools = []
+                short_turn: Optional[AtomTools] = None
+                if _complexity != Complexity.ATOM:
+                    all_tools = await self._get_tools(
+                        agent_id,
+                        agent_ctx.get("skill_tools"),
+                        query=latest_text.strip(),  # as the prompt's side asks it: one ranking
+                        is_super_admin=is_super_admin,
+                        # PRD-221 S4: the current page's manifest actions get folded
+                        # into the dispatcher enum (gate-filtered) so page-relevant
+                        # tools survive semantic narrowing.
+                        page_actions=_page_actions_from_context(page_context),
+                    )
+                else:
+                    # The dispatcher alone, so a platform question the classifier under-estimated can
+                    # still be answered; none for a proactive opener (PRD-007: its directive is all it needs).
+                    short_turn = await tools_of_a_short_turn(
+                        latest_text, is_super_admin=is_super_admin, text_only=force_text_only,
+                        workspace_id=str(self.workspace_id) if self.workspace_id else None)
+                    all_tools = short_turn.tools
 
-            # Prepare messages (orchestration, persona, CTO override, context guard)
-            llm_messages, use_tools, orchestrated = await self._prepare_messages(
-                messages, agent_runtime, agent_ctx, all_tools,
-                chat_id, complexity_assessment, _is_cto_agent, _cto_check_result,
-                mission_mode=mission_mode,
-                plan_mode=plan_mode,
-                attachment_ids=_attachment_ids,
-                model_id=_model_id,
-                force_text_only=force_text_only,
-                spoken_mode=spoken_mode,
-            )
+                # Prepare messages (orchestration, persona, CTO override, context guard)
+                llm_messages, use_tools, orchestrated = await self._prepare_messages(
+                    messages, agent_runtime, agent_ctx, all_tools,
+                    chat_id, complexity_assessment, _is_cto_agent, _cto_check_result,
+                    mission_mode=mission_mode,
+                    plan_mode=plan_mode,
+                    attachment_ids=_attachment_ids,
+                    model_id=_model_id,
+                    force_text_only=force_text_only,
+                    spoken_mode=spoken_mode,
+                )
 
             # PRD-223 S0.3: badge any attachments that failed to load BEFORE
             # the model starts answering — the user must learn the truth at
@@ -2924,12 +2924,11 @@ class StreamingChatService:
                 f187_verdict.log(getattr(_saved, "id", None))
 
             # Post-response: memory, metrics
-            async for chunk in self._post_response(
+            await self._post_response(
                 latest_text, full_response, chat_id,
                 agent_runtime, agent_id, response,
                 user_id=user_id,
-            ):
-                yield chunk
+            )
 
             # PRD-142 W3-S6: chat primitive heartbeat — green on clean turn.
             _emit_chat_primitive(

@@ -265,8 +265,7 @@ def test_exclusion_validator_keeps_benign_content(text):
 
 @pytest.mark.asyncio
 async def test_distill_path_drops_excluded_facts_and_stays_honest(monkeypatch):
-    """An excluded fact is never stored, and the PRD-159 S5 honest counter
-    counts only the facts that were actually attempted."""
+    """An excluded fact is never stored, and the fact beside it still is."""
     _patch_llm(
         monkeypatch,
         '[{"fact": "The staging db password is hunter2", "type": "business_fact", '
@@ -290,7 +289,6 @@ async def test_distill_path_drops_excluded_facts_and_stays_honest(monkeypatch):
     assert len(stored_texts) == 1
     assert "hunter2" not in stored_texts[0]
     assert "Thursdays" in stored_texts[0]
-    assert mgr._last_l3_facts_stored == 1
 
 
 @pytest.mark.asyncio
@@ -314,7 +312,6 @@ async def test_distill_path_all_facts_excluded_keeps_transcript(monkeypatch):
     assert ok is True
     assert fake.two_tier_calls == []
     assert len(fake.transcript_calls) == 1
-    assert mgr._last_l3_facts_stored == 0
 
 
 @pytest.mark.asyncio

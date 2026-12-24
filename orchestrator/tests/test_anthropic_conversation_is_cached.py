@@ -4,6 +4,9 @@ A tool loop sends the whole conversation again on every round. With one marker, 
 prompt, every earlier tool result was paid for in full each time. The second marker goes on the
 last block of the last message, on a copy, and only when the caller sent tools.
 
+A chat turn's changing text goes just before the person's last message, so what the second marker
+caches is no use to the next turn. A third one goes on the last block before that text.
+
 No database, no model, no SDK call and no socket.
 """
 from __future__ import annotations
@@ -13,7 +16,7 @@ import copy
 
 import pytest
 
-from core.llm.clients.anthropic_cache import MAX_MARKERS, with_cached_tail
+from core.llm.clients.anthropic_cache import MAX_MARKERS, settled_messages, with_cached_conversation
 from core.llm.clients.anthropic_client import _usage_dict
 from core.llm.request_scope import headless_run
 from tests.helpers_anthropic_stream import MESSAGES, TOOLS, FakeStream, provider_on, reply_message, text_of
@@ -73,6 +76,67 @@ def test_a_headless_run_is_marked_for_its_own_tools_only():
     assert memory_tool_only["tools"] and _marked(memory_tool_only) == ([0], [])
 
 
+# --------------------------------------------------------------------------- where the history ends
+
+LATE = {"role": "system", "content": "## What you remember\n- the shop closes at five"}
+EARLIER = [{"role": "user", "content": "When do we close?"}, *A_ROUND, {"role": "assistant", "content": "At five."}]
+
+
+def _streamed(messages, tools):
+    provider = _provider()
+    asyncio.run(provider._stream_response(messages, tools))
+    return provider.client.messages.stream.call_args.kwargs
+
+
+@pytest.mark.parametrize("send", [_sent, _streamed], ids=["whole", "streamed"])
+@pytest.mark.parametrize("round_, marked", [([], [(3, 0), (5, 0)]), (A_ROUND, [(3, 0), (7, 0)])],
+                         ids=["the first call", "a tool round"])
+def test_the_history_before_the_changing_text_is_marked_too(send, round_, marked):
+    messages = [MESSAGES[0], *EARLIER, LATE, MESSAGES[1], *round_]
+    before = copy.deepcopy(messages)
+
+    sent = send(messages, TOOLS)
+
+    assert _marked(sent) == ([0], marked)
+    assert sent["messages"][3]["content"] == [{"type": "text", "text": "At five.", "cache_control": MARK}]
+    assert sent["messages"][4] == {"role": "user", "content": LATE["content"]}
+    assert messages == before
+
+
+def test_the_history_is_not_marked_without_tools():
+    assert _marked(_sent([MESSAGES[0], *EARLIER, LATE, MESSAGES[1]], None)) == ([0], [])
+
+
+@pytest.mark.parametrize("messages, settled", [
+    ([MESSAGES[0], *EARLIER, LATE, MESSAGES[1]], 5),
+    ([MESSAGES[0], *EARLIER, LATE, LATE, MESSAGES[1], LATE], 5),
+    ([MESSAGES[0], *EARLIER, MESSAGES[1]], 0),
+    ([MESSAGES[0], LATE, MESSAGES[1]], 0),
+    (MESSAGES, 0),
+    ([], 0),
+], ids=["a history", "more system text beside it", "no changing text", "no history", "one message", "nothing"])
+def test_the_messages_before_the_changing_text_are_counted(messages, settled):
+    assert settled_messages(messages) == settled
+
+
+def test_a_history_whose_last_block_takes_no_marker_is_marked_at_the_one_before():
+    turns = [{"role": "user", "content": "a"}, {"role": "assistant", "content": [THINKING]},
+             {"role": "user", "content": "changes"}, {"role": "user", "content": "b"}]
+
+    sent = with_cached_conversation({"system": [], "messages": turns}, settled=2)
+
+    assert _marked(sent) == ([], [(0, 0), (3, 0)])
+
+
+def test_the_end_is_marked_first_when_there_is_room_for_one_marker():
+    marked = {"type": "text", "text": "a", "cache_control": MARK}
+    turns = [{"role": "user", "content": "a"}, {"role": "user", "content": "changes"}, {"role": "user", "content": "b"}]
+
+    sent = with_cached_conversation({"system": [marked] * (MAX_MARKERS - 1), "messages": turns}, settled=1)
+
+    assert _marked(sent) == ([0, 1, 2], [(2, 0)])
+
+
 THINKING = {"type": "thinking", "thinking": "hm", "signature": "s"}
 
 
@@ -82,7 +146,7 @@ THINKING = {"type": "thinking", "thinking": "hm", "signature": "s"}
 def test_a_last_block_that_takes_no_marker_leaves_the_request_as_it_was(content):
     request = {"system": "s", "messages": [{"role": "user", "content": content}]}
 
-    assert with_cached_tail(request) is request
+    assert with_cached_conversation(request) is request
 
 
 def test_a_request_never_carries_more_markers_than_the_api_takes():
@@ -93,8 +157,8 @@ def test_a_request_never_carries_more_markers_than_the_api_takes():
     one_free = {**full, "tools": []}
 
     assert MAX_MARKERS == 4
-    assert with_cached_tail(full) is full
-    assert with_cached_tail(one_free)["messages"][-1]["content"] == [
+    assert with_cached_conversation(full) is full
+    assert with_cached_conversation(one_free)["messages"][-1]["content"] == [
         {"type": "text", "text": "What is open?", "cache_control": MARK}]
     assert one_free["messages"][-1] is turn and turn["content"] == "What is open?"
 

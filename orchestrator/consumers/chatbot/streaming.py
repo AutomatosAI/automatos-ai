@@ -216,20 +216,6 @@ class StreamingHandler:
             },
         )
 
-    def format_aisdk_memory_stored(
-        self,
-        memory: Dict[str, Any],
-        reason: str,
-    ) -> str:
-        """Format memory-stored event for AI SDK Data Stream."""
-        return self.format_aisdk_data(
-            "memory-stored",
-            {
-                "memory": memory,
-                "reason": reason,
-            },
-        )
-
     def format_aisdk_workflow_update(
         self,
         workflow_id: str,

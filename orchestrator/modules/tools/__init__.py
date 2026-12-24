@@ -36,8 +36,6 @@ from .tool_router import (
     execute_tool,
     execute_tool_with_validation,
     validate_action_for_intent,
-    get_filtered_composio_actions,
-    get_capability_filter_stats,
 )
 
 __all__ = [
@@ -60,6 +58,4 @@ __all__ = [
     "execute_tool",
     "execute_tool_with_validation",
     "validate_action_for_intent",
-    "get_filtered_composio_actions",
-    "get_capability_filter_stats",
 ]

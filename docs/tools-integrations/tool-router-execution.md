@@ -273,43 +273,40 @@ Sources: [orchestrator/modules/tools/execution/tool_loop.py:1-22](), [orchestrat
 
 ## 6. Tool Result Formatting
 
-The chatbot-specific router imports the shared `ToolRouter` and `ToolResultFormatter`. Its `build_tool_context_message` function is presentation logic for turning successful tool results into messages for model context. It returns `None` for unsuccessful results or results without standardized items. [orchestrator/consumers/chatbot/tool_router.py:15-25](), [orchestrator/consumers/chatbot/tool_router.py:47-68]()
+`ToolResultFormatter` formats every consumer's tool results: chat, agent runs, the knowledge search made before a chat turn's first model call, and the partner pack preview. `consumers/chatbot/tool_router.py` holds no formatting of its own; it re-exports the shared router's names for the chat. [orchestrator/modules/tools/formatting/result_formatter.py:25-29](), [orchestrator/consumers/chatbot/tool_router.py:1-23]()
 
-For document-search results (`search_knowledge`, `search_documents`, and `semantic_search`), the formatter groups chunks by source, accumulates chunk IDs, tracks the maximum similarity per document, and orders the grouped documents by relevance. It includes document links when a `document_id` is available, then appends the full content of the selected documents to the system message. [orchestrator/consumers/chatbot/tool_router.py:70-110](), [orchestrator/consumers/chatbot/tool_router.py:112-155]()
+`format_for_llm` writes the text the model reads, cut to `max_chars` (20,000 characters unless a caller says otherwise), while the full result goes to the screen. [orchestrator/modules/tools/formatting/result_formatter.py:599-660]()
 
-For code-search results (`search_codebase` and `search_code`), it includes up to five results, each with a symbol name, file path, and code excerpt capped at 800 characters. [orchestrator/consumers/chatbot/tool_router.py:158-170]()
+- A failed call reads `Tool <name> failed: <error>`.
+- `platform_*` and `workspace_*` results go through as JSON, because they carry their data under keys of their own.
+- Every other result is first given one shape by `standardize_result` (`success`, `status`, `results`, `metadata`, `error`), then summarised: a count and its first four results. Document searches and code searches have their own item formats. [orchestrator/modules/tools/formatting/result_formatter.py:228-292]()
 
 ### Formatting Pipeline
 
 ```mermaid
 flowchart LR
     Result["Tool result"]
-    Success{"success"}
-    Raw["raw_result"]
+    Kind{"platform_* or workspace_*"}
+    Json["Its own keys, as JSON"]
     Standardize["ToolResultFormatter.standardize_result"]
-    HasResults{"standardized results"}
-    Docs["Document grouping and relevance ordering"]
-    Code["Code snippets with paths and symbols"]
-    Message["Chat system context message"]
-    None["No context message"]
-    Result --> Success
-    Success -->|"No"| None
-    Success -->|"Yes"| Raw
-    Raw --> Standardize
-    Standardize --> HasResults
-    HasResults -->|"No"| None
-    HasResults -->|"search_knowledge, search_documents, semantic_search"| Docs
-    HasResults -->|"search_codebase, search_code"| Code
-    Docs --> Message
-    Code --> Message
+    Docs["format_documents"]
+    Code["format_code"]
+    Other["Items as they came"]
+    Summary["Count and first results"]
+    Text["Text for the model, cut to max_chars"]
+    Result --> Kind
+    Kind -->|"Yes"| Json
+    Kind -->|"No"| Standardize
+    Standardize -->|"document searches"| Docs
+    Standardize -->|"search_codebase, search_code"| Code
+    Standardize -->|"other tools"| Other
+    Docs --> Summary
+    Code --> Summary
+    Other --> Summary
+    Json --> Text
+    Summary --> Text
 ```
 
-Sources: [orchestrator/consumers/chatbot/tool_router.py:47-68](), [orchestrator/consumers/chatbot/tool_router.py:70-110](), [orchestrator/consumers/chatbot/tool_router.py:112-155](), [orchestrator/consumers/chatbot/tool_router.py:158-170]()
-
-### Formatting Boundaries
-
-`build_tool_context_message` is explicitly chatbot-specific: the module describes its presentation choices as including emojis, download links, and critical instructions, while other consumers can format results differently. The shared router’s generic tool logic is imported from `modules.tools.tool_router`. [orchestrator/consumers/chatbot/tool_router.py:1-8](), [orchestrator/consumers/chatbot/tool_router.py:15-25](), [orchestrator/consumers/chatbot/tool_router.py:47-58]()
-
-Sources: [orchestrator/consumers/chatbot/tool_router.py:1-8](), [orchestrator/consumers/chatbot/tool_router.py:15-25](), [orchestrator/consumers/chatbot/tool_router.py:47-58]()
+Sources: [orchestrator/modules/tools/formatting/result_formatter.py:228-292](), [orchestrator/modules/tools/formatting/result_formatter.py:599-660](), [orchestrator/consumers/chatbot/tool_router.py:1-23]()
 
 ---

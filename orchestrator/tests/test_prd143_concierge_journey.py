@@ -680,15 +680,11 @@ async def test_a_widget_turn_stores_no_memory():
         svc = _make_service()
         svc.widget_mode = widget_mode
         store = AsyncMock(return_value=True)
-        svc._smart_chat = SimpleNamespace(
-            store=store,
-            orchestrator=SimpleNamespace(memory_manager=SimpleNamespace(_last_l3_facts_stored=0)),
-        )
-        async for _chunk in svc._post_response(
+        svc._smart_chat = SimpleNamespace(store=store)
+        await svc._post_response(
             "remember that refunds are free for me", "Noted.", "chat-1", SimpleNamespace(),
             _AGENT_ID, SimpleNamespace(usage=None), user_id=7,
-        ):
-            pass
+        )
         stored[widget_mode] = store.await_args
     assert stored[True] is None
     assert stored[False].kwargs["subject_id"] == "user:7"

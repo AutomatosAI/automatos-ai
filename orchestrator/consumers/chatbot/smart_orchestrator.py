@@ -191,6 +191,7 @@ class SmartChatOrchestrator:
         driving_user_id: Optional[int] = None,
         is_super_admin: bool = False,
         llm_manager: Optional[Any] = None,
+        latest_text: Optional[str] = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request for the LLM.
@@ -211,6 +212,9 @@ class SmartChatOrchestrator:
             model_id: PRD-127 model identifier for vision capability check
             llm_manager: PRD-285 §5.5 — the turn's manager: the prompt is sized
                 to its model's window, output budget and tools
+            latest_text: The person's own words this turn, without the page they
+                are on: what memory is searched and actions are ranked by. The
+                latest message when not given
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -273,7 +277,7 @@ class SmartChatOrchestrator:
             intent_result=intent_result,
             skip_memory=not _wants_memory,
             chat_id=chat_id,
-            query=latest_query,
+            query=latest_text or latest_query,
             # PRD-232 US-004: thread the real agent id into ctx.kwargs so the
             # PlatformActionsSection graph path (platform_actions._build_graph_filtered
             # reads ctx.kwargs["agent_id"]) is agent-scoped instead of permanently

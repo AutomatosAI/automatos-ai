@@ -8,6 +8,9 @@ the remembered text is the person's own words; the model still reads the preambl
 """
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace as NS
+
 import pytest
 
 from consumers.chatbot.prompt_analyzer import PromptAnalyzer
@@ -65,3 +68,46 @@ def test_a_turn_with_no_page_context_is_unchanged():
     messages = [{"role": "user", "parts": [{"type": "text", "text": SAID}]}]
     assert PromptAnalyzer().extract_latest_user_text(messages) == SAID
     assert PromptAnalyzer().extract_latest_user_text([{"role": "user", "content": SAID}]) == SAID
+
+
+@pytest.mark.parametrize(("raw_page", "preamble"), PAGES)
+def test_the_turns_searches_take_the_persons_words_and_the_model_the_page_too(raw_page, preamble, monkeypatch):
+    """What memory is searched and actions are ranked by. It was the converted message, page and all: a
+    different text from the one the tool list was ranked by, so one turn was embedded and ranked twice."""
+    import modules.context as context
+    from consumers.chatbot.integration import SmartChatIntegration
+    from consumers.chatbot.service import StreamingChatService
+    from consumers.chatbot.smart_orchestrator import ConversationState, SmartChatOrchestrator
+
+    built, classified = {}, []
+
+    class Contexts:
+        def __init__(self, _db):
+            pass
+
+        async def build_context(self, **given):
+            built.update(given)
+            return NS(system_prompt="", messages=given["messages"], tools=[], tool_choice="auto",
+                      memory_context=None, user_name=None, to_assembly_trace=dict)
+
+    def classify(text, _messages):
+        classified.append(text)
+        return NS(primary_intent=NS(value="chat"), requires_tools=False, requires_memory=True, confidence=1.0)
+
+    monkeypatch.setattr(context, "ContextService", Contexts)
+    orchestrator = object.__new__(SmartChatOrchestrator)
+    orchestrator.workspace_id, orchestrator.agent_id, orchestrator.agent_name = "ws", 1, "Auto"
+    orchestrator.widget_mode, orchestrator._db_session, orchestrator.state = False, None, ConversationState()
+    orchestrator.classifier = NS(classify=classify)
+    orchestrator._load_agent = lambda: NS(id=1)
+    orchestrator._build_compat_memory_result = lambda _context: None
+    smart_chat = object.__new__(SmartChatIntegration)
+    smart_chat.orchestrator = orchestrator
+    chat = object.__new__(StreamingChatService)
+    chat.prompt_analyzer = PromptAnalyzer()
+
+    llm_messages, _tools, _orchestrated = asyncio.run(chat._prepare_full_path(
+        _turn(raw_page), NS(llm_manager=None), {}, [], smart_chat, "chat-1", None))
+
+    assert built["query"] == SAID
+    assert preamble in llm_messages[-1]["content"] and preamble in classified[0]

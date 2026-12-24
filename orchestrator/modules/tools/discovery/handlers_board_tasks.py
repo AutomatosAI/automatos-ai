@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
+from core.database.read_release import release_if_read_only
 from core.workspaces.audit_capture import changes_to
 
 from services.ticket_cards import WAIT_TERMINAL_STATUSES, _progress_line, _wait_budget, _wait_result, task_card  # noqa: F401
@@ -372,6 +373,7 @@ async def wait_for_board_task(db: Session, workspace_id: UUID, params: Dict[str,
     while task.status not in WAIT_TERMINAL_STATUSES and waited < limit:
         await turn_progress.emit(turn_id, (f"The ticket is still running · {waited} s" if visitor
                                            else _progress_line(task_card(task, agent_name), waited)))
+        release_if_read_only(db)  # the wait holds no connection: the ticket is read again after it
         await asyncio.sleep(min(poll, limit - waited))
         waited = int(time.monotonic() - started)
         task = _load()

@@ -179,7 +179,6 @@ The `SmartChatOrchestrator` uses `SmartMemoryManager` during the `prepare_reques
 2. Injects memory bundles into the `ContextService` prompt assembly pipeline via components like `MemorySection` (`orchestrator/modules/context/sections/memory.py`) [orchestrator/modules/context/sections/memory.py:36-74]().
 3. Persists exchanges asynchronously in background tasks via `_spawn_background()` in `SmartChatOrchestrator` (`orchestrator/consumers/chatbot/smart_orchestrator.py`) [orchestrator/consumers/chatbot/smart_orchestrator.py:36-53]() to prevent blocking real-time streaming responses [orchestrator/consumers/chatbot/smart_orchestrator.py:39-43](). This ensures that memory writes do not delay the user's response.
 4. Integrates with `SmartChatIntegration` (`orchestrator/consumers/chatbot/integration.py`) as a drop-in component for `StreamingChatService` [orchestrator/consumers/chatbot/integration.py:33-68]().
-5. Tracks honest memory storage state via `_last_tier` and `_last_l3_facts_stored` to govern SSE `memory_stored` events (`orchestrator/consumers/chatbot/smart_memory.py`) [orchestrator/consumers/chatbot/smart_memory.py:82-88]().
 
 Sources:
 - [orchestrator/consumers/chatbot/smart_orchestrator.py:36-53]()
