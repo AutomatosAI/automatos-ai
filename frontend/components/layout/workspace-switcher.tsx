@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { apiClient } from '@/lib/api-client'
@@ -33,33 +34,27 @@ function StaticWorkspaceCard({ workspaceName, workspaceMark, collapsed }: Worksp
   )
 }
 
-function useAvailableWorkspaces(activeId: string | undefined, reloadTick: number): readonly ListedWorkspace[] {
-  const [items, setItems] = useState<readonly ListedWorkspace[]>([])
+const NO_WORKSPACES: readonly ListedWorkspace[] = []
+/** The list hardly ever changes, and every page draws the sidebar anew: within this time the last answer serves. */
+const LIST_FRESH_MS = 5 * 60_000
 
-  useEffect(() => {
-    if (!activeId) {
-      setItems([])
-      return
-    }
-    if (typeof apiClient?.request !== 'function') return
-    let cancelled = false
-    try {
-      Promise.resolve(apiClient.request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces'))
-        .then((res) => {
-          if (!cancelled && Array.isArray(res?.workspaces)) setItems(res.workspaces)
-        })
-        .catch(() => {
-          // Keep the static workspace card when the list cannot be fetched.
-        })
-    } catch {
-      // Keep the static workspace card when the client is unavailable in tests.
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [activeId, reloadTick])
+async function readWorkspaces(): Promise<readonly ListedWorkspace[]> {
+  const answer = await apiClient.request<{ workspaces?: ListedWorkspace[] }>('/api/workspaces')
+  return Array.isArray(answer?.workspaces) ? answer.workspaces : NO_WORKSPACES
+}
 
-  return items
+/**
+ * The workspaces the person belongs to, none while they are not known: the card then stays as it is. The last list
+ * stays while the next one is read after a switch, so the switcher is not replaced under the person's cursor.
+ */
+function useAvailableWorkspaces(activeId: string) {
+  const { data, refetch } = useQuery({
+    queryKey: ['workspaces', 'mine', activeId],
+    queryFn: readWorkspaces,
+    staleTime: LIST_FRESH_MS,
+    keepPreviousData: true,
+  })
+  return { items: data ?? NO_WORKSPACES, refetch }
 }
 
 interface WorkspaceDropdownListProps {
@@ -138,11 +133,20 @@ function WorkspaceDropdownList({ items, activeId, collapsed, onSelect, onClose }
  * opens an accessible switcher that updates `localStorage.last_active_workspace`,
  * invalidates React Query caches, and refreshes the active workspace context.
  */
-export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: WorkspaceSwitcherProps) {
+export function WorkspaceSwitcher(props: WorkspaceSwitcherProps) {
   const ctx = useWorkspaceOptional()
   const activeId = ctx?.workspace?.id
-  const [reloadTick, setReloadTick] = useState(0)
-  const items = useAvailableWorkspaces(activeId, reloadTick)
+  if (!ctx || !activeId) return <StaticWorkspaceCard {...props} />
+  return <ActiveWorkspaceSwitcher {...props} ctx={ctx} activeId={activeId} />
+}
+
+interface ActiveWorkspaceSwitcherProps extends WorkspaceSwitcherProps {
+  readonly ctx: NonNullable<ReturnType<typeof useWorkspaceOptional>>
+  readonly activeId: string
+}
+
+function ActiveWorkspaceSwitcher({ workspaceName, workspaceMark, collapsed, ctx, activeId }: ActiveWorkspaceSwitcherProps) {
+  const { items, refetch } = useAvailableWorkspaces(activeId)
   const [open, setOpen] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -167,7 +171,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     }
   }, [open])
 
-  if (!activeId || items.length < 2) {
+  if (items.length < 2) {
     return <StaticWorkspaceCard workspaceName={workspaceName} workspaceMark={workspaceMark} collapsed={collapsed} />
   }
 
@@ -176,7 +180,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     setSwitchError(null)
     triggerRef.current?.focus()
     if (next.id === activeId) return
-    if (ctx?.switchWorkspace) {
+    if (ctx.switchWorkspace) {
       let ok = false
       try {
         ok = (await ctx.switchWorkspace(next.id)) !== false
@@ -185,7 +189,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
       }
       if (!ok) {
         setSwitchError('Could not switch workspace.')
-        setReloadTick((n) => n + 1)
+        void refetch()
       }
       return
     }
@@ -194,7 +198,7 @@ export function WorkspaceSwitcher({ workspaceName, workspaceMark, collapsed }: W
     } catch {
       // Ignore blocked storage environments.
     }
-    void ctx?.refreshWorkspace()
+    void ctx.refreshWorkspace()
   }
 
   return (

@@ -53,7 +53,11 @@ vi.mock('@clerk/nextjs', () => ({
   useClerk: vi.fn(),
   useReverification: (fetcher: unknown) => fetcher,
 }))
-vi.mock('@/components/workspace-provider', () => ({ useWorkspace: providerWorkspace }))
+// The provider signed out: it holds no workspace and asks for none.
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspace: providerWorkspace,
+  useWorkspaceOptional: () => ({ workspace: null, isLoading: false, error: null }),
+}))
 vi.mock('@/contexts/role-context', () => ({ useSystemRole: () => ({ systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }) }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ setStyle: vi.fn() }) }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: vi.fn() }))

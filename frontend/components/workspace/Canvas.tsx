@@ -5,9 +5,12 @@
  *
  * VS Code-style tabbed interface for viewing widgets.
  * Shows one widget at a time with tabs to switch between them.
+ *
+ * Memoised: the chat beside it draws again on every chunk of a reply, and the open widget may hold a whole document.
+ * What the canvas shows comes from the workspace store, so give it an `onClose` that stays the same function.
  */
 
-import { useCallback } from 'react'
+import { memo, useCallback } from 'react'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { WidgetWrapper } from '@/components/widgets/WidgetWrapper'
 import { cn } from '@/lib/utils'
@@ -96,7 +99,7 @@ function CanvasTab({ id, title, type, isActive, onSelect, onClose }: CanvasTabPr
   )
 }
 
-export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
+export const Canvas = memo(function Canvas({ className, width = 1200, onClose }: CanvasProps) {
   const widgets = useWorkspaceStore((s) => s.widgets)
   const widgetIds = useWorkspaceStore((s) => s.widgetIds)
   const activeWidgetId = useWorkspaceStore((s) => s.activeWidgetId)
@@ -233,4 +236,4 @@ export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
       </div>
     </div>
   )
-}
+})

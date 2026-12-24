@@ -232,12 +232,16 @@ async function isWorkspaceDisabledResponse(response: Response): Promise<boolean>
     return detail.includes('workspace is disabled')
 }
 
+/** Every page waits for this read. The AI providers are its slowest field and nothing here uses them, so it asks for
+ *  the answer without them; a server that does not know the parameter ignores it. */
+const CURRENT_WORKSPACE_PATH = '/api/workspaces/current?ai_providers=false'
+
 async function fetchCurrentWorkspaceResponse(
     token: string | null,
     previousId: string | null,
     allowFallback = true,
 ): Promise<Response> {
-    const endpoint = `${apiBaseUrl().replace(/\/$/, '')}/api/workspaces/current`
+    const endpoint = `${apiBaseUrl().replace(/\/$/, '')}${CURRENT_WORKSPACE_PATH}`
     const requestInit = (workspaceId: string | null) =>
         withSession({
             headers: {

@@ -78,7 +78,7 @@ function renderThread(message: ChatMessage = auto(), chatId = CHAT) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MessageWithReceipts chatId={chatId} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly={false} />
+      <MessageWithReceipts chatId={chatId} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} />
     </QueryClientProvider>,
   )
 }

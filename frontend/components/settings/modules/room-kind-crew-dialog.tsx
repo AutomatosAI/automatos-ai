@@ -7,8 +7,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { fetchAllAgents } from '@/hooks/agent-roster'
 import { useResetRoomKindCrew, useRoomKindCrew, useUpdateRoomKindCrew } from '@/hooks/use-room-crews'
-import { apiClient } from '@/lib/api-client'
 import { roomErrorMessage } from '@/lib/rooms/errors'
 import type { RoomKindCrewDetail } from '@/lib/rooms/types'
 import {
@@ -132,7 +132,7 @@ export function RoomKindCrewDialog({ open, onOpenChange, workspaceId, moduleId, 
   const crewQuery = useRoomKindCrew(workspaceId, moduleId, kindName, open)
   const agentsQuery = useQuery<readonly WorkspaceAgentOption[]>({
     queryKey: ['rooms', 'crew-agents', workspaceId ?? '', moduleId],
-    queryFn: async () => normalizeAgents((await apiClient.getAgents(0, 100)) as RawAgentRow[], moduleId),
+    queryFn: async () => normalizeAgents(await fetchAllAgents(), moduleId),
     enabled: open && Boolean(workspaceId),
     staleTime: 30_000,
     retry: false,

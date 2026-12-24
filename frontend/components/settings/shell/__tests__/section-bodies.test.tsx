@@ -3,7 +3,8 @@
  * Auto, Models, Limits, Logging and Prompts draw their rebuilt sections, each given whether the person is the operator and
  * whether they only read, which each draws itself (the shell wraps no section in a read-only part); Credentials
  * has its head action, the others none. The page test stands in for this file's module, so the mapping is tested
- * here. Every section module is a stand-in: each has its own tests.
+ * here. Every section module is a stand-in: each has its own tests. That a section loads only when it is opened is
+ * section-loads-when-opened.test.tsx's.
  */
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +14,7 @@ interface StubProps {
   readonly readOnly: boolean
 }
 
+vi.mock('next/dynamic', async () => ({ default: (await import('./dynamic-double')).dynamicDouble }))
 vi.mock('@/components/settings/sections/about/about-section', () => ({ AboutSection: () => null }))
 vi.mock('@/components/settings/sections/api-keys/api-keys-head-action', () => ({ ApiKeysHeadAction: () => null }))
 vi.mock('@/components/settings/sections/api-keys/api-keys-section', () => ({ ApiKeysSection: () => null }))
@@ -96,23 +98,23 @@ const JOINED: readonly (readonly [SettingsSectionId, string])[] = [
 afterEach(cleanup)
 
 describe('the rebuilt sections joined in round 2', () => {
-  it.each(JOINED)('%s draws its rebuilt section, with the person’s facts', (id, testId) => {
+  it.each(JOINED)('%s draws its rebuilt section, with the person’s facts', async (id, testId) => {
     render(<SectionBody id={id} isOperator readOnly={false} />)
 
-    const drawn = screen.getByTestId(testId)
+    const drawn = await screen.findByTestId(testId)
     expect(drawn).toHaveAttribute('data-operator', 'true')
     expect(drawn).toHaveAttribute('data-read-only', 'false')
   })
 
-  it.each(JOINED)('%s is passed a reader’s read-only', (id, testId) => {
+  it.each(JOINED)('%s is passed a reader’s read-only', async (id, testId) => {
     render(<SectionBody id={id} isOperator={false} readOnly />)
 
-    expect(screen.getByTestId(testId)).toHaveAttribute('data-read-only', 'true')
+    expect(await screen.findByTestId(testId)).toHaveAttribute('data-read-only', 'true')
   })
 
-  it('Credentials has its head action; Auto, Models, Limits, Logging and Prompts have none', () => {
+  it('Credentials has its head action; Auto, Models, Limits, Logging and Prompts have none', async () => {
     render(<>{sectionHeadAction({ id: 'credentials', isOperator: false, readOnly: false })}</>)
-    expect(screen.getByTestId('drawn-credentials-head-action')).toHaveAttribute('data-read-only', 'false')
+    expect(await screen.findByTestId('drawn-credentials-head-action')).toHaveAttribute('data-read-only', 'false')
 
     for (const id of ['auto', 'models', 'limits', 'logging', 'prompts'] as const) {
       expect(sectionHeadAction({ id, isOperator: true, readOnly: false })).toBeNull()

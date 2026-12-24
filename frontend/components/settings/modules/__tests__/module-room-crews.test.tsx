@@ -168,4 +168,14 @@ describe('ModuleRoomCrews & RoomKindCrewDialog (PRD-297 US-301)', () => {
       }),
     )
   })
+
+  it('offers every agent of a workspace with more than 100', async () => {
+    const roster = Array.from({ length: 101 }, (_, i) => ({ id: 100 + i, name: `Helper ${i + 1}`, status: 'active', configuration: {} }))
+    apiClientMock.getAgents.mockImplementation(async (skip: number, limit: number) => roster.slice(skip, skip + limit))
+    renderWithQuery(<ModuleRoomCrews row={ON_MODULE_WITH_ROOMS} />)
+    await screen.findByTestId('module-room-kind-review')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit crew' }))
+
+    expect(await within(await screen.findByTestId('room-kind-crew-dialog')).findByText('Helper 101')).toBeTruthy()
+  })
 })

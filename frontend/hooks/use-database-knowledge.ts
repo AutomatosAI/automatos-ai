@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import apiClient from '@/lib/api-client'
 
 interface DatabaseSource {
@@ -38,7 +39,21 @@ interface CacheStats {
   query_hit_rate: number
 }
 
+/** The workspace whose databases are shown, and whether it is still being read (never outside a WorkspaceProvider). */
+function useShownWorkspace(): { readonly workspaceId: string | null; readonly waiting: boolean } {
+  const context = useWorkspaceOptional()
+  const workspaceId = context?.workspace?.id ?? null
+  return { workspaceId, waiting: context !== null && workspaceId === null && !context.error }
+}
+
+/**
+ * The workspace's connected databases and its query templates, and the calls on them. They are read once the workspace
+ * is known. When the person switches workspace with the page open, the last one's rows go at once and the new one's
+ * are read; an answer for the last one that comes late is dropped.
+ */
 export function useDatabaseKnowledge() {
+  const { workspaceId, waiting } = useShownWorkspace()
+  const shownWorkspace = useRef(workspaceId)
   const [sources, setSources] = useState<DatabaseSource[]>([])
   const [templates, setTemplates] = useState<QueryTemplate[]>([])
   const [loading, setLoading] = useState(false)
@@ -46,6 +61,8 @@ export function useDatabaseKnowledge() {
 
   // Fetch all database sources
   const fetchSources = async () => {
+    const askedFor = shownWorkspace.current
+    const stillShown = () => shownWorkspace.current === askedFor
     setLoading(true)
     try {
       const data = await apiClient.request<any[]>('/api/knowledge/sources/database/')
@@ -58,12 +75,13 @@ export function useDatabaseKnowledge() {
         last_synced: source.last_introspected ?? source.last_synced ?? 'Never',
         credential_id: source.credential_id ?? null,
       }))
-      setSources(normalized)
+      if (stillShown()) setSources(normalized)
     } catch (err: any) {
+      if (!stillShown()) return
       setError(err.message || 'Failed to load database sources')
       toast.error(err.message || 'Failed to load database sources')
     } finally {
-      setLoading(false)
+      if (stillShown()) setLoading(false)
     }
   }
 
@@ -196,16 +214,17 @@ export function useDatabaseKnowledge() {
 
   // Fetch query templates
   const fetchTemplates = async (dialect?: string) => {
+    const askedFor = shownWorkspace.current
     try {
       const url = dialect 
         ? `/api/knowledge/sources/database/templates/list?dialect=${dialect}`
         : '/api/knowledge/sources/database/templates/list'
 
       const data = await apiClient.request(url)
-      setTemplates(data)
+      if (shownWorkspace.current === askedFor) setTemplates(data)
       return data
     } catch (err: any) {
-      toast.error(err.message || 'Failed to load query templates')
+      if (shownWorkspace.current === askedFor) toast.error(err.message || 'Failed to load query templates')
       throw err
     }
   }
@@ -254,16 +273,24 @@ export function useDatabaseKnowledge() {
     }
   }
 
-  // Initialize - fetch sources on mount
+  // Read the workspace's databases once it is known, and again for each workspace switched to
   useEffect(() => {
+    if (waiting) return
+    if (shownWorkspace.current !== workspaceId) {
+      shownWorkspace.current = workspaceId
+      setSources([])
+      setTemplates([])
+      setError(null)
+    }
     fetchSources()
-    fetchTemplates()
-  }, [])
+    // It has said so itself when it fails
+    fetchTemplates().catch(() => undefined)
+  }, [workspaceId, waiting])
 
   return {
     sources,
     templates,
-    loading,
+    loading: loading || waiting,
     error,
     
     // Actions
@@ -280,186 +307,5 @@ export function useDatabaseKnowledge() {
     
     // Utilities
     clearError: () => setError(null)
-  }
-}
-
-// Hook for managing semantic layer
-export function useSemanticLayer(sourceId: number) {
-  const [metrics, setMetrics] = useState<any[]>([])
-  const [dimensions, setDimensions] = useState<any[]>([])
-  const [loading, setLoading] = useState(false)
-
-  const fetchSemanticLayer = async () => {
-    if (!sourceId) return
-    
-    setLoading(true)
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/${sourceId}/semantic-layer`
-      )
-      
-      if (response.ok) {
-        const data = await response.json()
-        setMetrics(data.metrics || [])
-        setDimensions(data.dimensions || [])
-      }
-    } catch (err) {
-      toast.error('Failed to load semantic layer')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const addMetric = async (metric: any) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/${sourceId}/metrics`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(metric)
-        }
-      )
-      
-      if (response.ok) {
-        const newMetric = await response.json()
-        setMetrics([...metrics, newMetric])
-        toast.success('Metric added successfully')
-        return newMetric
-      } else {
-        throw new Error('Failed to add metric')
-      }
-    } catch (err) {
-      toast.error('Failed to add metric')
-      throw err
-    }
-  }
-
-  const updateMetric = async (metricId: number, updates: any) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/metrics/${metricId}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updates)
-        }
-      )
-      
-      if (response.ok) {
-        await fetchSemanticLayer()
-        toast.success('Metric updated successfully')
-      } else {
-        throw new Error('Failed to update metric')
-      }
-    } catch (err) {
-      toast.error('Failed to update metric')
-      throw err
-    }
-  }
-
-  const deleteMetric = async (metricId: number) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/metrics/${metricId}`,
-        { method: 'DELETE' }
-      )
-      
-      if (response.ok) {
-        setMetrics(metrics.filter(m => m.id !== metricId))
-        toast.success('Metric deleted')
-      } else {
-        throw new Error('Failed to delete metric')
-      }
-    } catch (err) {
-      toast.error('Failed to delete metric')
-      throw err
-    }
-  }
-
-  const addDimension = async (dimension: any) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/${sourceId}/dimensions`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(dimension)
-        }
-      )
-      
-      if (response.ok) {
-        const newDimension = await response.json()
-        setDimensions([...dimensions, newDimension])
-        toast.success('Dimension added successfully')
-        return newDimension
-      } else {
-        throw new Error('Failed to add dimension')
-      }
-    } catch (err) {
-      toast.error('Failed to add dimension')
-      throw err
-    }
-  }
-
-  const updateDimension = async (dimensionId: number, updates: any) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/dimensions/${dimensionId}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updates)
-        }
-      )
-      
-      if (response.ok) {
-        await fetchSemanticLayer()
-        toast.success('Dimension updated successfully')
-      } else {
-        throw new Error('Failed to update dimension')
-      }
-    } catch (err) {
-      toast.error('Failed to update dimension')
-      throw err
-    }
-  }
-
-  const deleteDimension = async (dimensionId: number) => {
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/knowledge/sources/database/dimensions/${dimensionId}`,
-        { method: 'DELETE' }
-      )
-      
-      if (response.ok) {
-        setDimensions(dimensions.filter(d => d.id !== dimensionId))
-        toast.success('Dimension deleted')
-      } else {
-        throw new Error('Failed to delete dimension')
-      }
-    } catch (err) {
-      toast.error('Failed to delete dimension')
-      throw err
-    }
-  }
-
-  useEffect(() => {
-    fetchSemanticLayer()
-  }, [sourceId])
-
-  return {
-    metrics,
-    dimensions,
-    loading,
-    
-    // Actions
-    fetchSemanticLayer,
-    addMetric,
-    updateMetric,
-    deleteMetric,
-    addDimension,
-    updateDimension,
-    deleteDimension
   }
 }

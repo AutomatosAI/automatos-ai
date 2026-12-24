@@ -4,15 +4,26 @@ import dynamic from 'next/dynamic'
 
 // PRD-268 US-W01a: Auto's Read (components/activity/autos-read), then the Suggested list.
 import { CommandCenterRead as AutosRead } from '@/components/proactive/command-center-read'
-import { CalendarTab } from '@/components/command-center/calendar-tab'
-// PRD-244 (two styles): the same section bodies the Studio shell mounts — built
-// from the shared primitives, so they render here in the Classic style.
-import { WatchlistTab } from '@/components/command-center/watchlist-tab'
-import { QuestionsTab } from '@/components/command-center/questions-tab'
-import { GovernanceTab } from '@/components/command-center/governance-tab'
 import type { CommandCenterSection } from '@/lib/command-center/sections'
 
-import { ActivityFeed } from './activity-feed'
+// Only Auto's Read comes with the page: each section is downloaded when it is opened. /command-center holds both
+// styles' pages, so a section imported here directly would be downloaded with Studio's Summary too.
+// PRD-244 (two styles): the same section bodies the Studio shell mounts — built
+// from the shared primitives, so they render here in the Classic style.
+const SectionSkeleton = () => <div className="h-[280px] bg-secondary/20 rounded-xl animate-pulse" />
+const CalendarTab = dynamic(
+  () => import('@/components/command-center/calendar-tab').then((m) => m.CalendarTab), { loading: SectionSkeleton },
+)
+const WatchlistTab = dynamic(
+  () => import('@/components/command-center/watchlist-tab').then((m) => m.WatchlistTab), { loading: SectionSkeleton },
+)
+const QuestionsTab = dynamic(
+  () => import('@/components/command-center/questions-tab').then((m) => m.QuestionsTab), { loading: SectionSkeleton },
+)
+const GovernanceTab = dynamic(
+  () => import('@/components/command-center/governance-tab').then((m) => m.GovernanceTab), { loading: SectionSkeleton },
+)
+const ActivityFeed = dynamic(() => import('./activity-feed').then((m) => m.ActivityFeed), { loading: SectionSkeleton })
 
 // Lazy-load SSR-unfriendly components (react-grid-layout, @hello-pangea/dnd)
 const CommandCentreDashboard = dynamic(

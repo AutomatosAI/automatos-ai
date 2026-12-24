@@ -1,6 +1,6 @@
 /**
  * The global search's open event: a header's Search button dispatches it and
- * useGlobalSearch (hooks/use-global-search.ts) opens the dialog on it. One
+ * the search's state (hooks/use-search-state.ts) opens the dialog on it. One
  * name for the Studio header and Play's frame (PRD-260 T-004).
  */
 export const GLOBAL_SEARCH_OPEN_EVENT = 'automatos:global-search-open'

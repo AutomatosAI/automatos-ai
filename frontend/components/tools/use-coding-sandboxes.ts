@@ -5,13 +5,14 @@
  * their Destroy, and the recent branch checks. Moved out of coding-sandboxes-section.tsx (PRD-315 4.3), so the page
  * knows whether the block is shown and what it holds while it is closed.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import { isSandboxStatus } from './sandbox-types'
 import type { SandboxStatusView } from './sandbox-types'
+import { useBlockReads } from './use-block-reads'
 
 type SandboxReadResult =
   | { readonly kind: 'ok'; readonly status: SandboxStatusView }
@@ -64,9 +65,12 @@ export function useCodingSandboxes() {
     setSettled(true)
   }, [])
 
-  useEffect(() => {
-    void read(includeInactive)
-  }, [includeInactive, read])
+  // A late answer is dropped by its number: each read, one for another workspace included, takes the next.
+  const readShown = useCallback(() => read(includeInactive), [includeInactive, read])
+  useBlockReads(readShown, () => {
+    setStatus(null); setLoadError(null); setSettled(false)
+    setConfirmingId(null); setNotice(null)
+  })
 
   /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the notice. */
   const handleDestroy = async (sessionId: string) => {

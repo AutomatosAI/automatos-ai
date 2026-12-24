@@ -14,6 +14,7 @@ vi.mock('../message', () => ({
 }))
 
 import { REPLY_CHIP_EVENT } from '@/components/proactive/reply-chip-event'
+import { ThreadGrillMe } from '@/components/proactive/thread-grill-me'
 import { cardOf, LOCKED_PART, MESSAGE_ID, PART } from '@/lib/chat/__tests__/grill-me-fixtures'
 import { useGrillMeStore } from '@/lib/chat/grill-me-store'
 import { LEFT_TO_AUTO } from '../grill-me-answers'
@@ -195,9 +196,9 @@ describe('reading it', () => {
 })
 
 describe('under a reply in the chat', () => {
-  function showReply(part: unknown, isReadonly = false) {
+  function showReply(part: unknown) {
     const message = { id: MESSAGE_ID, role: 'assistant', content: '', parts: [{ type: 'text', text: 'Two decisions.' }, part] }
-    render(<MessageWithReceipts chatId="c1" message={message as unknown as ChatMessage} isReadonly={isReadonly}
+    render(<MessageWithReceipts chatId="c1" message={message as unknown as ChatMessage}
       setMessages={vi.fn() as never} regenerate={vi.fn()} />)
   }
 
@@ -217,8 +218,8 @@ describe('under a reply in the chat', () => {
     expect((taken.mock.calls[0][0] as CustomEvent).detail).toEqual({ chatId: 'c1', text: FOLLOW_UP })
   })
 
-  it('does not ask on a read-only chat', () => {
-    showReply(PART, true)
-    expect(screen.queryByTestId('grill-me-card')).toBeNull()
+  it('does not ask on a page with nowhere to send the answers', () => {
+    const { container } = render(<ThreadGrillMe card={cardOf(PART)} chatId="c1" isReadonly />)
+    expect(container).toBeEmptyDOMElement()
   })
 })

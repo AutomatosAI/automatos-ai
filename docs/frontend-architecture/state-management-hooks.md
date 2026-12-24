@@ -135,18 +135,16 @@ Sources: [frontend/hooks/use-board-tasks.ts:50-181]()
 
 ### Agent Hooks
 
-`frontend/hooks/use-agent-api.ts` centralizes agent endpoint calls through `apiClient` and defines `agentQueryKeys`. The shown hook implementations also incorporate system-icon mappings into agent-list and single-agent query keys and returned data. [frontend/hooks/use-agent-api.ts:23-87](), [frontend/hooks/use-agent-api.ts:91-175]()
+`frontend/hooks/use-agent-api.ts` centralizes agent endpoint calls through `apiClient` and defines `agentQueryKeys`. The system-icon mappings are laid over the cached agents as they are returned; they are no part of a query key. [frontend/hooks/use-agent-api.ts]()
 
 | Hook or key | Role and behavior |
 |---|---|
 | `agentQueryKeys.agents` | Base key for agent lists. [frontend/hooks/use-agent-api.ts:63-68]() |
-| `agentQueryKeys.agent(id)` | Key for one agent; other keys cover stats, types, metrics, performance and the fleet. [frontend/hooks/use-agent-api.ts]() |
-| `agentQueryKeys.agentSkills(agentId)` | Key for an agent’s skills. [frontend/hooks/use-agent-api.ts:78-80]() |
-| `useAgents(options)` | Fetches up to 100 agents, incorporates sorted system-icon keys and the system-agent inclusion option into its query key, and maps icon data onto the returned agents. Automatic refetching is disabled; the result has a 30-second stale time. [frontend/hooks/use-agent-api.ts:94-125]() |
+| `agentQueryKeys.agent(id)` | Key for one agent; other keys cover stats, performance and the fleet. [frontend/hooks/use-agent-api.ts]() |
+| `useAgents(options)` | Fetches every agent (`fetchAllAgents`), with the system-agent inclusion option in its query key, and maps icon data onto the returned agents. Automatic refetching is disabled; the result has a 30-second stale time. [frontend/hooks/use-agent-api.ts](), [frontend/hooks/agent-roster.ts]() |
 | `useAssignableAgents()` | Calls `useAgents()` with `includeWorkspaceSystem: true`, making it suitable for assignment pickers that should include workspace system agents. [frontend/hooks/use-agent-api.ts:128-136]() |
-| `useAgent(agentId)` | Fetches a single agent when an ID is present, includes icon keys in the query key, and polls every 10 seconds. [frontend/hooks/use-agent-api.ts:138-156]() |
+| `useAgent(agentId)` | Fetches a single agent when an ID is present: each time its page opens, after a change made in the app, and when the window regains focus with a stale one. It is not polled. [frontend/hooks/use-agent-api.ts]() |
 | `useAgentStats()` | Fetches agent statistics, polls every 30 seconds, and uses a 15-second stale time. No core screen reads it; the theme SDK's `useAgentStats` does. [frontend/hooks/use-agent-api.ts]() |
-| `useAgentTypes()` | Fetches agent types with a five-minute stale time. [frontend/hooks/use-agent-api.ts]() |
 
 The Roster (both styles) reads its agents through `useRosterData`: `useAgents`, the agents that cannot run (`useAgentsCannotRun`) and the pinned agents. It shows no number cards. The agent page reads one agent with `useAgent` and its model with `useAgentModelConfig`; its status control saves through `useUpdateAgentConfig`. [frontend/components/agents/roster/use-roster-data.ts](), [frontend/components/agents/page/use-agent-page-data.ts]()
 
@@ -215,7 +213,7 @@ The board view calls the status-update mutation when a task changes status. The 
 2. **`onError`:** Restores the snapshot and reports the failure to the user. [frontend/hooks/use-board-tasks.ts:168-176]()
 3. **`onSettled`:** Invalidates board queries so later reads reflect backend state. [frontend/hooks/use-board-tasks.ts:177-179]()
 
-The Tools & Integrations page illustrates invalidation without an optimistic patch: after the Sync button refreshes the tools cache, `useSyncToolsCache` invalidates the `['tools']`, `['tools', 'stats']` and `['tools', 'categories']` query families. [frontend/hooks/use-tools-api.ts]()
+The Tools & Integrations page illustrates invalidation without an optimistic patch: after the Sync button refreshes the tools cache, `useSyncToolsCache` invalidates the `['tools']` query family, which the connected apps, the catalogue, its figures and the integrations status sit under. [frontend/hooks/use-tools-api.ts]()
 
 ### Diagram: Optimistic Mutation Flow
 
@@ -258,8 +256,6 @@ sequenceDiagram
     Mutation->>API: "syncToolsCache('full')"
     API-->>Mutation: "Sync completed"
     Mutation->>Client: "Invalidate ['tools']"
-    Mutation->>Client: "Invalidate ['tools', 'stats']"
-    Mutation->>Client: "Invalidate ['tools', 'categories']"
 ```
 
 Sources: [frontend/components/tools/tools-header.tsx](), [frontend/hooks/use-tools-api.ts]()
@@ -324,7 +320,7 @@ Sources: [frontend/components/agents/page/README.md](), [frontend/components/age
 | `agentQueryKeys` | [frontend/hooks/use-agent-api.ts:63-87]() | Defines agent, skills, configuration, and coordination query-key families. |
 | `useAgents` | [frontend/hooks/use-agent-api.ts:94-125]() | Fetches and decorates agent lists; supports optional system-agent inclusion. |
 | `useAssignableAgents` | [frontend/hooks/use-agent-api.ts:128-136]() | Provides the agent-list variant that includes workspace system agents. |
-| `useAgent` | [frontend/hooks/use-agent-api.ts:138-156]() | Fetches one agent and polls for updates. |
+| `useAgent` | [frontend/hooks/use-agent-api.ts]() | Fetches one agent each time its page opens; not polled. |
 | `AgentManagement` | [frontend/components/agents/agent-management.tsx]() | The Classic Roster: the Roster's data and filters with the view mode. |
 | `useSettingsDraft` | [frontend/components/agents/page/draft/settings-draft.tsx]() | The agent page's shared form for General, Model and Tools, saved as one part by Save. |
 | `ToolsDashboard` | [frontend/components/tools/tools-dashboard.tsx]() | Puts the page together from `useToolsPage` (catalogue, connected apps and Needs connecting queries, plus local UI state) and `useToolsConnect` (the connect flow, built on `useConnectApp`); `useSyncToolsCache` invalidates the tools queries after Sync. |

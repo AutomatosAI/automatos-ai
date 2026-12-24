@@ -27,6 +27,9 @@ export interface SchedulePayload {
 }
 
 const DEFAULT_HOUR = 9
+const DAYS_IN_WEEK = 7
+/** Monday to Friday as cron days, by how far the UTC day is from the local one: the same day, a day later, a day earlier. */
+const WEEKDAYS_BY_SHIFT: Readonly<Record<number, string>> = { 0: '1-5', 1: '2-6', [DAYS_IN_WEEK - 1]: '0-4' }
 
 /** Parse a `datetime-local` input value ("2026-09-11T09:00") as local time. */
 export function parseLocalDateTime(value: string): Date | null {
@@ -49,6 +52,13 @@ export function isScheduleInFuture(value: string, now: Date = new Date()): boole
   return at !== null && at.getTime() > now.getTime()
 }
 
+/** The cron's days, in UTC like its hour: at 09:00 in Sydney it is still the day before in UTC. */
+function daysInUtc(mode: ScheduleMode, at: Date): string {
+  if (mode === 'daily') return '*'
+  if (mode === 'weekly') return String(at.getUTCDay())
+  return WEEKDAYS_BY_SHIFT[(at.getUTCDay() - at.getDay() + DAYS_IN_WEEK) % DAYS_IN_WEEK]
+}
+
 /** The scheduled-task payload for a mode, or null for `now` / an unparseable time. */
 export function buildSchedulePayload(mode: ScheduleMode, value: string): SchedulePayload | null {
   if (mode === 'now') return null
@@ -57,8 +67,7 @@ export function buildSchedulePayload(mode: ScheduleMode, value: string): Schedul
   if (mode === 'later') return { task_type: 'one_shot', schedule: at.toISOString() }
   const minute = at.getUTCMinutes()
   const hour = at.getUTCHours()
-  const dow = mode === 'daily' ? '*' : mode === 'weekdays' ? '1-5' : String(at.getUTCDay())
-  return { task_type: 'recurring', schedule: `${minute} ${hour} * * ${dow}` }
+  return { task_type: 'recurring', schedule: `${minute} ${hour} * * ${daysInUtc(mode, at)}` }
 }
 
 /** Human line for the toast: "for Thu 11 Sep, 09:00" / "every weekday at 09:00". */

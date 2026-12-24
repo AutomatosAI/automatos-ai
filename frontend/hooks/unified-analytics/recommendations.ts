@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
 import { formatMoney, formatUnitPrice } from '@/lib/analytics-figures'
 import { readParts } from './read-parts'
+import { readRoster } from './roster'
 import { unifiedAnalyticsKeys } from './shared'
 
 const FRESH_FOR_MS = 5 * 60_000
@@ -16,7 +17,6 @@ export interface Recommendation {
   readonly title: string
   readonly description: string
   readonly impact: string
-  readonly action?: string
 }
 
 interface ServerRecommendation {
@@ -117,12 +117,13 @@ function spendSuggestions(spend: SpendSummary | null, agents: readonly AgentRow[
 }
 
 export function useRecommendations() {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: unifiedAnalyticsKeys.recommendations(),
     queryFn: async (): Promise<Recommendation[]> => {
       const { data, someFailed } = await readParts({
         suggestions: () => apiClient.request<ServerRecommendation[]>('/api/analytics/llm/recommendations'),
-        agents: () => apiClient.getAgents(),
+        agents: () => readRoster(queryClient),
         spend: () => apiClient.request<SpendSummary>('/api/analytics/llm/summary?period=30d'),
       })
       const agents: AgentRow[] = Array.isArray(data.agents) ? data.agents : []

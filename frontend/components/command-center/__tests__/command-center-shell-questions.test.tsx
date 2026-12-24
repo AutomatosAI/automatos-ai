@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import type { ComponentType } from 'react'
 
 const questionsData = vi.hoisted(() => ({ current: { grants: [] as unknown[] } }))
 const address = vi.hoisted(() => ({ pathname: '/command-center/questions' }))
@@ -40,6 +41,19 @@ vi.mock('@/components/workspace-provider', async (importOriginal) => ({
   useWorkspaceOptional: () => ({ workspace: { role: workspace.role } }),
 }))
 
+// next/dynamic as React.lazy: every section but Summary is downloaded when it is opened.
+vi.mock('next/dynamic', async () => {
+  const React = await import('react')
+  return {
+    default: (load: () => Promise<ComponentType<Record<string, unknown>>>) => {
+      const Lazy = React.lazy(async () => ({ default: await load() }))
+      return function Dynamic(props: Record<string, unknown>) {
+        return React.createElement(React.Suspense, { fallback: null }, React.createElement(Lazy, props))
+      }
+    },
+  }
+})
+
 // Stub the child tabs/strips so the shell renders without their dependency trees.
 // PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
 vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
@@ -69,11 +83,11 @@ describe('CommandCenterShell — PRD-225 Questions section', () => {
     expect(link.textContent).toContain('3')
   })
 
-  it('renders the Questions body at /command-center/questions, and marks its link current', () => {
+  it('renders the Questions body at /command-center/questions, and marks its link current', async () => {
     questionsData.current = { grants: [] }
     address.pathname = '/command-center/questions'
     render(<CommandCenterShell />)
-    expect(screen.getByText('questions-body')).toBeInTheDocument()
+    expect(await screen.findByText('questions-body')).toBeInTheDocument()
     const link = screen.getByRole('link', { name: /Questions/ })
     expect(link).toHaveAttribute('href', '/command-center/questions')
     expect(link).toHaveAttribute('aria-current', 'page')

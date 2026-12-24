@@ -77,9 +77,9 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
 
-function renderReply(message: ChatMessage, isReadonly = false) {
+function renderReply(message: ChatMessage) {
   return render(
-    <MessageWithReceipts chatId="c1" message={message} isReadonly={isReadonly}
+    <MessageWithReceipts chatId="c1" message={message}
       setMessages={chatMocks.setMessages as never} regenerate={chatMocks.regenerate} />,
     { wrapper },
   )
@@ -232,9 +232,8 @@ describe('no card', () => {
     expect(screen.queryByTestId('model-key-card')).toBeNull()
   })
 
-  it('on a user message, or on a read-only chat', () => {
+  it('on a user message', () => {
     renderReply({ id: 'u1', role: 'user', content: 'hi', parts: [OPENAI_PART] } as unknown as ChatMessage)
-    renderReply(reply([TEXT, OPENAI_PART]), true)
     expect(screen.queryByTestId('model-key-card')).toBeNull()
   })
 })

@@ -10,6 +10,7 @@
  */
 
 import { AddToKnowledgeButton } from '@/components/knowledge/add-to-knowledge-button'
+import { hasResult } from '@/hooks/card-result'
 import { useCardKnowledge } from '@/hooks/use-knowledge-copy'
 import { useMayManageKnowledge } from '@/hooks/use-may-manage-knowledge'
 import type { BoardTask } from '@/types/board'
@@ -17,7 +18,9 @@ import type { BoardTask } from '@/types/board'
 /** Whether the ticket's view offers Add to Knowledge (or shows it was added). */
 export function offersKnowledge(task: BoardTask): boolean {
   if (task.knowledge_document_id != null) return true
-  return task.status === 'done' && typeof task.result === 'string' && task.result.trim() !== ''
+  if (task.status !== 'done') return false
+  // A board card says that there is an answer without holding it.
+  return task.result === undefined ? hasResult(task) : typeof task.result === 'string' && task.result.trim() !== ''
 }
 
 export function CardKnowledgeButton({ task }: { task: BoardTask }) {

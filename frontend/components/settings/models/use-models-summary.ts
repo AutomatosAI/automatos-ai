@@ -27,12 +27,14 @@ export interface ModelsSummary {
   retry: () => void
 }
 
+/** Asked once the workspace is known, or known not to come: asked before, it would be asked again when it does. */
 export function useModelsSummary(): ModelsSummary {
-  const { workspace } = useWorkspace()
+  const { workspace, isLoading: workspaceLoading } = useWorkspace()
   const query = useQuery<ModelsSummaryAnswer>({
     queryKey: [...MODEL_CATALOG_KEY, workspace?.id ?? null, 'summary'],
     queryFn: () => apiClient.get<ModelsSummaryAnswer>(SUMMARY_PATH),
     staleTime: SUMMARY_STALE_MS,
+    enabled: workspace !== null || !workspaceLoading,
     retry: false,
     refetchOnWindowFocus: false,
   })

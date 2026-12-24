@@ -50,19 +50,18 @@ const withSavedChips = (id: string, replies: unknown = CHIPS) =>
 interface ThreadProps {
   readonly messages: readonly ChatMessage[]
   readonly status?: string
-  readonly readOnly?: boolean
 }
 
 let sendMessage: ReturnType<typeof vi.fn>
 
-/** The chat as chat.tsx draws it: each message through MessageWithReceipts, then the composer when it has one. */
-function Thread({ messages, status = 'idle', readOnly = false }: ThreadProps) {
+/** The chat as chat.tsx draws it: each message through MessageWithReceipts, then the composer. */
+function Thread({ messages, status = 'idle' }: ThreadProps) {
   return (
     <>
       {messages.map((message) => (
-        <MessageWithReceipts key={message.id} chatId={CHAT} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly={readOnly} />
+        <MessageWithReceipts key={message.id} chatId={CHAT} message={message} setMessages={vi.fn() as never} regenerate={vi.fn()} />
       ))}
-      {readOnly ? null : <MultimodalInput chatId={CHAT} status={status} stop={vi.fn()} sendMessage={sendMessage} selectedVisibilityType="private" />}
+      <MultimodalInput chatId={CHAT} status={status} stop={vi.fn()} sendMessage={sendMessage} selectedVisibilityType="private" />
     </>
   )
 }
@@ -99,12 +98,10 @@ describe('shown under the newest message only', () => {
     expect(chipButtons()).toEqual([])
   })
 
-  it('draws nothing for a malformed part, a single chip, or on a read-only chat', () => {
+  it('draws nothing for a malformed part or a single chip', () => {
     const { rerender } = render(<Thread messages={[user('u1'), withSavedChips('a1', 'Window')]} />)
     expect(chipButtons()).toEqual([])
     rerender(<Thread messages={[user('u1'), withSavedChips('a2', ['Window'])]} />)
-    expect(chipButtons()).toEqual([])
-    rerender(<Thread messages={[user('u1'), withSavedChips('a3')]} readOnly />)
     expect(chipButtons()).toEqual([])
   })
 
@@ -182,7 +179,7 @@ describe('a tap', () => {
 
   it('gives the chips back when no composer is there to send them', async () => {
     render(
-      <MessageWithReceipts chatId={CHAT} message={withSavedChips('a1')} setMessages={vi.fn() as never} regenerate={vi.fn()} isReadonly={false} />,
+      <MessageWithReceipts chatId={CHAT} message={withSavedChips('a1')} setMessages={vi.fn() as never} regenerate={vi.fn()} />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Reply: Window' }))
     await settle()

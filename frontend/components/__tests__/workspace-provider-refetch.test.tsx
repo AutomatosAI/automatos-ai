@@ -113,7 +113,7 @@ describe('WorkspaceProvider', () => {
       await settled(answered)
 
       expect(fetchMock).toHaveBeenCalledWith(
-        'https://runtime-api.automatos.test/api/workspaces/current',
+        'https://runtime-api.automatos.test/api/workspaces/current?ai_providers=false',
         expect.any(Object),
       )
     } finally {

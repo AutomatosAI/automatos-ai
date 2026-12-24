@@ -6,7 +6,7 @@
  * same frames inline and more of them (tools, receipts, cards); it is not split under the code-shape limit yet, so it
  * keeps its own reader until it is.
  */
-import { errorFromDataPayload, parseErrorFrame } from '@/lib/chat/errors'
+import { parseErrorFrame } from '@/lib/chat/errors'
 import type { TurnError } from '@/types'
 
 export type ChatFrame =
@@ -32,7 +32,6 @@ type Fields = Readonly<Record<string, unknown>>
 const TEXT_PREFIX = '0:'
 const DATA_PREFIX = 'd:'
 const ERROR_PREFIX = 'e:'
-const LEGACY_PREFIX = /^data:\s*/
 
 function parseJson(raw: string): unknown {
   try {
@@ -78,14 +77,6 @@ function dataFrame(data: Fields): ChatFrame | null {
   return null
 }
 
-/** The legacy `data: {json}` lines some backends send: a text delta or an error. */
-function legacyFrame(payload: Fields): ChatFrame | null {
-  const delta = payload.delta
-  if (payload.type === 'text-delta' && typeof delta === 'string') return { kind: 'text', text: delta }
-  if (payload.type === 'error') return errorFrame(errorFromDataPayload(payload))
-  return null
-}
-
 /** One line of the turn's stream as a frame, or null for a line this reader does not need. */
 export function parseChatLine(line: string): ChatFrame | null {
   if (line.startsWith(TEXT_PREFIX)) {
@@ -97,9 +88,5 @@ export function parseChatLine(line: string): ChatFrame | null {
     return data ? dataFrame(data) : null
   }
   if (line.startsWith(ERROR_PREFIX)) return errorFrame(parseErrorFrame(line.slice(ERROR_PREFIX.length)))
-  if (LEGACY_PREFIX.test(line)) {
-    const payload = fieldsOf(parseJson(line.replace(LEGACY_PREFIX, '')))
-    return payload ? legacyFrame(payload) : null
-  }
   return null
 }

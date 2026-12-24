@@ -52,10 +52,17 @@ export function messageText(message: ChatMessage): string {
   return typeof content === 'string' ? content : ''
 }
 
-/** The row's persisted provenance (messages.source), which getChatMessages keeps on the message. */
-function storedOrigin(message: ChatMessage): unknown {
+/** Who wrote a saved row, and on a failed turn's note the code of the failure. */
+type StoredSource = { readonly origin?: unknown; readonly code?: unknown }
+
+/** The row's persisted provenance (messages.source), which getChatMessages keeps on the message; none on a turn's own rows. */
+export function storedSource(message: ChatMessage): StoredSource | undefined {
   const source = (message as unknown as { source?: unknown }).source
-  return typeof source === 'object' && source !== null ? (source as { origin?: unknown }).origin : undefined
+  return typeof source === 'object' && source !== null ? (source as StoredSource) : undefined
+}
+
+function storedOrigin(message: ChatMessage): unknown {
+  return storedSource(message)?.origin
 }
 
 /**

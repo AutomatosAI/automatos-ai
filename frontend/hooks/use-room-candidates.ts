@@ -10,6 +10,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import type { RoomCandidate } from '@/lib/rooms/types'
+import { fetchAllAgents } from './agent-roster'
 import { roomsQueryKeys } from './use-rooms'
 
 interface TeamMemberRow {
@@ -26,7 +27,6 @@ interface AgentRow {
 }
 
 export const CANDIDATES_FAILED = 'The people and agents who can join could not be loaded.'
-const AGENTS_LISTED = 100
 const CANDIDATES_STALE_MS = 30_000
 
 function toNumber(value: number | string): number | null {
@@ -70,7 +70,7 @@ export function useRoomCandidates({ workspaceId, people, agents }: CandidateNeed
   })
   const agentsQuery = useQuery({
     queryKey: roomsQueryKeys.agents(workspaceId ?? ''),
-    queryFn: async () => agentsFrom((await apiClient.getAgents(0, AGENTS_LISTED, { includeWorkspaceSystem: true })) as AgentRow[]),
+    queryFn: async () => agentsFrom(await fetchAllAgents({ includeWorkspaceSystem: true })),
     enabled: agents && Boolean(workspaceId),
     staleTime: CANDIDATES_STALE_MS,
     retry: false,

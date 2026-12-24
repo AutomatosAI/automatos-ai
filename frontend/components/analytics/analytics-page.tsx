@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   BarChart3,
@@ -16,17 +17,24 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useSystemRole } from '@/contexts/role-context'
 import { useQueryClient } from '@tanstack/react-query'
+import { analyticsRosterKey } from '@/hooks/unified-analytics/roster'
 import { unifiedAnalyticsKeys } from '@/hooks/unified-analytics/shared'
 import { PageHeader } from '@/components/shared/page-header'
 import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { AnalyticsOverview } from './analytics-overview'
-import { AnalyticsAgents } from './analytics-agents'
-import { AnalyticsWorkflows } from './analytics-workflows'
-import { AnalyticsDocuments } from './analytics-documents'
-import { AnalyticsCosts } from './analytics-costs'
-import { AnalyticsAdmin } from './analytics-admin'
-import { AnalyticsComposio } from './analytics-composio'
 import { AdminWorkspaceSwitcher } from './admin-workspace-switcher'
+import {
+  CostsTabLoading, DocumentsTabLoading, FiguresTabLoading, PlatformTabLoading, ToolsTabLoading,
+} from './tab-loading'
+
+// The page opens on Overview, which draws no chart: every other tab, and the chart library three of them need, loads
+// when it is first opened.
+const AnalyticsAgents = dynamic(() => import('./analytics-agents').then((m) => m.AnalyticsAgents), { loading: FiguresTabLoading })
+const AnalyticsWorkflows = dynamic(() => import('./analytics-workflows').then((m) => m.AnalyticsWorkflows), { loading: FiguresTabLoading })
+const AnalyticsDocuments = dynamic(() => import('./analytics-documents').then((m) => m.AnalyticsDocuments), { loading: DocumentsTabLoading })
+const AnalyticsCosts = dynamic(() => import('./analytics-costs').then((m) => m.AnalyticsCosts), { loading: CostsTabLoading })
+const AnalyticsComposio = dynamic(() => import('./analytics-composio').then((m) => m.AnalyticsComposio), { loading: ToolsTabLoading })
+const AnalyticsAdmin = dynamic(() => import('./analytics-admin').then((m) => m.AnalyticsAdmin), { loading: PlatformTabLoading })
 
 const TIME_RANGES = [
   { value: '7', label: '7 days' },
@@ -71,8 +79,10 @@ export function AnalyticsPage() {
   const handleRefresh = () => {
     // Documents read past the first batch are read only on a button, so a refetch skips them: they go back to unread.
     queryClient.resetQueries({ queryKey: unifiedAnalyticsKeys.moreDocuments() })
+    // The agents the figures share are kept on their own: marked stale first, so the reads below ask for them again.
+    queryClient.invalidateQueries({ queryKey: analyticsRosterKey() })
+    // Reads what is on screen again now, and the other tabs' figures when they are next opened.
     queryClient.invalidateQueries({ queryKey: ['unified-analytics'] })
-    queryClient.refetchQueries({ queryKey: ['unified-analytics'] })
   }
 
   const handleTabChange = useCallback((value: string) => {

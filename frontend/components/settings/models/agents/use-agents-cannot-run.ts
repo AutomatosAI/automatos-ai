@@ -19,11 +19,13 @@ import { CANNOT_RUN_KEY, CANNOT_RUN_PATH } from './agent-move-types'
 import type { CannotRunRead, MoveAnswer, NotMovedAgent } from './agent-move-types'
 import { useMoveAgents } from './use-move-agents'
 
+/** Asked once the workspace is known, or known not to come: asked before, it would be asked again when it does. */
 export function useAgentsCannotRun() {
-  const { workspace } = useWorkspace()
+  const { workspace, isLoading: workspaceLoading } = useWorkspace()
   return useQuery<CannotRunRead>({
     queryKey: [...CANNOT_RUN_KEY, workspace?.id ?? null],
     queryFn: () => apiClient.get<CannotRunRead>(CANNOT_RUN_PATH),
+    enabled: workspace !== null || !workspaceLoading,
     retry: false,
     refetchOnWindowFocus: false,
   })

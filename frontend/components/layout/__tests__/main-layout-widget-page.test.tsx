@@ -13,7 +13,7 @@
  */
 import React from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ pathname: '/looks' }))
 
@@ -90,6 +90,11 @@ async function openWidgetOn(pathname: string) {
   fireEvent.click(await screen.findByTitle(WIDGET_BUTTON))
   return screen.findByText(/^Ask me anything about/)
 }
+
+// The panel is fetched apart from the button: fetched here first, so no test waits for the file.
+beforeAll(async () => {
+  await import('@/components/chatbot/chat-widget-panel')
+})
 
 afterEach(() => {
   state.pathname = '/looks'

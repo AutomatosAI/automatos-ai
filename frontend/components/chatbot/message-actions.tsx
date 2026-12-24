@@ -13,8 +13,8 @@ interface MessageActionsProps {
   messageId: string
   role: 'user' | 'assistant'
   content: string
-  isReadonly: boolean
-  regenerate: () => void
+  /** Asks the newest question again. Given only to the newest reply, the one that answers it. */
+  regenerate?: () => void
   createdAt?: string
   onLaunchAsMission?: (content: string) => void
 }
@@ -37,7 +37,6 @@ export function MessageActions({
   messageId,
   role,
   content,
-  isReadonly,
   regenerate,
   createdAt,
   onLaunchAsMission,
@@ -82,7 +81,7 @@ export function MessageActions({
         {copied ? <Check className="w-3 h-3 text-success" /> : <Copy className="w-3 h-3" />}
       </Button>
 
-      {role === 'assistant' && !isReadonly && (
+      {role === 'assistant' && (
         <>
           <Button aria-label="Upvote response"
             variant="ghost"
@@ -104,14 +103,16 @@ export function MessageActions({
           >
             <ThumbsDown className="w-3 h-3" aria-hidden="true" />
           </Button>
-          <Button aria-label="Regenerate response"
-            variant="ghost"
-            size="sm"
-            onClick={regenerate}
-            className="text-muted-foreground hover:text-foreground/90 p-1 h-auto"
-          >
-            <RotateCw className="w-3 h-3" aria-hidden="true" />
-          </Button>
+          {regenerate && (
+            <Button aria-label="Regenerate response"
+              variant="ghost"
+              size="sm"
+              onClick={regenerate}
+              className="text-muted-foreground hover:text-foreground/90 p-1 h-auto"
+            >
+              <RotateCw className="w-3 h-3" aria-hidden="true" />
+            </Button>
+          )}
           {isPlanMode && onLaunchAsMission && (
             <Button
               variant="ghost"

@@ -4,10 +4,11 @@
  * PRD-244 D5 — the small-width face of "Auto now": what needs a human, on the
  * control that opens the rail. PRD-252 R5: that is the one Needs-you number,
  * the one the Board tab and the Needs you widget show. PRD-315 5.4: it stands
- * here only while the rail is closed; the open rail says it itself.
+ * here only while the rail is closed; the open rail says it itself. The pill is
+ * on every chat page, so it reads that one number and none of the rail's lists.
  */
 import { PanelRightClose, PanelRightOpen } from 'lucide-react'
-import { useAutoNow } from '@/hooks/use-auto-now'
+import { useNeedsYou } from '@/hooks/use-needs-you'
 import { needsYouBreakdown } from '@/lib/needs-you-breakdown'
 import { cn } from '@/lib/utils'
 
@@ -19,7 +20,8 @@ interface AutoNowPillProps {
 }
 
 export function AutoNowPill({ open, onToggle, className, style }: AutoNowPillProps) {
-  const { needsYou, needsYouTotal } = useAutoNow()
+  const { data: needsYou } = useNeedsYou()
+  const needsYouTotal = needsYou?.total ?? 0
   const Icon = open ? PanelRightClose : PanelRightOpen
   const waiting = !open && needsYouTotal > 0
   const closedTitle = waiting ? `Auto now · needs you: ${needsYouBreakdown(needsYou?.counts)}` : 'Auto now · nothing needs you'

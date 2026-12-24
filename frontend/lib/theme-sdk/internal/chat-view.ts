@@ -8,13 +8,15 @@
  * a module-private symbol, so only a conversation the SDK handed out opens a stream: a theme can
  * read `key`, `chatId` and `title`, and cannot forge the rest.
  *
- * SDK 1.6.0: each message handed to a theme has its core message, its chat and whether the chat is read-only kept
- * beside it, out of the theme's reach (reply-source.ts), so `cards.ReplyExtras` draws the host's cards from the real
- * message and a forged one draws nothing.
+ * SDK 1.6.0: each message handed to a theme has its core message and its chat kept beside it, out of the theme's reach
+ * (reply-source.ts), so `cards.ReplyExtras` draws the host's cards from the real message and a forged one draws nothing.
+ *
+ * The conversation is copied again on every chunk of a reply. A message that did not change keeps its copy, the same
+ * object, so a theme can skip drawing it again.
  */
 import type { ChatApprovals, ChatControllerView, ChatConversationView } from '@/lib/chat-controller/view-model'
 import type { FiledApproval } from '@/lib/chat/approvals'
-import { deliverablesFromReceipts } from '@/lib/chat/deliverables'
+import { type DeliverableRef, deliverablesFromReceipts } from '@/lib/chat/deliverables'
 import {
   activityLines,
   chatTitle,
@@ -49,11 +51,6 @@ export type ControllerReading = Pick<ChatControllerView, 'messages' | 'streaming
 
 const OPENED: unique symbol = Symbol('automatos.theme-sdk.chat.opened')
 const NO_LINES: readonly string[] = Object.freeze([])
-/**
- * A themed chat is never read-only: the controller's view has no read-only conversation, and Studio's own chat page
- * (app/chat/page.tsx) passes `isReadonly={false}` too. Kept for ReplyExtras, which follows Studio's read-only rules.
- */
-const THEMED_CHAT_READ_ONLY = false
 
 type WithOpened = HostChatConversation & { readonly [OPENED]?: OpenedConversation }
 
@@ -135,25 +132,80 @@ function replyDetails(message: ChatMessage): ReplyDetails {
   }
 }
 
-function hostMessage(message: ChatMessage, core: ControllerReading, chatId: string, writingId: string | null): HostChatMessage {
-  const { id } = message
+/** What a message's copy shows that is not on the message itself. */
+interface AroundMessage {
+  readonly chatId: string
+  readonly writing: boolean
+  readonly stopped: boolean
+  readonly deliverables: readonly DeliverableRef[]
+  readonly cards: readonly FiledApproval[]
+  readonly answered: ChatApprovals['answered']
+  readonly closed: ChatApprovals['closed']
+}
+
+function aroundMessage({ id }: ChatMessage, core: ControllerReading, chatId: string, writingId: string | null): AroundMessage {
+  const { answered, closed } = core.approvals
+  return {
+    chatId,
+    writing: id === writingId,
+    stopped: core.isStopped(id),
+    deliverables: core.deliverablesOf(id),
+    cards: core.approvals.of(id),
+    answered,
+    closed,
+  }
+}
+
+function sameList<T>(one: readonly T[], other: readonly T[], same: (a: T, b: T) => boolean): boolean {
+  return one.length === other.length && one.every((item, index) => same(item, other[index]))
+}
+
+/** By value: a saved reply's Deliverables are read off its parts again each time. */
+function sameDeliverable(one: DeliverableRef, other: DeliverableRef): boolean {
+  return one.id === other.id && one.title === other.title && one.kind === other.kind
+}
+
+function sameAround(one: AroundMessage, other: AroundMessage): boolean {
+  return one.chatId === other.chatId
+    && one.writing === other.writing
+    && one.stopped === other.stopped
+    && one.answered === other.answered
+    && one.closed === other.closed
+    && sameList(one.cards, other.cards, Object.is)
+    && sameList(one.deliverables, other.deliverables, sameDeliverable)
+}
+
+function hostMessage(message: ChatMessage, around: AroundMessage, approvals: ChatApprovals): HostChatMessage {
+  const { chatId, writing, stopped, deliverables, cards } = around
   const copy: HostChatMessage = Object.freeze({
     ...replyDetails(message),
-    id,
+    id: message.id,
     role: message.role,
     text: messageText(message),
     knownParts: hostParts(message),
     activity: Object.freeze(activityLines(message)),
     error: hostError(message),
-    writing: id === writingId,
-    stopped: core.isStopped(id),
+    writing,
+    stopped,
     receipts: receiptsOf(message) ?? null,
     above: message.receiptsAbove ?? NO_LINES,
-    deliverables: core.deliverablesOf(id),
-    approvals: Object.freeze(core.approvals.of(id).map((card) => hostApproval(card, chatId, core.approvals))),
+    deliverables,
+    approvals: Object.freeze(cards.map((card) => hostApproval(card, chatId, approvals))),
     taskCards: Object.freeze(taskCardsOf(message)),
   })
-  return keptWithSource(copy, { message, chatId, readOnly: THEMED_CHAT_READ_ONLY })
+  return keptWithSource(copy, { message, chatId })
+}
+
+/** Each message's last copy, with what it was made from besides the message; an entry goes with its message. */
+const KEPT_COPIES = new WeakMap<ChatMessage, { readonly around: AroundMessage; readonly copy: HostChatMessage }>()
+
+/** The message's copy: the one made before, while the message and what is around it are the same. */
+function keptCopy(message: ChatMessage, around: AroundMessage, approvals: ChatApprovals): HostChatMessage {
+  const kept = KEPT_COPIES.get(message)
+  if (kept && sameAround(kept.around, around)) return kept.copy
+  const copy = hostMessage(message, around, approvals)
+  KEPT_COPIES.set(message, { around, copy })
+  return copy
 }
 
 /** The conversation as shown (a stopped reply kept), each message copied for a theme, and its title. */
@@ -161,9 +213,12 @@ export function hostMessages(core: ControllerReading, view: ChatConversationView
   const reply = core.streaming ? latestReply(core.messages) : undefined
   const writingId = reply?.id ?? null
   const chatId = view.chatId ?? ''
+  const { approvals } = core
   return Object.freeze({
     title: chatTitle(core.messages, view.title),
-    list: Object.freeze(core.messages.map((message) => hostMessage(message, core, chatId, writingId))),
+    list: Object.freeze(
+      core.messages.map((message) => keptCopy(message, aroundMessage(message, core, chatId, writingId), approvals)),
+    ),
   })
 }
 

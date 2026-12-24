@@ -1,44 +1,30 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { apiClient } from '@/lib/api-client'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useAuth } from '@/lib/auth-hooks'
 
-export function useWorkspace() {
-    const [workspaceId, setWorkspaceId] = useState<string | null>(null)
-    const [loading, setLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
+const WORKSPACE_FAILED = 'Failed to load workspace configuration'
+
+export interface CurrentWorkspaceId {
+    readonly workspaceId: string | null
+    readonly loading: boolean
+    readonly error: string | null
+}
+
+/**
+ * The current workspace's id, as WorkspaceProvider holds it: it asks for nothing itself, and it follows a switch.
+ *
+ * `loading` is true only until there is a first answer. The provider reads the workspace again after some saves, and a
+ * page must not go back to its loading state then. It also covers the moment between the sign-in being known and the
+ * provider asking. A signed-out visitor (the public Marketplace) has no workspace and is not loading.
+ */
+export function useWorkspace(): CurrentWorkspaceId {
+    const context = useWorkspaceOptional()
     const { isLoaded, isSignedIn } = useAuth()
+    const workspaceId = context?.workspace?.id ?? null
+    if (context === null || workspaceId !== null) return { workspaceId, loading: false, error: null }
 
-    useEffect(() => {
-        const fetchWorkspace = async () => {
-            // Wait for Auth to load
-            if (!isLoaded) return
-            // A signed-out visitor (the public Marketplace) has no workspace: clear any earlier one and stop loading
-            if (!isSignedIn) {
-                setWorkspaceId(null)
-                setLoading(false)
-                return
-            }
-
-            try {
-                setLoading(true)
-                const response = await apiClient.request<{ id: string }>('/api/workspaces/current')
-                if (response && response.id) {
-                    setWorkspaceId(response.id)
-                } else {
-                    setError('No active workspace found')
-                }
-            } catch (err) {
-                console.error('Failed to fetch workspace:', err)
-                setError('Failed to load workspace configuration')
-            } finally {
-                setLoading(false)
-            }
-        }
-
-        fetchWorkspace()
-    }, [isLoaded, isSignedIn])
-
-    return { workspaceId, loading, error }
+    const error = context.error ? WORKSPACE_FAILED : null
+    const waitingForAnswer = context.isLoading || (Boolean(isSignedIn) && error === null)
+    return { workspaceId, loading: !isLoaded || waitingForAnswer, error }
 }

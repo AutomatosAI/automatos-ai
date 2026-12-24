@@ -2,7 +2,7 @@
  * The Create Task dialog's "When" row: `now` keeps the existing create; every
  * other mode becomes a scheduled task. Crons are UTC (the scheduler's clock).
  */
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import {
   buildSchedulePayload,
   defaultScheduleAt,
@@ -12,6 +12,13 @@ import {
 
 const LOCAL = '2030-01-15T09:30' // a Tuesday, well in the future
 const at = new Date(LOCAL)
+
+// The same day in UTC as here, whatever zone the tests run in; the shifted days have a test of their own.
+const sameDay = () => vi.spyOn(Date.prototype, 'getUTCDay').mockReturnValue(at.getDay())
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('buildSchedulePayload', () => {
   it('now → null (the existing create path)', () => {
@@ -26,6 +33,7 @@ describe('buildSchedulePayload', () => {
   })
 
   it('daily / weekdays / weekly → 5-field crons from the UTC parts of the time', () => {
+    sameDay()
     const m = at.getUTCMinutes()
     const h = at.getUTCHours()
     expect(buildSchedulePayload('daily', LOCAL)).toEqual({ task_type: 'recurring', schedule: `${m} ${h} * * *` })
@@ -34,6 +42,17 @@ describe('buildSchedulePayload', () => {
       task_type: 'recurring',
       schedule: `${m} ${h} * * ${at.getUTCDay()}`,
     })
+  })
+
+  it.each([
+    ['a day earlier in UTC (morning, east of it)', 2, 1, '0-4'],
+    ['a day later in UTC (evening, west of it)', 2, 3, '2-6'],
+    ['a day earlier across the week’s start', 0, 6, '0-4'],
+    ['a day later across the week’s end', 6, 0, '2-6'],
+  ])('weekdays stay Monday to Friday here when the time is %s', (_when, localDay, utcDay, days) => {
+    vi.spyOn(Date.prototype, 'getDay').mockReturnValue(localDay)
+    vi.spyOn(Date.prototype, 'getUTCDay').mockReturnValue(utcDay)
+    expect(buildSchedulePayload('weekdays', LOCAL)?.schedule).toBe(`${at.getUTCMinutes()} ${at.getUTCHours()} * * ${days}`)
   })
 
   it('an unparseable time → null, never a broken cron', () => {

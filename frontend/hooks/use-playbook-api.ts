@@ -206,20 +206,3 @@ export function usePlaybookExecutions(playbookId: string | undefined, params?: {
     staleTime: 1 * 60 * 1000, // 1 minute
   })
 }
-
-// Get single playbook execution detail with polling while running
-export function usePlaybookExecution(playbookId: string | undefined, executionId: string | undefined) {
-  return useQuery({
-    queryKey: playbookKeys.execution(playbookId || '', executionId || ''),
-    queryFn: () => apiClient.getRecipeExecution(playbookId!, executionId!),
-    enabled: !!playbookId && !!executionId,
-    refetchInterval: (data: any) => {
-      // Poll every 3s while execution is running or pending
-      const status = data?.status
-      if (status === 'running' || status === 'pending') {
-        return 3000
-      }
-      return false // Stop polling when completed/failed
-    },
-  })
-}

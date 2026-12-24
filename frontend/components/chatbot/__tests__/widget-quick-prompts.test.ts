@@ -25,13 +25,12 @@ describe('quick-prompt chip data', () => {
 })
 
 describe('widget chip wiring (source contract)', () => {
-  // The empty thread lives in widget-empty-state.tsx (PRD-264: split out of
-  // chat-widget.tsx for the code-shape limit); chat-widget.tsx still picks the
-  // prompts and hands it sendMessage.
+  // The empty thread lives in widget-empty-state.tsx; widget-conversation.tsx
+  // picks the prompts and hands it sendMessage.
   const read = (file: string) => readFileSync(path.resolve(__dirname, '..', file), 'utf8')
 
   it('renders manifest quick prompts as chips wired to sendMessage', () => {
-    const widget = read('chat-widget.tsx')
+    const widget = read('widget-conversation.tsx')
     expect(widget).toContain('getPageEntry')
     expect(widget).toContain('useSystemRole')
     expect(widget).toContain('quickPrompts={quickPrompts}')

@@ -127,8 +127,8 @@ Sources: [frontend/hooks/use-unified-analytics.ts:12-43]()
 The application follows a "Hook-per-Resource" pattern. These hooks encapsulate fetching logic, normalization, and integration with the `apiClient`.
 
 1.  **Page Attribution**: The `usePageAPI` hook tags outgoing requests with the `pageName` (e.g., 'dashboard', 'agents') to assist in observability and request tracking [frontend/hooks/use-page-api.ts:25-34]().
-2.  **Optimistic UI**: Mutations use the query cache to provide immediate feedback, later reconciling with the server response. For instance, when updating an agent's configuration, `useUpdateAgentConfig` invalidates relevant queries to refetch fresh data after a successful mutation [frontend/hooks/use-agent-api.ts:300-317](). Similarly, `useAddSkillToAgent` and `useRemoveSkillFromAgent` optimistically update the agent's skills list before the server confirms the change [frontend/hooks/use-agent-api.ts:440-467](), [frontend/hooks/use-agent-api.ts:480-507]().
-3.  **Refetching**: Hooks for long-running processes (like mission execution or RAG ingestion) utilize polling intervals to keep the UI updated without manual refreshes. For example, `useAgent` refetches every 10 seconds to keep agent status up-to-date [frontend/hooks/use-agent-api.ts:155]().
+2.  **Optimistic UI**: Mutations use the query cache to provide immediate feedback, later reconciling with the server response. For instance, when updating an agent's configuration, `useUpdateAgentConfig` invalidates relevant queries to refetch fresh data after a successful mutation [frontend/hooks/use-agent-api.ts]().
+3.  **Refetching**: Hooks for long-running processes (like mission execution or RAG ingestion) utilize polling intervals to keep the UI updated without manual refreshes. For example, `useFleetState` refetches every 10 seconds to keep the live state of the agents up-to-date [frontend/hooks/use-agent-api.ts]().
 
 ### React Query Hooks under `frontend/hooks`
 
@@ -136,11 +136,9 @@ The `frontend/hooks` directory contains a collection of custom React Query hooks
 
 #### `use-agent-api.ts`
 This file provides hooks for managing agents, their configurations, skills, and performance metrics.
-- `useAgents()`: Fetches all agents, optionally including system agents, and injects icon mappings [frontend/hooks/use-agent-api.ts:100-125]().
-- `useAgent(agentId)`: Fetches a single agent by ID, with a refetch interval of 10 seconds [frontend/hooks/use-agent-api.ts:143-157]().
-- `useCreateAgent()`: Handles the creation of new agents, invalidating the `agents` query key on success [frontend/hooks/use-agent-api.ts:200-215]().
-- `useUpdateAgentConfig()`: Updates an agent's configuration, invalidating `agent` and `agentConfig` query keys [frontend/hooks/use-agent-api.ts:300-317]().
-- `useAddSkillToAgent()` and `useRemoveSkillFromAgent()`: Optimistically update an agent's skills list [frontend/hooks/use-agent-api.ts:440-467](), [frontend/hooks/use-agent-api.ts:480-507]().
+- `useAgents()`: Fetches all agents, optionally including system agents, and lays each one's icon over the cached rows [frontend/hooks/use-agent-api.ts]().
+- `useAgent(agentId)`: Fetches a single agent by ID each time its page is opened; it is not polled [frontend/hooks/use-agent-api.ts]().
+- `useUpdateAgentConfig()`: Updates an agent's configuration, invalidating the agents afterwards [frontend/hooks/use-agent-api.ts]().
 
 #### `use-unified-analytics.ts`
 This file contains hooks for fetching various analytics data, all scoped by `wsScope()`.
@@ -198,7 +196,7 @@ graph TD
     style M fill:#fcc,stroke:#333,stroke-width:2px
     style N fill:#fcc,stroke:#333,stroke-width:2px
 ```
-This diagram illustrates the data flow on an agent's page (`/agents/<id>`). The page reads the agent (`useAgent`, polled every 10 seconds), its model configuration and the agent list with the agents that cannot run. General, Model and Tools share one settings draft (`useSettingsDraft`); Persona, Capabilities and Heartbeat register their own parts (`useDraftPart`). One press of Save runs every changed part, sending only what changed, and the mutations invalidate the agent's queries so the page reads them again. The contract is `frontend/components/agents/page/README.md`.
+This diagram illustrates the data flow on an agent's page (`/agents/<id>`). The page reads the agent (`useAgent`, read when the page opens and after each change, not polled), its model configuration and the agent list with the agents that cannot run. General, Model and Tools share one settings draft (`useSettingsDraft`); Persona, Capabilities and Heartbeat register their own parts (`useDraftPart`). One press of Save runs every changed part, sending only what changed, and the mutations invalidate the agent's queries so the page reads them again. The contract is `frontend/components/agents/page/README.md`.
 
 Sources: [frontend/hooks/use-page-api.ts:10-34](), [frontend/components/providers.tsx:78-85](), [frontend/hooks/use-agent-api.ts:100-507](), [frontend/hooks/use-unified-analytics.ts:46-296](), [frontend/hooks/use-model-api.ts:10-57](), [frontend/hooks/use-skills-api.ts:10-36]()
 

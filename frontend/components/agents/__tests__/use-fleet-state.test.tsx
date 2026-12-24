@@ -61,8 +61,8 @@ describe('useFleetState — PRD-228', () => {
 
   it('refetches immediately on a board-changed event', async () => {
     const client = makeClient()
-    renderHook(() => useFleetState(), { wrapper: wrapper(client) })
-    await waitFor(() => expect(getFleetStateMock).toHaveBeenCalledTimes(1))
+    const { result } = renderHook(() => useFleetState(), { wrapper: wrapper(client) })
+    await waitFor(() => expect(result.current.data).toEqual(PAYLOAD))
 
     // The board stream fans out an agent move; the fleet view refetches now,
     // not on the next poll tick.
@@ -71,6 +71,22 @@ describe('useFleetState — PRD-228', () => {
     })
 
     await waitFor(() => expect(getFleetStateMock).toHaveBeenCalledTimes(2))
+  })
+
+  it('refetches once when several tickets change together', async () => {
+    const client = makeClient()
+    const { result } = renderHook(() => useFleetState(), { wrapper: wrapper(client) })
+    await waitFor(() => expect(result.current.data).toEqual(PAYLOAD))
+
+    getFleetStateMock.mockReturnValue(new Promise(() => undefined))
+    act(() => {
+      for (const task_id of [7, 8, 9]) {
+        window.dispatchEvent(new CustomEvent('automatos:board-changed', { detail: { task_id } }))
+      }
+    })
+
+    await waitFor(() => expect(client.isFetching()).toBe(1))
+    expect(getFleetStateMock).toHaveBeenCalledTimes(2)
   })
 
   it('the board listener is removed on unmount (no leak, no refetch after)', async () => {

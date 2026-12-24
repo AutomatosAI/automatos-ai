@@ -82,9 +82,12 @@ function agentColor(id: number): string {
   return colors[(id || 0) % colors.length]
 }
 
+/** How many runs a card asks for: the number PlaybookRunDots asks for, so the two of one card share one request. */
+const CARD_RUNS = 3
+
 /** Small icon button linking to the Execution Kitchen for the latest run. */
 function LatestRunLink({ recipeId }: { recipeId: string }) {
-  const { data } = usePlaybookExecutions(recipeId, { limit: 1 })
+  const { data } = usePlaybookExecutions(recipeId, { limit: CARD_RUNS })
   const executions: any[] = (data as any)?.items || (Array.isArray(data) ? data : [])
   const latest = executions[0]
   if (!latest) return null

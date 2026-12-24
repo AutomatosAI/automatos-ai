@@ -2,7 +2,7 @@
  * PRD-300 (owner's decision of 13 Dec 2026) — Auto's reply draws the dashboard tile it drew, under the reply: from its
  * live `dashboardCard` (the `turn_parts` frame) or, reloaded, from its saved `dashboard_card@1` part. MessageWithReceipts
  * hands it to ThreadCards with the chat and the reply's own time, which says when a connected app's card reads. None on
- * a read-only chat, and none on a person's message. The surface is a stand-in that draws the figure it was handed.
+ * a person's message. The surface is a stand-in that draws the figure it was handed.
  */
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,9 +42,9 @@ function reply(parts: readonly unknown[], extra: Record<string, unknown> = {}): 
   return { id: 'a1', role: 'assistant', content: TEXT.text, parts, ...extra } as unknown as ChatMessage
 }
 
-function renderReply(message: ChatMessage, isReadonly = false) {
+function renderReply(message: ChatMessage) {
   return render(
-    <MessageWithReceipts chatId="c1" message={message} isReadonly={isReadonly}
+    <MessageWithReceipts chatId="c1" message={message}
       setMessages={chatMocks.setMessages as never} regenerate={chatMocks.regenerate} />,
     { wrapper: wrapperOf(newClient()) },
   )
@@ -89,8 +89,7 @@ describe('a reply that drew a dashboard tile', () => {
 })
 
 describe('no card', () => {
-  it('on a read-only chat, on a person’s message, or for a part that breaks the contract', () => {
-    renderReply(reply([TEXT, BOARD_PART]), true)
+  it('on a person’s message, or for a part that breaks the contract', () => {
     renderReply({ id: 'u1', role: 'user', content: 'hi', parts: [BOARD_PART] } as unknown as ChatMessage)
     renderReply(reply([TEXT, { ...BOARD_PART, title: '' }]))
     expect(screen.queryByTestId('thread-dashboard-card')).toBeNull()
