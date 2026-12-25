@@ -35,7 +35,7 @@ import pytest
 # cancelled run was then written to it, and its row stayed "running": tests/test_f116_...).
 import api.recipe_executor as recipe_executor
 from config import config
-from consumers.chatbot import knowledge_prefetch as kp
+from consumers.chatbot import early_lookups, knowledge_prefetch as kp
 from modules.tools.services.composio_hint_service import ComposioHintResult
 from modules.tools.services.composio_tool_service import ComposioToolResult
 
@@ -327,6 +327,8 @@ def _chat(monkeypatch, *, dial_on=True, documents=2, answers=((HIT,),)):
         answer = _answer(left.pop(0))
         return {"success": True, "raw_result": {"success": True, "results": list(answer)}, "frontend_data": {}}
 
+    # several questions are searched together, each on a session of its own: as bare as the turn's
+    monkeypatch.setattr(early_lookups, "_a_session", lambda: NS(close=lambda: None))
     monkeypatch.setattr(kp, "documents_in", lambda db, ws: _answer(documents))
     monkeypatch.setattr(kp, "_has_database", lambda db, ws: False)
     monkeypatch.setattr(kp, "_passages", lambda kept: "<passages: " + ", ".join(p["filename"] for p in kept) + ">")
