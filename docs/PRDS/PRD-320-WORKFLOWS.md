@@ -136,7 +136,7 @@ The second job is there because the Missions tick handles runs one after another
 | Where | What |
 |---|---|
 | `modules/coordination/dispatcher.py`, `mission_ends.py`, `services/orchestration_deps.py`, `core/models/orchestration_enums.py` | Leave a held step alone. A step off the path is not a failure. A step the engine holds is never `assigned` or `running` while it waits, so nothing takes it for stalled |
-| `services/coordinator_service.py` | Skip a run with no agent step queued, running or waiting to be checked. No replan, no joiner, no model check at the end. Do not delete before the record is written |
+| `services/coordinator_service.py` | Skip a run with no agent step queued, running or waiting to be checked. The engine queues an agent step when it is ready. No replan, no joiner, no model check at the end. Do not delete before the record is written |
 | `modules/tools/execution/unified_executor.py` | Refuse any tool not on the list for an agent step of a workflow run |
 | `core/auth/workspace_admin.py`, `api/approval_grants.py`, `services/needs_you.py` | Who may answer a workflow's card, and who sees it |
 | `api/missions.py`, `api/board_tasks.py`, Auto's Mission tools | Refuse what rule 11 refuses, through one shared check |
@@ -176,7 +176,7 @@ Each has a test named in its story.
 
 **Approval**
 
-1. An agent never counts as an approver, nor does its verdict. A yes counts only from a person's own request, by the same test that guards Done today (`services/done_needs_an_artifact.py`). On a local install that means a paired browser or phone, and the card says so.
+1. An agent never counts as an approver, nor does its verdict. A yes counts only from a person's own request, by the same test that guards Done today (`services/done_needs_an_artifact.py`). On a local install that means a paired browser or phone, and the card says so. The same test guards saving a workflow and starting a run.
 2. One person counts once, however many roles or groups they hold.
 3. An approval is for one run, and for the exact inputs of every change that rests on it. Code lists those inputs on the card. Text from a ticket, a pull request or an agent is shown as a quote, never as part of that list. A file is refused if a change uses something not yet known when its approval is asked.
 4. No answer means no. The run waits, and says what for. A card does not lapse while its run waits. A yes that has run out is asked for again.
