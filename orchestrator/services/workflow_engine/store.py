@@ -178,6 +178,9 @@ def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived:
     found.archived_at = datetime.now(timezone.utc) if archived else None
     db.flush()
     if archived:
+        from services.workflow_engine.by_itself import turn_off_with  # it reads this module
+
+        turn_off_with(db, found, by=by)
         AuditService(db).add(workspace_id, by, "workflow:archived", **_resource(found))
     else:
         AuditService(db).add(workspace_id, by, "workflow:restored", **_resource(found))

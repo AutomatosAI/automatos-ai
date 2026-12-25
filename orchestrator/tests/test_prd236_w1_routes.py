@@ -633,7 +633,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # version; the guard follows it.
     approvals = (versions / "prd320_w3_approvals_20261225.py").read_text()
     assert 'down_revision = "prd320_w2_workflow_drafts_20261225"' in approvals
-    assert 'EXPECTED_HEAD = "prd320_w3_approvals_20261225"' in guard
+    # 2026-12-25 (PRD-320 Wave 4): prd320_w4_starts_20261225 chains onto it — what starts a workflow by itself; the guard follows it.
+    starts = (versions / "prd320_w4_starts_20261225.py").read_text()
+    assert 'down_revision = "prd320_w3_approvals_20261225"' in starts
+    assert 'EXPECTED_HEAD = "prd320_w4_starts_20261225"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

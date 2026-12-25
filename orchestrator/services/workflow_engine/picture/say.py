@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from config import config
 from services.workflow_engine import words
 from services.workflow_engine.approvals import VALID_FOR
-from services.workflow_engine.format import Graph, rules
+from services.workflow_engine.format import Graph, rules, starting
 from services.workflow_engine.format.asks import asks, rules_of, tickets_of
 from services.workflow_engine.format.graph import changes, signed
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
@@ -73,7 +73,9 @@ class Say:
         facts = self.body["facts"]
         return {
             "title": self.body["title"], "name": self.body["name"], "about": _parts(self._fill(self.body["about"])),
-            "starts": "A person starts it",
+            "starts": starting.in_words(self.body["starts"]),
+            "given": [{"label": words.plain(name), "parts": _parts(REF.sub(lambda one: f"{_OPEN}{starting.called(one.group(1))}{_CLOSE}", _said(value)))}
+                      for name, value in self.body["starts"].get("with", {}).items()],
             "facts": [{"name": name, "label": words.plain(name), "kind": kind, "says": kind_in_words(kind)} for name, kind in facts.items()],
         }
 

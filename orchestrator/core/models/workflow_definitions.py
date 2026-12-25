@@ -6,6 +6,7 @@
 * ``workflow_runs``: one use of a version. A run is a Mission while it moves, and a finished Mission is deleted after a
   while (``COORDINATOR_ARCHIVE_AFTER_DAYS``). This row stays. ``record`` holds each step as it goes: what it waits for, who
   or what did it, what it gave and what approved it.
+* ``workflow_starts``: a person turned on what the file says starts it: a time, a ticket or a signed call. Turned off, the row stays.
 
 The old ``workflows`` table (``core.models.core.Workflow``) is something else.
 
@@ -23,6 +24,7 @@ from sqlalchemy.sql import func
 from core.database.base import Base
 
 NAME_MAX = 63
+MODULE_MAX = 100
 TITLE_MAX = 255
 DIGEST_MAX = 64
 STATE_MAX = 16
@@ -50,6 +52,8 @@ class WorkflowDefinition(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
     archived_at = Column(DateTime(timezone=True), nullable=True)
+    # The module that brought it. Only that module changes its file.
+    module_id = Column(String(MODULE_MAX), nullable=True)
 
     __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_workflow_definitions_workspace_name"),)
 
@@ -73,6 +77,38 @@ class WorkflowVersion(Base):
     yeses = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    # Where the file was read, when nobody wrote it here: a repository, its path and commit, or a module and its version.
+    came_from = Column(JSONB(none_as_null=True), nullable=True)
+
+
+class WorkflowStart(Base):
+    """What starts a workflow by itself, while it is on. Its runs start in the name of whoever turned it on."""
+
+    __tablename__ = "workflow_starts"
+
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), nullable=False)
+    sort = Column(String(STATE_MAX), nullable=False)
+    turned_on_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    turned_on_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    turned_off_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    turned_off_at = Column(DateTime(timezone=True), nullable=True)
+    # Every time up to here was dealt with, and when to look again. A signed call is not looked for.
+    looked_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    look_again_at = Column(DateTime(timezone=True), nullable=True)
+    # The column, and the tickets that were in it at the last look. One that is not among them has just come in.
+    seen = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    # What a call from outside is signed with, encrypted.
+    secret_encrypted = Column(Text, nullable=True)
+    # Why it started nothing the last time, in words.
+    problem = Column(Text, nullable=True)
+    problem_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("uq_workflow_starts_on", "definition_id", unique=True, postgresql_where=text("turned_off_at IS NULL")),
+        Index("ix_workflow_starts_due", "look_again_at", postgresql_where=text("turned_off_at IS NULL AND look_again_at IS NOT NULL")),
+    )
 
 
 class WorkflowStandingRule(Base):
@@ -147,6 +183,10 @@ class WorkflowRun(Base):
     state = Column(String(STATE_MAX), nullable=False, default=RUNNING, server_default=RUNNING)
     started_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     started_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # When no person started it: what did, the time it was for or the ticket, and what tells one start from another.
+    start_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_starts.id", ondelete="SET NULL"), nullable=True)
+    start_key = Column(Text, nullable=True)
+    because = Column(JSONB(none_as_null=True), nullable=True)
     ended_at = Column(DateTime(timezone=True), nullable=True)
     # What each waiting step waits for, since when, and its last error, so that a list needs no other read.
     waits = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
@@ -162,4 +202,6 @@ class WorkflowRun(Base):
         Index("ix_workflow_runs_due", "look_again_at", postgresql_where=text("look_again_at IS NOT NULL")),
         Index("ix_workflow_runs_open", "workspace_id", "waiting_since", postgresql_where=text(_OPEN)),
         Index("uq_workflow_runs_mission", "mission_id", unique=True),
+        Index("uq_workflow_runs_start_key", "definition_id", "start_key", unique=True, postgresql_where=text("start_key IS NOT NULL")),
+        Index("ix_workflow_runs_start", "start_id", started_at.desc(), postgresql_where=text("start_id IS NOT NULL")),
     )

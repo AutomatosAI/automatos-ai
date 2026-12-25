@@ -8,7 +8,7 @@ from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, rules_of, tickets_of
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
+    COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
     ROLES, SOURCES, TOP, WAIT, Body, Step,
 )
 
@@ -26,7 +26,6 @@ def check_shape(body: Any) -> None:
     _text(body["title"], "title", ("title",))
     _text(body["about"], "about", ("about",))
     _facts(body["facts"])
-    _starts(body["starts"])
     _steps(body)
 
 
@@ -36,12 +35,6 @@ def _facts(facts: Any) -> None:
     for name, kind in facts.items():
         _name(name, "a fact's name", ("facts", name))
         kinds.check_kind(kind, f"fact {name}", ("facts", name))
-
-
-def _starts(starts: Any) -> None:
-    if not isinstance(starts, dict) or starts.get("by") != BY_HAND:
-        raise Fault(f"starts says what starts a run. Use {{by: {BY_HAND}}}", ("starts",))
-    _only(starts, ("by",), "starts", ("starts",))
 
 
 def _steps(body: Body) -> None:

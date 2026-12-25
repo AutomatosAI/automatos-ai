@@ -44,9 +44,18 @@ class Starter:
     created_by: str
 
 
+@dataclass(frozen=True)
+class Because:
+    """What started it, when no person did. ``key`` is the same for the same thing, which then starts one run and not two."""
+
+    start_id: UUID
+    key: Optional[str]
+    why: Mapping[str, Any]
+
+
 def start(
     db: Session, workspace_id: UUID, definition_id: UUID, facts: Mapping[str, Any], by: Starter, *,
-    version: Optional[int] = None,
+    version: Optional[int] = None, because: Optional[Because] = None,
 ) -> WorkflowRun:
     """Make the run and the Mission that carries it. The caller commits, and the engine moves it from there."""
     found = store.definition(db, workspace_id, definition_id)
@@ -64,12 +73,13 @@ def start(
     agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
                       about=str(fill(body["about"], given)), facts=given, agents=agents, started_by=by.person,
-                      started_at=datetime.now(timezone.utc), record={})
+                      started_at=datetime.now(timezone.utc), record={},
+                      **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
     db.flush()
     run.mission_id = _mission(db, run, saved, len(agents), by).id
     AuditService(db).add(workspace_id, by.person, "workflow_run:started", **resource(run),
-                         details={"version": saved.version, "digest": saved.digest, "facts": given})
+                         details={"version": saved.version, "digest": saved.digest, "facts": given, **({"by_itself": dict(because.why)} if because else {})})
     db.flush()
     return run
 
@@ -126,7 +136,8 @@ def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: in
         max_concurrent=max(1, min(agents, config.WORKFLOW_AGENTS_AT_ONCE)))
     db.add(mission)
     db.flush()
-    emit_event(db=db, run_id=mission.id, event_type=EventType.RUN_CREATED, actor_type=ActorType.HUMAN, actor_id=by.created_by,
+    emit_event(db=db, run_id=mission.id, event_type=EventType.RUN_CREATED,
+               actor_type=ActorType.SYSTEM if run.because else ActorType.HUMAN, actor_id=by.created_by,
                payload={"goal": mission.goal[:500], KEY: str(run.id)})
     card = create_mission_board_task(db, mission)
     if card is not None:

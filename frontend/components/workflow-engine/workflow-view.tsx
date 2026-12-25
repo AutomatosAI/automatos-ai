@@ -11,6 +11,7 @@ import { Parts } from '@/components/workflow-map/parts'
 import { useArchiveWorkflow, useSaveVersion, useWorkflow, useWorkflowRuns } from '@/hooks/use-workflows-api'
 import type { Workflow } from '@/types/workflows'
 import { BackToWorkflows } from './back'
+import { StartsByItself } from './by-itself'
 import { DraftRows } from './draft-parts'
 import { EditablePicture } from './editable-picture'
 import { FileEditor, useIsGood } from './file-editor'
@@ -75,7 +76,7 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
   const canAct = useCanAct()
   const archive = useArchiveWorkflow(workflow.id)
   const old = workflow.version !== workflow.latest_version
-  const { about, facts, starts } = workflow.picture.head
+  const { about, facts, starts, given } = workflow.picture.head
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1">
@@ -84,6 +85,11 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
           {starts}. Version {workflow.version}{old && `, and the latest is ${workflow.latest_version}`}{workflow.archived && ', archived'}. Each run is about <Parts parts={about} />
         </p>
         {facts.length > 0 && <p className="text-sm text-muted-foreground">It asks for {facts.map((one) => `${one.label} (${one.says})`).join(', ')}.</p>}
+        {given.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            Started by itself, it fills in {given.map(({ label, parts }, at) => <span key={label}>{at > 0 && ', '}{label}: <Parts parts={parts} /></span>)}.
+          </p>
+        )}
         {archive.isError && <p role="alert" className="text-sm text-destructive">{failureOf(archive.error)}</p>}
       </div>
       {canAct && (
@@ -113,6 +119,7 @@ export function WorkflowView({ id }: { id: string }) {
       <BackToWorkflows />
       <Head workflow={workflow} onStart={() => setStarting(true)} />
       {workflow.waiting && !workflow.archived && <WaitingForAYes workflow={workflow} waiting={workflow.waiting} />}
+      {workflow.by_itself && !workflow.archived && <StartsByItself workflow={workflow} itself={workflow.by_itself} />}
       {workflow.drafts.length > 0 && <DraftRows drafts={workflow.drafts} />}
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList>

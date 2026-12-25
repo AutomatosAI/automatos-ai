@@ -89,6 +89,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.missions"),
     RouterSpec("api.missions", attr="agent_telemetry_router"),
     RouterSpec("api.mission_settings"),  # F282 — PATCH .../settings: the one check_each_step switch
+    RouterSpec("api.workflow_calls"),  # PRD-320 — a signed call from another system starts a run
     RouterSpec("api.workflow_drafts"),  # PRD-320 — proposed changes to workflows, which a person saves
     RouterSpec("api.workflow_definitions"),  # PRD-320 — workflows, their versions, and starting a run
     RouterSpec("api.workflow_rules"),  # PRD-320 — standing rules: a yes that an admin gives ahead

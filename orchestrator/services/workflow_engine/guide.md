@@ -55,6 +55,12 @@ steps:
 - So a step after a branch names both ways in `after`: `after: [approve, security]`. It waits for those that run.
 - A step cannot use an answer of a step that may have been skipped.
 
+**What starts a run.** `starts: {by: hand}`: a person does. A person can always start it by hand as well. Otherwise `with` gives every fact, because nobody is there to fill it in:
+- `{by: schedule, at: "0 9 * * 1", zone: Europe/London, with: {repo: acme/shop}}`: cron's five fields, on the clock of that place, at most once in 5 minutes. `${schedule.time}` is the time it was for. Ask for the zone if you do not know it.
+- `{by: ticket, column: review, with: {ticket: "${ticket.id}"}}`: a ticket on this workspace's board comes into that column: inbox, assigned, in_progress, review, blocked, done or failed. It can use `${ticket.id}` and `${ticket.title}`.
+- `{by: webhook, with: {repo: "${body.repository.name}"}}`: a signed call from another system, with JSON. It can use any `${body.…}`.
+  Saving the file starts nothing by itself. A person turns that on, on the workflow's page, and the runs are in that person's name. Say so.
+
 **Filling in:** `${repo}` is a fact, `${tests.commit}` is part of an earlier step's answer, `${about}` is what the run is about.
 
 **A step that changes something outside** needs an approval on every way to it. The approval comes after everything the change uses, because people have to see what they approve.

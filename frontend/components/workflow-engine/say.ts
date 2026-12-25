@@ -1,5 +1,5 @@
 import type { StatusVariant } from '@/components/shared'
-import type { RunState } from '@/types/workflows'
+import type { Because, RunState, WorkflowRun } from '@/types/workflows'
 
 export const RUN_STATES: Record<RunState, { says: string; status: StatusVariant }> = {
   running: { says: 'Running', status: 'active' },
@@ -28,3 +28,14 @@ export function sayLength(seconds: number): string {
 }
 
 export const failureOf = (error: unknown): string => (error instanceof Error && error.message) || 'That did not work. Try again.'
+
+function whatStarted(because: Because): string {
+  if (because.by === 'schedule') return `its schedule, for ${sayTime(because.planned)}${because.late ? ' and late' : ''}`
+  return because.by === 'ticket' ? `ticket ${because.number}` : 'a signed call from another system'
+}
+
+/** Who or what started a run. One that started by itself is in the name of whoever turned that on. */
+export function sayWhoStarted({ because, started_by }: Pick<WorkflowRun, 'because' | 'started_by'>): string {
+  if (!because) return `Started by ${started_by}`
+  return `Started by ${whatStarted(because)}, in the name of ${started_by}`
+}

@@ -16,7 +16,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from services.workflow_engine import examples, start, store, views
+from services.workflow_engine import by_itself, examples, start, store, views
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.spec import MAX_BYTES
@@ -169,6 +169,30 @@ def start_a_run(
         run = start.start(db, ctx.workspace_id, definition_id, body.facts, start.Starter(person, str(ctx.user.id)), version=body.version)
         db.commit()
     return views.run_row(run)
+
+
+@router.post("/{definition_id}/turn-on", status_code=201, dependencies=[RUN])
+def turn_on_what_starts_it(
+    definition_id: UUID, person: int = Depends(require_a_person), ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """From now on it starts by itself, as its file says, in the name of whoever turns it on. The secret of a signed call is shown this once."""
+    with said_plainly():
+        made, secret = by_itself.turn_on(db, ctx.workspace_id, definition_id, by=person)
+        db.commit()
+    return {"id": str(made.id), "address": f"/api/workflow-calls/{made.id}" if secret else None, "secret": secret}
+
+
+@router.post("/{definition_id}/turn-off", dependencies=[RUN])
+def turn_off_what_starts_it(
+    definition_id: UUID, person: int = Depends(require_a_person), ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Only a person starts it from now on. The runs that are open go on."""
+    with said_plainly():
+        by_itself.turn_off(db, ctx.workspace_id, definition_id, by=person)
+        db.commit()
+    return {"id": str(definition_id)}
 
 
 def _set_archived(db: Session, ctx: RequestContext, definition_id: UUID, archived: bool, person: int) -> Dict[str, Any]:

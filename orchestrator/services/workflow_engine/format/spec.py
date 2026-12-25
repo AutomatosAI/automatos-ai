@@ -38,7 +38,6 @@ SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("reques
 MAX_TICKETS = 10  # and standing rules, that one approval asks
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
-BY_HAND = "hand"
 ITEM = "item"
 RESERVED = ("about", ITEM)
 

@@ -1330,6 +1330,7 @@
     "POST /api/wizard/start": [
       "business_profile:created"
     ],
+    "POST /api/workflow-calls/{start_id}": "machine",
     "POST /api/workflow-definitions": [
       "workflow:saved"
     ],
@@ -1346,6 +1347,12 @@
     ],
     "POST /api/workflow-definitions/{definition_id}/runs": [
       "workflow_run:started"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/turn-off": [
+      "workflow_start:turned_off"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/turn-on": [
+      "workflow_start:turned_on"
     ],
     "POST /api/workflow-definitions/{definition_id}/versions": [
       "workflow:saved"

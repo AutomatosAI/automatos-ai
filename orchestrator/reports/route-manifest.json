@@ -1,5 +1,5 @@
 {
-  "route_count": 1250,
+  "route_count": 1253,
   "routes": [
     {
       "method": "GET",
@@ -4326,6 +4326,10 @@
       "path": "/api/wizard/start"
     },
     {
+      "method": "POST",
+      "path": "/api/workflow-calls/{start_id}"
+    },
+    {
       "method": "GET",
       "path": "/api/workflow-definitions"
     },
@@ -4360,6 +4364,14 @@
     {
       "method": "POST",
       "path": "/api/workflow-definitions/{definition_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/turn-off"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/turn-on"
     },
     {
       "method": "POST",

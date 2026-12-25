@@ -9,6 +9,7 @@ from services.workflow_engine.format.meaning import check_meaning
 from services.workflow_engine.format.reader import line_of, read, refuse_leaks
 from services.workflow_engine.format.shape import check_shape
 from services.workflow_engine.format.spec import Body, Catalogue
+from services.workflow_engine.format.starting import check_starts
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ def parse(text: str, catalogue: Catalogue) -> Parsed:
     body, lines = read(text)
     try:
         check_shape(body)
+        check_starts(body)
         check_meaning(body, catalogue)
     except Fault as fault:
         raise BadWorkflow(str(fault), line_of(lines, fault.path)) from fault

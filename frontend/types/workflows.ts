@@ -57,7 +57,15 @@ export interface WantedFact {
 }
 
 export interface Picture {
-  head: { title: string; name: string; about: Part[]; starts: string; facts: WantedFact[] }
+  head: {
+    title: string
+    name: string
+    about: Part[]
+    starts: string
+    /** What it fills in when it starts by itself. */
+    given: Array<{ label: string; parts: Part[] }>
+    facts: WantedFact[]
+  }
   cards: PictureCard[]
   arrows: PictureArrow[]
 }
@@ -136,7 +144,36 @@ export interface Workflow {
   runs_head: Picture['head'] | null
   /** Set when the version on the screen waits for a second person's yes. */
   waiting: WaitingVersion | null
+  /** What starts it when no person does. Null when only a person can. */
+  by_itself: ByItself | null
 }
+
+export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook'
+
+export interface ByItself {
+  sort: StartSort
+  says: string
+  on: boolean
+  /** Why it is turned on and starts nothing any more. */
+  problem: string | null
+  /** Why it started nothing the last time. */
+  last_problem: { why: string; at: string } | null
+  turned_on_by: string | null
+  turned_on_at: string | null
+  /** The next time, on a schedule that is on. */
+  next: string | null
+  /** Where a signed call goes, under this server's own address. */
+  address: string | null
+  can_turn_on: boolean
+  why_not: string | null
+  can_turn_off: boolean
+}
+
+/** What started a run, when no person did. */
+export type Because =
+  | { by: 'schedule'; planned: string; late: boolean }
+  | { by: 'ticket'; ticket: number; number: string; column: string }
+  | { by: 'webhook'; call: string }
 
 export interface WorkflowVersionRow {
   version: number
@@ -239,6 +276,8 @@ export interface WorkflowRun extends WorkflowRunRow {
   latest_version: number
   mission_id: string | null
   started_by: string | null
+  /** Null when a person started it. */
+  because: Because | null
   picture: Picture
   facts: Value[]
   steps: Record<string, RunStep>

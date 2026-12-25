@@ -137,6 +137,11 @@ export const useEditValues = () => useChange((given: GivenEdits) => send<Draft>(
 export const useArchiveWorkflow = (id: string) =>
   useChange((archived: boolean) => send<{ archived: boolean }>(`${DEFINITIONS}/${id}/${archived ? 'archive' : 'restore'}`))
 
+/** From now on it starts by itself. The secret of a signed call comes back this once. */
+export const useTurnOn = (id: string) => useChange((_: void) => send<{ id: string; address: string | null; secret: string | null }>(`${DEFINITIONS}/${id}/turn-on`))
+
+export const useTurnOff = (id: string) => useChange((_: void) => send<{ id: string }>(`${DEFINITIONS}/${id}/turn-off`))
+
 export const useStartRun = (id: string) =>
   useChange((facts: Record<string, unknown>) => send<WorkflowRunRow>(`${DEFINITIONS}/${id}/runs`, { facts }))
 

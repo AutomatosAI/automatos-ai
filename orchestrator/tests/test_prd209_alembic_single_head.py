@@ -326,7 +326,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # workflow_drafts (a new table): proposed changes to workflows.
 # 2026-12-25 (PRD-320 Wave 3): prd320_w3_approvals_20261225 chains onto prd320_w2_workflow_drafts_20261225 —
 # person_groups and workflow_standing_rules (new tables), and who wrote and confirmed each workflow_versions row.
-EXPECTED_HEAD = "prd320_w3_approvals_20261225"
+# 2026-12-25 (PRD-320 Wave 4): prd320_w4_starts_20261225 chains onto prd320_w3_approvals_20261225 —
+# workflow_starts (a new table): what starts a workflow by itself; where a file came from, and what started a run (new nullable columns).
+EXPECTED_HEAD = "prd320_w4_starts_20261225"
 
 
 def _literal(node: ast.AST):

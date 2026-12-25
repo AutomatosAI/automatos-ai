@@ -15,7 +15,7 @@ from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
-from services.workflow_engine import approvals, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
+from services.workflow_engine import approvals, by_itself, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
@@ -62,7 +62,7 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
                       "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at} for one in every],
-        "runs_version": runs.version if runs else None,
+        "runs_version": runs.version if runs else None, "by_itself": by_itself.view(db, found, viewer),
         # What a start asks for. While a newer version waits, that is not what the picture says.
         "runs_head": (draw(store.body_of(runs), checks)["head"]) if runs else None,
         "waiting": _waiting(db, found, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,
@@ -176,7 +176,7 @@ class _Run:
         run, facts = self.run, self.moving.body["facts"]
         return {
             **run_row(run), "latest_version": latest_version, "mission_id": str(run.mission_id) if run.mission_id else None,
-            "started_by": self._name(run.started_by), "picture": draw(self.moving.body, self.moving.checks),
+            "started_by": self._name(run.started_by), "because": run.because, "picture": draw(self.moving.body, self.moving.checks),
             "facts": [{"label": words.plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
             "cards": self._open_cards(), "changed": changed.listed(self.moving),
