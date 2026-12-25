@@ -14,12 +14,12 @@ import { workflowDraftHref, workflowHref } from '@/lib/workflow-links'
 import type { Change, Draft, DraftRow } from '@/types/workflows'
 import { failureOf } from './say'
 
-/** Each way in which the change asks for less than before. */
-export function Warnings({ warnings }: { warnings: string[] }) {
+/** Each way in which a change asks for less than before, or what a new workflow does with nobody's yes. */
+export function Warnings({ draft: { warnings, definition_id } }: { draft: Pick<Draft, 'warnings' | 'definition_id'> }) {
   if (warnings.length === 0) return null
   return (
     <section aria-label="Look at this first" className="space-y-1 rounded-lg border border-warning bg-warning/10 p-3 text-sm text-foreground">
-      <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />This asks for less than before</p>
+      <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />{definition_id ? 'This asks for less than before' : 'Look at this first'}</p>
       <ul className="list-disc space-y-0.5 pl-6">{warnings.map((one) => <li key={one}>{one}</li>)}</ul>
     </section>
   )
@@ -41,7 +41,7 @@ function OneChange({ change }: { change: Change }) {
       <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
         <span className={cn('rounded-full px-2 py-0.5 text-[11px]', look.tag)}>{look.says}</span>{change.title}
       </p>
-      {change.what !== 'gone' && <Lines says="Before" lines={change.was} gone />}
+      <Lines says={change.what === 'gone' ? 'It said' : 'Before'} lines={change.was} gone />
       <Lines says={change.what === 'new' ? 'It says' : 'Now'} lines={change.now} />
     </li>
   )
@@ -73,17 +73,20 @@ export function DraftEnd({ draft, onSaved, onGone }: { draft: Draft; onSaved?: (
       </p>
     )
   }
-  if (draft.out_of_date) {
-    return <p role="status" className="text-sm text-foreground">Version {draft.out_of_date} was saved after this was made, so it cannot be saved. Ask Auto to make it again on the latest version.</p>
-  }
-  if (!canAct) return <p className="text-sm text-muted-foreground">Someone who may change workflows can save it.</p>
+  const late = draft.out_of_date != null && (
+    <p role="status" className="text-sm text-foreground">Version {draft.out_of_date} was saved after this was made, so it cannot be saved. Ask Auto to make it again on the latest version.</p>
+  )
+  if (!canAct) return late || <p className="text-sm text-muted-foreground">Someone who may change workflows can save it.</p>
   const busy = save.isLoading || drop.isLoading
   return (
     <div className="space-y-2">
+      {late}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => save.mutate(undefined, { onSuccess: (saved) => onSaved?.(saved.id) })}>
-          {save.isLoading ? 'Saving…' : draft.based_on ? `Save as version ${draft.based_on + 1}` : 'Save'}
-        </Button>
+        {!late && (
+          <Button size="sm" disabled={busy} onClick={() => save.mutate(undefined, { onSuccess: (saved) => onSaved?.(saved.id) })}>
+            {save.isLoading ? 'Saving…' : draft.based_on ? `Save as version ${draft.based_on + 1}` : 'Save'}
+          </Button>
+        )}
         {sure ? (
           <>
             <Button size="sm" variant="destructive" disabled={busy} onClick={() => drop.mutate(undefined, { onSuccess: onGone })}>Yes, throw it away</Button>

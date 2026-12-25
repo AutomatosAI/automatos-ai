@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tup
 from services.workflow_engine.format.spec import ROLES
 
 # After this many ways to pair the steps, the best one so far is the answer. It can only say too much was lost, never too little.
-MOST_TRIES = 2_000
+MOST_TRIES = 500
 
 
 class Yes(NamedTuple):

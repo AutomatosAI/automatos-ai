@@ -209,7 +209,7 @@ class Say:
             yield RULE, f"The run fails if it is later than {self._fill(wait['no_later_than'])}"
 
     def _tell(self, step: Step) -> Iterator[Tuple[str, str]]:
-        yield WHO, f"Tells {words.listed([words.some([one]) for one in step['tell']])}"
+        yield WHO, f"Tells {words.listed([words.all_of(one) for one in step['tell']])}"
         yield DOES, self._fill(step["says"])
         yield RULE, "A message in the app. The run does not wait for anyone to read it"
 

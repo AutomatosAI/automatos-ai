@@ -1,7 +1,7 @@
 """PRD-320 Wave 2: drafts of workflows.
 
 One new table and nothing else. The names match ``core.models.workflow_definitions``. ``IF NOT EXISTS`` keeps the upgrade a
-no-op on a database ``create_all`` built from the models, which then gains only a missing index.
+no-op on a database ``create_all`` built from the models, which then gains only what is missing.
 
 Revision ID: prd320_w2_workflow_drafts_20261225
 Revises: prd320_w1_workflows_20261225
@@ -36,12 +36,17 @@ _TABLE = """
         CONSTRAINT ck_workflow_drafts_based_on CHECK ((definition_id IS NULL) = (based_on IS NULL))
     )
 """
-_INDEX = "CREATE INDEX IF NOT EXISTS ix_workflow_drafts_latest ON workflow_drafts (workspace_id, created_at DESC)"
+_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_workflow_drafts_latest ON workflow_drafts (workspace_id, created_at DESC)",
+    # A draft that goes is looked for here, in each that it replaced.
+    "CREATE INDEX IF NOT EXISTS ix_workflow_drafts_replaced_by ON workflow_drafts (replaced_by) WHERE replaced_by IS NOT NULL",
+)
 
 
 def upgrade() -> None:
     op.execute(_TABLE)
-    op.execute(_INDEX)
+    for index in _INDEXES:
+        op.execute(index)
 
 
 def downgrade() -> None:

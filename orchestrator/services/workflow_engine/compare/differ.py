@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from services.workflow_engine.compare.align import with_the_new_ids
 from services.workflow_engine.compare.cases import Paths
-from services.workflow_engine.compare.warnings import warnings
+from services.workflow_engine.compare.warnings import of_a_new_one, warnings
 from services.workflow_engine.format.spec import Body, Catalogue
 from services.workflow_engine.picture import draw
 from services.workflow_engine.picture.place import place
@@ -22,14 +22,15 @@ _HEAD = (("title", "Its name"), ("about", "What each run is about"), ("starts", 
 
 def compare(old: Optional[Body], new: Body, catalogue: Catalogue) -> Dict[str, Any]:
     """``picture``, with a ``state`` on each card and arrow and ``was`` on a card that says something else now; ``changes``, the
-    list in words; and ``warnings``. A workflow that is new has nothing to be compared with, so it has only its picture."""
+    list in words; and ``warnings``. A workflow that is new has nothing to be compared with, so it has its picture, and what
+    it changes with nobody's yes."""
     now = draw(new, catalogue)
     if old is None:
-        return {"picture": now, "changes": [], "warnings": []}
+        return {"picture": now, "changes": [], "warnings": of_a_new_one(Paths(new, catalogue))}
     old = with_the_new_ids(old, new)
     was = draw(old, catalogue)
     cards = _cards(was, now)
-    return {"picture": {**now, **_placed(cards, was, now)}, "changes": [*_of_the_head(was["head"], now["head"]), *_in_words(cards)],
+    return {"picture": {**now, **_placed(cards, was, now)}, "changes": _gone_first([*_of_the_head(was["head"], now["head"]), *_in_words(cards)]),
             "warnings": warnings(Paths(old, catalogue), Paths(new, catalogue))}
 
 
@@ -73,6 +74,11 @@ def _in_order(cards: List[Card], links: Dict[Link, bool]) -> Dict[str, List[str]
 
 # --- the list in words --------------------------------------------------------------------------------------------------------------
 
+def _gone_first(changes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """A short list shows only the first few, and what was taken out must not be under "and 2 more"."""
+    return sorted(changes, key=lambda one: one["what"] != GONE)
+
+
 def _of_the_head(was: Dict[str, Any], now: Dict[str, Any]) -> List[Dict[str, Any]]:
     def said(head: Dict[str, Any], field: str) -> List[str]:
         if field == "about":
@@ -84,24 +90,23 @@ def _of_the_head(was: Dict[str, Any], now: Dict[str, Any]) -> List[Dict[str, Any
 
 def _in_words(cards: List[Card]) -> List[Dict[str, Any]]:
     titles = {card["id"]: card["title"] for card in cards}
+    lines = {card["id"]: [in_words(line) for line in card["lines"]] for card in cards}
+    whole = {NEW: lambda one: ([], lines[one]), GONE: lambda one: (lines[one], [])}
+    return [_change(card["state"], card["title"], *whole[card["state"]](card["id"])) if card["state"] in whole else _changed(card, titles)
+            for card in cards if card["state"] in whole or card["was"] is not None]
 
+
+def _changed(card: Card, titles: Dict[str, str]) -> Dict[str, Any]:
+    """Only what is different on it. Its new lines are marked."""
     def comes_after(ids: List[str]) -> str:
         return f"Comes after {', '.join(f'“{titles[one]}”' for one in ids)}" if ids else "Comes first"
-    said = []
-    for card in cards:
-        old, lines = card["was"], [in_words(line) for line in card["lines"]]
-        if card["state"] == NEW:
-            said.append(_change(NEW, card["title"], [], lines))
-        elif card["state"] == GONE:
-            said.append(_change(GONE, card["title"], lines, []))
-        elif old is not None:
-            was, now = [in_words(line) for line in old["lines"]], [in_words(line) for line in card["lines"] if line["new"]]
-            if set(old["after"]) != set(card["after"]):
-                was, now = [*was, comes_after(old["after"])], [*now, comes_after(card["after"])]
-            if old["title"] != card["title"]:
-                was, now = [f"Called “{old['title']}”", *was], [f"Called “{card['title']}”", *now]
-            said.append(_change(CHANGED, card["title"], was, now))
-    return said
+    old = card["was"]
+    was, now = [in_words(line) for line in old["lines"]], [in_words(line) for line in card["lines"] if line["new"]]
+    if set(old["after"]) != set(card["after"]):
+        was, now = [*was, comes_after(old["after"])], [*now, comes_after(card["after"])]
+    if old["title"] != card["title"]:
+        was, now = [f"Called “{old['title']}”", *was], [f"Called “{card['title']}”", *now]
+    return _change(CHANGED, card["title"], was, now)
 
 
 def _change(what: str, title: str, was: List[str], now: List[str]) -> Dict[str, Any]:

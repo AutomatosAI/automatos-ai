@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.workflow_engine import tell
+from services.workflow_engine import tell, views
 from services.workflow_engine.checks import SPECS
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.edit import editable
@@ -54,6 +54,14 @@ def test_one_person_is_named_once_and_nobody_else_is_told(world, notices):
     assert [name for name, _ in notices(run_id)] == ["owner", "viewer"]
 
 
+def test_a_message_that_reaches_nobody_says_so(world, notices):
+    run_id = world.start('  - {id: say, title: Say it, tell: ["person:gone@example.com"], says: Hello}\n')
+    assert world.go(run_id).state == "finished" and notices(run_id) == []
+    with world.sessions() as db:
+        found, = views.run(db, world.id, run_id, None)["steps"]["say"]["found"]
+    assert found["value"] == "nobody. There is no one here that this means: gone@example.com"
+
+
 def test_a_skipped_message_is_not_sent(world, notices):
     run_id = world.start('  - {id: say, title: Say it, when: {fact: pull, over: 99}, tell: [role:owner], says: Hello}\n')
     assert world.go(run_id).state == "finished" and notices(run_id) == []
@@ -64,7 +72,7 @@ def test_the_picture_says_who_and_what_and_that_nobody_waits():
     card = draw(body, SPECS)["cards"][1]
     assert card["kind"] == "tell"
     assert ["".join(part.get("text") or f"[{part['fact']}]" for part in line["parts"]) for line in card["lines"]] == [
-        "Tells an owner or admin", "Risk of [what this run is about]: [risk]", "A message in the app. The run does not wait for anyone to read it"]
+        "Tells all owners and admins", "Risk of [what this run is about]: [risk]", "A message in the app. The run does not wait for anyone to read it"]
     assert [one["label"] for one in editable(body)["say"]] == ["Title", "Who is told"]
 
 

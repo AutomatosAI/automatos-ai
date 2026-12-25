@@ -24,6 +24,8 @@ beforeEach(() => {
   answers = {
     '/api/workflow-definitions?archived=false': { workflows: [], examples: [], only_looking: null },
     '/api/workflow-runs?state=open': { runs: [] },
+    '/api/workflow-runs?state=open&workflow=flow-1': { runs: [] },
+    '/api/workflow-runs?state=ended&workflow=flow-1': { runs: [] },
     '/api/workflow-drafts': { drafts: [DRAFT] },
     '/api/workflow-drafts/draft-1': DRAFT,
     '/api/workflow-definitions/flow-1': WORKFLOW,
@@ -69,13 +71,13 @@ describe('a draft', () => {
   })
 
   it.each([
-    [{ out_of_date: 3 }, 'Version 3 was saved after this was made'],
-    [{ closed: 'It was thrown away.', state: 'thrown_away' as const }, 'It was thrown away.'],
-  ])('that cannot be saved says why and has no Save', async (more, says) => {
+    [{ out_of_date: 3 }, 'Version 3 was saved after this was made', ['Throw away']],
+    [{ closed: 'It was thrown away.', state: 'thrown_away' as const }, 'It was thrown away.', []],
+  ])('that cannot be saved says why and has no Save', async (more, says, left) => {
     given(more)
     show(<WorkflowsTab />)
     expect((await screen.findByText(new RegExp(says))).textContent).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /^(Save|Throw|Change)/ })).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /^(Save|Throw|Change)/ }).map((one) => one.textContent)).toEqual(left)
   })
 
   it('gives a viewer nothing to click', async () => {
@@ -169,6 +171,36 @@ describe('the card in chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await screen.findByText(/Started for acme\/shop#12/)
     expect(sent('/api/workflow-definitions/flow-1/runs')).toEqual([{ facts: { repo: 'acme/shop', pull: 12 } }])
+  })
+
+  it('shows what a removed step did, and opens a new workflow on its picture', async () => {
+    const { unmount } = show(<WorkflowChatCard card={{ kind: 'draft', id: 'draft-1' }} />)
+    expect((await screen.findByText('Check it twice')).closest('li')!.textContent).toContain('It said: Looks again')
+    expect(screen.getByText('This asks for less than before')).toBeTruthy()
+    unmount()
+    given({ definition_id: null, based_on: null, changes: [], warnings: ['“Merge it” changes something outside, and nobody has to approve it'] })
+    show(<WorkflowChatCard card={{ kind: 'draft', id: 'draft-1' }} />)
+    await screen.findByText(/nobody has to approve it/)
+    expect(screen.queryByText('This asks for less than before')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Hide the picture' })).toBeTruthy()
+  })
+
+  it.each([
+    ['open', { repo: 'acme/shop' }, ROW, 'Started for acme/shop#12. Follow it'],
+    ['ended', { repo: 'acme/shop', pull: 12 }, { ...ROW, ended_at: '2026-12-25T02:00:00Z', state: 'finished' as const }, 'Ended for acme/shop#12. Look at it'],
+  ])('says that a run is there already (%s), and starts another only on purpose', async (state, facts, row, says) => {
+    answers[`/api/workflow-runs?state=${state}&workflow=flow-1`] = { runs: [row] }
+    show(<WorkflowChatCard card={{ kind: 'start', id: 'flow-1', facts }} />)
+    expect((await screen.findByRole('list', { name: 'Started before' })).textContent).toBe(says)
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start another' }))
+    expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy()
+  })
+
+  it('does not stop at an ended run about something else', async () => {
+    answers['/api/workflow-runs?state=ended&workflow=flow-1'] = { runs: [{ ...ROW, about: 'acme/shop#11', ended_at: '2026-12-25T02:00:00Z' }] }
+    show(<WorkflowChatCard card={{ kind: 'start', id: 'flow-1', facts: { repo: 'acme/shop', pull: 12 } }} />)
+    expect(await screen.findByRole('button', { name: 'Start' })).toBeTruthy()
   })
 
   it('says so when it is not there any more', async () => {

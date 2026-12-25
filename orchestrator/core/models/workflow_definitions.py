@@ -93,6 +93,7 @@ class WorkflowDraft(Base):
         CheckConstraint(f"state IN ({_DRAFT_STATES})", name="ck_workflow_drafts_state"),
         CheckConstraint("(definition_id IS NULL) = (based_on IS NULL)", name="ck_workflow_drafts_based_on"),
         Index("ix_workflow_drafts_latest", "workspace_id", created_at.desc()),
+        Index("ix_workflow_drafts_replaced_by", "replaced_by", postgresql_where=text("replaced_by IS NOT NULL")),
     )
 
 

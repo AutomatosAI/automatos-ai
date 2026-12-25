@@ -5,8 +5,9 @@ A draft is written for the person whose turn it is, who has to be allowed to cha
 of it."""
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.execution.workflow_card import CARD_KEY, DRAFT, START
 from services.workflow_engine import drafts, store, views
 from services.workflow_engine.checks import SPECS
+from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, WrongType, parse
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.guide import guide
@@ -27,10 +29,11 @@ Answer = Dict[str, Any]
 WORKFLOWS_LINK = "/assignments?tab=workflows"
 HOW = ("A person saves a workflow, starts it and approves its steps, on the Workflows tab of Assignments or right under your "
        "reply. No tool does any of these. platform_draft_workflow writes one for them to save.")
-MOST_RUNS = 50
+MOST_RUNS, MOST_DRAFTS = 50, 10
 # A chat turn keeps about 2,000 tokens of one answer.
 MOST_CHARACTERS = 6_500
 MOST_NOTE = 500
+EDITS = '"edits": [{"old": "count: 1", "new": "count: 2"}]'
 _FENCE = re.compile(r"^```\w*\n|\n```\s*$")
 
 
@@ -44,31 +47,31 @@ async def list_workflows(db: Session, workspace_id: UUID, params: Params) -> Ans
         "success": True, "link": WORKFLOWS_LINK, "how": HOW,
         "workflows": [{"title": one["title"], "name": one["name"], "id": one["id"], "version": one["version"], "open_runs": one["open_runs"],
                        "link": f"{WORKFLOWS_LINK}&workflow={one['id']}"} for one in views.workflows(db, workspace_id, archived=False)],
-        "open_drafts": [{"draft": str(one.id), "title": one.title, "note": one.note} for one in drafts.drafts(db, workspace_id)],
         "open_runs": [{"title": run["title"], "about": run["about"], "state": run["state"], "link": f"{WORKFLOWS_LINK}&run={run['id']}",
                        "waits": [{name: wait[name] for name in ("title", "why", "since")} for wait in run["waits"]]} for run in runs],
+        "open_drafts": [{"draft": str(one.id), "title": one.title, "note": one.note} for one in drafts.drafts(db, workspace_id)[:MOST_DRAFTS]],
     }
 
 
 async def read_workflow(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    return _said(lambda: _read(db, workspace_id, params))
+    return await _said(_read, db, workspace_id, params)
 
 
 async def draft_workflow(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    return _said(lambda: _write(db, workspace_id, params))
+    return await _said(_write, db, workspace_id, params)
 
 
 async def try_workflow(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    return _said(lambda: _follow(db, workspace_id, params))
+    return await _said(_follow, db, workspace_id, params)
 
 
 async def offer_workflow_start(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    return _said(lambda: _offer(db, workspace_id, params))
+    return await _said(_offer, db, workspace_id, params)
 
 
-def _said(work: Callable[[], Answer]) -> Answer:
+async def _said(work: Callable[[Session, UUID, Params], Awaitable[Answer]], db: Session, workspace_id: UUID, params: Params) -> Answer:
     try:
-        return {"success": True, **work()}
+        return {"success": True, **await work(db, workspace_id, params)}
     except (Refused, BadWorkflow, WrongType, LookupError, drafts.DraftClosed, drafts.NothingNew, store.NameTaken, store.OutOfDate) as problem:
         return {"success": False, "error": str(problem)}
 
@@ -102,31 +105,35 @@ def _text_of(db: Session, workspace_id: UUID, params: Params) -> Tuple[str, Para
 
 # --- each tool --------------------------------------------------------------------------------------------------------------------
 
-def _read(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    text = guide(db, workspace_id) if params.get("part") == "guide" else _text_of(db, workspace_id, params)[0]
+async def _read(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    wants_guide = params.get("part") == "guide" or not any(params.get(name) for name in ("part", "workflow", "draft"))
+    text = guide(db, workspace_id) if wants_guide else _text_of(db, workspace_id, params)[0]
     start = max(0, int(params.get("offset") or 0))
     piece = text[start:start + MOST_CHARACTERS]
     more = start + len(piece) < len(text)
     return {"text": piece, **({"go_on_at_offset": start + len(piece)} if more else {})}
 
 
-def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
+async def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
     person = _who_may_change(db, workspace_id, params)
     if params.get("file"):
         text, about = _FENCE.sub("", str(params["file"])), {}
         if params.get("workflow") or params.get("draft"):
-            raise Refused("Give file for a new workflow only. To change one, give edits, so that the rest of it stays as it is.")
+            raise Refused(f"Give file for a new workflow only. To change one, leave file out and give edits, so that the rest of it stays: {EDITS}")
     else:
         text, about = _text_of(db, workspace_id, params)
         text = _edited(text, params.get("edits"))
     note = str(params.get("note") or "").strip()[:MOST_NOTE] or None
     made = drafts.make(db, workspace_id, text, made_for=person, by_auto=True, note=note, **about)
+    is_new = made.definition_id is None
+    # The comparison reads no database, and it can take a moment, so other turns go on meanwhile.
+    shown = await asyncio.to_thread(compare, *views.before_and_after(db, made), SPECS)
     db.commit()
-    shown = views.draft(db, workspace_id, made.id)
     return {
-        "draft": str(made.id), "changes": [_in_a_line(one) for one in shown["changes"]] or "It is a new workflow", "warnings": shown["warnings"],
+        "draft": str(made.id), "warnings": shown["warnings"],
+        "changes": "It is a new workflow" if is_new else [_in_a_line(one) for one in shown["changes"]] or "Only comments or the layout of the file",
         "note": ("Nothing is saved yet. The card under your reply shows this, and the person saves it there. " + (
-            "It asks for less than before: say each warning plainly." if shown["warnings"] else "Say in a few words what will be different.")),
+            "Say each warning plainly." if shown["warnings"] else "Say in a few words what will be different.")),
         "frontend_data": {CARD_KEY: {"kind": DRAFT, "id": str(made.id)}},
     }
 
@@ -141,11 +148,11 @@ def _who_may_change(db: Session, workspace_id: UUID, params: Params) -> int:
 
 def _edited(text: str, edits: Any) -> str:
     if not isinstance(edits, list) or not edits:
-        raise Refused("Give edits, a list of old and new, or file for a new workflow.")
+        raise Refused(f"Give edits, or file for a new workflow. Edits look like this: {EDITS}")
     for number, one in enumerate(edits, 1):
         old, new = (one.get("old"), one.get("new")) if isinstance(one, Mapping) else (None, None)
         if not isinstance(old, str) or not old or not isinstance(new, str):
-            raise Refused(f"Edit {number} needs old and new, both text.")
+            raise Refused(f"Edit {number} needs old and new, both text, like this: {EDITS}")
         if (times := text.count(old)) != 1:
             raise Refused(f"Edit {number}: its old text is in the file {times} times, and it has to be there once. Nothing was changed.")
         text = text.replace(old, new)
@@ -154,16 +161,16 @@ def _edited(text: str, edits: Any) -> str:
 
 def _in_a_line(change: Mapping[str, Any]) -> str:
     was, now = "; ".join(change["was"]), "; ".join(change["now"])
-    said = {"new": f"New step “{change['title']}”: {now}", "gone": f"Removed “{change['title']}”"}
+    said = {"new": f"New step “{change['title']}”: {now}", "gone": f"Removed “{change['title']}”: {was}"}
     return said.get(change["what"]) or f"{change['title']}: was {was or 'nothing'}, now {now or 'nothing'}"
 
 
-def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
+async def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
     body = store.body_in(_text_of(db, workspace_id, params)[0])
     values = params.get("values") or {}
     if not isinstance(values, Mapping):
         raise Refused("values is a list of names and values, such as {\"review.risk\": \"high\"}.")
-    way = views.path(body, values)
+    way = await asyncio.to_thread(views.path, body, values)
     titles: Dict[str, str] = {step["id"]: step["title"] for step in body["steps"]}
     asked = {one["path"] for one in way["questions"]}
     unknown: List[str] = [name for name in values if name not in asked]
@@ -175,7 +182,7 @@ def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
     }
 
 
-def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
+async def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
     workflow = _which(db, workspace_id, params.get("workflow"))
     wanted = parse(store.version(db, workflow).source, SPECS).body["facts"]
     given = params.get("facts") or {}

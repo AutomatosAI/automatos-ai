@@ -10,7 +10,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from config import config
 from core.models.workflow_definitions import (
@@ -57,6 +57,7 @@ def make(
         _can_become_the_next(db, found, based_on, parsed.body["name"], parsed.digest)
     if before is not None and before.source == source:
         return before
+    by_auto = by_auto or (before is not None and before.by_auto)  # a person who corrects a value did not write the rest
     draft = WorkflowDraft(workspace_id=workspace_id, definition_id=definition_id, based_on=based_on, title=parsed.body["title"],
                           source=source, note=note, by_auto=by_auto, made_for=made_for, state=DRAFT_OPEN)
     db.add(draft)
@@ -86,8 +87,8 @@ def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> WorkflowDraft:
 
 
 def drafts(db: Session, workspace_id: UUID, definition_id: Optional[UUID] = None) -> List[WorkflowDraft]:
-    """The open ones, the latest first."""
-    query = db.query(WorkflowDraft).filter(WorkflowDraft.workspace_id == workspace_id, WorkflowDraft.state == DRAFT_OPEN)
+    """The open ones, the latest first, without their files, because a list may have many."""
+    query = db.query(WorkflowDraft).options(defer(WorkflowDraft.source)).filter(WorkflowDraft.workspace_id == workspace_id, WorkflowDraft.state == DRAFT_OPEN)
     if definition_id is not None:
         query = query.filter(WorkflowDraft.definition_id == definition_id)
     return query.order_by(WorkflowDraft.created_at.desc(), WorkflowDraft.id).limit(MOST_OPEN).all()
@@ -135,8 +136,9 @@ def _close(found: WorkflowDraft, state: str) -> None:
 
 
 def _tidy(db: Session, workspace_id: UUID) -> None:
-    """Closed drafts go after a while. What was saved from one is a version, and that stays."""
+    """Drafts go a while after they were closed, or after they were made if nobody did anything with them. What was saved from one
+    is a version, and that stays."""
     before = func.now() - timedelta(days=config.WORKFLOW_DRAFTS_KEPT_DAYS)
     db.query(WorkflowDraft).filter(
-        WorkflowDraft.workspace_id == workspace_id, WorkflowDraft.state != DRAFT_OPEN, WorkflowDraft.closed_at < before,
+        WorkflowDraft.workspace_id == workspace_id, func.coalesce(WorkflowDraft.closed_at, WorkflowDraft.created_at) < before,
     ).delete(synchronize_session=False)

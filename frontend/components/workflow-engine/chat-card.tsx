@@ -13,7 +13,7 @@ import { useCanAct } from '@/components/command-center/use-can-act'
 import { Button } from '@/components/ui/button'
 import { lookOfChange } from '@/components/workflow-map/looks'
 import { WorkflowMap } from '@/components/workflow-map/workflow-map'
-import { useWorkflow, useWorkflowDraft } from '@/hooks/use-workflows-api'
+import { useWorkflow, useWorkflowDraft, useWorkflowRuns } from '@/hooks/use-workflows-api'
 import { workflowDraftHref, workflowHref, workflowRunHref } from '@/lib/workflow-links'
 import type { TurnWorkflowCard } from '@/types'
 import type { Draft, Workflow, WorkflowRunRow } from '@/types/workflows'
@@ -25,16 +25,17 @@ const CARD = 'space-y-3 rounded-xl border border-border bg-card p-4 text-left'
 const TITLE = 'min-w-0 break-words text-sm font-semibold text-foreground'
 /** How many changes a card lists before it says how many more there are. */
 const MOST_CHANGES = 5
+const MOST_RUNS = 3
 
 function DraftCard({ draft }: { draft: Draft }) {
-  const [drawn, setDrawn] = useState(false)
+  const [drawn, setDrawn] = useState(!draft.definition_id)  // a new workflow has no list of changes, so it opens on its picture
   return (
     <section aria-label={`Workflow: ${draft.title}`} className={CARD}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h4 className={TITLE}>{draft.definition_id ? `A change to “${draft.title}”` : `A new workflow: “${draft.title}”`}</h4>
         <Button asChild size="sm" variant="outline"><Link href={workflowDraftHref(draft.id) as any}>Open</Link></Button>
       </div>
-      <Warnings warnings={draft.warnings} />
+      <Warnings draft={draft} />
       {draft.changes.length > 0 && <Changes changes={draft.changes} most={MOST_CHANGES} />}
       <Button size="sm" variant="ghost" aria-expanded={drawn} onClick={() => setDrawn(!drawn)}>
         {drawn ? 'Hide the picture' : `See the picture (${draft.picture.cards.length} steps)`}
@@ -45,9 +46,43 @@ function DraftCard({ draft }: { draft: Draft }) {
   )
 }
 
+/** What a run with these facts is about, as the server says it. Nothing while a fact that it names is not known. */
+function aboutOf({ picture: { head } }: Workflow, facts: Record<string, unknown>): string | null {
+  const parts = head.about.map((part) => ('fact' in part ? facts[part.fact as string] : part.text))
+  return parts.every((part) => ['string', 'number'].includes(typeof part)) ? parts.join('') : null
+}
+
+/** The runs that this form may have started, or that someone else did: each open one, and those about the same thing. */
+function useRunsBefore(workflow: Workflow, facts: Record<string, unknown>): WorkflowRunRow[] | undefined {
+  const [open, ended] = [useWorkflowRuns('open', workflow.id), useWorkflowRuns('ended', workflow.id)]
+  const about = aboutOf(workflow, facts)
+  if (open.isLoading || ended.isLoading) return undefined
+  return [...(open.data?.runs ?? []), ...(ended.data?.runs ?? []).filter((run) => run.about === about)]
+}
+
+function Before({ runs, onAgain }: { runs: WorkflowRunRow[]; onAgain?: () => void }) {
+  return (
+    <div className="space-y-2 text-sm text-muted-foreground">
+      <ul aria-label="Started before" className="space-y-1">
+        {runs.slice(0, MOST_RUNS).map((run) => (
+          <li key={run.id}>
+            {run.ended_at ? 'Ended' : 'Started'} for {run.about}. <Link href={workflowRunHref(run.id) as any} className="font-medium text-foreground underline underline-offset-2">{run.ended_at ? 'Look at it' : 'Follow it'}</Link>
+          </li>
+        ))}
+        {runs.length > MOST_RUNS && <li>And {runs.length - MOST_RUNS} more.</li>}
+      </ul>
+      {onAgain && <Button size="sm" variant="outline" onClick={onAgain}>Start another</Button>}
+    </div>
+  )
+}
+
 function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<string, unknown> }) {
   const canAct = useCanAct()
+  const [again, setAgain] = useState(false)
+  const before = useRunsBefore(workflow, facts)
   const [run, setRun] = useState<WorkflowRunRow | null>(null)
+  const may = canAct && !workflow.archived
+  if (!before) return <NotHere error={null} />
   return (
     <section aria-label={`Start: ${workflow.title}`} className={CARD}>
       <h4 className={TITLE}>Start <Link href={workflowHref(workflow.id) as any} className="underline underline-offset-2">“{workflow.title}”</Link></h4>
@@ -56,6 +91,7 @@ function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<stri
           Started for {run.about}. <Link href={workflowRunHref(run.id) as any} className="font-medium text-foreground underline underline-offset-2">Follow it</Link>
         </p>
       ) : workflow.archived ? <p className="text-sm text-muted-foreground">It is archived. Restore it to start it.</p>
+        : before.length > 0 && !again ? <Before runs={before} onAgain={may ? () => setAgain(true) : undefined} />
         : canAct ? <StartForm workflow={workflow} given={facts} onStarted={setRun} />
           : <p className="text-sm text-muted-foreground">Someone who may start workflows can start it.</p>}
     </section>

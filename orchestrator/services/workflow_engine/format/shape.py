@@ -7,8 +7,8 @@ from typing import Any, Collection, Dict, List
 from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, NAME, NEEDS, REF, RESERVED, ROLES,
-    SOURCE, TOP, WAIT, Body, Step,
+    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_YESES, NAME, NEEDS, REF, RESERVED,
+    ROLES, SOURCE, TOP, WAIT, Body, Step,
 )
 
 _EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
@@ -139,6 +139,8 @@ def _approval(step: Step, where: str, path: Path) -> None:
             raise Fault(f"{where}: count is a number of people, from 1 to {MAX_PEOPLE}", (*here, "count"))
         if not isinstance(source.get("requester_may_approve", False), bool):
             raise Fault(f"{where}: requester_may_approve is true or false", (*here, "requester_may_approve"))
+    if sum(source.get("count", 1) for source in sources) > MAX_YESES:
+        raise Fault(f"{where}: an approval asks for at most {MAX_YESES} yeses", (*path, "approval"))
 
 
 def _wait(step: Step, where: str, path: Path) -> None:

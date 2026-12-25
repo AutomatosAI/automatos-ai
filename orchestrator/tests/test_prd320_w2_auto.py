@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 
 import pytest
 
 from consumers.chatbot.turn_parts import action_answer
 from core.models.workflow_definitions import WorkflowRun
+from modules.tools.discovery.action_registry import get_action_registry
 from modules.tools.discovery.handlers_workflows import MOST_CHARACTERS, WORKFLOW_HANDLERS
 from modules.tools.execution.workflow_card import card_part, workflow_card
 from services.workflow_engine import drafts, store
@@ -58,7 +60,7 @@ def test_a_draft_keeps_every_other_letter_and_says_what_is_weaker(world, db, sav
     kept = drafts.draft(db, world.id, uuid.UUID(said["draft"]))
     assert kept.source == LIVE.replace("count: 2", "count: 1")
     assert (kept.by_auto, kept.made_for, kept.note, kept.based_on) == (True, world.people["editor"], "One is enough", 1)
-    assert said["warnings"] and "say each warning" in said["note"] and said["changes"][0].startswith("Approve it: was")
+    assert said["warnings"] and "Say each warning" in said["note"] and said["changes"][0].startswith("Approve it: was")
     assert said["frontend_data"] == {"workflow_card": {"kind": "draft", "id": said["draft"]}}
 
 
@@ -68,6 +70,38 @@ def test_it_goes_on_with_a_draft_and_the_first_is_replaced(world, db, saved, ask
     kept = drafts.draft(db, world.id, uuid.UUID(second["draft"]))
     assert "Read it, agent" in kept.source and "Take it live" in kept.source
     assert "newer draft" in ask("read_workflow", part="file", draft=first)["error"]
+
+
+def test_what_auto_leaves_out_in_a_chat_costs_no_call(world, db, saved, ask):
+    assert ask("read_workflow")["text"].startswith(guide(db, world.id)[:200])
+    assert ask("read_workflow", workflow="live")["text"] == LIVE
+    assert ask("draft_workflow", workflow="live", edits=[{"old": "count: 2", "new": "count: 3"}])["success"]
+
+
+def test_the_prompt_shows_a_whole_call_for_a_change():
+    """In a chat the model sees the name of each parameter and this text. It does not see the schema."""
+    registry = get_action_registry()
+    said = registry.build_filtered_prompt_summary(["platform_draft_workflow", "platform_read_workflow"], exclude_admin=True)
+    call = re.search(r"(\{\"workflow.*?\}), Each|(\{\"workflow.*?\})\. Each", said)
+    assert set(json.loads(next(filter(None, call.groups())))) == {"workflow", "edits", "note"}
+
+
+def test_a_change_to_comments_alone_is_not_called_new(world, db, saved, ask):
+    said = ask("draft_workflow", workflow="live", edits=[{"old": "two of them", "new": "2 of them"}], note="x")
+    assert not said["success"] or said["changes"] == "Only comments or the layout of the file"
+
+
+def test_the_list_has_the_open_runs_before_a_few_drafts(world, db, saved, ask):
+    for count in range(3, 15):
+        ask("draft_workflow", workflow="live", edits=[{"old": "count: 2", "new": f"count: {count}"}], note="x")
+    said = ask("list_workflows")
+    assert len(said["open_drafts"]) == 10 and list(said).index("open_runs") < list(said).index("open_drafts")
+
+
+def test_a_new_workflow_that_nobody_approves_says_so(world, db, ask):
+    alone = flow('  - {id: merge, title: Merge it, check: test.merge, with: {repo: "${repo}", number: "${pull}"}, without_approval: true}\n')
+    said = ask("draft_workflow", file=alone, note="New")
+    assert said["warnings"] == ["“Merge it” changes something outside, and nobody has to approve it"] and "than before" not in said["note"]
 
 
 def test_a_new_workflow_is_a_whole_file_and_a_fence_round_it_is_taken_off(world, db, ask):
@@ -81,6 +115,7 @@ def test_a_new_workflow_is_a_whole_file_and_a_fence_round_it_is_taken_off(world,
     ({"edits": [{"old": "title", "new": "x"}]}, "it has to be there once"),
     ({"edits": [{"old": "", "new": "x"}]}, "needs old and new"),
     ({"edits": []}, "Give edits"),
+    ({"edits": [{"old_text": "count: 2", "new_text": "count: 3"}]}, '"edits": [{"old": '),
     ({"edits": [{"old": "agent: Reviewer", "new": "agnt: Reviewer"}]}, "line"),
     ({"edits": [{"old": "count: 2", "new": "count: 2"}]}, "nothing to save"),
     ({"file": LIVE}, "new workflow only"),

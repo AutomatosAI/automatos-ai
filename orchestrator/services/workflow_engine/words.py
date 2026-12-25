@@ -6,6 +6,7 @@ from typing import Any, Collection, Dict, Iterable, List
 
 _ROLE = {"owner": "an owner", "admin": "an owner or admin", "editor": "anyone who can edit", "viewer": "anyone here"}
 _ROLES = {"owner": "owners", "admin": "owners or admins", "editor": "people who can edit", "viewer": "people here"}
+_ALL = {"owner": "all owners", "admin": "all owners and admins", "editor": "everyone who can edit", "viewer": "everyone here"}
 _UNITS = {"s": "second", "m": "minute", "h": "hour", "d": "day"}
 
 
@@ -27,6 +28,12 @@ def some(sources: Iterable[str], count: int = 1) -> str:
         return listed([someone(one) for one in sources], "or")
     many = [_ROLES[one.partition(":")[2]] if one.startswith("role:") else someone(one) for one in sources]
     return f"{count} different {listed(many, 'or')}" if sources[0].startswith("role:") else f"{count} of {listed(many, 'and')}"
+
+
+def all_of(source: str) -> str:
+    """Who a message goes to: all of them, where ``someone`` is one of them."""
+    sort, _, name = source.partition(":")
+    return _ALL[name] if sort == "role" else name
 
 
 def everyone(approval: List[Dict[str, Any]]) -> str:

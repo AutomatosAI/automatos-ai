@@ -63,6 +63,9 @@ function read(kind: Editable['kind'], typed: string): string | number {
   return kind === 'time' ? new Date(typed).toISOString() : typed.trim()
 }
 
+/** A field that was emptied. Its value may still have a sign that the field does not show. */
+const isBlank = (kind: Editable['kind'], typed: string): boolean => ['', PERSON].includes(typed.trim()) || (kind === 'length' && !/^\d/.test(typed))
+
 export interface EditValuesProps {
   /** What the values belong to, as its card says it. */
   title: string
@@ -100,7 +103,7 @@ export function EditValues({ title, edits, from, onMade, onClose }: EditValuesPr
           {make.isError && <p role="alert" className="text-sm text-destructive">{failureOf(make.error)}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={changed.length === 0 || changed.some((one) => one.typed.trim() === '') || make.isLoading}>
+            <Button type="submit" disabled={changed.length === 0 || changed.some((one) => isBlank(one.kind, one.typed)) || make.isLoading}>
               {make.isLoading ? 'Looking…' : 'See what changes'}
             </Button>
           </DialogFooter>

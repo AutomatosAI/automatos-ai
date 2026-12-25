@@ -35,7 +35,7 @@ export function DraftView({ id }: { id: string }) {
     <div className="space-y-5">
       <BackToWorkflows />
       <Head draft={draft} />
-      <Warnings warnings={draft.warnings} />
+      <Warnings draft={draft} />
       {draft.changes.length > 0 && <section className="rounded-xl border border-border bg-card px-4 py-1"><Changes changes={draft.changes} /></section>}
       <DraftEnd
         draft={draft} onSaved={(workflow) => router.push(workflowHref(workflow) as any)}

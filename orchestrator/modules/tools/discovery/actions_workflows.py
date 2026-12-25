@@ -38,15 +38,15 @@ def _read(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_read_workflow",
         description=(
-            "Read what platform_draft_workflow needs, in two calls. part \"guide\": how a workflow file is written, and the checks "
-            "and agents this workspace has; read it before you write or change one. part \"file\": the file of one workflow, or of "
-            "an open draft. A long answer says at which offset to go on. The person never sees the file: tell them what it does "
-            "in everyday words."
+            "Read what platform_draft_workflow needs, in two calls. {\"part\": \"guide\"}: how a workflow file is written, and the "
+            "checks and agents this workspace has; read it before you write or change one. {\"part\": \"file\", \"workflow\": its name}: "
+            "its file, or with draft that of an open draft. A long answer says at which offset to go on. The person never sees the "
+            "file: tell them what it does in everyday words."
         ),
         category="workflows",
         parameters={"type": "object", "properties": {
             "part": {"type": "string", "enum": ["guide", "file"]}, "workflow": _WHICH, "draft": _DRAFT,
-            "offset": {"type": "integer", "description": "Where to go on in a long answer"}}, "required": ["part"]},
+            "offset": {"type": "integer", "description": "Where to go on in a long answer"}}, "required": []},
         permission_level="read",
         requires_confirmation=False,
         tags=[*_TAGS, "read"],
@@ -60,9 +60,10 @@ def _draft(registry: ActionRegistry) -> None:
         description=(
             "Write a new workflow, or a change to one, as a draft. Read the guide and the file first (platform_read_workflow). "
             "Nothing is saved: a card under your reply shows the person what changes, and only they can save it. "
-            "For a change give workflow and edits: each old is text that is in the file exactly once, and new replaces it, so "
-            "every other line and comment stays. To go on with a draft that is open, give draft and edits. For a new workflow "
-            "give file. Do what was asked and nothing else. Never take away an approval, or make one weaker, unless the person "
+            "For a change give workflow and edits, never file: {\"workflow\": \"release\", \"edits\": [{\"old\": \"count: 1\", \"new\": "
+            "\"count: 2\"}], \"note\": \"Two people approve\"}. Each old is text that is in the file exactly once, and new replaces it, "
+            "so every other line and comment stays. To go on with a draft that is open, give draft and edits. For a new workflow "
+            "give file, the whole text. Do what was asked and nothing else. Never take away an approval, or make one weaker, unless the person "
             "asked for exactly that. An agent can never approve. When the request can mean two things that would make different "
             "files, such as who should approve, ask first, one question, with the choices there are. Use only the checks and "
             "agents in the guide, and say so when something is missing. A refusal names the line and the reason: correct it and "
@@ -74,7 +75,7 @@ def _draft(registry: ActionRegistry) -> None:
             "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
                                                  "required": ["old", "new"]}},
             "file": {"type": "string", "description": "The whole file, for a new workflow"},
-            "note": {"type": "string", "description": "One short line on what it changes, kept with the version"}}, "required": ["note"]},
+            "note": {"type": "string", "description": "One short line on what it changes, kept with the version"}}, "required": []},
         permission_level="write",
         requires_confirmation=False,
         tags=[*_TAGS, "draft"],

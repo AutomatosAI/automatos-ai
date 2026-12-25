@@ -1680,7 +1680,7 @@ class Config:
     # A change to a workflow is compared with what it was in each case its rules can tell apart, up to this many. Past it, the
     # person who reads the change is told that it was not compared.
     WORKFLOW_COMPARE_CASES: int = int(os.getenv("WORKFLOW_COMPARE_CASES", "4096"))
-    # How long a draft that was saved, thrown away or replaced is kept.
+    # How long a draft is kept after it was saved, thrown away or replaced, or after it was made if nobody did any of these.
     WORKFLOW_DRAFTS_KEPT_DAYS: int = int(os.getenv("WORKFLOW_DRAFTS_KEPT_DAYS", "30"))
 
     # Archival: move terminal runs to archive after N days (PRD-82B US-009)

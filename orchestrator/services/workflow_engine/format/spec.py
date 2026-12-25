@@ -12,6 +12,7 @@ MAX_STEPS = 100
 MAX_NAME = 63
 MAX_TEXT = 4_000
 MAX_PEOPLE = 20
+MAX_YESES = 100  # that one approval asks for
 
 NAME = re.compile(rf"[a-z][a-z0-9-]{{0,{MAX_NAME - 1}}}")
 REF = re.compile(r"\$\{([\w-]+(?:\.[\w-]+)*)\}")

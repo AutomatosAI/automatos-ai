@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 from core.models.workflow_definitions import WorkflowDraft
 from services.workflow_engine import drafts, examples, store, views
@@ -111,15 +112,25 @@ def test_another_workspace_sees_no_draft(world, db, saved):
     assert drafts.drafts(db, uuid.uuid4()) == []
 
 
-def test_old_closed_drafts_go_and_open_ones_stay(world, db, saved):
-    kept, gone = by_auto(world, db, TWO, definition_id=saved), by_auto(world, db, ONE.replace("1h", "3h"), definition_id=saved)
-    drafts.throw_away(db, world.id, gone.id)
-    ids = kept.id, gone.id
-    kept.created_at = gone.closed_at = datetime.now(timezone.utc) - timedelta(days=99)
+def test_drafts_that_nobody_touched_or_that_were_closed_go_after_a_while(world, db, saved):
+    closed, left_alone, fresh, reopened = (by_auto(world, db, ONE.replace("1h", f"{hours}h"), definition_id=saved) for hours in (3, 4, 5, 6))
+    for one in (closed, reopened):
+        drafts.throw_away(db, world.id, one.id)
+    ids = {one.id: one for one in (closed, left_alone, fresh, reopened)}
+    old = datetime.now(timezone.utc) - timedelta(days=99)
+    closed.closed_at = left_alone.created_at = reopened.created_at = old
+    keep = {fresh.id, reopened.id}  # made long ago, and closed today
     db.flush()
-    by_auto(world, db, ONE.replace("1h", "4h"), definition_id=saved)
-    left = {one for one, in db.query(WorkflowDraft.id).filter(WorkflowDraft.workspace_id == world.id)}
-    assert ids[0] in left and ids[1] not in left and len(left) == 2
+    keep.add(by_auto(world, db, ONE.replace("1h", "7h"), definition_id=saved).id)
+    assert {one for one, in db.query(WorkflowDraft.id).filter(WorkflowDraft.workspace_id == world.id)} == keep and len(ids) == 4
+
+
+def test_a_list_of_drafts_does_not_read_their_files(world, db, saved):
+    by_auto(world, db, TWO, definition_id=saved)
+    db.commit()
+    db.expire_all()
+    found, = drafts.drafts(db, world.id)
+    assert "source" in inspect(found).unloaded
 
 
 def test_a_draft_shows_what_it_changes_and_what_it_asks_less_for(world, db):
@@ -128,7 +139,7 @@ def test_a_draft_shows_what_it_changes_and_what_it_asks_less_for(world, db):
 """)
     first = store.create(db, world.id, path, saved_by=world.people["editor"])
     shown = views.draft(db, world.id, by_auto(world, db, path.replace("count: 2", "count: 1"), definition_id=first.definition_id).id)
-    assert shown["warnings"] == ["“Merge it” needs no yes from an owner or admin, other than the person who started the run"]
+    assert shown["warnings"] == ["“Merge it” needs one yes fewer from an owner or admin, other than the person who started the run"]
     assert shown["changes"][0]["title"] == "Approve it" and shown["by_auto"] and shown["made_for"] == "Editor"
     assert {card["id"]: card["state"] for card in shown["picture"]["cards"]} == {"approve": "changed", "merge": "same"}
 

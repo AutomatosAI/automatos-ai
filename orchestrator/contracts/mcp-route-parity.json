@@ -21,6 +21,8 @@
     {"match": "POST /api/v1/changes/{change_id}/report", "reason": "a-modules-own-key"},
     {"match": "/api/workflow-definitions", "reason": "a-person-only"},
     {"match": "/api/workflow-definitions/**", "reason": "a-person-only"},
+    {"match": "/api/workflow-drafts", "reason": "a-person-only"},
+    {"match": "/api/workflow-drafts/**", "reason": "a-person-only"},
     {"match": "/api/workflow-runs", "reason": "a-person-only"},
     {"match": "/api/workflow-runs/**", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys", "reason": "a-person-only"},

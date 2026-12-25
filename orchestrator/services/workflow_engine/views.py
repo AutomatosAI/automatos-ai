@@ -68,15 +68,19 @@ def draft_row(found: WorkflowDraft) -> View:
             "title": found.title, "note": found.note, "by_auto": found.by_auto, "created_at": found.created_at, "state": found.state}
 
 
+def before_and_after(db: Session, found: WorkflowDraft) -> Tuple[Optional[Body], Body]:
+    """The version that a draft changes, or nothing for a new workflow, and what the draft makes of it."""
+    old = None
+    if found.definition_id is not None and found.based_on:
+        old = store.body_of(store.version(db, store.definition(db, found.workspace_id, found.definition_id), found.based_on))
+    return old, store.body_in(found.source)
+
+
 def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> View:
     """One draft: its picture with what is new, changed and gone, the list in words, and each way in which it asks for less."""
     found = drafts.draft(db, workspace_id, draft_id)
-    latest, old = None, None
-    if found.definition_id is not None:
-        workflow = store.definition(db, workspace_id, found.definition_id)
-        latest = workflow.latest_version
-        old = store.body_of(store.version(db, workflow, found.based_on)) if found.based_on else None
-    body = store.body_in(found.source)
+    latest = store.definition(db, workspace_id, found.definition_id).latest_version if found.definition_id is not None else None
+    old, body = before_and_after(db, found)
     made_for = people.names(db, {found.made_for} if found.made_for is not None else set()).get(found.made_for)
     return {
         **draft_row(found), "source": found.source, "made_for": made_for, "closed": drafts.why_closed(found),
@@ -184,6 +188,8 @@ class _Run:
         step, entry = self.moving.step(one), self.moving.entry(one)
         if "approval" in step or "wait" in step:
             return []
+        if "tell" in step and entry.get("gave") == {"told": 0}:
+            return [{"label": "told", "value": f"nobody. There is no one here that this means: {words.listed([words.all_of(source) for source in step['tell']])}"}]
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
         return [{"label": words.plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
 

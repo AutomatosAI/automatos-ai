@@ -5,8 +5,10 @@ import uuid
 from dataclasses import replace
 
 import pytest
+from sqlalchemy import text
 
 from api import workflow_drafts
+from services.workflow_engine import drafts
 from tests.helpers_prd320 import FACTS, flow
 from tests.test_prd320_w1_routes import Site
 
@@ -43,6 +45,18 @@ def test_an_edit_on_the_picture_is_a_draft_until_it_is_saved(site, made):
     now = site("GET", one)
     assert (now["title"], now["source"], now["drafts"]) == ("Go live", again["source"], [])
     assert site("GET", f"workflow-drafts/{again['id']}")["edits"] == {}
+
+
+def test_a_draft_that_auto_wrote_stays_marked_as_auto_s(site, made, world):
+    with world.sessions() as db:
+        first = drafts.make(db, world.id, FILE.replace("count: 2", "count: 1"), made_for=world.people["editor"], by_auto=True, definition_id=uuid.UUID(made))
+        db.commit()
+        again = site("POST", "workflow-drafts", 201, draft=str(first.id), edits=[{"path": ["title"], "value": "Go live"}])
+    assert again["by_auto"]
+    site("POST", f"workflow-drafts/{again['id']}/save", 201)
+    with world.sessions() as db:
+        kept, = db.execute(text("SELECT details FROM audit_logs WHERE workspace_id = :ws AND action = 'workflow:saved' ORDER BY id DESC LIMIT 1"), {"ws": world.id}).one()
+    assert kept["written_by"] == "auto"
 
 
 def test_what_cannot_be_edited_is_refused(site, made):
