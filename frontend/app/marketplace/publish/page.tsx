@@ -184,9 +184,9 @@ function ProgressIndicator({
 // Page Component
 // ---------------------------------------------------------------------------
 
-export default function PublishWizardPage() {
+export default function PublishPage() {
   const editedId = useSearchParams()?.get('edit') || null
-  return editedId ? <EditWidget key={editedId} id={editedId} /> : <PublishWizard key="new" />
+  return editedId ? <EditWidget key={editedId} id={editedId} /> : <PublishWizardPage key="new" />
 }
 
 /** The wizard over the widget `?edit=` names. It opens once the widget is read, so nothing typed is overwritten. */
@@ -196,7 +196,7 @@ function EditWidget({ id }: { id: string }) {
     () => apiClient.get<StoredWidget>(`${WIDGETS_PATH}/${encodeURIComponent(id)}`),
     { cacheTime: 0, staleTime: Infinity },
   )
-  if (data) return <PublishWizard widget={data} />
+  if (data) return <PublishWizardPage widget={data} />
   return (
     <MainLayout>
       {error
@@ -206,7 +206,7 @@ function EditWidget({ id }: { id: string }) {
   )
 }
 
-function PublishWizard({ widget }: { widget?: StoredWidget }) {
+function PublishWizardPage({ widget }: { widget?: StoredWidget }) {
   const router = useRouter()
   const [step, setStep] = useState(1)
   const [widgetId, setWidgetId] = useState<string | null>(widget?.id ?? null)
