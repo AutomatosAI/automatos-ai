@@ -144,9 +144,11 @@ def _register_field_actions(registry: ActionRegistry) -> None:
 
 
 def _register_mission_actions(registry: ActionRegistry) -> None:
-    """The Mission actions, and creating one (F242: check_each_step; it left actions_missions.py)."""
+    """The Mission actions, creating one (F242: check_each_step; it left actions_missions.py), and the workflows,
+    whose runs are Missions (PRD-320 US-109: reads only)."""
     register_mission_actions(registry)
     register_mission_create_action(registry)
+    register_workflow_actions(registry)
 
 
 def _register_module_actions(registry: ActionRegistry) -> None:
@@ -207,7 +209,6 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_every_dashboard_action(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
-    register_workflow_actions(registry)  # PRD-320 US-109: the workflows, and what they wait for
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)
     register_capabilities_actions(registry)  # PR-B: platform_find_tools discovery seam
     register_onboarding_actions(registry)  # PRD-222 W1S3: platform_update_onboarding
