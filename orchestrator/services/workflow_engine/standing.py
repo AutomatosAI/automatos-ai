@@ -29,7 +29,6 @@ MAX_VALUES = 50
 NOT_ON = "It is not on"
 GIVER_MAY_NOT = "Whoever turned it on may not make this change themselves any more"
 COVERS_NOTHING = "No change rests on it, so there is nothing that it could cover"
-ANY = "any"
 OVER_SHOWN = 50  # rules that are off, on the screen
 
 
@@ -207,13 +206,12 @@ def _why_nothing(check: Optional[Check], members: people.Members, rule: Workflow
 
 
 def _in_words(check: Optional[Check], rule: WorkflowStandingRule) -> str:
-    """What it says yes to. An input that it does not limit says so."""
+    """What it says yes to: the inputs that it limits, and those that it does not."""
     if check is None:
         return f"{rule.check_name}, which is not here any more"
-    said = {name: words.listed([in_text(one) for one in rule.only_for[name]], "or") if name in rule.only_for else f"{ANY} {words.plain(name)}"
-            for name in check.takes}
-    more = [f"{words.plain(name)}: {value}" for name, value in said.items() if f"{{{name}}}" not in check.says]
-    return "; ".join([check.in_words(said), *more])
+    limits = [f"{words.plain(name)} is {words.listed([in_text(one) for one in rule.only_for[name]], 'or')}" for name in check.takes if name in rule.only_for]
+    free = [words.plain(name) for name in check.takes if name not in rule.only_for]
+    return f"{check.title}, if {words.listed(limits)}" + (f". It does not look at {words.listed(free, 'or')}" if free else "")
 
 
 def may_manage(db: Session, workspace_id: UUID, person: Optional[int]) -> bool:

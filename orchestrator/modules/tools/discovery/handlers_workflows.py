@@ -85,7 +85,9 @@ def _which(db: Session, workspace_id: UUID, said: Any) -> WorkflowDefinition:
     if len(found) == 1:
         return found[0]
     here = ", ".join(f"{one.title} ({one.name})" for one in every) or "none yet"
-    raise Refused(f"{'More than one workflow is' if found else 'No workflow is'} called {said!r}. The workflows here: {here}.")
+    what = "Say which workflow, by its id or its name, in workflow_id" if not wanted else (
+        f"{'More than one workflow is' if found else 'No workflow is'} called {said!r}")
+    raise Refused(f"{what}. The workflows here: {here}.")
 
 
 def _text_of(db: Session, workspace_id: UUID, params: Params) -> Tuple[str, Params]:

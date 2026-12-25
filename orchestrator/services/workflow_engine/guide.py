@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.models.core import Agent
+from services.workflow_engine import standing, words
 from services.workflow_engine.agents import cannot_take_a_step
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format.kinds import said
@@ -22,7 +23,7 @@ def _how() -> str:
 
 
 def guide(db: Session, workspace_id: UUID) -> str:
-    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks(db, workspace_id)}\n\n**Agents:** {_agents(db, workspace_id)}\n"
+    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks(db, workspace_id)}\n\n**Agents:** {_agents(db, workspace_id)}\n\n**Standing rules that are on:** {_rules(db, workspace_id)}\n"
 
 
 def _checks(db: Session, workspace_id: UUID) -> str:
@@ -30,6 +31,11 @@ def _checks(db: Session, workspace_id: UUID) -> str:
         return ", ".join(f"{name} ({said(kind)})" for name, kind in kinds.items())
     return "\n".join(f"- `{name}`: {check.title}. Takes {parts(check.takes)}. Gives {parts(check.gives)}."
                      + (" It changes something outside." if check.changes else "") + (" An approval can be read from it." if check.ticket else "") for name, check in checks_here(db, workspace_id).items())
+
+
+def _rules(db: Session, workspace_id: UUID) -> str:
+    found = [one for one in standing.listed(db, workspace_id) if one["on"] and not one["counts_for_nothing"]]
+    return "".join(f"\n- `{one['name']}`: says yes to: {one['covers']}. Until {words.moment(one['ends_at'])}." for one in found) or "none"
 
 
 def _agents(db: Session, workspace_id: UUID) -> str:

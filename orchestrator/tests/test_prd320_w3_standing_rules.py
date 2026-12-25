@@ -2,17 +2,20 @@
 that has not made its change yet."""
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
 
+from modules.tools.discovery.handlers_workflows import WORKFLOW_HANDLERS
 from services.workflow_engine import answers, standing
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
+from services.workflow_engine.guide import guide
 from tests.helpers_prd320 import flow
 from tests.test_prd320_w1_routes import Site
 
@@ -172,7 +175,7 @@ def test_the_list_says_what_each_covers_and_who_turned_it_on(world):
     turn_on(world)
     with world.sessions() as db:
         [row] = standing.listed(db, world.id)
-        assert (row["covers"], row["turned_on_by"], row["reason"]) == ("Merge pull request any number in acme/shop", "Admin", "Small and safe")
+        assert (row["covers"], row["turned_on_by"], row["reason"]) == ("Merge a pull request, if repo is acme/shop. It does not look at number", "Admin", "Small and safe")
         assert {one["name"] for one in standing.can_be_covered(db, world.id)} >= {"test.merge", "github.merge"}
         assert "test.read" not in {one["name"] for one in standing.can_be_covered(db, world.id)}
 
@@ -191,6 +194,16 @@ def test_the_list_says_when_one_that_is_on_counts_for_nothing(world):
     world.role("admin", "editor")
     with world.sessions() as db:
         assert standing.listed(db, world.id)[0]["counts_for_nothing"] == standing.GIVER_MAY_NOT
+
+
+def test_auto_is_told_of_the_rules_that_are_on_and_what_to_say_when_it_names_no_workflow(world):
+    turn_on(world)
+    turn_off(world, turn_on(world, name="gone"))
+    world.save(flow(APPROVE % RULE + MERGE % "approve"))
+    with world.sessions() as db:
+        assert "- `small-fixes`: says yes to: Merge a pull request, if repo is acme/shop." in guide(db, world.id) and "`gone`" not in guide(db, world.id)
+        refused = asyncio.run(WORKFLOW_HANDLERS["platform_read_workflow"](db, world.id, {"part": "file"}))
+    assert refused["error"].startswith("Say which workflow, by its id or its name, in workflow_id. The workflows here:")
 
 
 def test_both_are_audited(world):

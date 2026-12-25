@@ -13,7 +13,7 @@ vi.mock('@/components/command-center/use-can-act', () => ({ useCanAct: () => tru
 const RULES: Rules = {
   may: true,
   rules: [
-    { id: 'r1', name: 'small-fixes', check: 'github.merge', covers: 'Merge pull request any number in acme/shop', reason: 'Small and safe', on: true, ends_at: '2027-01-24T10:00:00Z',
+    { id: 'r1', name: 'small-fixes', check: 'github.merge', covers: 'Merge a pull request, if repo is acme/shop. It does not look at number', reason: 'Small and safe', on: true, ends_at: '2027-01-24T10:00:00Z',
       turned_on_at: '2026-12-25T10:00:00Z', turned_on_by: 'Sam', counts_for_nothing: null, turned_off_at: null, turned_off_by: null },
     { id: 'r2', name: 'old', check: 'github.merge', covers: 'Merge', reason: 'Then', on: false, ends_at: '2027-01-24T10:00:00Z', turned_on_at: '2026-12-01T10:00:00Z', turned_on_by: 'Sam', counts_for_nothing: null,
       turned_off_at: '2026-12-02T10:00:00Z', turned_off_by: 'Kim' },
@@ -34,7 +34,7 @@ describe('Standing rules (PRD-320 US-304)', () => {
     answer(RULES)
     const { container } = show(<StandingRules />)
     await screen.findByText('small-fixes')
-    expect(container.textContent).toContain('Says yes to: Merge pull request any number in acme/shop')
+    expect(container.textContent).toContain('Says yes to: Merge a pull request, if repo is acme/shop. It does not look at number')
     expect(container.textContent).toContain('because: Small and safe')
     expect(container.textContent).toContain('Turned off by Kim')
     expect(screen.queryByRole('button', { name: 'Turn off old' })).toBeNull()
