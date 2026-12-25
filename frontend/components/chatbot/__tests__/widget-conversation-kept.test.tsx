@@ -5,6 +5,7 @@
  * The widget and the session store are real; the chat hook is a stand-in whose first reply names the chat on demand.
  */
 import React from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,7 +41,7 @@ const session = () => useChatSessionStore.getState().session
 const box = () => screen.findByPlaceholderText('Ask Auto anything...')
 
 async function openPanel() {
-  render(<AutoWidget currentPage="agents" />)
+  render(<QueryClientProvider client={new QueryClient()}><AutoWidget currentPage="agents" /></QueryClientProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Ask Auto' }))
   await screen.findByRole('tab', { name: 'Report Bug' })
 }

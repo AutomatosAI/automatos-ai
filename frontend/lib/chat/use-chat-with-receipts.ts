@@ -68,7 +68,7 @@ function useAskAgain({ messages, setMessages, sendMessage, isLoading }: Chat): (
     const turn = lastTurn(currentMessages)
     if (currentIsLoading || !turn) return
     currentSetMessages(turn.kept)
-    void currentSendMessage({ role: 'user', content: turn.content, parts: turn.parts })
+    void currentSendMessage({ role: 'user', content: turn.content, parts: turn.parts, askedAgain: turn.askedAgain })
   }, [])
 }
 

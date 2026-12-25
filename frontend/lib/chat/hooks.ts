@@ -12,6 +12,7 @@ import { completeRunningToolCalls, upsertTaskCard, upsertToolCall } from '@/lib/
 import { useAwaitedReply } from '@/lib/chat/awaited-reply'
 import { parseErrorFrame } from '@/lib/chat/errors'
 import { withoutNarration } from '@/lib/chat/narration'
+import type { AskedAgain } from '@/lib/chat/retry'
 import { reportedSessionRefusal } from '@/lib/enterprise/chat-refusal'
 import { generateUUID } from '@/lib/utils'
 import { toast } from 'sonner'
@@ -139,11 +140,12 @@ export function useChat({
           ? messageObj.parts
           : [{ type: 'text', text: messageObj.content || '' }]
 
-      const userMessage: ChatMessage = {
+      const userMessage: ChatMessage & AskedAgain = {
         id: generateUUID(),
         role: 'user',
         content: messageObj.content || '',
         parts: outgoingParts,
+        askedAgain: messageObj.askedAgain,
       }
 
       setMessages(prev => [...prev, userMessage])

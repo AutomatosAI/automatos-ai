@@ -18,6 +18,7 @@ import { AutoNowRail } from '@/components/chatbot/auto-now-rail'
 import { AutoNowPill } from '@/components/chatbot/auto-now-pill'
 import { useChatMission } from '@/components/chatbot/use-chat-mission'
 import { useShownConversation } from '@/components/chatbot/use-shown-conversation'
+import { useTabTitles } from '@/components/chatbot/use-tab-titles'
 import { autoThreadQueryKey } from '@/components/proactive/use-auto-thread'
 import { useAutoNowOpen } from '@/hooks/use-auto-now'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
@@ -29,7 +30,7 @@ import { useChatSessionHydration } from '@/hooks/use-chat-session'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useMissionStore } from '@/stores/mission-store'
 import { useChatSessionStore } from '@/stores/chat-session-store'
-import { getChat, getChatHistory } from '@/lib/chat/api'
+import { getChatHistory } from '@/lib/chat/api'
 import { sessionTabs } from '@/lib/chat/chat-session'
 import type { Chat as ChatType, ChatMessage } from '@/types'
 
@@ -38,21 +39,6 @@ export const dynamic = 'force-dynamic'
 
 const DRAFT_TITLE = 'New chat'
 const UNTITLED = 'Chat'
-/** How many recent conversations are asked for the titles of unnamed tabs. */
-const TITLE_CACHE_ROWS = 20
-
-/** These chats' titles: from the recent history, then one by one. A chat that cannot be read keeps the label 'Chat'. */
-async function titlesOf(chatIds: string[]): Promise<Record<string, string>> {
-  const recent = await getChatHistory(TITLE_CACHE_ROWS).catch(() => [])
-  const known = new Map(recent.map((row) => [row.id, row.title]))
-  const pairs = await Promise.all(
-    chatIds.map(async (id) => {
-      const title = known.get(id) ?? (await getChat(id).catch(() => null))?.title
-      return title ? [[id, title] as const] : []
-    }),
-  )
-  return Object.fromEntries(pairs.flat())
-}
 
 function tellChatIsGone() {
   toast.error('That chat is no longer available')
@@ -103,7 +89,6 @@ export default function ChatPage() {
   const newDraft = useChatSessionStore((s) => s.newDraft)
   const closeTab = useChatSessionStore((s) => s.closeTab)
   const closeDraft = useChatSessionStore((s) => s.closeDraft)
-  const setTitles = useChatSessionStore((s) => s.setTitles)
   const resetAgentLink = useResetAgentLink()
 
   // The message box asks whether the chat is Auto's own thread: the chat read here answers it.
@@ -120,6 +105,7 @@ export default function ChatPage() {
     onGone: tellChatIsGone,
   })
   useChatMission(view)
+  useTabTitles(hydrated)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   // PRD-244 D5: the "Auto now" aside of the Classic layout (the Studio shell
   // carries the same rail); persisted per browser, off on phones.
@@ -177,19 +163,6 @@ export default function ChatPage() {
       cancelled = true
     }
   }, [hydrated, chatIdParam, session.openChatIds.length, session.draftOpen, openChat, newDraft])
-
-  // Tab labels: fill any open tab that has none stored. The chat on screen names its own.
-  const unnamedKey = session.openChatIds.filter((id) => !session.titles[id] && id !== session.activeChatId).join(',')
-  useEffect(() => {
-    if (!hydrated || !unnamedKey) return
-    let cancelled = false
-    void titlesOf(unnamedKey.split(',')).then((titles) => {
-      if (!cancelled) setTitles(titles)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [hydrated, unnamedKey, setTitles])
 
   // Handle selecting a chat from the history panel (messages already fetched).
   const handleChatSelect = useCallback(

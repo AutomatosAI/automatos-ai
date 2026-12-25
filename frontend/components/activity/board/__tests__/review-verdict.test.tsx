@@ -74,6 +74,18 @@ describe('Approve', () => {
     expect(approveEffect({ type: 'create_blog', topic: 'Oat milk' })).toBe('Approving starts a blog post on "Oat milk".')
   })
 
+  it('waits until the result is on screen, and says so; Reject does not', () => {
+    const { rerender } = render(<ReviewVerdict task={ticket({ has_result: true })} onDecided={vi.fn()} />)
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    expect(approve).toBeDisabled()
+    expect(approve).toHaveAccessibleDescription('You can approve it once the result has loaded.')
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled()
+
+    rerender(<ReviewVerdict task={ticket({ has_result: true, result: 'Dear guest' })} onDecided={vi.fn()} />)
+    expect(approve).toBeEnabled()
+    expect(approve).toHaveAccessibleDescription('Approving marks the ticket done. Nothing else runs.')
+  })
+
   it('is one click without a note, and confirms what happened', () => {
     const onDecided = vi.fn()
     verdict.approve.mutate.mockImplementation((_vars, opts) => opts.onSuccess({ action_result: null }))

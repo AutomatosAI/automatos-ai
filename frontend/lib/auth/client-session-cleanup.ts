@@ -18,6 +18,7 @@ export function resetNonQueryWorkspaceStores(): void {
   wsStore.clearContext()
   const missionStore = useMissionStore.getState()
   missionStore.setActivePlanningMissionId(null)
+  missionStore.forgetChatMissions()
   missionStore.setSelectedTaskId(null)
   missionStore.clearTaskFeedback()
 }

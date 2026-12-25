@@ -28,6 +28,7 @@ import { ticketCalled } from '@/lib/ticket-number'
 import type { BoardTask } from '@/types/board'
 import { approvalIdentity } from '@/lib/ticket-pull-request'
 import { approveEffect, approvedMessage } from './approval-effect'
+import { APPROVE_WAITS, awaitsResult } from './awaited-result'
 
 // The API's own bounds (api/board_tasks.py): a reject note is read by a model,
 // an approve note on a card.
@@ -51,6 +52,7 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
   const reject = useRejectTask()
   const action = task.planning_data?.approval_action
   const busy = approve.isLoading || reject.isLoading
+  const unseen = awaitsResult(task)
   const note = text.trim()
   const agent = task.assignee?.agent_name ?? 'the agent'
 
@@ -94,7 +96,7 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
       {mode !== 'reject' && (
         <p id={effectId} className="text-xs text-muted-foreground" data-testid="approve-effect">
           <CheckCircle2 className="inline w-3.5 h-3.5 mr-1 text-primary align-[-2px]" />
-          {approveEffect(action)}
+          {unseen ? APPROVE_WAITS : approveEffect(action)}
         </p>
       )}
 
@@ -117,7 +119,7 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
             <AlertCircle className="w-4 h-4 mr-2" /> {REJECT}
           </Button>
         ) : (
-          <Button className={VERDICT_BUTTON} disabled={busy} onClick={approveNow} aria-describedby={effectId}>
+          <Button className={VERDICT_BUTTON} disabled={busy || unseen} onClick={approveNow} aria-describedby={effectId}>
             <CheckCircle2 className="w-4 h-4 mr-2" /> {APPROVE}
           </Button>
         )}

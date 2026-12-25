@@ -80,7 +80,8 @@ export function useAssignableAgents() {
 }
 
 /**
- * One agent. Not polled: every change made here invalidates it, and coming back to the window reads a stale one again.
+ * One agent. Not polled: every change made here invalidates it, so does the end of a turn in Auto's floating panel, and
+ * coming back to the window reads a stale one again.
  * Opening its page always reads it, showing the kept one meanwhile: it may have changed elsewhere (switching a module
  * off pauses the module's agents).
  */
