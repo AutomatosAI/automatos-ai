@@ -45,7 +45,7 @@ def board(db_session, seed_workspace, monkeypatch):
     ticket("Rota", "inbox", agent=clerk)
     ticket("Elsewhere", "done", workspace_id=other)
     asked: list = []
-    monkeypatch.setattr(board_waiting, "whats_waiting", lambda _db, _ws: asked.append(1) or {"total": 1})
+    monkeypatch.setattr(board_waiting, "whats_waiting", lambda _db, _ws, person=None: asked.append(1) or {"total": 1})
     monkeypatch.setattr(ha, "_scheduled", _nothing_scheduled)
     return NS(db=db_session, ws=ws, failed=failed, asked=asked)
 

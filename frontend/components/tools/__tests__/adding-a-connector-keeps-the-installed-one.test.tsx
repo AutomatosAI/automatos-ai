@@ -62,7 +62,9 @@ describe('Adding a connector', () => {
     act(() => connectors.current.setSelectedCredId('1'))
     await act(async () => { await connectors.current.handleInstall() })
 
-    expect(put).toHaveBeenCalledWith('/api/partner-packs/invoices', { pack: { name: 'invoices' }, credential_id: 1, agents: [] })
+    expect(put).toHaveBeenCalledWith('/api/partner-packs/invoices', {
+      pack: { name: 'invoices' }, credential_id: 1, agents: [], workflows: false,
+    })
   })
 
   it('still saves an edit of the installed connector', async () => {
@@ -70,6 +72,8 @@ describe('Adding a connector', () => {
     act(() => connectors.current.startEdit(installed))
     await act(async () => { await connectors.current.handleInstall() })
 
-    expect(put).toHaveBeenCalledWith('/api/partner-packs/orders', { pack: { name: 'orders' }, credential_id: 1, agents: [1, 2] })
+    expect(put).toHaveBeenCalledWith('/api/partner-packs/orders', {
+      pack: { name: 'orders' }, credential_id: 1, agents: [1, 2], workflows: false,
+    })
   })
 })
