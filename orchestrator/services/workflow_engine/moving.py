@@ -17,14 +17,17 @@ from core.models.workflow_definitions import WorkflowRun
 from services.workflow_engine import cards, journal
 from services.workflow_engine.checks import Call, Check, checks_to_read
 from services.workflow_engine.format.graph import Graph, changes
-from services.workflow_engine.format.spec import Body, Step
-from services.workflow_engine.format.values import fill
+from services.workflow_engine.format.spec import ITEM, Body, Step
+from services.workflow_engine.format.values import fill, in_text
 from services.workflow_engine.people import Members, members_of
 
 
 # How long after its time limit a call still counts as being made. After that, whoever made it is taken for dead.
 LATE = timedelta(seconds=30)
 ASK_AFTER_A_PART = 20
+# Between a step and the number of its copy. No name in a file has it.
+COPY = "."
+OF_THE_WHOLE = ("for_each", "at_once", "may_fail", "when", "after")
 
 
 class StepFailed(RuntimeError):
@@ -88,7 +91,24 @@ class Moving:
         return members_of(self.db, self.run.workspace_id)
 
     def step(self, step_id: str) -> Step:
-        return self.graph.steps[step_id]
+        """A step of the file, or one copy of a step that is done for each thing in a list (``each``)."""
+        name, _, number = step_id.partition(COPY)
+        found = self.graph.steps[name]
+        if not number:
+            return found
+        copy = {word: value for word, value in found.items() if word not in OF_THE_WHOLE}
+        return {**copy, "id": step_id, "title": f"{found['title']}: {in_text(self._item(step_id))}"}
+
+    def copies(self, step_id: str) -> List[str]:
+        return [f"{step_id}{COPY}{number}" for number in range(len(self.entry(step_id).get("items", ())))]
+
+    def all_steps(self) -> List[str]:
+        """Each step, and after it each copy that has begun."""
+        return [each for one in self.graph.order for each in (one, *(copy for copy in self.copies(one) if copy in journal.steps(self.run)))]
+
+    def _item(self, step_id: str) -> Any:
+        name, _, number = step_id.partition(COPY)
+        return self.entry(name)["items"][int(number)]
 
     def entry(self, step_id: str) -> journal.Entry:
         return journal.entry(self.run, step_id)
@@ -112,11 +132,12 @@ class Moving:
 
     def facts(self) -> Mapping[str, Any]:
         """What the run knows by now: its facts, and what each step gave."""
-        gave = {one: entry["gave"] for one, entry in journal.steps(self.run).items() if "gave" in entry}
+        gave = {one: entry["gave"] for one, entry in journal.steps(self.run).items() if "gave" in entry and COPY not in one}
         return {**self.run.facts, "about": self.run.about, **gave}
 
-    def filled(self, value: Any) -> Any:
-        return fill(value, self.facts())
+    def filled(self, value: Any, for_step: str = "") -> Any:
+        """``for_step``: whose value it is. A copy of a step knows the thing that it is for."""
+        return fill(value, {**self.facts(), ITEM: self._item(for_step)} if COPY in for_step else self.facts())
 
     def patience(self, since: Optional[str]) -> float:
         """How long to leave something that waits before it is asked about again: the longer it has waited, the longer."""

@@ -30,6 +30,7 @@ from services.workflow_engine.picture.say import Say, kind_in_words
 
 View = Dict[str, Any]
 # What a step's entry shows as it is. The rest of an entry is the engine's own.
+ITEMS_SHOWN = 50
 _ENTRY = ("state", "began", "ended", "why", "since", "stuck", "error", "again_at")
 
 
@@ -200,7 +201,16 @@ class _Run:
     def _step(self, one: str) -> View:
         entry = self.moving.entry(one)
         return {**{name: entry[name] for name in _ENTRY if name in entry}, "by": self._by(one, entry), "found": self._found(one),
-                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one))}
+                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one)),
+                "items": self._items(one, entry) if "items" in entry else None}
+
+    def _items(self, one: str, entry: Mapping[str, Any]) -> View:
+        """How far a step is that is done once for each thing in a list. Those that failed or wait come first, and say why."""
+        copies = [(number, self.moving.entry(copy)) for number, copy in enumerate(self.moving.copies(one))]
+        rows = [{"item": in_text(entry["items"][number]), "state": copy.get("state"), "why": copy.get("why")} for number, copy in copies]
+        order = {journal.FAILED: 0, journal.WAITING: 1, journal.WORKING: 2, journal.STOPPED: 3, None: 5}
+        return {"of": len(rows), "done": sum(row["state"] == journal.DONE for row in rows), "failed": sum(row["state"] == journal.FAILED for row in rows),
+                "rows": sorted(rows, key=lambda row: order.get(row["state"], 4))[:ITEMS_SHOWN]}
 
     def _tickets(self, step: Step) -> List[View]:
         """What each ticket of an approval said last, and what it is short of. And each standing rule, while it is asked for."""
@@ -226,6 +236,8 @@ class _Run:
         """What a check, an agent or a person answered. An approval has its own list, and a wait finds nothing."""
         step, entry = self.moving.step(one), self.moving.entry(one)
         if "approval" in step or "wait" in step:
+            return []
+        if "items" in entry:  # each has a row of its own
             return []
         if entry.get("missed"):
             nobody = words.listed([words.all_of(source) for source in entry["missed"]])

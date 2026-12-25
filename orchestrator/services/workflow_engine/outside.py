@@ -76,7 +76,7 @@ def settle(moving: Moving) -> None:
 def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *, only_ask: bool = False) -> None:
     token, now = uuid4().hex, moving.now
     by = moving.entry(step["id"]).get("acts_for")
-    call = Call(moving.run.workspace_id, moving.run.id, step["id"], moving.filled(step.get("with", {})), by)
+    call = Call(moving.run.workspace_id, moving.run.id, step["id"], moving.filled(step.get("with", {}), step["id"]), by)
     until = now + timedelta(seconds=check.timeout_seconds) + LATE
     moving.write(step["id"], state=journal.WORKING, began=entry.get("began") or now.isoformat(), why=None, since=None,
                  stuck=None, again_at=None, did_not_happen=None, call={"token": token, "until": until.isoformat(), "started": now.isoformat(),

@@ -46,6 +46,8 @@ steps:
 - `wait`: `{for: 4h}` or `{until: "${opens}", no_later_than: "${closes}"}`.
 - `tell` with `says`: a message to these people. The run does not wait.
 
+**Once for each thing in a list:** give an `agent` or a `check` step `for_each: "${build.files}"`, or a list written in the file, and use `${item}` in it, or `${item.name}` when each thing has parts. `at_once: 5` is how many go at a time. A step that changes something outside cannot have it. Later steps use `<id>.answers` (a list with `item` and what the step gives for it), `<id>.done`, `<id>.not-done`, and with `may_fail: true` also `<id>.failed` and `<id>.error`. Without `may_fail`, one that fails makes the step fail, after the others are done.
+
 **People** are `role:owner`, `role:admin`, `role:editor`, `role:viewer` (each means that role or higher), or `person:` and an email, or `group:` and the name of a group of the organisation's sign-in, such as `"group:Release managers"`. Write a group's name exactly as the person gives it, and ask for it if they have not.
 
 **A branch** is a step with `when`: `{fact: review.risk, in: [high]}`. Compare with in, not_in, over, under, at_least, at_most or empty (true or false), or put rules in `{all: [...]}` or `{any: [...]}`.

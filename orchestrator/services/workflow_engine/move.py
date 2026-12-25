@@ -21,7 +21,7 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from modules.coordination.limit_pause import pause_at_limit
 from services.budgets.holds import limit_reached
-from services.workflow_engine import agents, approvals, ends, journal, notices, outside, reads, store, tell, words, work
+from services.workflow_engine import agents, approvals, each, ends, journal, notices, outside, reads, store, tell, words, work
 from services.workflow_engine.calls import Outcome
 from services.workflow_engine.format import BadWorkflow, kinds, rules
 from services.workflow_engine.format.spec import Body, Step, kind_of
@@ -217,7 +217,8 @@ def _step(moving: Moving, step: Step) -> None:
     if state is None and _is_off(moving, step):
         return
     try:
-        _GO[kind_of(step)](moving, step)
+        how = _GO[kind_of(step)]
+        each.go(moving, step, how) if "for_each" in step else how(moving, step)
     except StepFailed as problem:
         moving.fails(step["id"], str(problem))
 

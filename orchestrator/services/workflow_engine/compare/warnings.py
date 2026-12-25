@@ -370,7 +370,8 @@ def _with_something_else(two: Two, one: str) -> Iterator[str]:
     was, now = (paths.graph.steps[one].get("with", {}) for paths in (two.old, two.new))
     title = two.say_new.title(one)
     if not changes(two.new.graph.steps[one], two.new.catalogue):
-        if was != now and any(one in two.new.graph.before(other) for other in two.new.graph.order):
+        gone_through = (paths.graph.steps[one].get("for_each") for paths in (two.old, two.new))
+        if (was != now or next(gone_through) != next(gone_through)) and any(one in two.new.graph.before(other) for other in two.new.graph.order):
             yield f"{title} looks at something else than before"
         return
     uses = set(references(now))

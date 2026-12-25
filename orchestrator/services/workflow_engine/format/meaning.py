@@ -8,7 +8,7 @@ from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
 from services.workflow_engine.format.graph import Graph, changes, signed
-from services.workflow_engine.format.spec import REF, Body, Catalogue, Step
+from services.workflow_engine.format.spec import ITEM, REF, RESERVED, Body, Catalogue, Step
 
 
 def references(value: Any, path: Path = ()) -> Iterator[Tuple[Path, str]]:
@@ -37,7 +37,10 @@ FAILED = {"failed": kinds.YES_NO, "error": kinds.TEXT}
 
 def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
     """What a step leaves for the steps after it, and the kind of each part. After a check that may fail, the only thing
-    that is sure to be there is whether it did."""
+    that is sure to be there is whether it did. One that is done for each thing in a list gives the answers of all that were done."""
+    if "for_each" in step:
+        one = {word: value for word, value in step.items() if word not in ("for_each", "may_fail")}
+        return {"answers": {kinds.LIST_OF: {ITEM: kinds.TEXT, **gives(one, catalogue)}}, "done": kinds.NUMBER, "not-done": kinds.NUMBER, **FAILED}
     if step.get("may_fail"):
         return dict(FAILED)
     if "check" in step:
@@ -61,6 +64,19 @@ def kind_at(body: Body, graph: Graph, catalogue: Catalogue, name: str, where: st
     else:
         kind = kinds.TEXT if first == "about" else body["facts"][first]
     return kinds.part_of(kind, rest, where, path)
+
+
+def kind_of_item(body: Body, graph: Graph, catalogue: Catalogue, step: Step, where: str = "", path: Path = ()) -> Any:
+    """What each thing is that a step is done for."""
+    given = step["for_each"]
+    if isinstance(given, list):
+        kind = kinds.NUMBER if isinstance(given[0], (int, float)) else kinds.TEXT
+        kinds.fit(given, {kinds.LIST_OF: kind}, f"{where}: for_each", path)
+        return kind
+    kind = kind_at(body, graph, catalogue, given[2:-1], where, path)
+    if not isinstance(kind, dict) or kinds.LIST_OF not in kind:
+        raise WrongType(f"{where}: for_each needs a list, and {given} is {kinds.said(kind)}", path)
+    return kind[kinds.LIST_OF]
 
 
 def check_meaning(body: Body, catalogue: Catalogue) -> None:
@@ -90,6 +106,8 @@ class _Step:
     def check(self) -> None:
         for path, name in used_by(self.step):
             self._known(name, (*self.path, *path))
+        if "for_each" in self.step:
+            self._each()
         if "when" in self.step:
             rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
         if "check" in self.step:
@@ -105,17 +123,35 @@ class _Step:
 
     def _known(self, name: str, path: Path) -> None:
         first = name.split(".")[0]
+        if first == ITEM and "for_each" not in self.step:
+            raise Fault(f"{self.where} uses {name}, and only a step with for_each has one", path)
         if first in self.graph.steps:
             if first not in self.graph.before(self.step["id"]):
                 raise Fault(f"{self.where} uses {name}, and {first} does not come before it", path)
             if not self.graph.surely_ran(self.step["id"], first):
                 raise Fault(f"{self.where} uses {name}, and {first} may have been skipped", path)
-        elif first != "about" and first not in self.body["facts"]:
+        elif first not in RESERVED and first not in self.body["facts"]:
             raise Fault(f"{self.where} uses {name}, and nothing gives it", path)
         self._kind_at(name, path)
 
     def _kind_at(self, name: str, path: Path) -> Any:
+        first, *rest = name.split(".")
+        if first == ITEM:
+            return kinds.part_of(self._item(), rest, self.where, path)
         return kind_at(self.body, self.graph, self.catalogue, name, self.where, path)
+
+    def _item(self) -> Any:
+        return kind_of_item(self.body, self.graph, self.catalogue, self.step, self.where, (*self.path, "for_each"))
+
+    def _each(self) -> None:
+        """It is done many times with nobody asked in between, so it changes nothing outside."""
+        self._item()
+        if changes(self.step, self.catalogue):
+            raise Fault(f"{self.where}: {self.step['check']} changes something outside, so it cannot be done for_each. People have to see each "
+                        "change that they approve", (*self.path, "for_each"))
+        for path, name in used_by({word: self.step[word] for word in ("for_each", "when") if word in self.step}):
+            if name.split(".")[0] == ITEM:
+                raise Fault(f"{self.where}: {path[0]} cannot use {ITEM}, which is one thing of the list", (*self.path, *path))
 
     def _tickets(self) -> None:
         for ask in tickets_of(self.step["approval"]):

@@ -19,11 +19,12 @@ from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit, in_words
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.marks import ACTOR, STEP_KEY
-from services.workflow_engine.moving import Moving
+from services.workflow_engine.moving import COPY, Moving
 
 ACTIVE = "active"
 # How often an agent is asked again when its answer does not have the parts the file asks for.
 TRIES = 3
+TITLE_CHARS = 500
 ANSWER = "\n\nEnd your answer with one JSON object that has exactly these parts, and nothing after it: {parts}"
 AGAIN = "\n\nYour last answer could not be used: {why}"
 
@@ -53,8 +54,17 @@ def cannot_take_a_step(agent: Optional[Agent], name: str) -> Optional[str]:
     return None
 
 
+def _named(step: Step) -> str:
+    """The step in the file. ``step`` may be one of its copies."""
+    return step["id"].partition(COPY)[0]
+
+
+def agent_of(moving: Moving, step: Step) -> int:
+    return moving.run.agents[_named(step)]
+
+
 def _why_not(moving: Moving, step: Step) -> Optional[str]:
-    agent = moving.db.get(Agent, moving.run.agents[step["id"]], populate_existing=True)
+    agent = moving.db.get(Agent, agent_of(moving, step), populate_existing=True)
     return cannot_take_a_step(agent, step["agent"])
 
 
@@ -63,13 +73,13 @@ def _task(db: Session, task_id: Optional[str]) -> Optional[OrchestrationTask]:
 
 
 def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
-    agent = moving.run.agents[step["id"]]
+    agent = agent_of(moving, step)
     if why := _why_not(moving, step):
         moving.waits(step["id"], why, stuck=True)
         return
     task = OrchestrationTask(
-        run_id=moving.mission.id, title=step["title"], description=_brief(moving, step, problem), agent_role=step["agent"],
-        task_type=TaskType.LLM_GENERATION.value, sequence_number=moving.graph.order.index(step["id"]) + 1,
+        run_id=moving.mission.id, title=step["title"][:TITLE_CHARS], description=_brief(moving, step, problem), agent_role=step["agent"],
+        task_type=TaskType.LLM_GENERATION.value, sequence_number=moving.graph.order.index(_named(step)) + 1,
         state=TaskState.PENDING.value, state_type="initial",
         input_context={"pinned_agent_id": agent, STEP_KEY: step["id"]})
     moving.db.add(task)
@@ -83,7 +93,7 @@ def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
 
 
 def _brief(moving: Moving, step: Step, problem: Optional[str]) -> str:
-    brief = moving.filled(step["does"])
+    brief = moving.filled(step["does"], step["id"])
     if "gives" in step:
         brief += ANSWER.format(parts=in_words(step["gives"]))
     return brief + AGAIN.format(why=problem) if problem else brief

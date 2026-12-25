@@ -12,11 +12,12 @@ from services.workflow_engine.format.asks import asks, rules_of, tickets_of
 from services.workflow_engine.format.graph import changes, signed
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
 from services.workflow_engine.format.meaning import used_by
-from services.workflow_engine.format.spec import LENGTH, REF, RESERVED, Body, Catalogue, Step
+from services.workflow_engine.format.spec import AT_ONCE, ITEM, LENGTH, REF, RESERVED, Body, Catalogue, Step
 
 WHO, DOES, WITH, GIVES, WHEN, YES, RULE, ACTS, DANGER = "who", "does", "with", "gives", "when", "yes", "rule", "acts", "danger"
 _COMPARED = {"over": "more than", "under": "less than", "at_least": "at least", "at_most": "at most"}
 # Around the name of a fact, inside a sentence. Neither can be in a file's text by then: ``_clean`` takes them out.
+ONE_OF_THEM = "each one"
 _OPEN, _CLOSE = "\x02", "\x03"
 _NAMED = re.compile(f"{_OPEN}([^{_CLOSE}]*){_CLOSE}")
 
@@ -86,7 +87,7 @@ class Say:
     def lines(self, step: Step) -> List[Line]:
         kinds = (("agent", self._agent), ("people", self._people), ("check", self._check), ("approval", self._approval),
                  ("wait", self._wait), ("tell", self._tell))
-        said = [*self._when(step), *(line for kind, lines in kinds if kind in step for line in lines(step)), *self._acts(step)]
+        said = [*self._when(step), *self._each(step), *(line for kind, lines in kinds if kind in step for line in lines(step)), *self._acts(step)]
         return [{"sort": sort, "parts": _parts(sentence)} for sort, sentence in said]
 
     # --- names
@@ -107,6 +108,8 @@ class Say:
     def _fact(self, path: str) -> str:
         if path == RESERVED[0]:
             return "what this run is about"
+        if path.split(".")[0] == ITEM:
+            return self._label(path) if "." in path else ONE_OF_THEM
         source = f" (from “{self._titles[path.split('.')[0]]}”)" if path in self._alike else ""
         return self._label(path) + source
 
@@ -166,6 +169,12 @@ class Say:
             return f"{fact} is {'not ' if word == 'not_in' else ''}{words.listed([_said(one) for one in want], 'or')}"
         return f"{fact} is {_COMPARED[word]} {_said(want)}"
 
+    def _each(self, step: Step) -> Iterator[Tuple[str, str]]:
+        if "for_each" in step:
+            yield RULE, f"Done once for each of {self._fill(step['for_each'])}, at most {step.get('at_once', AT_ONCE)} at a time"
+            yield RULE, "One that fails does not hold up the others. " + (
+                "The run goes on, and says which failed" if step.get("may_fail") else "If any fails, the step fails at the end, and says which")
+
     def _agent(self, step: Step) -> Iterator[Tuple[str, str]]:
         yield WHO, f"AI agent: {_clean(step['agent'])}"
         yield DOES, self._fill(step["does"])
@@ -193,7 +202,7 @@ class Say:
             yield RULE, f"Asks again until {self._answers(step['until'])}. Gives up after {patience}"
         if "expect" in step:
             yield RULE, f"Fails unless {self._answers(step['expect'])}"
-        if step.get("may_fail"):
+        if step.get("may_fail") and "for_each" not in step:
             yield RULE, "If it fails, the run goes on"
 
     def _approval(self, step: Step) -> Iterator[Tuple[str, str]]:

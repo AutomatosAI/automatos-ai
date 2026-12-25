@@ -47,7 +47,7 @@ def told(monkeypatch):
 
 def test_a_slow_agent_and_a_check_that_never_answers_hold_up_nobody(world, told, monkeypatch):
     """One run has its agent at work and one has a call that hangs. A third moves within two ticks at each step."""
-    async def forever():
+    async def forever(_call):
         await asyncio.sleep(3600)
         return PASSED
 

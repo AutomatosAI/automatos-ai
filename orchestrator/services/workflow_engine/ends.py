@@ -22,7 +22,7 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
         if claim.read is None:
             moving.write(claim.call.step, call=None, unsettled=claim.only_ask or None)
     moving.claims.clear()
-    for step_id in moving.graph.order:
+    for step_id in moving.all_steps():
         entry = moving.entry(step_id)
         if entry.get("unsettled") and entry.get("state") not in journal.OVER:
             moving.write(step_id, state=journal.WORKING, asked=None, since=None, stuck=None, again_at=None)

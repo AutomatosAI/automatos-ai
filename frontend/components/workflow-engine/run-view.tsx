@@ -15,6 +15,7 @@ import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
 import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime } from './say'
+import { Items } from './step-items'
 import { Tickets } from './tickets'
 import { Values } from './values'
 
@@ -45,6 +46,7 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
       {step.error && <p className="break-words text-foreground">Its last error: {step.error}</p>}
       {step.by && step.state === 'done' && <p className="text-muted-foreground">Done by {step.by}{step.ended && `, ${sayTime(step.ended)}`}</p>}
       <Values values={step.found} />
+      <Items items={step.items} />
       <Tickets tickets={step.tickets} />
       <Approvals step={step} run={run} />
     </div>

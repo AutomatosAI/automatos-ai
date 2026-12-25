@@ -182,6 +182,13 @@ export interface TicketSaid {
   found: Value[]
 }
 
+export interface StepItems {
+  of: number
+  done: number
+  failed: number
+  rows: Array<{ item: string; state: StepState | null; why: string | null }>
+}
+
 export interface RunStep {
   /** Absent: the step has not begun. */
   state?: StepState
@@ -193,6 +200,8 @@ export interface RunStep {
   error?: string
   by: string | null
   found: Value[]
+  /** A step that is done once for each thing in a list: how far it is. Those that failed or wait are first in the rows. */
+  items: StepItems | null
   /** Each ticket that an approval waits for, as it was read last. */
   tickets: TicketSaid[]
   approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean; taken_back: { by: string; at: string } | null }>

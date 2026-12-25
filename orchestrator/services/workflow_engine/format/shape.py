@@ -8,7 +8,7 @@ from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, rules_of, tickets_of
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, NAME, NEEDS, REF, RESERVED,
+    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
     ROLES, SOURCES, TOP, WAIT, Body, Step,
 )
 
@@ -80,7 +80,24 @@ def _step(step: Step, path: Path) -> None:
     for field in FLAGS:
         if field in step and step[field] is not True:
             raise Fault(f"{where}: {field} is true, or is left out", (*path, field))
+    _each(step, where, path)
     _KIND_CHECKS[kind](step, where, path)
+
+
+def _each(step: Step, where: str, path: Path) -> None:
+    if "for_each" in step:
+        given = step["for_each"]
+        written = isinstance(given, list) and given and all(isinstance(one, (str, int, float)) and not isinstance(one, bool) for one in given)
+        if not (written or isinstance(given, str) and REF.fullmatch(given)):
+            raise Fault(f"{where}: for_each is a list that the run knows, such as ${{build.files}}, or a list of words or numbers", (*path, "for_each"))
+        if len(given) > MAX_ITEMS and written:
+            raise Fault(f"{where}: for_each has at most {MAX_ITEMS} in its list", (*path, "for_each"))
+    for word in ("at_once", *(("may_fail",) if "agent" in step else ())):
+        if word in step and "for_each" not in step:
+            raise Fault(f"{where}: {word} goes with for_each", (*path, word))
+    at_once = step.get("at_once", 1)
+    if type(at_once) is not int or not 1 <= at_once <= MOST_AT_ONCE:
+        raise Fault(f"{where}: at_once is a number from 1 to {MOST_AT_ONCE}", (*path, "at_once"))
 
 
 def _after(step: Step, where: str, path: Path) -> None:
