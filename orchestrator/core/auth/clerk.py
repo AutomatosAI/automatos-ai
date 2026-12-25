@@ -12,6 +12,7 @@ left out of it (``core/auth/clerk_mobile_template.py``, PRD-266 US-020).
 
 from typing import Optional, Dict, Any
 import jwt
+from fastapi import HTTPException, status
 from jwt import PyJWKClient
 import logging
 from functools import lru_cache
@@ -31,6 +32,15 @@ logger = logging.getLogger(__name__)
 CLERK_SIGN_INS = frozenset({editions.SIGN_IN_CLERK, editions.SIGN_IN_NONE})
 
 CLERK_NOT_USED = "This install does not sign people in with Clerk, so it does not call Clerk."
+
+# How far this server's clock and Clerk's may differ when a token's times are read: a token
+# made a moment ago must not be "not yet valid" here, nor one still good at Clerk "expired".
+TOKEN_CLOCK_LEEWAY_SECONDS = 5
+
+# Clerk's signing keys could not be fetched, so no token can be checked: the token is not at
+# fault, and the caller is told to ask again rather than to sign in again.
+SIGN_IN_CHECK_UNAVAILABLE = "Sign-in can't be checked right now. Try again in a moment."
+KEYS_RETRY_AFTER_SECONDS = 5
 
 
 class ClerkNotUsed(ValueError):
@@ -125,6 +135,10 @@ class ClerkAuth:
         Returns:
             Dict with claims if valid, None if invalid or expired, and None on an
             install that does not sign people in with Clerk (``CLERK_SIGN_INS``)
+
+        Raises:
+            HTTPException: 503 with ``Retry-After`` when Clerk's signing keys cannot be
+                fetched, so the token can be neither accepted nor refused
         """
         if not clerk_in_use():
             logger.warning("Clerk token refused: this install does not sign people in with Clerk")
@@ -145,6 +159,7 @@ class ClerkAuth:
                 signing_key.key,
                 algorithms=["RS256"],
                 audience=audience,
+                leeway=TOKEN_CLOCK_LEEWAY_SECONDS,
                 options={
                     "verify_aud": bool(audience),
                     "verify_exp": True,
@@ -164,6 +179,13 @@ class ClerkAuth:
         except jwt.InvalidTokenError as e:
             logger.debug(f"Invalid token: {e}")
             return None
+        except (jwt.PyJWKClientConnectionError, OSError) as e:
+            logger.error("Clerk's signing keys could not be fetched: %s", e)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=SIGN_IN_CHECK_UNAVAILABLE,
+                headers={"Retry-After": str(KEYS_RETRY_AFTER_SECONDS)},
+            ) from e
         except Exception as e:
             logger.error(f"Token verification error: {e}")
             return None
