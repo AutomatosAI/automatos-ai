@@ -28,11 +28,11 @@ from services.workflow_engine.start import Because, CannotStart, Starter, start
 logger = logging.getLogger(__name__)
 
 AN_HOUR = timedelta(hours=1)
-LOST, LOST_KEPT, LOST_SHOWN = "lost", timedelta(days=7), 20
+LOST_SHOWN = 20
 LOOK_EVERY = timedelta(seconds=60)  # so that a version saved since counts from the next minute
 TICKETS_EVERY = timedelta(seconds=15)
 AFTER_A_FAULT = timedelta(minutes=5)
-NOT_AGAIN = "It is not tried again by itself. Move the ticket out of the column and back, or start the workflow by hand."
+NOT_AGAIN = "It is not tried again by itself. Move the ticket out of the column and back, or start the workflow by hand. This line stays for 7 days, also after a start by hand."
 BROKE = "Something is wrong here that is not in the workflow, so it could not start. It is tried again every few minutes. The server's log says more."
 TOO_MANY = "It started {many} runs in the last hour, which is the most that one workflow may start by itself. It goes on when there is room."
 
@@ -68,11 +68,13 @@ def look(db: Session, start_id: UUID, now: Optional[datetime] = None) -> List[UU
         one.problems.append(why)
         row.looked_at, row.look_again_at = one.now, one.now + LOOK_EVERY  # what it missed while it could not start is not made up for
         if one.starts["by"] == starting.TICKET:
-            row.seen = {**by_itself.seen(db, row.workspace_id, one.starts["column"]), LOST: row.seen.get(LOST, [])}
+            row.seen = {**by_itself.seen(db, row.workspace_id, one.starts["column"]), by_itself.LOST: row.seen.get(by_itself.LOST, [])}
     elif row.sort == starting.SCHEDULE:
         _by_time(one)
     else:
         _by_ticket(one)
+    if row.problem == BROKE:  # this look went through
+        row.problem = row.problem_at = None
     say(db, row, found, one.problems, one.started, one.now, lost=[lost["why"] for lost in one.lost])
     db.commit()
     return one.started
@@ -127,16 +129,11 @@ def _by_ticket(one: _Look) -> None:
             else:
                 one.lost.append({"ticket": ticket_id, "at": one.now.isoformat(), "why": f"Ticket {knows['id']}: {why} {NOT_AGAIN}"})
     again = {*started, *(lost["ticket"] for lost in one.lost)}
-    lost = [*(lost for lost in still_lost(one.row, one.now) if lost["ticket"] not in again), *one.lost][-LOST_SHOWN:]
-    now_seen = {**here, "tickets": [ticket for ticket in here["tickets"] if ticket not in left], LOST: lost}
+    lost = [*(lost for lost in by_itself.still_lost(one.row, one.now) if lost["ticket"] not in again), *one.lost][-LOST_SHOWN:]
+    now_seen = {**here, "tickets": [ticket for ticket in here["tickets"] if ticket not in left], by_itself.LOST: lost}
     if now_seen != before:
         one.row.seen = now_seen
     one.row.looked_at, one.row.look_again_at = one.now, one.now + TICKETS_EVERY
-
-
-def still_lost(row: WorkflowStart, now: datetime) -> List[Mapping[str, Any]]:
-    """The tickets whose run could not start, the latest last. Their work is not done, whatever another ticket's run did since."""
-    return [lost for lost in row.seen.get(LOST, []) if datetime.fromisoformat(lost["at"]) > now - LOST_KEPT]
 
 
 def _under_way(one: _Look, ticket_id: int) -> bool:

@@ -56,6 +56,17 @@ describe('a draft', () => {
     expect(screen.getByRole('article', { name: 'Merge it' })).toBeTruthy()
   })
 
+  it('says how it starts, on its page and in the chat, because its steps do not', async () => {
+    const head = { ...PICTURE.head, starts: 'Every weekday at 08:00, London time', given: [{ label: 'day', parts: [{ fact: 'when it was due' }] }] }
+    answers['/api/workflow-drafts/draft-1'] = { ...DRAFT, picture: { ...DRAFT.picture, head } }
+    const page = show(<WorkflowsTab />)
+    expect(await screen.findByText('Every weekday at 08:00, London time')).toBeTruthy()
+    page.unmount()
+    show(<WorkflowChatCard card={{ kind: 'draft', id: 'draft-1' }} />)
+    const card = await screen.findByRole('region', { name: 'Workflow: Take a change live' })
+    expect(card.textContent).toContain('How it starts: Every weekday at 08:00, London timeStarted by itself, it fills in day: when it was due.')
+  })
+
   it('is saved by a click and opens the workflow', async () => {
     answers['/api/workflow-drafts/draft-1/save'] = { id: 'flow-1', version: 2 }
     show(<WorkflowsTab />)

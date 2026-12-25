@@ -137,6 +137,19 @@ def test_a_look_that_breaks_says_so_and_is_left_alone_for_a_while(itself, world,
     assert itself.view()["last_problem"]["why"] == due.BROKE and len(itself.told()) == 1
     with world.sessions() as db:
         assert itself.start_id not in due.to_look_at(db)
+    assert itself.look("2026-12-20T12:30") == [] and itself.view()["last_problem"] is None  # nothing was due, and nothing is wrong any more
+
+
+def test_turning_it_on_again_keeps_the_tickets_whose_work_is_not_done(itself):
+    itself.on(REVIEW, AGENT)
+    agents_are(itself, "inactive")
+    itself.ticket(status="review")
+    itself.look()
+    [lost] = itself.view()["lost"]
+    with itself.world.sessions() as db:
+        by_itself.turn_off(db, itself.world.id, itself.id, by=itself.world.people["admin"])
+        db.commit()
+    assert itself.turn_on().view()["lost"] == [lost]
 
 
 # --- whose name, and for what ----------------------------------------------------------------------------------------------------------

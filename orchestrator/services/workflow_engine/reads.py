@@ -71,9 +71,10 @@ def fresh(moving: Moving, source: Source, seconds: float) -> Optional[Reading]:
 
 
 def fresh_list(moving: Moving, parts: Sequence[Source], seconds: float) -> Optional[List[Reading]]:
-    """A reading of each thing in a list, or None while some are on their way, at most ``MOST_AT_ONCE`` together. A long list takes a
-    while to go through, so an answer may be this old for every ``MOST_AT_ONCE`` of them. One that gave no answer is asked again sooner."""
-    allowed = seconds * max(1, ceil(len(parts) / MOST_AT_ONCE))
+    """A reading of each thing in a list, or None while some are on their way, at most ``MOST_AT_ONCE`` together. A long list takes a while
+    to go through, so an answer may be ``WORKFLOW_FRESH_SECONDS`` old for every ``MOST_AT_ONCE`` of them, if that is more than ``seconds``.
+    One that gave no answer is asked again sooner."""
+    allowed = max(seconds, config.WORKFLOW_FRESH_SECONDS * ceil(len(parts) / MOST_AT_ONCE))
     found = [_young(moving, one, allowed) for one in parts]
     found = [_young(moving, part, seconds) if one is not None and one.says_nothing else one for part, one in zip(parts, found)]
     wanted = [part for part, one in zip(parts, found) if one is None]

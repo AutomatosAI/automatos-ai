@@ -17,7 +17,7 @@ import { useWorkflow, useWorkflowDraft, useWorkflowRuns } from '@/hooks/use-work
 import { workflowDraftHref, workflowHref, workflowRunHref } from '@/lib/workflow-links'
 import type { TurnWorkflowCard } from '@/types'
 import type { Draft, Workflow, WorkflowRunRow } from '@/types/workflows'
-import { Changes, DraftEnd, Warnings } from './draft-parts'
+import { Changes, DraftEnd, HowItStarts, Warnings } from './draft-parts'
 import { failureOf } from './say'
 import { StartForm } from './start-form'
 
@@ -36,6 +36,7 @@ function DraftCard({ draft }: { draft: Draft }) {
         <Button asChild size="sm" variant="outline"><Link href={workflowDraftHref(draft.id) as any}>Open</Link></Button>
       </div>
       <Warnings draft={draft} />
+      <HowItStarts picture={draft.picture} />
       {draft.changes.length > 0 && <Changes changes={draft.changes} most={MOST_CHANGES} />}
       <Button size="sm" variant="ghost" aria-expanded={drawn} onClick={() => setDrawn(!drawn)}>
         {drawn ? 'Hide the picture' : `See the picture (${draft.picture.cards.length} steps)`}

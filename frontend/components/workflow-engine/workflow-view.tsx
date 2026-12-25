@@ -12,7 +12,7 @@ import { useArchiveWorkflow, useSaveVersion, useWorkflow, useWorkflowRuns } from
 import type { Workflow } from '@/types/workflows'
 import { BackToWorkflows } from './back'
 import { StartsByItself } from './by-itself'
-import { DraftRows } from './draft-parts'
+import { DraftRows, FilledIn } from './draft-parts'
 import { EditablePicture } from './editable-picture'
 import { FileEditor, useIsGood } from './file-editor'
 import { RunRows } from './run-rows'
@@ -85,11 +85,7 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
           {starts}. Version {workflow.version}{old && `, and the latest is ${workflow.latest_version}`}{workflow.archived && ', archived'}. Each run is about <Parts parts={about} />
         </p>
         {facts.length > 0 && <p className="text-sm text-muted-foreground">It asks for {facts.map((one) => `${one.label} (${one.says})`).join(', ')}.</p>}
-        {given.length > 0 && (
-          <p className="text-sm text-muted-foreground">
-            Started by itself, it fills in {given.map(({ label, parts }, at) => <span key={label}>{at > 0 && ', '}{label}: <Parts parts={parts} /></span>)}.
-          </p>
-        )}
+        <FilledIn given={given} />
         {workflow.module_is_off ? <p className="text-sm text-foreground">{workflow.module_is_off}</p> : workflow.kept_elsewhere && <p className="text-sm text-muted-foreground">{workflow.kept_elsewhere}</p>}
         {archive.isError && <p role="alert" className="text-sm text-destructive">{failureOf(archive.error)}</p>}
       </div>

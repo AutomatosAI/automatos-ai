@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 
 from core.models.orchestration_enums import TaskState
-from services.workflow_engine import views
+from services.workflow_engine import reads, views
 from services.workflow_engine.checks import CATALOGUE, catalogue
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.compare import compare
@@ -240,6 +241,9 @@ def test_an_empty_list_holds_up_no_change(world, go, asks_again):
     none = (LOOK % "" + '  - {id: approve, title: Approve it, after: [look], when: {fact: look.done, under: 1}, approval: [{from: [role:admin]}]}\n'
             + RULED[RULED.index("  - id: merge"):])
     run = go(none, ())
+    with world.sessions() as db:
+        [card] = views.run(db, world.id, run.id, world.people["admin"])["cards"]
+    assert card["found"][0]["found"] == [{"label": "done for", "value": "nothing, because the list was empty"}]
     world.answer(run.id, "approve", "admin")
     assert world.go(run.id).state == "finished" and world.outside.there
 
@@ -272,3 +276,11 @@ def test_only_the_one_that_gave_no_answer_is_asked_again_soon(world, go, asks_ag
     world.outside.answers = [one_fails(None)]
     assert world.go(run.id).state == "finished"
     assert [call.inputs["number"] for call in world.outside.calls if call.inputs["number"] != 12] == [50]
+
+
+def test_an_answer_of_a_long_list_is_never_older_than_a_minute_for_every_twenty(monkeypatch):
+    asked = []
+    monkeypatch.setattr(reads, "_young", lambda moving, part, seconds: asked.append(seconds) or mock.Mock(says_nothing=False))
+    for many, seconds in ((3, 60), (3, 300), (100, 300), (500, 60), (500, 300)):
+        reads.fresh_list(mock.Mock(looks=[]), range(many), seconds)
+    assert sorted(set(asked)) == [60, 300, 25 * 60] and asked[-1] == 25 * 60

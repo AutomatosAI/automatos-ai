@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import base64
 import secrets
-from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import or_
@@ -29,6 +29,7 @@ from services.workflow_engine.origin import module_is_off
 
 MAY_START, MANAGE = "playbooks:execute", "workspace:manage"
 SECRET_PREFIX, SECRET_BYTES = "whsec_", 32
+LOST, LOST_KEPT = "lost", timedelta(days=7)  # in ``seen``: the tickets whose run could not start
 NOT_IN_THIS_EDITION = "This edition starts no work because something came in from outside or moved on the board. A time can start it, or a person."
 NONE_RUNS = "No version of this workflow may run yet."
 HAS_LEFT = "Whoever turned it on has left, or may no longer start runs. Someone else has to turn it on."
@@ -59,6 +60,17 @@ def starts_of(db: Session, found: WorkflowDefinition) -> Tuple[Optional[Workflow
     return runs, store.body_of(runs)["starts"] if runs else {"by": starting.HAND}
 
 
+def still_lost(row: WorkflowStart, now: datetime) -> List[Mapping[str, Any]]:
+    """The tickets whose run could not start, the latest last. Their work is not done, whatever another ticket's run did since."""
+    return [lost for lost in row.seen.get(LOST, []) if datetime.fromisoformat(lost["at"]) > now - LOST_KEPT]
+
+
+def _not_done(db: Session, definition_id: UUID, now: datetime) -> List[Mapping[str, Any]]:
+    """The tickets that the last start could not begin a run for. Turning it on again does not do their work."""
+    last = db.query(WorkflowStart).filter(WorkflowStart.definition_id == definition_id).order_by(WorkflowStart.turned_on_at.desc()).first()
+    return still_lost(last, now) if last else []
+
+
 def forbidden(sort: str) -> bool:
     return sort in starting.OUTSIDE and not editions.current().allows_autonomous_webhook_triggers
 
@@ -74,9 +86,10 @@ def turn_on(db: Session, workspace_id: UUID, definition_id: UUID, *, by: int) ->
             raise CannotTurnItOn("It is on already.")
         _off(db, found, before, by, now)
     secret = _new_secret() if starts["by"] == starting.WEBHOOK else None
+    before_it = {**seen(db, workspace_id, starts["column"]), LOST: _not_done(db, definition_id, now)} if starts["by"] == starting.TICKET else {}
     made = WorkflowStart(
         workspace_id=workspace_id, definition_id=definition_id, sort=starts["by"], version=runs.version, turned_on_by=by, turned_on_at=now, looked_at=now,
-        look_again_at=None if secret else now, seen=seen(db, workspace_id, starts["column"]) if starts["by"] == starting.TICKET else {},
+        look_again_at=None if secret else now, seen=before_it,
         secret_encrypted=get_encryption_service().encrypt(secret) if secret else None)
     db.add(made)
     db.flush()
@@ -152,8 +165,6 @@ def seen(db: Session, workspace_id: UUID, column: str) -> Dict[str, Any]:
 
 def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optional[Dict[str, Any]]:
     """What starts it by itself: whether that is on, since when and through whom, and why it started nothing. None when only a person does."""
-    from services.workflow_engine.due import still_lost  # it reads this module
-
     starts, row = starts_of(db, found)[1], on(db, found.id)
     if starts["by"] == starting.HAND and row is None:
         return None

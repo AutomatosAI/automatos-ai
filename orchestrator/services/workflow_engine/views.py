@@ -250,8 +250,10 @@ class _Run:
 
     def _of_each(self, one: str) -> List[View]:
         """All that a step found that is done once for each thing in a list, one line for each. Somebody has to answer on it."""
-        items = self.moving.entry(one).get("items", ())
-        return [{"label": in_text(item), "value": self._in_one_line(copy)} for item, copy in zip(items, self.moving.copies(one))]
+        items = self.moving.entry(one).get("items")
+        if items == []:
+            return [{"label": "done for", "value": "nothing, because the list was empty"}]
+        return [{"label": in_text(item), "value": self._in_one_line(copy)} for item, copy in zip(items or (), self.moving.copies(one))]
 
     def _in_one_line(self, copy: str) -> str:
         found, entry = self._found(copy), self.moving.entry(copy)

@@ -7,12 +7,27 @@ import { AlertTriangle, FileEdit } from 'lucide-react'
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { Button } from '@/components/ui/button'
 import { CHANGES } from '@/components/workflow-map/looks'
+import { Parts } from '@/components/workflow-map/parts'
 import { useSaveDraft, useThrowDraftAway } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
 import { cn } from '@/lib/utils'
 import { workflowDraftHref, workflowHref } from '@/lib/workflow-links'
-import type { Change, Draft, DraftRow } from '@/types/workflows'
+import type { Change, Draft, DraftRow, Picture } from '@/types/workflows'
 import { failureOf } from './say'
+
+/** What it fills in when no person starts it. */
+export function FilledIn({ given }: { given: Picture['head']['given'] }) {
+  return given.length === 0 ? null : (
+    <p className="text-sm text-muted-foreground">
+      Started by itself, it fills in {given.map(({ label, parts }, at) => <span key={label}>{at > 0 && ', '}{label}: <Parts parts={parts} /></span>)}.
+    </p>
+  )
+}
+
+/** The steps do not say when a run begins, so this does. */
+export function HowItStarts({ picture: { head } }: { picture: Picture }) {
+  return <div className="space-y-1"><p className="text-sm text-foreground"><span className="font-medium">How it starts: </span>{head.starts}</p><FilledIn given={head.given} /></div>
+}
 
 /** Each way in which a change asks for less than before, or what a new workflow does with nobody's yes. */
 export function Warnings({ draft: { warnings, definition_id } }: { draft: Pick<Draft, 'warnings' | 'definition_id'> }) {
