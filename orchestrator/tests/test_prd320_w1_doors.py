@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.auth import workspace_admin
+from core.auth.a_person import require_a_person
 from core.models.core import BoardTask
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import TaskState
@@ -174,7 +175,7 @@ def test_nothing_else_can_write_a_yes(world):
 def test_a_request_with_no_person_behind_it_answers_nothing(lane):
     ctx = SimpleNamespace(auth_type=lane, user=SimpleNamespace(id="1"))
     with pytest.raises(HTTPException) as refused:
-        workspace_admin.require_workflow_card_answerer(ctx=ctx, db=None)
+        require_a_person(ctx=ctx, db=None)
     assert refused.value.status_code == 403
 
 

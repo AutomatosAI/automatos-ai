@@ -1,0 +1,40 @@
+# A release that two people approve, and that a person makes inside its window.
+name: release-window
+title: Release in a window
+about: ${service} ${version}
+facts: {service: text, version: text, opens: time, closes: time}
+starts: {by: hand}
+steps:
+  - id: notes
+    title: Write the release notes
+    agent: Writer
+    does: Write short release notes for ${service} ${version}, for the people who use it.
+    gives: {notes: text, risk: {one_of: [low, high]}}
+
+  - id: approve
+    title: Approve the release
+    after: [notes]
+    approval:
+      - from: [role:admin]
+        count: 2
+    valid_for: 3d
+
+  - id: window
+    title: Wait for the window
+    after: [approve]
+    wait: {until: "${opens}", no_later_than: "${closes}"}
+
+  - id: release
+    title: Release it
+    after: [window]
+    people: [role:editor]
+    does: Release ${service} ${version}. Say whether it works, and what you saw.
+    gives: {works: yes/no, saw: text}
+    changes: true
+
+  - id: problem
+    title: File a ticket for the problem
+    after: [release]
+    when: {fact: release.works, in: [false]}
+    check: ticket.file
+    with: {title: "${service} ${version} did not work", about: "${release.saw}"}

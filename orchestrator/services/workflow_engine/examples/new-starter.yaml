@@ -1,0 +1,39 @@
+# Someone new joins: two people agree, their laptop and their welcome are made side by side, and the week is checked.
+name: new-starter
+title: Welcome someone new
+about: ${name}, ${role}
+facts: {name: text, role: text, first-day: time, needs-a-laptop: yes/no}
+starts: {by: hand}
+steps:
+  - id: agree
+    title: Agree to the start
+    approval:
+      - from: [role:owner]
+      - from: [role:admin]
+        requester_may_approve: true
+
+  - id: laptop
+    title: Prepare a laptop
+    after: [agree]
+    when: {fact: needs-a-laptop, in: [true]}
+    people: [role:editor]
+    does: Prepare a laptop for ${name}, and enter its number.
+    gives: {number: text}
+
+  - id: welcome
+    title: Write a welcome
+    after: [agree]
+    agent: Writer
+    does: Write a warm, short welcome for ${name}, who joins as ${role}.
+    gives: {welcome: text}
+
+  - id: day-one
+    title: Wait for the first day
+    after: [laptop, welcome]
+    wait: {until: "${first-day}"}
+
+  - id: meet
+    title: Meet them
+    after: [day-one]
+    people: [role:viewer]
+    does: "Meet ${name}, and give them this: ${welcome.welcome}"

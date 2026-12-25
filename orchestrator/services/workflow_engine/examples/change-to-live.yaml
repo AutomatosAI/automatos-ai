@@ -1,0 +1,43 @@
+# From a pull request to live: its tests, a review, a person's yes, the merge, and its ticket closed.
+name: change-to-live
+title: Take a change live
+about: ${repo}#${pull}
+facts: {repo: text, pull: number, ticket: text}
+starts: {by: hand}
+steps:
+  - id: tests
+    title: Wait for its tests
+    check: github.pull-request
+    with: {repo: "${repo}", number: "${pull}"}
+    until: {fact: tests, not_in: [running, none]}
+    give_up_after: 4h
+
+  # If the tests fail, everything below is skipped, and nothing is merged.
+  - id: review
+    title: Review the change
+    after: [tests]
+    when: {fact: tests.tests, in: [passed]}
+    agent: Reviewer
+    does: Review pull request ${pull} in ${repo}, at commit ${tests.commit}. Say how risky it is and what you found.
+    gives: {risk: {one_of: [low, high]}, findings: text}
+
+  # In a team of two the person who asked is often the only one there. Set this to false in a bigger one.
+  - id: approve
+    title: Approve the change
+    after: [review]
+    approval:
+      - from: [role:admin]
+        requester_may_approve: true
+
+  # It merges the commit that was tested and reviewed. If there is a newer one, it does not merge.
+  - id: merge
+    title: Merge it
+    after: [approve]
+    check: github.merge
+    with: {repo: "${repo}", number: "${pull}", commit: "${tests.commit}"}
+
+  - id: close
+    title: Close its ticket
+    after: [merge]
+    check: ticket.move
+    with: {ticket: "${ticket}", to: closed}

@@ -1,0 +1,185 @@
+"""What the screens read: workflows, one workflow with its picture, runs, and one run with what it waits for.
+
+Text that came from a ticket, a pull request or an agent is given as what a step ``found``, apart from what a card ``covers``,
+which code wrote (rule 3)."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Collection, Dict, List, Mapping, Optional
+from uuid import UUID
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from core.models.approval_grants import ApprovalGrant, GrantStatus
+from core.models.core import Agent
+from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun, WorkflowVersion
+from services.workflow_engine import cards, control, journal, people, store, words
+from services.workflow_engine.answers import said_yes
+from services.workflow_engine.checks import SPECS
+from services.workflow_engine.format import parse
+from services.workflow_engine.format.spec import ROLES, Body
+from services.workflow_engine.moving import Moving
+from services.workflow_engine.people import People
+from services.workflow_engine.picture import draw
+from services.workflow_engine.picture.say import kind_in_words, plain
+
+View = Dict[str, Any]
+# What a step's entry shows as it is. The rest of an entry is the engine's own.
+_ENTRY = ("state", "began", "ended", "why", "since", "stuck", "error", "again_at")
+
+
+def body_of(version: WorkflowVersion) -> Body:
+    """What the file says, in the file's own order, which the stored ``body`` does not keep."""
+    return parse(version.source, SPECS).body
+
+
+# --- workflows --------------------------------------------------------------------------------------------------------------
+
+def workflows(db: Session, workspace_id: UUID, *, archived: bool) -> List[View]:
+    found = store.definitions(db, workspace_id, archived=archived)
+    counts = dict(db.query(WorkflowRun.definition_id, func.count(WorkflowRun.id)).filter(
+        WorkflowRun.workspace_id == workspace_id, WorkflowRun.state.in_(OPEN_STATES)).group_by(WorkflowRun.definition_id).all())
+    latest = {run.definition_id: run for run in db.query(WorkflowRun).filter(WorkflowRun.workspace_id == workspace_id).order_by(
+        WorkflowRun.definition_id, WorkflowRun.started_at.desc()).distinct(WorkflowRun.definition_id)}
+    return [{
+        "id": str(one.id), "name": one.name, "title": one.title, "version": one.latest_version, "updated_at": one.updated_at,
+        "archived": one.archived_at is not None, "open_runs": counts.get(one.id, 0),
+        "last_run": run_row(latest[one.id]) if one.id in latest else None,
+    } for one in found]
+
+
+def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None) -> View:
+    found = store.definition(db, workspace_id, definition_id)
+    shown, every = store.version(db, found, number), store.versions(db, found)
+    names = people.names(db, {one.saved_by for one in every if one.saved_by is not None})
+    return {
+        "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
+        "version": shown.version, "latest_version": found.latest_version, "source": shown.source,
+        "picture": draw(body_of(shown), SPECS),
+        "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
+                      "digest": one.digest} for one in every],
+    }
+
+
+# --- runs -------------------------------------------------------------------------------------------------------------------
+
+def run_row(run: WorkflowRun) -> View:
+    return {
+        "id": str(run.id), "definition_id": str(run.definition_id), "version": run.version, "title": run.title, "about": run.about,
+        "state": run.state, "outcome": run.outcome, "started_at": run.started_at, "ended_at": run.ended_at,
+        "waiting_since": run.waiting_since, "waits": run.waits, "stuck": any(wait.get("stuck") for wait in run.waits),
+    }
+
+
+def runs(db: Session, workspace_id: UUID, *, definition_id: Optional[UUID], is_open: bool, limit: int, offset: int) -> List[View]:
+    """Open runs with the longest wait first, or ended ones with the latest first."""
+    query = db.query(WorkflowRun).filter(WorkflowRun.workspace_id == workspace_id)
+    query = query.filter(WorkflowRun.state.in_(OPEN_STATES) if is_open else WorkflowRun.state.notin_(OPEN_STATES))
+    if definition_id is not None:
+        query = query.filter(WorkflowRun.definition_id == definition_id)
+    first = WorkflowRun.waiting_since.asc().nullslast() if is_open else WorkflowRun.ended_at.desc()
+    return [run_row(run) for run in query.order_by(first, WorkflowRun.started_at.desc(), WorkflowRun.id).offset(offset).limit(limit)]
+
+
+def run(db: Session, workspace_id: UUID, run_id: UUID, reader: Optional[int]) -> View:
+    """One run on its picture. It reads no Mission, so it opens the same after the Mission is gone. ``reader`` is the person
+    who looks, if a person does: each card says whether it is theirs."""
+    found = db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id).first()
+    if found is None:
+        raise control.NoRun("There is no such run here.")
+    version = db.get(WorkflowVersion, (found.definition_id, found.version))
+    moving = Moving(db, found, None, body_of(version), datetime.now(timezone.utc))  # nothing is moved: it is only read
+    return _Run(moving, reader).view(db.get(WorkflowDefinition, found.definition_id).latest_version)
+
+
+class _Run:
+    def __init__(self, moving: Moving, reader: Optional[int]) -> None:
+        self.moving, self.run, self.reader, self.db = moving, moving.run, reader, moving.db
+        self.is_open = self.run.state in OPEN_STATES
+        self.cards = cards.cards_of(self.db, self.run, moving.graph.order)
+        self.names = people.names(self.db, self._everyone())
+        self.agents = dict(self.db.query(Agent.id, Agent.name).filter(Agent.id.in_(list(self.run.agents.values()))).all())
+
+    def _everyone(self) -> Collection[int]:
+        entries = journal.steps(self.run).values()
+        found = {self.run.started_by, *(entry.get("said_by") for entry in entries), *(entry.get("acts_for") for entry in entries)}
+        found |= {one["by"] for entry in entries for one in entry.get("approvals", [])}
+        found |= {cards.answered_by(card) for card in self.cards} | set(self.moving.roles if self._is_admin() else ())
+        return {one for one in found if one is not None}
+
+    def _is_admin(self) -> bool:
+        return self.reader is not None and People(self.moving.roles, {}).fits(self.reader, f"role:{ROLES[1]}")
+
+    def view(self, latest_version: int) -> View:
+        run, facts = self.run, self.moving.body["facts"]
+        return {
+            **run_row(run), "latest_version": latest_version, "mission_id": str(run.mission_id) if run.mission_id else None,
+            "started_by": self._name(run.started_by), "picture": draw(self.moving.body, SPECS),
+            "facts": [{"label": plain(name), "value": run.facts.get(name)} for name in facts],
+            "steps": {one: self._step(one) for one in self.moving.graph.order},
+            "cards": [self._card(card) for card in self.cards if self.is_open and cards.is_open(card)],
+            "changed": control.already_changed(self.moving),
+            "people": self._people(),
+        }
+
+    def _name(self, person: Optional[int]) -> Optional[str]:
+        return self.names.get(person, "someone who has left") if person is not None else None
+
+    def _people(self) -> List[View]:
+        """Whom an owner or admin can name as a stand-in."""
+        return [{"id": one, "name": self._name(one)} for one in sorted(self.moving.roles)] if self._is_admin() else []
+
+    def _step(self, one: str) -> View:
+        entry = self.moving.entry(one)
+        return {**{name: entry[name] for name in _ENTRY if name in entry}, "by": self._by(one, entry), "found": self._found(one),
+                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])]}
+
+    def _by(self, one: str, entry: Mapping[str, Any]) -> Optional[str]:
+        """Who or what did the step."""
+        if one in self.run.agents:
+            return self.agents.get(self.run.agents[one], "an agent that is no longer here")
+        return self._name(entry.get("said_by") or entry.get("acts_for"))
+
+    def _found(self, one: str) -> List[View]:
+        """What a check, an agent or a person answered. An approval has its own list, and a wait finds nothing."""
+        step, entry = self.moving.step(one), self.moving.entry(one)
+        if "approval" in step or "wait" in step:
+            return []
+        gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
+        return [{"label": plain(name), "value": value} for name, value in gave.items() if not (name == "by" and "people" in step)]
+
+    def _yes(self, yes: Mapping[str, Any]) -> View:
+        card = next((one for one in self.cards if one.id == yes["card"]), None)
+        stands = self.is_open and card is not None and card.status == GrantStatus.GRANTED.value
+        return {"card": yes["card"], "by": self._name(yes["by"]), "at": yes["at"], "for": words.some(yes["from"]),
+                "reason": card.details.get("reason") if card is not None else None,
+                "can_take_back": stands and self.reader is not None and (yes["by"] == self.reader or self._is_admin())}
+
+    def _card(self, card: ApprovalGrant) -> View:
+        details, everyone = card.details, cards.people_for(self.moving.roles, card)
+        already = said_yes(self.db, self.run, card)
+        why_not = "Sign in, or pair this browser, to answer." if self.reader is None else cards.refusal(
+            everyone, card, self.reader, already)
+        named = details.get("stand_in")
+        return {
+            "id": card.id, "step": details["step"], "sort": details["sort"], "opened": details["opened"],
+            "from": words.some(details["from"]), "yours": why_not is None, "why_not": why_not,
+            "covers": [self._change(one) for one in details.get("covers") or []], "does": details.get("does"),
+            "says": details.get("says"), "error": details.get("error"), "valid_for": details.get("valid_for"),
+            "gives": [{"name": name, "label": plain(name), "kind": kind, "says": kind_in_words(kind)}
+                      for name, kind in (details.get("gives") or {}).items()],
+            "found": self._before(details["step"]), "stand_in": self._name(named["person"]) if named else None,
+            "can_name_stand_in": bool(details.get("people")) and self._is_admin(),
+        }
+
+    def _change(self, change: Mapping[str, Any]) -> View:
+        return {"says": change["says"],
+                "inputs": [{"label": plain(name), "value": value} for name, value in (change.get("inputs") or {}).items()]}
+
+    def _before(self, one: str) -> List[View]:
+        """What the steps before it found, to read before answering."""
+        graph = self.moving.graph
+        found = [(other, self._found(other)) for other in graph.order if other in graph.before(one)]
+        return [{"step": graph.steps[other]["title"], "by": self._by(other, self.moving.entry(other)), "found": lines}
+                for other, lines in found if lines]

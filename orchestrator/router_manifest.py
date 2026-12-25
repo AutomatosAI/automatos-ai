@@ -89,6 +89,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.missions"),
     RouterSpec("api.missions", attr="agent_telemetry_router"),
     RouterSpec("api.mission_settings"),  # F282 — PATCH .../settings: the one check_each_step switch
+    RouterSpec("api.workflow_definitions"),  # PRD-320 — workflows, their versions, and starting a run
+    RouterSpec("api.workflow_runs"),  # PRD-320 — their runs, and what each one asks of people
     RouterSpec("api.assignments"),
     RouterSpec("api.scheduled_tasks"),
     # PRD-181 W11 governance + compliance surfaces.

@@ -1,5 +1,5 @@
 {
-  "route_count": 1222,
+  "route_count": 1239,
   "routes": [
     {
       "method": "GET",
@@ -4327,6 +4327,42 @@
     },
     {
       "method": "GET",
+      "path": "/api/workflow-definitions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/load"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/picture"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-definitions/{definition_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/versions"
+    },
+    {
+      "method": "GET",
       "path": "/api/workflow-recipes"
     },
     {
@@ -4404,6 +4440,38 @@
     {
       "method": "POST",
       "path": "/api/workflow-recipes/{recipe_id}/use"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-runs/{run_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/stand-in"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/take-back"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/pause"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/resume"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/stop"
     },
     {
       "method": "GET",

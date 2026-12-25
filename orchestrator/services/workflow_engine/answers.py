@@ -42,10 +42,10 @@ class NoCard(LookupError):
 
 
 def answer(
-    db: Session, workspace_id: UUID, card_id: int, person: int, said: str, *,
+    db: Session, workspace_id: UUID, card_id: int, person: int, said: str, *, run_id: Optional[UUID] = None,
     values: Optional[Mapping[str, Any]] = None, reason: Optional[str] = None,
 ) -> ApprovalGrant:
-    card, run, people = _open(db, workspace_id, card_id)
+    card, run, people = _open(db, workspace_id, card_id, run_id)
     sort = card.details["sort"]
     if said not in TAKES[sort]:
         raise CannotAnswer("This card asks for something else. Open the run to answer it.")
@@ -63,16 +63,19 @@ def answer(
         if "valid_for" in card.details:
             card.expires_at = now + timedelta(seconds=card.details["valid_for"])
     card.details = {**card.details, "answer": said, "gave": gave, "reason": _short(reason)}
-    return _save(db, run, card, person, f"workflow_run:{_AUDIT[said]}")
+    return _save(db, run, card, person, _AUDIT[said])
 
 
-_AUDIT = {YES: "approved", NO: "refused", DONE: "step_done", cards.HAPPENED: "said_it_happened", cards.DID_NOT: "said_it_did_not"}
+_AUDIT = {
+    YES: "workflow_run:approved", NO: "workflow_run:refused", DONE: "workflow_run:step_done",
+    cards.HAPPENED: "workflow_run:said_it_happened", cards.DID_NOT: "workflow_run:said_it_did_not",
+}
 
 
-def take_back(db: Session, workspace_id: UUID, card_id: int, person: int) -> ApprovalGrant:
+def take_back(db: Session, workspace_id: UUID, card_id: int, person: int, *, run_id: Optional[UUID] = None) -> ApprovalGrant:
     """Withdraw a yes: one's own, or anyone's for an owner or admin. The run asks for it again. A change that was already
     made stays made."""
-    card, run, people = _open(db, workspace_id, card_id)
+    card, run, people = _open(db, workspace_id, card_id, run_id)
     if cards.answered_by(card) != person and not _is_admin(people, person):
         raise NotYours("Only the person who said yes, or an owner or admin, can take it back.")
     if card.details["sort"] != cards.APPROVAL or card.status != GrantStatus.GRANTED.value or run.state not in OPEN_STATES:
@@ -85,9 +88,11 @@ def take_back(db: Session, workspace_id: UUID, card_id: int, person: int) -> App
     return _save(db, run, card, person, "workflow_run:approval_taken_back")
 
 
-def name_stand_in(db: Session, workspace_id: UUID, card_id: int, person: int, stand_in: int, reason: str) -> ApprovalGrant:
+def name_stand_in(
+    db: Session, workspace_id: UUID, card_id: int, person: int, stand_in: int, reason: str, *, run_id: Optional[UUID] = None,
+) -> ApprovalGrant:
     """An owner or admin lets someone else answer for a named person who is away."""
-    card, run, people = _open(db, workspace_id, card_id)
+    card, run, people = _open(db, workspace_id, card_id, run_id)
     if not _is_admin(people, person):
         raise NotYours("Only an owner or admin can name a stand-in.")
     if stand_in == person:
@@ -118,12 +123,12 @@ def said_yes(db: Session, run: WorkflowRun, card: ApprovalGrant) -> Set[int]:
     return {by for by in map(cards.answered_by, others) if by is not None}
 
 
-def _open(db: Session, workspace_id: UUID, card_id: int) -> Tuple[ApprovalGrant, WorkflowRun, People]:
-    """The card, its run with the row locked, and the workspace's people as they are now."""
+def _open(db: Session, workspace_id: UUID, card_id: int, run_id: Optional[UUID]) -> Tuple[ApprovalGrant, WorkflowRun, People]:
+    """The card (of this run, when the caller names one), its run with the row locked, and the workspace's people as they are now."""
     query = db.query(ApprovalGrant).filter(ApprovalGrant.id == card_id, ApprovalGrant.workspace_id == workspace_id,
                                            ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP)
     card = query.first()
-    if card is None:
+    if card is None or run_id is not None and card.details["run"] != str(run_id):
         raise NoCard("There is no such card here.")
     run = db.query(WorkflowRun).filter(WorkflowRun.id == UUID(card.details["run"]), WorkflowRun.workspace_id == workspace_id
                                        ).populate_existing().with_for_update().one()

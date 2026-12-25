@@ -77,7 +77,6 @@ QUESTION_READER_ONLY = "Only people in this workspace can read its questions."
 # PRD-294 D19: a HARNESS change to a stored prompt is decided by a system admin alone.
 # PRD-300: an editor can't change a dashboard, so an editor's yes doesn't either.
 DASHBOARD_CARD_ADMIN_ONLY = "Only a workspace owner or admin can decide a change to a dashboard."
-A_PERSON_ANSWERS = "Only a person can answer a workflow's card. Sign in, or pair this browser in Settings, and answer again."
 SYSTEM_ADMIN_ONLY = "Only a system admin, signed in as a person, can decide a change to a stored prompt."
 
 
@@ -236,7 +235,7 @@ def _a_dashboard_card(db, ctx: RequestContext, grant_id: int) -> bool:
 
 def refuse_a_workflows_card(db, ctx: RequestContext, grant_id: int) -> None:
     """PRD-320: 409 for the card of a workflow's step. ``from`` in the workflow says who answers it, and they do it on the
-    run (``require_workflow_card_answerer``), never through a route that asks only for a workspace role."""
+    run (``api.workflow_runs``), never through a route that asks only for a workspace role."""
     from core.models.approval_grants import SUBJECT_WORKFLOW_STEP
     from core.services.approval_grants import ANSWER_ON_ITS_RUN
 
@@ -244,21 +243,6 @@ def refuse_a_workflows_card(db, ctx: RequestContext, grant_id: int) -> None:
             ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == ctx.workspace_id,
             ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP).first() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ANSWER_ON_ITS_RUN)
-
-
-def require_workflow_card_answerer(
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db=Depends(get_db),
-) -> int:
-    """The person (``users.id``) who answers a workflow's card; 403 for a request with no person behind it. Whether this card
-    is theirs is asked under the run's lock (``services.workflow_engine.answers``)."""
-    from core.auth.principal import resolve_user_pk
-    from services.done_needs_an_artifact import a_persons_request
-
-    person = resolve_user_pk(db, ctx) if a_persons_request(ctx) else None
-    if person is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=A_PERSON_ANSWERS)
-    return int(person)
 
 
 def require_grant_answerer(
