@@ -14,7 +14,7 @@ import { WorkflowsTab } from '../workflows-tab'
 import { PICTURE, RUN, show, WORKFLOW } from './stand-ins'
 
 const OFF: ByItself = {
-  sort: 'schedule', says: 'Every Monday at 09:00, London time', on: false, problem: null, last_problem: null, turned_on_by: null, turned_on_at: null,
+  sort: 'schedule', says: 'Every Monday at 09:00, London time', on: false, problem: null, last_problem: null, lost: [], turned_on_by: null, turned_on_at: null,
   next: null, address: null, can_turn_on: true, why_not: null, can_turn_off: false,
 }
 const ON: ByItself = { ...OFF, on: true, turned_on_by: 'Kim', turned_on_at: '2026-12-25T01:00:00Z', next: '2026-12-28T09:00:00Z', can_turn_on: false, can_turn_off: true }
@@ -86,7 +86,19 @@ describe('what starts a workflow by itself', () => {
     first.unmount()
     served = workflow({ ...ON, last_problem: { why: 'It started 60 runs in the last hour.', at: '2026-12-25T02:00:00Z' } })
     show(<WorkflowsTab />)
+    expect((await section()).textContent).not.toContain('new address')
     expect((await section()).textContent).toContain(`It started nothing at ${sayTime('2026-12-25T02:00:00Z')}: It started 60 runs in the last hour.`)
+  })
+
+  it('names each ticket whose run could not start, and says that a signed call gets a new address', async () => {
+    served = workflow({ ...ON, lost: [{ why: 'Ticket #0012: There is no Reviewer.', at: '2026-12-25T02:00:00Z' }, { why: 'Ticket #0013: There is no Reviewer.', at: '2026-12-25T03:00:00Z' }] })
+    const first = show(<WorkflowsTab />)
+    expect((await section()).textContent).toContain('Ticket #0012: There is no Reviewer.')
+    expect((await section()).textContent).toContain('Ticket #0013: There is no Reviewer.')
+    first.unmount()
+    served = workflow({ ...ON, sort: 'webhook', on: false, can_turn_on: true, problem: 'It has to be turned on again.' })
+    show(<WorkflowsTab />)
+    expect((await section()).textContent).toContain('Turning it on again gives a new address and a new secret. Give the other system both.')
   })
 
   it('tells someone who may not turn it on why, and a viewer gets no buttons', async () => {

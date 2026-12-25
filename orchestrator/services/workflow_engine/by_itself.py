@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
@@ -37,7 +37,6 @@ BY_HAND_NOW = "The version that runs is started only by a person now, so nothing
 DOES_ELSE = ("Version {version} makes changes outside, and is not the one that was turned on. Its runs would be in the name of whoever turned "
              "that on, so somebody has to look at it and turn it on again.")
 ONLY_WHEN = ("at", "zone")  # what a later version may say otherwise with nobody asked
-SHOWN_FOR = timedelta(days=7)
 Starts = Mapping[str, Any]
 
 
@@ -153,13 +152,16 @@ def seen(db: Session, workspace_id: UUID, column: str) -> Dict[str, Any]:
 
 def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optional[Dict[str, Any]]:
     """What starts it by itself: whether that is on, since when and through whom, and why it started nothing. None when only a person does."""
+    from services.workflow_engine.due import still_lost  # it reads this module
+
     starts, row = starts_of(db, found)[1], on(db, found.id)
     if starts["by"] == starting.HAND and row is None:
         return None
     refused, problem, now = why_not(db, found, viewer), what_stops_it(db, row, starts) if row else None, datetime.now(timezone.utc)
     return {
         "sort": starts["by"], "says": starting.in_words(starts), "on": row is not None and problem is None, "problem": problem,
-        "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem and row.problem_at > now - SHOWN_FOR else None,
+        "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem else None,
+        "lost": [{"why": one["why"], "at": one["at"]} for one in still_lost(row, now)] if row else [],
         "turned_on_by": people.name_of(db, row.turned_on_by) if row else None, "turned_on_at": row.turned_on_at if row else None,
         "next": times.following(starts["at"], starts["zone"], now).at if row and not problem and starts["by"] == starting.SCHEDULE else None,
         "address": f"/api/workflow-calls/{row.id}" if row and row.sort == starting.WEBHOOK else None,

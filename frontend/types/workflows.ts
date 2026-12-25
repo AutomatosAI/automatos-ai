@@ -192,6 +192,8 @@ export interface ByItself {
   problem: string | null
   /** Why it started nothing the last time. */
   last_problem: { why: string; at: string } | null
+  /** Tickets whose run could not start. Nobody does their work unless a person sees to it. */
+  lost: Array<{ why: string; at: string }>
   turned_on_by: string | null
   turned_on_at: string | null
   /** The next time, on a schedule that is on. */
@@ -257,7 +259,7 @@ export interface StepItems {
   of: number
   done: number
   failed: number
-  rows: Array<{ item: string; state: StepState | null; why: string | null }>
+  rows: Array<{ item: string; state: StepState | null; why: string | null; found: Value[] }>
 }
 
 export interface RunStep {

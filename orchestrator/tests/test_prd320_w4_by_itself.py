@@ -139,6 +139,13 @@ def test_it_knows_the_time_that_it_was_for(itself):
     assert itself.runs()[0][0]["repo"] == "week of 2026-12-25T09:00:00+00:00"
 
 
+def test_a_run_that_is_called_by_its_time_says_it_as_people_do(itself, world):
+    source = itself.file(DAILY.replace("repo: acme/shop", 'day: "${schedule.time}"')).replace("facts: {repo: text,", "facts: {day: time,")
+    itself.id = world.save("\n".join("about: Day of ${day}" if line.startswith("about:") else line for line in source.split("\n")))
+    [run_id] = itself.turn_on(since="2026-12-24T12:00").look("2026-12-25T10:00")
+    assert world.run(run_id).about == "Day of 25 Dec 2026, 09:00 UTC"
+
+
 def test_another_time_in_a_later_version_counts_from_then_and_makes_up_for_nothing(itself, world):
     itself.on(DAILY, since="2026-12-25T07:00")
     itself.look("2026-12-25T08:29")

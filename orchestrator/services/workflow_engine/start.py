@@ -16,12 +16,12 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, Wo
 from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
-from services.workflow_engine import confirm, store
+from services.workflow_engine import confirm, store, words
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
-from services.workflow_engine.format.kinds import fit
+from services.workflow_engine.format.kinds import TIME, as_time, fit
 from services.workflow_engine.format.spec import AT_ONCE, Body
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
@@ -75,7 +75,7 @@ def start(
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
-                      about=str(fill(body["about"], given)), facts=given, agents=agents, started_by=by.person,
+                      about=_about(body, given), facts=given, agents=agents, started_by=by.person,
                       started_at=datetime.now(timezone.utc), record={},
                       **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
@@ -85,6 +85,12 @@ def start(
                          details={"version": saved.version, "digest": saved.digest, "facts": given, **({"by_itself": dict(because.why)} if because else {})})
     db.flush()
     return run
+
+
+def _about(body: Body, given: Mapping[str, Any]) -> str:
+    """What this run is called. It is read by people, so a time in it is written as they write one."""
+    said = {name: words.moment(as_time(value)) if body["facts"][name] == TIME else value for name, value in given.items()}
+    return str(fill(body["about"], said))
 
 
 def _version(db: Session, found: WorkflowDefinition, number: Optional[int]) -> WorkflowVersion:

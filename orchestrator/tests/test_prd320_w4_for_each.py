@@ -63,7 +63,7 @@ def test_two_hundred_of_which_one_fails_says_which(world, go):
     assert len(world.outside.calls) == 200 or world.outside.asked.count("read") == 200
     with world.sessions() as db:
         items = views.run(db, world.id, run.id, reader=None)["steps"]["look"]["items"]
-    assert (items["of"], items["done"], items["failed"], items["rows"][0]) == (200, 199, 1, {"item": "117", "state": "failed", "why": "It is not there"})
+    assert (items["of"], items["done"], items["failed"], items["rows"][0]) == (200, 199, 1, {"item": "117", "state": "failed", "why": "It is not there", "found": []})
 
 
 def test_the_run_goes_on_with_the_others_when_the_file_says_so(world, go):
@@ -217,3 +217,58 @@ def test_a_long_list_is_read_again_some_at_a_time(world, go, asks_again):
     claims = list(world.look(run.id).claims)
     assert len(claims) == 20
     assert len(world.make(claims.pop(0)).claims) == 1  # the next one begins when one is back
+
+
+def test_whoever_answers_next_reads_what_each_of_them_said(world, go):
+    world.outside.answers = [one_fails(2)]
+    steps = LOOK % ", may_fail: true" + '  - {id: approve, title: Approve it, after: [look], approval: [{from: [role:admin]}]}\n'
+    run = go(steps)
+    with world.sessions() as db:
+        shown = views.run(db, world.id, run.id, world.people["admin"])
+    [card] = shown["cards"]
+    [before] = card["found"]
+    assert before["step"] == "Look"
+    assert before["found"] == [{"label": "1", "value": "tests: passed, commit: c1"}, {"label": "2", "value": "It is not there"},
+                               {"label": "3", "value": "tests: passed, commit: c3"}]
+    rows = shown["steps"]["look"]["items"]["rows"]
+    assert rows[1]["found"] == [{"label": "tests", "value": "passed"}, {"label": "commit", "value": "c1"}] and rows[0]["found"] == []
+
+
+def test_an_empty_list_holds_up_no_change(world, go, asks_again):
+    run = go(RULED + "  - {id: rest, title: Rest, wait: {for: 1h}}\n", ())
+    assert world.steps(run.id)["approve"] == "off"  # nothing to approve
+    none = (LOOK % "" + '  - {id: approve, title: Approve it, after: [look], when: {fact: look.done, under: 1}, approval: [{from: [role:admin]}]}\n'
+            + RULED[RULED.index("  - id: merge"):])
+    run = go(none, ())
+    world.answer(run.id, "approve", "admin")
+    assert world.go(run.id).state == "finished" and world.outside.there
+
+
+def test_a_reading_that_was_interrupted_is_not_ended_with_old_answers(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED, range(1, 31))
+    world.answer(run.id, "approve", "admin")
+    for claim in list(world.look(run.id).claims)[:15]:
+        world.make(claim)  # then the server is gone for two days, and one of these is not there any more
+    world.later += timedelta(days=2)
+    world.outside.answers = [one_fails(3)]
+    run = world.go(run.id)
+    assert run.state == "failed" and "3: It is not there" in run.outcome and not world.outside.there
+
+
+def test_only_the_one_that_gave_no_answer_is_asked_again_soon(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED, range(1, 101))
+    world.answer(run.id, "approve", "admin")
+
+    def answer(call):
+        if call.inputs["number"] == 50:
+            raise NoAnswer("Too busy")
+        return one_fails(None)(call)
+    world.outside.answers = [answer]
+    world.go(run.id)
+    world.outside.calls.clear()
+    world.later += timedelta(seconds=90)
+    world.outside.answers = [one_fails(None)]
+    assert world.go(run.id).state == "finished"
+    assert [call.inputs["number"] for call in world.outside.calls if call.inputs["number"] != 12] == [50]

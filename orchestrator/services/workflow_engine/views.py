@@ -23,7 +23,7 @@ from services.workflow_engine.format.edit import editable
 from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
 from services.workflow_engine.format.values import in_text
-from services.workflow_engine.moving import Moving
+from services.workflow_engine.moving import COPY, Moving
 from services.workflow_engine.origin import kept_elsewhere, module_is_off
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
@@ -209,7 +209,8 @@ class _Run:
     def _items(self, one: str, entry: Mapping[str, Any]) -> View:
         """How far a step is that is done once for each thing in a list. Those that failed or wait come first, and say why."""
         copies = [(number, self.moving.entry(copy)) for number, copy in enumerate(self.moving.copies(one))]
-        rows = [{"item": in_text(entry["items"][number]), "state": copy.get("state"), "why": copy.get("why")} for number, copy in copies]
+        rows = [{"item": in_text(entry["items"][number]), "state": copy.get("state"), "why": copy.get("why"),
+                 "found": self._found(f"{one}{COPY}{number}")} for number, copy in copies]
         order = {journal.FAILED: 0, journal.WAITING: 1, journal.WORKING: 2, journal.STOPPED: 3, None: 5}
         return {"of": len(rows), "done": sum(row["state"] == journal.DONE for row in rows), "failed": sum(row["state"] == journal.FAILED for row in rows),
                 "rows": sorted(rows, key=lambda row: order.get(row["state"], 4))[:ITEMS_SHOWN]}
@@ -239,13 +240,24 @@ class _Run:
         step, entry = self.moving.step(one), self.moving.entry(one)
         if "approval" in step or "wait" in step:
             return []
-        if "items" in entry:  # each has a row of its own
+        if "items" in entry:  # each has a row of its own (``_items``)
             return []
         if entry.get("missed"):
             nobody = words.listed([words.all_of(source) for source in entry["missed"]])
             return [{"label": "told", "value": entry["gave"]["told"] or "nobody"}, {"label": "no one here is", "value": nobody}]
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
         return [{"label": words.plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
+
+    def _of_each(self, one: str) -> List[View]:
+        """All that a step found that is done once for each thing in a list, one line for each. Somebody has to answer on it."""
+        items = self.moving.entry(one).get("items", ())
+        return [{"label": in_text(item), "value": self._in_one_line(copy)} for item, copy in zip(items, self.moving.copies(one))]
+
+    def _in_one_line(self, copy: str) -> str:
+        found, entry = self._found(copy), self.moving.entry(copy)
+        if entry.get("state") != journal.DONE:
+            return str(entry.get("why") or "not done")
+        return in_text(found[0]["value"]) if len(found) == 1 else in_text({one["label"]: one["value"] for one in found}) or "done"
 
     def _as_written(self, one: str, parts: Mapping[str, Any]) -> List[Tuple[str, Any]]:
         """``parts`` in the order that the file, or the check, names them. The database keeps none."""
@@ -298,6 +310,6 @@ class _Run:
     def _before(self, one: str) -> List[View]:
         """What the steps before it found, to read before answering."""
         graph = self.moving.graph
-        found = [(other, self._found(other)) for other in graph.order if other in graph.before(one)]
+        found = [(other, self._of_each(other) or self._found(other)) for other in graph.order if other in graph.before(one)]
         return [{"step": graph.steps[other]["title"], "by": self._by(other, self.moving.entry(other)), "found": lines}
                 for other, lines in found if lines]

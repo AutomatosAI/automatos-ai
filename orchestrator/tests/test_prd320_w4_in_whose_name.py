@@ -89,24 +89,43 @@ def test_tickets_that_came_while_it_could_not_start_are_not_made_up_for(itself, 
     assert len(itself.look()) == 1
 
 
-def test_a_ticket_whose_run_could_not_start_stays_on_the_page(itself, world):
+def agents_are(itself, status):
+    with itself.world.sessions() as db:
+        db.execute(text("UPDATE agents SET status = :status WHERE workspace_id = :ws"), {"status": status, "ws": itself.world.id})
+        db.commit()
+
+
+def test_each_ticket_whose_run_could_not_start_stays_on_the_page_until_it_does(itself):
     itself.on(REVIEW, AGENT)
-    with world.sessions() as db:
-        db.execute(text("UPDATE agents SET status = 'inactive' WHERE workspace_id = :ws"), {"ws": world.id})
-        db.commit()
-    itself.ticket(status="review")
+    agents_are(itself, "inactive")
+    first = itself.ticket(status="review")
     assert itself.look() == []
-    said = itself.view()["last_problem"]["why"]
-    assert said.startswith("Ticket ") and "Move the ticket out of the column and back" in said
-    with world.sessions() as db:
-        db.execute(text("UPDATE agents SET status = 'active' WHERE workspace_id = :ws"), {"ws": world.id})
-        db.commit()
+    second = itself.ticket(status="review")
+    assert itself.look() == [] and len(itself.told()) == 2
+    lost = itself.view()["lost"]
+    assert len(lost) == 2 and all(one["why"].startswith("Ticket ") and "Move the ticket out of the column and back" in one["why"] for one in lost)
+    agents_are(itself, "active")
     itself.ticket(status="review")
-    assert len(itself.look()) == 1 and itself.view()["last_problem"]["why"] == said  # the other one's work is still not done
-    with world.sessions() as db:
-        db.execute(text("UPDATE workflow_starts SET problem_at = now() - interval '8 days'"))
+    assert len(itself.look()) == 1 and itself.view()["lost"] == lost  # the work of these two is still not done
+    itself.move(first, "inbox")
+    itself.look()
+    itself.move(first, "review")
+    assert len(itself.look()) == 1 and itself.view()["lost"] == lost[1:]
+    with itself.world.sessions() as db:
+        db.execute(text("UPDATE workflow_starts SET seen = jsonb_set(seen, '{lost,0,at}', to_jsonb((now() - interval '8 days')::text)) WHERE id = :id"), {"id": itself.start_id})
         db.commit()
-    assert itself.view()["last_problem"] is None
+    assert itself.view()["lost"] == [] and second
+
+
+def test_a_schedule_that_fails_each_time_goes_on_saying_so_and_tells_once(itself):
+    itself.on(DAILY, AGENT, since="2026-12-10T12:00")
+    agents_are(itself, "inactive")
+    for day in (11, 12, 25):
+        assert itself.look(f"2026-12-{day}T09:01") == []
+        assert itself.view()["last_problem"]["at"].day == day
+    assert len(itself.told()) == 1
+    agents_are(itself, "active")
+    assert len(itself.look("2026-12-26T09:01")) == 1 and itself.view()["last_problem"] is None
 
 
 def test_a_look_that_breaks_says_so_and_is_left_alone_for_a_while(itself, world, monkeypatch):

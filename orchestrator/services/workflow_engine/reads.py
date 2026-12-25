@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from math import ceil
 from typing import Any, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
@@ -62,48 +63,45 @@ def last(moving: Moving, step: str, key: str) -> Optional[Reading]:
 
 
 def fresh(moving: Moving, source: Source, seconds: float) -> Optional[Reading]:
-    """The last reading, when it is no older than this. Otherwise None, and a new one is on its way. One that has only just come back
-    counts too: a slow system would never give one that is young enough, and would be asked again and again with no pause."""
+    """The last reading, when it is no older than this. Otherwise None, and a new one is on its way."""
+    found = _young(moving, source, seconds)
+    if found is None:
+        moving.looks.append(_under_way(moving, source) or _claim(moving, source))
+    return found
+
+
+def fresh_list(moving: Moving, parts: Sequence[Source], seconds: float) -> Optional[List[Reading]]:
+    """A reading of each thing in a list, or None while some are on their way, at most ``MOST_AT_ONCE`` together. A long list takes a
+    while to go through, so an answer may be this old for every ``MOST_AT_ONCE`` of them. One that gave no answer is asked again sooner."""
+    allowed = seconds * max(1, ceil(len(parts) / MOST_AT_ONCE))
+    found = [_young(moving, one, allowed) for one in parts]
+    found = [_young(moving, part, seconds) if one is not None and one.says_nothing else one for part, one in zip(parts, found)]
+    wanted = [part for part, one in zip(parts, found) if one is None]
+    asked = {part.step: _under_way(moving, part) for part in wanted}
+    under_way = [until for until in asked.values() if until is not None]
+    idle = [part for part in wanted if asked[part.step] is None][:MOST_AT_ONCE - len(under_way)]
+    moving.looks.extend([*under_way, *(_claim(moving, part) for part in idle)])
+    return None if wanted else [one for one in found if one is not None]
+
+
+def _young(moving: Moving, source: Source, seconds: float) -> Optional[Reading]:
+    """One that has only just come back counts too: a slow system would never give one that is young enough, and would be asked again and
+    again with no pause."""
     found = last(moving, source.step, source.key)
-    if found is not None:
-        good_until = max(found.at + timedelta(seconds=seconds), found.back + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS))
-        if moving.now < good_until:
-            moving.looks.append(good_until)
-            return found
+    if found is None:
+        return None
+    good_until = max(found.at + timedelta(seconds=seconds), found.back + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS))
+    if moving.now >= good_until:
+        return None
+    moving.looks.append(good_until)
+    return found
+
+
+def _under_way(moving: Moving, source: Source) -> Optional[datetime]:
+    """Until when an answer to the last call can still come."""
     call = _kept(moving, source.step, source.key).get("call")
     until = journal.moment(call["until"]) if call else None
-    if until is None or moving.now >= until:
-        until = _claim(moving, source)
-    moving.looks.append(until)
-    return None
-
-
-def fresh_list(moving: Moving, whole: Source, parts: Sequence[Source], seconds: float) -> Optional[List[Reading]]:
-    """The same for a step that is done once for each thing in a list: a reading of each, all made in one round, some at a time. The
-    round is as old as its oldest reading. ``whole`` keeps when it began."""
-    found = [last(moving, one.step, one.key) for one in parts]
-    since = journal.moment(_kept(moving, whole.step, whole.key).get("since"))
-    if since is not None and all(one is not None and one.at >= since for one in found):
-        done = [one for one in found if one is not None]
-        good_until = max(min(one.at for one in done) + timedelta(seconds=seconds),
-                         max(one.back for one in done) + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS))
-        if moving.now < good_until:
-            moving.looks.append(good_until)
-            return done
-        since = None
-    if since is None:
-        since = moving.now
-        _keep(moving, whole.step, whole.key, since=since.isoformat())
-    _ask_some(moving, [part for part, one in zip(parts, found) if one is None or one.at < since])
-    return None
-
-
-def _ask_some(moving: Moving, wanted: Sequence[Source]) -> None:
-    until = {one.step: journal.moment((_kept(moving, one.step, one.key).get("call") or {}).get("until")) for one in wanted}
-    under_way = [at for at in until.values() if at is not None and moving.now < at]
-    moving.looks.extend(under_way)
-    idle = [one for one in wanted if until[one.step] is None or moving.now >= until[one.step]]
-    moving.looks.extend(_claim(moving, one) for one in idle[:max(0, MOST_AT_ONCE - len(under_way))])
+    return until if until is not None and moving.now < until else None
 
 
 def _claim(moving: Moving, source: Source) -> datetime:

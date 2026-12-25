@@ -78,7 +78,7 @@ def _seen_before_a_change(moving: Moving, before: Set[str]) -> Set[str]:
 
 
 def _can_be_asked(moving: Moving, step: Step) -> bool:
-    if "check" not in step or step.get("may_fail"):
+    if "check" not in step or step.get("may_fail") or ("for_each" in step and "items" not in moving.entry(step["id"])):
         return False
     check = moving.checks[step["check"]]
     return check.looks or check.gone
@@ -94,8 +94,7 @@ def _source(moving: Moving, one: str) -> reads.Source:
 def _fresh(moving: Moving, one: str, seconds: float) -> Optional[reads.Reading]:
     if "for_each" not in moving.step(one):
         return reads.fresh(moving, _source(moving, one), seconds)
-    whole = reads.Source(one, KEY, moving.checks[moving.step(one)["check"]], {})
-    found = reads.fresh_list(moving, whole, [_source(moving, copy) for copy in moving.copies(one)], seconds)
+    found = reads.fresh_list(moving, [_source(moving, copy) for copy in moving.copies(one)], seconds)
     return None if found is None else _together(moving, one, found)
 
 

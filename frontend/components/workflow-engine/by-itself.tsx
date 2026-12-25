@@ -51,6 +51,8 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
           <h3 className="font-semibold text-foreground">{itself.says}</h3>
           <p className={itself.problem ? 'text-destructive' : 'text-foreground'}>{howItStands(itself)}</p>
           {last && !itself.problem && <p className="break-words text-destructive">It started nothing at {sayTime(last.at)}: {last.why}</p>}
+          {itself.lost.map((one) => <p key={one.why} className="break-words text-destructive">{one.why} ({sayTime(one.at)})</p>)}
+          {canAct && can_turn_on && itself.problem && itself.sort === 'webhook' && <p className="text-foreground">Turning it on again gives a new address and a new secret. Give the other system both.</p>}
           {canAct && can_turn_on && <p className="text-muted-foreground">Its runs start in your name, so somebody else has to approve what they change.</p>}
           {canAct && !can_turn_on && !can_turn_off && why_not && <p className="text-muted-foreground">{why_not}</p>}
         </div>

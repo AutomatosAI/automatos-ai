@@ -57,7 +57,7 @@ steps:
 
 **What starts a run.** `starts: {by: hand}`: a person does. A person can always start it by hand as well. Otherwise `with` gives every fact, because nobody is there to fill it in:
 - `{by: schedule, at: "0 9 * * 1", zone: Europe/London, with: {repo: acme/shop}}`: cron's five fields, on the clock of that place, at most once in 5 minutes. `${schedule.time}` is the time it was for. Ask for the zone if you do not know it.
-- `{by: ticket, column: review, with: {ticket: "${ticket.id}"}}`: a ticket on this workspace's board comes into that column: inbox, assigned, in_progress, review, blocked, done or failed. It can use `${ticket.id}` and `${ticket.title}`. A ticket that a workflow filed starts nothing.
+- `{by: ticket, column: review, with: {ticket: "${ticket.id}"}}`: a ticket on this workspace's board comes into that column: inbox, assigned, in_progress, review, blocked, done or failed. It can use `${ticket.id}` and `${ticket.title}`. A ticket that a `ticket.file` step filed starts nothing. One that an agent files does, so no agent step may file a ticket into the column that starts its own workflow.
 - `{by: webhook, with: {repo: "${body.repository.name}"}}`: a signed call from another system, with JSON. It can use any `${body.…}`.
   Saving the file starts nothing by itself. A person turns that on, on the workflow's page, and the runs are in that person's name. Say so.
 

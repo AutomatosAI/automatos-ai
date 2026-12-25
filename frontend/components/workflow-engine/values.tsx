@@ -34,8 +34,8 @@ export function Values({ values, className }: { values: Value[]; className?: str
   if (values.length === 0) return null
   return (
     <dl className={className}>
-      {values.map(({ label, value }) => (
-        <div key={label} className="flex flex-wrap gap-x-1.5">
+      {values.map(({ label, value }, at) => (
+        <div key={at} className="flex flex-wrap gap-x-1.5">
           <dt className="shrink-0 text-muted-foreground">{label}:</dt>
           <Shown label={label} value={value} />
         </div>

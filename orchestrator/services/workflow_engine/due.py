@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -28,6 +28,7 @@ from services.workflow_engine.start import Because, CannotStart, Starter, start
 logger = logging.getLogger(__name__)
 
 AN_HOUR = timedelta(hours=1)
+LOST, LOST_KEPT, LOST_SHOWN = "lost", timedelta(days=7), 20
 LOOK_EVERY = timedelta(seconds=60)  # so that a version saved since counts from the next minute
 TICKETS_EVERY = timedelta(seconds=15)
 AFTER_A_FAULT = timedelta(minutes=5)
@@ -46,6 +47,8 @@ class _Look:
     starts: by_itself.Starts
     now: datetime
     problems: List[str] = field(default_factory=list)
+    # Tickets whose run could not start in this look. Each is told, also when it says what another one said.
+    lost: List[Dict[str, Any]] = field(default_factory=list)
     started: List[UUID] = field(default_factory=list)
 
 
@@ -65,12 +68,12 @@ def look(db: Session, start_id: UUID, now: Optional[datetime] = None) -> List[UU
         one.problems.append(why)
         row.looked_at, row.look_again_at = one.now, one.now + LOOK_EVERY  # what it missed while it could not start is not made up for
         if one.starts["by"] == starting.TICKET:
-            row.seen = by_itself.seen(db, row.workspace_id, one.starts["column"])
+            row.seen = {**by_itself.seen(db, row.workspace_id, one.starts["column"]), LOST: row.seen.get(LOST, [])}
     elif row.sort == starting.SCHEDULE:
         _by_time(one)
     else:
         _by_ticket(one)
-    say(db, row, found, one.problems, one.started, one.now)
+    say(db, row, found, one.problems, one.started, one.now, lost=[lost["why"] for lost in one.lost])
     db.commit()
     return one.started
 
@@ -100,7 +103,8 @@ def _by_time(one: _Look) -> None:
     slot = times.latest(at, zone, one.row.looked_at, one.now)
     if slot is not None and room(one.db, one.row, one.now, one.problems):
         late = (one.now - slot.at).total_seconds() > ON_TIME_SECONDS
-        _start(one, {"schedule": {"time": slot.at.isoformat()}}, f"schedule:{slot.local}", {"planned": slot.at.isoformat(), "late": late})
+        why = _start(one, {"schedule": {"time": slot.at.isoformat()}}, f"schedule:{slot.local}", {"planned": slot.at.isoformat(), "late": late})
+        one.problems.extend([why] if why else [])
     one.row.looked_at = one.now
     one.row.look_again_at = min(times.following(at, zone, one.now).at, one.now + LOOK_EVERY)
 
@@ -109,19 +113,30 @@ def _by_ticket(one: _Look) -> None:
     here, before = by_itself.seen(one.db, one.row.workspace_id, one.starts["column"]), one.row.seen
     # A version that watches another column starts with what is in that one, as turning it on does.
     came_in = sorted(set(here["tickets"]) - set(before["tickets"])) if before.get("column") == here["column"] else []
-    left = []
+    left, started = [], []
     for ticket_id in came_in:
         if not room(one.db, one.row, one.now, one.problems):
             left.append(ticket_id)
         elif not _under_way(one, ticket_id):
             ticket = one.db.get(BoardTask, ticket_id)
             knows = {"id": ticket_number(one.db, ticket) or str(ticket_id), "title": ticket.title}
-            _start(one, {"ticket": knows}, None, {
+            why = _start(one, {"ticket": knows}, None, {
                 "ticket": ticket_id, "number": knows["id"], "column": one.starts["column"], "raised_by": behind_ticket(one.db, ticket)})
-    now_seen = {**here, "tickets": [ticket for ticket in here["tickets"] if ticket not in left]}
+            if why is None:
+                started.append(ticket_id)
+            else:
+                one.lost.append({"ticket": ticket_id, "at": one.now.isoformat(), "why": f"Ticket {knows['id']}: {why} {NOT_AGAIN}"})
+    again = {*started, *(lost["ticket"] for lost in one.lost)}
+    lost = [*(lost for lost in still_lost(one.row, one.now) if lost["ticket"] not in again), *one.lost][-LOST_SHOWN:]
+    now_seen = {**here, "tickets": [ticket for ticket in here["tickets"] if ticket not in left], LOST: lost}
     if now_seen != before:
         one.row.seen = now_seen
     one.row.looked_at, one.row.look_again_at = one.now, one.now + TICKETS_EVERY
+
+
+def still_lost(row: WorkflowStart, now: datetime) -> List[Mapping[str, Any]]:
+    """The tickets whose run could not start, the latest last. Their work is not done, whatever another ticket's run did since."""
+    return [lost for lost in row.seen.get(LOST, []) if datetime.fromisoformat(lost["at"]) > now - LOST_KEPT]
 
 
 def _under_way(one: _Look, ticket_id: int) -> bool:
@@ -130,13 +145,15 @@ def _under_way(one: _Look, ticket_id: int) -> bool:
         WorkflowRun.definition_id == one.found.id, WorkflowRun.state.in_(OPEN_STATES), WorkflowRun.because.contains({"ticket": ticket_id})).first() is not None
 
 
-def _start(one: _Look, knows: Mapping[str, Any], key: Optional[str], why: Dict[str, Any]) -> None:
+def _start(one: _Look, knows: Mapping[str, Any], key: Optional[str], why: Dict[str, Any]) -> Optional[str]:
+    """Why it could not be started, or None."""
     if key is not None and with_key(one.db, one.found.id, key) is not None:
-        return
+        return None
     try:
         one.started.append(begin(one.db, one.row, one.starts, knows, key, why).id)
     except CannotStart as problem:
-        one.problems.append(f"Ticket {why['number']}: {problem} {NOT_AGAIN}" if "number" in why else str(problem))
+        return str(problem)
+    return None
 
 
 def begin(db: Session, row: WorkflowStart, starts: by_itself.Starts, knows: Mapping[str, Any], key: Optional[str], why: Dict[str, Any]) -> WorkflowRun:
@@ -164,16 +181,21 @@ def room(db: Session, row: WorkflowStart, now: datetime, problems: List[str]) ->
     return False
 
 
-def say(db: Session, row: WorkflowStart, found: WorkflowDefinition, problems: List[str], started: List[UUID], now: datetime) -> None:
-    """Keep why nothing started, and tell somebody once for each new reason."""
-    if not problems:
-        if started and row.problem and NOT_AGAIN not in row.problem:  # another ticket's run does not do the work of that one
-            row.problem = row.problem_at = None
-        return
+def say(
+    db: Session, row: WorkflowStart, found: WorkflowDefinition, problems: List[str], started: List[UUID], now: datetime, *, lost: Sequence[str] = (),
+) -> None:
+    """Keep why nothing started, and tell somebody once for each new reason, and of each ticket that was ``lost``."""
     said = " ".join(problems)
-    if said == row.problem:
-        return
-    row.problem, row.problem_at = said, now
+    told = [*lost, *([said] if said and said != row.problem else [])]
+    if said:
+        row.problem, row.problem_at = said, now
+    elif started:
+        row.problem = row.problem_at = None
+    if told:
+        _tell(db, row, found, " ".join(told))
+
+
+def _tell(db: Session, row: WorkflowStart, found: WorkflowDefinition, said: str) -> None:
     members = people.members_of(db, row.workspace_id)
     told = [row.turned_on_by] if row.turned_on_by in members.roles else [
         one for one in members.roles if people.People(members, {}).may(one, by_itself.MANAGE)]
