@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
 from core.models.sandbox_sessions import (
+    OWNER_KIND_WORKFLOW_AGENT,
     OWNER_KIND_WORKFLOW_CHECK,
     STATUS_ACTIVE,
     STATUS_DESTROYING,
@@ -29,29 +30,32 @@ REAP_INTERVAL_SECONDS = 120
 PROVISIONING_GRACE_SECONDS = 300
 
 
-def _orphaned_workflow_check_sessions(
+_WORKFLOW_OWNED_KINDS = (OWNER_KIND_WORKFLOW_CHECK, OWNER_KIND_WORKFLOW_AGENT)
+
+
+def _orphaned_workflow_sessions(
     db: Session, cutoff: datetime,
 ) -> tuple[list[SandboxSession], int]:
-    """Return active non-expired workflow_check sessions whose WorkflowRun ended or disappeared, plus preserved count."""
-    active_checks = (
+    """Return active non-expired workflow_check/workflow_agent sessions whose WorkflowRun ended or disappeared."""
+    active_sessions = (
         db.query(SandboxSession)
         .filter(
-            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.owner_kind.in_(_WORKFLOW_OWNED_KINDS),
             SandboxSession.status == STATUS_ACTIVE,
             SandboxSession.expires_at > cutoff,
         )
         .all()
     )
-    if not active_checks:
+    if not active_sessions:
         return [], 0
-    run_ids = [row.workflow_run_id for row in active_checks if row.workflow_run_id is not None]
+    run_ids = [row.workflow_run_id for row in active_sessions if row.workflow_run_id is not None]
     live_runs: Dict[Any, str] = {}
     if run_ids:
         for run_id, state in db.query(WorkflowRun.id, WorkflowRun.state).filter(WorkflowRun.id.in_(run_ids)).all():
             live_runs[run_id] = state
     orphaned: list[SandboxSession] = []
     preserved = 0
-    for row in active_checks:
+    for row in active_sessions:
         if row.workflow_run_id is not None and live_runs.get(row.workflow_run_id) == RUNNING:
             preserved += 1
         else:
@@ -65,7 +69,7 @@ async def reap_expired_sessions(
     manager: Optional[SandboxManager] = None,
     now: Optional[datetime] = None,
 ) -> Dict[str, int]:
-    """Destroy expired/failed/stale/orphaned sessions while preserving active running workflow_check sandboxes."""
+    """Destroy expired/failed/stale/orphaned sessions while preserving running workflow sandboxes."""
     cutoff = now or datetime.now(timezone.utc)
     if cutoff.tzinfo is None:
         cutoff = cutoff.replace(tzinfo=timezone.utc)
@@ -85,9 +89,9 @@ async def reap_expired_sessions(
         )
         .all()
     )
-    orphaned_checks, _preserved = _orphaned_workflow_check_sessions(db, cutoff)
+    orphaned_workflows, _preserved = _orphaned_workflow_sessions(db, cutoff)
     seen = {row.id for row in expired_candidates}
-    candidates = [*expired_candidates, *(row for row in orphaned_checks if row.id not in seen)]
+    candidates = [*expired_candidates, *(row for row in orphaned_workflows if row.id not in seen)]
     reaped = 0
     for row in candidates:
         if await mgr.destroy_session(

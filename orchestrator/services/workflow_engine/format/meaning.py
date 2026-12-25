@@ -110,6 +110,8 @@ class _Step:
             self._each()
         if "when" in self.step:
             rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
+        if "agent" in self.step and "sandbox" in self.step:
+            self._sandbox()
         if "check" in self.step:
             self._inputs(self.step, self.path)
             self._own_answer()
@@ -143,11 +145,18 @@ class _Step:
     def _item(self) -> Any:
         return kind_of_item(self.body, self.graph, self.catalogue, self.step, self.where, (*self.path, "for_each"))
 
+    def _sandbox(self) -> None:
+        sbx, path = self.step["sandbox"], (*self.path, "sandbox")
+        self._goes_in(sbx["app"], kinds.TEXT, f"{self.where}: sandbox app", (*path, "app"))
+        if "branch" in sbx:
+            self._goes_in(sbx["branch"], kinds.TEXT, f"{self.where}: sandbox branch", (*path, "branch"))
+
     def _each(self) -> None:
         """It is done many times with nobody asked in between, so it changes nothing outside."""
         self._item()
         if changes(self.step, self.catalogue):
-            raise Fault(f"{self.where}: {self.step['check']} changes something outside, so it cannot be done for_each. People have to see each "
+            what = self.step.get("check") or self.step["id"]
+            raise Fault(f"{self.where}: {what} changes something outside, so it cannot be done for_each. People have to see each "
                         "change that they approve", (*self.path, "for_each"))
         for path, name in used_by({word: self.step[word] for word in ("for_each", "when") if word in self.step}):
             if name.split(".")[0] == ITEM:
@@ -178,7 +187,12 @@ class _Step:
             if not rest:
                 raise Fault(f"{self.where}: no step after it changes something outside, so there is nothing for {what} to be about", path)
             for step in rest:
-                if word == TICKET and not (step.get("with") or [name for _, name in references(step.get("does", ""))]):
+                has_named_ref = bool(
+                    step.get("with")
+                    or [name for _, name in references(step.get("does", ""))]
+                    or [name for _, name in references(step.get("sandbox", {}))]
+                )
+                if word == TICKET and not has_named_ref:
                     raise Fault(f"{self.where}: {step['id']} uses nothing that a ticket could name, so any ticket would do. Put what it is "
                                 "about in it, such as ${about}", path)
                 if word == STANDING_RULE and ("check" not in step or signed(step, self.catalogue)):

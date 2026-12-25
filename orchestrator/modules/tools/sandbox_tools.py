@@ -20,6 +20,7 @@ import inspect
 import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
+from uuid import UUID
 
 from core import editions
 from core.database.session_health import rollback_if_aborted
@@ -29,7 +30,14 @@ from modules.tools.discovery.action_registry import (
     ActionRegistry,
     scoped_action_definition,
 )
+from modules.tools.discovery.workflow_step_tools import (
+    SANDBOX_STEP_TOOLS,
+    WorkflowStepSandboxContext,
+    current_workflow_sandbox,
+    in_a_workflow_step,
+)
 from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY
+from services.pdlc.app_check import redact_secrets
 from services.sandbox.manager import SandboxManager, registered_sandbox_drivers
 from services.sandbox.protocol import (
     DEFAULT_EXEC_TIMEOUT_S,
@@ -258,8 +266,9 @@ def _encode_artifact_payload(raw: bytes, path: str) -> Dict[str, Any]:
             "sha256": digest,
             "truncated": True,
         }
-    truncated = len(text) > MAX_TOOL_ARTIFACT_CHARS
-    snippet = text[:MAX_TOOL_ARTIFACT_CHARS] if truncated else text
+    redacted = redact_secrets(text)
+    truncated = len(redacted) > MAX_TOOL_ARTIFACT_CHARS
+    snippet = redacted[:MAX_TOOL_ARTIFACT_CHARS] if truncated else redacted
     return {
         "encoding": "utf-8",
         "size_bytes": len(raw),
@@ -330,9 +339,42 @@ async def _op_sync_repo(
     }
 
 
+def _active_workflow_sandbox() -> Optional[WorkflowStepSandboxContext]:
+    """Return the bound workflow sandbox ONLY when also inside an active workflow step."""
+    return current_workflow_sandbox() if in_a_workflow_step() else None
+
+
+def _workflow_sandbox_call_scope(
+    tool_name: str,
+    params: Mapping[str, Any],
+    bound: Optional[WorkflowStepSandboxContext],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Pin ``session_id`` and build manager ownership kwargs inside a bound workflow step."""
+    if bound is None or not in_a_workflow_step():
+        return dict(params), {"caller": "agent"}
+    if tool_name not in SANDBOX_STEP_TOOLS:
+        raise SandboxPolicyError("This workflow step may only use sandbox_exec and sandbox_read_artifacts.")
+    requested = str(params.get("session_id") or "").strip()
+    if requested and requested != bound.session_id:
+        raise SandboxPolicyError("This workflow step may only use its assigned sandbox session.")
+    pinned = {**params, "session_id": bound.session_id}
+    return pinned, {
+        "caller": "workflow_agent",
+        "workflow_run_id": UUID(str(bound.workflow_run_id)),
+        "workflow_session_id": bound.session_id,
+    }
+
+
 async def _op_exec(
-    manager: SandboxManager, db: Any, params: Mapping[str, Any], *, workspace_id: Any, agent_id: Any,
+    manager: SandboxManager,
+    db: Any,
+    params: Mapping[str, Any],
+    *,
+    workspace_id: Any,
+    agent_id: Any,
+    scope: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
+    effective_scope = dict(scope) if scope is not None else {"caller": "agent"}
     res = await manager.exec(
         db,
         workspace_id=workspace_id,
@@ -342,7 +384,7 @@ async def _op_exec(
         timeout_s=int(params.get("timeout_s") or DEFAULT_EXEC_TIMEOUT_S),
         max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES,
         agent_id=agent_id,
-        caller="agent",
+        **effective_scope,
     )
     return {
         "success": True,
@@ -353,19 +395,26 @@ async def _op_exec(
             "command_succeeded": res.exit_code == 0,
             "duration_ms": res.duration_ms,
             "truncated": res.truncated,
-            "stdout": fence_sandbox_output(res.stdout, tool_name="sandbox_exec:stdout"),
-            "stderr": fence_sandbox_output(res.stderr, tool_name="sandbox_exec:stderr"),
+            "stdout": fence_sandbox_output(redact_secrets(res.stdout), tool_name="sandbox_exec:stdout"),
+            "stderr": fence_sandbox_output(redact_secrets(res.stderr), tool_name="sandbox_exec:stderr"),
         },
     }
 
 
 async def _op_read_artifacts(
-    manager: SandboxManager, db: Any, params: Mapping[str, Any], *, workspace_id: Any, agent_id: Any,
+    manager: SandboxManager,
+    db: Any,
+    params: Mapping[str, Any],
+    *,
+    workspace_id: Any,
+    agent_id: Any,
+    scope: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
+    effective_scope = dict(scope) if scope is not None else {"caller": "agent"}
     paths = params.get("paths") if isinstance(params.get("paths"), list) else []
     files = await manager.read_artifacts(
         db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
-        paths=paths, agent_id=agent_id, caller="agent",
+        paths=paths, agent_id=agent_id, **effective_scope,
     )
     return {
         "success": True,
@@ -430,19 +479,21 @@ async def _dispatch_sandbox_op(
     workspace_id: Any,
     agent_id: Any,
     user_id: Optional[str],
+    bound: Optional[WorkflowStepSandboxContext] = None,
 ) -> Dict[str, Any]:
+    effective_params, scope = _workflow_sandbox_call_scope(tool_name, params, bound)
     if tool_name == "sandbox_create":
-        return await _op_create(manager, db, params, workspace_id=workspace_id, agent_id=agent_id, user_id=user_id)
+        return await _op_create(manager, db, effective_params, workspace_id=workspace_id, agent_id=agent_id, user_id=user_id)
     if tool_name == "sandbox_list":
-        return _op_list(manager, db, params, workspace_id=workspace_id)
+        return _op_list(manager, db, effective_params, workspace_id=workspace_id)
     if tool_name == "sandbox_sync_repo":
-        return await _op_sync_repo(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
+        return await _op_sync_repo(manager, db, effective_params, workspace_id=workspace_id, agent_id=agent_id)
     if tool_name == "sandbox_exec":
-        return await _op_exec(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
+        return await _op_exec(manager, db, effective_params, workspace_id=workspace_id, agent_id=agent_id, scope=scope)
     if tool_name == "sandbox_read_artifacts":
-        return await _op_read_artifacts(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
+        return await _op_read_artifacts(manager, db, effective_params, workspace_id=workspace_id, agent_id=agent_id, scope=scope)
     destroyed = await manager.destroy_session(
-        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
+        db, workspace_id=workspace_id, session_id=str(effective_params.get("session_id") or ""),
         agent_id=agent_id, caller="agent",
     )
     return {"success": True, "tool": tool_name, "data": {"destroyed": destroyed}}
@@ -643,19 +694,28 @@ async def _run_gated_sandbox_tool(
     trace = call.get("trace_id") or "no-trace"
     started = time.monotonic()
     result: Dict[str, Any] = {"success": False, "error": "Sandbox tool did not run.", "tool": tool_name}
+    bound = _active_workflow_sandbox()
     try:
-        blocked = await _sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
+        if bound is not None:
+            blocked = _edition_refusal(tool_name)
+        else:
+            blocked = await _sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
         if blocked is not None:
             result = blocked
             return result
         result = await _dispatch_sandbox_op(
             manager or SandboxManager(), executor.db, tool_name, parameters,
             workspace_id=call.get("workspace_id"), agent_id=call.get("agent_id"),
-            user_id=user_id,
+            user_id=user_id, bound=bound,
         )
         return result
     except (SandboxPolicyError, SandboxPathError, SandboxError, ValueError) as exc:
-        result = {"success": False, "tool": tool_name, "error": str(exc), "error_code": type(exc).__name__}
+        result = {
+            "success": False,
+            "tool": tool_name,
+            "error": redact_secrets(str(exc)),
+            "error_code": type(exc).__name__,
+        }
         return result
     except Exception as exc:  # noqa: BLE001 — keep executor loop and DB session intact
         logger.exception("[sandbox] unexpected failure running %s", tool_name)

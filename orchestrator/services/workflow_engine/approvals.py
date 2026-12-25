@@ -186,9 +186,18 @@ def what(moving: Moving, step: Step) -> Dict[str, Any]:
     """One change, in words and in its inputs. What a person does is given in the file's own words. What the file fills in is only
     named there and stands beside it as an input, because it may be the words of an agent or of a pull request."""
     if "check" not in step:
-        used = dict.fromkeys(path for _, path in references(step["does"]))
+        used = dict.fromkeys(
+            path
+            for _, path in (*references(step["does"]), *references(step.get("sandbox") or {}))
+        )
         does = REF.sub(lambda found: f"[{words.path_in_words(found.group(1))}]", step["does"])
-        return {"step": step["id"], "says": step["title"], "does": does, "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
+        inputs = {path: moving.filled(f"${{{path}}}") for path in used}
+        if isinstance(step.get("sandbox"), Mapping):
+            sbx = step["sandbox"]
+            inputs["sandbox.app"] = moving.filled(sbx["app"])
+            if sbx.get("branch"):
+                inputs["sandbox.branch"] = moving.filled(sbx["branch"])
+        return {"step": step["id"], "says": step["title"], "does": does, "inputs": inputs}
     inputs = moving.filled(step.get("with", {}))
     says = moving.checks[step["check"]].in_words({name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}

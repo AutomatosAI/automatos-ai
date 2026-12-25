@@ -21,6 +21,7 @@ DEFAULT_GRANT_TTL_SECONDS = 3600
 GRANT_TOKEN_PREFIX = "gtok_"
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+_EXACT_BRANCH_RE = re.compile(r"^automatos/task-[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -96,6 +97,32 @@ def validate_branch_prefix(task_id: str, prefix: Optional[str] = None) -> str:
     return candidate
 
 
+def is_exact_branch_scope(branch_spec: Optional[str]) -> bool:
+    """Whether ``branch_spec`` locks a grant to one exact branch rather than a delimiter prefix."""
+    cleaned = str(branch_spec or "").strip()
+    return bool(cleaned) and not cleaned.endswith(("-", "/"))
+
+
+def validate_exact_branch(branch: str) -> str:
+    """Validate an exact single-branch push lock under ``automatos/task-<slug>`` (PRD-321 §4.6 / Rule 3)."""
+    cleaned = str(branch or "").strip()
+    if (
+        not cleaned
+        or len(cleaned) > 200
+        or ".." in cleaned
+        or "//" in cleaned
+        or "@{" in cleaned
+        or cleaned.endswith(("-", "/", ".", ".lock"))
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+        or not _EXACT_BRANCH_RE.match(cleaned)
+    ):
+        raise GitGrantError(
+            "exact_branch must be a valid single branch under 'automatos/task-<slug>' "
+            "without trailing '-', '/', '.', or '.lock'."
+        )
+    return cleaned
+
+
 def build_proxy_remote_url(proxy_base_url: str, grant_id: str, repo: str, raw_token: str) -> str:
     """Construct an authenticated Smart-HTTP remote URL carrying only the opaque ``gtok_*``."""
     base = validate_proxy_base_url(proxy_base_url)
@@ -116,6 +143,7 @@ def issue_git_grant(
     proxy_base_url: str,
     session_id: Optional[str] = None,
     allowed_branch_prefix: Optional[str] = None,
+    exact_branch: Optional[str] = None,
     allow_write: bool = True,
     allow_delete: bool = False,
     bound_source_ip: Optional[str] = None,
@@ -124,7 +152,11 @@ def issue_git_grant(
     """Persist a new hashed ``gtok_*`` grant and return the one-time raw token."""
     base = validate_proxy_base_url(proxy_base_url)
     clean_repo, clean_task = validate_repo_slug(repo), validate_task_id(task_id)
-    prefix = validate_branch_prefix(clean_task, allowed_branch_prefix)
+    prefix = (
+        validate_exact_branch(exact_branch)
+        if exact_branch is not None
+        else validate_branch_prefix(clean_task, allowed_branch_prefix)
+    )
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=max(60, min(int(ttl_seconds), MAX_GRANT_TTL_SECONDS)))
     raw_token, grant_uuid = f"{GRANT_TOKEN_PREFIX}{secrets.token_urlsafe(32)}", uuid4()
     ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))

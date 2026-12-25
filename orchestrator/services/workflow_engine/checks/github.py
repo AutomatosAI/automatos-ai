@@ -155,3 +155,10 @@ MERGE = Check(
     spec=CheckSpec(takes={**_PULL_REQUEST, "commit": "text", "into": "text"}, gives={"merged_as": "text"}, changes=True),
     title="Merge a pull request", says="Merge pull request {number} in {repo} into {into}, at commit {commit}", do=merge, already=merged,
     permission=github.MERGE_PERMISSION, timeout_seconds=60)
+
+from services.workflow_engine.checks.github_pr import (  # noqa: E402, F401
+    BRANCH_HEAD,
+    MARK_PR_READY,
+    OPEN_DRAFT_PR,
+    PR_DIFF,
+)

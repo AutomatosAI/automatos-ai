@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Mapping, Optional, Tuple
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
 
 import httpx
@@ -40,6 +40,21 @@ def expected_git_host(api_base_url: Optional[str]) -> str:
     if host == "api.github.com":
         return "github.com"
     return host
+
+
+def graphql_api_url(api_base_url: Optional[str]) -> str:
+    """Return the GitHub / GHES GraphQL endpoint URL matching ``api_base_url``."""
+    base = normalize_api_base_url(api_base_url)
+    if base.endswith("/api/v3"):
+        return f"{base[:-len('/api/v3')]}/api/graphql"
+    return f"{base}/graphql"
+
+
+_MARK_PR_READY_MUTATION = (
+    "mutation MarkPullRequestReadyForReview($id: ID!) { "
+    "markPullRequestReadyForReview(input: {pullRequestId: $id}) { "
+    "pullRequest { id isDraft } } }"
+)
 
 
 def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any, Dict[str, Any]]]:
@@ -247,10 +262,12 @@ class NativeGitHubExecutor:
         base = normalize_api_base_url(self.fields.get("api_base_url"))
         repo_full = f"{owner}/{repo}" if owner and repo else None
 
-        method, path, perms, body = self._plan_action(action, params, owner, repo)
-        if method is None:
-            return {"success": False, "error": f"Unsupported native GitHub action '{action}'."}
         try:
+            method, path, perms, body = self._plan_action(action, params, owner, repo)
+            if method is None:
+                return {"success": False, "error": f"Unsupported native GitHub action '{action}'."}
+            is_graphql = path == "/graphql"
+            target_url = graphql_api_url(base) if is_graphql else f"{base}{path}"
             minted = await mint_installation_token(
                 app_id=str(self.fields["app_id"]),
                 private_key_pem=str(self.fields["private_key_pem"]),
@@ -264,16 +281,36 @@ class NativeGitHubExecutor:
                 credential=self.credential,
                 workspace_id=workspace_id,
             )
-            resp = await _github_request(method, f"{base}{path}", minted.token, json_body=body, transport=self.transport)
+            resp = await _github_request(method, target_url, minted.token, json_body=body, transport=self.transport)
             data = resp.json() if resp.content else {}
-            if 200 <= resp.status_code < 300:
-                if isinstance(data, list):
-                    return {"success": True, "data": {"files": data}}
-                return {"success": True, "data": data}
-            err = data.get("message") if isinstance(data, Mapping) else f"HTTP {resp.status_code}"
-            return {"success": False, "error": str(err or f"HTTP {resp.status_code}")}
+            return self._format_response(resp.status_code, data, is_graphql=is_graphql)
         except Exception as exc:  # noqa: BLE001 — returns structured failure to caller
             return {"success": False, "error": str(exc)}
+
+    @staticmethod
+    def _format_graphql_response(data: Any) -> Dict[str, Any]:
+        if not isinstance(data, Mapping):
+            return {"success": False, "error": "GitHub GraphQL response was unreadable."}
+        errors = data.get("errors")
+        if isinstance(errors, list) and errors:
+            first = errors[0]
+            msg = first.get("message") if isinstance(first, Mapping) else str(first)
+            return {"success": False, "error": str(msg or "GitHub GraphQL error.")}
+        payload = data.get("data")
+        if not isinstance(payload, Mapping):
+            return {"success": False, "error": "GitHub GraphQL response missing 'data' object."}
+        return {"success": True, "data": payload}
+
+    @classmethod
+    def _format_response(cls, status_code: int, data: Any, *, is_graphql: bool) -> Dict[str, Any]:
+        if 200 <= status_code < 300:
+            if is_graphql:
+                return cls._format_graphql_response(data)
+            if isinstance(data, list):
+                return {"success": True, "data": {"items": data, "files": data}}
+            return {"success": True, "data": data}
+        err = data.get("message") if isinstance(data, Mapping) else f"HTTP {status_code}"
+        return {"success": False, "error": str(err or f"HTTP {status_code}"), "status_code": status_code}
 
     def _plan_action(
         self, action: str, params: Mapping[str, Any], owner: str, repo: str
@@ -283,16 +320,12 @@ class NativeGitHubExecutor:
         if action == "GITHUB_GET_A_PULL_REQUEST":
             num = int(params["pull_number"])
             return "GET", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "read"}, None
-        if action == "GITHUB_LIST_PULL_REQUEST_FILES":
+        if action in ("GITHUB_LIST_PULL_REQUEST_FILES", "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST"):
             num = max(1, int(params["pull_number"]))
             per_page = max(1, min(int(params.get("per_page") or 100), 100))
             page = max(1, int(params.get("page") or 1))
-            return "GET", f"/repos/{owner}/{repo}/pulls/{num}/files?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
-        if action == "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST":
-            num = max(1, int(params["pull_number"]))
-            per_page = max(1, min(int(params.get("per_page") or 100), 100))
-            page = max(1, int(params.get("page") or 1))
-            return "GET", f"/repos/{owner}/{repo}/pulls/{num}/commits?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
+            suffix = "files" if action == "GITHUB_LIST_PULL_REQUEST_FILES" else "commits"
+            return "GET", f"/repos/{owner}/{repo}/pulls/{num}/{suffix}?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
         if action == "GITHUB_LIST_CHECK_RUNS_FOR_A_REF":
             ref = str(params["ref"])
             per_page = int(params.get("per_page") or 100)
@@ -300,6 +333,59 @@ class NativeGitHubExecutor:
         if action in _READS:  # PRD-320 US-405: the workflow files of a workspace's repository
             path, named = _READS[action]
             return "GET", f"/repos/{owner}/{repo}/{path.format(quote(str(params[named]), safe='/'))}", {"contents": "read"}, None
+        return self._plan_write_or_pr_action(action, params, owner, repo)
+
+    @staticmethod
+    def _plan_list_prs(params: Mapping[str, Any], owner: str, repo: str) -> Tuple[str, str, Dict[str, str], None]:
+        query_parts: Dict[str, Any] = {
+            "state": str(params.get("state") or "open"),
+            "per_page": max(1, min(int(params.get("per_page") or 30), 100)),
+        }
+        for key in ("head", "base"):
+            if params.get(key):
+                query_parts[key] = str(params[key])
+        if params.get("page"):
+            query_parts["page"] = max(1, int(params["page"]))
+        return "GET", f"/repos/{owner}/{repo}/pulls?{urlencode(query_parts)}", {"pull_requests": "read"}, None
+
+    @staticmethod
+    def _plan_create_or_update_pr(
+        action: str, params: Mapping[str, Any], owner: str, repo: str,
+    ) -> Tuple[str, str, Dict[str, str], Dict[str, Any]]:
+        if action == "GITHUB_CREATE_A_PULL_REQUEST":
+            body: Dict[str, Any] = {
+                "title": str(params["title"]),
+                "head": str(params["head"]),
+                "base": str(params["base"]),
+                "draft": bool(params.get("draft", False)),
+            }
+            if params.get("body") is not None:
+                body["body"] = str(params["body"])
+            return "POST", f"/repos/{owner}/{repo}/pulls", {"pull_requests": "write"}, body
+        num = int(params["pull_number"])
+        body = {k: params[k] for k in ("title", "body", "state") if params.get(k) is not None}
+        return "PATCH", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "write"}, body
+
+    def _plan_write_or_pr_action(
+        self, action: str, params: Mapping[str, Any], owner: str, repo: str
+    ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
+        if action == "GITHUB_LIST_PULL_REQUESTS":
+            return self._plan_list_prs(params, owner, repo)
+        if action in ("GITHUB_CREATE_A_PULL_REQUEST", "GITHUB_UPDATE_A_PULL_REQUEST"):
+            return self._plan_create_or_update_pr(action, params, owner, repo)
+        if action == "GITHUB_MARK_PR_READY_FOR_REVIEW":
+            pr_id = str(params.get("pull_request_id") or params.get("node_id") or "").strip()
+            if not pr_id:
+                raise GitHubAppError("pull_request_id is required to mark a pull request ready for review.")
+            return "POST", "/graphql", {"pull_requests": "write"}, {
+                "query": _MARK_PR_READY_MUTATION,
+                "variables": {"id": pr_id},
+            }
+        if action == "GITHUB_CREATE_ISSUE_COMMENT":
+            is_pr = params.get("pull_number") is not None or bool(params.get("is_pull_request"))
+            num = int(params["pull_number"] if params.get("pull_number") is not None else params["issue_number"])
+            perms = {"pull_requests": "write"} if is_pr else {"issues": "write"}
+            return "POST", f"/repos/{owner}/{repo}/issues/{num}/comments", perms, {"body": str(params["body"])}
         if self._merge_action and action == self._merge_action:
             num = int(params["pull_number"])
             body = {

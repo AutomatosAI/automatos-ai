@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import posixpath
 import re
@@ -75,6 +76,7 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(https?://[^/\s:@]+:)[^/\s@]+@"),
     re.compile(r"(?i)((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[=:]\s*)[^\s\"'&;]+"),
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*"),
 )
 
 
@@ -528,16 +530,11 @@ async def execute_app_check(
     return await _provision_and_start(mgr, db, workspace_id, run_id, app, clean_commit, owner_kind=owner_kind)
 
 
-async def cancel_run_check_sandboxes(
-    workspace_id: UUID, run_id: UUID, *, manager: Optional[SandboxManager] = None,
-) -> int:
-    """Destroy any active/provisioning ``workflow_check`` sandbox bound to ``run_id``."""
+def _list_active_check_sessions(workspace_id: UUID, run_id: UUID) -> List[Tuple[str, str, Optional[str]]]:
     db = SessionLocal()
-    destroyed = 0
     try:
-        mgr = manager or _build_manager()
         rows = (
-            db.query(SandboxSession)
+            db.query(SandboxSession.id, SandboxSession.status, SandboxSession.active_exec_job_id)
             .filter(
                 SandboxSession.workspace_id == workspace_id,
                 SandboxSession.workflow_run_id == run_id,
@@ -546,16 +543,30 @@ async def cancel_run_check_sandboxes(
             )
             .all()
         )
-        for row in rows:
-            if row.status == STATUS_ACTIVE and row.active_exec_job_id:
-                try:
-                    await mgr.cancel_exec(
-                        db, workspace_id=workspace_id, session_id=str(row.id), job_id=row.active_exec_job_id,
-                    )
-                except Exception:  # noqa: BLE001 — destroy still proceeds
-                    logger.debug("cancel_exec ignored during take_back for sandbox %s", row.id)
-            await _destroy_best_effort(mgr, db, workspace_id, str(row.id))
-            destroyed += 1
+        return [(str(r[0]), str(r[1]), str(r[2]) if r[2] else None) for r in rows]
     finally:
         db.close()
+
+
+async def cancel_run_check_sandboxes(
+    workspace_id: UUID, run_id: UUID, *, manager: Optional[SandboxManager] = None,
+) -> int:
+    """Destroy any active/provisioning ``workflow_check`` sandbox bound to ``run_id``."""
+    targets = await asyncio.to_thread(_list_active_check_sessions, workspace_id, run_id)
+    if not targets:
+        return 0
+    db = await asyncio.to_thread(SessionLocal)
+    destroyed = 0
+    try:
+        mgr = manager or _build_manager()
+        for sid, status, job_id in targets:
+            if status == STATUS_ACTIVE and job_id:
+                try:
+                    await mgr.cancel_exec(db, workspace_id=workspace_id, session_id=sid, job_id=job_id)
+                except Exception:  # noqa: BLE001 — destroy still proceeds
+                    logger.debug("cancel_exec ignored during take_back for sandbox %s", sid)
+            await _destroy_best_effort(mgr, db, workspace_id, sid)
+            destroyed += 1
+    finally:
+        await asyncio.to_thread(db.close)
     return destroyed

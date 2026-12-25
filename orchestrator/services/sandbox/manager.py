@@ -25,9 +25,11 @@ from core.models.sandbox_sessions import (
 )
 from services.git_proxy.grants import (
     IssuedGitGrant,
+    is_exact_branch_scope,
     issue_git_grant,
     revoke_session_grants,
     validate_branch_prefix,
+    validate_exact_branch,
     validate_repo_slug,
 )
 from services.sandbox.protocol import (
@@ -173,6 +175,11 @@ class SandboxManager:
         base = (proxy_base_url or getattr(config, "GIT_PROXY_BASE_URL", "") or "").strip()
         if not base:
             raise SandboxPolicyError("GIT_PROXY_BASE_URL must be configured to issue a sandbox Git grant.")
+        grant_scope = (
+            {"exact_branch": row.branch_prefix}
+            if is_exact_branch_scope(row.branch_prefix)
+            else {"allowed_branch_prefix": row.branch_prefix}
+        )
         return issue_git_grant(
             db,
             workspace_id=row.workspace_id,
@@ -181,10 +188,10 @@ class SandboxManager:
             repo=row.repo,
             proxy_base_url=base,
             session_id=str(row.id),
-            allowed_branch_prefix=row.branch_prefix,
             allow_write=bool(row.allow_write),
             bound_source_ip=row.source_ip,
             ttl_seconds=effective_ttl,
+            **grant_scope,
         )
 
     async def _cleanup_failed_create(
@@ -307,6 +314,7 @@ class SandboxManager:
         package_mirror_url: Optional[str] = None,
         allow_public_registries: bool = False,
         env: Optional[Mapping[str, str]] = None,
+        exact_branch: Optional[str] = None,
     ) -> Tuple[SandboxSession, Optional[IssuedGitGrant]]:
         """Create an isolated sandbox session with atomic quota reservation and rollback."""
         clean_mirror, clean_env, clean_image, clean_repo, ws_uuid, run_uuid = self._validate_create_inputs(
@@ -317,7 +325,8 @@ class SandboxManager:
         driver = self._driver_for(driver_name)
         effective_ttl = effective_ttl_seconds(ttl_seconds)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=effective_ttl)
-        session_uuid, prefix = uuid4(), validate_branch_prefix(task_id)
+        prefix = validate_exact_branch(exact_branch) if exact_branch is not None else validate_branch_prefix(task_id)
+        session_uuid = uuid4()
 
         async with _workspace_lock(ws_uuid):
             row = _reserve_session_slot(
@@ -352,9 +361,16 @@ class SandboxManager:
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
         driver = self._driver_for(row.driver)
         clean_commit = validate_commit_sha(checkout_commit) if checkout_commit is not None else None
-        target_branch = None if clean_commit else (branch_name or f"{row.branch_prefix}work")
-        if target_branch and not target_branch.startswith(row.branch_prefix or ""):
-            raise SandboxPolicyError(f"Branch '{target_branch}' must start with '{row.branch_prefix}'.")
+        if clean_commit:
+            target_branch = None
+        elif is_exact_branch_scope(row.branch_prefix):
+            target_branch = branch_name or row.branch_prefix
+            if target_branch != row.branch_prefix:
+                raise SandboxPolicyError(f"Branch '{target_branch}' does not match locked branch '{row.branch_prefix}'.")
+        else:
+            target_branch = branch_name or f"{row.branch_prefix}work"
+            if target_branch and not target_branch.startswith(row.branch_prefix or ""):
+                raise SandboxPolicyError(f"Branch '{target_branch}' must start with '{row.branch_prefix}'.")
         clean_depth = max(1, int(depth)) if depth is not None else None
         active_grant = self._ensure_sync_grant(db, row, grant, proxy_base_url)
         try:
@@ -442,9 +458,14 @@ class SandboxManager:
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
         agent_id: Optional[int] = None,
         caller: str = "system",
+        workflow_run_id: Optional[UUID] = None,
+        workflow_session_id: Optional[str] = None,
     ) -> ExecResult:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
+        row = _load_active_session(
+            db, ws_uuid, session_id, agent_id=agent_id, caller=caller,
+            workflow_run_id=workflow_run_id, workflow_session_id=workflow_session_id,
+        )
         driver = self._driver_for(row.driver)
         clean_argv = validate_exec_argv(argv)
         clean_cwd = validate_relative_sandbox_path(cwd) if cwd and cwd != "." else None
@@ -590,9 +611,14 @@ class SandboxManager:
         paths: Sequence[str],
         agent_id: Optional[int] = None,
         caller: str = "system",
+        workflow_run_id: Optional[UUID] = None,
+        workflow_session_id: Optional[str] = None,
     ) -> Dict[str, bytes]:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
+        row = _load_active_session(
+            db, ws_uuid, session_id, agent_id=agent_id, caller=caller,
+            workflow_run_id=workflow_run_id, workflow_session_id=workflow_session_id,
+        )
         driver = self._driver_for(row.driver)
         clean_paths = [validate_relative_sandbox_path(p) for p in paths]
         try:

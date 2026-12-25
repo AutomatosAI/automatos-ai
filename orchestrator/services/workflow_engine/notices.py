@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Callable, Iterator, List, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Iterator, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -15,7 +15,7 @@ from core.models.approval_grants import ApprovalGrant
 from core.models.workflow_definitions import FAILED, FINISHED, STOPPED, WorkflowRun
 from core.services.notification_dispatcher import NotificationDispatcher
 from core.services.notification_once import one_notice_each
-from services.workflow_engine import answers, cards, journal
+from services.workflow_engine import answers, cards, ends, journal
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import members_of
 
@@ -55,8 +55,13 @@ def remind(moving: Moving) -> None:
 async def send(open_session: Callable[[], Session], moved: "Moved") -> None:
     if not (moved.tell or moved.stand_ins or moved.called_off or moved.ended):
         return
+    ended_target: Optional[Tuple[UUID, UUID]] = None
     db = open_session()
     try:
+        if moved.ended is not None:
+            ended_run = db.get(WorkflowRun, moved.ended)
+            if ended_run is not None:
+                ended_target = (ended_run.workspace_id, ended_run.id)
         for about in [*_of_cards(db, moved), *_of_the_end(db, moved)]:
             with one_notice_each():  # a channel that the whole workspace shares hears of one card once, not once a person
                 for workspace_id, person, notice in about:
@@ -67,6 +72,8 @@ async def send(open_session: Callable[[], Session], moved: "Moved") -> None:
         db.rollback()
     finally:
         db.close()
+    if ended_target is not None:
+        await ends.cleanup_run_sandboxes(*ended_target)
 
 
 Notice = Tuple[UUID, int, dict]

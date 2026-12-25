@@ -82,7 +82,11 @@ def without_the_row(prepared: Dict[str, Any]) -> Dict[str, Any]:
     """A prepared step whose ``task`` is a plain copy of what its run reads. Reading the row itself while the steps
     run would go back to the coordinator's session, from several steps at once."""
     task = prepared["task"]
-    return {**prepared, "task": SimpleNamespace(**{name: getattr(task, name, None) for name in STEP_FACTS})}
+    facts = {name: getattr(task, name, None) for name in STEP_FACTS}
+    raw_ctx = getattr(task, "input_context", None)
+    if isinstance(raw_ctx, dict):
+        facts["input_context"] = dict(raw_ctx)
+    return {**prepared, "task": SimpleNamespace(**facts)}
 
 
 def as_a_result(task_id: Any, outcome: Any) -> Dict[str, Any]:
