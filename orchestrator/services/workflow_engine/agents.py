@@ -17,7 +17,7 @@ from services.orchestration_board_bridge import create_task_board_task
 from services.orchestration_state import transition_task
 from services.workflow_engine import approvals, changed, journal, words
 from services.workflow_engine.format.errors import WrongType
-from services.workflow_engine.format.kinds import fit, in_words
+from services.workflow_engine.format.kinds import LIST_OF, NUMBER, ONE_OF, TEXT, TIME, YES_NO, fit
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.marks import ACTOR, STEP_KEY
 from services.workflow_engine.moving import COPY, Moving
@@ -26,12 +26,20 @@ ACTIVE = "active"
 # How often an agent is asked again when its answer does not have the parts the file asks for.
 TRIES = 3
 TITLE_CHARS = 500
-ANSWER = "\n\nEnd your answer with one JSON object that has exactly these parts, and nothing after it: {parts}"
-AGAIN = "\n\nYour last answer could not be used: {why}"
+ANSWER = (
+    "\n\nEnd your answer with one valid JSON object containing exactly these keys (use commas between "
+    "fields, double-quoted keys, and JSON booleans true/false — never \"yes\"/\"no\" — for boolean fields), "
+    "and nothing after it: {parts}"
+)
+AGAIN = (
+    "\n\nYour last answer could not be used: {why}. "
+    "Return valid JSON with commas between fields and JSON booleans true or false (not strings)."
+)
 SANDBOX_BRIEF = (
     "\n\nIsolated coding sandbox:\n"
     "- Your sandbox session is provisioned and bound automatically for app '{app_ref}' on branch '{branch}' ({mode}).\n"
     "- Use sandbox_exec and sandbox_read_artifacts directly (session_id is pinned automatically; do not create or destroy sandboxes).\n"
+    "- Pass sandbox_exec's command as an argv array of strings (for example [\"python3\", \"-m\", \"pytest\", \"-q\"]).\n"
     "- Stopping is a good answer: if you cannot complete the work safely or clearly, say so plainly instead of guessing."
 )
 
@@ -134,6 +142,28 @@ def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
                  retry_problem=None, began=moving.entry(step["id"]).get("began") or moving.now.isoformat())
 
 
+def _json_type(kind: Any) -> str:
+    if isinstance(kind, Mapping):
+        if ONE_OF in kind:
+            return "one of " + ", ".join(json.dumps(v) for v in kind[ONE_OF])
+        if LIST_OF in kind:
+            return f"JSON array of {_json_type(kind[LIST_OF])}"
+        return "JSON object {" + ", ".join(f'"{k}": {_json_type(v)}' for k, v in kind.items()) + "}"
+    if kind == YES_NO:
+        return "JSON boolean (true or false)"
+    if kind == TEXT:
+        return "JSON string"
+    if kind == NUMBER:
+        return "JSON number"
+    if kind == TIME:
+        return "ISO-8601 timestamp string with timezone"
+    return str(kind)
+
+
+def _json_parts(gives: Mapping[str, Any]) -> str:
+    return ", ".join(f'"{name}": {_json_type(kind)}' for name, kind in gives.items())
+
+
 def _brief(moving: Moving, step: Step, problem: Optional[str], sbx_spec: Optional[Mapping[str, Any]] = None) -> str:
     brief = moving.filled(step["does"], step["id"])
     if sbx_spec is not None:
@@ -141,7 +171,7 @@ def _brief(moving: Moving, step: Step, problem: Optional[str], sbx_spec: Optiona
         branch_label = sbx_spec["branch"] or "default branch"
         brief += SANDBOX_BRIEF.format(app_ref=sbx_spec["app_ref"], branch=branch_label, mode=mode)
     if "gives" in step:
-        brief += ANSWER.format(parts=in_words(step["gives"]))
+        brief += ANSWER.format(parts=_json_parts(step["gives"]))
     return brief + AGAIN.format(why=problem) if problem else brief
 
 

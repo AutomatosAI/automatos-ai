@@ -310,7 +310,16 @@ class NativeGitHubExecutor:
                 return {"success": True, "data": {"items": data, "files": data}}
             return {"success": True, "data": data}
         err = data.get("message") if isinstance(data, Mapping) else f"HTTP {status_code}"
-        return {"success": False, "error": str(err or f"HTTP {status_code}"), "status_code": status_code}
+        detail = ""
+        if isinstance(data, Mapping) and isinstance(data.get("errors"), list) and data["errors"]:
+            parts = []
+            for item in data["errors"][:3]:
+                if isinstance(item, Mapping):
+                    parts.append(str(item.get("message") or item.get("code") or item))
+                else:
+                    parts.append(str(item))
+            detail = ": " + "; ".join(p for p in parts if p)
+        return {"success": False, "error": f"{err or f'HTTP {status_code}'}{detail}"[:300], "status_code": status_code}
 
     def _plan_action(
         self, action: str, params: Mapping[str, Any], owner: str, repo: str
@@ -361,7 +370,7 @@ class NativeGitHubExecutor:
             }
             if params.get("body") is not None:
                 body["body"] = str(params["body"])
-            return "POST", f"/repos/{owner}/{repo}/pulls", {"pull_requests": "write"}, body
+            return "POST", f"/repos/{owner}/{repo}/pulls", {"pull_requests": "write", "contents": "read"}, body
         num = int(params["pull_number"])
         body = {k: params[k] for k in ("title", "body", "state") if params.get(k) is not None}
         return "PATCH", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "write"}, body
