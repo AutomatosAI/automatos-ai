@@ -504,6 +504,74 @@ def test_extract_name_key_and_text_edge_cases() -> None:
     assert _extract_text({"raw": "fallback"}) == '{"raw": "fallback"}'
 
 
+def test_extract_text_adf_inline_boundaries_and_hard_breaks() -> None:
+    adf_doc = {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [
+                    {"type": "text", "text": "Auth", "marks": [{"type": "strong"}]},
+                    {"type": "text", "text": "Service"},
+                    {"type": "text", "text": " fails on retry"},
+                ],
+            },
+            {
+                "type": "paragraph",
+                "content": [
+                    {"type": "text", "text": "Step 1"},
+                    {"type": "hardBreak"},
+                    {"type": "text", "text": "Step 2"},
+                ],
+            },
+        ],
+    }
+
+    assert _extract_text(adf_doc) == "AuthService fails on retry\nStep 1\nStep 2"
+
+
+@pytest.mark.parametrize(
+    "textless_doc",
+    [
+        {"type": "doc", "version": 1, "content": []},
+        {
+            "type": "doc",
+            "version": 1,
+            "content": [
+                {
+                    "type": "mediaSingle",
+                    "content": [
+                        {
+                            "type": "media",
+                            "attrs": {"id": "media-123", "type": "file"},
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_step_read_ticket_textless_adf_doc_falls_back_to_metadata(
+    textless_doc: Dict[str, Any],
+) -> None:
+    assert _extract_text(textless_doc) == ""
+
+    recipe = _make_recipe()
+    envelope = _make_envelope("KAN-88", description="Fallback metadata description")
+    executor = _RecordingExecutor(
+        [{"success": True, "data": {"summary": "Media-only ticket", "description": textless_doc}}]
+    )
+
+    with patch(
+        "core.composio.tool_executor.ComposioToolExecutor",
+        return_value=executor,
+    ):
+        ticket = asyncio.run(recipe._step_read_ticket(envelope))
+
+    assert ticket["description"] == "Fallback metadata description"
+
+
 def test_step_update_jira_transitions_and_comments() -> None:
     recipe = _make_recipe()
     executor = _RecordingExecutor([{"success": True, "data": {}}, {"success": True, "data": {}}])

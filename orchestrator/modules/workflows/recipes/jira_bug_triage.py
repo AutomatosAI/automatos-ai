@@ -724,34 +724,40 @@ def _extract_issue_fields(data: Any) -> Dict[str, Any]:
     return payload
 
 
-def _extract_adf_text(node: Any) -> List[str]:
-    """Collect plain-text fragments from an Atlassian Document Format node."""
-    if isinstance(node, dict):
-        text = node.get("text")
-        parts = [text] if isinstance(text, str) and text else []
-        content = node.get("content")
-        if isinstance(content, list):
-            for child in content:
-                parts.extend(_extract_adf_text(child))
-        return parts
-    if isinstance(node, list):
-        parts = []
-        for item in node:
-            parts.extend(_extract_adf_text(item))
-        return parts
-    return []
+_ADF_INLINE_CONTAINERS = frozenset(
+    {"paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption"}
+)
+
+
+def _extract_adf_text(node: Any) -> str:
+    """Convert an Atlassian Document Format node to plain text."""
+    if not isinstance(node, dict):
+        return ""
+    node_type = node.get("type")
+    if node_type == "hardBreak":
+        return "\n"
+    text = node.get("text")
+    if isinstance(text, str):
+        return text
+    content = node.get("content")
+    if not isinstance(content, list):
+        return ""
+    children = [_extract_adf_text(child) for child in content]
+    if node_type in _ADF_INLINE_CONTAINERS:
+        return "".join(children)
+    return "\n".join(part for part in children if part)
 
 
 def _extract_text(value: Any) -> str:
     """Convert a Jira text or ADF field value to a plain string."""
     if isinstance(value, str):
         return value
-    if isinstance(value, dict):
-        if not value:
-            return ""
-        parts = _extract_adf_text(value)
-        return "\n".join(parts) if parts else json.dumps(value, ensure_ascii=False, default=str)
-    return ""
+    if not isinstance(value, dict) or not value:
+        return ""
+    extracted = _extract_adf_text(value)
+    if extracted or value.get("type") == "doc":
+        return extracted
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
 def _extract_name(obj: Any) -> str:
