@@ -6,6 +6,10 @@ import asyncio
 import pytest
 
 from modules.tools.discovery import get_action_registry, workflow_step_tools as gate
+from modules.tools.discovery.handlers_workflows import list_workflows
+from tests.test_prd320_w1_approvals import approve
+
+pytest_plugins = ("tests.helpers_prd320",)
 
 REFUSED = [
     "platform_execute_playbook", "platform_run_playbook", "platform_ask_agent", "platform_create_task", "platform_assign_task",
@@ -85,3 +89,27 @@ def test_the_real_executor_and_the_missions_tick_have_the_gate():
 
     assert "nothing_outside_in_a_workflow" in inspect.getsource(UnifiedToolExecutor).split("async def execute_tool(")[0][-2500:]
     assert "with a_step_of(workflow):\n            await self._execute_dispatched" in inspect.getsource(CoordinatorService._process_run)
+
+
+# --- US-109: what Auto says when it is asked about workflows ------------------------------------------------------------------
+
+@pytest.mark.parametrize("asked", ["list my workflows", "Show my workflows please", "I want to create a workflow", "how many workflows"])
+def test_a_question_about_workflows_is_not_one_about_playbooks(asked):
+    from consumers.chatbot.auto import AutoBrain
+    from consumers.chatbot.intent_classifier import SmartIntentClassifier
+
+    assert AutoBrain._match_platform_query(asked.lower()) == "platform_list_workflows"
+    hints = SmartIntentClassifier()._get_platform_tool_hints(asked.lower())
+    assert "platform_list_workflows" in hints and not [one for one in hints if "playbook" in one]
+
+
+def test_auto_reads_the_workflows_and_what_they_wait_for(world):
+    run = world.start(approve())
+    world.go(run)
+    with world.sessions() as db:
+        told = asyncio.run(list_workflows(db, world.id, {}))
+    assert told["workflows"][0]["title"] == "Take a change live" and told["workflows"][0]["open_runs"] == 1
+    assert told["open_runs"][0]["waits"][0]["why"] == "Waiting for a yes from an owner or admin"
+    assert told["open_runs"][0]["link"].endswith(f"run={run}")
+    # It names nothing that could answer the card or change the file.
+    assert "card" not in str(told).lower()

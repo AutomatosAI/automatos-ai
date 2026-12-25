@@ -64,6 +64,7 @@ from .actions_module_records import register_module_record_actions  # PRD-290 US
 from .actions_dashboard_manage import register_every_dashboard_action  # PRD-300: making a dashboard, and the rest
 from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
+from .actions_workflows import register_workflow_actions  # PRD-320 US-109: reads only
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
 from .actions_capabilities import register_capabilities_actions  # tool-surface PR-B
 from .actions_onboarding import register_onboarding_actions  # PRD-222 W1S3
@@ -206,6 +207,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_every_dashboard_action(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
+    register_workflow_actions(registry)  # PRD-320 US-109: the workflows, and what they wait for
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)
     register_capabilities_actions(registry)  # PR-B: platform_find_tools discovery seam
     register_onboarding_actions(registry)  # PRD-222 W1S3: platform_update_onboarding

@@ -1,0 +1,71 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: workflows)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: workflows                 registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS (incl. the
+#                  legacy recipe->playbook remap)
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants: ticket·task·card·item, mail·email·inbox,
+#                  close·finish·clear·kill·done)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: workflows
+actions:
+  platform_list_workflows:
+  - text: list my workflows
+    source: example
+  - text: what are my workflows waiting for
+    source: example
+  - text: create a workflow
+    source: example
+  - text: show my workflows
+    source: phrase_map
+  - text: how many workflows
+    source: phrase_map
+  - text: what workflows do i have
+    source: phrase_map
+  - text: my workflows
+    source: phrase_map
+  - text: make a workflow
+    source: phrase_map
+  - text: new workflow
+    source: phrase_map
+  - text: build a workflow
+    source: phrase_map
+  - text: show me all workflows including the ones nobody runs
+    source: authored
+  - text: create a workflow to triage incoming support tickets
+    source: authored
+  - text: which workflow runs are stuck
+    source: authored
+  - text: who is the release workflow waiting on
+    source: authored
+  - text: any approvals holding up a workflow
+    source: authored
+  - text: is the change to live workflow still running
+    source: authored
+  - text: where do i start a workflow
+    source: authored
+  - text: how do i set up an approval workflow
+    source: authored
+  - text: 'what''s holding up the release'
+    source: authored
+  - text: which workflow has waited longest
+    source: authored
+  - text: do we have a workflow for new starters
+    source: authored

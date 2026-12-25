@@ -27,10 +27,9 @@ def register_playbooks_actions(registry: ActionRegistry) -> None:
         category="playbooks",
         parameters=LIST_PLAYBOOKS_PARAMETERS,  # PRD-299 W4: the filters the Playbook list routes take
         permission_level="read",
-        tags=["playbooks", "workflows", "automations"],
+        tags=["playbooks", "automations"],
         examples=[
             "what playbooks do I have?",
-            "list my workflows",
             "show automations",
         ],
     ))

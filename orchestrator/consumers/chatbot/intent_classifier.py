@@ -421,8 +421,12 @@ class SmartIntentClassifier:
             else:
                 hints.append("platform_list_agents")
 
-        # Playbook queries (people also say recipe or workflow)
-        if any(w in query_lower for w in ["playbook", "playbooks", "recipe", "recipes", "workflow", "workflows"]):
+        # PRD-320: a workflow is not a Playbook
+        if "workflow" in query_lower:
+            hints.append("platform_list_workflows")
+
+        # Playbook queries (people also say recipe)
+        if any(w in query_lower for w in ["playbook", "playbooks", "recipe", "recipes"]):
             if any(w in query_lower for w in ["create", "make", "build"]):
                 hints.append("platform_create_playbook")
             else:

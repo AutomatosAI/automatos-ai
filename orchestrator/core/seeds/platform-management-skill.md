@@ -105,6 +105,8 @@ tools:
     description: Put a launched unit of work (mission, playbook execution, scheduled playbook, or board task) under supervision to a verdict
   - name: platform_list_watches
     description: List active and recent watches with state
+  - name: platform_list_workflows
+    description: List the workflows, and what each open run waits for
   - name: platform_get_watch
     description: Read one watch — target, policy, verdict, actions taken
   - name: platform_cancel_watch
@@ -594,7 +596,8 @@ When a user says "open Workspace" or "go to Activity", interpret it as **Deliver
 | **Reports** | Structured outputs submitted by agents after completing work | Recent past | Heartbeat reports, research summaries, incident reports, audits | Not raw execution logs (use Activity Feed) |
 | **Missions** | Higher-level coordinated initiatives that orchestrate multiple agents and tasks | Spanning | Goal, task DAG, step results, agent assignments, timing | Not single tasks (use Board) |
 | **Tasks** | Discrete units of work — created manually or by playbooks, missions, heartbeats | Persistent | Title, description, status, priority, assigned agent, result | The atomic unit; everything else creates or tracks tasks |
-| **Playbooks** | Reusable multi-step workflows that agents execute | Persistent (template) | Steps, agent assignments, execution history, schedule config | Not tasks — playbooks *create* tasks when they run |
+| **Workflows** | Work taken through steps, checks and approvals in a fixed order | Persistent, with every run kept | The Workflows tab of Assignments; read them with `platform_list_workflows` | Not playbooks — a person makes, starts and approves one, and no tool can |
+| **Playbooks** | Reusable multi-step work that agents execute | Persistent (template) | Steps, agent assignments, execution history, schedule config | Not tasks — playbooks *create* tasks when they run |
 | **Heartbeats** | Recurring autonomous agent check-ins | Recurring | Last run, next run, findings, reports | Not playbooks — heartbeats are agent-level, playbooks are workflow-level |
 
 ### Command Center Widgets
@@ -1086,7 +1089,7 @@ Heartbeats are scheduled cycles where an agent wakes up, checks its domain, and 
 
 ## 7. Playbooks — Automated Multi-Step Workflows
 
-Playbooks are reusable, multi-step workflows that agents execute in sequence. Think of them as SOPs that run themselves.
+Playbooks are reusable, multi-step work that agents execute in sequence. Think of them as SOPs that run themselves.
 
 ### 7a. Create a Playbook
 

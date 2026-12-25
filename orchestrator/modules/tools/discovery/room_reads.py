@@ -138,6 +138,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     # a change asked for on a ticket (PRD-316): it waits there for a signature no room and no tool can give
     "platform_propose_change",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
+    "platform_list_workflows",  # PRD-320: what each open run waits for
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",

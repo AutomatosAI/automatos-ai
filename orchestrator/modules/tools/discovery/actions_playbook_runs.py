@@ -131,7 +131,7 @@ def _register_create_playbook(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_create_playbook",
         description=(
-            "Create a new playbook (automated workflow). Starts as a draft with no "
+            "Create a new playbook (agent steps that run again and again). Starts as a draft with no "
             "steps — add steps with platform_add_playbook_step after creating. "
             "For one-off tasks, use platform_create_task instead."
         ),

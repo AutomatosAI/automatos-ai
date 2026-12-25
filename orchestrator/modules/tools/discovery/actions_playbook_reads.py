@@ -10,10 +10,11 @@ from .action_registry import ActionDefinition, ActionRegistry
 from .playbook_list import MOST_LISTED, SEARCH_CHARS, SORTS
 
 LIST_PLAYBOOKS_DESCRIPTION = (
-    "List the playbooks (automated workflows) in the workspace with names, triggers, timers and step counts. "
+    "List the playbooks (agent steps that run again and again) in the workspace with names, triggers, timers and step counts. "
     "Filters: featured, public_only, search (words in the name or description), sort_by, limit and offset "
     "(the answer then gives total); with_tag_counts adds how many playbooks carry each tag. Use when the user "
-    "asks about their playbooks, workflows, or automations. For details of ONE playbook, use "
+    "asks about their playbooks or automations. For workflows, which have checks and approvals, use "
+    "platform_list_workflows. For details of ONE playbook, use "
     "platform_get_playbook instead."
 )
 

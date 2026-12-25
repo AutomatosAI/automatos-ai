@@ -61,7 +61,10 @@ def test_a_slow_agent_and_a_check_that_never_answers_hold_up_nobody(world, told,
         assert world.steps(third) == {"approve": "done", "rest": "waiting"}
         await asyncio.sleep(1.1)
         await two_ticks()
-        await asyncio.sleep(0.3)
+        for _ in range(50):  # its last call comes back by itself, and not after a set time on a busy machine
+            if world.run(third).state == "finished":
+                break
+            await asyncio.sleep(0.1)
         assert world.run(third).state == "finished"
         assert world.steps(slow) == {"review": "working"}
         assert len(clock._calls) <= 1
@@ -206,6 +209,8 @@ def test_a_wait_that_nobody_can_end_is_the_admins_to_see(world):
     world.go(run)
     row, = waits_for(world, "admin")["rows"]["stuck"]
     assert row["why"] == "workflow_stuck" and row["run_id"] == str(run)
+    # The Mission's own card, which a client that knows only tickets can open.
+    assert isinstance(row["ticket_id"], int) and row["number"].startswith("#")
     assert waits_for(world, "editor")["total"] == 0
 
 
