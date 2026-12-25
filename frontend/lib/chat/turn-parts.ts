@@ -31,6 +31,9 @@
  * PRD-306: `{type: 'grill_me_card@1', …}`, the interview Auto asked, comes the same way and goes on the reply as
  * `grillMeCard` (./grill-me-card-part.ts). Its answers are sent to the message that holds it, so it is read with that
  * message's id: a live frame says it as `message_id`; a saved message's is its own.
+ *
+ * PRD-320: `{type: 'workflow_card@1', kind, id, facts?}`, the workflow Auto drafted or offers to start, comes the same way and
+ * goes on the reply as `workflowCard` (./workflow-card-part.ts).
  */
 import { recordOf } from '@/lib/proactive/wire'
 import { isDeliverableId, UNTITLED, type DeliverableKind } from '@/lib/chat/deliverables'
@@ -42,10 +45,12 @@ import type {
   TurnFollowUp,
   TurnGrillMeCard,
   TurnModelKey,
+  TurnWorkflowCard,
 } from '@/types'
 
 import { dashboardCardOfParts } from './dashboard-card-part'
 import { grillMeCardOfParts } from './grill-me-card-part'
+import { workflowCardOfParts } from './workflow-card-part'
 
 export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
@@ -67,7 +72,7 @@ const SLASH_COMMAND = '/'
 
 export type LiveTurnParts = Pick<
   ChatMessage,
-  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard' | 'grillMeCard'
+  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard' | 'grillMeCard' | 'workflowCard'
 >
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
@@ -166,6 +171,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     .filter((card): card is TurnDeliverableCard => card !== undefined)
   const deliverableCards = onceEach(made, (card) => card.id)
   const dashboardCard = dashboardCardOfParts(list)
+  const workflowCard = workflowCardOfParts(list)
   return {
     ...(replyChips && replyChips.length > 0 ? { replyChips } : {}),
     ...(followUps.length > 0 ? { followUps } : {}),
@@ -173,6 +179,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     ...(modelKeys.length > 0 ? { modelKeys } : {}),
     ...(deliverableCards.length > 0 ? { deliverableCards } : {}),
     ...(dashboardCard ? { dashboardCard } : {}),
+    ...(workflowCard ? { workflowCard } : {}),
   }
 }
 
@@ -195,7 +202,7 @@ export function withTurnPartsOnTheReply(messages: ChatMessage[], live: LiveTurnP
 
 type WithTurnParts = Pick<
   ChatMessage,
-  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard'
+  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard' | 'workflowCard'
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
@@ -232,6 +239,12 @@ export function deliverableCardsOfMessage(message: WithTurnParts, saved?: LiveTu
 export function dashboardCardOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnDashboardCard | undefined {
   if (message.role !== 'assistant') return undefined
   return message.dashboardCard ?? (saved ?? turnPartsOf(message.parts)).dashboardCard
+}
+
+/** The workflow an assistant message drafted or offers to start: live from the frame, else from its saved part. */
+export function workflowCardOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnWorkflowCard | undefined {
+  if (message.role !== 'assistant') return undefined
+  return message.workflowCard ?? (saved ?? turnPartsOf(message.parts)).workflowCard
 }
 
 /** The interview an assistant message asked: live from the frame, else from its saved part, whose message is this one;

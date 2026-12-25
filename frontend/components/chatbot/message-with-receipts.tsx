@@ -61,6 +61,7 @@ import {
   replyChipsOfMessage,
   turnPartsOf,
   type LiveTurnParts,
+  workflowCardOfMessage,
 } from '@/lib/chat/turn-parts'
 import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
@@ -69,6 +70,7 @@ import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
 import type { ThreadDashboardCardProps } from '@/components/proactive/thread-dashboard-card'
+import type { ThreadWorkflowProps } from '@/components/proactive/thread-workflow'
 import type { ThreadDeliverablesProps } from '@/components/proactive/thread-deliverables'
 import type { ThreadGrillMeProps } from '@/components/proactive/thread-grill-me'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
@@ -140,6 +142,12 @@ function threadDashboardCard(
   return card ? { card, chatId, repliedAt: repliedAtOf(message) } : undefined
 }
 
+/** The workflow a message drafted or offers to start; none on a read-only chat. */
+function threadWorkflow({ message, isReadonly }: MessageProps, saved: LiveTurnParts): ThreadWorkflowProps | undefined {
+  const card = isReadonly ? undefined : workflowCardOfMessage(message, saved)
+  return card ? { card } : undefined
+}
+
 /** The interview a message asked, with its chat; none when it asked none. */
 function threadGrillMe({ chatId, message, isReadonly }: MessageProps): ThreadGrillMeProps | undefined {
   const card = grillMeCardOfMessage(message)
@@ -174,6 +182,7 @@ export const MessageWithReceipts = memo(function MessageWithReceipts(props: Mess
         modelKeys={threadModelKeys(props, savedTurnParts)}
         deliverables={threadDeliverables(props, savedTurnParts)}
         dashboardCard={threadDashboardCard(props, savedTurnParts)}
+        workflow={threadWorkflow(props, savedTurnParts)}
         grillMe={threadGrillMe(props)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (
