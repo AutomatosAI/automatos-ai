@@ -50,6 +50,8 @@ class SandboxSession(Base):
     source_ip = Column(String(64), nullable=True)
     workflow_run_id = Column(Uuid(as_uuid=True), nullable=True)
     owner_kind = Column(String(32), nullable=False, default=OWNER_KIND_AGENT, server_default=OWNER_KIND_AGENT)
+    active_exec_job_id = Column(String(80), nullable=True)
+    checked_commit = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     expires_at = Column(DateTime(timezone=True), nullable=False)
     destroyed_at = Column(DateTime(timezone=True), nullable=True)

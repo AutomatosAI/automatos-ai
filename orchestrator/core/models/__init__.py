@@ -139,6 +139,7 @@ from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, Works
 from .change_proposals import ApproverKey, ChangeExecutor, ChangeProposal  # noqa: F401  # PRD-316: signed changes
 from .workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion  # noqa: F401  # PRD-320: workflows
 from .pdlc_apps import PdlcApp  # noqa: F401  # PRD-321: PDLC apps
+from .pdlc_approvals import PdlcApprovalSetting, UserGithubLink  # noqa: F401  # PRD-321 W1B: PDLC approval policy & GitHub links
 from .workspace_prompts import WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion  # noqa: F401  # PRD-307 W3: a workspace's own prompts
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

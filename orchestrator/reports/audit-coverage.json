@@ -231,6 +231,9 @@
     "DELETE /api/v1/pdlc/apps/{app_id}": [
       "pdlc_app:deleted"
     ],
+    "DELETE /api/v1/pdlc/github-link": [
+      "pdlc_github_link:deleted"
+    ],
     "DELETE /api/v1/scheduled-tasks/{task_id}": [
       "scheduled_task:updated"
     ],
@@ -1231,6 +1234,9 @@
       "pdlc_app:created"
     ],
     "POST /api/v1/pdlc/apps/detect": "reads",
+    "POST /api/v1/pdlc/apps/{app_id}/baseline": [
+      "pdlc_app:baseline_recorded"
+    ],
     "POST /api/v1/reports": [
       "report:created"
     ],
@@ -1690,6 +1696,12 @@
     ],
     "PUT /api/v1/mobile/push-settings": [
       "workspace:updated"
+    ],
+    "PUT /api/v1/pdlc/approval-policy": [
+      "pdlc_approval_policy:updated"
+    ],
+    "PUT /api/v1/pdlc/github-link": [
+      "pdlc_github_link:updated"
     ],
     "PUT /api/widget-marketplace/reviews/{review_id}": "opinion",
     "PUT /api/widget-marketplace/widgets/{widget_id}": [

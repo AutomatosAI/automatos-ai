@@ -16,6 +16,7 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, Wo
 from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
+from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import confirm, store, words
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
@@ -74,9 +75,10 @@ def start(
         raise CannotStart(NOT_YET.format(version=saved.version))
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
+    initial_policy = get_approval_policy(db, workspace_id)["policy"]
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
                       about=_about(body, given), facts=given, agents=agents, started_by=by.person,
-                      started_at=datetime.now(timezone.utc), record={},
+                      started_at=datetime.now(timezone.utc), record={"approval_policy": initial_policy},
                       **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
     db.flush()

@@ -267,6 +267,8 @@ class NativeGitHubExecutor:
             resp = await _github_request(method, f"{base}{path}", minted.token, json_body=body, transport=self.transport)
             data = resp.json() if resp.content else {}
             if 200 <= resp.status_code < 300:
+                if isinstance(data, list):
+                    return {"success": True, "data": {"files": data}}
                 return {"success": True, "data": data}
             err = data.get("message") if isinstance(data, Mapping) else f"HTTP {resp.status_code}"
             return {"success": False, "error": str(err or f"HTTP {resp.status_code}")}
@@ -279,6 +281,11 @@ class NativeGitHubExecutor:
         if action == "GITHUB_GET_A_PULL_REQUEST":
             num = int(params["pull_number"])
             return "GET", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "read"}, None
+        if action == "GITHUB_LIST_PULL_REQUEST_FILES":
+            num = max(1, int(params["pull_number"]))
+            per_page = max(1, min(int(params.get("per_page") or 100), 100))
+            page = max(1, int(params.get("page") or 1))
+            return "GET", f"/repos/{owner}/{repo}/pulls/{num}/files?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
         if action == "GITHUB_LIST_CHECK_RUNS_FOR_A_REF":
             ref = str(params["ref"])
             per_page = int(params.get("per_page") or 100)

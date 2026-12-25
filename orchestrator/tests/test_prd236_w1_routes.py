@@ -644,7 +644,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # pdlc_apps table and run-owned sandbox session columns; the guard follows it.
     pdlc_apps = (versions / "prd321_w1_pdlc_apps_20261225.py").read_text()
     assert 'down_revision = "hot_reads_indexes_20261224"' in pdlc_apps
-    assert 'EXPECTED_HEAD = "prd321_w1_pdlc_apps_20261225"' in guard
+    # 2026-12-25 (PRD-321 Wave 1B): prd321_w1b_pdlc_approvals_20261225 chains onto prd321_w1_pdlc_apps_20261225 —
+    # pdlc_approval_settings, user_github_links, and async check tracking columns; the guard follows it.
+    pdlc_approvals = (versions / "prd321_w1b_pdlc_approvals_20261225.py").read_text()
+    assert 'down_revision = "prd321_w1_pdlc_apps_20261225"' in pdlc_approvals
+    assert 'EXPECTED_HEAD = "prd321_w1b_pdlc_approvals_20261225"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

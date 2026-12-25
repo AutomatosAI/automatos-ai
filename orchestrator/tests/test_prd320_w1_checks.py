@@ -229,7 +229,11 @@ def test_a_ticket_of_another_workspace_is_not_there(world):
 
 
 def test_only_a_merge_and_a_signed_change_change_something_outside():
-    assert {name for name, check in CATALOGUE.items() if check.spec.changes} == {"github.merge", "change.signed"}
+    assert {name for name, check in CATALOGUE.items() if check.spec.changes} == {
+        "github.merge",
+        "github.commit-check",
+        "change.signed",
+    }
     assert github.MERGE.already is github.merged
 
 

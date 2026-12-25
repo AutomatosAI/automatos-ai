@@ -332,7 +332,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # board_tasks, orchestration_runs, llm_usage and heartbeat_results that had none, built CONCURRENTLY.
 # 2026-12-25 (PRD-321 Wave 1A): prd321_w1_pdlc_apps_20261225 chains onto hot_reads_indexes_20261224 —
 # pdlc_apps table and workflow_run_id/owner_kind columns on sandbox_sessions.
-EXPECTED_HEAD = "prd321_w1_pdlc_apps_20261225"
+# 2026-12-25 (PRD-321 Wave 1B): prd321_w1b_pdlc_approvals_20261225 chains onto prd321_w1_pdlc_apps_20261225 —
+# pdlc_approval_settings, user_github_links, and active_exec_job_id/checked_commit columns on sandbox_sessions.
+EXPECTED_HEAD = "prd321_w1b_pdlc_approvals_20261225"
 
 
 def _literal(node: ast.AST):
