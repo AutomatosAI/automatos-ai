@@ -152,7 +152,11 @@ def _wait(step: Step, where: str, path: Path) -> None:
         _length(wait["for"], f"{where}: for", (*here, "for"))
 
 
-_KIND_CHECKS = {"agent": _agent, "people": _people, "check": _check, "approval": _approval, "wait": _wait}
+def _tell(step: Step, where: str, path: Path) -> None:
+    _from(step["tell"], f"{where}: tell", (*path, "tell"))
+
+
+_KIND_CHECKS = {"agent": _agent, "people": _people, "check": _check, "approval": _approval, "wait": _wait, "tell": _tell}
 
 
 def _from(people: Any, where: str, path: Path) -> None:

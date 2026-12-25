@@ -270,3 +270,33 @@ def world(outside_system: Outside):
     made = World(SessionLocal, outside_system)
     yield made
     made.remove()
+
+
+# As alembic/versions/prd128_notifications.py makes it: a database that is built from the models has none.
+_NOTICES = """CREATE TABLE notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, event_type VARCHAR(50) NOT NULL, title VARCHAR(255) NOT NULL,
+    message TEXT, link_type VARCHAR(30), link_id TEXT, agent_id INTEGER, agent_name VARCHAR(100),
+    status VARCHAR(20) NOT NULL DEFAULT 'ok', read_at TIMESTAMPTZ, dismissed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"""
+
+
+@pytest.fixture
+def notices(world: World):
+    """What each person was told about a run: their name in this world, and the words. Their rows go with the workspace."""
+    names = {number: name for name, number in world.people.items()}
+    with world.sessions() as db:
+        built = db.execute(text("SELECT to_regclass('notifications') IS NULL")).scalar()
+        if built:
+            db.execute(text(_NOTICES))
+        db.commit()
+
+    def told(run_id: uuid.UUID) -> List[Any]:
+        with world.sessions() as db:
+            rows = db.execute(text("SELECT user_id, message FROM notifications WHERE workspace_id = :ws AND link_id = :run"),
+                              {"ws": world.id, "run": str(run_id)}).all()
+        return sorted((names[person], said) for person, said in rows)
+    yield told
+    if built:
+        with world.sessions() as db:
+            db.execute(text("DROP TABLE notifications"))
+            db.commit()

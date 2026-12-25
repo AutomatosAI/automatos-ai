@@ -21,7 +21,7 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from modules.coordination.limit_pause import pause_at_limit
 from services.budgets.holds import limit_reached
-from services.workflow_engine import agents, approvals, ends, journal, notices, outside, store, words, work
+from services.workflow_engine import agents, approvals, ends, journal, notices, outside, store, tell, words, work
 from services.workflow_engine.format import BadWorkflow, kinds, rules
 from services.workflow_engine.format.spec import Body, Step, kind_of
 from services.workflow_engine.format.values import look_up, seconds
@@ -251,7 +251,8 @@ def _end_of(moving: Moving, wait: Mapping[str, Any]) -> datetime:
 
 
 _GO: Dict[str, Callable[[Moving, Step], None]] = {
-    "wait": _wait, "approval": approvals.go, "check": outside.go, "people": work.go, "agent": agents.go}
+    "wait": _wait, "approval": approvals.go, "check": outside.go, "people": work.go, "agent": agents.go,
+    "tell": tell.go}
 
 
 # --- for a list of runs -----------------------------------------------------------------------------------------------------

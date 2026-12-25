@@ -19,14 +19,14 @@ LENGTH = re.compile(r"(\d{1,6})([smhd])")
 SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 TOP = ("name", "title", "about", "facts", "starts", "steps")
-KINDS = ("agent", "people", "check", "approval", "wait")
+KINDS = ("agent", "people", "check", "approval", "wait", "tell")
 COMMON = ("id", "title", "after", "when")
 # Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
 GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", "without_approval"),
              "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval"), "approval": ("valid_for",),
-             "wait": ()}
+             "wait": (), "tell": ("says",)}
 FLAGS = ("changes", "without_approval", "may_fail")
-NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": ()}
+NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
 SOURCE = ("from", "count", "requester_may_approve")
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may

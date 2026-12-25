@@ -44,7 +44,21 @@ def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
         return step.get("gives", {"text": kinds.TEXT})
     if "people" in step:
         return {**step.get("gives", {}), "by": kinds.TEXT}
+    if "tell" in step:
+        return {"told": kinds.NUMBER}
     return {"at": kinds.TIME}
+
+
+def kind_at(body: Body, graph: Graph, catalogue: Catalogue, name: str, where: str = "", path: Path = ()) -> Any:
+    """The kind of value that a fact, or a part of an earlier answer, has."""
+    first, *rest = name.split(".")
+    if first in graph.steps:
+        kind: Any = gives(graph.steps[first], catalogue)
+        if not rest:
+            raise WrongType(f"{where}: say which part of {first} you mean: {', '.join(kind)}", path)
+    else:
+        kind = kinds.TEXT if first == "about" else body["facts"][first]
+    return kinds.part_of(kind, rest, where, path)
 
 
 def check_meaning(body: Body, catalogue: Catalogue) -> None:
@@ -96,14 +110,7 @@ class _Step:
         self._kind_at(name, path)
 
     def _kind_at(self, name: str, path: Path) -> Any:
-        first, *rest = name.split(".")
-        if first in self.graph.steps:
-            kind: Any = gives(self.graph.steps[first], self.catalogue)
-            if not rest:
-                raise WrongType(f"{self.where}: say which part of {first} you mean: {', '.join(kind)}", path)
-        else:
-            kind = kinds.TEXT if first == "about" else self.body["facts"][first]
-        return kinds.part_of(kind, rest, self.where, path)
+        return kind_at(self.body, self.graph, self.catalogue, name, self.where, path)
 
     def _inputs(self) -> None:
         takes, given = self.catalogue[self.step["check"]].takes, self.step.get("with", {})

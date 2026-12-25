@@ -41,6 +41,15 @@ def _clean(text: str) -> str:
     return text.replace(_OPEN, "").replace(_CLOSE, "")
 
 
+def _plain(sentence: str) -> str:
+    return "".join(part.get("text") or part["fact"] for part in _parts(sentence))
+
+
+def in_words(line: Line) -> str:
+    """A line of a card as one sentence."""
+    return "".join(part["text"] if "text" in part else f"[{part['fact']}]" for part in line["parts"])
+
+
 def _parts(sentence: str) -> List[Dict[str, str]]:
     found, at = [], 0
     for named in _NAMED.finditer(sentence):
@@ -76,7 +85,7 @@ class Say:
 
     def lines(self, step: Step) -> List[Line]:
         kinds = (("agent", self._agent), ("people", self._people), ("check", self._check), ("approval", self._approval),
-                 ("wait", self._wait))
+                 ("wait", self._wait), ("tell", self._tell))
         said = [*self._when(step), *(line for kind, lines in kinds if kind in step for line in lines(step)), *self._acts(step)]
         return [{"sort": sort, "parts": _parts(sentence)} for sort, sentence in said]
 
@@ -112,6 +121,21 @@ class Say:
 
     def _length(self, text: str) -> str:
         return words.length(text) if LENGTH.fullmatch(text) else self._fill(text)
+
+    # --- for a sentence that is not on a card: plain text, with no name of a fact marked in it
+
+    def title(self, one: str) -> str:
+        return _plain(self._title(one))
+
+    def rule(self, rule: Mapping[str, Any]) -> str:
+        """A rule over a check's own answer."""
+        return _plain(self._rule(rule, lambda path: words.plain(self._label(path))))
+
+    def name(self, path: str) -> str:
+        return _clean(self._fact(path))
+
+    def length(self, text: str) -> str:
+        return _plain(self._length(text))
 
     # --- lines
 
@@ -183,6 +207,11 @@ class Say:
         yield WHO, f"Waits {self._length(wait['for'])}" if "for" in wait else f"Waits until {self._fill(wait['until'])}"
         if "no_later_than" in wait:
             yield RULE, f"The run fails if it is later than {self._fill(wait['no_later_than'])}"
+
+    def _tell(self, step: Step) -> Iterator[Tuple[str, str]]:
+        yield WHO, f"Tells {words.listed([words.some([one]) for one in step['tell']])}"
+        yield DOES, self._fill(step["says"])
+        yield RULE, "A message in the app. The run does not wait for anyone to read it"
 
     # --- what it does to the world
 

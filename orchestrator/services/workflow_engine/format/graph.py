@@ -5,7 +5,7 @@ A step runs once every step in its ``after`` has ended. It is skipped when its o
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
-from typing import Dict, List, Mapping, Set
+from typing import Collection, Dict, List, Mapping, Set
 
 from services.workflow_engine.format.errors import Fault
 from services.workflow_engine.format.spec import Body, Catalogue, Step, Steps
@@ -62,6 +62,14 @@ class Graph:
     def surely_ran(self, one: str, other: str) -> bool:
         """Whether ``other``, a step before ``one``, has run whenever ``one`` runs."""
         return not self.may_be_skipped(other) or self.skipped_with(one, other)
+
+    def resting_on(self, one: str, kind: str, ran: Collection[str], made: Collection[str]) -> List[str]:
+        """The steps of ``kind`` that ``one`` rests on, of those that ``ran``. One that was followed by a change that was ``made``,
+        and then by another of its kind, has done its work."""
+        before = self.before(one)
+        found = [other for other in self.order if other in before and kind in self.steps[other] and other in ran]
+        return [other for other in found if not any(
+            other in self.before(change) and change in self.before(later) for change in made if change in before for later in found)]
 
     def approved(self) -> Mapping[str, bool]:
         """For each step, whether every way to it goes through an approval."""

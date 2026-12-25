@@ -1,0 +1,311 @@
+"""PRD-320 US-202 and US-205: what a change to a workflow does, every way in which it asks for less, and the path a case takes."""
+from __future__ import annotations
+
+import itertools
+from datetime import timedelta
+
+import pytest
+
+from services.workflow_engine.checks import SPECS, catalogue
+from services.workflow_engine.checks.base import Check
+from services.workflow_engine.compare import compare, differ, follow, strict
+from services.workflow_engine.compare.strict import Yes
+from services.workflow_engine.format import WrongType, parse
+from services.workflow_engine.format.spec import CheckSpec
+from tests.helpers_prd320 import flow
+from tests.test_prd320_w1_format import CHECKS as FEWER
+
+pytest_plugins = ("tests.helpers_prd320",)
+
+CHECKS = {**FEWER, "pull.close": CheckSpec(takes={"repo": "text"}, gives={"closed": "yes/no"}, changes=True)}
+RELEASE = """\
+# Why this is here.
+name: release
+title: Release it
+about: ${repo}
+facts: {repo: text, kind: {one_of: [normal, emergency]}, opens: time, closes: time}
+starts: {by: hand}
+steps:
+  - id: tests
+    title: Wait for its tests
+    check: pull.read
+    with: {repo: "${repo}", number: 12}
+    until: {fact: tests, not_in: [running]}
+    expect: {fact: tests, in: [passed]}
+  - id: review
+    title: Review it
+    after: [tests]
+    agent: Reviewer
+    does: Review ${repo}.
+    gives: {risk: {one_of: [low, high]}}
+  - id: security
+    title: Security says yes
+    after: [review]
+    when: {fact: review.risk, in: [high]}
+    approval:
+      - from: [role:owner]
+  - id: approve
+    title: Approve it
+    after: [review]
+    approval:
+      - from: [role:admin]
+        count: 2
+    valid_for: 1d
+  - id: rest
+    title: Let it rest
+    after: [approve, security]
+    wait: {for: 4h}
+  - id: window
+    title: Wait for the window
+    after: [rest]
+    wait: {until: "${opens}", no_later_than: "${closes}"}
+  - id: merge
+    title: Merge it
+    after: [window]
+    check: pull.merge
+    with: {repo: "${repo}", commit: "${tests.commit}"}
+  - id: switch
+    title: Switch it on
+    after: [merge]
+    people: [role:admin]
+    does: Switch ${repo} on.
+    changes: true
+"""
+
+
+async def _never(call):
+    raise AssertionError("a comparison calls nothing")
+
+
+@pytest.fixture(autouse=True)
+def checks_with_words(monkeypatch):
+    for name, spec in CHECKS.items():
+        monkeypatch.setitem(catalogue._CHECKS, name, Check(spec, name, name, _never, _never, "workspace:manage"))
+
+
+def body(text):
+    return parse(text, CHECKS).body
+
+
+def changed(*pairs):
+    text = RELEASE
+    for old, new in pairs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def of(new, old=RELEASE):
+    return compare(body(old), body(new), CHECKS)
+
+
+# --- less than before --------------------------------------------------------------------------------------------------------------
+
+MERGE_AND_SWITCH = ("“Merge it”", "“Switch it on”")
+SECURITY = "  - id: security\n    title: Security says yes\n    after: [review]\n    when: {fact: review.risk, in: [high]}\n    approval:\n      - from: [role:owner]\n"
+
+
+def both(text):
+    return [f"{one} {text}" for one in MERGE_AND_SWITCH]
+
+
+LESS = {
+    "one person, not two": ([("count: 2", "count: 1")], both("needs no yes from an owner or admin, other than the person who started the run")),
+    "anyone who can edit": ([("from: [role:admin]", "from: [role:editor]")],
+                            both("needs no yes from 2 different owners or admins, other than the person who started the run")),
+    "one more who may": ([("from: [role:admin]", 'from: [role:admin, "person:pat@example.com"]')],
+                         both("needs no yes from 2 different owners or admins, other than the person who started the run")),
+    "the asker too": ([("        count: 2\n", "        count: 2\n        requester_may_approve: true\n")],
+                      both("needs no yes from 2 different owners or admins, other than the person who started the run")),
+    "no security": ([(SECURITY, ""), ("after: [approve, security]", "after: [approve]")],
+                    both("needs no yes from an owner, other than the person who started the run, when review: risk is high")),
+    "security only in an emergency": ([("when: {fact: review.risk, in: [high]}", "when: {all: [{fact: review.risk, in: [high]}, {fact: kind, in: [emergency]}]}")],
+                                      both("needs no yes from an owner, other than the person who started the run, in some cases")),
+    "nothing waits for the approval": ([("after: [approve, security]\n", "after: [review]\n"), ("    commit", "    commit")][:1] + [
+        ("    with: {repo: \"${repo}\", commit: \"${tests.commit}\"}\n", "    with: {repo: \"${repo}\", commit: \"${tests.commit}\"}\n    without_approval: true\n"),
+        ("    changes: true\n", "    changes: true\n    without_approval: true\n")],
+        both("changes something outside, and nobody has to approve it")),
+    "a longer yes": ([("valid_for: 1d", "valid_for: 9d")], ["A yes in “Approve it” counts for 9 days, and it was 1 day"]),
+    "a shorter rest": ([("for: 4h", "for: 5m")], ["“Let it rest” waits 5 minutes, and it was 4 hours"]),
+    "no rest": ([("  - id: rest\n    title: Let it rest\n    after: [approve, security]\n    wait: {for: 4h}\n", ""), ("after: [rest]", "after: [approve, security]")],
+                both("no longer waits for “Let it rest”")),
+    "never too late": ([(', no_later_than: "${closes}"', "")], ["“Wait for the window” no longer has a time after which it is too late"]),
+    "red tests will do": ([("in: [passed]}", "in: [passed, failed]}")],
+                          ["“Wait for its tests” goes on when tests is passed or failed, and it was when tests is passed"]),
+    "tests are not looked at": ([("    expect: {fact: tests, in: [passed]}\n", "")], ["“Wait for its tests” no longer looks whether tests is passed"]),
+    "running tests will do": ([("not_in: [running]", "not_in: [failed]")],
+                              ["“Wait for its tests” stops waiting when tests is not failed, and it was when tests is not running"]),
+    "someone else does it": ([("people: [role:admin]", "people: [role:editor]")], ["“Switch it on” can be done by anyone who can edit, and it was an owner or admin"]),
+    "no change at all, it says": ([("    changes: true\n", "")], ["“Switch it on” no longer counts as a change outside, so nobody has to approve it"]),
+}
+
+
+@pytest.mark.parametrize("name", LESS)
+def test_every_way_to_ask_for_less_is_said_once(name):
+    pairs, said = LESS[name]
+    assert of(changed(*pairs))["warnings"] == said
+
+
+def test_a_step_under_another_id_is_still_the_same_step():
+    new = changed(("id: merge\n", "id: put-live\n"), ("after: [merge]", "after: [put-live]"), ("id: approve\n", "id: agree\n"),
+                  ("after: [approve, security]", "after: [agree, security]"))
+    assert of(new)["warnings"] == [] and of(new)["changes"] == []
+    weaker = new.replace("count: 2", "count: 1").replace("title: Merge it", "title: Put it live")
+    assert "“Put it live” needs no yes from an owner or admin, other than the person who started the run" in of(weaker)["warnings"]
+
+
+def test_another_way_to_the_same_change_is_compared_with_the_first():
+    quick = changed(("  - id: switch\n", """  - id: nod
+    title: A quick nod
+    after: [tests]
+    approval:
+      - from: [role:editor]
+  - id: quick
+    title: Merge it now
+    after: [nod]
+    check: pull.merge
+    with: {repo: "${repo}", commit: "${tests.commit}"}
+  - id: switch
+"""))
+    said = of(quick)["warnings"]
+    assert "“Merge it now”, which does the same as “Merge it”, needs no yes from 2 different owners or admins, other than the person who started the run" in said
+    assert all(one.startswith("“Merge it now”, which") for one in said)
+
+
+def test_a_change_that_happens_in_more_cases_is_said():
+    only = changed(("    after: [window]\n", "    after: [window]\n    when: {fact: kind, in: [normal]}\n"))
+    assert of(RELEASE, only)["warnings"] == both("now happens where it did not before, when kind is emergency")
+    assert of(only)["warnings"] == []
+
+
+def test_an_approval_cannot_become_two_that_one_person_may_give():
+    two = changed(("    approval:\n      - from: [role:admin]\n        count: 2\n    valid_for: 1d\n", """    approval:
+      - from: [role:admin]
+    valid_for: 1d
+  - id: again
+    title: Approve it again
+    after: [approve]
+    approval:
+      - from: [role:admin]
+    valid_for: 1d
+"""), ("after: [approve, security]", "after: [again, security]"))
+    assert of(two)["warnings"] == both("needs no yes from an owner or admin, other than the person who started the run")
+
+
+@pytest.mark.parametrize("pairs", [
+    [("count: 2", "count: 3")], [("from: [role:admin]", "from: [role:owner]")], [("for: 4h", "for: 8h")], [("valid_for: 1d", "valid_for: 23h")],
+    [("when: {fact: review.risk, in: [high]}\n    ", "")], [("title: Let it rest", "title: A pause")], [("agent: Reviewer", "agent: Writer")],
+    [("people: [role:admin]", "people: [role:owner]")], [("not_in: [running]", "in: [passed, failed]")],
+    [("      - from: [role:admin]\n        count: 2\n", "      - from: [role:admin]\n      - from: [role:admin]\n")],
+])
+def test_a_change_that_asks_for_as_much_or_more_is_not_warned_about(pairs):
+    assert of(changed(*pairs))["warnings"] == []
+
+
+def test_too_many_cases_are_not_passed_over_in_silence(monkeypatch):
+    monkeypatch.setattr("config.config.WORKFLOW_COMPARE_CASES", 3)
+    assert of(RELEASE)["warnings"] == both("can be reached in too many ways to compare them all. Read what comes before it yourself")
+
+
+def test_a_file_made_to_be_slow_is_answered_soon():
+    steps = "".join(f"  - {{id: a{n}, title: Yes {n}, approval: [{{from: [\"person:p{n}@example.com\"]}}]}}\n" for n in range(60))
+    after = ", ".join(f"a{n}" for n in range(60))
+    slow = RELEASE.split("steps:\n")[0] + "steps:\n" + steps + f"  - {{id: close, title: Close it, after: [{after}], check: pull.close, with: {{repo: x}}}}\n"
+    other = slow.replace("person:p", "person:q")
+    assert len(of(other, slow)["warnings"]) == 60
+
+
+def test_the_strictest_way_to_pair_yeses_is_found():
+    owner, admin, anyone = Yes(("role:owner",), False), Yes(("role:admin",), False), Yes(("role:viewer",), False)
+    assert strict.match({"a": [anyone, owner]}, {"a": [admin, owner]}).lost == []
+    assert strict.match({"a": [owner], "b": [admin]}, {"c": [admin, owner]}) == ([], {"a": "c", "b": "c"})
+    assert strict.match({"a": [owner], "b": [admin]}, {"c": [owner]}).lost in ([admin], [owner])
+    assert strict.match({"a": [admin, admin]}, {"b": [admin], "c": [owner]}).lost == [admin]
+
+
+# --- the picture and the list --------------------------------------------------------------------------------------------------------
+
+def states(found):
+    return {card["id"]: card["state"] for card in found["picture"]["cards"]}
+
+
+def test_the_picture_has_the_steps_of_both_and_says_which_are_new():
+    new = changed(("  - id: rest\n    title: Let it rest\n    after: [approve, security]\n    wait: {for: 4h}\n",
+                   "  - {id: ask, title: Ask the service desk, after: [approve, security], people: [role:editor], does: Ask them.}\n"),
+                  ("after: [rest]", "after: [ask]"), ("agent: Reviewer", "agent: Writer"))
+    found = of(new)
+    assert states(found) == {"tests": "same", "review": "changed", "security": "same", "approve": "same", "ask": "new", "window": "changed",
+                             "merge": "same", "switch": "same", "rest": "gone"}
+    arrows = {(one["from"], one["to"]): one["state"] for one in found["picture"]["arrows"]}
+    assert arrows["ask", "window"] == "new" and arrows["rest", "window"] == "gone" and arrows["window", "merge"] == "same"
+    said = {one["title"]: one for one in found["changes"]}
+    assert said["Review it"] == {"what": "changed", "title": "Review it", "was": ["AI agent: Reviewer"], "now": ["AI agent: Writer"]}
+    assert said["Wait for the window"]["was"] == ["Comes after “Let it rest”"] and said["Wait for the window"]["now"] == ["Comes after “Ask the service desk”"]
+    assert said["Let it rest"]["was"][-1] == "Waits 4 hours" and "Done by anyone who can edit" in said["Ask the service desk"]["now"]
+    places = [tuple(card["place"].values()) for card in found["picture"]["cards"]]
+    assert len(set(places)) == len(places)
+
+
+def test_an_order_that_was_turned_round_is_still_drawn():
+    new = changed(("after: [approve, security]", "after: [window]"), ("after: [rest]", "after: [approve, security]"),
+                  ("    after: [window]\n    check: pull.merge", "    after: [rest]\n    check: pull.merge"))
+    found = of(new)
+    assert states(found)["rest"] == states(found)["window"] == "changed" and "gone" not in {one["state"] for one in found["picture"]["arrows"]}
+
+
+def test_the_name_the_facts_and_what_a_run_is_about_are_on_the_list():
+    new = changed(("title: Release it\n", "title: Put it live\n"), ("closes: time}", "closes: time, note: text}"), ("about: ${repo}", "about: ${repo} now"))
+    said = {one["title"]: (one["was"], one["now"]) for one in of(new)["changes"]}
+    assert said["Its name"] == (["Release it"], ["Put it live"]) and said["What each run is about"] == (["[repo]"], ["[repo] now"])
+    assert "note: text" in said["What it asks for"][1]
+
+
+def test_a_new_workflow_has_a_picture_and_nothing_to_compare():
+    found = compare(None, body(RELEASE), CHECKS)
+    assert found["changes"] == found["warnings"] == [] and len(found["picture"]["cards"]) == 8
+
+
+# --- what if ------------------------------------------------------------------------------------------------------------------------
+
+def test_what_if_asks_only_what_matters_on_the_way():
+    asked, case, ran = follow(body(RELEASE), CHECKS, {"review.risk": "high"})
+    assert [one.path for one in asked] == ["review.risk"] and case == {"review.risk": "high"} and "security" in ran
+    _, case, ran = follow(body(RELEASE), CHECKS, {})
+    assert case == {"review.risk": "low"} and "security" not in ran and "switch" in ran
+    with pytest.raises(WrongType):
+        follow(body(RELEASE), CHECKS, {"review.risk": "medium"})
+
+
+def test_a_number_is_tried_on_each_side_of_every_line():
+    text = RELEASE.replace("gives: {risk: {one_of: [low, high]}}", "gives: {risk: number}").replace(
+        "when: {fact: review.risk, in: [high]}", "when: {any: [{fact: review.risk, over: 2}, {fact: review.risk, under: 1.5}]}")
+    asked, _, _ = follow(body(text), CHECKS, {})
+    assert asked[0].values == [0.5, 1.5, 1.75, 2, 3]
+
+
+# --- and it is the path a run takes ----------------------------------------------------------------------------------------------------
+
+PATHS = """  - {id: ask, title: Ask, people: [role:viewer], does: Say, gives: {risk: {one_of: [low, high]}, size: number, sure: yes/no}}
+  - {id: big, title: Big, after: [ask], when: {all: [{fact: ask.size, over: 3}, {fact: ask.risk, in: [high]}]}, wait: {for: 1s}}
+  - {id: small, title: Small, after: [ask], when: {any: [{fact: ask.size, at_most: 3}, {fact: ask.sure, in: [false]}]}, wait: {for: 1s}}
+  - {id: after-big, title: After big, after: [big], wait: {for: 1s}}
+  - {id: either, title: Either, after: [after-big, small], wait: {for: 1s}}
+  - {id: sure, title: Sure, after: [either], when: {fact: ask.sure, in: [true]}, wait: {for: 1s}}
+"""
+
+
+@pytest.mark.parametrize("risk, size, sure", itertools.product(["low", "high"], [3, 4], [True, False]))
+def test_the_path_shown_is_the_path_a_run_takes(world, risk, size, sure):
+    run = world.start(PATHS)
+    world.go(run)
+    world.answer(run, "ask", "viewer", "done", values={"risk": risk, "size": size, "sure": sure})
+    for seconds in range(5, 60, 5):
+        world.later = timedelta(seconds=seconds)
+        if world.go(run).state == "finished":
+            break
+    _, _, ran = follow(parse(flow(PATHS), SPECS).body, SPECS, {"ask.risk": risk, "ask.size": size, "ask.sure": sure})
+    assert {one for one, state in world.steps(run).items() if state == "done"} == ran
+
+
+def test_the_words_for_a_state_are_the_ones_the_screen_knows():
+    assert {differ.SAME, differ.NEW, differ.CHANGED, differ.GONE} == {"same", "new", "changed", "gone"}

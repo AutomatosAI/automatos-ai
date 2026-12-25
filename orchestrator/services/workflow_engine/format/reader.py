@@ -80,6 +80,18 @@ def refuse_leaks(text: str) -> None:
             raise BadWorkflow(f"this looks like {what}. Name a connection instead", line)
 
 
+def node_at(text: str, path: Path) -> yaml.ScalarNode:
+    """The one value at ``path`` as it stands in ``text``, with where it starts and ends. ``text`` has been read before."""
+    loader = _Loader(text)
+    try:
+        node: Any = loader.get_single_node()
+        for key in path:
+            node = node.value[key] if isinstance(node, yaml.SequenceNode) else next(one for name, one in node.value if name.value == key)
+        return node
+    finally:
+        loader.dispose()
+
+
 def _value(loader: _Loader, node: Any, path: Path, lines: Lines) -> Any:
     line = lines[path] = node.start_mark.line + 1
     if node.tag not in _KNOWN:

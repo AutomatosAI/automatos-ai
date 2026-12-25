@@ -248,14 +248,9 @@ def _windows_open(moving: Moving, step_id: str) -> None:
 
 
 def _behind(moving: Moving, step_id: str, kind: str) -> List[str]:
-    """The steps of ``kind`` that this one rests on. One that was followed by a change, and then by another of its kind, has
-    done its work."""
     graph = moving.graph
-    before = graph.before(step_id)
-    found = [one for one in graph.order if one in before and kind in graph.steps[one] and moving.state(one) != journal.OFF]
-    made = [one for one in before if changes(graph.steps[one], SPECS) and moving.state(one) == journal.DONE]
-    return [one for one in found if not any(
-        one in graph.before(change) and change in graph.before(later) for change in made for later in found)]
+    ran = [one for one in graph.order if moving.state(one) != journal.OFF]
+    return graph.resting_on(step_id, kind, ran, [one for one in ran if changes(graph.steps[one], SPECS) and moving.state(one) == journal.DONE])
 
 
 # --- whose permission it is (rule 7) ----------------------------------------------------------------------------------
