@@ -230,6 +230,7 @@ WORK = flow("""  - {id: qa, title: Test it, people: [role:editor], does: Test it
     ([("after: [qa], approval", "after: [send], approval"), ("title: Send it, after: [agree]", "title: Send it, after: [qa]")],
      ["“Send it” no longer waits for “Agree to it”"]),
     ([("  - {id: qa, title: Test it, people: [role:editor], does: Test it.}\n", ""), ("after: [qa], ", "")], ["“Send it” no longer waits for “Test it”"]),
+    ([("title: Send it, after: [agree], agent: Writer", "title: Send it, after: [qa], people: [role:editor]")], ["“Send it” no longer waits for “Agree to it”"]),
     ([("after: [send], tell", "after: [qa], tell")], ["“Tell them” no longer waits for “Agree to it”"]),
 ])
 def test_work_that_no_longer_waits_for_its_sign_off_is_said(swaps, said):
@@ -238,6 +239,11 @@ def test_work_that_no_longer_waits_for_its_sign_off_is_said(swaps, said):
         assert old in new
         new = new.replace(old, now)
     assert of(new, WORK)["warnings"] == said
+
+
+@pytest.mark.parametrize("step", ["tell: [role:viewer], says: It began", "agent: Writer, does: Look round", "people: [role:editor], does: Look round"])
+def test_work_that_is_new_did_not_wait_for_anything_before(step):
+    assert of(WORK.replace("steps:\n", f"steps:\n  - {{id: first, title: Say it began, {step}}}\n"), WORK)["warnings"] == []
 
 
 def test_a_last_check_that_became_another_is_said():
@@ -265,6 +271,39 @@ def test_two_changes_that_trade_their_ids_are_compared_with_what_they_were(prod,
     old = flow(SWAPPED % (prod, docs))
     new = flow((SWAPPED % (docs, prod)).replace("Merge prod", "X").replace("Merge docs", "Merge prod").replace("X", "Merge docs"))
     assert any("“Merge prod”" in said and "no longer needs 2 different owners" in said for said in of(new, old)["warnings"]), of(new, old)["warnings"]
+
+
+PLACES = """  - {id: strict, title: Owners agree, approval: [{from: [role:owner], count: 2}]}
+  - {id: weak, title: A reader agrees, approval: [{from: [role:viewer]}]}
+  - {id: one, title: Merge one, after: [strict], check: pull.merge, with: {repo: %s, commit: c1}}
+  - {id: two, title: Merge two, after: [weak], check: pull.merge, with: {repo: %s, commit: c2}}
+"""
+
+
+@pytest.mark.parametrize("places", [("docs", "prod"), ("prod", "prod")])
+def test_a_change_that_goes_to_the_place_of_another_needs_what_that_one_needed(places):
+    found = of(flow(PLACES % places), flow(PLACES % ("prod", "docs")))["warnings"]
+    assert any("“Merge two”" in said and "no longer needs 2 different owners" in said for said in found), found
+
+
+def test_two_changes_of_people_that_trade_ids_and_words_are_compared_with_both():
+    new = (SWAPPED % tuple(DOES)).replace("Merge prod", "Do the docs").replace("Merge docs", "Do prod").replace(
+        "Switch prod on", "The docs").replace("Switch the docs on", "Production")
+    assert any("“Do prod”" in said and "2 different owners" in said for said in of(flow(new), flow(SWAPPED % tuple(DOES)))["warnings"])
+
+
+@pytest.mark.parametrize("work", ["people: [role:editor]", "agent: Writer"])
+def test_an_approval_under_another_name_that_comes_after_the_work_is_said(work):
+    steps = """  - {id: agree, title: Agree, approval: [{from: [role:admin]}]}
+  - {id: move, title: Move the data, after: [agree], %s, does: Move it.}
+  - {id: merge, title: Merge it, after: [move], check: pull.close, with: {repo: prod}}
+""" % work
+    new = """  - {id: move, title: Move the data, %s, does: Move it.}
+  - {id: signed, title: Agree, after: [move], approval: [{from: [role:admin]}]}
+  - {id: merge, title: Merge it, after: [signed], check: pull.close, with: {repo: prod}}
+""" % work
+    assert of(flow(new), flow(steps))["warnings"] == ["“Move the data” no longer waits for “Agree”"]
+    assert of(flow(steps.replace("id: agree", "id: signed").replace("[agree]", "[signed]")), flow(steps))["warnings"] == []
 
 
 def test_an_input_that_no_longer_comes_from_the_same_place_is_said():

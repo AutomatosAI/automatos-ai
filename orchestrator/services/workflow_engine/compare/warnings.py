@@ -145,17 +145,31 @@ def _cases(two: Two, questions: Dict[str, Question], most: int) -> Optional[Iter
 
 
 def _twins(two: Two, one: str, among: List[str]) -> List[str]:
-    """The steps that did this before: the one with this id, and the one that was the most like it if that was another. A
-    person's step that is like none of them may stand in for one that is not there any more."""
+    """The steps that did this before: the one with this id, and each other that had something this one has only now, such as
+    the place that it changes. Without one of this id, those that were the most like it. A person's step that is like none of
+    them may stand in for one that is not there any more."""
     old, step = two.old.graph.steps, two.new.graph.steps[one]
-    alike = {other: _alike(old[other], step) for other in among if kind_of(old[other]) == kind_of(step) and old[other].get("check") == step.get("check")}
-    same = [one] if one in alike else []
-    if not alike:
-        return []
-    most = max(alike, key=lambda other: alike[other])
-    if alike[most] > (alike[one] if same else 0) or "check" in step and not same:
-        return [*same, most]
-    return same or [other for other in alike if not changes(two.new.graph.steps.get(other, {}), two.new.catalogue)][:1]
+    alike = {other: _says(old[other]) & _says(step) for other in among
+             if kind_of(old[other]) == kind_of(step) and old[other].get("check") == step.get("check")}
+    if one in alike:
+        reworded = not alike[one] and _says(step) != _says(old[one])
+        return [one, *(other for other in alike if other != one and (reworded or alike[other] - alike[one]))]
+    most = max(map(len, alike.values()), default=0)
+    if most:
+        return [other for other in alike if len(alike[other]) == most]
+    return [other for other in alike if "check" in step or _is_gone(two, other)][:1]
+
+
+def _says(step: Step) -> Set[Tuple[str, str]]:
+    """What a step does: its words and its inputs."""
+    return {(word, repr(step[word])) for word in ("title", "does") if word in step} | {
+        (f"with.{name}", repr(value)) for name, value in step.get("with", {}).items()}
+
+
+def _is_gone(two: Two, one: str) -> bool:
+    """Whether the step is not there any more, or was a change and is none now."""
+    old, new = two.old.graph.steps[one], two.new.graph.steps.get(one)
+    return new is None or changes(old, two.old.catalogue) and not changes(new, two.new.catalogue)
 
 
 def _alike(was: Step, now: Step) -> int:
@@ -260,7 +274,8 @@ def _work_that_waits_for_less(two: Two, said: List[str]) -> Iterator[str]:
     change was ``said`` not to wait for either."""
     named: Dict[str, Set[str]] = {}
     worked = [one for one in two.old.graph.order if _is_work(two.old, one)]
-    pairs = [(one, twin) for one in two.new.graph.order if _is_work(two.new, one) for twin in _twins(two, one, worked)]
+    pairs = [(one, twin) for one in two.new.graph.order if _is_work(two.new, one)
+             for twin in dict.fromkeys([*_twins(two, one, worked), *(old for old in worked if old == one)])]  # its kind may have changed
     for one, twin in sorted(pairs, key=lambda pair: worked.index(pair[1])):
         before = two.old.graph.before(twin)
         for gate in _no_longer_before(two, one, twin):
@@ -271,13 +286,20 @@ def _work_that_waits_for_less(two: Two, said: List[str]) -> Iterator[str]:
 
 
 def _no_longer_before(two: Two, one: str, twin: str) -> Iterator[str]:
-    old, new, still = two.old.graph, two.new.graph.steps, two.new.graph.before(one)
-    for gate in (gate for gate in old.order if gate in old.before(twin)):
+    old, still = two.old.graph, two.new.graph.before(one)
+    before = [gate for gate in old.order if gate in old.before(twin)]
+    asked = strict.match(_approvals(two.old, before), _approvals(two.new, [other for other in two.new.graph.order if other in still]))
+    for gate in before:
         if "approval" in old.steps[gate]:
-            if gate in new and gate not in still:  # one that is gone is compared with the others
+            if gate not in still and asked.lost and (gate in two.new.graph.steps or _holds_up_a_change(two.old, gate)):
                 yield gate
         elif _is_a_gate(two.old, gate) and not (gate in still and _is_the_same(two, gate)):
             yield gate
+
+
+def _holds_up_a_change(paths: Paths, gate: str) -> bool:
+    """An approval that is gone and that holds up no change is compared with the others already."""
+    return any(gate in paths.graph.before(one) for one in _changes_of(paths))
 
 
 def _is_work(paths: Paths, one: str) -> bool:

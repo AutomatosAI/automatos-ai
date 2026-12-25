@@ -39,13 +39,13 @@ def _read(registry: ActionRegistry) -> None:
         name="platform_read_workflow",
         description=(
             "Read what platform_draft_workflow needs, in two calls. {\"part\": \"guide\"}: how a workflow file is written, and the "
-            "checks and agents this workspace has; read it before you write or change one. {\"part\": \"file\", \"workflow\": its name}: "
-            "its file, or with draft that of an open draft. A long answer says at which offset to go on. The person never sees the "
+            "checks and agents this workspace has; read it before you write or change one. {\"part\": \"file\", \"workflow_id\": its id or name}: "
+            "its file, or with draft_id that of an open draft. A long answer says at which offset to go on. The person never sees the "
             "file: tell them what it does in everyday words."
         ),
         category="workflows",
         parameters={"type": "object", "properties": {
-            "part": {"type": "string", "enum": ["guide", "file"]}, "workflow": _WHICH, "draft": _DRAFT,
+            "part": {"type": "string", "enum": ["guide", "file"]}, "workflow_id": _WHICH, "draft_id": _DRAFT,
             "offset": {"type": "integer", "description": "Where to go on in a long answer"}}, "required": []},
         permission_level="read",
         requires_confirmation=False,
@@ -60,9 +60,9 @@ def _draft(registry: ActionRegistry) -> None:
         description=(
             "Write a new workflow, or a change to one, as a draft. Read the guide and the file first (platform_read_workflow). "
             "Nothing is saved: a card under your reply shows the person what changes, and only they can save it. "
-            "For a change give workflow and edits, never file: {\"workflow\": \"release\", \"edits\": [{\"old\": \"count: 1\", \"new\": "
+            "For a change give workflow_id and edits, never file: {\"workflow_id\": \"release\", \"edits\": [{\"old\": \"count: 1\", \"new\": "
             "\"count: 2\"}], \"note\": \"Two people approve\"}. Each old is text that is in the file exactly once, and new replaces it, "
-            "so every other line and comment stays. To go on with a draft that is open, give draft and edits. For a new workflow "
+            "so every other line and comment stays. To go on with a draft that is open, give draft_id and edits. For a new workflow "
             "give file, the whole text. Do what was asked and nothing else. Never take away an approval, or make one weaker, unless the person "
             "asked for exactly that. An agent can never approve. When the request can mean two things that would make different "
             "files, such as who should approve, ask first, one question, with the choices there are. Use only the checks and "
@@ -71,9 +71,9 @@ def _draft(registry: ActionRegistry) -> None:
         ),
         category="workflows",
         parameters={"type": "object", "properties": {
-            "workflow": _WHICH, "draft": _DRAFT,
-            "edits": {"type": "array", "description": "A list such as [{\"old\": \"count: 1\", \"new\": \"count: 2\"}]", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
-                                                 "required": ["old", "new"]}},
+            "workflow_id": _WHICH, "draft_id": _DRAFT,
+            "edits": {"type": "array", "description": "A list such as [{\"old\": \"count: 1\", \"new\": \"count: 2\"}]", "items": {
+                "type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}},
             "file": {"type": "string", "description": "The whole file, for a new workflow"},
             "note": {"type": "string", "description": "One short line on what it changes, kept with the version"}}, "required": []},
         permission_level="write",
@@ -92,7 +92,7 @@ def _try(registry: ActionRegistry) -> None:
             "Use it to answer \"what happens if\", and to check a draft with a branch before you show it."
         ),
         category="workflows",
-        parameters={"type": "object", "properties": {"workflow": _WHICH, "draft": _DRAFT, 
+        parameters={"type": "object", "properties": {"workflow_id": _WHICH, "draft_id": _DRAFT,
             "values": {"type": "object", "description": "By path, such as {\"review.risk\": \"high\"}"}}, "required": []},
         permission_level="read",
         requires_confirmation=False,
@@ -109,8 +109,8 @@ def _offer(registry: ActionRegistry) -> None:
             "person reads it, fills in the rest and clicks Start. Give only what the person said or what you read; never guess."
         ),
         category="workflows",
-        parameters={"type": "object", "properties": {"workflow": _WHICH, "facts": {"type": "object", "description": "By name"}},
-                    "required": ["workflow"]},
+        parameters={"type": "object", "properties": {"workflow_id": _WHICH, "facts": {"type": "object", "description": "By name"}},
+                    "required": ["workflow_id"]},
         permission_level="read",
         requires_confirmation=False,
         tags=[*_TAGS, "start"],

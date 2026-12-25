@@ -49,7 +49,7 @@ async def list_workflows(db: Session, workspace_id: UUID, params: Params) -> Ans
                        "link": f"{WORKFLOWS_LINK}&workflow={one['id']}"} for one in views.workflows(db, workspace_id, archived=False)],
         "open_runs": [{"title": run["title"], "about": run["about"], "state": run["state"], "link": f"{WORKFLOWS_LINK}&run={run['id']}",
                        "waits": [{name: wait[name] for name in ("title", "why", "since")} for wait in run["waits"]]} for run in runs],
-        "open_drafts": [{"draft": str(one.id), "title": one.title, "note": one.note} for one in drafts.drafts(db, workspace_id)[:MOST_DRAFTS]],
+        "open_drafts": [{"draft_id": str(one.id), "title": one.title, "note": one.note} for one in drafts.drafts(db, workspace_id)[:MOST_DRAFTS]],
     }
 
 
@@ -90,15 +90,15 @@ def _which(db: Session, workspace_id: UUID, said: Any) -> WorkflowDefinition:
 
 def _text_of(db: Session, workspace_id: UUID, params: Params) -> Tuple[str, Params]:
     """The file that is meant, and what a draft made from it has to know."""
-    if params.get("draft"):
+    if params.get("draft_id"):
         try:
-            found = drafts.draft(db, workspace_id, UUID(str(params["draft"])))
+            found = drafts.draft(db, workspace_id, UUID(str(params["draft_id"])))
         except ValueError as problem:
             raise Refused("That is not the id of a draft.") from problem
         if (closed := drafts.why_closed(found)) is not None:
             raise Refused(f"{closed} Start from the workflow itself.")
         return found.source, {"replaces": found.id}
-    workflow = _which(db, workspace_id, params.get("workflow"))
+    workflow = _which(db, workspace_id, params.get("workflow_id"))
     saved = store.version(db, workflow)
     return saved.source, {"definition_id": workflow.id, "based_on": saved.version}
 
@@ -106,7 +106,7 @@ def _text_of(db: Session, workspace_id: UUID, params: Params) -> Tuple[str, Para
 # --- each tool --------------------------------------------------------------------------------------------------------------------
 
 async def _read(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    wants_guide = params.get("part") == "guide" or not any(params.get(name) for name in ("part", "workflow", "draft"))
+    wants_guide = params.get("part") == "guide" or not any(params.get(name) for name in ("part", "workflow_id", "draft_id"))
     text = guide(db, workspace_id) if wants_guide else _text_of(db, workspace_id, params)[0]
     start = max(0, int(params.get("offset") or 0))
     piece = text[start:start + MOST_CHARACTERS]
@@ -118,7 +118,7 @@ async def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
     person = _who_may_change(db, workspace_id, params)
     if params.get("file"):
         text, about = _FENCE.sub("", str(params["file"])), {}
-        if params.get("workflow") or params.get("draft"):
+        if params.get("workflow_id") or params.get("draft_id"):
             raise Refused(f"Give file for a new workflow only. To change one, leave file out and give edits, so that the rest of it stays: {EDITS}")
     else:
         text, about = _text_of(db, workspace_id, params)
@@ -131,7 +131,7 @@ async def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
     db.commit()
     shown = await asyncio.to_thread(compare, *both, SPECS)
     return {
-        "draft": draft_id, "warnings": shown["warnings"],
+        "draft_id": draft_id, "warnings": shown["warnings"],
         "changes": "It is a new workflow" if is_new else [_in_a_line(one) for one in shown["changes"]] or "Only comments or the layout of the file",
         "note": ("Nothing is saved yet. The card under your reply shows this, and the person saves it there. " + (
             "Say each warning plainly." if shown["warnings"] else "Say in a few words what will be different.")),
@@ -184,7 +184,7 @@ async def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
 
 
 async def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
-    workflow = _which(db, workspace_id, params.get("workflow"))
+    workflow = _which(db, workspace_id, params.get("workflow_id"))
     wanted = parse(store.version(db, workflow).source, SPECS).body["facts"]
     given = params.get("facts") or {}
     if not isinstance(given, Mapping) or (unknown := [name for name in given if name not in wanted]):
