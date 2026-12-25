@@ -86,15 +86,10 @@ async def notify_owner(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     board_task_id = None
     if create_task:
         try:
-            from core.models import Agent, BoardTask
-            from sqlalchemy import and_
-            auto = db.query(Agent).filter(
-                and_(
-                    Agent.workspace_id == workspace_id,
-                    Agent.is_system_agent.is_(True),
-                    Agent.name == "Auto",
-                )
-            ).first()
+            from core.models import BoardTask
+            from services.orchestrator_auto_agent import auto_row
+
+            auto = auto_row(db, workspace_id)
 
             priority_map = {"urgent": "urgent", "high": "high", "normal": "medium", "low": "low"}
             agent_id = params.get("_agent_id")
