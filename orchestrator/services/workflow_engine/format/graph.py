@@ -82,6 +82,11 @@ class Graph:
         return found
 
 
+def signed(step: Step, catalogue: Catalogue) -> bool:
+    """Whether people sign the change itself, so that it needs no approval before it."""
+    return "check" in step and catalogue[step["check"]].signed
+
+
 def changes(step: Step, catalogue: Catalogue) -> bool:
     """Whether this step changes something outside the workspace."""
     return bool(step.get("changes")) or "check" in step and catalogue[step["check"]].changes

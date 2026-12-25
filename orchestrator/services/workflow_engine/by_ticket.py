@@ -31,6 +31,12 @@ class Said:
     reading: Optional[reads.Reading] = None
     why: Optional[str] = None
     pending: bool = False
+    # Nobody can end the wait as things are.
+    stuck: bool = False
+
+    @property
+    def waiting(self) -> str:
+        return f"Waiting for a ticket. {self.says}: {self.why}"
 
 
 def said(moving: Moving, step: Step, covers: List[Dict[str, Any]], *, seconds: Optional[float] = None) -> List[Said]:
@@ -55,7 +61,7 @@ def _said(moving: Moving, step: Step, ask: TicketAsk, covers: List[Dict[str, Any
         return Said(ask, says, before, NOT_YET if before is None else _short_of(ask, before), pending=True)
     if reading.answered and ask.refused_when is not None and not reading.gave["not_named"] and rules.holds(ask.refused_when, _in(reading)):
         raise Refused(f"{says}: it says no. {'; '.join(rules.seen(ask.refused_when, _in(reading)))}")
-    return Said(ask, says, reading, _short_of(ask, reading))
+    return Said(ask, says, reading, _short_of(ask, reading), stuck=source.check.gone)
 
 
 def _short_of(ask: TicketAsk, reading: reads.Reading) -> Optional[str]:

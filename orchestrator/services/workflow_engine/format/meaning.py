@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Tuple
 from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.asks import TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
-from services.workflow_engine.format.graph import Graph, changes
+from services.workflow_engine.format.graph import Graph, changes, signed
 from services.workflow_engine.format.spec import REF, Body, Catalogue, Step
 
 
@@ -191,8 +191,11 @@ class _Step:
         """A change has an approval on every way to it, and does what was on the card when people said yes."""
         if not changes(self.step, self.catalogue) or "undoes" in self.step:
             return
+        people_sign = signed(self.step, self.catalogue)
+        if people_sign and self.step.get("without_approval"):
+            raise Fault(f"{self.where}: people sign this change itself, so without_approval says nothing here. Take it away", self.path)
         if not self.graph.approved()[self.step["id"]]:
-            if not self.step.get("without_approval"):
+            if not people_sign and not self.step.get("without_approval"):
                 raise Fault(f"{self.where} changes something, and a run can reach it with no approval. Put an approval before it, or "
                             "say without_approval: true", self.path)
             return

@@ -234,8 +234,12 @@ def _is_the_same(two: Two, one: str) -> bool:
 def _fewer(matched: Match, was: Dict[str, Needs], say: Say) -> Iterator[str]:
     for yes in dict.fromkeys(matched.lost):
         lost, all_of_them = matched.lost.count(yes), sum(needs.count(yes) for needs in was.values())
-        ticket = strict.ticket_in(yes)
-        yield _less_of(yes, lost, all_of_them) if ticket is None else f"{{}} no longer waits for this ticket to say yes: {_plain(say.ticket(*ticket))}"
+        if (ticket := strict.ticket_in(yes)) is not None:
+            yield f"{{}} no longer waits for this ticket to say yes: {_plain(say.ticket(*ticket))}"
+        elif (rule := strict.rule_in(yes)) is not None:
+            yield f"{{}} no longer needs the standing rule {rule} to be on"
+        else:
+            yield _less_of(yes, lost, all_of_them)
 
 
 def _less_of(yes: Yes, lost: int, all_of_them: int) -> str:

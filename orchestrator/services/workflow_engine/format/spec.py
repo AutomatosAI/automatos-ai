@@ -31,8 +31,8 @@ FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
 # What one line of an approval can be, and what goes with each.
 SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("requester_may_approve",),
-           "ticket": ("with", "approved_when", "refused_when")}
-MAX_TICKETS = 10  # that one approval asks
+           "ticket": ("with", "approved_when", "refused_when"), "standing_rule": ()}
+MAX_TICKETS = 10  # and standing rules, that one approval asks
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
 BY_HAND = "hand"
@@ -46,6 +46,7 @@ class CheckSpec:
     ``changes``: it changes something outside this workspace, so an approval has to come before it.
     ``reverses``: the checks whose change this one puts back.
     ``ticket``: the status of what it reads can be an approval.
+    ``signed``: people sign the change itself, somewhere else, and nothing else stands in for that. So it needs no approval before it.
     """
 
     takes: Mapping[str, Any]
@@ -53,6 +54,7 @@ class CheckSpec:
     changes: bool = False
     reverses: Tuple[str, ...] = ()
     ticket: bool = False
+    signed: bool = False
 
 
 Catalogue = Mapping[str, CheckSpec]

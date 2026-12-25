@@ -15,6 +15,7 @@ import { DraftRows } from './draft-parts'
 import { NewWorkflowDialog } from './new-dialog'
 import { RunRows } from './run-rows'
 import { RUN_STATES } from './say'
+import { StandingRules } from './standing-rules'
 
 const HEADING = 'text-sm font-semibold text-foreground'
 const CARD = 'flex h-full w-full flex-col gap-1 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -96,6 +97,7 @@ export function WorkflowList() {
           )}
         />
       )}
+      <StandingRules />
       {canAct && <Examples examples={data.examples} onPick={(from) => setMaking({ from })} />}
       {making && <NewWorkflowDialog example={making.from} onClose={() => setMaking(null)} />}
     </div>

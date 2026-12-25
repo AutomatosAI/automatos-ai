@@ -122,12 +122,12 @@ class Moving:
         self.tell.append(card)
         return card
 
-    def waits(self, step_id: str, why: str, *, look: Optional[datetime] = None, stuck: bool = False) -> None:
-        """The step waits. ``stuck``: nobody can end the wait as things are."""
+    def waits(self, step_id: str, why: str, *, look: Optional[datetime] = None, stuck: bool = False, since: Optional[str] = None) -> None:
+        """The step waits. ``stuck``: nobody can end the wait as things are. ``since``: when it began, for one that is asked again and again."""
         entry = self.entry(step_id)
         same = entry.get("state") == journal.WAITING and entry.get("why") == why
         self.write(step_id, state=journal.WAITING, why=why, stuck=stuck or None,
-                   since=entry.get("since") if same else self.now.isoformat())
+                   since=since or (entry.get("since") if same else self.now.isoformat()))
         if look is not None:
             self.looks.append(look)
 

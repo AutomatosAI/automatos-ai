@@ -15,7 +15,7 @@ from config import config
 from core.models.approval_grants import GrantStatus
 from core.models.workflow_definitions import OPEN_STATES
 from services.workflow_engine import approvals, cards, changed, journal, words
-from services.workflow_engine.calls import ANSWERED, CANNOT_TELL, FAILED, NO_ANSWER, NOT_THERE, Outcome
+from services.workflow_engine.calls import ANSWERED, CANNOT_TELL, FAILED, NO_ANSWER, NOT_THERE, NOT_YET, Outcome
 from services.workflow_engine.checks.base import Call, Check
 from services.workflow_engine.checks.here import GONE
 from services.workflow_engine.format import rules
@@ -116,6 +116,9 @@ def _after_the_end(moving: Moving, step: Step, check: Check, outcome: Outcome) -
         why = NOT_THERE_AFTER_ALL if check.spec.changes else ENDED_FIRST
         moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=why, unsettled=None)
         return
+    if outcome.how == NOT_YET:
+        moving.write(step["id"], error=None, again_at=(moving.now + timedelta(seconds=config.WORKFLOW_LOOK_AGAIN_SECONDS)).isoformat())
+        return
     tries = entry.get("tries", 0) + 1
     if outcome.how == CANNOT_TELL or tries >= config.WORKFLOW_CALL_TRIES:
         changed.nobody_knows(moving, step, by=entry.get("acts_for"), error=outcome.error)
@@ -149,7 +152,14 @@ def _ask_later(moving: Moving, step: Step, why: str) -> None:
         return
     again = moving.now + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS)
     moving.write(step["id"], again_at=again.isoformat())
-    moving.waits(step["id"], why, look=again)
+    moving.waits(step["id"], why, look=again, since=moving.entry(step["id"])["began"])
+
+
+def _not_yet(moving: Moving, step: Step, check: Check, why: str) -> None:
+    """A change that is under way. It ends when the other side says so, so nobody gives up on it here."""
+    again = moving.now + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS)
+    moving.write(step["id"], again_at=again.isoformat(), error=None, tries=None)
+    moving.waits(step["id"], why, look=again, since=moving.entry(step["id"])["began"])
 
 
 def _no_answer(moving: Moving, step: Step, check: Check, error: str) -> None:
@@ -192,4 +202,4 @@ def _admins_answered(moving: Moving, step: Step) -> bool:
 
 
 _WHEN_NOT_ANSWERED: Mapping[str, Callable[[Moving, Step, Check, str], None]] = {
-    NOT_THERE: _not_there, FAILED: _failed, CANNOT_TELL: _ask_admins, NO_ANSWER: _no_answer}
+    NOT_THERE: _not_there, FAILED: _failed, CANNOT_TELL: _ask_admins, NO_ANSWER: _no_answer, NOT_YET: _not_yet}

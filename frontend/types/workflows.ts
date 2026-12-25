@@ -293,3 +293,27 @@ export interface CasePath {
   ran: string[]
   questions: Array<{ path: string; label: string; values: Array<{ value: unknown; says: string }>; taken: unknown }>
 }
+
+/** A yes that an admin gave ahead to one kind of change, until a day (PRD-320 US-304). */
+export interface StandingRule {
+  id: string
+  name: string
+  check: string
+  /** What it says yes to, in words. */
+  covers: string
+  reason: string
+  on: boolean
+  ends_at: string
+  turned_on_at: string
+  turned_on_by: string
+  turned_off_at: string | null
+  turned_off_by: string | null
+}
+
+export interface StandingRules {
+  rules: StandingRule[]
+  /** The changes that a rule can cover, and what each takes. */
+  checks: Array<{ name: string; title: string; takes: WantedFact[] }>
+  /** Whether whoever looks may turn one on or off. */
+  may: boolean
+}

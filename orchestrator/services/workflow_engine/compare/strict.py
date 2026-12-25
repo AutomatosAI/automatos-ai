@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from services.workflow_engine.format.asks import asks, tickets_of
+from services.workflow_engine.format.asks import asks, rules_of, tickets_of
 from services.workflow_engine.format.spec import ROLES
 
 # After this many ways to pair the steps, the best one so far is the answer. It can only say too much was lost, never too little.
 MOST_TRIES = 500
-_TICKET = "ticket "
+_TICKET, _RULE = "ticket ", "standing rule "
 
 
 class Yes(NamedTuple):
@@ -23,10 +23,16 @@ Needs = List[Yes]
 
 
 def needs(approval: Sequence[Mapping[str, Any]]) -> Needs:
-    """Each yes that an approval step asks for, all from different people, and each ticket. Only the same ticket, asked the same,
-    does for a ticket: no person does, and it does for no person."""
+    """Each yes that an approval step asks for, all from different people, each ticket, and each standing rule. Only the
+    same ticket, asked the same, does for a ticket: no person does, and it does for no person. A rule neither."""
     return [*(Yes(ask.who, ask.asker_may) for ask in asks(approval) for _ in range(ask.count)),
+            *(Yes((_RULE + name,), False) for name in rules_of(approval)),
             *(Yes((_TICKET + json.dumps([ask.check, ask.given, ask.approved_when], sort_keys=True),), False) for ask in tickets_of(approval))]
+
+
+def rule_in(yes: Yes) -> Optional[str]:
+    """The name of the standing rule, when this yes is one's."""
+    return yes.who[0][len(_RULE):] if yes.who[0].startswith(_RULE) else None
 
 
 def ticket_in(yes: Yes) -> Optional[List[Any]]:
@@ -37,7 +43,7 @@ def ticket_in(yes: Yes) -> Optional[List[Any]]:
 def covers(wide: str, narrow: str) -> bool:
     """Whether everyone in ``narrow`` is in ``wide``. ``role:editor`` is an editor or higher, so it covers ``role:admin``. The lowest
     role is everyone here, and nobody else can answer. Who is in a group is not in the file, so no other role covers one."""
-    if narrow.startswith(_TICKET):
+    if narrow.startswith((_TICKET, _RULE)):
         return wide == narrow
     if wide in (narrow, f"role:{ROLES[-1]}"):
         return True

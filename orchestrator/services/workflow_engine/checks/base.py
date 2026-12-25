@@ -1,4 +1,4 @@
-"""What a check is, what it is called with, and the three ways it can go wrong."""
+"""What a check is, what it is called with, and the ways it can go wrong."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,6 +21,14 @@ class NoAnswer(RuntimeError):
 
 class CannotTell(RuntimeError):
     """Whether the change was made cannot be told. A person has to say."""
+
+
+class NotYet(RuntimeError):
+    """The change was asked for, and is under way. It is looked for again later. The message says what it waits for."""
+
+
+class NotMade(RuntimeError):
+    """The change was asked for, and it has ended without being there. The message says why."""
 
 
 @dataclass(frozen=True)
@@ -60,7 +68,8 @@ class Check:
     opens its own for a moment. It raises ``CheckFailed`` or ``NoAnswer``.
 
     A check that changes something also has ``already``: the answer ``do`` would have given if the change is there, or None
-    if it surely is not. It raises ``NoAnswer`` or ``CannotTell``. And ``permission`` is the workspace permission the
+    if it surely is not. It raises ``NoAnswer`` or ``CannotTell``. One that takes long also raises ``NotYet``, from both, and then
+    ``NotMade`` if nothing came of it. And ``permission`` is the workspace permission the
     change needs today, when a person makes it by hand. ``gone``: a file names it, and the workspace does not have it any more.
     """
 
@@ -89,6 +98,10 @@ class Check:
     @property
     def changes(self) -> bool:
         return self.spec.changes
+
+    @property
+    def signed(self) -> bool:
+        return self.spec.signed
 
     @property
     def reverses(self) -> Tuple[str, ...]:

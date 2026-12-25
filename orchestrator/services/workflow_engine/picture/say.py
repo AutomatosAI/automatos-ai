@@ -8,8 +8,8 @@ from config import config
 from services.workflow_engine import words
 from services.workflow_engine.approvals import VALID_FOR
 from services.workflow_engine.format import Graph, rules
-from services.workflow_engine.format.asks import asks, tickets_of
-from services.workflow_engine.format.graph import changes
+from services.workflow_engine.format.asks import asks, rules_of, tickets_of
+from services.workflow_engine.format.graph import changes, signed
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
 from services.workflow_engine.format.meaning import used_by
 from services.workflow_engine.format.spec import LENGTH, REF, RESERVED, Body, Catalogue, Step
@@ -81,7 +81,7 @@ class Say:
 
     def unapproved(self, step: Step) -> bool:
         """It changes something outside, and a run can reach it with no approval."""
-        return self.changes(step) and "undoes" not in step and not self.graph.approved()[step["id"]]
+        return self.changes(step) and "undoes" not in step and not signed(step, self.catalogue) and not self.graph.approved()[step["id"]]
 
     def lines(self, step: Step) -> List[Line]:
         kinds = (("agent", self._agent), ("people", self._people), ("check", self._check), ("approval", self._approval),
@@ -207,7 +207,9 @@ class Say:
                 yield RULE, f"The run ends if {self._answers(ask.refused_when)}"
         if tickets:
             yield RULE, "A ticket has to name everything that will be changed. A status that Automatos set does not count"
-        if len(needed) + len(tickets) > 1:
+        for name in rules_of(step["approval"]):
+            yield YES, f"Needs the standing rule {name}, which an admin turns on. It has to be on, and to cover everything that will be changed"
+        if len(step["approval"]) > 1 or len(needed) > 1:
             yield RULE, "All of these are needed" + (", each from a different person" if len(needed) > 1 else "")
         if needed:
             yield RULE, f"A yes counts for {self._length(step.get('valid_for', VALID_FOR))}"
@@ -239,17 +241,23 @@ class Say:
         if not self.changes(step):
             return
         if self.unapproved(step):
-            some = any("approval" in self.graph.steps[other] for other in self.graph.before(step["id"]))
+            some = bool(self._approvals(step["id"]))
             yield DANGER, f"Changes something outside, and {'in some cases ' if some else ''}nobody has to approve it" + (
                 f". {self._checked_again(step['id'])}" if some else "")
         elif "undoes" in step:
             yield ACTS, f"Puts back what {self._title(step['undoes'])} changed. Nothing can hold this up"
+        elif signed(step, self.catalogue):
+            yield YES, "People sign the exact change on its own card, and that is its approval. The Executor says how many have to"
+            yield ACTS, "Changes something outside" + (f". {self._checked_again(step['id'])}" if self._approvals(step["id"]) else "")
         else:
             yield ACTS, f"Changes something outside. {self._checked_again(step['id'])}"
 
+    def _approvals(self, one: str) -> List[str]:
+        return [other for other in self.graph.order if other in self.graph.before(one) and "approval" in self.graph.steps[other]]
+
     def _checked_again(self, one: str) -> str:
         behind = [other for other in self.graph.order if other in self.graph.before(one)]
-        approvals = [other for other in behind if "approval" in self.graph.steps[other]]
+        approvals = self._approvals(one)
         windows = [other for other in behind if "no_later_than" in self.graph.steps[other].get("wait", {})]
         said = f"Just before, {words.listed([self._title(other) for other in approvals])} must still hold"
         if not all(self.graph.surely_ran(one, other) for other in approvals):

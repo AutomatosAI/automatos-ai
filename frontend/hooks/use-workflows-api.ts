@@ -3,12 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
-import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
+import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, StandingRules, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
 import { needsYouQueryKeys } from './use-needs-you'
 
 const DEFINITIONS = '/api/workflow-definitions'
 const RUNS = '/api/workflow-runs'
 const DRAFTS = '/api/workflow-drafts'
+const RULES = '/api/workflow-rules'
 const OPEN_RUN_MS = 5_000
 const LIST_MS = 30_000
 
@@ -19,6 +20,7 @@ export const workflowKeys = {
   runs: (state: 'open' | 'ended', workflow?: string) => ['workflow-engine', 'runs', state, workflow ?? null] as const,
   run: (id: string) => ['workflow-engine', 'run', id] as const,
   drafts: ['workflow-engine', 'drafts'] as const,
+  rules: ['workflow-engine', 'rules'] as const,
   draft: (id: string) => ['workflow-engine', 'draft', id] as const,
   path: (source: string, given: Record<string, unknown>) => ['workflow-engine', 'path', source, given] as const,
   drawn: (source: string) => ['workflow-engine', 'drawn', source] as const,
@@ -162,3 +164,20 @@ export const useTakeBack = (id: string) => useRunChange(id, (card: number) => se
 export const useNameStandIn = (id: string) =>
   useRunChange(id, ({ card, ...who }: { card: number; person: number; reason: string }) =>
     send(`${RUNS}/${id}/cards/${card}/stand-in`, who))
+
+export function useStandingRules() {
+  return useQuery<StandingRules>({ queryKey: workflowKeys.rules, queryFn: () => apiClient.request(RULES) })
+}
+
+export interface NewStandingRule {
+  name: string
+  check: string
+  /** For each input that matters, the values that the rule covers. */
+  only_for: Record<string, unknown[]>
+  reason: string
+  ends_at: string
+}
+
+export const useTurnRuleOn = () => useChange((given: NewStandingRule) => send<{ id: string }>(RULES, given))
+
+export const useTurnRuleOff = () => useChange((id: string) => send<{ id: string }>(`${RULES}/${id}/turn-off`))

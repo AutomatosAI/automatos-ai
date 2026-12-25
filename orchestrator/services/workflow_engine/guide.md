@@ -41,6 +41,8 @@ steps:
 - `check` with `with`: a fixed call with no AI, from the list below. It may have `until` with `give_up_after: 4h`, `expect`, `may_fail: true` (then later steps can use only `<id>.failed` and `<id>.error`), and `undoes: <id>`.
 - `approval`: a list. Every line is needed, each from different people. `from` is who may, `count` how many, `requester_may_approve: true` lets whoever started the run be one. In place of `from`, `one_from_each: ["group:Release managers", "group:Security"]` wants one yes from each that it lists.
   A line can be a ticket in another system, in place of people, from a check that says an approval can be read from it: `{ticket: servicenow.change, with: {number: "${ticket}"}, approved_when: {fact: approval, in: [approved]}, refused_when: {fact: approval, in: [rejected]}}`. The two rules are over what that check gives. The ticket has to name everything that will be changed, such as the repository and the pull request, so tell the person that.
+  A line can also be `{standing_rule: small-fixes}`: a yes that an admin gave ahead to one kind of change. Only name one that the person names.
+  `change.signed` is a change that people sign on its own card, so it needs no approval before it. Its `values` are the values of the template, each as `{name: replicas, value: "6"}`.
 - `wait`: `{for: 4h}` or `{until: "${opens}", no_later_than: "${closes}"}`.
 - `tell` with `says`: a message to these people. The run does not wait.
 

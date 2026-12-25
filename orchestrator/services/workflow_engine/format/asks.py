@@ -1,9 +1,9 @@
-"""Each yes that an approval asks for, of people and of tickets. The engine, the picture and the comparison all read an approval through here."""
+"""Each yes that an approval asks for, of people, of tickets and of standing rules. The engine, the picture and the comparison all read an approval through here."""
 from __future__ import annotations
 
 from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-TICKET = "ticket"
+TICKET, STANDING_RULE = "ticket", "standing_rule"
 
 
 class Ask(NamedTuple):
@@ -28,6 +28,11 @@ class TicketAsk(NamedTuple):
 def tickets_of(approval: Sequence[Mapping[str, Any]]) -> List[TicketAsk]:
     return [TicketAsk(str(number), source[TICKET], source.get("with", {}), source["approved_when"], source.get("refused_when"))
             for number, source in enumerate(approval) if TICKET in source]
+
+
+def rules_of(approval: Sequence[Mapping[str, Any]]) -> List[str]:
+    """The names of the standing rules that it asks for."""
+    return [source[STANDING_RULE] for source in approval if STANDING_RULE in source]
 
 
 def asks(approval: Sequence[Mapping[str, Any]]) -> List[Ask]:

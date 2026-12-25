@@ -13,6 +13,7 @@ from services.workflow_engine.drafts import DraftClosed, NoDraft, NothingNew
 from services.workflow_engine.format import BadWorkflow
 from services.workflow_engine.format.edit import CannotEdit
 from services.workflow_engine.format.errors import WrongType
+from services.workflow_engine.standing import CannotTurnOn, NoRule
 from services.workflow_engine.start import CannotStart
 from services.workflow_engine.store import NameTaken, NotFound, OutOfDate
 
@@ -20,7 +21,7 @@ _STATUS = {
     NotFound: 404, NoRun: 404, NoCard: 404, NotYours: 403, BadWorkflow: 422, CannotStart: 422,
     NoDraft: 404, CannotEdit: 422, WrongType: 422, NothingNew: 409, DraftClosed: 409,
     NameTaken: 409, OutOfDate: 409, CannotNow: 409, CannotAnswer: 409,
-    CannotConfirm: 409,
+    CannotConfirm: 409, NoRule: 404, CannotTurnOn: 422,
 }
 
 

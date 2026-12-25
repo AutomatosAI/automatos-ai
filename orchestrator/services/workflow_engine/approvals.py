@@ -6,20 +6,22 @@ asked for again on a new card."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from config import config
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
-from services.workflow_engine import again, by_ticket, cards, journal, people, words
+from services.workflow_engine import again, by_ticket, cards, journal, people, standing, words
 from services.workflow_engine.format.asks import asks, tickets_of
+from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import REF, ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
 from services.workflow_engine.moving import Moving, Refused, StepFailed
 
 VALID_FOR = "7d"
+Other = Union[by_ticket.Said, standing.Stands]
 TOO_FEW = ". There are too few people here who may give it"
 
 
@@ -44,11 +46,17 @@ def go(moving: Moving, step: Step) -> None:
         moving.done(step["id"], entry["gave"])
         return
     missing = _missing(moving, step)
-    tickets = [one for one in by_ticket.said(moving, step, covers(moving, step["id"])) if one.why is not None]
-    if missing or tickets:
-        _wait_for(moving, step, missing, tickets)
+    short = [one for one in _others(moving, step) if one.why is not None]
+    if missing or short:
+        _wait_for(moving, step, missing, short)
     else:
         _done(moving, step)
+
+
+def _others(moving: Moving, step: Step, seconds: Optional[float] = None) -> List[Other]:
+    """What says yes in place of a person: each ticket, read again if its last reading is older than ``seconds``, and each rule."""
+    covered = covers(moving, step["id"])
+    return [*by_ticket.said(moving, step, covered, seconds=seconds), *standing.said(moving, step, covered)]
 
 
 def _still_to_come(moving: Moving, approval: str) -> bool:
@@ -64,14 +72,13 @@ def _done(moving: Moving, step: Step) -> None:
         for card in _counted(moving, step)])
 
 
-def _wait_for(moving: Moving, step: Step, missing: Sequence[ApprovalGrant], tickets: Sequence[by_ticket.Said] = ()) -> None:
+def _wait_for(moving: Moving, step: Step, missing: Sequence[ApprovalGrant], short: Sequence[Other] = ()) -> None:
     said_yes = _said_yes(moving, step)
     stuck = not _enough([cards.who_may(cards.people_for(moving.members, card), card, said_yes) for card in missing])
     asked = [card.details["from"] for card in missing]
     each = list(dict.fromkeys(words.some(one, asked.count(one)) for one in asked))
     why = [f"Waiting for a yes from {words.listed(each)}{TOO_FEW if stuck else ''}"] if missing else []
-    why += [f"Waiting for a ticket. {one.says}: {one.why}" for one in tickets]
-    moving.waits(step["id"], ". ".join(why), stuck=stuck or any(moving.checks[one.ask.check].gone for one in tickets))
+    moving.waits(step["id"], ". ".join([*why, *(one.waiting for one in short)]), stuck=stuck or any(one.stuck for one in short))
 
 
 def _enough(who_may: List[List[int]]) -> bool:
@@ -191,7 +198,7 @@ def cleared(moving: Moving, step: Step) -> bool:
         moving.waits(step["id"], now.wait, look=now.opens)
         return False
     resting = _behind(moving, step["id"], "approval")
-    if not resting and not step.get("without_approval"):  # its check only looked when the file was saved, and changes things now
+    if not resting and not step.get("without_approval") and not signed(step, moving.checks):  # its check only looked when the file was saved, and changes things now
         raise StepFailed("This changes something outside, and nobody has to approve it. Add an approval before it")
     for one in resting:
         approval = moving.step(one)
@@ -201,13 +208,12 @@ def cleared(moving: Moving, step: Step) -> bool:
             moving.waits(step["id"], f"Waiting for {approval['title']} again")
             return False
         _same_as_approved(moving, approval, step)
-    return _tickets_say_yes(moving, step, resting) and (not resting or _somebody_may(moving, resting[-1], step))
+    return _others_say_yes(moving, step, resting) and (not resting or _somebody_may(moving, resting[-1], step))
 
 
-def _tickets_say_yes(moving: Moving, step: Step, resting: List[str]) -> bool:
-    """Whether each ticket that this change rests on said yes a moment ago. All of them are read at the same time."""
-    found = [(moving.step(one), said) for one in resting
-             for said in by_ticket.said(moving, moving.step(one), covers(moving, one), seconds=config.WORKFLOW_FRESH_SECONDS)]
+def _others_say_yes(moving: Moving, step: Step, resting: List[str]) -> bool:
+    """Whether each rule that this change rests on says yes now, and each ticket did a moment ago. All tickets are read at once."""
+    found = [(moving.step(one), said) for one in resting for said in _others(moving, moving.step(one), config.WORKFLOW_FRESH_SECONDS)]
     short = [(approval, said) for approval, said in found if said.why is not None and not said.pending]
     for approval, _ in short:
         _wait_for(moving, approval, (), [said for other, said in short if other is approval])
@@ -238,7 +244,7 @@ def rests_on(moving: Moving, step: Step) -> List[Dict[str, Any]]:
     resting = _behind(moving, step["id"], "approval")
     return [*({"approval": one, "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat()}
               for one in resting for card in _counted(moving, moving.step(one))),
-            *(ticket for one in resting for ticket in by_ticket.kept(moving, moving.step(one))),
+            *(other for one in resting for kept in (by_ticket.kept, standing.kept) for other in kept(moving, moving.step(one))),
             *again.kept(moving, step, _behind(moving, step["id"], "wait"))]
 
 
@@ -254,6 +260,7 @@ def lapsed(moving: Moving, step: Step) -> Optional[str]:
         approval = moving.step(one)
         by_ticket.said(moving, approval, covers(moving, one), seconds=seconds)
         gone = [said.why for said in by_ticket.last_said(moving, approval) if said.why and said.reading and not said.reading.says_nothing]
+        gone += [said.why for said in standing.said(moving, approval, covers(moving, one)) if said.why]
         if gone or not _stands(moving, approval):
             return ". ".join([f"{approval['title']} does not hold any more", *gone])
     return None
@@ -284,17 +291,21 @@ def acts_for(moving: Moving, step: Step) -> Optional[int]:
         return None
     if "undoes" in step:
         return moving.entry(step["undoes"]).get("acts_for")
-    may = people.People(moving.members, {})
-    resting = _behind(moving, step["id"], "approval")
-    said_yes = [by for one in resting for by in sorted(_said_yes(moving, moving.step(one)))]
-    starter = moving.run.started_by
-    if not said_yes and any(tickets_of(moving.step(one)["approval"]) for one in resting):  # a ticket is nobody here
-        return starter if starter is not None and may.may(starter, check.permission) else None
+    starter, resting = moving.run.started_by, _behind(moving, step["id"], "approval")
     if not resting:
-        if starter is None or not may.may(starter, check.permission):
+        if _first_who_may(moving, [starter], check.permission) is None:
             raise StepFailed(f"{people.name_of(moving.db, starter)} started this run, and may not do this")
         return starter
-    return next((by for by in said_yes if may.may(by, check.permission)), None)
+    said_yes: List[Optional[int]] = [by for one in resting for by in sorted(_said_yes(moving, moving.step(one)))]
+    said_yes.append(standing.giver(moving, resting))  # a rule is the yes of whoever turned it on
+    if not any(said_yes) and any(tickets_of(moving.step(one)["approval"]) for one in resting):  # a ticket is nobody here
+        said_yes = [starter]
+    return _first_who_may(moving, said_yes, check.permission)
+
+
+def _first_who_may(moving: Moving, some: Sequence[Optional[int]], permission: str) -> Optional[int]:
+    may = people.People(moving.members, {})
+    return next((one for one in some if one is not None and may.may(one, permission)), None)
 
 
 def _somebody_may(moving: Moving, last: str, step: Step) -> bool:

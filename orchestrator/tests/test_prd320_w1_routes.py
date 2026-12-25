@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from api import workflow_definitions, workflow_runs
+from api import workflow_definitions, workflow_rules, workflow_runs
 from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
@@ -26,13 +26,14 @@ FILE = flow("  - {id: rest, title: Rest, wait: {for: 1h}}\n")
 
 
 class Site:
-    """The two routers, called by one person or thing at a time."""
+    """The routers, called by one person or thing at a time."""
 
     def __init__(self, world):
         self.world, self.ctx = world, None
         app = FastAPI()
         app.include_router(workflow_definitions.router)
         app.include_router(workflow_runs.router)
+        app.include_router(workflow_rules.router)
         app.dependency_overrides[get_request_context_hybrid] = lambda: self.ctx
 
         def session():

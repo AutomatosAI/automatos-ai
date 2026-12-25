@@ -1373,6 +1373,12 @@
     "POST /api/workflow-recipes/{recipe_id}/executions/{execution_id}/rerun": "starts_a_run",
     "POST /api/workflow-recipes/{recipe_id}/learn": "bookkeeping",
     "POST /api/workflow-recipes/{recipe_id}/use": "bookkeeping",
+    "POST /api/workflow-rules": [
+      "workflow_rule:turned_on"
+    ],
+    "POST /api/workflow-rules/{rule_id}/turn-off": [
+      "workflow_rule:turned_off"
+    ],
     "POST /api/workflow-runs/{run_id}/cards/{card_id}/answer": [
       "workflow_run:approved",
       "workflow_run:refused",

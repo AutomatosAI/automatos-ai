@@ -5,7 +5,7 @@ import re
 from typing import Any, Collection, Dict, List
 
 from services.workflow_engine.format import kinds, rules
-from services.workflow_engine.format.asks import TICKET, asks, tickets_of
+from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, rules_of, tickets_of
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
     BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, NAME, NEEDS, REF, RESERVED,
@@ -132,8 +132,8 @@ def _approval(step: Step, where: str, path: Path) -> None:
     for number, source in enumerate(sources):
         here = (*path, "approval", number)
         _source(source, f"{where} approval", here)
-    if len(tickets_of(sources)) > MAX_TICKETS:
-        raise Fault(f"{where}: an approval asks at most {MAX_TICKETS} tickets", (*path, "approval"))
+    if len(tickets_of(sources)) + len(rules_of(sources)) > MAX_TICKETS:
+        raise Fault(f"{where}: an approval asks at most {MAX_TICKETS} tickets and standing rules", (*path, "approval"))
     if sum(ask.count for ask in asks(sources)) > MAX_YESES:
         raise Fault(f"{where}: an approval asks for at most {MAX_YESES} yeses", (*path, "approval"))
 
@@ -147,6 +147,8 @@ def _source(source: Any, where: str, path: Path) -> None:
     _only(source, (sort, *SOURCES[sort]), where, path)
     if sort == TICKET:
         _ticket(source, where, path)
+    elif sort == STANDING_RULE:
+        _name(source[sort], f"{where}: standing_rule", (*path, sort))
     else:
         _people_who_say_yes(source, sort, where, path)
 

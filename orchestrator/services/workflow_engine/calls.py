@@ -6,14 +6,14 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
-from services.workflow_engine.checks.base import CannotTell, Check, CheckFailed, NoAnswer
+from services.workflow_engine.checks.base import CannotTell, Check, CheckFailed, NoAnswer, NotMade, NotYet
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.moving import Claim
 from services.workflow_engine.naming import not_named
 
 logger = logging.getLogger(__name__)
 
-ANSWERED, FAILED, NO_ANSWER, CANNOT_TELL, NOT_THERE = "answered", "failed", "no answer", "cannot tell", "not there"
+ANSWERED, FAILED, NO_ANSWER, CANNOT_TELL, NOT_THERE, NOT_YET = "answered", "failed", "no answer", "cannot tell", "not there", "not yet"
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,10 @@ async def make(claim: Claim) -> Outcome:
     except CheckFailed as problem:
         # That it cannot even be asked says nothing about a change that was sent before.
         return Outcome(CANNOT_TELL if claim.only_ask else FAILED, error=str(problem))
+    except NotMade as problem:
+        return Outcome(FAILED, error=str(problem))
+    except NotYet as problem:
+        return Outcome(NOT_YET, error=str(problem))
     except CannotTell as problem:
         return Outcome(CANNOT_TELL, error=str(problem))
     except NoAnswer as problem:
