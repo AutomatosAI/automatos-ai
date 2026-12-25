@@ -144,6 +144,13 @@ describe('a run', () => {
     expect(change?.textContent).toBe('Release itPut [build: version] livebuild: version:2')
   })
 
+  it.each([['stopped', true], ['failed', true], ['finished', false]] as const)('names what a %s run left outside: %s', async (state, names) => {
+    answers['/api/workflow-runs/run-1'] = { ...RUN, state, ended_at: '2026-12-25T02:00:00Z', outcome: 'It is over', cards: [], changed: ['Release it. Nobody knows yet whether this happened'] }
+    show(<WorkflowsTab />)
+    await screen.findByText(/It is over/)
+    expect(screen.queryByText('Release it. Nobody knows yet whether this happened') !== null).toBe(names)
+  })
+
   it('says that the engine could not move a run, and not that nobody can end the wait', async () => {
     const waits = [{ step: '', title: 'The engine', why: 'This run could not be moved', since: '2026-12-25T01:05:00Z', stuck: true }]
     answers['/api/workflow-runs/run-1'] = { ...RUN, waits, stuck: true, cards: [] }

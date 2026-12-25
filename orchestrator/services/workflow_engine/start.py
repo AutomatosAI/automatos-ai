@@ -19,7 +19,7 @@ from services.orchestration_state import emit_event, transition_run
 from services.workflow_engine import store
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format import parse
+from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import Body
@@ -48,7 +48,10 @@ def start(
     if found.archived_at is not None:
         raise CannotStart(f"{found.title} is archived. Restore it to run it.")
     saved = store.version(db, found, version)
-    body = parse(saved.source, SPECS).body  # by today's rules, because nothing is under way yet
+    try:
+        body = parse(saved.source, SPECS).body  # by today's rules, because nothing is under way yet
+    except BadWorkflow as problem:
+        raise CannotStart(f"This workflow has to be saved again first, because what a file needs has changed since. {problem}") from problem
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,

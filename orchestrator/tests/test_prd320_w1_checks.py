@@ -143,7 +143,7 @@ def test_a_github_that_does_not_answer_is_no_answer(hub, name, more):
 
 def test_a_workspace_without_github_is_told_to_connect_it(hub, monkeypatch):
     monkeypatch.setattr(ticket_pr_merge, "github_connected", lambda db, workspace_id: False)
-    with pytest.raises(CheckFailed, match="Connect it in Settings"):
+    with pytest.raises(CheckFailed, match="Connect it on Tools & Integrations"):
         call("github.pull-request", **pull())
 
 

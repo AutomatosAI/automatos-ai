@@ -157,7 +157,7 @@ class Say:
     def _check(self, step: Step) -> Iterator[Tuple[str, str]]:
         check, given = CATALOGUE[step["check"]], step.get("with", {})
         yield WHO, "Automatic, with no AI"
-        yield DOES, check.says.format(**{name: self._fill(value) for name, value in given.items()})
+        yield DOES, check.in_words({name: self._fill(value) for name, value in given.items()})
         for name, value in given.items():
             if f"{{{name}}}" not in check.says:
                 yield WITH, f"{words.plain(name).capitalize()}: {self._fill(value)}"

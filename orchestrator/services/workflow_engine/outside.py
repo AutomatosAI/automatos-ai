@@ -91,6 +91,7 @@ def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *
 async def make(claim: Claim) -> Outcome:
     check = CATALOGUE[claim.check]
     try:
+        check.has_what_it_needs(claim.call.inputs)
         async with asyncio.timeout(check.timeout_seconds):
             gave = await _already(check, claim) if check.already is not None else None
             if gave is None and claim.only_ask:

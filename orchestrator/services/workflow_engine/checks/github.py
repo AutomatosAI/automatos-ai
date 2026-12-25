@@ -127,7 +127,7 @@ async def _executor(call: Call) -> AsyncIterator[Any]:
     db = SessionLocal()
     try:
         if not await asyncio.to_thread(github.github_connected, db, call.workspace_id):
-            raise CheckFailed(f"{github.NOT_CONNECTED}. Connect it in Settings, then start the workflow again")
+            raise CheckFailed(f"{github.NOT_CONNECTED}. Connect it on Tools & Integrations, then start the workflow again")
         executor = await github.executor_for(db, call.workspace_id)
         await asyncio.to_thread(db.commit)
         yield executor

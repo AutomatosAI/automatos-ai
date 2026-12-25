@@ -171,7 +171,7 @@ def what(moving: Moving, step: Step) -> Dict[str, Any]:
         does = REF.sub(lambda found: f"[{words.path_in_words(found.group(1))}]", step["does"])
         return {"step": step["id"], "says": step["title"], "does": does, "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
     inputs = moving.filled(step.get("with", {}))
-    says = CATALOGUE[step["check"]].says.format(**{name: in_text(value) for name, value in inputs.items()})
+    says = CATALOGUE[step["check"]].in_words({name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}
 
 

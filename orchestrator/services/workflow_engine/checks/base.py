@@ -8,6 +8,7 @@ from uuid import UUID
 from services.workflow_engine.format.spec import CheckSpec
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
+NOT_GIVEN = "(not in the file)"
 
 
 class CheckFailed(RuntimeError):
@@ -59,6 +60,16 @@ class Check:
     already: Optional[Callable[[Call], Awaitable[Optional[Answer]]]] = None
     permission: Optional[str] = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+
+    def in_words(self, given: Mapping[str, str]) -> str:
+        """What one call with these inputs does. A file that was saved before the check asked for one of them can still be read."""
+        return self.says.format_map({**dict.fromkeys(self.spec.takes, NOT_GIVEN), **given})
+
+    def has_what_it_needs(self, inputs: Mapping[str, Any]) -> None:
+        """Raises ``CheckFailed`` for the call of such a file."""
+        missing = [name for name in self.spec.takes if name not in inputs]
+        if missing:
+            raise CheckFailed(f"The workflow was saved before this step needed: {', '.join(missing)}. Save it again with that")
 
     def __post_init__(self) -> None:
         if self.spec.changes and (self.already is None or self.permission is None):

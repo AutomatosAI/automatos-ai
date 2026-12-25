@@ -48,6 +48,17 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
   )
 }
 
+/** A run that ended early may leave something behind, which somebody may have to look at. */
+function LeftBehind({ run }: { run: WorkflowRun }) {
+  if (!run.ended_at || run.state === 'finished' || run.changed.length === 0) return null
+  return (
+    <div className="text-sm text-foreground">
+      <p className="font-medium">Outside this workspace, this stays as it is:</p>
+      <ul className="list-disc pl-5">{run.changed.map((one) => <li key={one} className="break-words">{one}</li>)}</ul>
+    </div>
+  )
+}
+
 function Head({ run }: { run: WorkflowRun }) {
   const { says, status } = RUN_STATES[run.state]
   const broken = run.waits.find((wait) => wait.step === ENGINE)
@@ -65,6 +76,7 @@ function Head({ run }: { run: WorkflowRun }) {
         {run.outcome && <p className="break-words text-sm text-foreground">{run.outcome === says ? 'Ended' : run.outcome}{run.ended_at && `, ${sayTime(run.ended_at)}`}</p>}
         {run.paused_because && <p className="break-words text-sm text-foreground">{run.paused_because}</p>}
         {broken && <p role="alert" className="break-words text-sm text-destructive">{broken.why}, since {formatRelative(broken.since)}</p>}
+        <LeftBehind run={run} />
         <Values values={run.facts} className="text-sm" />
       </div>
       <RunControls run={run} />

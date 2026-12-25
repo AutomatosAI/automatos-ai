@@ -21,7 +21,6 @@ from services.push.payload import PUSH_EVENT_TYPES
 from services.workflow_engine import answers, control, move, notices, start, views
 from services.workflow_engine.clock import WorkflowClock, runs_to_look_at
 from services.workflow_engine.mission_side import has_agent_work, with_their_own_agent
-from services.workflow_engine.format import BadWorkflow
 from tests.helpers_prd320 import FACTS, PASSED
 from tests.test_prd320_w1_approvals import PATH, approve
 from tests.test_prd320_w1_engine import REVIEW, TESTS, WAIT
@@ -370,12 +369,27 @@ def test_a_rule_that_came_later_does_not_end_a_run_or_close_its_record(world):
         db.execute(text("UPDATE workflow_versions SET source = source || 'more: than it may have\n' WHERE definition_id = :id"),
                    {"id": world.run(run).definition_id})
         db.commit()
-        with pytest.raises(BadWorkflow):
+        with pytest.raises(start.CannotStart, match="has to be saved again first"):
             start.start(db, world.id, world.run(run).definition_id, FACTS, start.Starter(world.people["editor"], "1"))
     world.answer(run, "approve", "admin")
     assert world.go(run).state == "finished"
     with world.sessions() as db:
         assert views.run(db, world.id, run, world.people["admin"])["steps"]["merge"]["state"] == "done"
+
+
+def test_a_file_from_before_a_check_asked_for_more_still_opens_and_its_step_says_what_is_missing(world):
+    run = world.start(PATH)
+    with world.sessions() as db:
+        db.execute(text("UPDATE workflow_versions SET source = replace(source, 'number: \"${pull}\"', '') WHERE definition_id = :id"),
+                   {"id": world.run(run).definition_id})
+        db.commit()
+        page = views.workflow(db, world.id, world.run(run).definition_id)
+        assert "Merge pull request (not in the file) in" in str(page["picture"]["cards"])
+    world.go(run)
+    world.answer(run, "approve", "admin")
+    ended = world.go(run)
+    assert ended.state == "failed" and "saved before this step needed: number" in ended.outcome
+    assert "do" not in world.outside.asked
 
 
 def test_an_agent_that_was_made_a_session_meanwhile_gets_no_step(world):
