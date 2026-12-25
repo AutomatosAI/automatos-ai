@@ -31,6 +31,7 @@ _PR_OPEN = "open"
 _GITHUB_APP = "GITHUB"
 _PLATFORM_AGENT_ID = 0
 _PR_WRITE_PERMISSION = "workspace:manage"
+_DRAFT_PR_PERMISSION = "playbooks:create"
 _UNREADABLE = "GitHub answered in a shape that could not be read"
 _NO_ANSWER = "GitHub did not answer ({error})"
 
@@ -370,7 +371,7 @@ OPEN_DRAFT_PR = Check(
     says="Open draft pull request from {head} into {base} in {repo}",
     do=do_open_draft_pr,
     already=already_open_draft_pr,
-    permission=_PR_WRITE_PERMISSION,
+    permission=_DRAFT_PR_PERMISSION,
     timeout_seconds=60,
 )
 

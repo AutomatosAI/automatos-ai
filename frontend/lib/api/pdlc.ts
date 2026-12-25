@@ -7,12 +7,14 @@ import { apiClient } from '@/lib/api-client'
 export type PdlcAppLevel = 'connected' | 'checkable' | 'traceable' | 'releasable'
 export type PdlcApprovalPolicyValue = 'separate' | 'separate_when_sensitive' | 'flexible'
 export type PdlcRiskTier = 'routine' | 'standard' | 'sensitive'
+export type PdlcWorkflowKind = 'prove_pr' | 'ticket_to_merge'
 export type PdlcCheckOutcome =
   | 'passed'
   | 'passed (uncounted)'
   | 'failed'
   | 'no tests found'
   | 'could not check'
+export type PdlcBuildOutcome = 'built' | 'skipped' | 'failed' | 'could not build'
 
 export interface PdlcMainBaseline {
   readonly commit: string
@@ -41,6 +43,11 @@ export interface PdlcApp {
   readonly allow_forks: boolean
   readonly package_mirror_url: string | null
   readonly allow_public_registries: boolean
+  readonly merge_enabled?: boolean
+  readonly container_build_enabled?: boolean
+  readonly dockerfile_path?: string | null
+  readonly container_build_context?: string | null
+  readonly container_build_command?: string | null
   readonly sensitive_paths: readonly string[]
   readonly main_baseline: PdlcMainBaseline | null
   readonly detected_config: Readonly<Record<string, unknown>> | null
@@ -61,6 +68,11 @@ export interface PdlcAppCreate {
   allow_forks?: boolean
   package_mirror_url?: string | null
   allow_public_registries?: boolean
+  merge_enabled?: boolean
+  container_build_enabled?: boolean
+  dockerfile_path?: string | null
+  container_build_context?: string | null
+  container_build_command?: string | null
   sensitive_paths?: string[]
 }
 
@@ -76,6 +88,9 @@ export interface PdlcAppDetectResult {
   readonly junit_report_path: string | null
   readonly sandbox_image: string | null
   readonly timeout_seconds?: number | null
+  readonly dockerfile_path?: string | null
+  readonly container_build_context?: string | null
+  readonly container_build_command?: string | null
   readonly sensitive_paths?: readonly string[]
   readonly source?: string
   readonly notes?: readonly string[]
@@ -135,6 +150,14 @@ export interface PdlcGithubLinkResponse {
   readonly link: PdlcGithubLink | null
 }
 
+export interface PdlcWorkflowSummary {
+  readonly installed: boolean
+  readonly definition_id: string | null
+  readonly version: number | null
+  readonly runs_version: number | null
+  readonly waits_for_confirmation: boolean
+}
+
 export interface PdlcModuleStatus {
   readonly enabled: boolean
   readonly module_id: string
@@ -142,17 +165,14 @@ export interface PdlcModuleStatus {
   readonly reason: string | null
   readonly sandboxes_enabled: boolean
   readonly webhook_triggers_allowed: boolean
-  readonly workflow: {
-    readonly installed: boolean
-    readonly definition_id: string | null
-    readonly version: number | null
-    readonly runs_version: number | null
-    readonly waits_for_confirmation: boolean
-  }
+  readonly workflow: PdlcWorkflowSummary
+  readonly ticket_workflow?: PdlcWorkflowSummary
 }
 
 export interface PdlcChangeSummary {
   readonly run_id: string
+  readonly workflow_kind?: PdlcWorkflowKind
+  readonly ticket_id?: number | null
   readonly title: string
   readonly about: string
   readonly state: string
@@ -242,10 +262,94 @@ export interface PdlcAuditRow {
   readonly details: Readonly<Record<string, unknown>>
 }
 
+export interface PdlcTicketInfo {
+  readonly id: number | null
+  readonly number: string | null
+  readonly title: string | null
+  readonly status: string | null
+}
+
+export interface PdlcPeopleCard {
+  readonly card_id: number
+  readonly step: string | null
+  readonly from: string
+  readonly yours: boolean
+  readonly why_not: string | null
+  readonly does: string
+  readonly opened: string | null
+}
+
+export interface PdlcAgreementInfo {
+  readonly state: string | null
+  readonly clear: boolean | null
+  readonly cannot_do: boolean | null
+  readonly question: string
+  readonly acceptance_criteria: string
+  readonly plan: string
+  readonly approved: boolean
+  readonly approval_state: string | null
+  readonly pending_card?: PdlcPeopleCard | null
+}
+
+export interface PdlcCheckRoundItem {
+  readonly round: number
+  readonly state: string | null
+  readonly commit: string | null
+  readonly outcome: PdlcCheckOutcome | null
+  readonly passed: boolean | null
+  readonly cannot_do: boolean | null
+  readonly summary: string
+}
+
+export interface PdlcReviewRoundItem {
+  readonly round: number
+  readonly state: string | null
+  readonly passed: boolean | null
+  readonly tests_added: boolean | null
+  readonly findings: string
+  readonly check_outcome: PdlcCheckOutcome | null
+  readonly check_passed: boolean | null
+  readonly fix_check_outcome?: PdlcCheckOutcome | null
+  readonly fix_check_passed?: boolean | null
+}
+
+export interface PdlcRoundsInfo {
+  readonly check_rounds: readonly PdlcCheckRoundItem[]
+  readonly review_rounds: readonly PdlcReviewRoundItem[]
+  readonly escalated: boolean
+  readonly reason: string | null
+  readonly escalation_card?: PdlcPeopleCard | null
+}
+
+export interface PdlcContainerBuildInfo {
+  readonly state: string | null
+  readonly outcome: PdlcBuildOutcome | null
+  readonly passed: boolean | null
+  readonly skipped: boolean | null
+  readonly digest: string
+  readonly oci_tar_sha256: string
+  readonly dockerfile: string
+  readonly context: string
+  readonly log: string
+  readonly error: string | null
+}
+
+export interface PdlcMergeInfo {
+  readonly allowed: boolean | null
+  readonly reason: string
+  readonly ready: boolean
+  readonly ready_state: string | null
+  readonly merged: boolean
+  readonly merge_state: string | null
+  readonly sha: string | null
+  readonly error: string | null
+}
+
 export interface PdlcChangeProof {
   readonly run_id: string
   readonly definition_id: string
   readonly version: number
+  readonly workflow_kind?: PdlcWorkflowKind
   readonly title: string
   readonly about: string
   readonly state: string
@@ -258,6 +362,7 @@ export interface PdlcChangeProof {
   readonly pull: number | null
   readonly commit: string | null
   readonly branch: string | null
+  readonly head_branch?: string | null
   readonly is_fork: boolean
   readonly newer_commit_available: boolean
   readonly latest_pr_commit: string | null
@@ -269,6 +374,11 @@ export interface PdlcChangeProof {
     readonly default_branch: string
     readonly level: PdlcAppLevel
   } | null
+  readonly ticket?: PdlcTicketInfo | null
+  readonly agreement?: PdlcAgreementInfo | null
+  readonly rounds?: PdlcRoundsInfo | null
+  readonly container_build?: PdlcContainerBuildInfo | null
+  readonly merge?: PdlcMergeInfo | null
   readonly risk: PdlcRiskInfo
   readonly check: PdlcCheckInfo
   readonly policy: {
@@ -292,6 +402,11 @@ export interface ProvePrRequest {
   repo?: string
   pull?: number
   expected_commit?: string
+}
+
+export interface TicketToMergeRequest {
+  app_id: string
+  ticket_id: number
 }
 
 const APPS = '/api/v1/pdlc/apps'
@@ -380,10 +495,14 @@ export function startProvePr(body: ProvePrRequest): Promise<PdlcChangeProof> {
   return apiClient.post<PdlcChangeProof>(`${CHANGES}/prove`, body)
 }
 
+export function startTicketToMerge(body: TicketToMergeRequest): Promise<PdlcChangeProof> {
+  return apiClient.post<PdlcChangeProof>(`${CHANGES}/from-ticket`, body)
+}
+
 export function answerPdlcCard(
   runId: string,
   cardId: number,
-  body: { answer: 'yes' | 'no'; reason?: string; not_an_author?: boolean },
+  body: { answer: 'yes' | 'no' | 'done'; reason?: string; not_an_author?: boolean },
 ): Promise<unknown> {
   return apiClient.post(
     `/api/workflow-runs/${encodeURIComponent(runId)}/cards/${cardId}/answer`,

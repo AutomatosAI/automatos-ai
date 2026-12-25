@@ -20,9 +20,13 @@ from core.database.database import SessionLocal, get_db
 from core.models.pdlc_apps import PdlcApp
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
-from services.pdlc.change_proof import build_change_proof, list_change_proofs
+from services.pdlc.change_proof import (
+    PDLC_WORKFLOW_NAMES,
+    _resolve_pull,
+    build_change_proof,
+    list_change_proofs,
+)
 from services.pdlc.prove_pr import (
-    PROVE_PR_WORKFLOW_NAME,
     ProvePrError,
     PullRequestMetadata,
     WorkflowConfirmationRequiredError,
@@ -33,6 +37,7 @@ from services.pdlc.prove_pr import (
     pdlc_module_status,
     start_prove_pr_run,
 )
+from services.pdlc.ticket_to_merge import resolve_workspace_ticket, start_ticket_to_merge_run
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.origin import KeptElsewhere
 from services.workflow_engine.start import CannotStart
@@ -41,6 +46,8 @@ router = APIRouter(prefix="/api/v1/pdlc/changes", tags=["pdlc-changes"])
 
 VIEWER = Depends(require_workspace_permission("playbooks:read"))
 EXECUTOR = Depends(require_workspace_permission("playbooks:execute"))
+EDITOR_CREATE = Depends(require_workspace_permission("playbooks:create"))
+HUMAN = Depends(require_a_person)
 
 
 class ProvePrRequest(BaseModel):
@@ -49,6 +56,11 @@ class ProvePrRequest(BaseModel):
     repo: Optional[str] = Field(default=None, max_length=200)
     pull: Optional[int] = Field(default=None, ge=1)
     expected_commit: Optional[str] = Field(default=None, max_length=64)
+
+
+class FromTicketRequest(BaseModel):
+    app_id: UUID
+    ticket_id: int = Field(..., ge=1)
 
 
 def _resolve_repo_and_pull(body: ProvePrRequest) -> Tuple[str, int]:
@@ -192,6 +204,48 @@ def _start_and_build_sync(
         return build_change_proof(db, workspace_id, run, reader=actor_id, current_pr_head=meta.commit)
 
 
+def _start_ticket_and_build_sync(
+    request: Request,
+    workspace_id: UUID,
+    actor_id: int,
+    created_by: str,
+    app_id: UUID,
+    ticket_id: int,
+) -> Dict[str, Any]:
+    with _open_route_db(request) as db:
+        if not is_pdlc_enabled(db, workspace_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="PDLC is not enabled for this workspace. Enable the PDLC module or coding sandboxes first.",
+            )
+        app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == app_id).first()
+        if app is None:
+            raise HTTPException(status_code=404, detail="PDLC app not found in this workspace.")
+        ticket = resolve_workspace_ticket(db, workspace_id, ticket_id)
+        if ticket is None:
+            raise HTTPException(status_code=404, detail="Ticket not found in this workspace.")
+        try:
+            run = start_ticket_to_merge_run(
+                db, workspace_id, actor_id=actor_id, created_by=created_by, app=app, ticket=ticket,
+            )
+        except WorkflowConfirmationRequiredError as exc:
+            db.commit()  # persist newly seeded workflow so a second person can confirm it (US-307)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": str(exc),
+                    "needs_confirmation": True,
+                    "definition_id": str(exc.definition_id),
+                    "version": exc.version,
+                },
+            ) from None
+        except (CannotStart, KeptElsewhere, ProvePrError) as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        db.commit()
+        db.refresh(run)
+        return build_change_proof(db, workspace_id, run, reader=actor_id)
+
+
 def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) -> Tuple[Optional[str], Optional[int]]:
     with _open_route_db(request) as db:
         run = (
@@ -200,7 +254,7 @@ def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) ->
             .filter(
                 WorkflowRun.id == run_id,
                 WorkflowRun.workspace_id == workspace_id,
-                WorkflowDefinition.name == PROVE_PR_WORKFLOW_NAME,
+                WorkflowDefinition.name.in_(PDLC_WORKFLOW_NAMES),
             )
             .first()
         )
@@ -208,7 +262,7 @@ def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) ->
             raise HTTPException(status_code=404, detail="Change proof run not found.")
         facts = run.facts if isinstance(run.facts, dict) else {}
         repo = str(facts["repo"]) if facts.get("repo") else None
-        pull = int(facts["pull"]) if facts.get("pull") else None
+        pull = _resolve_pull(run, facts)
         return repo, pull
 
 
@@ -222,7 +276,7 @@ def _build_change_view_sync(
             .filter(
                 WorkflowRun.id == run_id,
                 WorkflowRun.workspace_id == ctx.workspace_id,
-                WorkflowDefinition.name == PROVE_PR_WORKFLOW_NAME,
+                WorkflowDefinition.name.in_(PDLC_WORKFLOW_NAMES),
             )
             .first()
         )
@@ -271,6 +325,25 @@ async def prove_pull_request(
         _created_by_label(ctx, person),
         app_id,
         meta,
+    )
+
+
+@router.post("/from-ticket", status_code=status.HTTP_201_CREATED, dependencies=[HUMAN, EDITOR_CREATE])
+async def start_from_ticket(
+    request: Request,
+    body: FromTicketRequest,
+    person: int = Depends(require_a_person),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> Dict[str, Any]:
+    """Start a 'Take a ticket to a merge' workflow run for a workspace ticket and app."""
+    return await asyncio.to_thread(
+        _start_ticket_and_build_sync,
+        request,
+        ctx.workspace_id,
+        person,
+        _created_by_label(ctx, person),
+        body.app_id,
+        body.ticket_id,
     )
 
 

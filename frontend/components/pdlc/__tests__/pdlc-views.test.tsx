@@ -520,3 +520,232 @@ describe('CodeRabbit review regressions', () => {
     expect(screen.queryByText('WS-2 Content')).toBeNull()
   })
 })
+
+describe('PRD-321 Wave 2C PDLC UI', () => {
+  it('submits Ticket ID via PdlcTicketBar and navigates to change proof page, showing inline 409 error on failure', async () => {
+    const appWithFlags: PdlcApp = {
+      ...APP_CHECKABLE,
+      container_build_enabled: true,
+      merge_enabled: true,
+      dockerfile_path: 'Dockerfile',
+      container_build_context: '.',
+      container_build_command: null,
+    }
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [appWithFlags], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.post
+      .mockResolvedValueOnce(makeProof({ run_id: 'run-ticket-55', workflow_kind: 'ticket_to_merge' }))
+      .mockRejectedValueOnce({
+        message: 'Conflict',
+        body: { detail: { message: 'Second person confirmation required for take-ticket-to-merge.' } },
+      })
+
+    render(<PdlcAppsView />)
+
+    expect(await screen.findByText('Container build')).toBeTruthy()
+    expect(screen.getByText('Merge enabled')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Ticket ID'), { target: { value: '#42' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start from ticket' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/changes/from-ticket', {
+        app_id: 'app-1',
+        ticket_id: 42,
+      })
+      expect(nav.push).toHaveBeenCalledWith('/pdlc/changes/run-ticket-55')
+    })
+
+    fireEvent.change(screen.getByLabelText('Ticket ID'), { target: { value: '99' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start from ticket' }))
+    expect(await screen.findByText('Second person confirmation required for take-ticket-to-merge.')).toBeTruthy()
+  })
+
+  it('edits D5 rootless container build and D6 merge settings for admins and carries detected dockerfile_path', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.post.mockResolvedValueOnce({
+      repository: 'acme/checkout',
+      branch: 'main',
+      folder: 'services/api',
+      setup_command: 'pip install -r requirements.txt',
+      check_command: 'pytest --junitxml=junit.xml',
+      junit_report_path: 'junit.xml',
+      sandbox_image: 'python:3.12-slim',
+      dockerfile_path: 'docker/api.Dockerfile',
+    })
+    api.patch.mockResolvedValueOnce({
+      ...APP_CHECKABLE,
+      container_build_enabled: true,
+      merge_enabled: true,
+      dockerfile_path: 'docker/api.Dockerfile',
+    })
+
+    render(<PdlcAppsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Detect from protected branch' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText('Dockerfile path') as HTMLInputElement).value).toBe('docker/api.Dockerfile')
+    })
+
+    fireEvent.click(screen.getByLabelText(/Enable rootless container image build/i))
+    fireEvent.click(screen.getByLabelText(/Allow workflow PR merge after approval/i))
+    fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/v1/pdlc/apps/app-1', {
+        container_build_enabled: true,
+        merge_enabled: true,
+        dockerfile_path: 'docker/api.Dockerfile',
+      })
+    })
+  })
+
+  it('renders agreement, rounds, container build digest, and merge status on ticket-to-merge proof while leading with risk', async () => {
+    const digest = `sha256:${'f'.repeat(64)}`
+    api.get.mockResolvedValueOnce(
+      makeProof({
+        workflow_kind: 'ticket_to_merge',
+        newer_commit_available: false,
+        ticket: { id: 42, number: '#0042', title: 'Fix billing rounding', status: 'in_progress' },
+        agreement: {
+          state: 'done',
+          clear: true,
+          cannot_do: false,
+          question: '',
+          acceptance_criteria: 'Round totals to 2 decimals with half-up rounding.',
+          plan: 'Update money.py and add unit tests.',
+          approved: true,
+          approval_state: 'done',
+        },
+        rounds: {
+          check_rounds: [{ round: 1, state: 'done', commit: COMMIT_A, outcome: 'passed', passed: true, cannot_do: false, summary: 'Done' }],
+          review_rounds: [{ round: 1, state: 'done', passed: true, tests_added: true, findings: '', check_outcome: 'passed', check_passed: true }],
+          escalated: false,
+          reason: null,
+        },
+        container_build: {
+          state: 'done',
+          outcome: 'built',
+          passed: true,
+          skipped: false,
+          digest,
+          oci_tar_sha256: `sha256:${'e'.repeat(64)}`,
+          dockerfile: 'Dockerfile',
+          context: '.',
+          log: 'built ok',
+          error: null,
+        },
+        merge: {
+          allowed: true,
+          reason: "Workflow PR merge is allowed for 'acme/checkout'.",
+          ready: true,
+          ready_state: 'done',
+          merged: true,
+          merge_state: 'done',
+          sha: COMMIT_B,
+          error: null,
+        },
+      }),
+    )
+
+    render(<PdlcChangeProofView runId="run-ticket-55" />)
+
+    const riskSection = await screen.findByTestId('pdlc-risk-section')
+    const agreementSection = screen.getByTestId('pdlc-agreement-section')
+    const roundsSection = screen.getByTestId('pdlc-rounds-section')
+    const buildSection = screen.getByTestId('pdlc-build-section')
+    const mergeSection = screen.getByTestId('pdlc-merge-section')
+
+    // Risk MUST still come before agreement/rounds/build/merge in DOM order (PRD-321 §10)
+    expect(riskSection.compareDocumentPosition(agreementSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(agreementSection.textContent).toContain('#0042')
+    expect(agreementSection.textContent).toContain('Round totals to 2 decimals')
+    expect(roundsSection.textContent).toContain('Verify round 1')
+    expect(buildSection.textContent).toContain(digest)
+    expect(mergeSection.textContent).toContain('Merged')
+    expect(mergeSection.textContent).toContain(COMMIT_B)
+  })
+
+  it('answers agree-approval and escalation people cards and never shows Passed when verifier or fix checks fail', async () => {
+    api.get.mockResolvedValue(
+      makeProof({
+        run_id: 'run-ticket-55',
+        workflow_kind: 'ticket_to_merge',
+        newer_commit_available: false,
+        ticket: { id: 42, number: '#0042', title: 'Fix rounding', status: 'in_progress' },
+        agreement: {
+          state: 'done',
+          clear: true,
+          cannot_do: false,
+          question: '',
+          acceptance_criteria: 'Half-up rounding.',
+          plan: 'Edit money.py.',
+          approved: false,
+          approval_state: 'waiting',
+          pending_card: {
+            card_id: 501,
+            step: 'agree-approval',
+            from: 'an editor',
+            yours: true,
+            why_not: null,
+            does: 'Confirm acceptance criteria',
+            opened: '2026-12-25T18:00:00Z',
+          },
+        },
+        rounds: {
+          check_rounds: [],
+          review_rounds: [
+            { round: 1, state: 'done', passed: true, tests_added: true, findings: '', check_outcome: 'failed', check_passed: false },
+            { round: 2, state: 'done', passed: null, tests_added: null, findings: '', check_outcome: null, check_passed: null, fix_check_outcome: 'failed', fix_check_passed: false },
+          ],
+          escalated: true,
+          reason: 'Escalated during blind verification/review rounds (Rule 8).',
+          escalation_card: {
+            card_id: 502,
+            step: 'ask-escalate-review',
+            from: 'an editor',
+            yours: true,
+            why_not: null,
+            does: 'Review escalation',
+            opened: '2026-12-25T18:05:00Z',
+          },
+        },
+      }),
+    )
+    api.post.mockResolvedValue({})
+
+    render(<PdlcChangeProofView runId="run-ticket-55" />)
+
+    const roundsSection = await screen.findByTestId('pdlc-rounds-section')
+    expect(roundsSection.textContent).toContain('Verifier tests failed')
+    expect(roundsSection.textContent).toContain('Fix check failed')
+    expect(roundsSection.textContent).not.toContain('Passed')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & start coding' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/501/answer', {
+        answer: 'done',
+        reason: undefined,
+      })
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge escalation' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/502/answer', {
+        answer: 'done',
+        reason: undefined,
+      })
+    })
+  })
+})

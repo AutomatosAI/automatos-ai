@@ -32,6 +32,15 @@ async def read(call: Call) -> Answer:
     return await asyncio.to_thread(_read, call)
 
 
+def _fence_title(ticket: BoardTask, label: str) -> str:
+    raw = str(ticket.title or "")
+    if not raw.strip():
+        return ""
+    return fence_external_tool_output(
+        raw, source=f"ticket:{label}:title", tool_name="ticket.read:title", max_chars=TITLE_CHARS + 512,
+    )
+
+
 def _fence_description(ticket: BoardTask, label: str) -> str:
     raw = str(ticket.description or "")
     if not raw.strip():
@@ -47,6 +56,7 @@ def _read(call: Call) -> Answer:
         label = ticket_number(db, ticket) or str(ticket.id)
         return {
             "title": ticket.title,
+            "fenced_title": _fence_title(ticket, label),
             "status": ticket.status,
             "description": _fence_description(ticket, label),
         }
@@ -121,7 +131,7 @@ def _ticket(db: Session, call: Call) -> BoardTask:
 READ = Check(
     spec=CheckSpec(
         takes={"ticket": "text"},
-        gives={"title": "text", "status": {"one_of": list(STATUSES)}, "description": "text"},
+        gives={"title": "text", "fenced_title": "text", "status": {"one_of": list(STATUSES)}, "description": "text"},
     ),
     title="Read a ticket", says="Read ticket {ticket}", do=read, looks=True)
 COMMENT = Check(
