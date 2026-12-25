@@ -11,13 +11,14 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from api import pdlc_changes as pdlc_changes_api
 from api.pdlc_changes import router as pdlc_changes_router
 from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.database.database import get_db
+from core.database.database import SessionLocal, get_db
 from core.models.core import User
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_approvals import (
@@ -45,6 +46,33 @@ from services.workflow_engine.format import parse
 
 COMMIT_1 = "1" * 40
 COMMIT_2 = "2" * 40
+
+_CREATE_NOTIFICATIONS_SQL = """
+CREATE TABLE IF NOT EXISTS notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    event_type VARCHAR(50) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    message TEXT,
+    link_type VARCHAR(30),
+    link_id TEXT,
+    agent_id INTEGER,
+    agent_name VARCHAR(100),
+    status VARCHAR(20) NOT NULL DEFAULT 'ok',
+    read_at TIMESTAMPTZ,
+    dismissed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)
+"""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _ensure_notifications_table():
+    """Ensure ``notifications`` exists on ``create_all`` CI shard DBs (matches ``helpers_prd320.bell``)."""
+    with SessionLocal() as db:
+        db.execute(text(_CREATE_NOTIFICATIONS_SQL))
+        db.commit()
 
 
 def _seed_workspace(db, *, multi_person: bool = True):
@@ -182,7 +210,7 @@ def test_prove_pr_workflow_yaml_parses_cleanly_against_catalogue():
     body = parsed.body
     assert body["name"] == PROVE_PR_WORKFLOW_NAME
     assert body["title"] == "Prove a pull request"
-    assert body["starts"]["by"] == "webhook"
+    assert body["starts"]["by"] == "hand"
     assert set(body["facts"]) == {"app", "repo", "pull", "commit", "branch", "is-fork"}
     step_ids = [s["id"] for s in body["steps"]]
     assert step_ids == [
@@ -194,6 +222,8 @@ def test_prove_pr_workflow_yaml_parses_cleanly_against_catalogue():
         "approve-flexible",
         "github-check",
     ]
+    risk_step = next(s for s in body["steps"] if s["id"] == "risk")
+    assert risk_step["with"]["commit"] == "${commit}"
 
 
 # ---------------------------------------------------------------------------

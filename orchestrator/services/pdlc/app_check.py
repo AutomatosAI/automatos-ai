@@ -298,14 +298,19 @@ def record_main_baseline(
 
 
 def _find_active_check_session(
-    db: Session, workspace_id: UUID, run_id: UUID, commit: str,
+    db: Session,
+    workspace_id: UUID,
+    run_id: UUID,
+    commit: str,
+    *,
+    owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
 ) -> Optional[SandboxSession]:
     return (
         db.query(SandboxSession)
         .filter(
             SandboxSession.workspace_id == workspace_id,
             SandboxSession.workflow_run_id == run_id,
-            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.owner_kind == owner_kind,
             SandboxSession.status == STATUS_ACTIVE,
             SandboxSession.checked_commit == commit,
         )
@@ -410,6 +415,8 @@ async def _provision_and_start(
     run_id: UUID,
     app: PdlcApp,
     commit: str,
+    *,
+    owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
 ) -> Dict[str, Any]:
     egress_mode, mirror_url, allow_public = _sandbox_egress_for_app(app)
     found_gh = find_workspace_github_app(db, workspace_id)
@@ -427,7 +434,7 @@ async def _provision_and_start(
             allow_write=False,
             egress_mode=egress_mode,
             ttl_seconds=timeout_s + 120,
-            owner_kind=OWNER_KIND_WORKFLOW_CHECK,
+            owner_kind=owner_kind,
             workflow_run_id=run_id,
             package_mirror_url=mirror_url,
             allow_public_registries=allow_public,
@@ -494,6 +501,7 @@ async def execute_app_check(
     app_ref: str,
     commit: str,
     is_fork: bool = False,
+    owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
     manager: Optional[SandboxManager] = None,
 ) -> Dict[str, Any]:
     """Run or resume polling an async run-owned sandbox check for ``(app_ref, commit)``."""
@@ -512,12 +520,12 @@ async def execute_app_check(
         return _could_not_check(clean_commit, "App has no check_command configured.")
 
     mgr = manager or _build_manager()
-    existing = _find_active_check_session(db, workspace_id, run_id, clean_commit)
+    existing = _find_active_check_session(db, workspace_id, run_id, clean_commit, owner_kind=owner_kind)
     if existing is not None:
         if existing.active_exec_job_id:
             return await _poll_or_finalize(mgr, db, workspace_id, existing, app, clean_commit)
         await _destroy_best_effort(mgr, db, workspace_id, str(existing.id))
-    return await _provision_and_start(mgr, db, workspace_id, run_id, app, clean_commit)
+    return await _provision_and_start(mgr, db, workspace_id, run_id, app, clean_commit, owner_kind=owner_kind)
 
 
 async def cancel_run_check_sandboxes(

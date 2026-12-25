@@ -1,10 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { ErrorState, LoadingState, StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -94,7 +94,9 @@ function TestProofCard({ proof }: { proof: PdlcChangeProof }) {
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Failed</dt>
-          <dd className="text-foreground">{proof.check.failed_count ?? 0}</dd>
+          <dd className="text-foreground">
+            {proof.check.failed_count !== null ? String(proof.check.failed_count) : '—'}
+          </dd>
         </div>
       </dl>
 
@@ -201,8 +203,22 @@ function PendingCardAction({
   )
 }
 
+function githubCheckStatusCopy(gh: PdlcChangeProof['github_check']): { text: string; badge: StatusVariant; label: string } {
+  if (gh.posted) {
+    return { text: 'Posted to GitHub for this commit and branch.', badge: 'success', label: 'Posted' }
+  }
+  if (gh.error) {
+    return { text: `GitHub check posting error: ${gh.error}`, badge: 'error', label: gh.state === 'failed' ? 'Failed' : 'Retrying' }
+  }
+  if (gh.why && (gh.state === 'failed' || gh.state === 'waiting' || gh.state === 'working')) {
+    return { text: gh.why, badge: gh.state === 'failed' ? 'error' : 'warning', label: gh.state === 'failed' ? 'Failed' : 'Pending' }
+  }
+  return { text: 'Not posted until all required approvals pass.', badge: 'neutral', label: 'Not posted' }
+}
+
 function ApprovalsAndGithubCard({ proof, onRefresh }: { proof: PdlcChangeProof; onRefresh: () => void }) {
   const gh = proof.github_check
+  const ghStatus = githubCheckStatusCopy(gh)
   return (
     <section aria-label="Approvals and GitHub check" className="rounded-xl border border-border bg-card p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -246,12 +262,10 @@ function ApprovalsAndGithubCard({ proof, onRefresh }: { proof: PdlcChangeProof; 
       <div className="border-t border-border pt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
         <div>
           <p className="font-medium text-foreground">{gh.name || 'GitHub approval check'}</p>
-          <p className="text-xs text-muted-foreground">
-            {gh.posted ? 'Posted to GitHub for this commit and branch.' : 'Not posted until all required approvals pass.'}
-          </p>
+          <p className="text-xs text-muted-foreground">{ghStatus.text}</p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge status={gh.posted ? 'success' : 'neutral'}>{gh.posted ? 'Posted' : 'Not posted'}</StatusBadge>
+          <StatusBadge status={ghStatus.badge}>{ghStatus.label}</StatusBadge>
           {gh.html_url.startsWith('https://') && (
             <a href={gh.html_url} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-2 text-foreground">
               View on GitHub
@@ -293,16 +307,21 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const [restarting, setRestarting] = useState(false)
+  const requestGenRef = useRef(0)
 
   const load = useCallback(async () => {
+    const gen = ++requestGenRef.current
     setLoading(true)
     setError(null)
     try {
-      setProof(await getPdlcChange(runId))
+      const next = await getPdlcChange(runId)
+      if (gen !== requestGenRef.current) return
+      setProof(next)
     } catch (err) {
+      if (gen !== requestGenRef.current) return
       setError(err)
     } finally {
-      setLoading(false)
+      if (gen === requestGenRef.current) setLoading(false)
     }
   }, [runId])
 
@@ -335,17 +354,17 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <Link href="/pdlc" className="text-xs underline underline-offset-2 text-muted-foreground hover:text-foreground">
-            Back to PDLC Apps
-          </Link>
-          <h1 className="text-2xl font-bold text-foreground">{proof.about || proof.title}</h1>
-          <p className="text-xs font-mono text-muted-foreground">
-            Commit {proof.commit ? proof.commit.slice(0, 12) : '—'} · branch {proof.branch || '—'} · state {proof.state}
-          </p>
-        </div>
-        <Button size="sm" variant="outline" onClick={() => void load()}>Refresh</Button>
+      <div className="space-y-2">
+        <Link href="/pdlc" className="text-xs underline underline-offset-2 text-muted-foreground hover:text-foreground">
+          Back to PDLC Apps
+        </Link>
+        <PageHeader
+          eyebrow="Change Proof"
+          title={proof.repo || proof.title}
+          titleAccent={proof.pull ? `#${proof.pull}` : ''}
+          subtitle={`Commit ${proof.commit ? proof.commit.slice(0, 12) : '—'} · branch ${proof.branch || '—'} · state ${proof.state}`}
+          actions={<Button size="sm" variant="outline" onClick={() => void load()}>Refresh</Button>}
+        />
       </div>
 
       {errorBanner && (

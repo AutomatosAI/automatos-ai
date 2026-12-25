@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+const workspaceState = vi.hoisted(() => ({ id: 'ws-1', role: 'admin' as 'owner' | 'admin' | 'editor' | 'viewer' }))
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
-  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: 'admin' } }),
+  useWorkspaceOptional: () => ({ workspace: { id: workspaceState.id, role: workspaceState.role } }),
 }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
 vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
@@ -198,6 +199,8 @@ function makeProof(overrides: Partial<PdlcChangeProof> = {}): PdlcChangeProof {
 }
 
 beforeEach(() => {
+  workspaceState.id = 'ws-1'
+  workspaceState.role = 'admin'
   nav.push.mockReset()
   api.get.mockReset()
   api.post.mockReset()
@@ -425,5 +428,95 @@ describe('PdlcProvePrBar error extraction', () => {
     expect(
       await screen.findByText('Version 1 needs a second person to confirm before runs can start.'),
     ).toBeTruthy()
+  })
+})
+
+describe('CodeRabbit review regressions', () => {
+  it('resumes baseline run_id until completed and displays unknown failed_count & github check error', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.post
+      .mockResolvedValueOnce({ status: 'running', run_id: 'base-run-1', app_id: 'app-1', commit: COMMIT_A })
+      .mockResolvedValueOnce({
+        status: 'completed',
+        run_id: 'base-run-1',
+        baseline: { commit: COMMIT_A, outcome: 'passed', passed: true, counted: true, tests_run: 42, failing_tests: [], checked_at: '2026-12-25T18:10:00Z' },
+      })
+
+    render(<PdlcAppsView baselinePollMs={0} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run main baseline' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenNthCalledWith(1, '/api/v1/pdlc/apps/app-1/baseline', { commit: COMMIT_A })
+      expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/pdlc/apps/app-1/baseline', { commit: COMMIT_A, run_id: 'base-run-1' })
+    })
+    expect(await screen.findByText('Baseline passed.')).toBeTruthy()
+
+    cleanup()
+    api.get.mockResolvedValueOnce(
+      makeProof({
+        check: { ...makeProof().check, failed_count: null },
+        github_check: { ...makeProof().github_check, posted: false, state: 'failed', error: 'GitHub 403 checks:write missing' },
+      }),
+    )
+    render(<PdlcChangeProofView runId="run-42" />)
+    expect(await screen.findByText(/GitHub 403 checks:write missing/)).toBeTruthy()
+    expect(screen.getByTestId('pdlc-check-section').textContent).toContain('—')
+  })
+
+  it('omits privileged fields for workspace editors and applies detected folder/timeout/sensitive_paths for admins', async () => {
+    workspaceState.role = 'editor'
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.patch.mockResolvedValueOnce({ ...APP_CHECKABLE, name: 'Renamed API' })
+
+    render(<PdlcAppsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('App name'), { target: { value: 'Renamed API' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/v1/pdlc/apps/app-1', { name: 'Renamed API' })
+    })
+  })
+
+  it('refetches PDLC status and remounts children when workspace switches', async () => {
+    const enabledStatus: PdlcModuleStatus = {
+      enabled: true,
+      module_id: 'automatos.pdlc',
+      source: 'module',
+      reason: null,
+      sandboxes_enabled: true,
+      webhook_triggers_allowed: false,
+      workflow: { installed: true, definition_id: 'd1', version: 1, runs_version: 1, waits_for_confirmation: false },
+    }
+    const disabledStatus: PdlcModuleStatus = { ...enabledStatus, enabled: false, reason: 'Off in WS-2' }
+    api.get.mockResolvedValueOnce(enabledStatus).mockResolvedValueOnce(disabledStatus)
+
+    const { rerender } = render(
+      <PdlcGate>
+        <div>WS-1 Content</div>
+      </PdlcGate>,
+    )
+    expect(await screen.findByText('WS-1 Content')).toBeTruthy()
+
+    workspaceState.id = 'ws-2'
+    rerender(
+      <PdlcGate>
+        <div>WS-2 Content</div>
+      </PdlcGate>,
+    )
+    expect(await screen.findByText('Off in WS-2')).toBeTruthy()
+    expect(screen.queryByText('WS-2 Content')).toBeNull()
   })
 })

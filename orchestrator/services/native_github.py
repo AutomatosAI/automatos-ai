@@ -278,6 +278,8 @@ class NativeGitHubExecutor:
     def _plan_action(
         self, action: str, params: Mapping[str, Any], owner: str, repo: str
     ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
+        if action == "GITHUB_GET_A_REPOSITORY":
+            return "GET", f"/repos/{owner}/{repo}", {"metadata": "read"}, None
         if action == "GITHUB_GET_A_PULL_REQUEST":
             num = int(params["pull_number"])
             return "GET", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "read"}, None

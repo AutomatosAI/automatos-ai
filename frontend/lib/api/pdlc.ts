@@ -75,6 +75,7 @@ export interface PdlcAppDetectResult {
   readonly check_command: string | null
   readonly junit_report_path: string | null
   readonly sandbox_image: string | null
+  readonly timeout_seconds?: number | null
   readonly sensitive_paths?: readonly string[]
   readonly source?: string
   readonly notes?: readonly string[]

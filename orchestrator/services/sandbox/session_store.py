@@ -13,8 +13,8 @@ from config import config
 from core import editions
 from core.credentials.drivers.audit import DriverAuditError, record_driver_audit
 from core.models.sandbox_sessions import (
+    NON_AGENT_OWNER_KINDS,
     OWNER_KIND_AGENT,
-    OWNER_KIND_WORKFLOW_CHECK,
     STATUS_ACTIVE,
     STATUS_PROVISIONING,
     SandboxSession,
@@ -117,11 +117,11 @@ def reserve_session_slot(
 
 
 def owned_by_the_agent(row: SandboxSession, agent_id: Optional[int], *, caller: str = "system") -> None:
-    """Enforce session ownership: engine-owned workflow_check sandboxes refuse agent calls."""
-    if getattr(row, "owner_kind", OWNER_KIND_AGENT) == OWNER_KIND_WORKFLOW_CHECK and (
+    """Enforce session ownership: engine-owned check/baseline sandboxes refuse agent calls."""
+    if getattr(row, "owner_kind", OWNER_KIND_AGENT) in NON_AGENT_OWNER_KINDS and (
         caller == "agent" or agent_id is not None
     ):
-        raise SandboxPolicyError("Workflow check sandboxes are owned by the engine and refuse agent calls.")
+        raise SandboxPolicyError("Engine-owned check sandboxes refuse agent calls.")
     if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
         raise SandboxPolicyError("Sandbox session belongs to another agent.")
 

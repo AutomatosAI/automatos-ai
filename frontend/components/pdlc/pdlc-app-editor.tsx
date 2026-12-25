@@ -1,15 +1,24 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { createPdlcApp, detectPdlcApp, updatePdlcApp, type PdlcApp } from '@/lib/api/pdlc'
+import {
+  createPdlcApp,
+  detectPdlcApp,
+  updatePdlcApp,
+  type PdlcApp,
+  type PdlcAppCreate,
+  type PdlcAppDetectResult,
+  type PdlcAppUpdate,
+} from '@/lib/api/pdlc'
 
 export interface PdlcAppEditorProps {
   existing?: PdlcApp | null
+  canManage?: boolean
   onSaved: (app: PdlcApp) => void
   onCancel: () => void
 }
@@ -23,6 +32,7 @@ interface EditorState {
   checkCommand: string
   junitReportPath: string
   sandboxImage: string
+  timeoutSeconds: string
   packageMirrorUrl: string
   sensitivePathsText: string
   allowForks: boolean
@@ -39,6 +49,7 @@ function initialState(app?: PdlcApp | null): EditorState {
     checkCommand: app?.check_command ?? '',
     junitReportPath: app?.junit_report_path ?? '',
     sandboxImage: app?.sandbox_image ?? '',
+    timeoutSeconds: app?.timeout_seconds ? String(app.timeout_seconds) : '',
     packageMirrorUrl: app?.package_mirror_url ?? '',
     sensitivePathsText: (app?.sensitive_paths ?? []).join('\n'),
     allowForks: app?.allow_forks ?? false,
@@ -53,6 +64,17 @@ function parseSensitivePaths(raw: string): string[] {
     .filter(Boolean)
 }
 
+function parseTimeoutSeconds(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const num = Number(trimmed)
+  return Number.isInteger(num) && num > 0 ? num : null
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, idx) => item === b[idx])
+}
+
 function failText(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'message' in err) {
     return String((err as { message: unknown }).message)
@@ -60,13 +82,92 @@ function failText(err: unknown, fallback: string): string {
   return fallback
 }
 
+function buildCreatePayload(form: EditorState, canManage: boolean): PdlcAppCreate {
+  const payload: PdlcAppCreate = {
+    name: form.name.trim(),
+    repository: form.repository.trim(),
+    folder: form.folder.trim() || '.',
+    default_branch: form.defaultBranch.trim() || 'main',
+    junit_report_path: form.junitReportPath.trim() || null,
+  }
+  if (!canManage) return payload
+  const timeout = parseTimeoutSeconds(form.timeoutSeconds)
+  return {
+    ...payload,
+    setup_command: form.setupCommand.trim() || null,
+    check_command: form.checkCommand.trim() || null,
+    sandbox_image: form.sandboxImage.trim() || null,
+    ...(timeout !== null ? { timeout_seconds: timeout } : {}),
+    package_mirror_url: form.packageMirrorUrl.trim() || null,
+    sensitive_paths: parseSensitivePaths(form.sensitivePathsText),
+    allow_forks: form.allowForks,
+    allow_public_registries: form.allowPublicRegistries,
+  }
+}
+
+function addAdminDiffs(payload: PdlcAppUpdate, form: EditorState, existing: PdlcApp): void {
+  const setup = form.setupCommand.trim() || null
+  const check = form.checkCommand.trim() || null
+  const image = form.sandboxImage.trim() || null
+  const mirror = form.packageMirrorUrl.trim() || null
+  const timeout = parseTimeoutSeconds(form.timeoutSeconds)
+  const paths = parseSensitivePaths(form.sensitivePathsText)
+  if (setup !== (existing.setup_command ?? null)) payload.setup_command = setup
+  if (check !== (existing.check_command ?? null)) payload.check_command = check
+  if (image !== (existing.sandbox_image ?? null)) payload.sandbox_image = image
+  if (timeout !== null && timeout !== existing.timeout_seconds) payload.timeout_seconds = timeout
+  if (mirror !== (existing.package_mirror_url ?? null)) payload.package_mirror_url = mirror
+  if (!sameList(paths, existing.sensitive_paths)) payload.sensitive_paths = paths
+  if (form.allowForks !== existing.allow_forks) payload.allow_forks = form.allowForks
+  if (form.allowPublicRegistries !== existing.allow_public_registries) {
+    payload.allow_public_registries = form.allowPublicRegistries
+  }
+}
+
+function buildUpdatePayload(form: EditorState, existing: PdlcApp, canManage: boolean): PdlcAppUpdate {
+  const payload: PdlcAppUpdate = {}
+  const name = form.name.trim()
+  const branch = form.defaultBranch.trim() || 'main'
+  const junit = form.junitReportPath.trim() || null
+  if (name !== existing.name) payload.name = name
+  if (branch !== existing.default_branch) payload.default_branch = branch
+  if (junit !== (existing.junit_report_path ?? null)) payload.junit_report_path = junit
+  if (canManage) addAdminDiffs(payload, form, existing)
+  return payload
+}
+
+function mergeDetectedIntoForm(
+  prev: EditorState,
+  found: PdlcAppDetectResult,
+  existing: PdlcApp | null | undefined,
+): EditorState {
+  const detectedPaths = Array.isArray(found.sensitive_paths) ? found.sensitive_paths : null
+  const detectedTimeout =
+    typeof found.timeout_seconds === 'number' && found.timeout_seconds > 0
+      ? String(found.timeout_seconds)
+      : prev.timeoutSeconds
+  return {
+    ...prev,
+    name: prev.name || found.name || prev.repository.split('/').pop() || 'App',
+    folder: !existing && found.folder ? found.folder : prev.folder,
+    setupCommand: found.setup_command ?? prev.setupCommand,
+    checkCommand: found.check_command ?? prev.checkCommand,
+    junitReportPath: found.junit_report_path ?? prev.junitReportPath,
+    sandboxImage: found.sandbox_image ?? prev.sandboxImage,
+    timeoutSeconds: detectedTimeout,
+    sensitivePathsText: detectedPaths !== null ? detectedPaths.join('\n') : prev.sensitivePathsText,
+  }
+}
+
 function AppEditorFields({
   form,
   isExisting,
+  canManage,
   patch,
 }: {
   form: EditorState
   isExisting: boolean
+  canManage: boolean
   patch: <K extends keyof EditorState>(key: K, value: EditorState[K]) => void
 }) {
   return (
@@ -97,11 +198,11 @@ function AppEditorFields({
         </div>
         <div className="space-y-1">
           <Label htmlFor="pdlc-app-setup">Setup command</Label>
-          <Input id="pdlc-app-setup" value={form.setupCommand} onChange={(e) => patch('setupCommand', e.target.value)} />
+          <Input id="pdlc-app-setup" disabled={!canManage} value={form.setupCommand} onChange={(e) => patch('setupCommand', e.target.value)} />
         </div>
         <div className="space-y-1">
           <Label htmlFor="pdlc-app-check">Check command</Label>
-          <Input id="pdlc-app-check" value={form.checkCommand} onChange={(e) => patch('checkCommand', e.target.value)} />
+          <Input id="pdlc-app-check" disabled={!canManage} value={form.checkCommand} onChange={(e) => patch('checkCommand', e.target.value)} />
         </div>
         <div className="space-y-1">
           <Label htmlFor="pdlc-app-junit">JUnit XML report path</Label>
@@ -109,71 +210,95 @@ function AppEditorFields({
         </div>
         <div className="space-y-1">
           <Label htmlFor="pdlc-app-image">Sandbox image</Label>
-          <Input id="pdlc-app-image" placeholder="python:3.12-slim" value={form.sandboxImage} onChange={(e) => patch('sandboxImage', e.target.value)} />
+          <Input id="pdlc-app-image" disabled={!canManage} placeholder="python:3.12-slim" value={form.sandboxImage} onChange={(e) => patch('sandboxImage', e.target.value)} />
         </div>
-        <div className="space-y-1 sm:col-span-2">
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-timeout">Check timeout (seconds)</Label>
+          <Input id="pdlc-app-timeout" type="number" min={1} max={3600} disabled={!canManage} placeholder="600" value={form.timeoutSeconds} onChange={(e) => patch('timeoutSeconds', e.target.value)} />
+        </div>
+        <div className="space-y-1">
           <Label htmlFor="pdlc-app-mirror">Package mirror URL (optional)</Label>
-          <Input id="pdlc-app-mirror" placeholder="https://packages.internal/simple" value={form.packageMirrorUrl} onChange={(e) => patch('packageMirrorUrl', e.target.value)} />
+          <Input id="pdlc-app-mirror" disabled={!canManage} placeholder="https://packages.internal/simple" value={form.packageMirrorUrl} onChange={(e) => patch('packageMirrorUrl', e.target.value)} />
         </div>
         <div className="space-y-1 sm:col-span-2">
           <Label htmlFor="pdlc-app-sensitive">Sensitive paths (one per line)</Label>
-          <Textarea id="pdlc-app-sensitive" rows={2} placeholder="auth/&#10;billing/**" value={form.sensitivePathsText} onChange={(e) => patch('sensitivePathsText', e.target.value)} />
+          <Textarea id="pdlc-app-sensitive" rows={2} disabled={!canManage} placeholder="auth/&#10;billing/**" value={form.sensitivePathsText} onChange={(e) => patch('sensitivePathsText', e.target.value)} />
         </div>
       </div>
 
       <div className="flex flex-wrap gap-4 text-sm text-foreground">
         <label className="inline-flex items-center gap-2">
-          <input type="checkbox" checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
+          <input type="checkbox" disabled={!canManage} checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
           <span>Allow checks on pull requests from forks</span>
         </label>
         <label className="inline-flex items-center gap-2">
-          <input type="checkbox" checked={form.allowPublicRegistries} onChange={(e) => patch('allowPublicRegistries', e.target.checked)} />
+          <input type="checkbox" disabled={!canManage} checked={form.allowPublicRegistries} onChange={(e) => patch('allowPublicRegistries', e.target.checked)} />
           <span>Allow read-only public PyPI/npm registries (non-Enterprise)</span>
         </label>
       </div>
+      {!canManage && (
+        <p className="text-xs text-muted-foreground">
+          Commands, sandbox image, timeout, mirror, forks, and sensitive paths require workspace admin permission.
+        </p>
+      )}
     </>
   )
 }
 
 /** Connect a new PDLC app (with protected-branch detection) or edit an existing app's configuration. */
-export function PdlcAppEditor({ existing, onSaved, onCancel }: PdlcAppEditorProps) {
+export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }: PdlcAppEditorProps) {
   const [form, setForm] = useState<EditorState>(() => initialState(existing))
   const [detecting, setDetecting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const detectGenRef = useRef(0)
+  const formRef = useRef(form)
+  formRef.current = form
+
+  useEffect(() => {
+    detectGenRef.current += 1
+    setForm(initialState(existing))
+    setDetecting(false)
+    setNotice(null)
+    setError(null)
+  }, [existing])
 
   const patch = <K extends keyof EditorState>(key: K, value: EditorState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
   }
 
   const handleDetect = async () => {
-    if (!form.repository.trim()) {
+    const reqRepo = form.repository.trim()
+    const reqBranch = form.defaultBranch.trim() || 'main'
+    const reqFolder = form.folder.trim() || '.'
+    if (!reqRepo) {
       setError('Enter repository as owner/repo before detecting.')
       return
     }
+    const gen = ++detectGenRef.current
     setDetecting(true)
     setError(null)
     setNotice(null)
     try {
-      const found = await detectPdlcApp({
-        repository: form.repository.trim(),
-        branch: form.defaultBranch.trim() || 'main',
-        folder: form.folder.trim() || '.',
-      })
-      setForm((prev) => ({
-        ...prev,
-        name: prev.name || found.name || prev.repository.split('/').pop() || 'App',
-        setupCommand: found.setup_command ?? prev.setupCommand,
-        checkCommand: found.check_command ?? prev.checkCommand,
-        junitReportPath: found.junit_report_path ?? prev.junitReportPath,
-        sandboxImage: found.sandbox_image ?? prev.sandboxImage,
-      }))
-      setNotice('Detected configuration from protected branch.')
+      const found = await detectPdlcApp({ repository: reqRepo, branch: reqBranch, folder: reqFolder })
+      const cur = formRef.current
+      const sameTarget =
+        gen === detectGenRef.current &&
+        cur.repository.trim() === reqRepo &&
+        (cur.defaultBranch.trim() || 'main') === reqBranch &&
+        (cur.folder.trim() || '.') === reqFolder
+      if (!sameTarget) return
+      setForm((prev) => mergeDetectedIntoForm(prev, found, existing))
+      if (existing && found.folder && found.folder !== existing.folder) {
+        setNotice(`Detected configuration targets folder "${found.folder}", while this app is locked to "${existing.folder}".`)
+      } else {
+        setNotice('Detected configuration from protected branch.')
+      }
     } catch (err) {
-      setError(failText(err, 'Detection failed.'))
+      if (gen === detectGenRef.current) setError(failText(err, 'Detection failed.'))
     } finally {
-      setDetecting(false)
+      if (gen === detectGenRef.current) setDetecting(false)
     }
   }
 
@@ -181,26 +306,10 @@ export function PdlcAppEditor({ existing, onSaved, onCancel }: PdlcAppEditorProp
     event.preventDefault()
     setSaving(true)
     setError(null)
-    const shared = {
-      name: form.name.trim(),
-      default_branch: form.defaultBranch.trim() || 'main',
-      setup_command: form.setupCommand.trim() || null,
-      check_command: form.checkCommand.trim() || null,
-      junit_report_path: form.junitReportPath.trim() || null,
-      sandbox_image: form.sandboxImage.trim() || null,
-      package_mirror_url: form.packageMirrorUrl.trim() || null,
-      sensitive_paths: parseSensitivePaths(form.sensitivePathsText),
-      allow_forks: form.allowForks,
-      allow_public_registries: form.allowPublicRegistries,
-    }
     try {
       const saved = existing
-        ? await updatePdlcApp(existing.id, shared)
-        : await createPdlcApp({
-            ...shared,
-            repository: form.repository.trim(),
-            folder: form.folder.trim() || '.',
-          })
+        ? await updatePdlcApp(existing.id, buildUpdatePayload(form, existing, canManage))
+        : await createPdlcApp(buildCreatePayload(form, canManage))
       onSaved(saved)
     } catch (err) {
       setError(failText(err, 'Could not save app.'))
@@ -224,13 +333,13 @@ export function PdlcAppEditor({ existing, onSaved, onCancel }: PdlcAppEditorProp
         </Button>
       </div>
 
-      <AppEditorFields form={form} isExisting={Boolean(existing)} patch={patch} />
+      <AppEditorFields form={form} isExisting={Boolean(existing)} canManage={canManage} patch={patch} />
 
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save app'}</Button>
+        <Button type="submit" disabled={saving || detecting}>{saving ? 'Saving...' : 'Save app'}</Button>
         <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
       </div>
     </form>

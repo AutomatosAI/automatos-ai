@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { FolderGit2, GitPullRequest } from 'lucide-react'
 
@@ -34,38 +34,74 @@ const LEVEL_BADGE: Record<PdlcAppLevel, { label: string; status: StatusVariant }
   releasable: { label: 'Releasable', status: 'primary' },
 }
 
+const MAX_BASELINE_POLLS = 120
+const DEFAULT_BASELINE_POLL_MS = 2000
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 function AppCard({
   app,
   protection,
+  baselinePollMs,
   onEdit,
   onBaselineDone,
 }: {
   app: PdlcApp
   protection?: PdlcBranchProtection
+  baselinePollMs: number
   onEdit: () => void
   onBaselineDone: () => void
 }) {
   const [commitSha, setCommitSha] = useState(app.main_baseline?.commit ?? '')
   const [running, setRunning] = useState(false)
+  const [pendingRun, setPendingRun] = useState<{ commit: string; runId: string } | null>(null)
   const [baselineMsg, setBaselineMsg] = useState<string | null>(null)
+  const [baselineError, setBaselineError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
   const level = LEVEL_BADGE[app.level]
 
-  const triggerBaseline = async () => {
-    const clean = commitSha.trim()
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const triggerBaseline = async (resume?: { commit: string; runId: string }) => {
+    const clean = (resume?.commit ?? commitSha).trim()
     if (clean.length !== 40) {
-      setBaselineMsg('Enter a full 40-character commit SHA from the protected branch.')
+      setBaselineError('Enter a full 40-character commit SHA from the protected branch.')
       return
     }
     setRunning(true)
-    setBaselineMsg(null)
+    setBaselineError(null)
+    setBaselineMsg('Running main baseline check in sandbox...')
+    let activeRunId = resume?.runId
     try {
-      const res = await runPdlcBaseline(app.id, { commit: clean })
-      setBaselineMsg(res.status === 'running' ? 'Baseline check started in sandbox.' : `Baseline ${res.baseline?.outcome ?? 'recorded'}.`)
-      onBaselineDone()
+      for (let attempt = 0; attempt < MAX_BASELINE_POLLS; attempt += 1) {
+        const res = await runPdlcBaseline(app.id, { commit: clean, ...(activeRunId ? { run_id: activeRunId } : {}) })
+        if (!mountedRef.current) return
+        activeRunId = res.run_id
+        setPendingRun({ commit: clean, runId: res.run_id })
+        if (res.status === 'completed') {
+          setPendingRun(null)
+          setBaselineMsg(`Baseline ${res.baseline?.outcome ?? 'recorded'}.`)
+          onBaselineDone()
+          return
+        }
+        if (baselinePollMs > 0) await sleep(baselinePollMs)
+      }
+      if (mountedRef.current) {
+        setBaselineError('Baseline check is still running. Click Retry resume to continue polling.')
+      }
     } catch (err) {
-      setBaselineMsg(err instanceof Error ? err.message : 'Baseline check failed.')
+      if (mountedRef.current) {
+        setBaselineError(err instanceof Error ? err.message : 'Baseline check failed.')
+      }
     } finally {
-      setRunning(false)
+      if (mountedRef.current) setRunning(false)
     }
   }
 
@@ -126,9 +162,15 @@ function AppCard({
           <Button size="sm" variant="outline" disabled={running} onClick={() => void triggerBaseline()}>
             {running ? 'Running...' : 'Run main baseline'}
           </Button>
+          {pendingRun && !running && (
+            <Button size="sm" variant="outline" onClick={() => void triggerBaseline(pendingRun)}>
+              Retry resume
+            </Button>
+          )}
         </div>
       </div>
-      {baselineMsg && <p role="status" className="text-xs text-muted-foreground">{baselineMsg}</p>}
+      {baselineMsg && !baselineError && <p role="status" className="text-xs text-muted-foreground">{baselineMsg}</p>}
+      {baselineError && <p role="alert" className="text-xs text-destructive">{baselineError}</p>}
     </article>
   )
 }
@@ -175,10 +217,11 @@ function RecentChangesSection({ changes }: { changes: readonly PdlcChangeSummary
 
 export interface PdlcAppsViewProps {
   moduleStatus?: PdlcModuleStatus
+  baselinePollMs?: number
 }
 
 /** Main PDLC Apps page: connect/configure apps, prove a PR, inspect recent changes, and manage policy/GitHub link. */
-export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
+export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
   const canManage = role === 'owner' || role === 'admin'
@@ -191,8 +234,10 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
+  const loadGenRef = useRef(0)
 
   const loadAll = useCallback(async () => {
+    const gen = ++loadGenRef.current
     setLoading(true)
     setError(null)
     try {
@@ -202,6 +247,7 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
         getPdlcApprovalPolicy(),
         getPdlcGithubLink(),
       ])
+      if (gen !== loadGenRef.current) return
       setApps(appRes.items)
       setChanges(changeRes.items)
       setPolicy(polRes)
@@ -215,11 +261,12 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
           }
         }),
       )
+      if (gen !== loadGenRef.current) return
       setProtections(Object.fromEntries(protPairs.filter((p): p is readonly [string, PdlcBranchProtection] => p !== null)))
     } catch (err) {
-      setError(err)
+      if (gen === loadGenRef.current) setError(err)
     } finally {
-      setLoading(false)
+      if (gen === loadGenRef.current) setLoading(false)
     }
   }, [])
 
@@ -230,7 +277,7 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
   if (loading && apps.length === 0 && !policy) {
     return <LoadingState variant="page" label="Loading PDLC apps" />
   }
-  if (error && apps.length === 0) {
+  if (error && apps.length === 0 && !policy) {
     return <ErrorState error={error} onRetry={() => void loadAll()} />
   }
 
@@ -244,6 +291,13 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
         actions={<Button onClick={() => setEditing('new')}>Connect app</Button>}
       />
 
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadAll()}>Retry</Button>
+        </div>
+      ) : null}
+
       {moduleStatus && !moduleStatus.sandboxes_enabled && (
         <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
           Coding sandboxes are currently turned off for this install. Apps and policies remain readable, and checks will run once an operator enables sandboxes.
@@ -254,7 +308,9 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
 
       {editing && (
         <PdlcAppEditor
+          key={editing === 'new' ? 'new' : editing.id}
           existing={editing === 'new' ? null : editing}
+          canManage={canManage}
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
@@ -278,6 +334,7 @@ export function PdlcAppsView({ moduleStatus }: PdlcAppsViewProps) {
                 key={app.id}
                 app={app}
                 protection={protections[app.id]}
+                baselinePollMs={baselinePollMs}
                 onEdit={() => setEditing(app)}
                 onBaselineDone={() => void loadAll()}
               />

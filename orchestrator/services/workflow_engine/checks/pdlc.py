@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import List, Optional
 from uuid import UUID
 
@@ -53,13 +54,15 @@ async def take_back_app_check(call: Call) -> None:
 
 
 async def do_app_risk(call: Call) -> Answer:
-    """Evaluate PR risk tier deterministically from diff, test counts, and workspace sensitive paths."""
+    """Evaluate PR risk tier deterministically from diff, pinned commit, test counts, and sensitive paths."""
+    raw_commit = str(call.inputs.get("commit") or "").strip() or None
     try:
         return await evaluate_pr_risk(
             call.workspace_id,
             app_ref=str(call.inputs.get("app") or ""),
             repo=str(call.inputs.get("repo") or ""),
             pull_number=int(call.inputs["pull"]),
+            commit=raw_commit,
             tests_run=call.inputs.get("tests_run"),
             check_outcome=call.inputs.get("check_outcome"),
         )
@@ -68,8 +71,8 @@ async def do_app_risk(call: Call) -> Answer:
 
 
 async def do_approval_policy(call: Call) -> Answer:
-    """Read workspace PDLC approval policy rules for workflow branching."""
-    return await read_approval_policy_rules(call.workspace_id)
+    """Read PDLC approval policy rules using the run's captured snapshot when present."""
+    return await read_approval_policy_rules(call.workspace_id, run_id=call.run_id)
 
 
 async def already_commit_check(call: Call) -> Optional[Answer]:
@@ -119,7 +122,8 @@ def _resolve_run_approvers(workspace_id: UUID, run_id: UUID, fallback: str) -> s
 
 
 async def do_commit_check(call: Call) -> Answer:
-    approvers = _resolve_run_approvers(
+    approvers = await asyncio.to_thread(
+        _resolve_run_approvers,
         call.workspace_id,
         call.run_id,
         str(call.inputs["approvers"]),
@@ -180,7 +184,14 @@ APP_CHECK = Check(
 
 APP_RISK = Check(
     spec=CheckSpec(
-        takes={"app": "text", "repo": "text", "pull": "number", "tests_run": "number", "check_outcome": "text"},
+        takes={
+            "app": "text",
+            "repo": "text",
+            "pull": "number",
+            "commit": "text",
+            "tests_run": "number",
+            "check_outcome": "text",
+        },
         gives={
             "tier": {"one_of": list(RISK_TIERS)},
             "is_sensitive": "yes/no",

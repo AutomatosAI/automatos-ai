@@ -19,6 +19,7 @@ from uuid import UUID
 
 from core.database.database import SessionLocal
 from services.pdlc.app_check import OUTCOME_PASSED, find_pdlc_app
+from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.ticket_pull_request import GITHUB_HOST, parse_pull_request_url
 
 TIER_ROUTINE = "routine"
@@ -402,8 +403,28 @@ class RiskEvaluationError(ValueError):
     """Raised when PR risk inputs cannot be parsed or read."""
 
 
+async def _verify_pr_head_commit(
+    ask: Any, address: Any, expected_commit: str,
+) -> None:
+    pull_data = await ask(
+        "GITHUB_GET_A_PULL_REQUEST",
+        {"owner": address.owner, "repo": address.repo, "pull_number": address.number},
+    )
+    head = pull_data.get("head") if isinstance(pull_data, Mapping) and isinstance(pull_data.get("head"), Mapping) else {}
+    live_sha = str(head.get("sha") or "").strip()
+    if not live_sha or live_sha.lower() != expected_commit.lower():
+        raise RiskEvaluationError(
+            f"Pull request #{address.number} head commit is {live_sha[:12] or 'unknown'}, "
+            f"not pinned commit {expected_commit[:12]}."
+        )
+
+
 async def fetch_pr_diff_files(
-    workspace_id: UUID, repo: str, pull_number: int,
+    workspace_id: UUID,
+    repo: str,
+    pull_number: int,
+    *,
+    expected_commit: Optional[str] = None,
 ) -> Tuple[List[DiffFile], bool, bool]:
     from services.workflow_engine.checks import github
 
@@ -415,6 +436,8 @@ async def fetch_pr_diff_files(
     truncated = False
     has_binary = False
     async with github.reading(workspace_id) as ask:
+        if expected_commit is not None:
+            await _verify_pr_head_commit(ask, address, expected_commit)
         for page in range(1, MAX_PR_FILE_PAGES + 1):
             resp = await ask(
                 LIST_PR_FILES_ACTION,
@@ -432,6 +455,8 @@ async def fetch_pr_diff_files(
             if len(raw_list) < PR_FILES_PER_PAGE:
                 break
             truncated = page == MAX_PR_FILE_PAGES
+        if expected_commit is not None:
+            await _verify_pr_head_commit(ask, address, expected_commit)
     return files, truncated, has_binary
 
 
@@ -455,14 +480,23 @@ async def evaluate_pr_risk(
     app_ref: str,
     repo: str,
     pull_number: int,
+    commit: Optional[str] = None,
     tests_run: Optional[int] = None,
     check_outcome: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Fetch PR diff via workspace GitHub reader and return deterministic risk assessment dict."""
+    """Fetch PR diff via workspace GitHub reader, verify pinned commit if supplied, and evaluate risk."""
+    pinned_commit: Optional[str] = None
+    if commit is not None and str(commit).strip():
+        try:
+            pinned_commit = validate_commit_sha(str(commit).strip())
+        except SandboxError as exc:
+            raise RiskEvaluationError(str(exc)) from None
     pr_tests_run = int(tests_run) if tests_run is not None and int(tests_run) >= 0 else None
     clean_outcome = str(check_outcome).strip() if check_outcome else None
     sensitive_paths, main_tests_run = await asyncio.to_thread(_load_app_risk_context, workspace_id, app_ref)
-    diff_files, truncated, has_binary = await fetch_pr_diff_files(workspace_id, repo, pull_number)
+    diff_files, truncated, has_binary = await fetch_pr_diff_files(
+        workspace_id, repo, pull_number, expected_commit=pinned_commit,
+    )
     result = evaluate_risk(
         diff_files,
         app_sensitive_paths=sensitive_paths,

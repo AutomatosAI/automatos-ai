@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { ErrorState, LoadingState } from '@/components/shared'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { getPdlcStatus, type PdlcModuleStatus } from '@/lib/api/pdlc'
 
 export interface PdlcGateProps {
@@ -11,28 +12,38 @@ export interface PdlcGateProps {
 
 /**
  * PRD-321 §5 & Rule 12 — Core PDLC pages show only while the PDLC module or capability
- * is enabled for this workspace; otherwise they explain plainly what is missing.
+ * is enabled for the active workspace; switching workspaces refetches status and remounts
+ * the gated subtree while discarding stale responses from the previous workspace.
  */
 export function PdlcGate({ children }: PdlcGateProps) {
+  const wsCtx = useWorkspaceOptional()
+  const workspaceId = wsCtx?.workspace?.id ?? null
   const [status, setStatus] = useState<PdlcModuleStatus | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [loading, setLoading] = useState(true)
+  const requestGenRef = useRef(0)
 
   const load = useCallback(async () => {
+    const gen = ++requestGenRef.current
     setLoading(true)
     setError(null)
     try {
-      setStatus(await getPdlcStatus())
+      const next = await getPdlcStatus()
+      if (gen !== requestGenRef.current) return
+      setStatus(next)
     } catch (err) {
+      if (gen !== requestGenRef.current) return
       setError(err)
     } finally {
-      setLoading(false)
+      if (gen === requestGenRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
+    setStatus(null)
+    setError(null)
     void load()
-  }, [load])
+  }, [workspaceId, load])
 
   if (loading && !status) {
     return <LoadingState variant="page" label="Checking PDLC module status" />
@@ -54,5 +65,9 @@ export function PdlcGate({ children }: PdlcGateProps) {
     )
   }
 
-  return <>{typeof children === 'function' ? children(status) : children}</>
+  return (
+    <div key={workspaceId ?? 'default'}>
+      {typeof children === 'function' ? children(status) : children}
+    </div>
+  )
 }

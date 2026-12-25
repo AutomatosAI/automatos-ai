@@ -34,6 +34,8 @@ PROVE_PR_WORKFLOW_TITLE = "Prove a pull request"
 PDLC_MODULE_ID = "automatos.pdlc"
 PROVE_PR_SOURCE = "pdlc_prove_pr"
 LIST_PR_COMMITS_ACTION = "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST"
+PR_COMMITS_PER_PAGE = 100
+MAX_PR_COMMIT_PAGES = 10
 _IGNORED_COMMIT_LOGINS = frozenset({"web-flow"})
 
 PROVE_PR_WORKFLOW_YAML = """\
@@ -47,15 +49,7 @@ facts:
   commit: text
   branch: text
   is-fork: yes/no
-starts:
-  by: webhook
-  with:
-    app: "${body.app}"
-    repo: "${body.repository.full_name}"
-    pull: "${body.pull_request.number}"
-    commit: "${body.pull_request.head.sha}"
-    branch: "${body.pull_request.base.ref}"
-    is-fork: "${body.pull_request.head.repo.fork}"
+starts: {by: hand}
 steps:
   - id: policy
     title: Read approval policy
@@ -76,6 +70,7 @@ steps:
       app: "${app}"
       repo: "${repo}"
       pull: "${pull}"
+      commit: "${commit}"
       tests_run: "${check.tests_run}"
       check_outcome: "${check.outcome}"
   - id: approve-sensitive-separate
@@ -336,18 +331,36 @@ def _extract_pr_authors(
 
 
 async def _fetch_pr_commits(ask: Any, address: PullRequestAddress) -> List[Mapping[str, Any]]:
-    try:
-        resp = await ask(
-            LIST_PR_COMMITS_ACTION,
-            {"owner": address.owner, "repo": address.repo, "pull_number": address.number, "per_page": 100, "page": 1},
-        )
-    except Exception as exc:  # noqa: BLE001 — fail-soft if commits endpoint is unavailable
-        logger.warning("Could not list commits for %s#%s: %s", address.repository, address.number, exc)
-        return []
-    raw = resp.get("commits") if isinstance(resp, Mapping) else None
-    if not isinstance(raw, list) and isinstance(resp, Mapping):
-        raw = resp.get("files")
-    return [item for item in (raw or ()) if isinstance(item, Mapping)]
+    """Fetch ALL commit pages for a PR; fail closed on API errors or truncation."""
+    commits: List[Mapping[str, Any]] = []
+    for page in range(1, MAX_PR_COMMIT_PAGES + 1):
+        try:
+            resp = await ask(
+                LIST_PR_COMMITS_ACTION,
+                {
+                    "owner": address.owner,
+                    "repo": address.repo,
+                    "pull_number": address.number,
+                    "per_page": PR_COMMITS_PER_PAGE,
+                    "page": page,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 — fail closed so commit authors are never silently omitted
+            raise ProvePrError(
+                f"Could not read pull request commits from GitHub to verify authorship: {exc}"
+            ) from exc
+        raw = resp.get("commits") if isinstance(resp, Mapping) else None
+        if not isinstance(raw, list) and isinstance(resp, Mapping):
+            raw = resp.get("files")
+        if not isinstance(raw, list):
+            raise ProvePrError("GitHub pull request commits response was unreadable.")
+        commits.extend(item for item in raw if isinstance(item, Mapping))
+        if len(raw) < PR_COMMITS_PER_PAGE:
+            return commits
+    raise ProvePrError(
+        f"Pull request exceeds {MAX_PR_COMMIT_PAGES * PR_COMMITS_PER_PAGE} commits; "
+        "complete authorship cannot be verified."
+    )
 
 
 async def fetch_pr_metadata(workspace_id: UUID, repo: str, pull_number: int) -> PullRequestMetadata:
