@@ -14,15 +14,18 @@ from sqlalchemy.orm import Query, Session, defer
 from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
-from core.models.workflow_definitions import OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowRun, WorkflowVersion
-from services.workflow_engine import cards, changed, control, journal, people, store, words
+from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
+from services.workflow_engine import cards, changed, control, drafts, journal, people, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format.spec import ROLES
+from services.workflow_engine.compare import compare, follow
+from services.workflow_engine.format.edit import editable
+from services.workflow_engine.format.spec import ROLES, Body
+from services.workflow_engine.format.values import in_text
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
-from services.workflow_engine.picture.say import kind_in_words
+from services.workflow_engine.picture.say import Say, kind_in_words
 
 View = Dict[str, Any]
 # What a step's entry shows as it is. The rest of an entry is the engine's own.
@@ -48,13 +51,48 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
     found = store.definition(db, workspace_id, definition_id)
     shown, every = store.version(db, found, number), store.versions(db, found)
     names = people.names(db, {one.saved_by for one in every if one.saved_by is not None})
+    body = store.body_of(shown)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
-        "version": shown.version, "latest_version": found.latest_version, "source": shown.source,
-        "picture": draw(store.body_of(shown), SPECS),
+        "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, SPECS),
+        "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest} for one in every],
     }
+
+
+# --- drafts -----------------------------------------------------------------------------------------------------------------
+
+def draft_row(found: WorkflowDraft) -> View:
+    return {"id": str(found.id), "definition_id": str(found.definition_id) if found.definition_id else None, "based_on": found.based_on or None,
+            "title": found.title, "note": found.note, "by_auto": found.by_auto, "created_at": found.created_at, "state": found.state}
+
+
+def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> View:
+    """One draft: its picture with what is new, changed and gone, the list in words, and each way in which it asks for less."""
+    found = drafts.draft(db, workspace_id, draft_id)
+    latest, old = None, None
+    if found.definition_id is not None:
+        workflow = store.definition(db, workspace_id, found.definition_id)
+        latest = workflow.latest_version
+        old = store.body_of(store.version(db, workflow, found.based_on)) if found.based_on else None
+    body = store.body_in(found.source)
+    made_for = people.names(db, {found.made_for} if found.made_for is not None else set()).get(found.made_for)
+    return {
+        **draft_row(found), "source": found.source, "made_for": made_for, "closed": drafts.why_closed(found),
+        "replaced_by": str(found.replaced_by) if found.replaced_by else None, "saved_version": found.saved_version,
+        "out_of_date": latest if found.state == DRAFT_OPEN and found.based_on and latest != found.based_on else None,
+        "edits": editable(body) if found.state == DRAFT_OPEN else {}, **compare(old, body, SPECS),
+    }
+
+
+def path(body: Body, given: Mapping[str, Any]) -> View:
+    """The way that a case takes. Each question has the values that are worth trying, and the one that was taken."""
+    say = Say(body, SPECS)
+    questions, case, ran = follow(body, SPECS, given)
+    return {"ran": [step["id"] for step in body["steps"] if step["id"] in ran],
+            "questions": [{"path": one.path, "label": say.name(one.path), "values": [{"value": value, "says": in_text(value)} for value in one.values],
+                           "taken": case[one.path]} for one in questions]}
 
 
 # --- runs -------------------------------------------------------------------------------------------------------------------

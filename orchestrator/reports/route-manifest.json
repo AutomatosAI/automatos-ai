@@ -1,5 +1,5 @@
 {
-  "route_count": 1239,
+  "route_count": 1245,
   "routes": [
     {
       "method": "GET",
@@ -4339,6 +4339,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/workflow-definitions/path"
+    },
+    {
+      "method": "POST",
       "path": "/api/workflow-definitions/picture"
     },
     {
@@ -4360,6 +4364,26 @@
     {
       "method": "POST",
       "path": "/api/workflow-definitions/{definition_id}/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-drafts/{draft_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts/{draft_id}/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts/{draft_id}/throw-away"
     },
     {
       "method": "GET",

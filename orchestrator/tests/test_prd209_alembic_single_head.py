@@ -322,7 +322,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # system_prompt_versions.aim (a new nullable JSONB column): HARNESS's problem and predicted cases.
 # 2026-12-25 (PRD-320 Wave 1): prd320_w1_workflows_20261225 chains onto prd317_prompt_version_aim_20261223 —
 # workflows, their versions and their runs. New tables only.
-EXPECTED_HEAD = "prd320_w1_workflows_20261225"
+# 2026-12-25 (PRD-320 Wave 2): prd320_w2_workflow_drafts_20261225 chains onto prd320_w1_workflows_20261225 —
+# workflow_drafts (a new table): proposed changes to workflows.
+EXPECTED_HEAD = "prd320_w2_workflow_drafts_20261225"
 
 
 def _literal(node: ast.AST):

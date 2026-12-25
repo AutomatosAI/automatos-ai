@@ -77,28 +77,35 @@ def body_of(saved: WorkflowVersion) -> Body:
     """What a saved file says. It is read from the file each time, so there is nothing beside the file that could say something
     else. It was checked when it was saved and is not judged again: a rule that a later Automatos adds must not end a run that is
     under way, or close the record of one that is over. ``start`` does judge it again."""
-    return _read(saved.source)
+    return body_in(saved.source)
 
 
 @lru_cache(maxsize=256)
-def _read(source: str) -> Body:
+def body_in(source: str) -> Body:
+    """What a file that was accepted says. Nobody may change it: it is shared."""
     return read(source)[0]
 
 
-def create(db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None) -> WorkflowVersion:
-    """Save a new workflow as its version 1."""
+def name_is_free(db: Session, workspace_id: UUID, name: str) -> None:
+    if _by_name(db, workspace_id, name) is not None:
+        raise NameTaken(f"This workspace already has a workflow called {name}.")
+
+
+def create(
+    db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, **details: Any,
+) -> WorkflowVersion:
+    """Save a new workflow as its version 1. ``details`` go on the audit row."""
     parsed = parse(source, SPECS)
-    if _by_name(db, workspace_id, parsed.body["name"]) is not None:
-        raise NameTaken(f"This workspace already has a workflow called {parsed.body['name']}.")
+    name_is_free(db, workspace_id, parsed.body["name"])
     found = WorkflowDefinition(workspace_id=workspace_id, name=parsed.body["name"], title=parsed.body["title"], latest_version=0)
     db.add(found)
     db.flush()
-    return _add_version(db, found, parsed, saved_by, note)
+    return _add_version(db, found, parsed, saved_by, note, **details)
 
 
 def save(
     db: Session, workspace_id: UUID, definition_id: UUID, source: str, *, saved_by: int, based_on: int,
-    note: Optional[str] = None,
+    note: Optional[str] = None, **details: Any,
 ) -> WorkflowVersion:
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
     parsed = parse(source, SPECS)
@@ -110,7 +117,7 @@ def save(
     latest = version(db, found)
     if latest.digest == parsed.digest:
         return latest
-    return _add_version(db, found, parsed, saved_by, note)
+    return _add_version(db, found, parsed, saved_by, note, **details)
 
 
 def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived: bool, *, by: int) -> WorkflowDefinition:
@@ -182,14 +189,16 @@ def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDef
         WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.name == name).first()
 
 
-def _add_version(db: Session, found: WorkflowDefinition, parsed: Parsed, saved_by: int, note: Optional[str]) -> WorkflowVersion:
+def _add_version(
+    db: Session, found: WorkflowDefinition, parsed: Parsed, saved_by: int, note: Optional[str], **details: Any,
+) -> WorkflowVersion:
     found.latest_version += 1
     found.title = parsed.body["title"]
     row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=parsed.text,
                           digest=parsed.digest, note=note, saved_by=saved_by)
     db.add(row)
     AuditService(db).add(found.workspace_id, saved_by, "workflow:saved", **_resource(found),
-                         details={"version": row.version, "digest": row.digest})
+                         details={"version": row.version, "digest": row.digest, **details})
     db.flush()
     return row
 

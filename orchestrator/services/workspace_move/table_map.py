@@ -222,6 +222,7 @@ _NOT_MOVED = (
     not_moved("learning_outcomes", _TELEMETRY),
     not_moved("tool_routing_affinities", "Learned tool-routing weights; relearned on the target."),
     not_moved("tool_routing_edges", "Learned tool-routing edges; relearned on the target."),
+    not_moved("workflow_drafts", "Proposed changes to workflows that nobody has saved (PRD-320). Save one first, and it is a version."),
     not_moved("workflow_runs", "What each run of a workflow did and who approved it (PRD-320): a record of this install, "
               "about people and tickets the other one does not have."),
     not_moved("orchestration_runs", "Mission run history (§3)."),

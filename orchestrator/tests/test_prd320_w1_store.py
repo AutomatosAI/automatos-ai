@@ -162,10 +162,8 @@ def _schema(conn):
     return [sorted(tuple(map(str, row)) for row in conn.execute(sa.text(sql), {"t": TABLES})) for sql in _SNAPSHOT]
 
 
-def test_the_migration_is_the_one_head_and_builds_what_the_models_say(empty):
-    revisions = _revisions()
-    assert (_migration().revision, _migration().down_revision) == (REVISION, PARENT)
-    assert set(revisions) - {parent for down in revisions.values() for parent in _parents(down)} == {REVISION}
+def test_the_migration_builds_what_the_models_say(empty):
+    assert (_migration().revision, _migration().down_revision) == (REVISION, PARENT) and _parents(_revisions()[REVISION])
     Base.metadata.create_all(empty, tables=[model.__table__ for model in MODELS], checkfirst=False)
     by_model = _schema(empty)
     _run(empty)

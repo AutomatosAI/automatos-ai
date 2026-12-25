@@ -1677,6 +1677,11 @@ class Config:
     # The agent steps of one run that work side by side, and when people are reminded of a card.
     WORKFLOW_AGENTS_AT_ONCE: int = int(os.getenv("WORKFLOW_AGENTS_AT_ONCE", "3"))
     WORKFLOW_REMIND_AFTER_SECONDS: int = int(os.getenv("WORKFLOW_REMIND_AFTER_SECONDS", "86400"))
+    # A change to a workflow is compared with what it was in each case its rules can tell apart, up to this many. Past it, the
+    # person who reads the change is told that it was not compared.
+    WORKFLOW_COMPARE_CASES: int = int(os.getenv("WORKFLOW_COMPARE_CASES", "4096"))
+    # How long a draft that was saved, thrown away or replaced is kept.
+    WORKFLOW_DRAFTS_KEPT_DAYS: int = int(os.getenv("WORKFLOW_DRAFTS_KEPT_DAYS", "30"))
 
     # Archival: move terminal runs to archive after N days (PRD-82B US-009)
     COORDINATOR_ARCHIVE_AFTER_DAYS: int = int(os.getenv("COORDINATOR_ARCHIVE_AFTER_DAYS", "30"))

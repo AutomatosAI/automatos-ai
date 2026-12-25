@@ -2,6 +2,7 @@
 
 * ``workflow_definitions``: one named workflow of a workspace. Archived, never deleted, because runs point at it.
 * ``workflow_versions``: the file, word for word. A row is written once and never changed.
+* ``workflow_drafts``: a file that somebody proposes. Nothing runs from it. A person saves it as a version, or throws it away.
 * ``workflow_runs``: one use of a version. A run is a Mission while it moves, and a finished Mission is deleted after a
   while (``COORDINATOR_ARCHIVE_AFTER_DAYS``). This row stays. ``record`` holds each step as it goes: what it waits for, who
   or what did it, what it gave and what approved it.
@@ -9,13 +10,13 @@
 The old ``workflows`` table (``core.models.core.Workflow``) is something else.
 
 Pure data: ``services/workflow_engine`` moves it. The Alembic revision ``prd320_w1_workflows_20261225`` declares the same
-names.
+names, and ``prd320_w2_workflow_drafts_20261225`` those of the drafts.
 """
 from __future__ import annotations
 
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.sql import func
 
@@ -31,6 +32,8 @@ FINISHED, FAILED, STOPPED = "finished", "failed", "stopped"
 OPEN_STATES = (RUNNING, PAUSED)
 ENDED_STATES = (FINISHED, FAILED, STOPPED)
 _STATES = ", ".join(f"'{state}'" for state in (*OPEN_STATES, *ENDED_STATES))
+DRAFT_OPEN, DRAFT_SAVED, DRAFT_THROWN_AWAY, DRAFT_REPLACED = "open", "saved", "thrown_away", "replaced"
+_DRAFT_STATES = ", ".join(f"'{state}'" for state in (DRAFT_OPEN, DRAFT_SAVED, DRAFT_THROWN_AWAY, DRAFT_REPLACED))
 _OPEN = f"state IN ({', '.join(repr(state) for state in OPEN_STATES)})"
 
 
@@ -63,6 +66,34 @@ class WorkflowVersion(Base):
     note = Column(Text, nullable=True)
     saved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     saved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class WorkflowDraft(Base):
+    """One proposed file. The file is never changed: another try is another draft, and the first one says so."""
+
+    __tablename__ = "workflow_drafts"
+
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # The workflow and the version that it changes. Both are empty for a workflow that is new.
+    definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), nullable=True)
+    based_on = Column(Integer, nullable=True)
+    title = Column(Text, nullable=False)
+    source = Column(Text, nullable=False)
+    note = Column(Text, nullable=True)
+    by_auto = Column(Boolean, nullable=False)
+    made_for = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    state = Column(String(STATE_MAX), nullable=False, default=DRAFT_OPEN, server_default=DRAFT_OPEN)
+    replaced_by = Column(PGUUID(as_uuid=True), ForeignKey("workflow_drafts.id", ondelete="SET NULL"), nullable=True)
+    saved_version = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(f"state IN ({_DRAFT_STATES})", name="ck_workflow_drafts_state"),
+        CheckConstraint("(definition_id IS NULL) = (based_on IS NULL)", name="ck_workflow_drafts_based_on"),
+        Index("ix_workflow_drafts_latest", "workspace_id", created_at.desc()),
+    )
 
 
 class WorkflowRun(Base):

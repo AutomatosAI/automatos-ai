@@ -1336,6 +1336,7 @@
     "POST /api/workflow-definitions/load": [
       "workflow:saved"
     ],
+    "POST /api/workflow-definitions/path": "reads",
     "POST /api/workflow-definitions/picture": "reads",
     "POST /api/workflow-definitions/{definition_id}/archive": [
       "workflow:archived"
@@ -1349,6 +1350,11 @@
     "POST /api/workflow-definitions/{definition_id}/versions": [
       "workflow:saved"
     ],
+    "POST /api/workflow-drafts": "first_step",
+    "POST /api/workflow-drafts/{draft_id}/save": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-drafts/{draft_id}/throw-away": "first_step",
     "POST /api/workflow-recipes": [
       "playbook:created"
     ],

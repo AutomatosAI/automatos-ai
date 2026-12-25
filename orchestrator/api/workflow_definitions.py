@@ -50,6 +50,10 @@ class Files(BaseModel):
     dry_run: bool = Field(True, description="Say what would happen, and save nothing")
 
 
+class Case(File):
+    given: Dict[str, Any] = Field(default_factory=dict, description="A value for each fact or answer that a rule looks at, by its path")
+
+
 class Start(BaseModel):
     facts: Dict[str, Any] = Field(default_factory=dict)
     version: Optional[int] = Field(None, ge=1)
@@ -82,6 +86,13 @@ def draw_a_file(body: File):
         return {"picture": draw(parse(body.source, SPECS).body, SPECS), "problem": None}
     except BadWorkflow as problem:
         return {"picture": None, "problem": {"message": problem.message, "line": problem.line}}
+
+
+@router.post("/path", dependencies=[READ])
+def follow_a_case(body: Case):
+    """What if: the steps that run when the rules see these values, and the questions that matter on the way."""
+    with said_plainly():
+        return views.path(parse(body.source, SPECS).body, body.given)
 
 
 @router.post("/load", dependencies=[CREATE, UPDATE])
