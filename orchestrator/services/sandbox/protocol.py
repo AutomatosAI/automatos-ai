@@ -33,6 +33,35 @@ _OPERATOR_MIRROR_ENV_NAMES = frozenset({
     "YARN_NPM_REGISTRY_SERVER",
     "GOPROXY",
 })
+_SIGNING_AND_REGISTRY_FORBIDDEN_ENV_NAMES = frozenset({
+    "COSIGN_PASSWORD",
+    "COSIGN_PRIVATE_KEY",
+    "COSIGN_KEY",
+    "COSIGN_YES",
+    "DOCKER_AUTH_CONFIG",
+    "DOCKER_CONFIG",
+    "DOCKER_HOST",
+    "BUILDKIT_HOST",
+    "REGISTRY_PASSWORD",
+    "REGISTRY_TOKEN",
+    "REGISTRY_USERNAME",
+    "SIGNING_KEY",
+    "GPG_PRIVATE_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+})
+_FORBIDDEN_ENV_PREFIXES = (
+    "COSIGN_",
+    "NOTARY_",
+    "SIGSTORE_",
+    "SIGNING_",
+    "GPG_PRIVATE_",
+    "DOCKER_AUTH",
+    "REGISTRY_PASS",
+    "REGISTRY_TOKEN",
+    "REGISTRY_SECRET",
+    "AWS_SECRET_",
+)
 _FORBIDDEN_ENV_NAMES = frozenset({
     "PATH",
     "HOME",
@@ -71,7 +100,7 @@ _FORBIDDEN_ENV_NAMES = frozenset({
     "HTTPS_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
-}) | _OPERATOR_MIRROR_ENV_NAMES
+}) | _OPERATOR_MIRROR_ENV_NAMES | _SIGNING_AND_REGISTRY_FORBIDDEN_ENV_NAMES
 REVOKED_GIT_REMOTE_URL = "https://revoked.invalid"
 
 
@@ -265,7 +294,11 @@ def validate_sandbox_env(env: Optional[Mapping[str, str]]) -> Dict[str, str]:
     cleaned: Dict[str, str] = {}
     for key, val in env.items():
         name = str(key or "").strip()
-        if not _SAFE_ENV_NAME_RE.match(name) or name in _FORBIDDEN_ENV_NAMES:
+        if (
+            not _SAFE_ENV_NAME_RE.match(name)
+            or name in _FORBIDDEN_ENV_NAMES
+            or any(name.startswith(prefix) for prefix in _FORBIDDEN_ENV_PREFIXES)
+        ):
             raise SandboxPolicyError(f"Sandbox env variable '{name}' is not permitted.")
         text_val = str(val)
         if "\x00" in text_val or any(ord(ch) < 32 or ord(ch) == 127 for ch in text_val):

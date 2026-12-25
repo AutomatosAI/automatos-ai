@@ -27,7 +27,7 @@ from tests.test_prd277_w4_migration import _parents, _revisions
 
 ORCH = Path(__file__).resolve().parents[1]
 REVISION, PARENT = "prd316_w1_signed_changes_20261222", "product_spend_cap_20261113"
-HEAD = "prd321_w1b_pdlc_approvals_20261225"  # PRD-321 Wave 1B: PDLC approvals & GitHub links, on PRD-321 Wave 1A: PDLC apps and run-owned sandboxes, on indexes for frequent reads, on PRD-320 Wave 4: what starts a workflow by itself, on Wave 3: approvals, on Wave 2: drafts of workflows, on PRD-320 Wave 1: workflows, on PRD-317: what a prompt version aims at, on PRD-300: who made each server key, on the servers each telemetry datasource credential is sent to, on PRD-307 Wave 3: a workspace's own prompts, on this one
+HEAD = "prd321_w2_pdlc_ticket_to_merge_20261226"  # PRD-321 Wave 2: rootless container builds & merge opt-in, on PRD-321 Wave 1B: PDLC approvals & GitHub links, on PRD-321 Wave 1A: PDLC apps and run-owned sandboxes, on indexes for frequent reads, on PRD-320 Wave 4: what starts a workflow by itself, on Wave 3: approvals, on Wave 2: drafts of workflows, on PRD-320 Wave 1: workflows, on PRD-317: what a prompt version aims at, on PRD-300: who made each server key, on the servers each telemetry datasource credential is sent to, on PRD-307 Wave 3: a workspace's own prompts, on this one
 MIGRATION = ORCH / "alembic" / "versions" / f"{REVISION}.py"
 MODELS = (ChangeProposal, ApproverKey, ChangeExecutor)
 TABLES = tuple(model.__tablename__ for model in MODELS)

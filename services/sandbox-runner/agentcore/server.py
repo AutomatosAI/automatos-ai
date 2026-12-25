@@ -48,6 +48,35 @@ _OPERATOR_MIRROR_ENV_NAMES = frozenset({
     "YARN_NPM_REGISTRY_SERVER",
     "GOPROXY",
 })
+_SIGNING_AND_REGISTRY_FORBIDDEN_ENV_NAMES = frozenset({
+    "COSIGN_PASSWORD",
+    "COSIGN_PRIVATE_KEY",
+    "COSIGN_KEY",
+    "COSIGN_YES",
+    "DOCKER_AUTH_CONFIG",
+    "DOCKER_CONFIG",
+    "DOCKER_HOST",
+    "BUILDKIT_HOST",
+    "REGISTRY_PASSWORD",
+    "REGISTRY_TOKEN",
+    "REGISTRY_USERNAME",
+    "SIGNING_KEY",
+    "GPG_PRIVATE_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+})
+_FORBIDDEN_ENV_PREFIXES = (
+    "COSIGN_",
+    "NOTARY_",
+    "SIGSTORE_",
+    "SIGNING_",
+    "GPG_PRIVATE_",
+    "DOCKER_AUTH",
+    "REGISTRY_PASS",
+    "REGISTRY_TOKEN",
+    "REGISTRY_SECRET",
+    "AWS_SECRET_",
+)
 _FORBIDDEN_ENV_NAMES = frozenset({
     "PATH",
     "HOME",
@@ -86,7 +115,7 @@ _FORBIDDEN_ENV_NAMES = frozenset({
     "HTTPS_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
-}) | _OPERATOR_MIRROR_ENV_NAMES
+}) | _OPERATOR_MIRROR_ENV_NAMES | _SIGNING_AND_REGISTRY_FORBIDDEN_ENV_NAMES
 _JOBS: Dict[str, Dict[str, Any]] = {}
 _JOBS_LOCK = threading.Lock()
 logger = logging.getLogger("agentcore_sandbox")
@@ -202,7 +231,11 @@ def _clean_env_map(raw_env: Any, package_mirror_url: Any = None) -> Dict[str, st
     if isinstance(raw_env, Mapping):
         for k, v in raw_env.items():
             name = str(k or "").strip()
-            if not _SAFE_ENV_NAME_RE.match(name) or name in _FORBIDDEN_ENV_NAMES:
+            if (
+                not _SAFE_ENV_NAME_RE.match(name)
+                or name in _FORBIDDEN_ENV_NAMES
+                or any(name.startswith(prefix) for prefix in _FORBIDDEN_ENV_PREFIXES)
+            ):
                 raise ValueError(f"Sandbox env variable '{name}' is forbidden.")
             val = str(v)
             if "\x00" in val or any(ord(ch) < 32 or ord(ch) == 127 for ch in val):

@@ -334,7 +334,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # pdlc_apps table and workflow_run_id/owner_kind columns on sandbox_sessions.
 # 2026-12-25 (PRD-321 Wave 1B): prd321_w1b_pdlc_approvals_20261225 chains onto prd321_w1_pdlc_apps_20261225 —
 # pdlc_approval_settings, user_github_links, and active_exec_job_id/checked_commit columns on sandbox_sessions.
-EXPECTED_HEAD = "prd321_w1b_pdlc_approvals_20261225"
+# 2026-12-26 (PRD-321 Wave 2): prd321_w2_pdlc_ticket_to_merge_20261226 chains onto prd321_w1b_pdlc_approvals_20261225 —
+# merge_enabled and rootless container build columns on pdlc_apps.
+EXPECTED_HEAD = "prd321_w2_pdlc_ticket_to_merge_20261226"
 
 
 def _literal(node: ast.AST):

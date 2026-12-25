@@ -299,11 +299,18 @@ def record_main_baseline(
     return baseline
 
 
+def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:
+    app_tag = str(app_id).replace("-", "")[:8]
+    run_tag = str(run_id).replace("-", "")[:12]
+    return f"chk-{app_tag}-{commit[:12]}-{run_tag}"
+
+
 def _find_active_check_session(
     db: Session,
     workspace_id: UUID,
     run_id: UUID,
     commit: str,
+    task_id: str,
     *,
     owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
 ) -> Optional[SandboxSession]:
@@ -315,6 +322,7 @@ def _find_active_check_session(
             SandboxSession.owner_kind == owner_kind,
             SandboxSession.status == STATUS_ACTIVE,
             SandboxSession.checked_commit == commit,
+            SandboxSession.task_id == task_id,
         )
         .order_by(SandboxSession.created_at.desc())
         .first()
@@ -418,13 +426,13 @@ async def _provision_and_start(
     app: PdlcApp,
     commit: str,
     *,
+    task_id: str,
     owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
 ) -> Dict[str, Any]:
     egress_mode, mirror_url, allow_public = _sandbox_egress_for_app(app)
     found_gh = find_workspace_github_app(db, workspace_id)
     credential_id = int(found_gh[0].id) if found_gh is not None else None
     timeout_s = int(app.timeout_seconds or DEFAULT_TIMEOUT_SECONDS)
-    task_id = f"chk-{commit[:12]}-{str(run_id).replace('-', '')[:12]}"
     try:
         session, grant = await manager.create_session(
             db,
@@ -522,12 +530,15 @@ async def execute_app_check(
         return _could_not_check(clean_commit, "App has no check_command configured.")
 
     mgr = manager or _build_manager()
-    existing = _find_active_check_session(db, workspace_id, run_id, clean_commit, owner_kind=owner_kind)
+    task_id = _check_task_id(app.id, run_id, clean_commit)
+    existing = _find_active_check_session(db, workspace_id, run_id, clean_commit, task_id, owner_kind=owner_kind)
     if existing is not None:
         if existing.active_exec_job_id:
             return await _poll_or_finalize(mgr, db, workspace_id, existing, app, clean_commit)
         await _destroy_best_effort(mgr, db, workspace_id, str(existing.id))
-    return await _provision_and_start(mgr, db, workspace_id, run_id, app, clean_commit, owner_kind=owner_kind)
+    return await _provision_and_start(
+        mgr, db, workspace_id, run_id, app, clean_commit, task_id=task_id, owner_kind=owner_kind,
+    )
 
 
 def _list_active_check_sessions(workspace_id: UUID, run_id: UUID) -> List[Tuple[str, str, Optional[str]]]:

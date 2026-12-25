@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Session
 
 from core import editions
+from services.pdlc.app_yaml import AppYamlError, validate_build_command, validate_relative_repo_path
 from services.workspace_move.import_schema import TableMeta
 
 DOCUMENTS = "documents"
@@ -41,14 +42,49 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
 })
 
 
+def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> None:
+    """Enforce edition merge/registry gates and sanitize container build config on imported ``pdlc_apps``."""
+    caps = editions.current()
+    if "allow_public_registries" in meta.columns and not caps.allows_public_package_registries:
+        prepared["allow_public_registries"] = False
+    if "merge_enabled" in meta.columns and not caps.core_pr_merge:
+        prepared["merge_enabled"] = False
+    invalid_build = False
+    if prepared.get("dockerfile_path") is not None:
+        try:
+            prepared["dockerfile_path"] = validate_relative_repo_path(
+                prepared["dockerfile_path"], field="dockerfile_path", allow_dot=False,
+            )
+        except AppYamlError:
+            prepared["dockerfile_path"] = None
+            invalid_build = True
+    if prepared.get("container_build_context") is not None:
+        try:
+            prepared["container_build_context"] = validate_relative_repo_path(
+                prepared["container_build_context"], field="container_build_context", allow_dot=True,
+            )
+        except AppYamlError:
+            prepared["container_build_context"] = None
+            invalid_build = True
+    if prepared.get("container_build_command") is not None:
+        try:
+            prepared["container_build_command"] = validate_build_command(
+                prepared["container_build_command"], field="container_build_command",
+            )
+        except AppYamlError:
+            prepared["container_build_command"] = None
+            invalid_build = True
+    if invalid_build and "container_build_enabled" in meta.columns:
+        prepared["container_build_enabled"] = False
+
+
 def strip_untrusted_storage(meta: TableMeta, prepared: Dict[str, Any]) -> None:
     """Take every stored path of the file out of ``prepared``; enforce edition rules on imported apps."""
     for col_name in STORAGE_COLUMNS.get(meta.name, ()):
         if col_name in meta.columns:
             prepared[col_name] = None if meta.columns[col_name].nullable else f"import-pending/{uuid.uuid4()}"
-    if meta.name == "pdlc_apps" and "allow_public_registries" in meta.columns:
-        if not editions.current().allows_public_package_registries:
-            prepared["allow_public_registries"] = False
+    if meta.name == "pdlc_apps":
+        _sanitize_imported_pdlc_app(meta, prepared)
         return
     if meta.name != DOCUMENTS:
         return

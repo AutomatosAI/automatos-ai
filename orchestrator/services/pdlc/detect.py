@@ -60,8 +60,16 @@ _INTERESTING_FILES = frozenset({
     "Cargo.toml",
     "Makefile",
     "CODEOWNERS",
+    "Dockerfile",
 })
-_PRESENCE_ONLY_FILES = frozenset({"poetry.lock", "uv.lock", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"})
+_PRESENCE_ONLY_FILES = frozenset({
+    "poetry.lock",
+    "uv.lock",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "package-lock.json",
+    "Dockerfile",
+})
 _JUNIT_XML_FLAG_RE = re.compile(r"(?:--junit-?xml(?:\s*=|\s+)|-o\s+junitxml=)([^\s'\"&|;]+)")
 _CI_TEST_PATTERNS = (
     (re.compile(r"\b(pytest[^\n&|;]*)", re.I), True, DEFAULT_PYTHON_IMAGE),
@@ -89,6 +97,9 @@ class DetectedApp:
     sandbox_image: Optional[str]
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     sensitive_paths: Tuple[str, ...] = ()
+    dockerfile_path: Optional[str] = None
+    container_build_context: Optional[str] = None
+    container_build_command: Optional[str] = None
     owner_hints: Tuple[str, ...] = ()
     needs_packages: bool = False
     detected_stack: str = "unknown"
@@ -106,6 +117,9 @@ class DetectedApp:
             "sandbox_image": self.sandbox_image,
             "timeout_seconds": self.timeout_seconds,
             "sensitive_paths": list(self.sensitive_paths),
+            "dockerfile_path": self.dockerfile_path,
+            "container_build_context": self.container_build_context,
+            "container_build_command": self.container_build_command,
             "owner_hints": list(self.owner_hints),
             "needs_packages": self.needs_packages,
             "detected_stack": self.detected_stack,
@@ -344,6 +358,26 @@ def _load_app_yaml_override(files: Mapping[str, str], folder: str) -> Tuple[Opti
     return None, None
 
 
+def _detect_dockerfile(
+    files: Mapping[str, str], folder: str, override: Optional[AppYamlConfig],
+) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
+    scoped = _scoped_path(folder, "Dockerfile")
+    has_root_dockerfile = scoped in files
+    dockerfile = (
+        override.dockerfile_path
+        if override and override.dockerfile_path is not None
+        else ("Dockerfile" if has_root_dockerfile else None)
+    )
+    context = (
+        override.container_build_context
+        if override and override.container_build_context is not None
+        else ("." if dockerfile is not None else None)
+    )
+    command = override.container_build_command if override else None
+    source = scoped if has_root_dockerfile else None
+    return dockerfile, context, command, source
+
+
 def _default_app_name(repository: str, folder: str) -> str:
     repo_name = repository.split("/")[-1]
     if folder == ".":
@@ -384,6 +418,9 @@ def detect_app_from_files(
     owners, co_src = _extract_codeowners(norm, clean_folder)
     if co_src:
         sources.append(co_src)
+    dockerfile_path, build_context, build_command, df_src = _detect_dockerfile(norm, clean_folder, override)
+    if df_src:
+        sources.append(df_src)
     if override_src:
         sources.append(override_src)
 
@@ -397,6 +434,9 @@ def detect_app_from_files(
         sandbox_image=(override.image if override and override.image is not None else (dc_image or proposal["image"])),
         timeout_seconds=(override.timeout_seconds if override and override.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS),
         sensitive_paths=(override.sensitive_paths if override else ()),
+        dockerfile_path=dockerfile_path,
+        container_build_context=build_context,
+        container_build_command=build_command,
         owner_hints=owners,
         needs_packages=bool(proposal["needs_packages"]),
         detected_stack=str(proposal["stack"]),

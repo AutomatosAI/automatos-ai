@@ -27,6 +27,7 @@ from services.pdlc.app_yaml import (
     AppYamlError,
     validate_app_name,
     validate_branch_name,
+    validate_build_command,
     validate_command_string,
     validate_image_ref,
     validate_relative_repo_path,
@@ -52,6 +53,11 @@ ADMIN_ONLY_FIELDS = frozenset({
     "allow_public_registries",
     "allow_forks",
     "sensitive_paths",
+    "merge_enabled",
+    "container_build_enabled",
+    "dockerfile_path",
+    "container_build_context",
+    "container_build_command",
 })
 
 
@@ -69,6 +75,11 @@ class PdlcAppCreate(BaseModel):
     allow_forks: Optional[bool] = None
     package_mirror_url: Optional[str] = Field(default=None, max_length=500)
     allow_public_registries: Optional[bool] = None
+    merge_enabled: Optional[bool] = None
+    container_build_enabled: Optional[bool] = None
+    dockerfile_path: Optional[str] = Field(default=None, max_length=300)
+    container_build_context: Optional[str] = Field(default=None, max_length=300)
+    container_build_command: Optional[str] = Field(default=None, max_length=500)
     sensitive_paths: Optional[List[str]] = None
     detected_config: Optional[Dict[str, Any]] = None
 
@@ -85,6 +96,11 @@ class PdlcAppUpdate(BaseModel):
     allow_forks: Optional[bool] = None
     package_mirror_url: Optional[str] = Field(default=None, max_length=500)
     allow_public_registries: Optional[bool] = None
+    merge_enabled: Optional[bool] = None
+    container_build_enabled: Optional[bool] = None
+    dockerfile_path: Optional[str] = Field(default=None, max_length=300)
+    container_build_context: Optional[str] = Field(default=None, max_length=300)
+    container_build_command: Optional[str] = Field(default=None, max_length=500)
     sensitive_paths: Optional[List[str]] = None
 
 
@@ -105,6 +121,8 @@ _NON_NULLABLE_UPDATE_FIELDS = frozenset({
     "timeout_seconds",
     "allow_forks",
     "allow_public_registries",
+    "merge_enabled",
+    "container_build_enabled",
     "sensitive_paths",
 })
 
@@ -153,16 +171,31 @@ def _validate_app_fields(values: Dict[str, Any], *, is_update: bool = False) -> 
     return cleaned
 
 
+def _validate_build_fields(cleaned: Dict[str, Any]) -> None:
+    if cleaned.get("dockerfile_path") is not None:
+        cleaned["dockerfile_path"] = validate_relative_repo_path(
+            cleaned["dockerfile_path"], field="dockerfile_path", allow_dot=False,
+        )
+    if cleaned.get("container_build_context") is not None:
+        cleaned["container_build_context"] = validate_relative_repo_path(
+            cleaned["container_build_context"], field="container_build_context", allow_dot=True,
+        )
+    if "container_build_command" in cleaned:
+        cleaned["container_build_command"] = validate_build_command(
+            cleaned["container_build_command"], field="container_build_command",
+        )
+
+
 def _validate_text_fields(cleaned: Dict[str, Any]) -> None:
-    if "name" in cleaned and cleaned["name"] is not None:
+    if cleaned.get("name") is not None:
         cleaned["name"] = validate_app_name(cleaned["name"], field="name")
-    if "repository" in cleaned and cleaned["repository"] is not None:
+    if cleaned.get("repository") is not None:
         cleaned["repository"] = validate_repo_slug(cleaned["repository"])
-    if "folder" in cleaned and cleaned["folder"] is not None:
+    if cleaned.get("folder") is not None:
         cleaned["folder"] = validate_relative_repo_path(cleaned["folder"], field="folder", allow_dot=True)
-    if "default_branch" in cleaned and cleaned["default_branch"] is not None:
+    if cleaned.get("default_branch") is not None:
         cleaned["default_branch"] = validate_branch_name(cleaned["default_branch"], field="default_branch")
-    if "junit_report_path" in cleaned and cleaned["junit_report_path"] is not None:
+    if cleaned.get("junit_report_path") is not None:
         cleaned["junit_report_path"] = validate_relative_repo_path(cleaned["junit_report_path"], field="junit_report_path")
     if "sandbox_image" in cleaned:
         cleaned["sandbox_image"] = validate_image_ref(cleaned["sandbox_image"], field="sandbox_image")
@@ -170,22 +203,32 @@ def _validate_text_fields(cleaned: Dict[str, Any]) -> None:
         cleaned["setup_command"] = validate_command_string(cleaned["setup_command"], field="setup_command")
     if "check_command" in cleaned:
         cleaned["check_command"] = validate_command_string(cleaned["check_command"], field="check_command")
-    if "sensitive_paths" in cleaned and cleaned["sensitive_paths"] is not None:
+    _validate_build_fields(cleaned)
+    if cleaned.get("sensitive_paths") is not None:
         cleaned["sensitive_paths"] = list(validate_sensitive_paths(cleaned["sensitive_paths"]))
 
 
 def _enforce_policy(db: Session, ctx: RequestContext, fields: Dict[str, Any]) -> bool:
-    """Verify Enterprise D4 rule and admin permission for privileged fields; returns True if admin fields present."""
-    if fields.get("allow_public_registries") is True and not editions.current().allows_public_package_registries:
+    """Verify Enterprise D4/D6 rules and admin permission for privileged fields; returns True if admin fields present."""
+    caps = editions.current()
+    if fields.get("allow_public_registries") is True and not caps.allows_public_package_registries:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Public package registries are disabled in this edition; configure package_mirror_url instead.",
+        )
+    if fields.get("merge_enabled") is True and not caps.core_pr_merge:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enterprise workflow PR merge is disabled by the operator (ENTERPRISE_CORE_PR_MERGE_ENABLED is off).",
         )
     has_admin_field = any(k in ADMIN_ONLY_FIELDS for k in fields)
     if has_admin_field and not workspace_permission_granted(db, ctx, "workspace:manage"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied: workspace:manage is required to modify commands, image, mirror, forks, or sensitive paths.",
+            detail=(
+                "Permission denied: workspace:manage is required to modify commands, image, mirror, "
+                "forks, container build, merge policy, or sensitive paths."
+            ),
         )
     return has_admin_field
 
@@ -208,6 +251,11 @@ def _serialize_app(row: PdlcApp) -> Dict[str, Any]:
         "allow_forks": bool(row.allow_forks),
         "package_mirror_url": row.package_mirror_url,
         "allow_public_registries": bool(row.allow_public_registries),
+        "merge_enabled": bool(row.merge_enabled),
+        "container_build_enabled": bool(row.container_build_enabled),
+        "dockerfile_path": row.dockerfile_path,
+        "container_build_context": row.container_build_context,
+        "container_build_command": row.container_build_command,
         "sensitive_paths": list(row.sensitive_paths or []),
         "main_baseline": row.main_baseline,
         "detected_config": row.detected_config,
@@ -245,21 +293,11 @@ def get_pdlc_app(
     return _serialize_app(_get_app_or_404(db, ctx.workspace_id, app_id))
 
 
-@router.post("", status_code=201, dependencies=[EDITOR_CREATE])
-def create_pdlc_app(
-    body: PdlcAppCreate,
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """Connect a repository/folder as a PDLC app. Admin permission required for custom commands/image/mirror/lists."""
-    provided = body.model_dump(exclude_unset=True)
-    privileged = {k: v for k, v in provided.items() if k in ADMIN_ONLY_FIELDS and v is not None}
-    is_admin_change = _enforce_policy(db, ctx, privileged)
-    cleaned = _validate_app_fields(provided)
-    owner_user_id = _validate_owner_member(db, ctx.workspace_id, cleaned.get("owner_user_id"))
-    actor_id = the_person(db, ctx)
-    row = PdlcApp(
-        workspace_id=ctx.workspace_id,
+def _build_pdlc_app_row(
+    workspace_id: UUID, cleaned: Dict[str, Any], owner_user_id: Optional[int], actor_id: Optional[int],
+) -> PdlcApp:
+    return PdlcApp(
+        workspace_id=workspace_id,
         name=cleaned["name"],
         repository=cleaned["repository"],
         folder=cleaned.get("folder") or ".",
@@ -273,11 +311,32 @@ def create_pdlc_app(
         allow_forks=bool(cleaned.get("allow_forks", False)),
         package_mirror_url=cleaned.get("package_mirror_url"),
         allow_public_registries=bool(cleaned.get("allow_public_registries", False)),
+        merge_enabled=bool(cleaned.get("merge_enabled", False)),
+        container_build_enabled=bool(cleaned.get("container_build_enabled", False)),
+        dockerfile_path=cleaned.get("dockerfile_path"),
+        container_build_context=cleaned.get("container_build_context"),
+        container_build_command=cleaned.get("container_build_command"),
         sensitive_paths=cleaned.get("sensitive_paths") or [],
         detected_config=cleaned.get("detected_config"),
         created_by=actor_id,
         updated_by=actor_id,
     )
+
+
+@router.post("", status_code=201, dependencies=[EDITOR_CREATE])
+def create_pdlc_app(
+    body: PdlcAppCreate,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Connect a repository/folder as a PDLC app. Admin permission required for custom commands/image/mirror/lists."""
+    provided = body.model_dump(exclude_unset=True)
+    privileged = {k: v for k, v in provided.items() if k in ADMIN_ONLY_FIELDS and v is not None}
+    is_admin_change = _enforce_policy(db, ctx, privileged)
+    cleaned = _validate_app_fields(provided)
+    owner_user_id = _validate_owner_member(db, ctx.workspace_id, cleaned.get("owner_user_id"))
+    actor_id = the_person(db, ctx)
+    row = _build_pdlc_app_row(ctx.workspace_id, cleaned, owner_user_id, actor_id)
     try:
         with db.begin_nested():
             db.add(row)
