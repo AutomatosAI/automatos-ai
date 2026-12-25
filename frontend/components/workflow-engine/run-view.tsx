@@ -59,7 +59,7 @@ function Head({ run }: { run: WorkflowRun }) {
             {run.version !== run.latest_version && `. The latest is ${run.latest_version}`}
           </span>
         </p>
-        {run.outcome && <p className="break-words text-sm text-foreground">{run.outcome}{run.ended_at && `, ${sayTime(run.ended_at)}`}</p>}
+        {run.outcome && <p className="break-words text-sm text-foreground">{run.outcome === says ? 'Ended' : run.outcome}{run.ended_at && `, ${sayTime(run.ended_at)}`}</p>}
         <Values values={run.facts} className="text-sm" />
       </div>
       <RunControls run={run} />
