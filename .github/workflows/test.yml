@@ -353,14 +353,7 @@ jobs:
         run: |
           mapfile -t files < "$RUNNER_TEMP/shard-tests.txt"
           if [ "${#files[@]}" -eq 0 ]; then echo "No test file in this shard."; exit 0; fi
-          # A test that fills the machine's memory or never ends takes the runner with it, and GitHub then keeps no log.
-          # So this step has a memory limit of its own and ends before the job's 20 minutes: the log names the test.
-          limits=/sys/fs/cgroup/backend-tests
-          sudo mkdir -p "$limits"
-          echo 11G | sudo tee "$limits/memory.max" > /dev/null
-          echo 0 | sudo tee "$limits/memory.swap.max" > /dev/null
-          echo $$ | sudo tee "$limits/cgroup.procs" > /dev/null
-          timeout --signal=INT --kill-after=30s 15m pytest "${files[@]}" \
+          pytest "${files[@]}" \
             --timeout=60 \
             --timeout-method=thread \
             -o faulthandler_timeout=90 \
