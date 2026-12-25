@@ -17,7 +17,16 @@ export interface WidgetForm {
 }
 
 /** A widget as `GET /api/widget-marketplace/widgets/{id}` returns it: a field nobody filled in is null. */
-export type StoredWidget = { id: string } & { [K in keyof WidgetForm]?: WidgetForm[K] | null }
+export type StoredWidget = { id: string; status?: string } & { [K in keyof WidgetForm]?: WidgetForm[K] | null }
+
+/** The states the server refuses to save a widget in, and what its developer is told. */
+const NOT_EDITABLE: Readonly<Record<string, string>> = {
+  review: 'It is being reviewed. You can edit it once it is published.',
+  suspended: 'It is suspended, and a suspended widget cannot be changed.',
+}
+
+/** Why `widget` cannot be edited now; null when it can. */
+export const whyNotEditable = ({ status }: StoredWidget): string | null => NOT_EDITABLE[status ?? ''] ?? null
 
 export const EMPTY_WIDGET_FORM: WidgetForm = {
   name: '',

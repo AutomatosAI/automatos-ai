@@ -198,17 +198,24 @@ describe('the conversation on screen', () => {
     setSession(on('c1'))
     api.getChat.mockRejectedValue(failure)
     api.getChatMessages.mockResolvedValue(STORED)
+    toastError.mockReturnValueOnce('words-1').mockReturnValueOnce('words-2')
+    const tryAgain = (time: number) => act(() => toastError.mock.calls[time][1].action.onClick())
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     renderPage()
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(CONVERSATION_NOT_READ, expect.anything()))
     expect(sessionNow()).toMatchObject({ activeChatId: 'c1', openChatIds: ['c1'] })
     expect(screen.getByText(OPENING)).toBeInTheDocument()
 
+    // Still no answer: the words come back as a toast of their own. Under the id of the one leaving they would go with it.
+    tryAgain(0)
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2))
+    expect(toastDismiss).toHaveBeenLastCalledWith('words-1')
+    expect(toastError.mock.calls.map(([, options]) => options.id)).toEqual([undefined, undefined])
+
     serve('c1', 'Laptop for uni', STORED)
-    const [, { id, action }] = toastError.mock.calls[0]
-    act(() => action.onClick())
+    tryAgain(1)
     await shownChat('c1')
-    expect(toastDismiss).toHaveBeenCalledWith(id)
+    expect(toastDismiss).toHaveBeenLastCalledWith('words-2')
     quiet.mockRestore()
   })
 

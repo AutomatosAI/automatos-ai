@@ -173,12 +173,13 @@ function useFreshDraft(freshDrafts: number, enabled: boolean, activeChatId: stri
   }, [freshDrafts, enabled, activeChatId, showDraft])
 }
 
-const NOT_READ_TOAST = 'chat-conversation-not-read'
-
-/** A conversation that could not be read says so until it is read again (`again`); the returned function takes the words away. */
+/**
+ * A conversation that could not be read says so until it is read again (`again`); the returned function takes the words
+ * away. Each time is a toast of its own: one told again under the id of a toast still leaving goes with it, unseen.
+ */
 function tellNotRead(again: () => void): () => void {
-  toast.error(CONVERSATION_NOT_READ, { id: NOT_READ_TOAST, duration: Infinity, action: { label: 'Try again', onClick: again } })
-  return () => toast.dismiss(NOT_READ_TOAST)
+  const words = toast.error(CONVERSATION_NOT_READ, { duration: Infinity, action: { label: 'Try again', onClick: again } })
+  return () => toast.dismiss(words)
 }
 
 /** The stored conversation's load, on screen when it lands. `attempt` moves when the person asks for it once more. */

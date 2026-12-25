@@ -1,6 +1,7 @@
 /**
  * The publish wizard saves and submits through the shared API client, says when that failed, and stays on the step
- * whose save failed. Opened with `?edit=<id>`, it edits that widget and creates no second draft.
+ * whose save failed. Opened with `?edit=<id>`, it edits that widget and creates no second draft. A published widget
+ * changes for everyone when it is saved, so it is saved once, at the end.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -121,6 +122,43 @@ describe('the publish wizard opened with ?edit=<id>', () => {
       display_name: 'My Better Widget', readme: 'How it works', min_plan: '', screenshots: [],
     }))
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  /** The published widget, renamed and taken to the last step. */
+  async function changePublished() {
+    api.get.mockResolvedValue({ ...STORED, status: 'published' })
+    open()
+    fireEvent.change(await screen.findByLabelText(/Display Name/), { target: { value: 'My Better Widget' } })
+    for (const next of ['Technical', 'Media', 'Pricing', 'Review']) {
+      press('Next')
+      await onStep(next)
+    }
+  }
+
+  it('saves a published widget once, at the end, and sends it to no review', async () => {
+    await changePublished()
+    expect(api.put).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /Submit for Review|Save Draft/ })).toBeNull()
+    press('Save changes')
+    expect(await screen.findByText('Changes saved')).toBeInTheDocument()
+    expect(api.put.mock.calls).toEqual([[`${WIDGETS}/w-7`, expect.objectContaining({ display_name: 'My Better Widget' })]])
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('says the changes to a published widget were not saved, and keeps them on screen', async () => {
+    await changePublished()
+    api.put.mockRejectedValue(new Error('network'))
+    press('Save changes')
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('The changes were not saved', { description: 'network' }))
+    expect(screen.queryByText('Changes saved')).toBeNull()
+    expect(screen.getByText('My Better Widget')).toBeInTheDocument()
+  })
+
+  it.each([['review', /being reviewed/], ['suspended', /is suspended/]])('opens no form for a widget in "%s", and says why', async (status, why) => {
+    api.get.mockResolvedValue({ ...STORED, status })
+    open()
+    expect(await screen.findByText(why)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Display Name/)).toBeNull()
   })
 
   it('says a widget could not be loaded, and reads it again when asked', async () => {
