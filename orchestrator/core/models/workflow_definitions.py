@@ -90,6 +90,8 @@ class WorkflowStart(Base):
     workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), nullable=False)
     sort = Column(String(STATE_MAX), nullable=False)
+    # The version that ran when it was turned on. That is what the person put their name to.
+    version = Column(Integer, nullable=False)
     turned_on_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     turned_on_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     turned_off_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -104,6 +106,8 @@ class WorkflowStart(Base):
     # Why it started nothing the last time, in words.
     problem = Column(Text, nullable=True)
     problem_at = Column(DateTime(timezone=True), nullable=True)
+    # The problem is one that starts nothing at all until somebody does something about it.
+    stopped = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     __table_args__ = (
         Index("uq_workflow_starts_on", "definition_id", unique=True, postgresql_where=text("turned_off_at IS NULL")),

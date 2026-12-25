@@ -47,6 +47,10 @@ class FileResult:
     version: Optional[int] = None
     error: Optional[str] = None
     line: Optional[int] = None
+    # Once it is saved: the workflow, whether this version waits for a second person's yes, and the version that runs until then.
+    id: Optional[UUID] = None
+    waits: bool = False
+    runs: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -271,16 +275,21 @@ class _Load:
     def __call__(self, path: str, parsed: Parsed, found: Optional[WorkflowDefinition]) -> FileResult:
         name = parsed.body["name"]
         if found is None:
-            return FileResult(path, name, NEW, 1 if self.dry_run else self._new(path, parsed))
+            return FileResult(path, name, NEW, 1) if self.dry_run else self._saved(path, NEW, parsed, self._new(path, parsed))
         if version(self.db, found).digest == parsed.digest:
             return FileResult(path, name, SAME, found.latest_version)
         if self.dry_run:
             return FileResult(path, name, CHANGED, found.latest_version + 1)
-        return FileResult(path, name, CHANGED, _add_version(self.db, found, parsed, self.checks, self._by(path)).version)
+        return self._saved(path, CHANGED, parsed, _add_version(self.db, found, parsed, self.checks, self._by(path)))
 
-    def _new(self, path: str, parsed: Parsed) -> int:
+    def _saved(self, path: str, result: str, parsed: Parsed, row: WorkflowVersion) -> FileResult:
+        runs = may_run(self.db, self.db.get(WorkflowDefinition, row.definition_id))
+        return FileResult(path, parsed.body["name"], result, row.version, id=row.definition_id, waits=confirm.waits(row, parsed.body, self.checks),
+                          runs=runs.version if runs else None)
+
+    def _new(self, path: str, parsed: Parsed) -> WorkflowVersion:
         owner = self.origin.module_id if self.origin else None
-        return _first_version(self.db, self.workspace_id, parsed, self.checks, self._by(path), module_id=owner).version
+        return _first_version(self.db, self.workspace_id, parsed, self.checks, self._by(path), module_id=owner)
 
     def _by(self, path: str) -> _Saver:
         return _Saver(self.saved_by, (), self.origin.note if self.origin else f"Loaded from {path}", self.origin.of(path) if self.origin else None)

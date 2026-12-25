@@ -26,7 +26,7 @@ function SignedCall({ address, secret }: { address: string; secret: string | nul
     <div className="space-y-2 rounded-lg border border-border p-3">
       <Copied label="The other system sends a POST to" text={`${apiClient.getBaseUrl() || window.location.origin}${address}`} />
       {secret && <Copied label="It signs each call with this secret. Copy it now: it is not shown again" text={secret} />}
-      <p className="text-sm text-muted-foreground">Calls are signed as the open Standard Webhooks scheme says. To get a new secret, turn it off and on again.</p>
+      <p className="text-sm text-muted-foreground">Calls are signed as the open Standard Webhooks scheme says. Turning it off ends this address. To get a new secret, turn it off and on again, and give the other system the new address too.</p>
     </div>
   )
 }

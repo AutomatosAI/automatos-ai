@@ -78,7 +78,7 @@ def receive(db: Session, start_id: UUID, call: Call, now: Optional[datetime] = N
 
 def _start(db: Session, row: WorkflowStart, found: WorkflowDefinition, body: Dict[str, Any], key: str, now: datetime, problems: List[str]) -> Optional[WorkflowRun]:
     starts = by_itself.starts_of(db, found)[1]
-    if (why := by_itself.what_stops_it(db, row, starts)) is not None:
+    if (why := due.stops(db, row, starts)) is not None:
         problems.append(why)
         return None
     if not due.room(db, row, now, problems):

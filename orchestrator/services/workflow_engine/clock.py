@@ -76,9 +76,10 @@ class WorkflowClock:
     def _look(db: Session, start_id: UUID) -> None:
         try:
             due.look(db, start_id)
-        except Exception:  # noqa: BLE001 -- one workflow's fault holds up no other; nothing of this look was saved, so it is done again
+        except Exception:  # noqa: BLE001 -- one workflow's fault holds up no other; nothing of this look was saved, and its page says so
             logger.exception("[workflows] %s could not start what is due", start_id)
             db.rollback()
+            due.could_not(db, start_id)
 
     async def settle(self) -> None:
         """Wait for all that is going on now. For tests, and for a clean stop."""

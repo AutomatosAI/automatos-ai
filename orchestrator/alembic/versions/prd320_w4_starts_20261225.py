@@ -23,6 +23,7 @@ _UP = (
         workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         definition_id UUID NOT NULL REFERENCES workflow_definitions(id) ON DELETE CASCADE,
         sort VARCHAR(16) NOT NULL,
+        version INTEGER NOT NULL,
         turned_on_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
         turned_on_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         turned_off_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -32,7 +33,8 @@ _UP = (
         seen JSONB NOT NULL DEFAULT '{}'::jsonb,
         secret_encrypted TEXT,
         problem TEXT,
-        problem_at TIMESTAMPTZ
+        problem_at TIMESTAMPTZ,
+        stopped BOOLEAN NOT NULL DEFAULT false
     )
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_starts_on ON workflow_starts (definition_id) WHERE turned_off_at IS NULL",
@@ -45,7 +47,18 @@ _UP = (
     "ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS because JSONB",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_runs_start_key ON workflow_runs (definition_id, start_key) WHERE start_key IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS ix_workflow_runs_start ON workflow_runs (start_id, started_at DESC) WHERE start_id IS NOT NULL",
+    # A card named the one person who asked for the run. A run that started by itself has several, so an open card is written in that form.
+    """
+    UPDATE approval_grants
+    SET details = (details - 'asker') || jsonb_build_object(
+        'askers', CASE WHEN details->>'asker' IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(details->'asker') END)
+    WHERE subject_type = 'workflow_step' AND details ? 'asker'
+    """,
 )
+_ONE_ASKER = """
+    UPDATE approval_grants SET details = (details - 'askers') || jsonb_build_object('asker', details->'askers'->0)
+    WHERE subject_type = 'workflow_step' AND details ? 'askers'
+"""
 
 
 def upgrade() -> None:
@@ -54,6 +67,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(_ONE_ASKER)
     for table, column in (("workflow_runs", "because"), ("workflow_runs", "start_key"), ("workflow_runs", "start_id"),
                           ("workflow_versions", "came_from"), ("workflow_definitions", "module_id")):
         op.execute(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {column}")

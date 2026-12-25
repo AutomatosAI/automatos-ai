@@ -49,7 +49,7 @@ def _begin(moving: Moving, step: Step) -> None:
 def _say_how_far(moving: Moving, step: Step, copies: List[str]) -> None:
     """A copy that waits, to be asked again or for its agent, makes the whole step one that waits."""
     entries = [moving.entry(one) for one in copies]
-    said = f"{sum(entry.get('state') in journal.OVER for entry in entries)} of {len(copies)} done"
+    said = f"{sum(entry.get('state') in journal.OVER for entry in entries)} of {len(copies)} finished"
     waits = [entry for entry in entries if entry.get("state") == journal.WAITING]
     if waits:
         moving.waits(step["id"], f"{said}. {waits[0]['why']}", since=min(entry["since"] for entry in waits), stuck=any(entry.get("stuck") for entry in waits))
@@ -66,7 +66,12 @@ def _end(moving: Moving, step: Step, copies: List[str]) -> None:
     if wrong and not step.get("may_fail"):
         moving.fails(step["id"], why)
         return
-    moving.done(step["id"], {"answers": answers, "done": len(answers), "not-done": len(wrong), "failed": bool(wrong), "error": why})
+    moving.done(step["id"], together(answers, len(wrong), why))
+
+
+def together(answers: List[Dict[str, Any]], wrong: int = 0, why: str = "") -> Dict[str, Any]:
+    """What the step gives."""
+    return {"answers": answers, "done": len(answers), "not-done": wrong, "failed": bool(wrong), "error": why}
 
 
 def _which(moving: Moving, copies: List[str], items: List[Any], wrong: List[int]) -> str:

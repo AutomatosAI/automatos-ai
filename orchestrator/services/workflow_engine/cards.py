@@ -23,7 +23,7 @@ PERMISSION = "permission"
 
 
 ASKED = ("This approval does not take a yes from whoever asked for the run. You started it, or you turned on what starts it, or you saved the "
-         "version that it runs.")
+         "version that it runs, or it started with your ticket.")
 
 
 def subject_id(run_id: UUID, step_id: str) -> str:
@@ -54,9 +54,12 @@ def open_card(
 
 
 def _askers(db: Session, run: WorkflowRun) -> List[int]:
-    """Who asked for it: whoever started the run. When nobody did, whoever turned on what starts it, and whoever saved the version."""
-    saved = db.get(WorkflowVersion, (run.definition_id, run.version)) if run.because else None
-    return sorted({one for one in (run.started_by, saved.saved_by if saved else None) if one is not None})
+    """Who asked for it: whoever started the run. When nobody did, whoever turned on what starts it, whoever saved the version, and
+    whoever the ticket that started it is from."""
+    if not run.because:
+        return [run.started_by] if run.started_by is not None else []
+    saved = db.get(WorkflowVersion, (run.definition_id, run.version))
+    return sorted({one for one in (run.started_by, saved.saved_by, run.because.get("raised_by")) if one is not None})
 
 
 def close(card: ApprovalGrant, why: str) -> None:

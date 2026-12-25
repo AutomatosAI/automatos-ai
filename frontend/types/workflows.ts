@@ -132,6 +132,10 @@ export interface LoadedFile {
   version: number | null
   error: string | null
   line: number | null
+  /** Once it is saved: the workflow, whether this version waits for a second person, and the version that runs until then. */
+  id: string | null
+  waits: boolean
+  runs: number | null
 }
 
 /** What loading a commit would do, or did. */

@@ -2,6 +2,7 @@
 
 /** PRD-320 US-405: a team keeps its workflows in its own repository. A person looks at what changed there, and loads it. */
 import { useId, useState } from 'react'
+import Link from 'next/link'
 
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { Button } from '@/components/ui/button'
@@ -9,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useKeepWorkflowsIn, useLoadFromRepository, useLookInRepository, useWorkflowRepository } from '@/hooks/use-workflows-api'
+import { workflowHref } from '@/lib/workflow-links'
 import type { Loaded, LoadedFile, Repository } from '@/types/workflows'
 import { failureOf } from './say'
 
@@ -19,6 +21,23 @@ function sayFile({ path, name, result, version, error, line }: LoadedFile): stri
   if (result === 'new') return `${path}: a new workflow, ${name}`
   if (result === 'changed') return `${path}: version ${version} of ${name}`
   return result === 'only here' ? `${name} is here and has no file there. It stays as it is` : `${path}: read, and nothing wrong with it`
+}
+
+/** What was loaded. A version that waits for a yes does not run yet, and here is where that is easily missed. */
+function WhatItDid({ loaded }: { loaded: Loaded }) {
+  return (
+    <div role="status" className="space-y-2 text-sm text-foreground">
+      <p>Commit {loaded.commit.slice(0, SHORT)} is loaded.</p>
+      <ul className="list-disc space-y-1 pl-5">
+        {loaded.files.filter((one) => one.id).map(({ id, name, version, waits, runs }) => (
+          <li key={id} className="break-words">
+            <Link className="underline underline-offset-2" href={workflowHref(id ?? '') as any}>{name}</Link>: version {version}
+            {waits ? ` waits until somebody else says that it may run. ${runs ? `Version ${runs} runs until then` : 'Nothing runs until then'}` : ' runs from now on'}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 function WhatItDoes({ looked, onLoad, loading }: { looked: Loaded; onLoad: () => void; loading: boolean }) {
@@ -87,7 +106,7 @@ function InARepository({ where, may }: { where: Repository; may: boolean }) {
         </div>
       )}
       {look.data && !load.data?.saved && <WhatItDoes looked={load.data ?? look.data} loading={load.isLoading} onLoad={() => load.mutate(look.data.commit)} />}
-      {load.data?.saved && <p role="status" className="text-sm text-foreground">Commit {load.data.commit.slice(0, SHORT)} is loaded.</p>}
+      {load.data?.saved && <WhatItDid loaded={load.data} />}
       {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
     </>
   )

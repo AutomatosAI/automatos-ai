@@ -14,7 +14,7 @@ import { show, WORKFLOW } from './stand-ins'
 
 const COMMIT = 'a'.repeat(40)
 const WHERE = { repo: 'acme/ops', branch: 'main', folder: 'flows' }
-const file = (more: Partial<LoadedFile>): LoadedFile => ({ path: 'flows/one.yaml', name: 'one', result: 'same', version: 1, error: null, line: null, ...more })
+const file = (more: Partial<LoadedFile>): LoadedFile => ({ path: 'flows/one.yaml', name: 'one', result: 'same', version: 1, error: null, line: null, id: null, waits: false, runs: null, ...more })
 const looked = (files: LoadedFile[], more: Partial<Loaded> = {}): Loaded => ({ commit: COMMIT, good: true, saved: false, files, ...more })
 let kept: { repository: typeof WHERE | null; may: boolean }
 let answers: Record<string, unknown>
@@ -42,7 +42,7 @@ const look = async () => fireEvent.click(await screen.findByRole('button', { nam
 describe('workflows that are kept in a repository', () => {
   it('are looked at and then loaded, at the commit that was looked at', async () => {
     answers['POST /api/workflow-repository/look'] = looked([file({ result: 'changed', version: 3 }), file({ path: 'flows/two.yaml', name: 'two', result: 'new' }), file({ path: '', name: 'old', result: 'only here' }), file({ path: 'flows/same.yaml', name: 'same' })])
-    answers['POST /api/workflow-repository/load'] = looked([], { saved: true })
+    answers['POST /api/workflow-repository/load'] = looked([file({ id: 'flow-1', result: 'changed', version: 3, waits: true, runs: 2 }), file({ id: 'flow-2', name: 'two', result: 'new', runs: 1 }), file({ name: 'same' })], { saved: true })
     show(<WorkflowsTab />)
     await look()
     expect(await screen.findByText('flows/one.yaml: version 3 of one')).toBeTruthy()
@@ -50,7 +50,11 @@ describe('workflows that are kept in a repository', () => {
     expect(screen.getByText('old is here and has no file there. It stays as it is')).toBeTruthy()
     expect(screen.queryByText(/same.yaml/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Load them' }))
-    expect((await screen.findByRole('status')).textContent).toBe('Commit aaaaaaaaaaaa is loaded.')
+    expect([...(await screen.findByRole('status')).querySelectorAll('p, li')].map((one) => one.textContent)).toEqual([
+      'Commit aaaaaaaaaaaa is loaded.',
+      'one: version 3 waits until somebody else says that it may run. Version 2 runs until then',
+      'two: version 1 runs from now on',
+    ])
     expect(page.request).toHaveBeenCalledWith('/api/workflow-repository/load', { method: 'POST', body: JSON.stringify({ commit: COMMIT }) })
   })
 

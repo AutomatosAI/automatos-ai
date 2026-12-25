@@ -13,6 +13,7 @@ from services.workflow_engine.format.graph import changes, signed
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
 from services.workflow_engine.format.meaning import used_by
 from services.workflow_engine.format.spec import AT_ONCE, ITEM, LENGTH, REF, RESERVED, Body, Catalogue, Step
+from services.workflow_engine.format.values import in_text
 
 WHO, DOES, WITH, GIVES, WHEN, YES, RULE, ACTS, DANGER = "who", "does", "with", "gives", "when", "yes", "rule", "acts", "danger"
 _COMPARED = {"over": "more than", "under": "less than", "at_least": "at least", "at_most": "at most"}
@@ -121,6 +122,10 @@ class Say:
     def _fill(self, value: Any) -> str:
         return REF.sub(lambda found: self._name(found.group(1)), _said(value))
 
+    def _things(self, listed: Any) -> str:
+        """The list that a step goes through: the one it names, or each thing that is written in the file."""
+        return self._fill(listed) if isinstance(listed, str) else words.listed([f"“{self._fill(in_text(one))}”" for one in listed])
+
     def _title(self, one: str) -> str:
         return f"“{_clean(self._titles[one])}”"
 
@@ -173,7 +178,7 @@ class Say:
 
     def _each(self, step: Step) -> Iterator[Tuple[str, str]]:
         if "for_each" in step:
-            yield RULE, f"Done once for each of {self._fill(step['for_each'])}, at most {step.get('at_once', AT_ONCE)} at a time"
+            yield RULE, f"Done once for each of {self._things(step['for_each'])}, at most {step.get('at_once', AT_ONCE)} at a time"
             yield RULE, "One that fails does not hold up the others. " + (
                 "The run goes on, and says which failed" if step.get("may_fail") else "If any fails, the step fails at the end, and says which")
 

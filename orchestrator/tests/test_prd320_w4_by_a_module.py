@@ -106,17 +106,26 @@ def test_a_new_version_of_the_module_comes_when_it_is_switched_on_again(module):
     module.on()
     module.package({"workflows/rest.yaml": flow(WAIT.replace("1h", "2h"), name="rest")}, version="1.1.0")
     assert module.workflows()["rest"].version == 1  # an install that updates a package changes nothing in a workspace
+    def says():
+        with module.world.sessions() as db:
+            return views.workflow(db, module.world.id, module.workflows()["rest"].id)["kept_elsewhere"]
+    assert "has a newer file for it" in says()
     module.off()
     module.on()
+    assert "newer" not in says()
     now = module.workflows()
     assert now["rest"].version == 2 and not now["rest"].archived
     assert now["other"].archived  # the module has it no more. Its runs stay
     module.off()
     module.on()
     assert module.workflows()["rest"].version == 2
+    module.off()
+    module.package({f"workflows/{name}.yaml": flow(WAIT, name=name) for name in ("rest", "other")}, version="1.2.0")
+    module.on()
+    assert not module.workflows()["other"].archived  # and it is back when the module has it again
     with module.world.sessions() as db:
         shown = views.workflow(db, module.world.id, now["rest"].id)
-    assert shown["versions"][0]["came_from"] == {"module": module.id, "version": "1.1.0", "path": "workflows/rest.yaml"}
+    assert shown["versions"][0]["came_from"] == {"module": module.id, "version": "1.2.0", "path": "workflows/rest.yaml"}
 
 
 def test_only_the_module_changes_its_file(module, world):

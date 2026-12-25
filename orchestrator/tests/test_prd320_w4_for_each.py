@@ -1,11 +1,14 @@
 """PRD-320 US-401: a step that is done once for each thing in a list, some at a time."""
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
+
 import pytest
 
 from core.models.orchestration_enums import TaskState
 from services.workflow_engine import views
-from services.workflow_engine.checks import CATALOGUE
+from services.workflow_engine.checks import CATALOGUE, catalogue
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, parse
@@ -76,7 +79,7 @@ def test_no_more_than_so_many_at_once(world, go, monkeypatch):
     claims = world.look(run_id).claims
     assert [claim.call.step for claim in claims] == ["look.0", "look.1"] and world.look(run_id).claims == []
     assert [claim.call.step for claim in world.make(claims[0]).claims] == ["look.2"]
-    assert world.run(run_id).record["steps"]["look"]["why"] == "1 of 9 done"
+    assert world.run(run_id).record["steps"]["look"]["why"] == "1 of 9 finished"
 
 
 def test_one_that_gets_no_answer_is_tried_again_and_the_others_go_on(world, go):
@@ -86,8 +89,8 @@ def test_one_that_gets_no_answer_is_tried_again_and_the_others_go_on(world, go):
         return PASSED
     world.outside.answers = [answer] * 4
     run = go(LOOK % "")
-    assert run.waits[0]["why"] == "2 of 3 done. Too busy. Trying again" and run.waits[0]["step"] == "look"
-    world.later = __import__("datetime").timedelta(minutes=2)
+    assert run.waits[0]["why"] == "2 of 3 finished. Too busy. Trying again" and run.waits[0]["step"] == "look"
+    world.later = timedelta(minutes=2)
     assert world.go(run.id).state == "finished"
 
 
@@ -154,3 +157,63 @@ def test_the_picture_says_so_and_a_shorter_list_is_warned_about(world):
     assert "Look at pull request <each one> in <repo>" in said
     fewer = parse(of(gate.replace('"${pulls}"', "[1]")), CATALOGUE).body
     assert compare(body, fewer, CATALOGUE)["warnings"] == ["“Look” looks at something else than before"]
+
+
+# --- a rule over all the answers, and then a change (US-305) --------------------------------------------------------------------------
+
+RULED = (LOOK % "" + '  - {id: approve, title: Approve it, after: [look], when: {fact: look.done, over: 0}, approval: [{from: [role:admin]}]}\n'
+         + '  - id: merge\n    title: Merge it\n    after: [approve]\n    check: test.merge\n    with: {repo: "${repo}", number: "${pull}"}\n')
+
+
+@pytest.fixture
+def asks_again(world, monkeypatch):
+    """The stand-in's check is one that can be asked again, as GitHub's own is."""
+    monkeypatch.setitem(catalogue._CHECKS, "test.read", replace(CATALOGUE["test.read"], looks=True))
+
+
+def test_each_of_them_is_read_again_before_a_change_that_a_rule_over_them_led_to(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED)
+    world.outside.calls.clear()
+    world.answer(run.id, "approve", "admin")
+    run = world.go(run.id)
+    assert run.state == "finished" and world.outside.there
+    read = [call.inputs["number"] for call in world.outside.calls if call.inputs["number"] != 12]
+    assert sorted(read) == [1, 2, 3]
+
+
+def test_one_that_is_gone_by_then_stops_the_change_and_is_named(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED)
+    world.answer(run.id, "approve", "admin")
+    world.outside.answers = [one_fails(2)]
+    run = world.go(run.id)
+    assert run.state == "failed" and not world.outside.there
+    assert "Look could not be read again. 2: It is not there" in run.outcome
+
+
+def test_one_that_does_not_answer_holds_up_the_change_and_a_new_round_reads_all(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED)
+    world.answer(run.id, "approve", "admin")
+    busy = {"yes": True}
+
+    def answer(call):
+        if call.inputs["number"] == 3 and busy["yes"]:
+            raise NoAnswer("Too busy")
+        return one_fails(None)(call)
+    world.outside.answers = [answer]
+    assert world.go(run.id).state == "running" and not world.outside.there
+    assert "3: Too busy" in world.step(run.id, "merge")["why"]
+    busy["yes"] = False
+    world.later += timedelta(minutes=6)
+    assert world.go(run.id).state == "finished" and world.outside.there
+
+
+def test_a_long_list_is_read_again_some_at_a_time(world, go, asks_again):
+    world.outside.answers = [one_fails(None)]
+    run = go(RULED, range(1, 61))
+    world.answer(run.id, "approve", "admin")
+    claims = list(world.look(run.id).claims)
+    assert len(claims) == 20
+    assert len(world.make(claims.pop(0)).claims) == 1  # the next one begins when one is back

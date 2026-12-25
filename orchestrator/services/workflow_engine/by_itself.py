@@ -2,15 +2,17 @@
 
 The file only says what could start it. A person turns that on, and each run starts in that person's name. So it stops when they may no
 longer start runs, and neither they nor whoever saved the version counts as another person in its approvals. It goes with the version that
-runs: when a later one starts at another time, that is when it starts. When a later one starts in another way, it has to be turned on again."""
+runs: when a later one starts at another time, that is when it starts. When a later one starts in another way, or makes changes outside that
+are not those of the version it was turned on for, it has to be turned on again: nobody's name goes on what they never saw."""
 from __future__ import annotations
 
 import base64
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from core import editions
@@ -18,9 +20,11 @@ from core.credentials.encryption import get_encryption_service
 from core.models.core import BoardTask
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowStart, WorkflowVersion
 from core.workspaces.audit import AuditService
-from services.workflow_engine import people, store
+from services.workflow_engine import confirm, people, store
+from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.format import starting, times
-from services.workflow_engine.marks import KEY
+from services.workflow_engine.format.spec import Body
+from services.workflow_engine.marks import FILED_BY, KEY, STEP_CARD
 from services.workflow_engine.origin import module_is_off
 
 MAY_START, MANAGE = "playbooks:execute", "workspace:manage"
@@ -29,6 +33,11 @@ NOT_IN_THIS_EDITION = "This edition starts no work because something came in fro
 NONE_RUNS = "No version of this workflow may run yet."
 HAS_LEFT = "Whoever turned it on has left, or may no longer start runs. Someone else has to turn it on."
 ANOTHER_WAY = "The version that runs starts in another way than what was turned on. It has to be turned on again."
+BY_HAND_NOW = "The version that runs is started only by a person now, so nothing starts it by itself. This can be turned off."
+DOES_ELSE = ("Version {version} makes changes outside, and is not the one that was turned on. Its runs would be in the name of whoever turned "
+             "that on, so somebody has to look at it and turn it on again.")
+ONLY_WHEN = ("at", "zone")  # what a later version may say otherwise with nobody asked
+SHOWN_FOR = timedelta(days=7)
 Starts = Mapping[str, Any]
 
 
@@ -60,14 +69,14 @@ def turn_on(db: Session, workspace_id: UUID, definition_id: UUID, *, by: int) ->
     found, now = store.definition(db, workspace_id, definition_id, lock=True), datetime.now(timezone.utc)
     if (why := why_not(db, found, by)) is not None:
         raise CannotTurnItOn(why)
-    starts, before = starts_of(db, found)[1], on(db, definition_id, lock=True)
+    (runs, starts), before = starts_of(db, found), on(db, definition_id, lock=True)
     if before is not None:
-        if before.sort == starts["by"] and _still_may(db, before):
+        if what_stops_it(db, before, starts) is None:
             raise CannotTurnItOn("It is on already.")
         _off(db, found, before, by, now)
     secret = _new_secret() if starts["by"] == starting.WEBHOOK else None
     made = WorkflowStart(
-        workspace_id=workspace_id, definition_id=definition_id, sort=starts["by"], turned_on_by=by, turned_on_at=now, looked_at=now,
+        workspace_id=workspace_id, definition_id=definition_id, sort=starts["by"], version=runs.version, turned_on_by=by, turned_on_at=now, looked_at=now,
         look_again_at=None if secret else now, seen=seen(db, workspace_id, starts["column"]) if starts["by"] == starting.TICKET else {},
         secret_encrypted=get_encryption_service().encrypt(secret) if secret else None)
     db.add(made)
@@ -89,9 +98,8 @@ def why_not(db: Session, found: WorkflowDefinition, person: Optional[int]) -> Op
         return "Its file says that a person starts it, so there is nothing to turn on."
     if forbidden(starts["by"]):
         return NOT_IN_THIS_EDITION
-    needs = MANAGE if starts["by"] == starting.WEBHOOK else MAY_START
-    if person is None or not people.People(people.members_of(db, found.workspace_id), {}).may(person, needs):
-        return "Only an owner or admin can let another system start runs." if needs == MANAGE else "Only someone who may start runs can turn it on."
+    if not _may(db, found.workspace_id, person, starts["by"]):
+        return "Only an owner or admin can let another system start runs." if starts["by"] == starting.WEBHOOK else "Only someone who may start runs can turn it on."
     return None
 
 
@@ -121,12 +129,10 @@ def _audit(db: Session, found: WorkflowDefinition, row: WorkflowStart, action: s
                          details={"start": str(row.id), "sort": row.sort, "turned_on_by": row.turned_on_by, **({"starts": dict(starts)} if starts else {})})
 
 
-def _still_may(db: Session, row: WorkflowStart) -> bool:
-    return may_still_start(db, row.workspace_id, row.turned_on_by)
-
-
-def may_still_start(db: Session, workspace_id: UUID, person: Optional[int]) -> bool:
-    return person is not None and people.People(people.members_of(db, workspace_id), {}).may(person, MAY_START)
+def _may(db: Session, workspace_id: UUID, person: Optional[int], sort: str) -> bool:
+    """Asked when it is turned on, and again at each start: whoever keeps the secret may not outlast their right to have it."""
+    needs = MANAGE if sort == starting.WEBHOOK else MAY_START
+    return person is not None and people.People(people.members_of(db, workspace_id), {}).may(person, needs)
 
 
 def _new_secret() -> str:
@@ -135,9 +141,12 @@ def _new_secret() -> str:
 
 
 def seen(db: Session, workspace_id: UUID, column: str) -> Dict[str, Any]:
-    """The tickets that are in a column now. Those that a workflow's own run put on the board are not work that came in."""
-    rows = db.query(BoardTask.id, BoardTask.planning_data).filter(BoardTask.workspace_id == workspace_id, BoardTask.status == column)
-    return {"column": column, "tickets": sorted(row.id for row in rows if KEY not in (row.planning_data or {}))}
+    """The tickets that are in a column now. What a run put on the board is not work that came in: its own card, the card of a Mission's
+    step, and a ticket that a workflow filed. Otherwise a workflow with an agent step would start itself for ever."""
+    rows = db.query(BoardTask.id).filter(
+        BoardTask.workspace_id == workspace_id, BoardTask.status == column, BoardTask.source_type.notin_((FILED_BY, STEP_CARD)),
+        or_(BoardTask.planning_data.is_(None), ~BoardTask.planning_data.has_key(KEY))).order_by(BoardTask.id)
+    return {"column": column, "tickets": [row.id for row in rows]}
 
 
 # --- for the screen ----------------------------------------------------------------------------------------------------------------
@@ -147,12 +156,12 @@ def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optio
     starts, row = starts_of(db, found)[1], on(db, found.id)
     if starts["by"] == starting.HAND and row is None:
         return None
-    refused, problem = why_not(db, found, viewer), what_stops_it(db, row, starts) if row else None
+    refused, problem, now = why_not(db, found, viewer), what_stops_it(db, row, starts) if row else None, datetime.now(timezone.utc)
     return {
         "sort": starts["by"], "says": starting.in_words(starts), "on": row is not None and problem is None, "problem": problem,
-        "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem else None,
+        "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem and row.problem_at > now - SHOWN_FOR else None,
         "turned_on_by": people.name_of(db, row.turned_on_by) if row else None, "turned_on_at": row.turned_on_at if row else None,
-        "next": times.following(starts["at"], starts["zone"], datetime.now(timezone.utc)).at if row and not problem and starts["by"] == starting.SCHEDULE else None,
+        "next": times.following(starts["at"], starts["zone"], now).at if row and not problem and starts["by"] == starting.SCHEDULE else None,
         "address": f"/api/workflow-calls/{row.id}" if row and row.sort == starting.WEBHOOK else None,
         "can_turn_on": refused is None and (row is None or problem is not None), "why_not": refused, "can_turn_off": row is not None,
     }
@@ -161,9 +170,23 @@ def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optio
 def what_stops_it(db: Session, row: WorkflowStart, starts: Starts) -> Optional[str]:
     """Why one that is on starts nothing any more."""
     if row.sort != starts["by"]:
-        return ANOTHER_WAY
+        return BY_HAND_NOW if starts["by"] == starting.HAND else ANOTHER_WAY
     if forbidden(row.sort):
         return NOT_IN_THIS_EDITION
-    if (off := module_is_off(db, store.definition(db, row.workspace_id, row.definition_id))) is not None:
+    found = store.definition(db, row.workspace_id, row.definition_id)
+    if (off := module_is_off(db, found)) is not None:
         return off
-    return None if _still_may(db, row) else HAS_LEFT
+    return _does_something_else(db, found, row) if _may(db, row.workspace_id, row.turned_on_by, row.sort) else HAS_LEFT
+
+
+def _does_something_else(db: Session, found: WorkflowDefinition, row: WorkflowStart) -> Optional[str]:
+    runs = store.may_run(db, found)
+    if runs is None or runs.version == row.version:
+        return None
+    now = store.body_of(runs)
+    same = _apart_from_when(now) == _apart_from_when(store.body_of(store.version(db, found, row.version)))
+    return None if same or not confirm.changes_outside(now, checks_to_read(db, found.workspace_id)) else DOES_ELSE.format(version=runs.version)
+
+
+def _apart_from_when(body: Body) -> Mapping[str, Any]:
+    return {**body, "starts": {word: value for word, value in body["starts"].items() if word not in ONLY_WHEN}}

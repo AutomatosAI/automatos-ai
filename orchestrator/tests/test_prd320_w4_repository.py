@@ -141,9 +141,13 @@ def test_the_screens_and_auto_only_read_while_it_is_set(site, world, hub):
 
 def test_what_changes_something_outside_still_waits_for_a_second_person(site, hub):
     hub.push("main", {"flows/path.yaml": flow(PATH, name="path")})
-    site("POST", f"{REPO}/load", commit=site("POST", f"{REPO}/look")["commit"])
+    [first] = site("POST", f"{REPO}/load", commit=site("POST", f"{REPO}/look")["commit"])["files"]
+    assert first["waits"] and first["runs"] is None  # it says so where it is loaded
     [row] = site("GET", "workflow-definitions")["workflows"]
     assert row["waits"]
+    hub.push("main", {"flows/path.yaml": flow(PATH, name="path"), "flows/one.yaml": ONE})
+    loaded = {one["name"]: one for one in site("POST", f"{REPO}/load", commit=site("POST", f"{REPO}/look")["commit"])["files"]}
+    assert (loaded["one"]["waits"], loaded["one"]["runs"]) == (False, 1)
     site("POST", f"workflow-definitions/{row['id']}/versions/1/let-run", 409)  # the editor loaded it
     site.be("admin2")("POST", f"workflow-definitions/{row['id']}/versions/1/let-run")
 

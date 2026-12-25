@@ -17,6 +17,7 @@ from config import config
 from core.jobs.schedules import ON_TIME_SECONDS
 from core.models.core import BoardTask
 from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun, WorkflowStart
+from services.changes.behind import behind_ticket
 from services.ticket_numbers import ticket_number
 from services.workflow_engine import by_itself, people
 from services.workflow_engine.format import starting, times
@@ -28,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 AN_HOUR = timedelta(hours=1)
 LOOK_EVERY = timedelta(seconds=60)  # so that a version saved since counts from the next minute
+TICKETS_EVERY = timedelta(seconds=15)
+AFTER_A_FAULT = timedelta(minutes=5)
+NOT_AGAIN = "It is not tried again by itself. Move the ticket out of the column and back, or start the workflow by hand."
+BROKE = "Something is wrong here that is not in the workflow, so it could not start. It is tried again every few minutes. The server's log says more."
 TOO_MANY = "It started {many} runs in the last hour, which is the most that one workflow may start by itself. It goes on when there is room."
 
 
@@ -56,9 +61,11 @@ def look(db: Session, start_id: UUID, now: Optional[datetime] = None) -> List[UU
         return []
     found = db.get(WorkflowDefinition, row.definition_id)
     one = _Look(db, row, found, by_itself.starts_of(db, found)[1], now or datetime.now(timezone.utc))
-    if (why := by_itself.what_stops_it(db, row, one.starts)) is not None:
+    if (why := stops(db, row, one.starts)) is not None:
         one.problems.append(why)
         row.looked_at, row.look_again_at = one.now, one.now + LOOK_EVERY  # what it missed while it could not start is not made up for
+        if one.starts["by"] == starting.TICKET:
+            row.seen = by_itself.seen(db, row.workspace_id, one.starts["column"])
     elif row.sort == starting.SCHEDULE:
         _by_time(one)
     else:
@@ -66,6 +73,26 @@ def look(db: Session, start_id: UUID, now: Optional[datetime] = None) -> List[UU
     say(db, row, found, one.problems, one.started, one.now)
     db.commit()
     return one.started
+
+
+def stops(db: Session, row: WorkflowStart, starts: by_itself.Starts) -> Optional[str]:
+    """Why it starts nothing at all now. Once that is over, the page no longer says so."""
+    why = by_itself.what_stops_it(db, row, starts)
+    if why is None and row.stopped:
+        row.problem = row.problem_at = None
+    row.stopped = why is not None
+    return why
+
+
+def could_not(db: Session, start_id: UUID) -> None:
+    """The look itself broke. Say so, and leave it alone for a while."""
+    row = db.query(WorkflowStart).filter(WorkflowStart.id == start_id, WorkflowStart.turned_off_at.is_(None)).with_for_update().first()
+    if row is None:
+        return
+    now = datetime.now(timezone.utc)
+    row.look_again_at = now + AFTER_A_FAULT
+    say(db, row, db.get(WorkflowDefinition, row.definition_id), [BROKE], [], now)
+    db.commit()
 
 
 def _by_time(one: _Look) -> None:
@@ -89,11 +116,12 @@ def _by_ticket(one: _Look) -> None:
         elif not _under_way(one, ticket_id):
             ticket = one.db.get(BoardTask, ticket_id)
             knows = {"id": ticket_number(one.db, ticket) or str(ticket_id), "title": ticket.title}
-            _start(one, {"ticket": knows}, None, {"ticket": ticket_id, "number": knows["id"], "column": one.starts["column"]})
+            _start(one, {"ticket": knows}, None, {
+                "ticket": ticket_id, "number": knows["id"], "column": one.starts["column"], "raised_by": behind_ticket(one.db, ticket)})
     now_seen = {**here, "tickets": [ticket for ticket in here["tickets"] if ticket not in left]}
     if now_seen != before:
         one.row.seen = now_seen
-    one.row.looked_at = one.row.look_again_at = one.now
+    one.row.looked_at, one.row.look_again_at = one.now, one.now + TICKETS_EVERY
 
 
 def _under_way(one: _Look, ticket_id: int) -> bool:
@@ -108,8 +136,7 @@ def _start(one: _Look, knows: Mapping[str, Any], key: Optional[str], why: Dict[s
     try:
         one.started.append(begin(one.db, one.row, one.starts, knows, key, why).id)
     except CannotStart as problem:
-        about = f"Ticket {why['number']}: " if "number" in why else ""
-        one.problems.append(f"{about}{problem}")
+        one.problems.append(f"Ticket {why['number']}: {problem} {NOT_AGAIN}" if "number" in why else str(problem))
 
 
 def begin(db: Session, row: WorkflowStart, starts: by_itself.Starts, knows: Mapping[str, Any], key: Optional[str], why: Dict[str, Any]) -> WorkflowRun:
@@ -140,7 +167,7 @@ def room(db: Session, row: WorkflowStart, now: datetime, problems: List[str]) ->
 def say(db: Session, row: WorkflowStart, found: WorkflowDefinition, problems: List[str], started: List[UUID], now: datetime) -> None:
     """Keep why nothing started, and tell somebody once for each new reason."""
     if not problems:
-        if started and row.problem:
+        if started and row.problem and NOT_AGAIN not in row.problem:  # another ticket's run does not do the work of that one
             row.problem = row.problem_at = None
         return
     said = " ".join(problems)

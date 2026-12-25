@@ -152,6 +152,7 @@ def empty(db):
     conn.execute(sa.text(f"SET LOCAL search_path TO {schema}"))
     for table, kind in (("workspaces", "UUID"), ("users", "INTEGER"), ("orchestration_runs", "UUID")):
         conn.execute(sa.text(f"CREATE TABLE {table} (id {kind} PRIMARY KEY)"))
+    conn.execute(sa.text("CREATE TABLE approval_grants (subject_type VARCHAR, details JSONB)"))
     yield conn
     db.rollback()
 

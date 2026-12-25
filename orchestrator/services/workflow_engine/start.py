@@ -22,7 +22,7 @@ from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
-from services.workflow_engine.format.spec import Body
+from services.workflow_engine.format.spec import AT_ONCE, Body
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
 from services.workflow_engine.origin import module_is_off
@@ -80,7 +80,7 @@ def start(
                       **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
     db.flush()
-    run.mission_id = _mission(db, run, saved, len(agents), by).id
+    run.mission_id = _mission(db, run, saved, _agents_at_once(body), by).id
     AuditService(db).add(workspace_id, by.person, "workflow_run:started", **resource(run),
                          details={"version": saved.version, "digest": saved.digest, "facts": given, **({"by_itself": dict(because.why)} if because else {})})
     db.flush()
@@ -126,6 +126,11 @@ def _the_one(name: str, found: List[Agent]) -> int:
     if why := cannot_take_a_step(found[0], name):
         raise CannotStart(f"{why}. Use an agent that runs here.")
     return int(found[0].id)
+
+
+def _agents_at_once(body: Body) -> int:
+    """How many agents this workflow could have at work together. A step for each thing in a list has several."""
+    return sum(step.get("at_once", AT_ONCE) if "for_each" in step else 1 for step in body["steps"] if "agent" in step)
 
 
 def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: int, by: Starter) -> OrchestrationRun:
