@@ -122,14 +122,6 @@ class TriggerSubscriptionRequest(BaseModel):
     trigger_config: Optional[Dict[str, Any]] = None
 
 
-class WebhookPayload(BaseModel):
-    """Incoming webhook data."""
-    trigger_name: str
-    entity_id: str
-    app_name: str
-    event_data: dict = {}
-
-
 # =============================================================================
 # App Discovery Endpoints
 # =============================================================================

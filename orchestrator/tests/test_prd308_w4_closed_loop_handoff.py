@@ -30,7 +30,8 @@ from services.a2ui_pages.document import dashboard_surface_id
 from services.dashboards.checks import checked_version
 from services.dashboards.telemetry.alert_handoff import (
     build_alert_handoff_payload,
-    dispatch_alert_transition,
+    deliver_alert_notifications_own_session,
+    execute_alert_transition_db,
     open_or_reuse_alert_task,
     open_or_reuse_war_room_incident,
 )
@@ -185,7 +186,7 @@ def test_war_room_creator_fails_closed_when_approving_manager_revoked_on_enterpr
     assert fv.alert_active_room_id is None
 
 
-def test_dispatch_alert_transition_notifies_and_creates_task(db, monkeypatch):
+def test_a_fired_alert_creates_its_task_and_notifies_on_a_session_of_its_own(db, monkeypatch):
     ws = h.workspace(db)
     caller = _caller(db, ws, "owner")
     dash, feed, fv = _seed(db, ws, caller, on_fire="create_task")
@@ -194,16 +195,26 @@ def test_dispatch_alert_transition_notifies_and_creates_task(db, monkeypatch):
     dispatched = []
 
     async def _fake_dispatch(self, **kwargs):
-        dispatched.append(kwargs)
+        dispatched.append((self.db, kwargs))
         return []
 
     monkeypatch.setattr("core.services.notification_dispatcher.NotificationDispatcher.dispatch", _fake_dispatch)
     tr = AlertTransition(kind="fired", rule=rule, observed=0.33, starts_at=now, at=now)
-    res = asyncio.run(dispatch_alert_transition(db, transition=tr, dashboard=dash, feed_row=fv))
+    # The two steps the telemetry tick runs: the handoff in the database, then its notice on the event loop.
+    res, spec = execute_alert_transition_db(db, transition=tr, dashboard=dash, feed_row=fv)
     assert res is not None and res.kind == "board_task" and res.task_id is not None
-    assert len(dispatched) == 1
-    assert dispatched[0]["event_type"] == "dashboard_alert_fired"
-    assert dispatched[0]["link_type"] == "dashboard"
+    assert dispatched == []
+
+    closed = []
+    notice_session = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: notice_session)
+    asyncio.run(deliver_alert_notifications_own_session(spec))
+
+    [(used, sent)] = dispatched
+    assert used is notice_session and closed == [True]
+    assert sent["event_type"] == "dashboard_alert_fired"
+    assert (sent["link_type"], sent["link_id"]) == ("dashboard", str(dash.id))
+    assert sent["user_id"] == caller.user_id
 
 
 def test_investigate_endpoint_enforces_rbac_audience_and_no_key(db, monkeypatch):

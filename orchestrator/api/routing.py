@@ -47,39 +47,6 @@ class CreateRuleRequest(BaseModel):
     priority: int = 0
 
 
-class RuleResponse(BaseModel):
-    id: int
-    workspace_id: UUID
-    source_pattern: Optional[str]
-    intent_keywords: List[str]
-    target_agent_id: Optional[int]
-    target_workflow_id: Optional[int]
-    priority: int
-    is_active: bool
-    created_at: str
-
-    class Config:
-        from_attributes = True
-
-
-class DecisionResponse(BaseModel):
-    id: int
-    request_id: UUID
-    envelope_hash: str
-    source: str
-    route_type: str
-    agent_id: Optional[int]
-    workflow_id: Optional[int]
-    confidence: float
-    cached: bool
-    was_corrected: bool
-    corrected_agent_id: Optional[int]
-    created_at: str
-
-    class Config:
-        from_attributes = True
-
-
 class CorrectionRequest(BaseModel):
     request_id: UUID
     correct_agent_id: int

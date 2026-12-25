@@ -53,7 +53,7 @@ graph TD
     subgraph "CodeEntitySpace" ["Code Entity Space (SQLAlchemy Models)"]
         ModelAgent["Agent (owner_type='marketplace')"]
         ModelRecipe["WorkflowTemplate (owner_type='marketplace')"]
-        ModelTool["ComposioApp (via composio_apps_cache)"]
+        ModelTool["ComposioAppCache (composio_apps_cache)"]
         ModelSkill["Skill (workspace_id=None)"]
     end
 

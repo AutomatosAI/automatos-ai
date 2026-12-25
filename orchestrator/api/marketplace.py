@@ -640,13 +640,6 @@ def delete_marketplace_item(
 # mechanism (§8 trap).
 
 
-class PackageMemberOut(BaseModel):
-    type: str  # agent | tool | skill | plugin | playbook | llm
-    ref: Optional[str] = None
-    name: Optional[str] = None
-    description: Optional[str] = None
-
-
 class PackageOut(BaseModel):
     id: str
     slug: str

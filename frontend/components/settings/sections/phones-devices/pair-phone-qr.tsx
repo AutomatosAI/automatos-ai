@@ -40,8 +40,6 @@ export function encodePairingQr(payload: string): QrCode | null {
     return QrCode.encodeSegments(segments, QrCode.Ecc.MEDIUM, QrCode.MIN_VERSION, QrCode.MAX_VERSION, AUTO_MASK, KEEP_ECC_LEVEL)
   } catch (error) {
     if (!(error instanceof RangeError)) throw error
-    // console, as the rest of components/settings does: '@/lib/logger' resolves to the legacy CommonJS
-    // lib/logger.js under vitest (.js before .ts) and has no named `logger` there.
     console.warn(`The pairing link was not drawn as a QR code: ${error.message}`)
     return null
   }

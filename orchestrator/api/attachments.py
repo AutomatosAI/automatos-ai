@@ -59,15 +59,6 @@ class AttachmentResponse(BaseModel):
         )
 
 
-class AttachmentMetadata(BaseModel):
-    """Inline metadata for storing in JSONB columns."""
-
-    attachment_id: str
-    filename: str
-    mime: str
-    media_type: str
-
-
 @router.post("", response_model=AttachmentResponse, dependencies=[Depends(require_workspace_permission("documents:create"))])
 async def upload_attachment(
     file: UploadFile = File(...),

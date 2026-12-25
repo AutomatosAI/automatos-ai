@@ -778,11 +778,10 @@ jobs:
 
       # PRD-262 row #17: pybuild deletes the scipy subpackages no code path loads. In the
       # same image the kept ones import, every path by which the code reaches scipy runs
-      # (datasketch's MinHashLSH, graphify's dedup, the code graph's pagerank, the
-      # Knowledge Graph's Leiden chain), and none of it loads a
-      # deleted subpackage or graphify.extract (scripts/ci/image_scipy.py). Same
-      # conditions as the step above; test.yml's prod-image-parity runs it on the Railway
-      # build.
+      # (graphify's dedup, the code graph's pagerank and the Knowledge Graph's Leiden
+      # chain), and none of it loads a deleted subpackage or graphify.extract
+      # (scripts/ci/image_scipy.py). Same conditions as the step above; test.yml's
+      # prod-image-parity runs it on the Railway build.
       - name: scipy keeps what the code reaches, and it runs
         if: ${{ !cancelled() && matrix.name == 'api' && steps.build.outcome == 'success' }}
         env:

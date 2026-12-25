@@ -2,8 +2,8 @@
  * PRD-277 US-503 — the web app's own server routes, in enterprise, call the API as the browser's
  * person by forwarding the session cookie, and nothing else that identifies anyone.
  *
- * A route handler (chat, workflow stream, theme files) and the root layout's theme boot run on the
- * web app's server, so the browser's cookie reaches them, not the API. They pass on:
+ * A route handler (chat, theme files) and the root layout's theme boot run on the web app's
+ * server, so the browser's cookie reaches them, not the API. They pass on:
  *
  *   - the session cookie alone, rebuilt as `<name>=<value>` (never the browser's other cookies);
  *   - for a request that changes something, the cross-site header and the browser's Origin, so the

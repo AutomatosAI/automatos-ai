@@ -17,7 +17,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/settings/sections/api-keys/api-keys-section.tsx](frontend/components/settings/sections/api-keys/api-keys-section.tsx)
 - [frontend/components/settings/sections/notifications/notifications-section.tsx](frontend/components/settings/sections/notifications/notifications-section.tsx)
 - [frontend/hooks/use-skills-api.ts](frontend/hooks/use-skills-api.ts)
-- [frontend/stores/index.ts](frontend/stores/index.ts)
 - [orchestrator/alembic/versions/prd195_drop_authz_fossil_tables.py](orchestrator/alembic/versions/prd195_drop_authz_fossil_tables.py)
 - [orchestrator/api/admin_plugins.py](orchestrator/api/admin_plugins.py)
 - [orchestrator/api/agent_plugins.py](orchestrator/api/agent_plugins.py)

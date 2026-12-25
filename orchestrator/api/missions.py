@@ -189,34 +189,6 @@ class MissionRejectRequest(BaseModel):
 # PRD-163 S5/Q53: MissionReviewRequest removed with the retired human-review surface.
 
 
-class TaskResponse(BaseModel):
-    id: str
-    title: str
-    description: Optional[str] = None
-    task_type: Optional[str] = None
-    sequence_number: int
-    agent_role: Optional[str] = None
-    state: str
-    state_type: str
-    assigned_agent_id: Optional[int] = None
-    depends_on: List[str] = Field(default_factory=list)  # PRD-163 S5: real DAG edges
-    attempt_number: int = 0
-    tokens_used: int = 0
-    estimated_tokens: int = 4000
-    complexity: Optional[str] = None
-    parallel_group: Optional[str] = None
-    failure_reason_code: Optional[str] = None
-    failure_detail: Optional[str] = None
-    output_excerpt: Optional[str] = None
-    output: Optional[str] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True
-
-
 class EventResponse(BaseModel):
     id: str
     event_type: str
@@ -232,51 +204,6 @@ class EventResponse(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-class MissionResponse(BaseModel):
-    id: str
-    workspace_id: str
-    goal: str
-    state: str
-    state_type: str
-    plan: Optional[Dict[str, Any]] = None
-    config: Optional[Dict[str, Any]] = None
-    output_summary: Optional[Dict[str, Any]] = None
-    token_budget_estimate: Optional[int] = None
-    tokens_used: int = 0
-    max_retries: int = 3
-    max_concurrent: int = 1
-    replan_count: int = 0
-    complexity_tier: Optional[str] = None
-    parallel_groups: List[str] = []
-    has_synthesis_tasks: bool = False
-    created_by: str
-    stop_reason: Optional[str] = None
-    stop_detail: Optional[str] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
-    # PRD-268 §6.11.1 (services/proactive/display_state.py mission_status)
-    display_state: Optional[str] = None
-    next_step: Optional[str] = None
-    retry: Optional[str] = None
-
-    class Config:
-        from_attributes = True
-
-
-class MissionDetailResponse(MissionResponse):
-    tasks: List[TaskResponse] = []
-    recent_events: List[EventResponse] = []
-
-
-class MissionListResponse(BaseModel):
-    missions: List[MissionResponse]
-    total: int
-    limit: int
-    offset: int
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +269,7 @@ def _task_progress(tasks: List[OrchestrationTask]) -> dict:
 
 
 def _task_to_response(task: OrchestrationTask, depends_on: Optional[List[str]] = None) -> dict:
-    """Convert an OrchestrationTask ORM object to a TaskResponse dict.
+    """Convert an OrchestrationTask ORM object to the dict the API answers with.
 
     ``depends_on`` (PRD-163 S5) carries the task's real dependency edges so the
     DAG canvas can render them.

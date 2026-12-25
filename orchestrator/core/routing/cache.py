@@ -2,8 +2,7 @@
 Routing cache with TTL and workspace scoping (PRD-50: US-002).
 
 Redis-backed cache for routing decisions keyed by (workspace_id, hash(content + source)).
-Uses the existing RedisClient infrastructure (core.redis.client) with key prefixes
-following the DatabaseCacheService pattern.
+Uses the existing RedisClient infrastructure (core.redis.client) with key prefixes.
 
 Falls back gracefully to cache-miss behaviour when Redis is unavailable.
 """
@@ -20,7 +19,7 @@ from core.models.routing import ChannelSource, RoutingDecision
 
 logger = logging.getLogger(__name__)
 
-# Key prefixes (consistent with db:schema:, db:query:, etc.)
+# Key prefixes
 _PREFIX_DECISION = "routing:decision:"
 _PREFIX_CORRECTION = "routing:corr:"
 _PREFIX_STATS = "routing:stats:"

@@ -22,7 +22,7 @@ The following files were used as context for generating this wiki page:
 This page covers Redis configuration for caching, real-time pub/sub messaging, and task orchestration in Automatos AI. Redis is an **optional service**; the system is designed to enter a degraded state rather than crashing if Redis is unavailable [orchestrator/core/redis/client.py:153-154](). It serves as the high-speed backbone for transient state and real-time telemetry across the distributed architecture.
 
 **Redis Use Cases in Automatos AI:**
-*   **Real-time workflow updates**: Pub/Sub channels stream execution progress to WebSocket clients [orchestrator/core/redis/client.py:2-4]().
+*   **Real-time canvas events**: A Pub/Sub channel per workspace carries session events to the browser over SSE [orchestrator/api/workspace_files.py]().
 *   **Task Queues**: ARQ-style Redis queues for the `WorkspaceWorker` to consume agent tasks [docker-compose.yml:178-182]().
 *   **Session & Cache Storage**: Centralized store for transient data across distributed backend workers [docker-compose.yml:46-47]().
 *   **Heartbeat Service**: Supports `APScheduler` with a Redis job store for proactive agent checks [orchestrator/requirements.in:37-38]().
@@ -112,36 +112,34 @@ Sources: [docker-compose.yml:48-74]()
 
 ## Pub/Sub Architecture
 
-Automatos AI uses Redis Pub/Sub to provide low-latency updates for long-running agent workflows.
+Automatos AI uses Redis Pub/Sub for live updates. The canvas session panel and its file tree are fed this way: events are published on the workspace's channel, and the API passes them to the browser as Server-Sent Events.
 
 ### Channel Naming Convention
-Channels are dynamically scoped to prevent cross-workflow message leakage:
-`workflow:{workflow_id}:execution:{execution_id}` [orchestrator/core/redis/client.py:110-110]().
+The canvas channel is scoped to one workspace:
+`workspace:ws:{workspace_id}:canvas:events` [orchestrator/api/workspace_files.py]().
 
 ### Implementation Details
-The `RedisClient` provides both synchronous and asynchronous interfaces to handle different parts of the FastAPI lifecycle.
+The `RedisClient` publishes synchronously and subscribes asynchronously. The workspace worker publishes its events with its own Redis connection.
 
 **Real-Time Data Flow: Code Entity Space**
 
 ```mermaid
 sequenceDiagram
-    participant RE as "RecipeExecutionEngine"
-    participant RC as "RedisClient.publish()"
+    participant Pub as "Workspace worker / CLI host service"
     participant RPub as "Redis PubSub Channel"
-    participant WS as "FastAPI WebSocket Endpoint"
-    participant FE as "Frontend /api/chat Stream"
+    participant SSE as "GET /api/workspaces/{workspace_id}/canvas/events"
+    participant FE as "Canvas session panel"
 
-    RE->>RC: publish_workflow_event(event_type="subtask_update")
-    RC->>RPub: redis_client.publish(channel, json_payload)
-    Note over RPub: "workflow:123:execution:456"
-    RPub-->>WS: aioredis.pubsub.get_message()
-    WS->>FE: SSE / WebSocket Data Frame
+    Pub->>RPub: publish(channel, json_event)
+    Note over RPub: "workspace:ws:{workspace_id}:canvas:events"
+    RPub-->>SSE: pubsub.get_message()
+    SSE->>FE: SSE data frame
 ```
 
-*   **`get_async_pubsub`**: Used by WebSocket endpoints for non-blocking message delivery via `aioredis` [orchestrator/core/redis/client.py:48-64]().
-*   **`publish_workflow_event`**: A high-level helper that wraps event data into a standardized JSON structure including `execution_id` and `workflow_id` [orchestrator/core/redis/client.py:91-119]().
+*   **`publish`**: Serialises a message and publishes it on a channel. The CLI host service uses it for canvas events [orchestrator/core/redis/client.py](), [orchestrator/services/cli_host_service.py]().
+*   **`get_async_pubsub`**: Used by the canvas SSE route for non-blocking message delivery via `aioredis` [orchestrator/core/redis/client.py](), [orchestrator/api/workspace_files.py]().
 
-Sources: [orchestrator/core/redis/client.py:48-120]()
+Sources: [orchestrator/core/redis/client.py](), [orchestrator/api/workspace_files.py](), [services/workspace-worker/worker_routes_canvas.py]()
 
 ---
 

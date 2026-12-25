@@ -175,7 +175,7 @@ flowchart TD
     LLM["/api/analytics/llm/summary"]
     Projections["/api/analytics/llm/projections"]
     Workflow["apiClient.getWorkflowStatsDashboard()"]
-    Documents["apiClient.getAnalyticsOverview()"]
+    Documents["GET /api/documents/analytics (readDocumentTotals())"]
     Missions["/api/missions/stats"]
     PromiseAll["Promise.all with safeRequest"]
     Result["Overview summary object"]

@@ -49,9 +49,6 @@ _GONE_FILES = (
 # they do NOT collide with live code that shares a word:
 #   - ``core.llm.clients.anthropic_client`` (LIVE provider) does NOT contain
 #     ``api.anthropic_client``.
-#   - The tool_registry docstring prose says CamelCase ``GlobalFunctionRegistry``;
-#     the snake-case module token ``global_function_registry`` (case-sensitive)
-#     does not match it.
 #   - ``rerank_manager`` (kept) is not listed.
 _GONE_TOKENS = (
     "core.llm.function_executor",

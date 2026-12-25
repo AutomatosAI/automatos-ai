@@ -27,7 +27,7 @@ TEST_YML = yaml.safe_load((ROOT / ".github" / "workflows" / "test.yml").read_tex
 CHECK = "node scripts/check-public-assets.js"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 LOGO_MAX_PX = 128
-# Names the backend seed and lib/logo-service.ts reach that were not images before US-049.
+# Names the backend seed reaches that were not images before US-049.
 WERE_NOT_IMAGES = ("Microsoft.png", "Nginx.png", "Sentry.png")
 
 

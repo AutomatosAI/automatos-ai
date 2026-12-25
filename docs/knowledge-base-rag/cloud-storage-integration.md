@@ -24,7 +24,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/rag/ingestion/coverage.py](orchestrator/modules/rag/ingestion/coverage.py)
 - [orchestrator/modules/rag/services/cloud_file_downloader.py](orchestrator/modules/rag/services/cloud_file_downloader.py)
 - [orchestrator/modules/rag/services/cloud_sync_service.py](orchestrator/modules/rag/services/cloud_sync_service.py)
-- [orchestrator/services/composio_api_service.py](orchestrator/services/composio_api_service.py)
 - [orchestrator/services/document_versions.py](orchestrator/services/document_versions.py)
 - [orchestrator/tests/test_f072_cloud_download_receipt.py](orchestrator/tests/test_f072_cloud_download_receipt.py)
 - [orchestrator/tests/test_f087_same_name_upload_replaces.py](orchestrator/tests/test_f087_same_name_upload_replaces.py)

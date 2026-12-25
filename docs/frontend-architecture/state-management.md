@@ -66,7 +66,7 @@ graph TB
 
     subgraph "Server State Layer (React Query Hooks)"
         AgentHooks["useAgents / useAgent<br/>(Agent Registry)"]
-        DocHooks["useDocuments / useDocument<br/>(RAG Knowledge)"]
+        DocHooks["useDocuments<br/>(RAG Knowledge)"]
         AnalyticsHooks["useUnifiedAnalytics<br/>(Usage & Cost)"]
         Cache["Query Cache<br/>(staleTime: 60s)"]
     end

@@ -1,7 +1,7 @@
 """F105 (4 Nov): a document search the web app tracks is saved, with its results count.
 
 Found while sweeping the routers: ``POST /api/documents/analytics/track`` never saved
-anything. The web app (``useTrackSearchQuery``) posts a JSON body with ``event_type``,
+anything. The web app posted a JSON body with ``event_type``,
 ``query`` and ``results_count``, but the route read query parameters, so every call
 answered 422. And its save read an undefined ``results_count``: the NameError fell into
 the log-only fallback, so no row was ever written. The route now takes the body the web

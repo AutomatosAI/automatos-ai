@@ -4,7 +4,7 @@ A tiny stateless helper that wires the NL2SQL surface to the W3-S1
 ``emit_primitive_finding`` writer. Lives in its own module so the
 ``DatabaseKnowledgeService`` file stays focused and the tests can verify
 the contract without dragging the full ``modules.nl2sql`` import surface
-(sqlparse, RAG, intelligence, benchmarks, etc).
+(RAG, intelligence, benchmarks, etc).
 
 Honest signal rules — match the W3-S6 (chat) / W3-S8 (rag) wrappers:
 

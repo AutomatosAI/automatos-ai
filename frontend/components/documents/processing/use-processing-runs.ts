@@ -37,7 +37,6 @@ export function useProcessingRuns(onRefreshDocuments?: () => Promise<unknown>): 
 
   const start = async (documentId: number) => {
     try {
-      // As text: the hook starts one document only when it is given text, and anything else starts none.
       await startProcessing.mutateAsync(String(documentId))
     } catch {
       // useStartProcessing has logged the error and shown the person its message

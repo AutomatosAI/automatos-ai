@@ -7,7 +7,6 @@ failed check reports never carry the exception text.
 """
 from __future__ import annotations
 
-import importlib
 import logging
 import time
 from datetime import datetime
@@ -82,7 +81,6 @@ def _document_processor(db: Session) -> Probe:
         from modules.rag import get_rag_service
 
         start = time.time()
-        importlib.import_module("consumers.document_processor")
         get_rag_service()
         doc_count = db.query(Document).count()
         return HEALTHY, {"status": "operational", "latency_ms": _elapsed_ms(start),

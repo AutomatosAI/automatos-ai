@@ -2,11 +2,9 @@
 
 One source of truth for "what does a call on model X cost". Reads the DB price
 registry (``llm_models`` via :class:`core.llm.model_registry.ModelRegistry`) —
-the model-aware table that already exists but sat unused while four hardcoded
-price maps (``manager._MODEL_COST_MAP``, ``logging_utils.TOKEN_COSTS``,
-``model_usage_tracker`` fallbacks, seed data) costed the same call four
-different, model-blind ways. The budget admission gate (F086) prices against
-this so it approves/blocks on the *right* dollars.
+the model-aware table — and not a hardcoded price map, which costs a call
+model-blind. The budget admission gate (F086) prices against this so it
+approves/blocks on the *right* dollars.
 
 Kept dependency-light: SQLAlchemy is imported lazily inside the function so this
 module loads in the stdlib-only unit-test env. Pass a live ``db`` to get real

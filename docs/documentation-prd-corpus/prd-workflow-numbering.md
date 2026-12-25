@@ -17,7 +17,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/__init__.py](orchestrator/modules/__init__.py)
 - [orchestrator/modules/tools/__init__.py](orchestrator/modules/tools/__init__.py)
 - [orchestrator/scripts/prd_parity.py](orchestrator/scripts/prd_parity.py)
-- [orchestrator/services/tool_manifest_service.py](orchestrator/services/tool_manifest_service.py)
 - [orchestrator/tests/test_prd184_us001_learning_evaluation_deleted.py](orchestrator/tests/test_prd184_us001_learning_evaluation_deleted.py)
 - [orchestrator/tests/test_prd184_us003_exec_planning_deleted.py](orchestrator/tests/test_prd184_us003_exec_planning_deleted.py)
 - [orchestrator/tests/test_prd184_us004_tools_concurrency_deleted.py](orchestrator/tests/test_prd184_us004_tools_concurrency_deleted.py)

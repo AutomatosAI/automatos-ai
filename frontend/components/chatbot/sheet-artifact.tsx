@@ -6,18 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from 'sonner'
 import { MarkdownView } from '@/components/shared/markdown-view'
-
-interface PandasAIChart {
-  filename: string
-  mime_type: string
-  base64: string
-}
-
-interface PandasAIInsight {
-  summary?: string
-  charts?: PandasAIChart[]
-  error?: string
-}
+import type { PandasAIInsight } from '@/types/chat'
+import { PandasAICharts } from './pandas-ai-charts'
 
 export interface SheetArtifactProps {
   content?: string
@@ -212,43 +202,7 @@ export function SheetArtifact({ content, metadata }: SheetArtifactProps) {
       )}
 
       {/* PandasAI charts */}
-      {pandasAI?.charts && pandasAI.charts.length > 0 && (
-        <div className="space-y-4">
-          <h4 className="text-sm font-semibold text-foreground/90 uppercase tracking-wide">
-            Charts
-          </h4>
-          <div className="grid gap-4 md:grid-cols-2">
-            {pandasAI.charts.map((chart, idx) => (
-              <div
-                key={`${chart.filename}-${idx}`}
-                className="rounded-lg border border-gray-800/60 bg-background/40 p-4 flex flex-col items-center gap-3"
-              >
-                <img
-                  src={`data:${chart.mime_type};base64,${chart.base64}`}
-                  alt={chart.filename}
-                  className="rounded-md border border-gray-800/40 max-h-72 w-full object-contain"
-                />
-                <div className="flex w-full items-center justify-between text-xs text-muted-foreground">
-                  <span className="truncate">{chart.filename}</span>
-                  <button
-                    className="rounded border border-border/60 px-2 py-1 text-[11px] uppercase tracking-wide text-foreground/90 hover:border-primary/60 hover:text-primary/80"
-                    onClick={() => {
-                      const link = document.createElement('a')
-                      link.href = `data:${chart.mime_type};base64,${chart.base64}`
-                      link.download = chart.filename
-                      document.body.appendChild(link)
-                      link.click()
-                      document.body.removeChild(link)
-                    }}
-                  >
-                    Download
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {pandasAI?.charts && pandasAI.charts.length > 0 && <PandasAICharts charts={pandasAI.charts} />}
 
       {pandasAI?.error && (
         <div className="text-sm text-destructive">PandasAI warning: {pandasAI.error}</div>

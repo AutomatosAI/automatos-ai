@@ -1222,7 +1222,7 @@ async def serve_export(file_path: str, ctx = Depends(require_super_admin)):
     return FileResponse(requested)
 
 # WebSocket endpoint removed - using AI SDK SSE streaming instead
-# See consumers/workflows/streaming.py and consumers/chatbot/streaming.py
+# See consumers/chatbot/streaming.py
 
 # Readiness probe (PRD-262 US-034, PRD-282 US-201). GET /health answers once the
 # lifespan's core is done; the rest of the boot runs in the background, and this

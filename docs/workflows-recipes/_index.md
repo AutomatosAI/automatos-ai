@@ -46,7 +46,6 @@ This parent page maps the system’s main areas; implementation details belong i
 | [Scheduling & Triggers](#6.4) | Manual, cron, and webhook starts |
 | [Recipe Memory & Learning](#6.5) | Memory, pattern extraction, and learning feedback |
 | [Recipe Scratchpad](#6.6) | Structured data shared between steps |
-| [Workflow Pipeline Architecture](#6.7) | Legacy and dynamic workflow execution approaches |
 | [Workflow API Reference](#6.8) | Workflow and recipe API details |
 | [Step Outcomes, Redo & Lessons](#6.9) | Outcomes, redo, and lessons carried between steps |
 
@@ -188,16 +187,6 @@ The executor documentation describes `RecipeScratchpad` as the mechanism for int
 For details, see [Recipe Scratchpad](#6.6).
 
 Sources: [orchestrator/api/recipe_executor.py:14-16]().
-
----
-
-## 6.7 Workflow Pipeline Architecture
-
-The direct recipe executor explicitly distinguishes its step-by-step path from the 9-stage pipeline it bypasses [orchestrator/api/recipe_executor.py:5-7]().
-
-For details, see [Workflow Pipeline Architecture](#6.7).
-
-Sources: [orchestrator/api/recipe_executor.py:5-7]().
 
 ---
 

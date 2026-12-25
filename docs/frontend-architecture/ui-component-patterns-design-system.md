@@ -25,7 +25,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/config/iconRegistry.json](frontend/config/iconRegistry.json)
 - [frontend/hooks/use-studio-theme.ts](frontend/hooks/use-studio-theme.ts)
 - [frontend/hooks/use-system-config-api.ts](frontend/hooks/use-system-config-api.ts)
-- [frontend/lib/design-utils.ts](frontend/lib/design-utils.ts)
 - [frontend/lib/glossary.ts](frontend/lib/glossary.ts)
 - [frontend/public/assets/icons/connection-integration-plugin.svg](frontend/public/assets/icons/connection-integration-plugin.svg)
 - [frontend/public/assets/icons/recipe-cooking.svg](frontend/public/assets/icons/recipe-cooking.svg)
@@ -80,7 +79,6 @@ The frontend uses a library of shared components to ensure consistency. These co
 | `PremiumIcon` | Dynamic SVG icon rendering | Renders icons from the icon registry, supporting different styles and fallbacks [frontend/components/shared/premium-icon.tsx:23-55]() |
 | `IconSelector` | UI for choosing icons | Provides search and preview for `PremiumIcon`s [frontend/components/shared/icon-selector.tsx:34-43]() |
 | `EmptyState` | Placeholder for empty data | Provides a consistent UI for when no data is available [frontend/components/shared/empty-state.tsx:1-30]() |
-| `ItemCard` | Generic display card | Used for marketplace items, agents, etc. [frontend/components/marketplace/WidgetCard.tsx:1-100]() |
 
 ### Implementation Pattern: PageHeader
 The `PageHeader` component adapts to the active theme. In the **Studio** theme, it renders a serif headline with an optional mono uppercase `eyebrow` [frontend/components/shared/page-header.tsx:34-37](). It uses Framer Motion to animate into view with a `y: 20` offset [frontend/components/shared/page-header.tsx:48-51]().

@@ -92,36 +92,6 @@ class RedisClient:
             if redis_client:
                 redis_client.close()
 
-    def publish_workflow_event(
-        self,
-        workflow_id: int,
-        execution_id: int,
-        event_type: str,
-        data: Dict[str, Any]
-    ) -> bool:
-        """
-        Publish a workflow execution event
-        
-        Args:
-            workflow_id: Workflow ID
-            execution_id: Execution ID
-            event_type: Event type (e.g., 'execution_started', 'subtask_execution_update')
-            data: Event data
-            
-        Returns:
-            True if successful, False otherwise
-        """
-        channel = f"workflow:{workflow_id}:execution:{execution_id}"
-        message = {
-            "type": event_type,
-            "data": {
-                "execution_id": execution_id,
-                "workflow_id": workflow_id,
-                **data
-            }
-        }
-        return self.publish(channel, message)
-
     def test_connection(self) -> bool:
         """Test Redis connection"""
         redis_client = None

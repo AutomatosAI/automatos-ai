@@ -16,7 +16,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/widgets/WidgetWrapper.tsx](frontend/components/widgets/WidgetWrapper.tsx)
 - [frontend/components/widgets/__tests__/registration-manifest.test.ts](frontend/components/widgets/__tests__/registration-manifest.test.ts)
 - [frontend/components/widgets/registry.ts](frontend/components/widgets/registry.ts)
-- [frontend/stores/index.ts](frontend/stores/index.ts)
 - [frontend/stores/workspace-store.ts](frontend/stores/workspace-store.ts)
 - [orchestrator/alembic/versions/prd136_collapse_llm_tiers.py](orchestrator/alembic/versions/prd136_collapse_llm_tiers.py)
 - [orchestrator/alembic/versions/prd181_s2_approval_grants.py](orchestrator/alembic/versions/prd181_s2_approval_grants.py)

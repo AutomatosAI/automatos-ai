@@ -62,15 +62,6 @@ class EnableSkillBody(BaseModel):
     skill_id: int = Field(..., description="ID of the marketplace skill to enable")
 
 
-class ScannerFinding(BaseModel):
-    """A single security finding surfaced to the UI."""
-    type: str
-    severity: str
-    line: int
-    description: str
-    matched_text: str
-
-
 class CreateSkillBody(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     content: str = Field(..., min_length=1, description="SKILL.md content (frontmatter + body)")

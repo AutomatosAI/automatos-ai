@@ -40,7 +40,7 @@ from config import config
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.bedrock_client import BedrockProvider
 from core.llm.key_resolver import ResolvedKey, with_workload_identity
-from modules.agents.factory.agent_factory import AgentFactory, ModelConfiguration
+from modules.agents.factory.agent_factory import AgentFactory
 
 NOVA = "amazon.nova-pro-v1:0"
 # AWS's documented example keys: the chain's (the install's role) and a workspace's own.
@@ -103,7 +103,7 @@ def _bedrock_config(**fields) -> LLMConfig:
     return LLMConfig(provider=LLMProvider.AWS_BEDROCK, model=NOVA, base_url="eu-west-1", **fields)
 
 
-def _factory(monkeypatch, resolved=None) -> tuple:
+def _factory(monkeypatch, resolved=None) -> AgentFactory:
     """A factory whose managers are captured; ``resolved`` replaces the key lookup when given."""
     factory = AgentFactory(db_session=MagicMock())
     monkeypatch.setattr(factory, "_platform_unfunded", lambda _ws: None)
@@ -114,6 +114,12 @@ def _factory(monkeypatch, resolved=None) -> tuple:
         monkeypatch.setattr(factory, "_resolve_api_key", _resolve)
     monkeypatch.setattr(factory_mod, "LLMManager", lambda config, **_kw: SimpleNamespace(config=config))
     return factory
+
+
+def _activated(factory: AgentFactory, name: str, workspace=None) -> tuple:
+    """An agent on ``name`` activated for ``workspace``: its manager, key and provider."""
+    return asyncio.run(factory._activation_llm_manager(
+        {"provider": name, "model": NOVA}, SimpleNamespace(name="agent"), 1, workspace))
 
 
 def _refused_without_a_client(monkeypatch, llm_config: LLMConfig, match: str) -> None:
@@ -136,7 +142,7 @@ def _workspace_key() -> ResolvedKey:
 def test_on_an_agents_platform_route_signs_with_the_role_and_only_because_of_the_signal(monkeypatch):
     _identity(monkeypatch, True)
     factory = _factory(monkeypatch)
-    manager, resolved = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent"))
+    manager, resolved, _ = _activated(factory, "bedrock")
 
     assert resolved.source == "workload_identity" and manager.config.workload_identity is True
     assert _signed_by(manager.config) == ROLE_KEY_ID
@@ -147,8 +153,7 @@ def test_on_an_agents_platform_route_signs_with_the_role_and_only_because_of_the
 def test_on_the_activation_path_carries_the_signal(monkeypatch):
     _identity(monkeypatch, True)
     factory = _factory(monkeypatch)
-    manager, resolved, provider = asyncio.run(factory._activation_llm_manager(
-        {"provider": "aws_bedrock", "model": NOVA}, SimpleNamespace(name="agent"), 1, None))
+    manager, resolved, provider = _activated(factory, "aws_bedrock")
 
     assert (provider, resolved.source, manager.config.workload_identity) == ("aws_bedrock", "workload_identity", True)
     assert _signed_by(dataclasses.replace(manager.config, base_url="eu-west-1")) == ROLE_KEY_ID
@@ -192,25 +197,15 @@ def test_on_a_key_with_its_secret_signs_with_that_key_not_the_role(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_on_a_workspaces_key_id_alone_is_refused_on_the_creation_path(monkeypatch):
+@pytest.mark.parametrize("name", ["bedrock", "aws_bedrock"])
+def test_on_a_workspaces_key_id_alone_is_refused(monkeypatch, name):
     _identity(monkeypatch, True)
     monkeypatch.setattr(config, "AWS_SECRET_ACCESS_KEY", SERVER_SECRET)  # even if one were present
     factory = _factory(monkeypatch, resolved=_workspace_key())
 
-    manager, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent", "ws-1"))
+    manager, resolved, _ = _activated(factory, name, "ws-1")
 
     assert manager.config.secret_key is None, "the server's secret never sits beside a workspace's key"
-    assert manager.config.workload_identity is False
-    _refused_without_a_client(monkeypatch, manager.config, "without its secret")
-
-
-def test_on_a_workspaces_key_id_alone_is_refused_on_the_activation_path(monkeypatch):
-    _identity(monkeypatch, True)
-    factory = _factory(monkeypatch, resolved=_workspace_key())
-
-    manager, resolved, _ = asyncio.run(factory._activation_llm_manager(
-        {"provider": "aws_bedrock", "model": NOVA}, SimpleNamespace(name="agent"), 1, "ws-1"))
-
     assert resolved.is_byok and manager.config.workload_identity is False
     _refused_without_a_client(monkeypatch, manager.config, "without its secret")
 
@@ -251,13 +246,14 @@ def test_off_with_environment_credentials_off_a_chat_client_never_reaches_the_ch
     _refused_without_a_client(monkeypatch, _bedrock_config(**fields), match)
 
 
-def test_off_the_creation_path_builds_bedrock_configs_as_on_main(monkeypatch):
+def test_off_a_workspaces_key_never_receives_the_servers_secret(monkeypatch):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "AWS_SECRET_ACCESS_KEY", SERVER_SECRET)
     factory = _factory(monkeypatch, resolved=_workspace_key())
 
-    manager, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent", "ws-1"))
+    manager, _, provider = _activated(factory, "aws_bedrock", "ws-1")
 
     # #1173: a workspace's own key never receives the server's AWS_SECRET_ACCESS_KEY, even with WI off.
+    assert (provider, manager.config.provider) == ("aws_bedrock", LLMProvider.AWS_BEDROCK)
     assert (manager.config.api_key, manager.config.secret_key) == (OWN_KEY_ID, None)
-    assert (manager.config.base_url, manager.config.workload_identity) == ("eu-west-1", False)
+    assert manager.config.workload_identity is False

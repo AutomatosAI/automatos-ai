@@ -39,15 +39,6 @@ class RAGFeedbackRequest(BaseModel):
     execution_time_ms: Optional[float] = None
 
 
-class FeedbackStatsResponse(BaseModel):
-    total_feedback: int = 0
-    avg_rating: Optional[float] = None
-    thumbs_up_pct: float = 0.0
-    thumbs_down_pct: float = 0.0
-    correction_count: int = 0
-    time_range: str = "7d"
-
-
 # --- Endpoints ---
 
 @router.post("", dependencies=[Depends(require_workspace_permission("agents:execute"))])

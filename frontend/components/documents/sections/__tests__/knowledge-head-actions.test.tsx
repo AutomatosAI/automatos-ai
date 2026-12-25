@@ -8,9 +8,10 @@ import { KB_SECTIONS, type KbSection } from '@/lib/documents/sections'
 
 const toastError = vi.hoisted(() => vi.fn())
 const toastSuccess = vi.hoisted(() => vi.fn())
+const importBusinessGraph = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: { error: toastError, success: toastSuccess } }))
 vi.mock('@/lib/api-client', () => {
-  const client = { getAuthHeaders: async () => ({}), getBaseUrl: () => 'https://api.example.com' }
+  const client = { importBusinessGraph }
   return { default: client, apiClient: client }
 })
 
@@ -39,11 +40,11 @@ const chooseGraph = (name: string) =>
 beforeEach(() => {
   toastError.mockReset()
   toastSuccess.mockReset()
+  importBusinessGraph.mockReset().mockResolvedValue({ meta: { node_count: 1204, edge_count: 3 } })
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
 afterEach(() => {
   cleanup()
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -81,51 +82,43 @@ describe('the one main button', () => {
 
 describe('Import graph', () => {
   const answer = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
-  const mergeSent = (send: ReturnType<typeof vi.fn>) => (send.mock.calls[0][1].body as FormData).get('merge')
-  const imported = () => vi.fn().mockResolvedValue({ ok: true, json: async () => ({ meta: { node_count: 1204, edge_count: 3 } }) })
+  /** The client's own error: the server's answer, when it gave one, is its `body`. */
+  const refusedWith = (body?: unknown) => Object.assign(new Error('Bad Request'), { status: 400, body })
 
   it('asks before it replaces the graph; Cancel sends nothing', async () => {
-    const send = imported()
-    vi.stubGlobal('fetch', send)
     renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
     expect(screen.getByRole('alertdialog', { name: 'Import graph.json?' })).toHaveTextContent('It replaces the Knowledge Graph your agents search.')
     await answer('Cancel')
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(send).not.toHaveBeenCalled()
+    expect(importBusinessGraph).not.toHaveBeenCalled()
   })
 
   it('sends the chosen file, says how large the graph is and reads the graph on screen again', async () => {
-    const send = imported()
-    vi.stubGlobal('fetch', send)
     const { reread } = renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
     await answer('Replace the graph')
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(send).toHaveBeenCalledWith('https://api.example.com/api/knowledge/graph/import', expect.objectContaining({ method: 'POST' }))
-    expect(mergeSent(send)).toBe('false')
+    expect(importBusinessGraph.mock.calls).toEqual([[expect.objectContaining({ name: 'graph.json' }), false]])
     expect(toastSuccess.mock.calls).toEqual([['Graph imported. The Knowledge Graph now has 1,204 nodes and 3 connections.']])
     expect(reread).toHaveBeenCalledWith({ queryKey: ['business-graph'] })
     expect(toastError).not.toHaveBeenCalled()
   })
 
   it('adds the file to the graph there is when the box is ticked', async () => {
-    const send = imported()
-    vi.stubGlobal('fetch', send)
     renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Keep the graph there is now, and add this one to it.' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent('It is added to the Knowledge Graph your agents search.')
     await answer('Add to the graph')
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(mergeSent(send)).toBe('true')
+    await waitFor(() => expect(importBusinessGraph.mock.calls).toEqual([[expect.objectContaining({ name: 'graph.json' }), true]]))
   })
 
   it.each([
     ["the server's reason", { detail: 'File too large (max 50MB)' }, 'File too large (max 50MB)'],
-    ['words of ours when it gave none', null, 'Could not import the graph. Check the file and try again.'],
+    ['words of ours when it gave none', undefined, 'Could not import the graph. Check the file and try again.'],
   ])('tells the person when it fails, with %s, and keeps the question open', async (_why, refusal, said) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => refusal }))
+    importBusinessGraph.mockRejectedValue(refusedWith(refusal))
     const { reread } = renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
     await answer('Replace the graph')
@@ -136,7 +129,7 @@ describe('Import graph', () => {
   })
 
   it('tells the person when the server could not be reached', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    importBusinessGraph.mockRejectedValue(new Error('offline'))
     renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
     await answer('Replace the graph')

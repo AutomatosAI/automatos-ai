@@ -74,7 +74,7 @@ graph TB
         
         AgentAPI["apiClient.getAgents()"]
         WorkflowAPI["apiClient.getWorkflowStatsDashboard()"]
-        DocsAPI["apiClient.getAnalyticsOverview()"]
+        DocsAPI["GET /api/documents/analytics (readDocumentTotals())"]
     end
     
     subgraph "Data Layer"

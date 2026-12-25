@@ -17,7 +17,7 @@ Usage:
     from modules.search.vector_store import get_vector_store
     from modules.rag import RAGService, SemanticChunker
     from modules.memory.unified_memory_service import get_unified_memory_service
-    from modules.agents import AgentService, AgentFactory
+    from modules.agents import AgentFactory
     from modules.tools import ToolRegistry, get_tools_for_agent
 """
 

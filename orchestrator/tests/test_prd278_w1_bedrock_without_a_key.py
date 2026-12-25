@@ -4,9 +4,9 @@ What treated a missing key as "provider not set up", above the client:
 
 * ``core.llm.key_resolver._platform_key`` ends at the env tier, and Bedrock's env
   key is ``AWS_ACCESS_KEY_ID`` (``core.llm.providers``, ``env_key``). No key → None.
-* The agent factory reads None as "not set up": the creation path reroutes to
-  OpenRouter or raises "No API key available"; the activation path, and the spoken
-  model, also take an empty ``api_key`` for none.
+* The agent factory reads None as "not set up" when it activates an agent, and
+  reroutes to OpenRouter; it, and the spoken model, also take an empty ``api_key``
+  for none.
 * The provider lists (``services.ai_providers``, the marketplace) offer a platform
   provider only when its env key is present.
 
@@ -43,7 +43,7 @@ from core.llm.key_resolver import (
     resolve_provider_key,
 )
 from core.llm.manager import LLMManager
-from modules.agents.factory.agent_factory import AgentFactory, ModelConfiguration
+from modules.agents.factory.agent_factory import AgentFactory
 from services import ai_providers, provider_access
 
 NOVA = "amazon.nova-pro-v1:0"
@@ -144,11 +144,11 @@ def test_off_after_an_own_key_lookup_error_nothing_resolves_as_today(monkeypatch
     assert resolve_provider_key(MagicMock(), "bedrock", workspace_id=WORKSPACE, agent_name="agent") is None
 
 
-def test_on_the_creation_path_after_an_own_key_lookup_error_finds_no_key(monkeypatch):
+def test_on_an_agent_after_an_own_key_lookup_error_finds_no_key(monkeypatch):
     _identity(monkeypatch, True)
     _own_key_lookup(monkeypatch, OwnKeyLookupFailed(provider="bedrock"))
     with pytest.raises(ValueError, match="No API key available for bedrock"):
-        asyncio.run(_factory(monkeypatch)._creation_key(ModelConfiguration("bedrock", NOVA), "agent", WORKSPACE))
+        asyncio.run(_factory(monkeypatch)._activation_key({"provider": "bedrock", "model": NOVA}, "agent", WORKSPACE))
 
 
 def test_a_lookup_that_raises_is_reported_as_a_failed_lookup_not_as_no_key():
@@ -158,11 +158,11 @@ def test_a_lookup_that_raises_is_reported_as_a_failed_lookup_not_as_no_key():
 
 
 # --------------------------------------------------------------------------- #
-# the agent factory: creation and activation
+# the agent factory: activation
 # --------------------------------------------------------------------------- #
 
 
-def test_on_the_creation_path_keeps_bedrock_and_builds_the_client_on_the_role_branch(monkeypatch):
+def test_on_activation_keeps_bedrock_and_builds_the_client_on_the_role_branch(monkeypatch):
     _identity(monkeypatch, True)
     factory = _factory(monkeypatch)
     built = []
@@ -170,7 +170,8 @@ def test_on_the_creation_path_keeps_bedrock_and_builds_the_client_on_the_role_br
     monkeypatch.setattr(bedrock_mod.boto3, "client",
                         lambda service, **kwargs: built.append((service, kwargs)) or MagicMock(name=service))
 
-    manager, resolved = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent"))
+    manager, resolved, _ = asyncio.run(factory._activation_llm_manager(
+        {"provider": "bedrock", "model": NOVA}, SimpleNamespace(name="agent"), 1, None))
 
     assert manager.config.provider == LLMProvider.AWS_BEDROCK and manager.config.model == NOVA
     assert resolved.source == SOURCE_WORKLOAD_IDENTITY
@@ -181,12 +182,6 @@ def test_on_the_creation_path_keeps_bedrock_and_builds_the_client_on_the_role_br
     assert service == "bedrock-runtime"
     assert set(kwargs) == {"config"}, "no key arguments: the SDK's chain finds the role"
     assert kwargs["config"].region_name == "eu-west-1"
-
-
-def test_off_the_creation_path_still_finds_no_key(monkeypatch):
-    _identity(monkeypatch, False)
-    with pytest.raises(ValueError, match="No API key available for bedrock"):
-        asyncio.run(_factory(monkeypatch)._creation_key(ModelConfiguration("bedrock", NOVA), "agent", None))
 
 
 def test_on_the_activation_path_keeps_bedrock(monkeypatch):

@@ -10,7 +10,7 @@ ADDITIVE: Building on existing statistics.py endpoints.
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, desc, asc, text
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from datetime import datetime, timedelta, timezone
 from core.database.database import get_db
 from core.models import (
@@ -69,14 +69,6 @@ class DashboardMetrics(BaseModel):
     error_rate_by_agent_type: Dict[str, float]
     queue_depth: int
     resource_utilization_efficiency: int
-
-class PerformanceEnhancements(BaseModel):
-    cost_per_execution: float
-    peak_usage_hours: List[Dict[str, Any]]
-    bottlenecks: List[Dict[str, Any]]
-    predictive_alerts: List[Dict[str, Any]]
-    agent_ranking: List[Dict[str, Any]]
-    sla_compliance: Dict[str, Any]
 
 # ==== NEW DASHBOARD METRICS ====
 

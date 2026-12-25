@@ -1420,7 +1420,7 @@ def _track_usage_event_save(db, event_type, document_id, query, results_count, m
 
 
 class UsageEventRequest(BaseModel):
-    """A usage event as the web app sends it (``useTrackSearchQuery``): a JSON body."""
+    """A usage event, sent as a JSON body."""
     event_type: str = Field(..., description="Event type (document_viewed, document_searched, chunk_retrieved, rag_query)")
     document_id: Optional[int] = Field(None, description="Document ID (if applicable)")
     query: Optional[str] = Field(None, description="Search query (if applicable)")

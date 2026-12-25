@@ -137,13 +137,11 @@ graph LR
         AgentLifecycle["AgentLifecycleEnum<br/>(modules/agents/factory/agent_factory.py)"]
         ToolExecutor["UnifiedToolExecutor<br/>(modules/tools/execution/tool_loop.py)"]
         PlatformAction["PlatformActionExecutor<br/>(modules/tools/platform_action_executor.py)"]
-        WorkflowStageTracker["WorkflowStageTracker<br/>(api/workflows.py)"]
     end
 
     UserIntent --> AutoBrainEval
     AutoBrainEval --> UnivRouter
     UnivRouter --> AgentLifecycle
-    UnivRouter --> WorkflowStageTracker
     AgentLifecycle --> ToolExecutor
     ToolExecutor -->|"platform_*"| PlatformAction
 ```
@@ -168,21 +166,23 @@ graph TB
     subgraph "CodeEntitySpace"
         MissionPlanner["MissionPlanner<br/>(modules/missions/planner.py)"]
         CoordinatorSvc["CoordinatorService<br/>(services/coordinator_service.py)"]
-        TaskRunner["TaskRunner<br/>(core/task_runner.py)"]
+        Dispatcher["MissionDispatcher<br/>(modules/coordination/dispatcher.py)"]
+        AgentRun["AgentFactory.execute_with_prompt<br/>(modules/agents/factory/agent_factory.py)"]
         PostgresModels[("PostgreSQLTables<br/>(OrchestrationRun / Task)")]
     end
 
     GoalDesc --> MissionPlanner
     MissionPlanner --> CoordinatorSvc
-    CoordinatorSvc --> TaskRunner
-    TaskRunner --> PostgresModels
+    CoordinatorSvc --> Dispatcher
+    CoordinatorSvc --> AgentRun
+    CoordinatorSvc --> PostgresModels
 ```
 
 Sources: `[orchestrator/api/recipe_executor.py:30-46](), [orchestrator/main.py:33-36]()`
 
 - High-level natural language goals are parsed by `MissionPlanner` into directed acyclic graphs (DAGs) of tasks.
 - The `CoordinatorService` drives the scheduling loop, managing optimistic locking and task dependencies.
-- `TaskRunner` executes discrete units of work against persistent SQLAlchemy orchestration tables.
+- `MissionDispatcher` assigns the tasks that are ready to agents; the `CoordinatorService` runs them, an agent on a model API through `AgentFactory.execute_with_prompt`, and keeps the run and its tasks in the orchestration tables.
 
 Sources: `[orchestrator/api/recipe_executor.py:30-46](), [orchestrator/main.py:33-36]()`
 
@@ -214,7 +214,7 @@ The Next.js frontend interfaces with the backend via a unified API client patter
 ### API Transport and Scoping
 - Manages authentication header injection (Clerk session tokens) and workspace propagation headers `[frontend/lib/api-client.ts:1-7]()`.
 - Provides admin override utilities via `setAdminWorkspaceOverride` and `getAdminWorkspaceOverride` for cross-tenant administration `[frontend/lib/api-client.ts:172-180]()`.
-- Implements strict typing for configurations (`RAGConfig`) and platform metrics (`ActivationMetric`, `ApprovalGrant`, `SubstrateHealthMetric`, etc.) `[frontend/lib/api-client.ts:53-240]()`.
+- Implements strict typing for platform records and metrics (`ApprovalGrant`, `SubstrateHealthMetric`, etc.) `[frontend/lib/api-client.ts:53-240]()`.
 
 Sources: `[frontend/lib/api-client.ts:1-180]()`
 

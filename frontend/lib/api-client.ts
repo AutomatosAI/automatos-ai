@@ -1868,13 +1868,6 @@ class ApiClient {
     return this.request('/api/workflows/stats/dashboard')
   }
 
-  async executeWorkflow(workflowId: string, data: any) {
-    return this.request(`/api/workflows/${workflowId}/execute`, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    })
-  }
-
   async getWorkflowExecutions(workflowId?: string) {
     const url = workflowId
       ? `/api/workflows/executions/?workflow_id=${workflowId}`

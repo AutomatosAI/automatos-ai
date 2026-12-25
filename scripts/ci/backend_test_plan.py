@@ -19,8 +19,10 @@ ran all 14,181 tests in one process, for every PR, a README included. It took
   each to the lightest shard), so every file lands in exactly one shard and the N
   shards together run every selected file once.
 * ``durations`` rebuilds ``backend_test_durations.json`` from a ``pytest -v`` CI
-  log on stdin (``gh api repos/<repo>/actions/jobs/<id>/logs``). A file missing
-  from the record weighs the mean, so a stale record only skews the balance.
+  log on stdin: ``gh api --allow-escape-sequences
+  repos/<repo>/actions/jobs/<id>/logs > shard.log``, then ``durations <
+  shard.log``. A file missing from the record weighs the mean, so a stale record
+  only skews the balance.
 
 Push to main and a manual run always take ``full``.
 """

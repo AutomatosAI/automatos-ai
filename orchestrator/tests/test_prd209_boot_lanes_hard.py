@@ -7,7 +7,7 @@ asserts, purely (YAML-parse of the workflows + a text read of the smoke script):
 
 * the smoke-fresh-clone lane's boot step carries NO ``continue-on-error``;
 * the ``alembic-from-zero`` job's steps carry NO ``continue-on-error`` (scoped to
-  that job — the eval lanes in test.yml keep their own masks, correctly);
+  that job — the report-only eval step in test.yml keeps its own mask, correctly);
 * the smoke script exports ``DEFAULT_WORKSPACE_ID`` at the CI-seed convention value
   (``validate_auth_edition()`` hard-requires it in local mode).
 

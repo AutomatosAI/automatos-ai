@@ -14,7 +14,7 @@ It is separate from the Python scenario runner in `e2e/` (`e2e/run.py`), which i
 1. Boots the local backend the way `smoke-fresh-clone.yml` does: `docker compose up -d --build
    postgres redis minio backend`, with throwaway local secrets and no external credentials, then
    waits for `http://localhost:8000/health/ready` (`scripts/wait-for-url.sh`).
-2. Installs and builds the frontend on the runner (`npm install`, `npm run build`, local edition),
+2. Installs and builds the frontend on the runner (`npm ci`, `npm run build`, local edition),
    stages the standalone output as `frontend/Dockerfile` does, and serves it with
    `node .next/standalone/server.js` on `http://localhost:3000`, the backend's CORS default.
 3. Installs this package (`npm ci`), the browsers (`npx playwright install --with-deps`),

@@ -68,7 +68,6 @@ interface WorkspaceActions {
   removeFromContext: (widgetId: string) => void
   clearContext: () => void
 
-
   // Batch operations
   addWidgets: (widgets: Omit<Widget, 'id'>[]) => string[]
   removeWidgets: (ids: string[]) => void
@@ -313,8 +312,6 @@ export const useWorkspaceStore = create<WorkspaceState & WorkspaceActions>()(
 
       clearContext: () => {
         set({ widgetsInContext: [] })
-      },
-
       },
 
       // Batch operations

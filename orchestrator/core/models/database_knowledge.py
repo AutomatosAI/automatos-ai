@@ -14,7 +14,7 @@ from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, F
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from datetime import datetime
-from typing import Dict, List, Optional, Any
+from typing import Optional
 from pydantic import BaseModel, Field
 from enum import Enum
 
@@ -351,24 +351,6 @@ class DatabaseKnowledgeSourceCreate(BaseModel):
 # SemanticLayerBody), reader-shaped.
 
 
-class TrainingExampleCreate(BaseModel):
-    """Create a training example (question/SQL pair)"""
-    question: str
-    sql: str
-    tables_used: List[str] = []
-    is_verified: bool = False
-    metadata: Dict[str, Any] = {}
-
-
-class TrainingExampleUpdate(BaseModel):
-    """Update a training example"""
-    question: Optional[str] = None
-    sql: Optional[str] = None
-    tables_used: Optional[List[str]] = None
-    is_verified: Optional[bool] = None
-    metadata: Optional[Dict[str, Any]] = None
-
-
 class DatabaseQueryRequest(BaseModel):
     """Natural language query request"""
     query: str
@@ -377,10 +359,3 @@ class DatabaseQueryRequest(BaseModel):
     max_rows: int = 1000
     use_cache: bool = True
     include_explanation: bool = True
-
-
-class QueryTemplateExecute(BaseModel):
-    """Execute a template with parameters"""
-    template_id: int
-    parameters: Dict[str, Any] = {}
-    max_rows: int = 1000

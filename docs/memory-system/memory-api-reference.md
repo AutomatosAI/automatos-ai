@@ -88,9 +88,8 @@ The frontend integrates with the Memory API via React Query hooks defined in `us
 ### Key Hooks & Components
 - `useMemoryBrowse(filters)`: Queries browse endpoints with support for pagination, search queries, and tier scoping [frontend/hooks/use-memory-explorer-api.ts:106-122]().
 - `useMemoryHealth()`: Fetches service health and connectivity metrics [frontend/hooks/use-memory-explorer-api.ts:127-134]().
-- `useMemoryExplorerStats()`: Retrieves real system statistics from `/api/v1/memory/stats/real` [frontend/hooks/use-memory-explorer-api.ts:139-146]().
-- `useDeleteMemory()`: Provides a mutation hook to delete a single memory by its ID [frontend/hooks/use-memory-explorer-api.ts:153-170]().
-- `useConsolidateMemories()`: Provides a mutation hook to consolidate (merge) multiple memories into one [frontend/hooks/use-memory-explorer-api.ts:175-197]().
+- `useDeleteMemories()`: Provides a mutation hook that deletes one or many memories by ID, one `DELETE /api/v1/memory/{memory_id}` each. A refused one does not stop the others, and one message says how many were deleted or, if any were refused, how many were not [frontend/hooks/use-memory-explorer-api.ts:122-177]().
+- `useConsolidateMemories()`: Provides a mutation hook to consolidate (merge) multiple memories into one [frontend/hooks/use-memory-explorer-api.ts:182-205]().
 - `HealthBanner`: Displays summary cards for total memories, health status, search hit rate, and latest activity [frontend/components/activity/memory/health-banner.tsx:7-58]().
 - `MemorySidebar`: Renders a sidebar for browsing and searching memories, grouped by date, with filter chips for content types [frontend/components/activity/memory/memory-sidebar.tsx:89-184]().
 - `MemoryCard`: Displays an individual memory item with its content, score, tier, and metadata [frontend/components/activity/memory-card.tsx:35-142]().
@@ -132,20 +131,18 @@ Sources: [orchestrator/consumers/chatbot/smart_memory.py:66-99]()
 ### Diagram: Natural Language Space to Code Entity Space - Stats & Fallback Engine
 ```mermaid
 graph TD
-    NaturalLanguageRequest["User Request For Workspace Memory Stats"] --> FrontendQuery[useMemoryExplorerStats]
-    FrontendQuery --> APIStatsRoute["get_real_memory_stats"]
+    NaturalLanguageRequest["Request For Workspace Memory Stats"] --> APIStatsRoute["GET /api/v1/memory/stats/real<br/>get_real_memory_stats"]
     APIStatsRoute --> ServiceCheck["_get_memory_service"]
     ServiceCheck --> Mem0Query["_fetch_all_scoped_memories"]
     Mem0Query --> FallbackCheck["MemoryShortTerm table fallback"]
     
     style NaturalLanguageRequest fill:none,stroke:#000,stroke-width:1px
-    style FrontendQuery fill:none,stroke:#000,stroke-width:1px
     style APIStatsRoute fill:none,stroke:#000,stroke-width:1px
     style ServiceCheck fill:none,stroke:#000,stroke-width:1px
     style Mem0Query fill:none,stroke:#000,stroke-width:1px
     style FallbackCheck fill:none,stroke:#000,stroke-width:1px
 ```
-Sources: [frontend/hooks/use-memory-explorer-api.ts:139-146](), [orchestrator/api/memory_stats.py:141-168]()
+Sources: [orchestrator/api/memory_stats.py:141-168]()
 
 ---
 

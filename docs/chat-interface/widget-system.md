@@ -13,7 +13,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/widgets/WidgetBase.tsx](frontend/components/widgets/WidgetBase.tsx)
 - [frontend/components/widgets/WidgetWrapper.tsx](frontend/components/widgets/WidgetWrapper.tsx)
 - [frontend/components/widgets/registry.ts](frontend/components/widgets/registry.ts)
-- [frontend/stores/index.ts](frontend/stores/index.ts)
 - [frontend/stores/workspace-store.ts](frontend/stores/workspace-store.ts)
 - [orchestrator/alembic/versions/add_workspace_admin_lifecycle_fields.py](orchestrator/alembic/versions/add_workspace_admin_lifecycle_fields.py)
 - [orchestrator/api/api_keys.py](orchestrator/api/api_keys.py)
@@ -180,7 +179,7 @@ The `useWorkspaceStore` manages the lifecycle of widgets on the canvas, includin
 - **`DataWidget`**: Visualizes structured data from tools like `sql_query` or `csv_analyzer`.
 - **`CodeWidget`**: Renders code snippets and execution outputs from the `code_interpreter`.
 
-**Sources:** [frontend/stores/workspace-store.ts](), [frontend/components/widgets/DocumentWidget/index.tsx:34-44](), [frontend/stores/index.ts:1-20]()
+**Sources:** [frontend/stores/workspace-store.ts](), [frontend/components/widgets/DocumentWidget/index.tsx:34-44]()
 
 ---
 

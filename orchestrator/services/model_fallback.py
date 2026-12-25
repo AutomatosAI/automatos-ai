@@ -1,7 +1,7 @@
 """Which provider would serve a call on a model, and when none would, why (PRD-287 R1, R6, D26).
 
 The agent factory runs a model on its own provider when that provider has a key for the workspace, and
-otherwise moves the call to OpenRouter when OpenRouter has one (``AgentFactory._creation_key``). It never
+otherwise moves the call to OpenRouter when OpenRouter has one (``AgentFactory._activation_key``). It never
 moves a call for a provider the install's role signs for or one whose calls are never rerouted
 (``AgentFactory._stays_put``), nor, where the edition bills, one whose own key its provider refused: the
 resolver stops that call (D26). R6 names the fallback: "running through OpenRouter (no Anthropic key)".

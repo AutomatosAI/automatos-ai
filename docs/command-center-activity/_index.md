@@ -7,16 +7,14 @@ The following files were used as context for generating this wiki page:
 
 - [frontend/app/command-center/page.tsx](frontend/app/command-center/page.tsx)
 - [frontend/components/activity/__tests__/feed-progress-followup.test.ts](frontend/components/activity/__tests__/feed-progress-followup.test.ts)
-- [frontend/components/activity/activity-feed-item.tsx](frontend/components/activity/activity-feed-item.tsx)
+- [frontend/components/activity/activity-feed-row.tsx](frontend/components/activity/activity-feed-row.tsx)
 - [frontend/components/activity/activity-feed.tsx](frontend/components/activity/activity-feed.tsx)
 - [frontend/components/activity/execution-detail.tsx](frontend/components/activity/execution-detail.tsx)
-- [frontend/components/activity/routine-card.tsx](frontend/components/activity/routine-card.tsx)
 - [frontend/components/activity/widgets/agent-reports-widget.tsx](frontend/components/activity/widgets/agent-reports-widget.tsx)
 - [frontend/components/activity/widgets/recent-activity-widget.tsx](frontend/components/activity/widgets/recent-activity-widget.tsx)
 - [frontend/components/command-center/agent-tones.ts](frontend/components/command-center/agent-tones.ts)
 - [frontend/components/command-center/command-center-shell.tsx](frontend/components/command-center/command-center-shell.tsx)
 - [frontend/components/command-center/sparkline.tsx](frontend/components/command-center/sparkline.tsx)
-- [frontend/components/shared/item-card.tsx](frontend/components/shared/item-card.tsx)
 - [frontend/hooks/use-activity-api.ts](frontend/hooks/use-activity-api.ts)
 - [frontend/hooks/use-scheduled-tasks-api.ts](frontend/hooks/use-scheduled-tasks-api.ts)
 - [orchestrator/modules/tools/discovery/actions_scheduling.py](orchestrator/modules/tools/discovery/actions_scheduling.py)
@@ -58,7 +56,7 @@ The Activity Feed provides a unified, chronological stream of all significant ev
 
 The frontend component `ActivityFeed` (`frontend/components/activity/activity-feed.tsx`[]) uses the `useActivityFeed` hook (`frontend/hooks/use-activity-api.ts`[]) to fetch and display these items. Each item in the feed (`ActivityFeedItem` [frontend/hooks/use-activity-api.ts:32]()) provides a summary of the event, its status, associated agents, and timestamps.
 
-When a user selects an activity item, the `ExecutionDetail` component (`frontend/components/activity/execution-detail.tsx`[]) provides an in-depth view of the execution. This detail includes step-by-step progress, logs, and relevant metadata. Routine cards (`frontend/components/activity/routine-card.tsx`[]) and memory cards are specialized displays for specific activity types. The system also supports reports viewing and grading, allowing for evaluation of agent and playbook performance.
+When a user selects an activity item, the `ExecutionDetail` component (`frontend/components/activity/execution-detail.tsx`[]) provides an in-depth view of the execution. This detail includes step-by-step progress, logs, and relevant metadata. A routine is listed as a row like any other item, drawn by `FeedRow` (`frontend/components/activity/activity-feed-row.tsx`[]). The system also supports reports viewing and grading, allowing for evaluation of agent and playbook performance.
 
 ### Activity Feed Data Flow
 
@@ -78,9 +76,8 @@ graph TD
         API_ACTIVITY_STATS -- useActivityStats() --> UAS[useActivityStats Hook]
         UAF --> AF[ActivityFeed Component]
         UAS --> CC_SHELL[CommandCenterShell]
-        AF --> AFI[ActivityFeedItem Component]
+        AF --> AFI[FeedRow Component]
         AFI --> ED[ExecutionDetail Component]
-        AF --> RC[RoutineCard Component]
     end
 
     style AS fill:#f9f,stroke:#333,stroke-width:2px
@@ -91,16 +88,14 @@ graph TD
     style AF fill:#cfc,stroke:#333,stroke-width:2px
     style AFI fill:#cfc,stroke:#333,stroke-width:2px
     style ED fill:#cfc,stroke:#333,stroke-width:2px
-    style RC fill:#cfc,stroke:#333,stroke-width:2px
     style CC_SHELL fill:#cfc,stroke:#333,stroke-width:2px
 ```
 Sources:
 * `orchestrator/services/activity_service.py`
 * `frontend/hooks/use-activity-api.ts`
 * `frontend/components/activity/activity-feed.tsx`
-* `frontend/components/activity/activity-feed-item.tsx`
+* `frontend/components/activity/activity-feed-row.tsx`
 * `frontend/components/activity/execution-detail.tsx`
-* `frontend/components/activity/routine-card.tsx`
 
 ## Dashboard Widgets
 

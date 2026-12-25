@@ -12,7 +12,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/alembic/versions/prd185_s1b_toollog_user_nullable.py](orchestrator/alembic/versions/prd185_s1b_toollog_user_nullable.py)
 - [orchestrator/alembic/versions/prd200_s2_drop_checkpoint_count.py](orchestrator/alembic/versions/prd200_s2_drop_checkpoint_count.py)
 - [orchestrator/alembic/versions/prd201_s1_message_context_trace.py](orchestrator/alembic/versions/prd201_s1_message_context_trace.py)
-- [orchestrator/api/workflows.py](orchestrator/api/workflows.py)
 - [orchestrator/config.py](orchestrator/config.py)
 - [orchestrator/core/context_guard.py](orchestrator/core/context_guard.py)
 - [orchestrator/core/llm/prompt_cache.py](orchestrator/core/llm/prompt_cache.py)
@@ -250,13 +249,9 @@ The `ContextService` includes a `trace_id` and `parent_span_id` in its `ContextR
 ### Token Budget Estimation
 The `ContextGuard` provides `estimate_turn_budget` [orchestrator/core/context_guard.py:119-145]() which estimates the token budget for a given turn, including input and output tokens. This is used for cost attribution and policy enforcement.
 
-### Workflow Stage Tracking
-The `WorkflowStageTracker` [orchestrator/api/workflows.py:38-70]() emits Server-Sent Events (SSE) for workflow phases and stages, providing real-time updates on the progress of a workflow. This includes both legacy 9-stage and dynamic PRD-59 phases.
-
 **Sources:**
 * [orchestrator/core/context_guard.py:119-145]()
 * [orchestrator/modules/context/result.py:19-20]()
-* [orchestrator/api/workflows.py:38-70]()
 * [orchestrator/alembic/versions/prd201_s1_message_context_trace.py]()
 
 ---

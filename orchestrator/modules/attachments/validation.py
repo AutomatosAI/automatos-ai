@@ -2,7 +2,7 @@
 Attachment validation — MIME, size, magic bytes, filename sanitization (PRD-127)
 
 Security checks:
-- Max file size (default 50MB)
+- Max file size (50MB)
 - MIME type allowlist
 - Magic byte verification
 - Filename traversal prevention
@@ -17,12 +17,10 @@ import os
 import re
 from typing import Optional
 
-from config import config
-
 logger = logging.getLogger(__name__)
 
-# Maximum attachment size (default 50MB, configurable)
-MAX_ATTACHMENT_SIZE = getattr(config, "MAX_ATTACHMENT_SIZE_BYTES", 50 * 1024 * 1024)
+# Maximum attachment size (50MB)
+MAX_ATTACHMENT_SIZE = 50 * 1024 * 1024
 
 # Allowed MIME types — images and common document formats
 ALLOWED_MIME_TYPES = {

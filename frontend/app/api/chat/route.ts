@@ -45,17 +45,6 @@ const BACKEND_URL = // Server-side: BACKEND_INTERNAL_URL (container DNS, local e
 // is the frontend itself. Unset in SaaS ⇒ identical to before. (PRD-209)
 process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-// SECURITY: Allowlist of safe path patterns for PATCH proxy (OWASP A10:2021 - SSRF)
-// Only allows paths like /history/{uuid}, /vote/{uuid}, /{uuid}
-// Blocks path traversal (..), encoded sequences (%2e), and arbitrary destinations
-const SAFE_CHAT_PATH_REGEX = /^\/[a-z][\w-]{0,30}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-function isValidChatPath(path: string): boolean {
-  if (!path || path === '') return true // Empty path is fine (PATCH to /api/chat itself)
-  if (path.includes('..') || path.includes('%') || path.includes('\\')) return false
-  return SAFE_CHAT_PATH_REGEX.test(path)
-}
-
 // Get API key helper — uses server-side API_KEY (not NEXT_PUBLIC_ since this is a server route)
 function getApiKey(request: NextRequest): string | null {
   return process.env.API_KEY ||
@@ -143,72 +132,6 @@ export async function POST(request: NextRequest) {
       return new Response(null, { status: 499 })
     }
     console.error('Chat proxy error:', error)
-    return new Response(
-      JSON.stringify({ error: 'Chat proxy failed' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } }
-    )
-  }
-}
-
-// Handle PATCH requests (for chat updates, voting, etc.)
-export async function PATCH(request: NextRequest) {
-  try {
-    const body = await request.json()
-    const apiKey = getApiKey(request)
-    const authHeader = request.headers.get('authorization')
-    const workspaceId =
-      request.headers.get('x-workspace-id') ||
-      request.headers.get('x-workspace') ||
-      request.headers.get('X-Workspace-ID') ||
-      request.headers.get('X-Workspace')
-
-    // Get the path from the request URL to forward to correct backend endpoint
-    const url = new URL(request.url)
-    const path = url.pathname.replace('/api/chat', '') // Remove /api/chat prefix
-
-    // SECURITY: Validate path to prevent SSRF / path traversal (OWASP A10:2021 - SSRF)
-    if (!isValidChatPath(path)) {
-      return new Response(
-        JSON.stringify({ error: 'Invalid request path' }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } }
-      )
-    }
-
-    // Build auth headers — send both JWT and API key (backend checks both independently)
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    }
-    if (authHeader) {
-      headers['Authorization'] = authHeader
-    }
-    if (apiKey) {
-      // Only when a key exists — an absent key must not become the literal
-      // string 'undefined' (the backend would then reject it as a bad API key).
-      if (apiKey) headers['x-api-key'] = apiKey
-    }
-    if (workspaceId) {
-      headers['X-Workspace-ID'] = workspaceId
-    }
-
-    // Forward to Python backend with the same path
-    const backendResponse = await fetch(`${BACKEND_URL}/api/chat${path}`, {
-      method: 'PATCH',
-      headers: isEnterprise ? enterpriseHeaders(request, 'PATCH', { 'Content-Type': 'application/json' }) : headers,
-      body: JSON.stringify(body),
-    })
-
-    if (!backendResponse.ok) {
-      return await refusedResponse(backendResponse, 'Backend PATCH error')
-    }
-
-    return new Response(backendResponse.body, {
-      status: backendResponse.status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    })
-  } catch (error: any) {
-    console.error('Chat PATCH proxy error:', error)
     return new Response(
       JSON.stringify({ error: 'Chat proxy failed' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }

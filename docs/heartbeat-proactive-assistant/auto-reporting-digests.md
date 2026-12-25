@@ -15,7 +15,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/activity/widgets/playbook-metrics-widget.tsx](frontend/components/activity/widgets/playbook-metrics-widget.tsx)
 - [frontend/components/activity/widgets/self-learning-health-widget.tsx](frontend/components/activity/widgets/self-learning-health-widget.tsx)
 - [frontend/components/workspace/Canvas.tsx](frontend/components/workspace/Canvas.tsx)
-- [frontend/components/workspace/WidgetTray.tsx](frontend/components/workspace/WidgetTray.tsx)
 - [frontend/components/workspace/index.ts](frontend/components/workspace/index.ts)
 - [frontend/hooks/use-kpi-api.ts](frontend/hooks/use-kpi-api.ts)
 - [frontend/hooks/use-learning-api.ts](frontend/hooks/use-learning-api.ts)

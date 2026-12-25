@@ -36,7 +36,6 @@ from core.models import (
 )
 from sqlalchemy import delete, or_
 from pydantic import BaseModel, Field
-from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
 from modules.agents.services.skill_portability import tag_list
 from services import skill_records
@@ -45,11 +44,6 @@ from api.skill_source_view import ADMIN_LANES, source_for_caller
 # PRD-22: Keep recommendations local to skills API to avoid coupling to agent factory
 
 # Minimal PRD-22 request/response types (inlined to avoid external dependency)
-class SkillLoadLevel(int, Enum):
-    METADATA = 1
-    CORE = 2
-    RESOURCE = 3
-
 class GitSkillSourceCreate(BaseModel):
     git_url: str = Field(..., description="Git repository URL")
     source_name: Optional[str] = Field(None, description="Friendly name for this source")

@@ -33,7 +33,7 @@ from core.llm import providers as registry
 from core.llm import workspace_keys
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.key_resolver import ResolvedKey
-from modules.agents.factory.agent_factory import AgentFactory, ModelConfiguration
+from modules.agents.factory.agent_factory import AgentFactory
 
 OWN = "own_server"
 BARE_VENDOR_LIKE = "gpt-oss-20b"            # starts "gpt-": the mismatch rule would send it to OpenAI
@@ -155,14 +155,6 @@ def test_activation_with_a_key_runs_on_own_server_with_the_name_unchanged(monkey
     assert asked == [OWN]
 
 
-@pytest.mark.parametrize("model", [BARE_VENDOR_LIKE, SLASHED])
-def test_creation_with_a_key_runs_on_own_server_with_the_name_unchanged(monkeypatch, model):
-    factory, _ = _factory(monkeypatch, {OWN: OWN_KEY, "openrouter": OPENROUTER_KEY})
-    enum, provider, routed, resolved = asyncio.run(
-        factory._creation_key(ModelConfiguration(provider=OWN, model_id=model), "agent", "ws-1"))
-    assert (enum, provider, routed, resolved) == (LLMProvider.OWN_SERVER, OWN, model, OWN_KEY)
-
-
 # ── no usable credential: refused, never another provider ───────────────────
 
 
@@ -172,26 +164,16 @@ def _names_your_own_server(error: BaseException) -> bool:
 
 
 @pytest.mark.parametrize("keys", [{}, {"openrouter": OPENROUTER_KEY}], ids=["no-openrouter-key", "openrouter-key"])
-def test_activation_with_no_credential_names_your_own_server_and_never_asks_openrouter(monkeypatch, keys):
+@pytest.mark.parametrize("model", [BARE_VENDOR_LIKE, SLASHED])
+def test_activation_with_no_credential_names_your_own_server_and_never_asks_openrouter(monkeypatch, model, keys):
     factory, asked = _factory(monkeypatch, keys)
     monkeypatch.setattr(factory_mod, "LLMManager", lambda **_kw: pytest.fail("a client was built"))
     agent = type("Agent", (), {"name": "agent"})()
 
     with pytest.raises(ValueError) as refused:
-        asyncio.run(factory._activation_llm_manager({"provider": OWN, "model": BARE_VENDOR_LIKE}, agent, 1, "ws-1"))
+        asyncio.run(factory._activation_llm_manager({"provider": OWN, "model": model}, agent, 1, "ws-1"))
 
-    assert _names_your_own_server(refused.value) and BARE_VENDOR_LIKE in str(refused.value)
-    assert asked == [OWN]
-
-
-@pytest.mark.parametrize("keys", [{}, {"openrouter": OPENROUTER_KEY}], ids=["no-openrouter-key", "openrouter-key"])
-def test_creation_with_no_credential_names_your_own_server_and_never_asks_openrouter(monkeypatch, keys):
-    factory, asked = _factory(monkeypatch, keys)
-
-    with pytest.raises(ValueError) as refused:
-        asyncio.run(factory._creation_key(ModelConfiguration(provider=OWN, model_id=SLASHED), "agent", "ws-1"))
-
-    assert _names_your_own_server(refused.value)
+    assert _names_your_own_server(refused.value) and model in str(refused.value)
     assert asked == [OWN]
 
 

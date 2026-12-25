@@ -1,9 +1,9 @@
 """PRD-278 US-105 — a Bedrock model is called on Bedrock, in the install's region.
 
 With ``AWS_USE_WORKLOAD_IDENTITY`` on, an agent whose provider is stored as ``bedrock`` or
-``aws_bedrock`` is called on Bedrock when it is created, when it is activated for chat and in
-the spoken model, and so is a settings tier that names either: in ``AWS_REGION`` on every path,
-signed by the install's role when no key is set, and never moved to another provider. With the
+``aws_bedrock`` is called on Bedrock when it is activated and in the spoken model, and so is a
+settings tier that names either: in ``AWS_REGION`` on every path, signed by the install's role
+when no key is set, and never moved to another provider. With the
 setting off, each path behaves as on main.
 
 The one name rule is ``providers.stored_provider_enum`` (the registry's ``enum_for`` for Bedrock
@@ -42,7 +42,7 @@ from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.bedrock_client import BedrockProvider
 from core.llm.key_resolver import OwnKeyLookupFailed
 from modules.agents.factory.agent_factory import (
-    AgentFactory, AgentLifecycle, AgentMetadata, AgentRuntime, ModelConfiguration,
+    AgentFactory, AgentLifecycle, AgentMetadata, AgentRuntime,
 )
 
 NOVA = "amazon.nova-pro-v1:0"
@@ -235,15 +235,13 @@ def test_on_either_bedrock_name_runs_as_bedrock_and_no_other_name_changes(monkey
 
 
 @pytest.mark.parametrize("name", BEDROCK_NAMES)
-def test_on_an_agent_is_called_on_bedrock_in_the_install_region_when_created_and_activated(monkeypatch, name):
+def test_on_an_agent_is_called_on_bedrock_in_the_install_region(monkeypatch, name):
     _identity(monkeypatch, True)
-    created, _ = asyncio.run(_factory(monkeypatch)._create_llm_manager(ModelConfiguration(name, NOVA), "agent"))
     activated, resolved, provider = _activated(monkeypatch, name)
 
     assert provider == name and resolved.source == key_resolver.SOURCE_WORKLOAD_IDENTITY
-    for manager in (created, activated):
-        assert manager.config.provider is LLMProvider.AWS_BEDROCK and manager.config.workload_identity is True
-        assert _signed_by_the_role_in(manager.config) == INSTALL_REGION
+    assert activated.config.provider is LLMProvider.AWS_BEDROCK and activated.config.workload_identity is True
+    assert _signed_by_the_role_in(activated.config) == INSTALL_REGION
 
 
 @pytest.mark.parametrize("name", BEDROCK_NAMES)
@@ -290,14 +288,12 @@ def test_on_a_workspaces_own_key_saved_as_bedrock_pays_for_an_agent_stored_as_aw
     _identity(monkeypatch, True)
     asked = _own_key_saved_under(monkeypatch, "bedrock")
 
-    created, _ = asyncio.run(_factory(monkeypatch)._create_llm_manager(
-        ModelConfiguration("aws_bedrock", NOVA), "agent", WORKSPACE))
     activated, resolved, _ = _activated(monkeypatch, "aws_bedrock", workspace=WORKSPACE)
     spoken = _spoken(monkeypatch, "aws_bedrock", workspace=WORKSPACE)
 
     assert resolved.is_byok and spoken.is_byok
     assert set(asked) == {"bedrock"}, "found under the slug, first"
-    for llm_config in (created.config, activated.config, spoken.llm_manager.config):
+    for llm_config in (activated.config, spoken.llm_manager.config):
         assert llm_config.workload_identity is False, "the workspace's key, not the install's role"
         assert _signed_with(llm_config) == (WORKSPACE_API_KEY, INSTALL_REGION)
 
@@ -317,15 +313,13 @@ def test_off_a_workspaces_own_key_saved_as_bedrock_is_found_for_a_call_named_aws
 
 def test_on_an_inference_profile_arn_stays_on_bedrock_on_every_path(monkeypatch):
     _identity(monkeypatch, True)
-    created, _ = asyncio.run(_factory(monkeypatch)._create_llm_manager(
-        ModelConfiguration("bedrock", PROFILE_ARN), "agent"))
     activated, _, _ = _activated(monkeypatch, "bedrock", PROFILE_ARN)
     tier = _settings_tier(monkeypatch, "bedrock", PROFILE_ARN)
     # A provider and model handed to a manager (create_llm_manager → vendor_fit.fitted): the
     # manager builds the tier's config, and with_workload_identity marks it for the role.
     handed_on = llm_manager.LLMManager(service_name="planner", provider="bedrock", model=PROFILE_ARN).config
 
-    for llm_config in (created.config, activated.config, tier, handed_on):
+    for llm_config in (activated.config, tier, handed_on):
         assert (llm_config.provider, llm_config.model) == (LLMProvider.AWS_BEDROCK, PROFILE_ARN)
         assert _signed_by_the_role_in(llm_config) == INSTALL_REGION
 
@@ -333,15 +327,6 @@ def test_on_an_inference_profile_arn_stays_on_bedrock_on_every_path(monkeypatch)
 # --------------------------------------------------------------------------- #
 # on: a Bedrock agent with no usable key is never moved to OpenRouter
 # --------------------------------------------------------------------------- #
-
-
-def test_on_creation_never_moves_a_bedrock_agent_to_openrouter(monkeypatch):
-    _identity(monkeypatch, True)
-    monkeypatch.setattr(config, "OPENROUTER_API_KEY", OPENROUTER_KEY)
-    _own_key_lookup_fails_for_bedrock(monkeypatch)
-
-    with pytest.raises(ValueError, match="No API key available for bedrock"):
-        asyncio.run(_factory(monkeypatch)._creation_key(ModelConfiguration("bedrock", NOVA), "agent", WORKSPACE))
 
 
 @pytest.mark.parametrize("name", BEDROCK_NAMES)
@@ -401,15 +386,14 @@ def test_off_an_agent_stored_as_bedrock_is_activated_on_openrouter_as_on_main(mo
     assert "Provider 'bedrock' is not a valid LLMProvider enum; forcing OpenRouter" in warnings
 
 
-def test_off_keyless_bedrock_agents_move_to_openrouter_as_on_main(monkeypatch):
+def test_off_a_keyless_bedrock_agent_moves_to_openrouter_as_on_main(monkeypatch):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", OPENROUTER_KEY)
     factory = _factory(monkeypatch)
 
-    enum, provider, model, resolved = asyncio.run(factory._creation_key(ModelConfiguration("bedrock", NOVA), "agent", None))
-    assert (enum, provider, model, resolved.api_key) == (LLMProvider.OPENROUTER, "openrouter", NOVA, OPENROUTER_KEY)
-    assert asyncio.run(factory._activation_key({"provider": "aws_bedrock", "model": NOVA}, "agent", None))[:2] == (
-        "openrouter", NOVA)
+    provider, model, resolved = asyncio.run(
+        factory._activation_key({"provider": "aws_bedrock", "model": NOVA}, "agent", None))
+    assert (provider, model, resolved.api_key) == ("openrouter", NOVA, OPENROUTER_KEY)
     assert factory._resolve_provider_for_model("bedrock", PROFILE_ARN) == ("openrouter", PROFILE_ARN)
 
 

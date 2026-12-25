@@ -13,6 +13,7 @@ export const playbookKeys = {
   /** Every Playbook's runs: a run is listed under the template id or the number, whichever the list was asked with. */
   allExecutions: () => [...playbookKeys.all, 'executions'] as const,
   executions: (id: string, params?: any) => [...playbookKeys.allExecutions(), id, params] as const,
+  execution: (playbookId: string, executionId: string) => [...playbookKeys.all, 'execution', playbookId, executionId] as const,
 }
 
 // List playbooks with filtering

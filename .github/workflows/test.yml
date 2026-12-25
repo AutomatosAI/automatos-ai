@@ -1007,11 +1007,11 @@ jobs:
         if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_botocore.py
       # PRD-262 row #17: pybuild deletes the scipy subpackages no code path loads. The kept
-      # ones import, every path by which the code reaches scipy runs (datasketch's
-      # MinHashLSH, graphify's dedup, the code graph's pagerank, the Knowledge Graph's
-      # Leiden chain), and none of it loads a deleted subpackage
-      # or graphify.extract (scripts/ci/image_scipy.py). This is the Railway build;
-      # images.yml runs the same check on the GHCR build, on both arches.
+      # ones import, every path by which the code reaches scipy runs (graphify's dedup,
+      # the code graph's pagerank and the Knowledge Graph's Leiden chain), and none of
+      # it loads a deleted subpackage or graphify.extract (scripts/ci/image_scipy.py).
+      # This is the Railway build; images.yml runs the same check on the GHCR build, on both
+      # arches.
       - name: Backend — scipy keeps what the code reaches, and it runs
         if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_scipy.py
@@ -1491,8 +1491,8 @@ jobs:
   #   * eslint  — reports (non-blocking): the changed files' problems on a pull
   #               request, the whole app's on main, without failing the lane.
   #   * route-contract (S3) — HARD gate on a NEW frontend call to a backend path
-  #               absent from route-manifest.json (35 pre-existing drifts are
-  #               baselined in scripts/route-contract-baseline.json).
+  #               absent from route-manifest.json (older drifts are baselined
+  #               in scripts/route-contract-baseline.json).
   #
   # NON-REQUIRED at introduction (the workflow's established posture); flip to a
   # required check in branch protection once it has run green — that flip is the

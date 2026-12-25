@@ -15,7 +15,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/ui/input.tsx](frontend/components/ui/input.tsx)
 - [frontend/components/ui/select.tsx](frontend/components/ui/select.tsx)
 - [frontend/components/ui/tabs.tsx](frontend/components/ui/tabs.tsx)
-- [frontend/lib/design-utils.ts](frontend/lib/design-utils.ts)
 - [frontend/lib/tooltips.json](frontend/lib/tooltips.json)
 - [frontend/lib/use-tooltips.ts](frontend/lib/use-tooltips.ts)
 - [frontend/tailwind.config.ts](frontend/tailwind.config.ts)
@@ -45,9 +44,9 @@ The frontend uses a library of shared components located in `frontend/components
 | `EmptyState` | Fallback UI for empty data lists | Standardized icon, title, description, and action button [frontend/components/shared/empty-state.tsx:15-32]() |
 | `HelpTooltip` | Contextual documentation tooltips | Resolves content from `tooltips.json` using the `useTooltip` hook [frontend/components/ui/help-tooltip.tsx:61-175]() |
 | `PremiumIcon` | Themed system icons | Renders custom SVG icons based on backend configuration mappings [frontend/components/shared/index.ts:8-8]() |
-| `StatusBadge` | Standardized status indicators | Maps string statuses to color variants (success, active, error, etc.) [frontend/lib/design-utils.ts:85-88]() |
+| `StatusBadge` | Standardized status indicators | The caller passes a variant (`success`, `active`, `warning`, `error`, `info`, `neutral`, `purple`, `primary`) as `status`; each has its own theme colours [frontend/components/shared/status-badge.tsx]() |
 
-**Sources:** [frontend/components/shared/stats-bar.tsx:10-84](), [frontend/components/shared/page-header.tsx:7-40](), [frontend/components/ui/help-tooltip.tsx:16-35](), [frontend/lib/design-utils.ts:3-88]()
+**Sources:** [frontend/components/shared/stats-bar.tsx:10-84](), [frontend/components/shared/page-header.tsx:7-40](), [frontend/components/ui/help-tooltip.tsx:16-35]()
 
 ---
 
@@ -153,7 +152,7 @@ Automatos AI uses `framer-motion` and Tailwind animations to create a fluid, "li
 
 ### Key Animation Behaviors:
 - **Staggered Entrance**: Used in `StatsBar` to animate metrics sequentially [frontend/components/shared/stats-bar.tsx:43-47]().
-- **Transitions**: A standard transition duration of `220ms` is used for most interactive state changes [frontend/lib/design-utils.ts:90-90]().
+- **Transitions**: A standard transition duration of `220ms` is used for the hover changes of `.glass-card` [frontend/app/globals.css:447-450]().
 - **Glow Effects**: The `pulse-glow` and `glow-pulse` keyframes create breathing effects on primary elements [frontend/tailwind.config.ts:121-136]().
 - **Page Transitions**: `PageHeader` uses a `fade-in` and `slide-up` (y: 20 to 0) motion on mount [frontend/components/shared/page-header.tsx:23-26]().
 
