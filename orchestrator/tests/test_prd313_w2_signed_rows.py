@@ -44,6 +44,9 @@ def world():
 def db(world):
     with Session(bind=engine) as session:
         yield session
+        session.rollback()
+        session.execute(text("RESET TIME ZONE"))  # the connection goes back to the pool, and the next test gets it
+        session.commit()
 
 
 def _read(db, row_id):
