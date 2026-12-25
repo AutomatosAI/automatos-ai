@@ -80,11 +80,18 @@ def test_one_question_is_searched_as_before_on_the_turns_session(world):
     assert [where for where, _db in world.filtered] == [HERE] and world.sessions == []
 
 
-def test_a_search_that_fails_ends_the_other_one(world):
+def test_a_search_under_way_when_another_fails_is_still_recorded(world):
     documents = _Documents(fails=QUESTIONS[1])
     searched = _searched(world, documents)
     assert searched.failed and searched.found is None
-    assert documents.cancelled == [QUESTIONS[0]] and documents.running == 0
+    assert _files(searched) == [f"{QUESTIONS[0]}.md"] and documents.cancelled == []
+
+
+def test_a_search_that_does_not_end_soon_after_another_fails_is_stopped(world, monkeypatch):
+    monkeypatch.setattr(kp, "SEARCH_FINISH_SECONDS", 0.01)
+    documents = _Documents(fails=QUESTIONS[1])
+    searched = _searched(world, documents)
+    assert searched.failed and documents.cancelled == [QUESTIONS[0]] and documents.running == 0
 
 
 @pytest.mark.parametrize("given", [{}, {"on_its_own": True, "enabled": True, "counted": 2}], ids=["in place", "early"])

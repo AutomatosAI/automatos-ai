@@ -29,7 +29,8 @@ from core.context_guard import count_tokens, truncate_to_token_budget
 from core.llm.embedding_status import MEMORY_OFF, store_cannot_embed
 from core.security.end_user_turn import reads_no_other_conversation  # PRD-274 §5.5, PRD-289 §5.6
 from modules.context.earlier_conversations import labels_the_bundle  # P256-FIX-N13-5 (F412)
-from modules.context.remembered_figures import REMEMBERED_RULE, labels_what_is_remembered  # F316 (night 9b)
+from modules.context.remembered_figures import (PAST_CONTEXT_HEADING, REMEMBERED_RULE,
+                                                labels_what_is_remembered)  # F316 (night 9b)
 from modules.context.sections.base import BaseSection, SectionContext
 from services.contested_facts import RULES_OUTRANK_DOCUMENTS  # P256-FIX-N13-3 (F410)
 
@@ -300,7 +301,7 @@ class MemorySection(BaseSection):
                     temporal_lines.append(f"- {text}")
             if temporal_lines:
                 parts.append("")
-                parts.append("## Relevant Past Context")
+                parts.append(PAST_CONTEXT_HEADING)
                 parts.append("")
                 parts.append("\n".join(temporal_lines))
 

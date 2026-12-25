@@ -510,7 +510,7 @@ def test_agent_factory_does_not_swallow_or_retry_task_token_budget_error(monkeyp
 
     factory = AgentFactory.__new__(AgentFactory)
     factory.db_session = None
-    factory.logger = SimpleNamespace(warning=lambda *a, **k: None, error=lambda *a, **k: None, info=lambda *a, **k: None)
+    factory.logger = SimpleNamespace(**dict.fromkeys(("debug", "info", "warning", "error"), lambda *a, **k: None))
     async def _no_tools(*_a, **_k):
         return []
 

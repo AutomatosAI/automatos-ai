@@ -77,6 +77,7 @@ PREFETCH_DATABASE_NOTE = (
 MAX_QUESTIONS = 8
 MIN_QUESTION_CHARS = 8
 SEARCHES_AT_ONCE = 2   # each search holds a database connection of the worker's pool while it runs
+SEARCH_FINISH_SECONDS = 1.0   # a search under way when another fails still ends, so the turn records what it read
 PER_QUESTION_MIN = 2
 MULTI_HEADER = (
     "Passages from this workspace's documents, found for each of the owner's questions before you answered "
@@ -332,7 +333,7 @@ async def prefetch(
     started = time.monotonic()
     try:
         searches = await together(*(partial(_search_one, search, query, each, min_score) for query in queries),
-                                  at_once=at_once)
+                                  at_once=at_once, finish_seconds=SEARCH_FINISH_SECONDS)
     except Exception:  # noqa: BLE001 — the model can still search for itself
         logger.warning("[F085] retrieval first failed", exc_info=True)
         return None
