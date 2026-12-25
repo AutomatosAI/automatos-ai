@@ -4,8 +4,8 @@ The token can be neither accepted nor refused then, so the caller gets a 503 wit
 ``Retry-After``, never the 401 that says the token itself is bad. Tokens are real RS256
 JWTs, and the keys are read by the real ``PyJWKClient`` over a stubbed connection. Covers:
 
-* the keys cannot be fetched (no connection, a timeout, one that drops, Clerk's own 5xx): 503 from
-  ``verify_token`` and from the request dependency;
+* the keys cannot be fetched (no connection, a timeout, one that drops, Clerk's own 5xx, an answer
+  that is not JSON): 503 from ``verify_token`` and from the request dependency;
 * what stays a refusal: a key id Clerk does not list, a bad signature, an ``azp`` that is
   not allowed, and text that is not a token;
 * the two clocks: a token's times are read with ``TOKEN_CLOCK_LEEWAY_SECONDS`` of leeway
@@ -80,6 +80,8 @@ UNREACHABLE = [
     pytest.param(TimeoutError("timed out"), id="timeout"),
     pytest.param(ConnectionResetError("reset by peer"), id="dropped"),
     pytest.param(HTTPError(JWKS_URL, 502, "Bad Gateway", None, io.BytesIO(b"")), id="clerk-5xx"),
+    pytest.param(b"<html>Bad Gateway</html>", id="a-page-served-with-a-200"),
+    pytest.param(b"", id="an-empty-200"),
 ]
 
 

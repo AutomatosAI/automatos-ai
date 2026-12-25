@@ -102,7 +102,11 @@ if "magic" not in sys.modules:
 # was stubbed here too until PRD-262 US-025: the processors no longer use it.)
 sys.modules.setdefault("pytesseract", types.ModuleType("pytesseract"))
 
-if "PIL" not in sys.modules:
+# Pillow itself where it is installed: a stand-in put in sys.modules here, at collection, stays for
+# every test file in the same process, and the ones that draw images need the real package.
+try:
+    import PIL.Image  # noqa: F401
+except ImportError:
     _pil = types.ModuleType("PIL")
     _pil_img = types.ModuleType("PIL.Image")
     _pil_img.Image = type("Image", (), {})  # type-annotation marker

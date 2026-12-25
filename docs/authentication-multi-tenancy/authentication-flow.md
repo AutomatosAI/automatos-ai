@@ -142,7 +142,7 @@ On the hosted edition, the Automatos Go app also signs in with Clerk. It sends a
 
 When `verify_token` returns `None`, `get_request_context_hybrid` answers 401 `Invalid or expired token` [orchestrator/core/auth/hybrid.py:886-888](), and `POST /api/team/accept-invitation` answers 401 `Invalid token` [orchestrator/api/team.py:439-453](). The settings, the Automatos Go template, the log lines and how to diagnose a refusal are in [Clerk Authorized Parties (azp)](clerk-authorized-parties.md).
 
-When the JWKS cannot be fetched (no connection to Clerk, a timeout, or an error from Clerk), the token can be neither accepted nor refused. `verify_token` then raises a 503 `Sign-in can't be checked right now. Try again in a moment.` with `Retry-After: 5`, and every route that takes a Clerk token answers with it. A key id that is not in a JWKS it did fetch is a refused token, so a 401.
+When the JWKS cannot be fetched (no connection to Clerk, a timeout, an error from Clerk, or an answer that is not JSON), the token can be neither accepted nor refused. `verify_token` then raises a 503 `Sign-in can't be checked right now. Try again in a moment.` with `Retry-After: 5`, and every route that takes a Clerk token answers with it. A key id that is not in a JWKS it did fetch is a refused token, so a 401.
 
 **Sources:** [orchestrator/core/auth/clerk.py:69-116](), [orchestrator/core/auth/clerk_azp.py:1-34](), [orchestrator/config.py:578-586](), [orchestrator/tests/test_clerk_azp_check.py:113-255]()
 

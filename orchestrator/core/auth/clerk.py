@@ -10,6 +10,7 @@ left out of it (``core/auth/clerk_mobile_template.py``, PRD-266 US-020).
 ``tests/test_clerk_azp_check.py`` fails when the two drift apart.
 """
 
+import json
 from typing import Optional, Dict, Any
 import jwt
 from fastapi import HTTPException, status
@@ -179,7 +180,9 @@ class ClerkAuth:
         except jwt.InvalidTokenError as e:
             logger.debug(f"Invalid token: {e}")
             return None
-        except (jwt.PyJWKClientConnectionError, OSError) as e:
+        except (jwt.PyJWKClientConnectionError, OSError, json.JSONDecodeError) as e:
+            # a JSONDecodeError is the key set's (an error page served with a 200): PyJWT answers
+            # a token it cannot parse with an InvalidTokenError, above
             logger.error("Clerk's signing keys could not be fetched: %s", e)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
