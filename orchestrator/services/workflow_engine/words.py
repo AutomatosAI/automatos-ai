@@ -1,6 +1,7 @@
 """The engine's sentences about who and how long. Drawn from the file by code, never by a model."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Collection, Dict, Iterable, List
 
 _ROLE = {"owner": "an owner", "admin": "an owner or admin", "editor": "anyone who can edit", "viewer": "anyone here"}
@@ -31,6 +32,12 @@ def some(sources: Iterable[str], count: int = 1) -> str:
 def everyone(approval: List[Dict[str, Any]]) -> str:
     """All that an approval asks for."""
     return listed([some(one["from"], one.get("count", 1)) for one in approval])
+
+
+def moment(when: datetime) -> str:
+    """``4 Jan 2027, 09:00 UTC``, in the zone it was given in."""
+    ahead = when.strftime("%z")
+    return f"{when.day} {when:%b %Y, %H:%M} UTC{f'{ahead[:3]}:{ahead[3:5]}' if when.utcoffset() else ''}"
 
 
 def length(text: str) -> str:

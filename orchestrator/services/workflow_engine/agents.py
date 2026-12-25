@@ -8,6 +8,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from core.cli_runtime import is_cli_agent
 from core.models.core import Agent
 from core.models.orchestration import OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState, TaskType
@@ -36,12 +37,23 @@ def go(moving: Moving, step: Step) -> None:
         _read(moving, step, task)
     elif task.state in (TaskState.FAILED.value, TaskState.SKIPPED.value):
         moving.fails(step["id"], task.failure_detail or "The agent did not finish")
-    elif task.state == TaskState.QUEUED.value and not is_here(moving.db, moving.run.agents[step["id"]]):
-        moving.waits(step["id"], f"The agent {step['agent']} is not here, or is switched off", stuck=True)
+    elif task.state == TaskState.QUEUED.value and (why := _why_not(moving, step)):
+        moving.waits(step["id"], why, stuck=True)
 
 
-def is_here(db: Session, agent_id: int) -> bool:
-    return db.query(Agent.id).filter(Agent.id == agent_id, Agent.status == ACTIVE).first() is not None
+def cannot_take_a_step(agent: Optional[Agent], name: str) -> Optional[str]:
+    """Why this agent may not work in a workflow now. A session has a shell and sign-ins of its own, which nothing here holds
+    back, so it could change things that no one approved."""
+    if agent is None or agent.status != ACTIVE:
+        return f"The agent {name} is not here, or is switched off"
+    if is_cli_agent(agent.configuration):
+        return f"{name} runs as a Claude Code session, which has a shell of its own, so it cannot take a step of a workflow"
+    return None
+
+
+def _why_not(moving: Moving, step: Step) -> Optional[str]:
+    agent = moving.db.get(Agent, moving.run.agents[step["id"]], populate_existing=True)
+    return cannot_take_a_step(agent, step["agent"])
 
 
 def _task(db: Session, task_id: Optional[str]) -> Optional[OrchestrationTask]:
@@ -50,8 +62,8 @@ def _task(db: Session, task_id: Optional[str]) -> Optional[OrchestrationTask]:
 
 def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
     agent = moving.run.agents[step["id"]]
-    if not is_here(moving.db, agent):
-        moving.waits(step["id"], f"The agent {step['agent']} is not here, or is switched off", stuck=True)
+    if why := _why_not(moving, step):
+        moving.waits(step["id"], why, stuck=True)
         return
     task = OrchestrationTask(
         run_id=moving.mission.id, title=step["title"], description=_brief(moving, step, problem), agent_role=step["agent"],

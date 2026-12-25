@@ -5,10 +5,12 @@ about: ${name}, ${role}
 facts: {name: text, role: text, first-day: time, needs-a-laptop: yes/no}
 starts: {by: hand}
 steps:
+  # An owner and an admin, two different people. Either of them may be the one who started it.
   - id: agree
     title: Agree to the start
     approval:
       - from: [role:owner]
+        requester_may_approve: true
       - from: [role:admin]
         requester_may_approve: true
 

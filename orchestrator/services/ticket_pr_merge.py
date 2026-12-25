@@ -124,6 +124,7 @@ class Readiness:
     head_sha: Optional[str] = None
     reason: Optional[str] = None
     merged_already: bool = False
+    base: Optional[str] = None
 
 
 async def merge_on_approve(db: Any, ctx: Any, task_id: int, *, decided_at: Any,
@@ -333,7 +334,7 @@ async def readiness(executor: Any, workspace_id: Any, address: PullRequestAddres
     if runs is None:
         return Readiness(reason=NO_ANSWER.format(error=error) if error != UNREADABLE else UNREADABLE)
     blocker = checks_blocker(runs)
-    return Readiness(reason=blocker) if blocker else Readiness(head_sha=head)
+    return Readiness(reason=blocker) if blocker else Readiness(head_sha=head, base=base_branch(pull))
 
 
 def _repo_of(side: Any) -> Optional[str]:
@@ -384,6 +385,13 @@ def head_sha(pull: Mapping) -> Optional[str]:
     if not isinstance(sha, str) or len(sha) != HEAD_SHA_CHARS or any(c not in "0123456789abcdef" for c in sha.lower()):
         return None
     return sha
+
+
+def base_branch(pull: Mapping) -> Optional[str]:
+    """The branch it merges into."""
+    base = pull.get("base")
+    name = base.get("ref") if isinstance(base, Mapping) else None
+    return name if isinstance(name, str) and name else None
 
 
 def checks_blocker(answer: Mapping) -> Optional[str]:

@@ -1,16 +1,16 @@
 """PRD-320 rule 11: only the engine moves a workflow's run. Every other way to change a Mission, or a ticket of one of its
-steps, asks here first, and is refused with a sentence that says where to go. Pause, resume and stop work as for any Mission."""
+steps, asks here first, and is refused with a sentence that says where to go. Pause and stop work as for any Mission. A resume does not: a person paused the
+run to hold what comes next, so only a person lets it go on, in Workflows (``control.resume``)."""
 from __future__ import annotations
 
 import functools
 import inspect
 from typing import Any, Callable, Optional
 
-from core.models.orchestration_enums import RunState
 from services.orchestration_state import ConflictError
 from services.workflow_engine.marks import KEY, is_workflow_run
 
-REFUSAL = "“{goal}” is a run of a workflow, so only its workflow moves it. Open the run in Workflows to answer, pause or stop it."
+REFUSAL = "“{goal}” is a run of a workflow, so only its workflow moves it. Open the run in Workflows to answer, pause, resume or stop it."
 ENDED = "“{goal}” is a run of a workflow, and it has ended. Start the workflow again from Workflows."
 NOT_YOURS_TO_SET = "A Mission cannot be made part of a workflow. Start the workflow from Workflows."
 STEP_TICKET = "orchestration_task"
@@ -59,27 +59,11 @@ def only_its_workflow(change: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped
 
 
-def a_workflow_only_moves_again(resume: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap ``CoordinatorService.resume_mission``. A paused run of a workflow moves again with every step as it was, and one
-    that has ended stays ended. Any other Mission is resumed as before, its failed steps too."""
-    as_it_was = inspect.unwrap(resume)
-
-    @functools.wraps(resume)
-    def wrapped(self: Any, db: Any, run_id: Any, actor_id: str) -> Any:
-        run = self._get_run(db, run_id)
-        if not is_workflow_run(run):
-            return resume(self, db, run_id, actor_id)
-        if run.state != RunState.PAUSED.value:
-            raise ended(run)
-        return as_it_was(self, db, run_id, actor_id)
-    return wrapped
-
-
 def ended(run: Any) -> MovedByItsWorkflow:
     problem = MovedByItsWorkflow(run)
     problem.args = (ENDED.format(goal=(run.goal or "")[:GOAL_SHOWN]),)
     return problem
 
 
-__all__ = ["MovedByItsWorkflow", "a_workflow_only_moves_again", "config_refusal", "ended", "only_its_workflow", "refusal",
+__all__ = ["MovedByItsWorkflow", "config_refusal", "ended", "only_its_workflow", "refusal",
            "ticket_refusal"]

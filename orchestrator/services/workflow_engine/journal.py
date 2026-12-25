@@ -10,7 +10,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from core.models.workflow_definitions import WorkflowRun
 
-STEPS = "steps"
+STEPS, PAUSED_BECAUSE = "steps", "paused_because"
 WAITING, WORKING = "waiting", "working"
 DONE, OFF, FAILED, STOPPED = "done", "off", "failed", "stopped"
 OVER = (DONE, OFF, FAILED, STOPPED)
@@ -31,6 +31,12 @@ def write(run: WorkflowRun, step_id: str, **changes: Any) -> Entry:
     new = {name: value for name, value in {**entry(run, step_id), **changes}.items() if value is not None}
     run.record = {**(run.record or {}), STEPS: {**steps(run), step_id: new}}
     return new
+
+
+def paused(run: WorkflowRun, why: Optional[str]) -> Dict[str, Any]:
+    """The record, saying why the run is paused, or no longer saying it."""
+    kept = {name: value for name, value in (run.record or {}).items() if name != PAUSED_BECAUSE}
+    return {**kept, PAUSED_BECAUSE: why} if why else kept
 
 
 def moment(value: Optional[str]) -> Optional[datetime]:

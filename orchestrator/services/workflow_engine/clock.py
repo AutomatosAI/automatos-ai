@@ -81,12 +81,19 @@ class WorkflowClock:
             moved = await asyncio.to_thread(self._with_session, work)
         except Exception:  # noqa: BLE001 -- one run's fault stops no other run; it is looked at again
             logger.exception("[workflows] run %s could not be moved", run_id)
+            await self._say_that_it_broke(run_id)
             return
         for claim in moved.claims:
             task = asyncio.create_task(self._call(claim))
             self._calls.add(task)
             task.add_done_callback(self._calls.discard)
         await notices.send(self._open_session, moved)
+
+    async def _say_that_it_broke(self, run_id: UUID) -> None:
+        try:
+            await asyncio.to_thread(self._with_session, lambda db: move.could_not(db, run_id))
+        except Exception:  # noqa: BLE001 -- the database is what is wrong, most likely, and then every run says so in the log
+            logger.exception("[workflows] run %s could not be marked", run_id)
 
     def _open_session(self) -> Session:
         if self._sessions is None:
@@ -107,11 +114,14 @@ class WorkflowClock:
 
 
 def runs_to_look_at(db: Session) -> List[UUID]:
-    """The open runs that are due, whose agent has ended, or whose Mission was paused, resumed or ended by someone. Longest due
-    first."""
-    due = or_(WorkflowRun.look_again_at.is_(None), WorkflowRun.look_again_at <= datetime.now(timezone.utc))
+    """The open runs that are due, whose agent has ended, or whose Mission was paused, resumed or ended by someone. And those that
+    ended while nobody knew what became of a change. Longest due first."""
+    past = WorkflowRun.look_again_at <= datetime.now(timezone.utc)
+    due = or_(WorkflowRun.look_again_at.is_(None), past)
     rows = db.query(WorkflowRun.id).outerjoin(OrchestrationRun, OrchestrationRun.id == WorkflowRun.mission_id).filter(
-        and_(WorkflowRun.state.in_(OPEN_STATES), or_(due, _NOT_THE_SAME, _ITS_AGENT_HAS_ENDED))).order_by(WorkflowRun.look_again_at.nullsfirst()).all()
+        or_(and_(WorkflowRun.state.in_(OPEN_STATES), or_(due, _NOT_THE_SAME, _ITS_AGENT_HAS_ENDED)),
+            and_(WorkflowRun.state.notin_(OPEN_STATES), WorkflowRun.look_again_at.isnot(None), past),
+            )).order_by(WorkflowRun.look_again_at.nullsfirst()).all()
     return [row.id for row in rows]
 
 

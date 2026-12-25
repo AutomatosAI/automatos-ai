@@ -118,6 +118,37 @@ describe('a run', () => {
     fireEvent.click(asked.getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Approve the change' })).toBeNull())
     expect(sent('/api/workflow-runs/run-1/cards/7/answer')).toEqual([{ answer: 'yes', values: {}, reason: 'Read it twice' }])
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Your approval is saved'))
+  })
+
+  it('says how many people still have to answer, and why a paused run is paused', async () => {
+    answers['/api/workflow-runs/run-1'] = { ...RUN, state: 'paused', paused_because: 'The spending limit was reached', cards: [{ ...CARD, still_needed: 2 }] }
+    show(<WorkflowsTab />)
+    expect((await screen.findByRole('region', { name: 'Approve the change' })).textContent).toContain('2 people still have to answer')
+    expect(screen.getByText('Paused: The spending limit was reached')).toBeTruthy()
+  })
+
+  it('asks somebody whose approval ran out whether they had already done it', async () => {
+    const ask = { ...CARD, sort: 'ask' as const, covers: [], says: 'Switch the till on', gone: 'Approve the change does not hold any more' }
+    answers['/api/workflow-runs/run-1'] = { ...RUN, cards: [ask] }
+    show(<WorkflowsTab />)
+    expect(await screen.findByText(/does not hold any more, so do not start this now. Was it already done\?/)).toBeTruthy()
+    expect(screen.queryByText(/The other system did not say/)).toBeNull()
+  })
+
+  it('says who took a yes back', async () => {
+    const yes = { card: 7, by: 'Sam', at: '2026-12-25T01:06:00Z', for: 'an editor', reason: null, can_take_back: false, taken_back: { by: 'Ada', at: '2026-12-25T01:07:00Z' } }
+    answers['/api/workflow-runs/run-1'] = { ...RUN, steps: { ...RUN.steps, approve: { ...RUN.steps.approve, approvals: [yes] } } }
+    show(<WorkflowsTab />)
+    expect(await screen.findByText(/Taken back by Ada/)).toBeTruthy()
+  })
+
+  it('lets a keyboard reach a long value, and does not stop at each short one', async () => {
+    const found = [{ label: 'findings', value: 'Reads well. '.repeat(60) }, { label: 'risk', value: 'low' }]
+    answers['/api/workflow-runs/run-1'] = { ...RUN, steps: { ...RUN.steps, review: { ...RUN.steps.review, found } } }
+    show(<WorkflowsTab />)
+    expect((await screen.findByRole('region', { name: 'findings' })).tabIndex).toBe(0)
+    expect(screen.queryByRole('region', { name: 'risk' })).toBeNull()
   })
 
   it('tells someone who may not answer who can, with no button', async () => {

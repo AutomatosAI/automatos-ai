@@ -18,13 +18,14 @@ from tests.helpers_prd320 import MANAGE
 pytest_plugins = ("tests.helpers_prd320",)
 
 HEAD, LATER, SQUASHED = "a" * 40, "b" * 40, "c" * 40
+RETARGETED = {"base": {"ref": "release", "repo": {"full_name": "acme/shop"}}}
 MERGE_STEPS = """  - {id: read, title: Read it, check: github.pull-request, with: {repo: "${repo}", number: "${pull}"}}
   - {id: approve, title: Approve the change, after: [read], approval: [{from: [role:editor], requester_may_approve: true}]}
   - id: merge
     title: Merge it
     after: [approve]
     check: github.merge
-    with: {repo: "${repo}", number: "${pull}", commit: "${read.commit}"}
+    with: {repo: "${repo}", number: "${pull}", commit: "${read.commit}", into: "${read.into}"}
 """
 
 
@@ -33,7 +34,7 @@ class GitHub:
 
     def __init__(self):
         self.pull = {"state": "open", "merged": False, "draft": False, "mergeable": True, "mergeable_state": "clean", "title": "Add a till",
-                     "head": {"sha": HEAD, "ref": "till", "repo": {"full_name": "acme/shop"}}, "base": {"repo": {"full_name": "acme/shop"}}}
+                     "head": {"sha": HEAD, "ref": "till", "repo": {"full_name": "acme/shop"}}, "base": {"ref": "main", "repo": {"full_name": "acme/shop"}}}
         self.tests = [("completed", "success")]
         self.merges, self.down, self.loses_the_answer = [], False, False
 
@@ -80,7 +81,7 @@ def pull(**more):
 ])
 def test_a_pull_request_is_read_with_its_tests(hub, tests, says):
     hub.tests = tests
-    assert call("github.pull-request", **pull()) == {"state": "open", "tests": says, "commit": HEAD, "title": "Add a till"}
+    assert call("github.pull-request", **pull()) == {"state": "open", "tests": says, "commit": HEAD, "into": "main", "title": "Add a till"}
 
 
 @pytest.mark.parametrize("change, state", [
@@ -92,7 +93,7 @@ def test_the_state_of_a_pull_request(hub, change, state):
 
 
 def test_it_is_merged_at_the_commit_it_was_given(hub):
-    assert call("github.merge", **pull(commit=HEAD)) == {"merged_as": SQUASHED}
+    assert call("github.merge", **pull(commit=HEAD, into="main")) == {"merged_as": SQUASHED}
     assert [(one["sha"], one["merge_method"], one["pull_number"]) for one in hub.merges] == [(HEAD, "squash", 12)]
 
 
@@ -101,14 +102,16 @@ def test_it_is_merged_at_the_commit_it_was_given(hub):
     ({"head": {"sha": HEAD, "ref": "till", "repo": {"full_name": "evil/shop"}}}, None, "comes from another repository"),
     ({"mergeable_state": "blocked"}, None, "a required check or review has not passed"),
     ({"mergeable": False}, None, "conflicts"), ({"draft": True}, None, "draft"), ({"state": "closed"}, None, "closed on GitHub"),
-    ({"state": "closed", "merged": True}, None, "merged it at another commit"),
+    ({"state": "closed", "merged": True}, None, "merged it already, at another commit"),
+    (RETARGETED, None, "goes into release now, not into main"),
+    ({"state": "closed", "merged": True, **RETARGETED}, None, "or into another branch"),
     ({}, [("completed", "failure")], "did not pass"), ({}, [("in_progress", None)], "still running"), ({}, [], "no checks have reported"),
 ])
 def test_what_stops_a_merge(hub, change, tests, says):
     hub.pull.update(change)
     hub.tests = hub.tests if tests is None else tests
     with pytest.raises(CheckFailed, match=says):
-        call("github.merge", **pull(commit=HEAD))
+        call("github.merge", **pull(commit=HEAD, into="main"))
     assert hub.merges == []
 
 
@@ -116,7 +119,7 @@ def test_what_stops_a_merge(hub, change, tests, says):
 def test_a_repository_the_install_does_not_list_is_never_merged(hub, monkeypatch, listed, says):
     monkeypatch.setattr(config, "TICKET_APPROVE_MERGES_PR_REPOS", listed)
     with pytest.raises(CheckFailed, match=says):
-        call("github.merge", **pull(commit=HEAD))
+        call("github.merge", **pull(commit=HEAD, into="main"))
     assert hub.merges == []
 
 
@@ -127,11 +130,11 @@ def test_an_edition_that_merges_nothing_merges_nothing(hub, monkeypatch):
 
     monkeypatch.setattr(editions, "current", lambda: SimpleNamespace(core_pr_merge=False))
     with pytest.raises(CheckFailed, match="disabled in enterprise edition"):
-        call("github.merge", **pull(commit=HEAD))
+        call("github.merge", **pull(commit=HEAD, into="main"))
     assert hub.merges == []
 
 
-@pytest.mark.parametrize("name, more", [("github.pull-request", {}), ("github.merge", {"commit": HEAD})])
+@pytest.mark.parametrize("name, more", [("github.pull-request", {}), ("github.merge", {"commit": HEAD, "into": "main"})])
 def test_a_github_that_does_not_answer_is_no_answer(hub, name, more):
     hub.down = True
     with pytest.raises(NoAnswer, match="502"):
@@ -228,3 +231,13 @@ def test_a_ticket_of_another_workspace_is_not_there(world):
 def test_only_a_merge_changes_something_outside():
     assert [name for name, check in CATALOGUE.items() if check.spec.changes] == ["github.merge"]
     assert github.MERGE.already is github.merged
+
+
+def test_what_waits_for_me_in_the_chat_is_what_waits_for_the_person_who_asks(world):
+    from modules.tools.discovery.board_waiting import whats_waiting
+
+    run = world.start("  - {id: look, title: Look, people: ['person:%s'], does: Look at it}\n" % world.email("viewer"))
+    world.go(run)
+    with world.sessions() as db:
+        assert whats_waiting(db, world.id, person=world.people["viewer"])["total"] == 1
+        assert whats_waiting(db, world.id, person=world.people["editor2"])["total"] == whats_waiting(db, world.id)["total"] == 0

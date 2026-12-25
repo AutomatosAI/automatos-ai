@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, Iterator, List, Tuple
 
 from services.workflow_engine.format import kinds
 from services.workflow_engine.format.errors import Path, WrongType
+from services.workflow_engine.format.values import in_text
 
 Rule = Dict[str, Any]
 COMPARE: Dict[str, Callable[[Any, Any], bool]] = {
@@ -78,5 +79,6 @@ def holds(rule: Rule, look_up: Callable[[str], Any]) -> bool:
 
 
 def seen(rule: Rule, look_up: Callable[[str], Any]) -> List[str]:
-    """What each fact in the rule was, for the record."""
-    return [f"{one['fact']} was {look_up(one['fact'])!r}" for _, one in comparisons(rule)]
+    """What each fact in the rule was, for people to read: ``tests: running``."""
+    return [f"{one['fact'].split('.')[-1].replace('-', ' ').replace('_', ' ')}: {in_text(look_up(one['fact']))}"
+            for _, one in comparisons(rule)]

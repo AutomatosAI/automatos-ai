@@ -183,6 +183,13 @@ class World:
             db.commit()
         return card_id
 
+    def runs_out(self, run_id: uuid.UUID, step_id: str) -> None:
+        """Each yes of this step has run out, for the engine and for whoever answers."""
+        ids = [card.id for card in self.cards(run_id, step_id, open_only=False) if card.status == GrantStatus.GRANTED.value]
+        with self.sessions() as db:
+            db.execute(text("UPDATE approval_grants SET expires_at = now() - interval '1 minute' WHERE id = ANY(:ids)"), {"ids": ids})
+            db.commit()
+
     def take_back(self, card_id: int, who: str) -> None:
         with self.sessions() as db:
             answers.take_back(db, self.id, card_id, self.people[who])

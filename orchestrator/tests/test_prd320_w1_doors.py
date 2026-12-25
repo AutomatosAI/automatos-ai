@@ -71,9 +71,10 @@ def test_a_resumed_run_runs_no_step_again(world):
     world.go(run)
     world.agent_ends(run, "It broke", state=TaskState.FAILED)
     world.control("pause", run)
-    with world.sessions() as db:
+    with world.sessions() as db, pytest.raises(doors.MovedByItsWorkflow, match="resume or stop it"):
         CoordinatorService().resume_mission(db, world.run(run).mission_id, "1")
-        db.commit()
+    assert world.go(run).state == "paused"
+    world.control("resume", run)
     assert [task.state for task in world.tasks(run)] == ["failed"]
     assert world.go(run).state == "failed"
 

@@ -11,12 +11,12 @@ steps:
     with: {repo: "${repo}", number: "${pull}"}
     until: {fact: tests, not_in: [running, none]}
     give_up_after: 4h
+    # If the tests fail, so does the run, and nothing is merged.
+    expect: {fact: tests, in: [passed]}
 
-  # If the tests fail, everything below is skipped, and nothing is merged.
   - id: review
     title: Review the change
     after: [tests]
-    when: {fact: tests.tests, in: [passed]}
     agent: Reviewer
     does: Review pull request ${pull} in ${repo}, at commit ${tests.commit}. Say how risky it is and what you found.
     gives: {risk: {one_of: [low, high]}, findings: text}
@@ -29,12 +29,12 @@ steps:
       - from: [role:admin]
         requester_may_approve: true
 
-  # It merges the commit that was tested and reviewed. If there is a newer one, it does not merge.
+  # It merges the commit that was tested and reviewed, into the branch it was for. If either is another by now, it does not merge.
   - id: merge
     title: Merge it
     after: [approve]
     check: github.merge
-    with: {repo: "${repo}", number: "${pull}", commit: "${tests.commit}"}
+    with: {repo: "${repo}", number: "${pull}", commit: "${tests.commit}", into: "${tests.into}"}
 
   - id: close
     title: Close its ticket

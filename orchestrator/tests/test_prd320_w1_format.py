@@ -176,7 +176,7 @@ def test_a_person_who_changes_something_needs_an_approval_too():
 
 
 def test_only_a_check_that_changes_nothing_is_asked_again():
-    refused(GOOD + "    until: {fact: merged, in: [true]}\n", "cannot be asked again")
+    refused(GOOD + "    until: {fact: merged, in: [true]}\n", "cannot have until")
 
 
 def test_undoing_is_for_a_change_that_came_before():
@@ -236,3 +236,11 @@ def test_filling_in_happens_once():
 def test_a_rule_is_worked_out(rule, answer):
     facts = {"n": 2, "ok": True, "none": [], "when": "2026-12-25T09:00:00+00:00"}
     assert rules.holds(rule, lambda name: values.look_up(name, facts)) is answer
+
+
+def test_a_check_says_what_its_answer_has_to_be():
+    text = GOOD.replace("    until: {fact: tests, not_in: [running]}\n", "    until: {fact: tests, not_in: [running]}\n    expect: {fact: tests, in: [passed]}\n")
+    assert parse(text, CHECKS).body["steps"][0]["expect"] == {"fact": "tests", "in": ["passed"]}
+    refused(text.replace("in: [passed]", "in: [green]"), "green")
+    refused(text.replace("expect: {fact: tests", "expect: {fact: nothing"), "nothing")
+    refused(GOOD + "    expect: {fact: merged, in: [true]}\n", "cannot have expect")

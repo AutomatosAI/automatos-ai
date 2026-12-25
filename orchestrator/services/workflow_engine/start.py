@@ -9,7 +9,6 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from config import config
-from core.cli_runtime import is_cli_agent
 from core.models.core import Agent
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import ActorType, EventType, RunState
@@ -18,7 +17,7 @@ from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
 from services.workflow_engine import store
-from services.workflow_engine.agents import ACTIVE
+from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.ends import resource
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
@@ -48,10 +47,11 @@ def start(
     if found.archived_at is not None:
         raise CannotStart(f"{found.title} is archived. Restore it to run it.")
     saved = store.version(db, found, version)
-    given = _facts(saved.body, facts)
-    agents = _agents(db, workspace_id, saved.body)
+    body = store.body_of(saved)
+    given = _facts(body, facts)
+    agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
-                      about=str(fill(saved.body["about"], given)), facts=given, agents=agents, started_by=by.person,
+                      about=str(fill(body["about"], given)), facts=given, agents=agents, started_by=by.person,
                       started_at=datetime.now(timezone.utc), record={})
     db.add(run)
     db.flush()
@@ -90,9 +90,8 @@ def _the_one(name: str, found: List[Agent]) -> int:
         raise CannotStart(f"There is no active agent called {name} here.")
     if len(found) > 1:
         raise CannotStart(f"{len(found)} active agents are called {name}. Rename one of them.")
-    if is_cli_agent(found[0].configuration):
-        raise CannotStart(f"{name} runs as a Claude Code session, which has a shell of its own, so it cannot take a step of a "
-                          "workflow. Use an agent that runs here.")
+    if why := cannot_take_a_step(found[0], name):
+        raise CannotStart(f"{why}. Use an agent that runs here.")
     return int(found[0].id)
 
 

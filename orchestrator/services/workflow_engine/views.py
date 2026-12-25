@@ -9,17 +9,16 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session, defer
 
 from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
-from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun, WorkflowVersion
-from services.workflow_engine import cards, control, journal, people, store, words
+from core.models.workflow_definitions import OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowRun, WorkflowVersion
+from services.workflow_engine import cards, changed, control, journal, people, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format import parse
-from services.workflow_engine.format.spec import ROLES, Body
+from services.workflow_engine.format.spec import ROLES
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
@@ -30,18 +29,13 @@ View = Dict[str, Any]
 _ENTRY = ("state", "began", "ended", "why", "since", "stuck", "error", "again_at")
 
 
-def body_of(version: WorkflowVersion) -> Body:
-    """What the file says, in the file's own order, which the stored ``body`` does not keep."""
-    return parse(version.source, SPECS).body
-
-
 # --- workflows --------------------------------------------------------------------------------------------------------------
 
 def workflows(db: Session, workspace_id: UUID, *, archived: bool) -> List[View]:
     found = store.definitions(db, workspace_id, archived=archived)
     counts = dict(db.query(WorkflowRun.definition_id, func.count(WorkflowRun.id)).filter(
         WorkflowRun.workspace_id == workspace_id, WorkflowRun.state.in_(OPEN_STATES)).group_by(WorkflowRun.definition_id).all())
-    latest = {run.definition_id: run for run in db.query(WorkflowRun).filter(WorkflowRun.workspace_id == workspace_id).order_by(
+    latest = {run.definition_id: run for run in _rows(db).filter(WorkflowRun.workspace_id == workspace_id).order_by(
         WorkflowRun.definition_id, WorkflowRun.started_at.desc()).distinct(WorkflowRun.definition_id)}
     return [{
         "id": str(one.id), "name": one.name, "title": one.title, "version": one.latest_version, "updated_at": one.updated_at,
@@ -57,13 +51,18 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
         "version": shown.version, "latest_version": found.latest_version, "source": shown.source,
-        "picture": draw(body_of(shown), SPECS),
+        "picture": draw(store.body_of(shown), SPECS),
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest} for one in every],
     }
 
 
 # --- runs -------------------------------------------------------------------------------------------------------------------
+
+def _rows(db: Session) -> Query:
+    """Runs without what only the page of one run shows, because a list reads many."""
+    return db.query(WorkflowRun).options(defer(WorkflowRun.record), defer(WorkflowRun.facts), defer(WorkflowRun.agents))
+
 
 def run_row(run: WorkflowRun) -> View:
     return {
@@ -75,7 +74,7 @@ def run_row(run: WorkflowRun) -> View:
 
 def runs(db: Session, workspace_id: UUID, *, definition_id: Optional[UUID], is_open: bool, limit: int, offset: int) -> List[View]:
     """Open runs with the longest wait first, or ended ones with the latest first."""
-    query = db.query(WorkflowRun).filter(WorkflowRun.workspace_id == workspace_id)
+    query = _rows(db).filter(WorkflowRun.workspace_id == workspace_id)
     query = query.filter(WorkflowRun.state.in_(OPEN_STATES) if is_open else WorkflowRun.state.notin_(OPEN_STATES))
     if definition_id is not None:
         query = query.filter(WorkflowRun.definition_id == definition_id)
@@ -90,7 +89,7 @@ def run(db: Session, workspace_id: UUID, run_id: UUID, reader: Optional[int]) ->
     if found is None:
         raise control.NoRun("There is no such run here.")
     version = db.get(WorkflowVersion, (found.definition_id, found.version))
-    moving = Moving(db, found, None, body_of(version), datetime.now(timezone.utc))  # nothing is moved: it is only read
+    moving = Moving(db, found, None, store.body_of(version), datetime.now(timezone.utc))  # nothing is moved: it is only read
     return _Run(moving, reader).view(db.get(WorkflowDefinition, found.definition_id).latest_version)
 
 
@@ -106,7 +105,7 @@ class _Run:
         entries = journal.steps(self.run).values()
         found = {self.run.started_by, *(entry.get("said_by") for entry in entries), *(entry.get("acts_for") for entry in entries)}
         found |= {one["by"] for entry in entries for one in entry.get("approvals", [])}
-        found |= {cards.answered_by(card) for card in self.cards} | set(self.moving.roles if self._is_admin() else ())
+        found |= {cards.answered_by(card) for card in self.cards} | {people.person_in(card.revoked_by) for card in self.cards} | set(self.moving.roles if self._is_admin() else ())
         return {one for one in found if one is not None}
 
     def _is_admin(self) -> bool:
@@ -119,8 +118,8 @@ class _Run:
             "started_by": self._name(run.started_by), "picture": draw(self.moving.body, SPECS),
             "facts": [{"label": plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
-            "cards": [self._card(card) for card in self.cards if self.is_open and cards.is_open(card)],
-            "changed": control.already_changed(self.moving),
+            "cards": self._open_cards(), "changed": changed.listed(self.moving),
+            "paused_because": run.record.get(journal.PAUSED_BECAUSE) if run.state == PAUSED else None,
             "people": self._people(),
         }
 
@@ -160,8 +159,22 @@ class _Run:
         card = next((one for one in self.cards if one.id == yes["card"]), None)
         stands = self.is_open and card is not None and card.status == GrantStatus.GRANTED.value
         return {"card": yes["card"], "by": self._name(yes["by"]), "at": yes["at"], "for": words.some(yes["from"]),
-                "reason": card.details.get("reason") if card is not None else None,
+                "reason": card.details.get("reason") if card is not None else None, "taken_back": self._taken_back(card),
                 "can_take_back": stands and self.reader is not None and (yes["by"] == self.reader or self._is_admin())}
+
+    def _taken_back(self, card: Optional[ApprovalGrant]) -> Optional[View]:
+        if card is None or card.status != GrantStatus.REVOKED.value:
+            return None
+        return {"by": self._name(people.person_in(card.revoked_by)), "at": card.revoked_at}
+
+    def _open_cards(self) -> List[View]:
+        """What the run asks now. When one approval still needs several people of the same sort, that is one card that says how
+        many: the reader's own yes is the same whichever of them it goes to."""
+        found: Dict[Tuple[str, str], List[ApprovalGrant]] = {}
+        for card in self.cards if self.is_open else ():
+            if cards.is_open(card):
+                found.setdefault((card.details["step"], card.details.get("part") or str(card.id)), []).append(card)
+        return [{**self._card(alike[0]), "still_needed": len(alike)} for alike in found.values()]
 
     def _card(self, card: ApprovalGrant) -> View:
         details, everyone = card.details, cards.people_for(self.moving.roles, card)
@@ -173,7 +186,7 @@ class _Run:
             "id": card.id, "step": details["step"], "sort": details["sort"], "opened": details["opened"],
             "from": words.some(details["from"]), "yours": why_not is None, "why_not": why_not,
             "covers": [self._change(one) for one in details.get("covers") or []], "does": details.get("does"),
-            "says": details.get("says"), "error": details.get("error"), "valid_for": details.get("valid_for"),
+            "says": details.get("says"), "error": details.get("error"), "gone": details.get("gone"), "valid_for": details.get("valid_for"),
             "gives": [{"name": name, "label": plain(name), "kind": kind, "says": kind_in_words(kind)}
                       for name, kind in self._as_written(details["step"], details.get("gives") or {})],
             "found": self._before(details["step"]), "stand_in": self._name(named["person"]) if named else None,
@@ -182,7 +195,7 @@ class _Run:
 
     def _change(self, change: Mapping[str, Any]) -> View:
         return {"says": change["says"],
-                "inputs": [{"label": plain(name), "value": value} for name, value in (change.get("inputs") or {}).items()]}
+                "inputs": [{"label": plain(name.rpartition(".")[2]), "value": value} for name, value in (change.get("inputs") or {}).items()]}
 
     def _before(self, one: str) -> List[View]:
         """What the steps before it found, to read before answering."""

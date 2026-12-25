@@ -236,7 +236,7 @@ def test_a_change_goes_live_from_start_to_finish(site, world, hub, ours):  # noq
     world.agent_ends(ours, '{"risk": "low", "findings": "Reads well"}')
     world.go(ours)
     card, = site.be("admin")("GET", f"workflow-runs/{ours}")["cards"]
-    assert card["covers"][0]["says"] == f"Merge pull request 12 in acme/shop, at commit {'a' * 40}"
+    assert card["covers"][0]["says"] == f"Merge pull request 12 in acme/shop into main, at commit {'a' * 40}"
     assert {"label": "findings", "value": "Reads well"} in card["found"][1]["found"]
     site("POST", f"workflow-runs/{ours}/cards/{card['id']}/answer", answer="yes")
     assert world.go(ours).state == "finished" and len(hub.merges) == 1
@@ -245,8 +245,9 @@ def test_a_change_goes_live_from_start_to_finish(site, world, hub, ours):  # noq
 
 def test_tests_that_fail_end_it_with_no_merge(world, hub, ours):  # noqa: F811
     hub.tests = [("completed", "failure")]
-    assert world.go(ours).state == "finished" and hub.merges == []
-    assert world.steps(ours) == {"tests": "done", "review": "off", "approve": "off", "merge": "off", "close": "off"}
+    ended = world.go(ours)
+    assert ended.state == "failed" and hub.merges == [] and "tests: failed" in ended.outcome
+    assert "review" not in world.steps(ours) or world.steps(ours)["review"] != "done"
 
 
 def test_every_example_can_be_saved(site):
@@ -263,3 +264,22 @@ def test_what_a_person_enters_is_asked_for_and_shown_in_the_files_order(site, wo
     site("POST", f"workflow-runs/{run}/cards/{card['id']}/answer", answer="done", values={"sent-to": 3, "all": True})
     world.go(run)
     assert [part["label"] for part in site("GET", f"workflow-runs/{run}")["steps"]["send"]["found"]] == ["sent to", "all"]
+
+
+def test_an_approval_that_needs_two_is_one_card_that_says_so(site, world):
+    run = world.start(approve(more="        count: 2\n"))
+    world.go(run)
+    card, = site.be("admin")("GET", f"workflow-runs/{run}")["cards"]
+    assert card["still_needed"] == 2
+    site("POST", f"workflow-runs/{run}/cards/{card['id']}/answer", answer="yes")
+    assert site.be("admin2")("GET", f"workflow-runs/{run}")["cards"][0]["still_needed"] == 1
+
+
+def test_a_yes_that_was_taken_back_says_by_whom(site, world):
+    run = world.start(approve(sources="[role:editor]") + "  - {id: rest, title: Rest, after: [approve], wait: {for: 2h}}\n", by="owner")
+    world.go(run)
+    card = world.answer(run, "approve", "editor")
+    world.go(run)
+    world.take_back(card, "admin")
+    yes, = site("GET", f"workflow-runs/{run}")["steps"]["approve"]["approvals"]
+    assert yes["taken_back"]["by"] == "Admin" and yes["taken_back"]["at"]

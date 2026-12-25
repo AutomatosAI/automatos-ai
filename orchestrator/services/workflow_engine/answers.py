@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun, WorkflowVersion
-from core.services.approval_grants import approval_values
+from core.services.approval_grants import approval_values, is_authorising
 from core.workspaces.audit import AuditService
 from services.push.recipients import roles_by_person
 from services.workflow_engine import cards, journal
@@ -116,11 +116,11 @@ def may_answer(db: Session, workspace_id: UUID, card: ApprovalGrant, person: int
 
 
 def said_yes(db: Session, run: WorkflowRun, card: ApprovalGrant) -> Set[int]:
-    """Who has already said yes in the same step."""
+    """Whose yes in the same step counts now. One that has run out can be given again by the same person."""
     if card.details["sort"] != cards.APPROVAL:
         return set()
     others = [one for one in cards.cards_of(db, run, [card.details["step"]]) if one.id != card.id]
-    return {by for by in map(cards.answered_by, others) if by is not None}
+    return {by for one in others if is_authorising(one) and (by := cards.answered_by(one)) is not None}
 
 
 def _open(db: Session, workspace_id: UUID, card_id: int, run_id: Optional[UUID]) -> Tuple[ApprovalGrant, WorkflowRun, People]:

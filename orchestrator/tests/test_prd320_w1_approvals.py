@@ -141,6 +141,10 @@ def test_a_yes_that_ran_out_is_asked_for_again(world):
     waiting = world.go(run)
     assert world.outside.asked == [] and "Approve the change again" in str(waiting.waits)
     assert len(world.cards(run, "approve")) == 1
+    world.later = timedelta(0)
+    world.runs_out(run, "approve")
+    world.answer(run, "approve", "admin")  # the same person may say it again
+    assert world.go(run).state == "finished"
 
 
 def test_an_editor_can_take_back_their_own_yes_and_the_change_waits(world):
@@ -223,6 +227,16 @@ def test_a_named_person_who_is_away_can_have_a_stand_in_that_an_admin_named(worl
 def test_a_card_that_nobody_can_answer_says_so(world):
     run = world.start(approve(sources="[person:nobody@example.com]"))
     assert world.go(run).waits[0]["stuck"] is True
+
+
+def test_two_yeses_that_only_one_person_can_give_are_stuck_from_the_start(world):
+    world.role("admin2", "viewer")
+    run = world.start(approve(sources="[role:admin]", more="        count: 2\n"), by="owner")  # who asked does not count
+    waiting, = world.go(run).waits
+    assert waiting["stuck"] is True and "too few people" in waiting["why"]
+    world.role("admin2", "admin")
+    world.later = timedelta(minutes=10)
+    assert not world.go(run).waits[0].get("stuck")
 
 
 # --- work that a person does ---------------------------------------------------------------------------------------------------

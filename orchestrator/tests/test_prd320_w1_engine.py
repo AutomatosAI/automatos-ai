@@ -6,11 +6,14 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import text
 
 from core.models.approval_grants import GrantStatus
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import TaskState
+from services.coordinator_service import CoordinatorService
 from services.workflow_engine import control, start
+from services.workflow_engine.checks.base import CheckFailed
 
 pytest_plugins = ("tests.helpers_prd320",)
 
@@ -80,7 +83,7 @@ def test_a_step_whose_rule_does_not_hold_is_off_and_so_is_what_only_follows_it(w
 """)
     world.go(run)
     assert world.steps(run) == {"tests": "done", "mend": "off", "rest": "off", "last": "waiting"}
-    assert world.step(run, "mend")["why"] == "tests.tests was 'passed'"
+    assert world.step(run, "mend")["why"] == "tests: passed"
 
 
 def test_a_wait_ends_when_its_time_has_come_and_not_before(world):
@@ -220,7 +223,6 @@ def test_a_call_that_was_being_made_when_the_run_was_paused_is_recorded(world):
 
 
 def test_pause_and_resume_from_the_missions_side_are_followed(world):
-    from services.coordinator_service import CoordinatorService
     run = world.start(PATH)
     world.go(run)
     with world.sessions() as db:
@@ -254,7 +256,6 @@ def test_a_change_that_was_being_made_when_the_run_was_stopped_is_recorded(world
 
 
 def test_a_cancelled_mission_ends_its_run(world):
-    from services.coordinator_service import CoordinatorService
     run = world.start(PATH)
     world.go(run)
     with world.sessions() as db:
@@ -291,3 +292,27 @@ def test_the_version_is_fixed_when_the_run_starts(world):
     assert world.run(run).version == 1 and world.cards(run, "approve")[0].details["from"] == ["role:admin"]
 
 
+
+
+def test_the_outcome_names_what_was_skipped_and_what_failed(world):
+    world.outside.answers = [CheckFailed("There is no pull request 12")]
+    run = world.start(TESTS + """    may_fail: true
+  - {id: rest, title: Rest, after: [tests], when: {fact: tests.failed, in: [false]}, wait: {for: 1s}}
+""")
+    ended = world.go(run)
+    assert ended.state == "finished" and ended.outcome.startswith("Finished. Failed: ") and ended.outcome.endswith("Skipped: Rest")
+
+
+def test_a_pause_from_the_missions_side_says_why_and_is_on_the_record(world):
+    run = world.start(WAIT)
+    world.go(run)
+    with world.sessions() as db:
+        CoordinatorService().pause_mission(db, world.run(run).mission_id, "1")
+        db.get(OrchestrationRun, world.run(run).mission_id).stop_detail = "Over the budget"
+        db.commit()
+    assert world.go(run).record["paused_because"] == "Over the budget"
+    with world.sessions() as db:
+        assert db.execute(text("SELECT count(*) FROM audit_logs WHERE workspace_id = :ws AND action = 'workflow_run:paused'"),
+                          {"ws": world.id}).scalar() == 1
+    world.control("resume", run)
+    assert "paused_because" not in world.run(run).record

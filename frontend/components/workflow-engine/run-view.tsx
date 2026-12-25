@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 
 import { ErrorState, LoadingState, StatusBadge } from '@/components/shared'
@@ -22,6 +23,7 @@ function Approvals({ step, run }: { step: RunStep; run: string }) {
       {step.approvals.map((yes) => (
         <div key={yes.card} className="space-y-1">
           <p>{yes.by} said yes, {sayTime(yes.at)}{yes.reason && `: ${yes.reason}`}</p>
+          {yes.taken_back && <p className="font-medium text-foreground">Taken back by {yes.taken_back.by}, {sayTime(yes.taken_back.at)}</p>}
           {yes.can_take_back && <Button size="sm" variant="outline" disabled={takeBack.isLoading} onClick={() => takeBack.mutate(yes.card)}>Take this yes back</Button>}
         </div>
       ))}
@@ -60,6 +62,7 @@ function Head({ run }: { run: WorkflowRun }) {
           </span>
         </p>
         {run.outcome && <p className="break-words text-sm text-foreground">{run.outcome === says ? 'Ended' : run.outcome}{run.ended_at && `, ${sayTime(run.ended_at)}`}</p>}
+        {run.paused_because && <p className="break-words text-sm text-foreground">Paused: {run.paused_because}</p>}
         <Values values={run.facts} className="text-sm" />
       </div>
       <RunControls run={run} />
@@ -70,6 +73,7 @@ function Head({ run }: { run: WorkflowRun }) {
 /** One run: what it needs from people first, then every step on the workflow's own picture. */
 export function RunView({ id }: { id: string }) {
   const { data: run, isLoading, error, refetch } = useWorkflowRun(id)
+  const [saved, setSaved] = useState('')
   if (isLoading) return <LoadingState />
   if (!run) return <><BackToWorkflows /><ErrorState error={error} onRetry={() => void refetch()} /></>
   const titles = Object.fromEntries(run.picture.cards.map((card) => [card.id, card.title]))
@@ -79,7 +83,8 @@ export function RunView({ id }: { id: string }) {
     <div className="space-y-5">
       <BackToWorkflows />
       <Head run={run} />
-      {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} title={titles[card.step]} people={run.people} />)}
+      <p role="status" className="sr-only">{saved}</p>
+      {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} title={titles[card.step]} people={run.people} onSaved={setSaved} />)}
       <WorkflowMap picture={run.picture} states={states} under={(card) => <StepFoot step={run.steps[card.id]} run={id} />} />
     </div>
   )

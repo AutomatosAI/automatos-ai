@@ -6,22 +6,25 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import text
 
 from core.models.approval_grants import GrantStatus
-from core.models.core import BoardTask
+from core.models.core import Agent, BoardTask
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import TaskState
 from core.models.workflow_definitions import WorkflowRun
+from core.services.notification_dispatcher import VALID_EVENT_TYPES
 from services.mission_view import mission_dict
 from services.needs_you import Answers, needs_you
 from services.proactive.display_state import needs_you_with_status, ticket_status
-from services.workflow_engine import answers, notices
+from services.workflow_engine import answers, control, move, notices
 from services.workflow_engine.clock import WorkflowClock, runs_to_look_at
 from services.workflow_engine.mission_side import has_agent_work, with_their_own_agent
 from tests.helpers_prd320 import PASSED
 from tests.test_prd320_w1_approvals import PATH, approve
 from tests.test_prd320_w1_engine import REVIEW, TESTS, WAIT
 
+A_SESSION = {"runtime": "cli"}
 pytest_plugins = ("tests.helpers_prd320",)
 
 
@@ -35,6 +38,7 @@ def told(monkeypatch):
             pass
 
         async def dispatch(self, *, user_id, event_type, **notice):
+            assert event_type in VALID_EVENT_TYPES  # the real one drops any other
             found.append((user_id, event_type))
     monkeypatch.setattr(notices, "NotificationDispatcher", Dispatcher)
     return found
@@ -142,12 +146,17 @@ def test_the_reconciler_does_not_end_a_workflows_mission(world):
     assert world.steps(run) == {"review": "done", "rest": "waiting"}
 
 
+def an_agent(agent_id, **more):
+    return SimpleNamespace(**{"id": agent_id, "name": "One", "status": "active", "configuration": {}, **more})
+
+
 def test_a_step_is_given_to_its_own_agent_or_to_nobody(world):
     run = world.start(REVIEW)
     world.go(run)
     mission, (task,) = world.mission(run), world.tasks(run)
-    assert with_their_own_agent(mission, [task], [SimpleNamespace(id=world.writer)]) == []
-    assert with_their_own_agent(mission, [task], [SimpleNamespace(id=world.reviewer)]) == [task]
+    assert with_their_own_agent(mission, [task], [an_agent(world.writer)]) == []
+    assert with_their_own_agent(mission, [task], [an_agent(world.reviewer)]) == [task]
+    assert with_their_own_agent(mission, [task], [an_agent(world.reviewer, configuration=A_SESSION)]) == []
     assert with_their_own_agent(SimpleNamespace(config={}), [task], []) == [task]
 
 
@@ -185,7 +194,7 @@ def test_whoever_started_it_is_told_how_it_ended(world, told):
     world.go(run)
     world.later = timedelta(hours=3)
     asyncio.run(notices.send(world.sessions, world.look(run)))
-    assert told == [(world.people["editor"], "mission_completed")]
+    assert told == [(world.people["editor"], "mission_complete")]
 
 
 def waits_for(world, who):
@@ -277,3 +286,78 @@ def test_a_workflows_rows_say_what_to_do_with_a_workflow(world):
         card = db.query(BoardTask).filter(BoardTask.orchestration_run_id == mission.id, BoardTask.source_type == "orchestration").one()
         for told in (mission_dict(mission), ticket_status(card, None)):
             assert (told["display_state"], told["next_step"], told["retry"]) == ("failed", failed["next_step"], None)
+
+
+def test_a_stand_in_is_told_and_nobody_else_again(world, told):
+    run = world.start(approve(sources=f"[person:{world.email('viewer')}]"))
+    asyncio.run(notices.send(world.sessions, world.look(run)))
+    told.clear()
+    with world.sessions() as db:
+        answers.name_stand_in(db, world.id, world.cards(run, "approve")[0].id, world.people["admin"], world.people["editor2"], "On leave")
+        db.commit()
+    for _ in range(2):
+        asyncio.run(notices.send(world.sessions, world.look(run)))
+    assert told == [(world.people["editor2"], "approval_pending")]
+
+
+def stop(world, run, who):
+    with world.sessions() as db:
+        moved = control.stop(db, world.id, run, world.people[who])
+        db.commit()
+    asyncio.run(notices.send(world.sessions, moved))
+
+
+def test_whoever_was_asked_to_do_something_hears_that_it_is_off(world, told):
+    run = world.start("  - {id: look, title: Look, people: ['person:%s'], does: Look at it}\n" % world.email("viewer"))
+    world.go(run)
+    stop(world, run, "admin")
+    assert sorted(told) == sorted([(world.people["viewer"], "approval_pending"), (world.people["editor"], "mission_failed")])
+
+
+def test_nobody_is_told_of_their_own_stop(world, told):
+    run = world.start(WAIT)
+    world.go(run)
+    stop(world, run, "editor")
+    assert told == []
+
+
+# --- when the engine itself is what is wrong ----------------------------------------------------------------------------------
+
+def test_a_run_that_cannot_be_moved_says_so_and_is_tried_again(world, told, monkeypatch, caplog):
+    run = world.start(WAIT)
+    world.go(run)
+    clock = WorkflowClock(world.sessions)
+    monkeypatch.setattr(move, "_steps", lambda moving: 1 / 0)
+    with world.sessions() as db:
+        db.execute(text("UPDATE workflow_runs SET look_again_at = NULL WHERE id = :id"), {"id": run})
+        db.commit()
+
+    async def tick():
+        await clock.tick()
+        await clock.settle()
+    asyncio.run(tick())
+    broken = world.run(run)
+    assert broken.state == "running" and broken.waits[0]["stuck"] and "server's log" in broken.waits[0]["why"]
+    assert "could not be moved" in caplog.text and broken.look_again_at > world.now + timedelta(minutes=1)
+    monkeypatch.undo()
+    assert [wait["title"] for wait in world.go(run).waits] == ["Rest"]
+
+
+def test_a_file_that_cannot_be_read_any_more_ends_its_run_and_closes_its_cards(world):
+    run = world.start(PATH)
+    world.go(run)
+    with world.sessions() as db:
+        db.execute(text("UPDATE workflow_versions SET source = 'name: [' WHERE definition_id = :id"), {"id": world.run(run).definition_id})
+        db.commit()
+    ended = world.go(run)
+    assert ended.state == "failed" and "cannot read its file" in ended.outcome
+    assert world.cards(run, "approve") == [] and ended.look_again_at is None
+
+
+def test_an_agent_that_was_made_a_session_meanwhile_gets_no_step(world):
+    run = world.start(REVIEW)
+    with world.sessions() as db:
+        db.get(Agent, world.reviewer).configuration = A_SESSION
+        db.commit()
+    waiting, = world.go(run).waits
+    assert waiting["stuck"] and "Claude Code session" in waiting["why"] and world.tasks(run) == []

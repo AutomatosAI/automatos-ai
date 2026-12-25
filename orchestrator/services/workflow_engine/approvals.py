@@ -15,11 +15,13 @@ from services.workflow_engine import cards, journal, people, words
 from services.workflow_engine.checks import CATALOGUE, SPECS
 from services.workflow_engine.format import kinds
 from services.workflow_engine.format.graph import changes
+from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
 from services.workflow_engine.moving import Moving, Refused, StepFailed
 
 VALID_FOR = "7d"
+TOO_FEW = ". There are too few people here who may give it"
 
 
 @dataclass(frozen=True)
@@ -35,11 +37,23 @@ class Slot:
 
 def go(moving: Moving, step: Step) -> None:
     """Count the answers, and let the run go on once every yes is there."""
+    entry = moving.entry(step["id"])
+    if entry.get("gave") and not _still_to_come(moving, step["id"]):
+        # It was given, and all that rests on it is over. A yes that is gone since then has nothing left to hold up.
+        for card in moving.cards(step["id"]):
+            cards.close(card, "Nothing rests on it any more")
+        moving.done(step["id"], entry["gave"])
+        return
     missing = _missing(moving, step)
     if missing:
         _wait_for(moving, step, missing)
     else:
         _done(moving, step)
+
+
+def _still_to_come(moving: Moving, approval: str) -> bool:
+    """Whether a change that rests on this approval has still to be made."""
+    return any(moving.state(one) not in journal.OVER for one in _resting_on(moving, approval))
 
 
 def _done(moving: Moving, step: Step) -> None:
@@ -52,10 +66,25 @@ def _done(moving: Moving, step: Step) -> None:
 
 def _wait_for(moving: Moving, step: Step, missing: List[ApprovalGrant]) -> None:
     said_yes = _said_yes(moving, step)
-    stuck = any(not cards.who_may(cards.people_for(moving.roles, card), card, said_yes) for card in missing)
+    stuck = not _enough([cards.who_may(cards.people_for(moving.roles, card), card, said_yes) for card in missing])
     asked = [card.details["from"] for card in missing]
     each = list(dict.fromkeys(words.some(one, asked.count(one)) for one in asked))
-    moving.waits(step["id"], f"Waiting for a yes from {words.listed(each)}", stuck=stuck)
+    moving.waits(step["id"], f"Waiting for a yes from {words.listed(each)}{TOO_FEW if stuck else ''}", stuck=stuck)
+
+
+def _enough(who_may: List[List[int]]) -> bool:
+    """Whether each card can have a person of its own, when these may answer each."""
+    given: Dict[int, int] = {}
+
+    def give(card: int, asked: Set[int]) -> bool:
+        for person in who_may[card]:
+            if person not in asked:
+                asked.add(person)
+                if person not in given or give(given[person], asked):
+                    given[person] = card
+                    return True
+        return False
+    return all(give(card, set()) for card in range(len(who_may)))
 
 
 # --- counting ---------------------------------------------------------------------------------------------------------
@@ -125,15 +154,21 @@ def _open(moving: Moving, step: Step, slot: Slot) -> ApprovalGrant:
 def covers(moving: Moving, approval: str) -> List[Dict[str, Any]]:
     """Every outside change that rests on this approval, with its exact inputs. Code writes this list, so no text from a
     ticket or an agent can pass for part of it."""
+    return [what(moving, moving.step(one)) for one in _resting_on(moving, approval)]
+
+
+def _resting_on(moving: Moving, approval: str) -> List[str]:
     graph = moving.graph
-    return [what(moving, graph.steps[one]) for one in graph.order
+    return [one for one in graph.order
             if approval in graph.before(one) and changes(graph.steps[one], SPECS) and "undoes" not in graph.steps[one]]
 
 
 def what(moving: Moving, step: Step) -> Dict[str, Any]:
-    """One change, in words and in its inputs."""
+    """One change, in words and in its inputs. What a person does is named by its title, and whatever the file fills in is an
+    input beside it, because it may be the words of an agent or of a pull request."""
     if "check" not in step:
-        return {"step": step["id"], "says": moving.filled(step["does"])}
+        used = dict.fromkeys(path for _, path in references(step["does"]))
+        return {"step": step["id"], "says": step["title"], "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
     inputs = moving.filled(step.get("with", {}))
     says = CATALOGUE[step["check"]].says.format(**{name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}
@@ -166,11 +201,42 @@ def _same_as_approved(moving: Moving, approval: Step, step: Step) -> None:
             raise StepFailed("What it would do is not what was approved")
 
 
+def rests_on(moving: Moving, step: Step) -> List[Dict[str, Any]]:
+    """Each yes that this change is made on, for the record. It is written once, before the change, and stays as it is."""
+    if "undoes" in step:
+        return []
+    return [{"approval": one, "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat()}
+            for one in _behind(moving, step["id"], "approval") for card in _counted(moving, moving.step(one))]
+
+
+def lapsed(moving: Moving, step: Step) -> Optional[str]:
+    """Why this change may not be made any more, or None. Unlike ``cleared``, it asks nobody for anything."""
+    try:
+        _windows_open(moving, step["id"])
+    except StepFailed as late:
+        return str(late)
+    for one in _behind(moving, step["id"], "approval"):
+        approval = moving.step(one)
+        if not _stands(moving, approval):
+            return f"{approval['title']} does not hold any more"
+    return None
+
+
+def _stands(moving: Moving, step: Step) -> bool:
+    latest, said_yes = _latest(moving, step), set()
+    for slot in _slots(step, latest):
+        by = _counts(moving, latest.get((slot.part, slot.number)), said_yes)
+        if by is None:
+            return False
+        said_yes.add(by)
+    return True
+
+
 def _windows_open(moving: Moving, step_id: str) -> None:
     for one in _behind(moving, step_id, "wait"):
         last = moving.step(one)["wait"].get("no_later_than")
         if last is not None and moving.now > kinds.as_time(moving.filled(last)):
-            raise StepFailed(f"It is too late. {moving.step(one)['title']} ended at {moving.filled(last)}")
+            raise StepFailed(f"It is too late. {moving.step(one)['title']} ended at {words.moment(kinds.as_time(moving.filled(last)))}")
 
 
 def _behind(moving: Moving, step_id: str, kind: str) -> List[str]:

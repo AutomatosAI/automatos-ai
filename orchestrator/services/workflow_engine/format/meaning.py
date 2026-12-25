@@ -78,7 +78,7 @@ class _Step:
             rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
         if "check" in self.step:
             self._inputs()
-            self._until()
+            self._own_answer()
             self._undoes()
         if "wait" in self.step:
             self._wait()
@@ -114,15 +114,16 @@ class _Step:
         for name, value in given.items():
             self._goes_in(value, takes[name], f"{self.where}: {name}", (*path, name))
 
-    def _until(self) -> None:
-        """A rule over the check's own answer. Only a check that changes nothing can be asked again and again."""
-        if "until" not in self.step:
-            return
-        check, path = self.catalogue[self.step["check"]], (*self.path, "until")
-        if check.changes:
-            raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot be asked again and again", path)
-        rules.check(self.step["until"], lambda name, here: kinds.part_of(check.gives, name.split("."), self.where, here),
-                    f"{self.where} until", path)
+    def _own_answer(self) -> None:
+        """``until`` and ``expect`` are rules over the check's own answer. A check that changes something can neither be asked
+        again and again, nor be called failed for what it answered after it made the change."""
+        check = self.catalogue[self.step["check"]]
+        for word in (one for one in ("until", "expect") if one in self.step):
+            path = (*self.path, word)
+            if check.changes:
+                raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot have {word}", path)
+            rules.check(self.step[word], lambda name, here: kinds.part_of(check.gives, name.split("."), self.where, here),
+                        f"{self.where} {word}", path)
 
     def _undoes(self) -> None:
         """It is the reverse of a change made before it, on the same things. Nothing holds a reverse up, so a file cannot

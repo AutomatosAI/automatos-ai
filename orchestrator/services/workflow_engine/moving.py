@@ -37,8 +37,10 @@ class Claim:
     check: str
     token: str
     call: Call
-    # A person said that the change did not happen, so there is no use in asking the other system again.
-    ask_first: bool = True
+    # Only find out whether an earlier try made the change. It makes none.
+    only_ask: bool = False
+    # A person looked, and said that the change did not happen. That stands unless the other system says that it did.
+    said_not: bool = False
 
 
 @dataclass
@@ -51,7 +53,13 @@ class Moving:
     claims: List[Claim] = field(default_factory=list)
     # Cards whose people have to be told, once this is saved.
     tell: List[ApprovalGrant] = field(default_factory=list)
+    # Of those, cards whose stand-in alone has to be told.
+    stand_ins: List[ApprovalGrant] = field(default_factory=list)
+    # Work that was asked of people and is not wanted any more. One of them may be doing it now.
+    called_off: List[ApprovalGrant] = field(default_factory=list)
     looks: List[datetime] = field(default_factory=list)
+    # It ended in this look.
+    ended: bool = False
 
     @cached_property
     def graph(self) -> Graph:
@@ -73,6 +81,13 @@ class Moving:
 
     def write(self, step_id: str, **changes: Any) -> None:
         journal.write(self.run, step_id, **changes)
+
+    def unsettled(self) -> Optional[datetime]:
+        """When to look next at a change that was sent and that nobody knows the end of. A run that has ended still finds out."""
+        open_ones = [entry for one, entry in journal.steps(self.run).items()
+                     if one in self.graph.steps and entry.get("unsettled") and entry.get("state") not in journal.OVER]
+        return min((journal.moment((entry.get("call") or {}).get("until") or entry.get("again_at")) or self.now for entry in open_ones),
+                   default=None)
 
     def facts(self) -> Mapping[str, Any]:
         """What the run knows by now: its facts, and what each step gave."""

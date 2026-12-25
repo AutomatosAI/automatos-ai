@@ -1,7 +1,7 @@
 """PRD-320: a workflow, its versions, and the record of each run.
 
 * ``workflow_definitions``: one named workflow of a workspace. Archived, never deleted, because runs point at it.
-* ``workflow_versions``: the file, word for word, and what it says. A row is written once and never changed.
+* ``workflow_versions``: the file, word for word. A row is written once and never changed.
 * ``workflow_runs``: one use of a version. A run is a Mission while it moves, and a finished Mission is deleted after a
   while (``COORDINATOR_ARCHIVE_AFTER_DAYS``). This row stays. ``record`` holds each step as it goes: what it waits for, who
   or what did it, what it gave and what approved it.
@@ -59,7 +59,6 @@ class WorkflowVersion(Base):
     definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), primary_key=True)
     version = Column(Integer, primary_key=True)
     source = Column(Text, nullable=False)
-    body = Column(JSONB, nullable=False)
     digest = Column(String(DIGEST_MAX), nullable=False)
     note = Column(Text, nullable=True)
     saved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -96,7 +95,8 @@ class WorkflowRun(Base):
 
     __table_args__ = (
         CheckConstraint(f"state IN ({_STATES})", name="ck_workflow_runs_state"),
-        Index("ix_workflow_runs_definition", "definition_id", started_at.desc()),
+        Index("ix_workflow_runs_latest", "workspace_id", "definition_id", started_at.desc()),
+        Index("ix_workflow_runs_due", "look_again_at", postgresql_where=text("look_again_at IS NOT NULL")),
         Index("ix_workflow_runs_open", "workspace_id", "waiting_since", postgresql_where=text(_OPEN)),
         Index("uq_workflow_runs_mission", "mission_id", unique=True),
     )

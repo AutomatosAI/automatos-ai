@@ -23,7 +23,7 @@ KINDS = ("agent", "people", "check", "approval", "wait")
 COMMON = ("id", "title", "after", "when")
 # Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
 GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", "without_approval"),
-             "check": ("with", "until", "give_up_after", "undoes", "may_fail", "without_approval"), "approval": ("valid_for",),
+             "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval"), "approval": ("valid_for",),
              "wait": ()}
 FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": ()}

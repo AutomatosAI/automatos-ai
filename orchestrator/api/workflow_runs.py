@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -15,8 +15,8 @@ from core.auth.a_person import require_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
-from core.database.database import get_db
-from services.workflow_engine import answers, control, views
+from core.database.database import SessionLocal, get_db
+from services.workflow_engine import answers, control, notices, views
 
 router = APIRouter(prefix="/api/workflow-runs", tags=["workflows"])
 
@@ -66,11 +66,15 @@ def resume_run(
 
 @router.post("/{run_id}/stop", dependencies=[RUN])
 def stop_run(
-    run_id: UUID, person: int = Depends(require_a_person), ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
+    run_id: UUID, after: BackgroundTasks, person: int = Depends(require_a_person),
+    ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
 ):
     """What it has already changed outside stays changed: ``changed`` in the run says what."""
-    return _control(control.stop, db, ctx, run_id, person)
+    with said_plainly():
+        moved = control.stop(db, ctx.workspace_id, run_id, person)
+        db.commit()
+    after.add_task(notices.send, SessionLocal, moved)
+    return _view(db, ctx, run_id)
 
 
 @router.post("/{run_id}/cards/{card_id}/answer", dependencies=[READ])

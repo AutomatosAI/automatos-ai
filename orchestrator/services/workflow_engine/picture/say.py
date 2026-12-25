@@ -168,6 +168,8 @@ class Say:
         if "until" in step:
             patience = self._length(step.get("give_up_after", config.WORKFLOW_GIVE_UP_AFTER))
             yield RULE, f"Asks again until {self._rule(step['until'], lambda path: plain(self._label(path)))}. Gives up after {patience}"
+        if "expect" in step:
+            yield RULE, f"Fails unless {self._rule(step['expect'], lambda path: plain(self._label(path)))}"
         if step.get("may_fail"):
             yield RULE, "If it fails, the run goes on"
 

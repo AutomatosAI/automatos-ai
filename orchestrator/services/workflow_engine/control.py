@@ -1,7 +1,6 @@
 """Pause, resume and stop a run. They work on the Mission underneath, which is what the engine reads."""
 from __future__ import annotations
 
-from typing import List
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -10,9 +9,7 @@ from core.models.orchestration_enums import ActorType, RunState
 from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPPED, WorkflowRun
 from core.workspaces.audit import AuditService
 from services.orchestration_state import transition_run
-from services.workflow_engine import approvals, ends, journal, move, people
-from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format.graph import changes
+from services.workflow_engine import ends, journal, move, people
 from services.workflow_engine.moving import Moving
 
 
@@ -43,19 +40,12 @@ def resume(db: Session, workspace_id: UUID, run_id: UUID, person: int) -> Workfl
     return _save(moving, RUNNING, person, "workflow_run:resumed")
 
 
-def stop(db: Session, workspace_id: UUID, run_id: UUID, person: int) -> WorkflowRun:
-    """End it now. What it has already changed outside stays changed."""
+def stop(db: Session, workspace_id: UUID, run_id: UUID, person: int) -> move.Moved:
+    """End it now. What it has already changed outside stays changed. Returns whom to tell, once it is committed."""
     moving = _open(db, workspace_id, run_id)
     ends.end(moving, STOPPED, f"Stopped by {people.name_of(db, person)}", by=person)
     db.flush()
-    return moving.run
-
-
-def already_changed(moving: Moving) -> List[str]:
-    """What a stop does not undo: each change that was made outside, or is being made now."""
-    return [approvals.what(moving, moving.step(one))["says"] for one in moving.graph.order
-            if changes(moving.step(one), SPECS)
-            and (moving.state(one) == journal.DONE or moving.entry(one).get("call") or moving.entry(one).get("asked"))]
+    return move.left_to_do(moving, person)
 
 
 def _open(db: Session, workspace_id: UUID, run_id: UUID) -> Moving:
@@ -69,6 +59,7 @@ def _open(db: Session, workspace_id: UUID, run_id: UUID) -> Moving:
 
 def _save(moving: Moving, state: str, person: int, action: str) -> WorkflowRun:
     moving.run.state, moving.run.look_again_at = state, None
+    moving.run.record = journal.paused(moving.run, moving.mission.stop_detail if state == PAUSED else None)
     AuditService(moving.db).add(moving.run.workspace_id, person, action, **ends.resource(moving.run),
                                 details={"version": moving.run.version})
     moving.db.flush()

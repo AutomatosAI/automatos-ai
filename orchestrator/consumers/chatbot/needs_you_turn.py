@@ -126,7 +126,7 @@ def _read(chat: Any) -> Optional[Dict[str, Any]]:
 
     try:
         with chat.db.begin_nested():
-            return whats_waiting(chat.db, chat.workspace_id)
+            return whats_waiting(chat.db, chat.workspace_id, person=getattr(chat, "_driving_user_id", None))
     except Exception:
         logger.exception("[F307] Needs you could not be read for 'what needs me'")
         return None
@@ -163,12 +163,13 @@ def _reads_needs_you(chat: Any, latest_text: str, llm_messages: List[Dict[str, A
 
 def _reads_the_count(chat: Any, llm_messages: List[Dict[str, Any]], prefetched: List[Any]) -> List[Any]:
     """F442, a sign-off: Needs you's count in last, the read in ``prefetched``; the frames to yield."""
-    from services.needs_you import needs_you_counts
+    from services.needs_you import EVERY_ASK, needs_you_counts
 
     started = time.monotonic()
     try:
         with chat.db.begin_nested():
-            counts = needs_you_counts(chat.db, chat.workspace_id)
+            asked = EVERY_ASK._replace(person=getattr(chat, "_driving_user_id", None))  # PRD-320: a workflow asks people by name
+            counts = needs_you_counts(chat.db, chat.workspace_id, answers=asked)
     except Exception:
         logger.exception("[F442] Needs you could not be read for a sign-off")
         llm_messages.append({"role": SYSTEM_ROLE, "content": SIGN_OFF_UNREAD})

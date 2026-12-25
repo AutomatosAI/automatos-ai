@@ -5,6 +5,18 @@ against an older `1.x` keeps working on a newer host, with one exception: 1.8.0 
 declared type (`RosterAgent.priority_level`, below). The host refuses a theme whose `engines.sdk` its version does not
 meet, so a theme that uses a name below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
 
+## 1.9.0
+
+Workflows in what needs you (PRD-320). Two lists of values grow and one optional field is added. The host contract stays
+1.1.0.
+
+- **pages/command-center:** `NeedsYouAskRow.source` gains `'workflow'`: a yes, a piece of work or a question that a
+  workflow's run has for this person. `NeedsYouTicketRow.why` gains `'workflow_stuck'`: a run waits for something that
+  nobody can give. Both rows gain an optional `run_id`, the run they are about: it opens at
+  `/assignments?tab=workflows&run=<run_id>`.
+- A theme that knows neither keeps working: the row has a title and a time as any other. One that sends every ask to its
+  ticket or Mission should send these to their run.
+
 ## 1.8.0
 
 Sub-entries in the menu (PRD-291). One name and one type are added, one optional field is removed from a declared

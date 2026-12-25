@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
 from core.workspaces.audit import AuditService
 from services.workflow_engine.checks import SPECS
 from services.workflow_engine.format import BadWorkflow, Parsed, parse
+from services.workflow_engine.format.spec import Body
 
 NEW, CHANGED, SAME, ONLY_HERE = "new", "changed", "same", "only here"
 
@@ -68,6 +70,17 @@ def version(db: Session, found: WorkflowDefinition, number: Optional[int] = None
 def versions(db: Session, found: WorkflowDefinition) -> List[WorkflowVersion]:
     return db.query(WorkflowVersion).filter(WorkflowVersion.definition_id == found.id).order_by(
         WorkflowVersion.version.desc()).all()
+
+
+def body_of(saved: WorkflowVersion) -> Body:
+    """What a saved file says. It is read from the file each time, by the same rules as when it was saved, so there is nothing
+    beside the file that could say something else."""
+    return _read(saved.source)
+
+
+@lru_cache(maxsize=256)
+def _read(source: str) -> Body:
+    return parse(source, SPECS).body
 
 
 def create(db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None) -> WorkflowVersion:
@@ -170,7 +183,7 @@ def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDef
 def _add_version(db: Session, found: WorkflowDefinition, read: Parsed, saved_by: int, note: Optional[str]) -> WorkflowVersion:
     found.latest_version += 1
     found.title = read.body["title"]
-    row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=read.text, body=read.body,
+    row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=read.text,
                           digest=read.digest, note=note, saved_by=saved_by)
     db.add(row)
     AuditService(db).add(found.workspace_id, saved_by, "workflow:saved", **_resource(found),

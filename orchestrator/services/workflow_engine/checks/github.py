@@ -18,6 +18,7 @@ RUNNING, PASSED, FAILED, NONE = "running", "passed", "failed", "none"
 OPEN, DRAFT, MERGED, CLOSED = "open", "draft", "merged", "closed"
 TITLE_CHARS = 300
 NOT_AN_ADDRESS = "{repo} is not a repository. Write it as owner/name"
+OTHER_BRANCH = "the pull request goes into {now} now, not into {approved}, which is the branch this run is about"
 NEWER_COMMIT = "the pull request is at {now} now, not at {approved}, which is the commit this run is about"
 NOT_MERGED = "The pull request was not merged: {reason}"
 # GitHub works these out by itself in a moment, so they are asked again instead of ending the step.
@@ -29,12 +30,12 @@ Ask = Callable[[str, Mapping[str, Any]], Any]
 async def read(call: Call) -> Answer:
     async with _asking(call) as ask:
         pull = await ask(github.GET_PULL_REQUEST, _which(call))
-        head = github.head_sha(pull)
-        if head is None:
+        head, into = github.head_sha(pull), github.base_branch(pull)
+        if head is None or into is None:
             raise NoAnswer(github.UNREADABLE)
         owner_and_repo = {key: _which(call)[key] for key in ("owner", "repo")}
         runs = await ask(github.LIST_CHECK_RUNS, {**owner_and_repo, "ref": head, "per_page": github.CHECK_RUNS_PER_PAGE})
-    return {"state": _state(pull), "tests": tests_of(runs), "commit": head, "title": str(pull.get("title") or "")[:TITLE_CHARS]}
+    return {"state": _state(pull), "tests": tests_of(runs), "commit": head, "into": into, "title": str(pull.get("title") or "")[:TITLE_CHARS]}
 
 
 async def merge(call: Call) -> Answer:
@@ -50,7 +51,9 @@ async def merge(call: Call) -> Answer:
         if ready.reason in PASSING or (ready.reason or "").startswith(github.NO_ANSWER.split("{")[0]):
             raise NoAnswer(ready.reason)
         if ready.merged_already:
-            raise CheckFailed(NOT_MERGED.format(reason="somebody merged it at another commit"))
+            raise CheckFailed(NOT_MERGED.format(reason="somebody merged it already, at another commit or into another branch"))
+        if not ready.reason and ready.base != call.inputs["into"]:
+            raise CheckFailed(NOT_MERGED.format(reason=OTHER_BRANCH.format(now=ready.base, approved=call.inputs["into"])))
         if ready.reason or ready.head_sha != commit:
             reason = ready.reason or NEWER_COMMIT.format(now=(ready.head_sha or "")[:12], approved=commit[:12])
             raise CheckFailed(NOT_MERGED.format(reason=reason))
@@ -62,12 +65,12 @@ async def merge(call: Call) -> Answer:
 
 
 async def merged(call: Call) -> Optional[Answer]:
-    """The merge, if this pull request was merged at this commit. None when it was not."""
+    """The merge, if this pull request was merged at this commit and into this branch. None when it was not."""
     async with _asking(call) as ask:
         pull = await ask(github.GET_PULL_REQUEST, _which(call))
     if not isinstance(pull.get("merged"), bool) or github.head_sha(pull) is None:
         raise NoAnswer(github.UNREADABLE)
-    if not pull["merged"] or github.head_sha(pull) != call.inputs["commit"]:
+    if not pull["merged"] or (github.head_sha(pull), github.base_branch(pull)) != (call.inputs["commit"], call.inputs["into"]):
         return None
     return {"merged_as": str(pull.get("merge_commit_sha") or call.inputs["commit"])}
 
@@ -136,9 +139,9 @@ _PULL_REQUEST = {"repo": "text", "number": "number"}
 READ = Check(
     spec=CheckSpec(takes=_PULL_REQUEST, gives={
         "state": {"one_of": [OPEN, DRAFT, MERGED, CLOSED]}, "tests": {"one_of": [RUNNING, PASSED, FAILED, NONE]},
-        "commit": "text", "title": "text"}),
+        "commit": "text", "into": "text", "title": "text"}),
     title="Read a pull request and its tests", says="Read pull request {number} in {repo}, and its tests", do=read)
 MERGE = Check(
-    spec=CheckSpec(takes={**_PULL_REQUEST, "commit": "text"}, gives={"merged_as": "text"}, changes=True),
-    title="Merge a pull request", says="Merge pull request {number} in {repo}, at commit {commit}", do=merge, already=merged,
+    spec=CheckSpec(takes={**_PULL_REQUEST, "commit": "text", "into": "text"}, gives={"merged_as": "text"}, changes=True),
+    title="Merge a pull request", says="Merge pull request {number} in {repo} into {into}, at commit {commit}", do=merge, already=merged,
     permission=github.MERGE_PERMISSION, timeout_seconds=60)

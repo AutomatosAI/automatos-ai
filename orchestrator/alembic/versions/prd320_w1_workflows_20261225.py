@@ -36,7 +36,6 @@ _TABLES = (
         definition_id UUID NOT NULL REFERENCES workflow_definitions(id) ON DELETE CASCADE,
         version INTEGER NOT NULL,
         source TEXT NOT NULL,
-        body JSONB NOT NULL,
         digest VARCHAR(64) NOT NULL,
         note TEXT,
         saved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -69,7 +68,8 @@ _TABLES = (
     """,
 )
 _INDEXES = (
-    "CREATE INDEX IF NOT EXISTS ix_workflow_runs_definition ON workflow_runs (definition_id, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_workflow_runs_latest ON workflow_runs (workspace_id, definition_id, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_workflow_runs_due ON workflow_runs (look_again_at) WHERE look_again_at IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS ix_workflow_runs_open ON workflow_runs (workspace_id, waiting_since) "
     "WHERE state IN ('running', 'paused')",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_runs_mission ON workflow_runs (mission_id)",

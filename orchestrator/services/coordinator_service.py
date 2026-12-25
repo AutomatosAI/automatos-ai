@@ -98,7 +98,7 @@ from services.budgets.errors import SpendingStop
 from services.mission_cost import planning_booked_to
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from modules.tools.discovery.workflow_step_tools import a_step_of  # PRD-320
-from services.workflow_engine.doors import a_workflow_only_moves_again, only_its_workflow
+from services.workflow_engine.doors import only_its_workflow
 from services.workflow_engine.marks import is_workflow_run
 from services.workflow_engine.mission_side import has_agent_work
 from services.orchestration_deps import DependencyResolver
@@ -3779,7 +3779,7 @@ class CoordinatorService:
         logger.info("Mission %s paused by %s", run_id, actor_id)
         return run
 
-    @a_workflow_only_moves_again  # PRD-320 rule 11
+    @only_its_workflow  # PRD-320 rule 11
     @retries_a_failed_mission  # F247: Resume retries a failed mission
     def resume_mission(
         self,

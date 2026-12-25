@@ -19,12 +19,18 @@ const ASKS: Record<RunCard['sort'], { title: string; good: [CardAnswer, string];
   ask: { title: 'Did this happen?', good: ['happened', 'Yes, it happened'], bad: ['did_not', 'No, it did not'] },
 }
 
+/** Read out once the answer is saved, because the card it was given on is gone by then. */
+const SAVED: Record<CardAnswer, string> = {
+  yes: 'Your approval is saved', no: 'Your answer is saved', done: 'Saved as done', happened: 'Saved: it happened', did_not: 'Saved: it did not happen',
+}
+
 /** What is asked, written by the engine from the workflow's file and never by an agent. */
 function Asked({ card }: { card: RunCard }) {
   return (
     <div className="space-y-2 text-sm">
       {card.does && <p className="whitespace-pre-wrap break-words">{card.does}</p>}
-      {card.says && <p className="break-words">{card.says}. The other system did not say whether this happened. Look there before you answer.</p>}
+      {card.says && !card.gone && <p className="break-words">{card.says}. The other system did not say whether this happened. Look there before you answer.</p>}
+      {card.says && card.gone && <p className="break-words">{card.says}. {card.gone}, so do not start this now. Was it already done?</p>}
       {card.error && <p className="break-words text-muted-foreground">Its last error: {card.error}</p>}
       {card.sort === 'approval' && card.covers.length === 0 && <p>It changes nothing outside this workspace.</p>}
       {card.covers.length > 0 && (
@@ -57,7 +63,7 @@ function FoundBefore({ card }: { card: RunCard }) {
   )
 }
 
-function Answering({ run, card }: { run: string; card: RunCard }) {
+function Answering({ run, card, onSaved }: { run: string; card: RunCard; onSaved: (said: string) => void }) {
   const answer = useAnswerCard(run)
   const reasonId = useId()
   const [typed, setTyped] = useState<Typed>({})
@@ -66,7 +72,8 @@ function Answering({ run, card }: { run: string; card: RunCard }) {
   const { good, bad } = ASKS[card.sort]
 
   const say = (said: CardAnswer, values: Record<string, unknown> = {}) =>
-    answer.mutate({ card: card.id, answer: said, values, reason: reason.trim() || undefined }, { onError: (error) => setProblem(failureOf(error)) })
+    answer.mutateAsync({ card: card.id, answer: said, values, reason: reason.trim() || undefined })
+      .then(() => onSaved(SAVED[said]), (error) => setProblem(failureOf(error)))
   const sayGood = () => {
     try {
       say(good[0], readAll(card.gives, typed))
@@ -96,21 +103,22 @@ export interface RunCardPanelProps {
   card: RunCard
   title: string
   people: Array<{ id: number; name: string }>
+  onSaved: (said: string) => void
 }
 
 /** One thing the run asks of people. Whoever may not answer it reads who can. */
-export function RunCardPanel({ run, card, title, people }: RunCardPanelProps) {
+export function RunCardPanel({ run, card, title, people, onSaved }: RunCardPanelProps) {
   return (
     <section aria-label={title} className="space-y-3 rounded-xl border border-warning bg-card p-4">
       <header>
         <h3 className="text-base font-semibold text-foreground">{card.yours ? ASKS[card.sort].title : 'It waits for someone else'}</h3>
         <p className="text-sm text-muted-foreground">
-          {title}. For {card.from}{card.stand_in && `, or ${card.stand_in} in their place`}. Asked {formatRelative(card.opened)}.
+          {title}. For {card.from}{card.stand_in && `, or ${card.stand_in} in their place`}.{card.still_needed > 1 && ` ${card.still_needed} people still have to answer.`} Asked {formatRelative(card.opened)}.
         </p>
       </header>
       <Asked card={card} />
       <FoundBefore card={card} />
-      {card.yours ? <Answering run={run} card={card} /> : <p className="text-sm text-muted-foreground">{card.why_not}</p>}
+      {card.yours ? <Answering run={run} card={card} onSaved={onSaved} /> : <p className="text-sm text-muted-foreground">{card.why_not}</p>}
       {card.can_name_stand_in && <StandIn run={run} card={card.id} people={people} />}
     </section>
   )

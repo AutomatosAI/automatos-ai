@@ -33,7 +33,7 @@ about: ${repo}
 facts: {repo: text, pull: number, urgent: yes/no, opens: time, closes: time, level: {one_of: [1, 2]}, names: {list_of: text}}
 starts: {by: hand}
 steps:
-  - {id: read, title: Read it, check: test.size, with: {repo: "${repo}", number: 12}, until: {any: [{fact: size, over: 3}, {fact: tests, in: [passed]}]}, give_up_after: 2h}
+  - {id: read, title: Read it, check: test.size, with: {repo: "${repo}", number: 12}, until: {any: [{fact: size, over: 3}, {fact: tests, in: [passed]}]}, give_up_after: 2h, expect: {fact: tests, in: [passed, failed]}}
   - {id: look, title: Look, after: [read], when: {all: [{fact: urgent, in: [true]}, {any: [{fact: read.size, at_least: 5}, {fact: names, empty: false}]}, {fact: opens, under: "2030-01-01T00:00:00Z"}, {fact: level, in: [1]}]}, agent: Reviewer, does: "Look at ${repo}, commit ${read.commit}", gives: {commit: text, found: {list_of: text}}}
   - {id: check, title: Check it by hand, after: [read], people: [role:editor, "person:pat@example.com"], does: "Check ${repo}", gives: {good: yes/no}}
   - {id: approve, title: Approve, after: [look, check], approval: [{from: [role:admin], count: 2}, {from: [role:owner, "person:pat@example.com"], requester_may_approve: true}], valid_for: 2d}

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -81,14 +83,34 @@ def test_the_agent_is_not_shown_what_it_cannot_use():
         assert [one["function"]["name"] for one in gate.offered_in_a_step(schemas)] == ["platform_store_memory", "platform_execute", "composio_execute"]
 
 
-def test_the_real_executor_and_the_missions_tick_have_the_gate():
-    import inspect
-
+def test_the_real_executor_refuses_before_it_runs_anything():
     from modules.tools.execution.unified_executor import UnifiedToolExecutor
-    from services.coordinator_service import CoordinatorService
 
-    assert "nothing_outside_in_a_workflow" in inspect.getsource(UnifiedToolExecutor).split("async def execute_tool(")[0][-2500:]
-    assert "with a_step_of(workflow):\n            await self._execute_dispatched" in inspect.getsource(CoordinatorService._process_run)
+    executor = object.__new__(UnifiedToolExecutor)  # with nothing in it, so anything it ran would break
+    with gate.a_step_of(True):
+        refused = asyncio.run(executor.execute_tool("workspace_exec", {"command": "ls"}, agent_id=1))
+    assert not refused["success"] and "cannot use workspace_exec" in refused["error"]
+
+
+@pytest.mark.parametrize("workflow", [True, False])
+def test_the_missions_tick_runs_a_workflows_steps_behind_the_gate(monkeypatch, workflow):
+    from services import coordinator_service as tick
+
+    seen = []
+
+    async def execute(*_):
+        seen.append(gate.in_a_workflow_step())
+
+    async def nothing(*_):
+        return None
+    coordinator = object.__new__(tick.CoordinatorService)
+    for name, stub in (("_execute_dispatched", execute), ("_ensure_mission_field", nothing), ("_joiner_checkpoint", nothing)):
+        monkeypatch.setattr(coordinator, name, stub, raising=False)
+    monkeypatch.setattr(tick.MissionDispatcher, "dispatch_ready", lambda *_: [])
+    monkeypatch.setattr(tick.MissionReconciler, "reconcile", nothing)
+    run = SimpleNamespace(id="run", workspace_id="ws", state="running", config={"workflow": {"run": "x"}} if workflow else {})
+    asyncio.run(coordinator._process_run(MagicMock(), run))
+    assert seen == [workflow] and not gate.in_a_workflow_step()
 
 
 # --- US-109: what Auto says when it is asked about workflows ------------------------------------------------------------------

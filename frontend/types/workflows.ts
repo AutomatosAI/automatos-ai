@@ -129,7 +129,7 @@ export interface RunStep {
   error?: string
   by: string | null
   found: Value[]
-  approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean }>
+  approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean; taken_back: { by: string; at: string } | null }>
 }
 
 export type CardAnswer = 'yes' | 'no' | 'done' | 'happened' | 'did_not'
@@ -147,6 +147,10 @@ export interface RunCard {
   does: string | null
   says: string | null
   error: string | null
+  /** On a question about somebody's work: why it may not be done any more. */
+  gone: string | null
+  /** How many people still have to answer, this one included. */
+  still_needed: number
   valid_for: number | null
   gives: WantedFact[]
   /** What the steps before it found. */
@@ -163,6 +167,8 @@ export interface WorkflowRun extends WorkflowRunRow {
   facts: Value[]
   steps: Record<string, RunStep>
   cards: RunCard[]
+  /** Why it is paused, when no person paused it here. */
+  paused_because: string | null
   /** What it has already changed outside, which a stop does not undo. */
   changed: string[]
   /** Whom an owner or admin can name as a stand-in. Empty for anyone else. */

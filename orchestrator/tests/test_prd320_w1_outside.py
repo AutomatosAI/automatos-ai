@@ -71,7 +71,7 @@ def test_a_check_that_waits_is_asked_again_until_it_holds(world):
     world.outside.answers = [{"tests": "running", "commit": "abc"}, {"tests": "passed", "commit": "abc"}]
     run = world.start(UNTIL)
     waiting = world.go(run)
-    assert waiting.waits[0]["why"] == "tests was 'running'"
+    assert waiting.waits[0]["why"] == "tests: running"
     world.go(run)
     assert world.outside.asked == ["read"]  # not before its time
     world.later = timedelta(minutes=1)
@@ -83,7 +83,7 @@ def test_and_gives_up_when_its_time_is_over(world):
     run = world.start(UNTIL)
     world.go(run)
     world.later = timedelta(hours=2)
-    assert world.go(run).state == "failed" and "Gave up after 1h" in world.run(run).outcome
+    assert world.go(run).state == "failed" and "Gave up after 1 hour. tests: running" in world.run(run).outcome
 
 
 def test_a_read_that_does_not_answer_is_tried_a_few_times(world):
@@ -126,7 +126,7 @@ def test_a_call_that_hangs_is_cut_off(world):
 
 
 @pytest.mark.parametrize("said, asked, state", [
-    (cards.HAPPENED, ["already"], "finished"), (cards.DID_NOT, ["already", "do"], "finished"),
+    (cards.HAPPENED, ["already"], "finished"), (cards.DID_NOT, ["already", "already", "do"], "finished"),
 ])
 def test_when_nobody_can_tell_an_admin_is_asked(world, said, asked, state):
     world.outside.cannot_say = CannotTell("The branch was deleted")
@@ -168,3 +168,16 @@ def test_a_step_that_puts_another_back_is_never_held_up(world):
     world.make(back)
     assert world.run(run).state == "finished" and world.outside.asked[-1] == "undo"
     assert world.step(run, "back")["acts_for"] == world.people["admin"]
+
+
+EXPECT = READ + "    expect: {fact: tests, in: [passed]}\n"
+
+
+def test_an_answer_that_is_not_what_it_has_to_be_fails_the_step(world):
+    run = world.start(EXPECT)
+    assert world.go(run).state == "finished"
+    world.outside.answers = [{"tests": "failed", "commit": "abc"}]
+    run = world.start(EXPECT)
+    ended = world.go(run)
+    assert ended.state == "failed" and "tests: failed" in ended.outcome
+    assert world.step(run, "tests")["answer"] == {"tests": "failed", "commit": "abc"}

@@ -111,8 +111,9 @@ def _check(step: Step, where: str, path: Path) -> None:
         raise Fault(f"{where}: check is the name of one", (*path, "check"))
     if not isinstance(step.get("with", {}), dict):
         raise Fault(f"{where}: with gives the check what it takes, by name", (*path, "with"))
-    if "until" in step:
-        list(rules.comparisons(step["until"], f"{where} until", (*path, "until")))
+    for word in ("until", "expect"):
+        if word in step:
+            list(rules.comparisons(step[word], f"{where} {word}", (*path, word)))
     if "give_up_after" in step:
         _length(step["give_up_after"], f"{where}: give_up_after", (*path, "give_up_after"))
         if "until" not in step:
