@@ -286,6 +286,11 @@ class NativeGitHubExecutor:
             per_page = max(1, min(int(params.get("per_page") or 100), 100))
             page = max(1, int(params.get("page") or 1))
             return "GET", f"/repos/{owner}/{repo}/pulls/{num}/files?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
+        if action == "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST":
+            num = max(1, int(params["pull_number"]))
+            per_page = max(1, min(int(params.get("per_page") or 100), 100))
+            page = max(1, int(params.get("page") or 1))
+            return "GET", f"/repos/{owner}/{repo}/pulls/{num}/commits?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
         if action == "GITHUB_LIST_CHECK_RUNS_FOR_A_REF":
             ref = str(params["ref"])
             per_page = int(params.get("per_page") or 100)

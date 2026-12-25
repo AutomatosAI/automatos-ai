@@ -97,6 +97,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.workflow_runs"),  # PRD-320 — their runs, and what each one asks of people
     RouterSpec("api.pdlc_apps"),  # PRD-321 — PDLC apps connect, detect, and config routes
     RouterSpec("api.pdlc_approvals"),  # PRD-321 W1B — PDLC approval policy & GitHub account linking routes
+    RouterSpec("api.pdlc_changes"),  # PRD-321 W1C — Prove a PR workflow, change proof views, and PDLC status
     RouterSpec("api.assignments"),
     RouterSpec("api.scheduled_tasks"),
     # PRD-181 W11 governance + compliance surfaces.
