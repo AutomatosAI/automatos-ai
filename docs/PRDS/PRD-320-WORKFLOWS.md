@@ -62,7 +62,7 @@ A throwaway version ran on the Missions engine on 24 December 2026, on one serve
 |---|---|---|
 | The file | YAML: typed facts, rules and steps. Read by a safe parser that refuses mistakes with a line number | `services/workflow_engine/format/` *(new)* |
 | The store | `workflow_definitions`, `workflow_versions` and `workflow_runs`. A saved version never changes | `core/models/workflow_definitions.py` *(new)* |
-| The engine | Turns a version into a Mission through `import_plan`, then moves its steps | `services/workflow_engine/` *(new)* |
+| The engine | Makes a run and the Mission that carries it, then moves its steps | `services/workflow_engine/` *(new)* |
 | The picture | Drawn by code from the file, never by a model | `services/workflow_engine/picture/` *(new)* |
 | The API | `/api/workflow-definitions` and `/api/workflow-runs` | `api/workflow_definitions.py`, `api/workflow_runs.py` *(new)* |
 | The screens | A Workflows tab beside Playbooks and Missions, and `/workflows/[id]` | `frontend/components/workflow-map/` *(new)* |
@@ -123,20 +123,20 @@ Types are `text`, `number`, `yes/no`, `time`, `one_of` and `list_of`. A time wit
 
 ### 4.2 How a run moves
 
-A run is an `OrchestrationRun` with `config.workflow`, a key only the server may write. Its steps are `OrchestrationTask` rows. Agent steps go through today's dispatcher. Everything else is moved by a second scheduler job, `workflow_tick`, with a lock and a database session for each run.
+A run is an `OrchestrationRun` with `config.workflow`, a key only the server may write. What each step is doing is kept on the run's own row, `workflow_runs.record`. An agent step becomes an `OrchestrationTask` when its turn comes, and goes through today's dispatcher. No other step is ever a Mission step, so nothing on the Missions side can take a waiting approval for stalled work. `workflow_tick`, a second scheduler job, moves the runs, with a lock and a database session for each.
 
 The second job is there because the Missions tick handles runs one after another, and waits for each run's agent steps (`services/coordinator_service.py:1720`, `:1969`). An approval, a wait or a check must not queue behind another run's agent.
 
 **An outside call** has a time limit and is made with no database transaction open. It is marked as started, and saved, before it is made. A read is tried again a few times. A change is never tried again before asking whether it is already there.
 
-**`workflow_runs` is the record.** The Missions tick deletes a finished Mission after 30 days (`services/coordinator_service.py:4520`). So each run has its own row, and when it ends that row keeps every step, who or what did it, and what approved it.
+**`workflow_runs` is the record.** The Missions tick deletes a finished Mission after 30 days (`services/coordinator_service.py:4520`). So each run has its own row, which keeps every step, who or what did it, and what approved it.
 
 **What changes in core:**
 
 | Where | What |
 |---|---|
-| `modules/coordination/dispatcher.py`, `mission_ends.py`, `services/orchestration_deps.py`, `core/models/orchestration_enums.py` | Leave a held step alone. A step off the path is not a failure. A step the engine holds is never `assigned` or `running` while it waits, so nothing takes it for stalled |
-| `services/coordinator_service.py` | Skip a run with no agent step queued, running or waiting to be checked. The engine queues an agent step when it is ready. No replan, no joiner, no model check at the end. Do not delete before the record is written |
+| `modules/coordination/dispatcher.py`, `reconciler.py` | Give an agent step to its own agent or to nobody. Leave the end of the run to the engine |
+| `services/coordinator_service.py` | Skip a run with no agent step to dispatch or check. No replan, no joiner, no model check at the end |
 | `modules/tools/execution/unified_executor.py` | Refuse any tool not on the list for an agent step of a workflow run |
 | `core/auth/workspace_admin.py`, `api/approval_grants.py`, `services/needs_you.py` | Who may answer a workflow's card, and who sees it |
 | `api/missions.py`, `api/board_tasks.py`, Auto's Mission tools | Refuse what rule 11 refuses, through one shared check |
@@ -176,7 +176,7 @@ Each has a test named in its story.
 
 **Approval**
 
-1. An agent never counts as an approver, nor does its verdict. A yes counts only from a person's own request, by the same test that guards Done today (`services/done_needs_an_artifact.py`). On a local install that means a paired browser or phone, and the card says so. The same test guards saving a workflow and starting a run.
+1. An agent never counts as an approver, nor does its verdict. A yes counts only from a person's own request, by the same test that guards Done today (`services/done_needs_an_artifact.py`). On a local install that means a paired browser or phone, and the card says so. The same test guards saving a workflow, starting a run by hand, and turning a schedule or an event on. A run that a schedule or an event starts has no request behind it: it may start because a person turned that on, and it stops being started when they turn it off or may no longer start runs here.
 2. One person counts once, however many roles or groups they hold.
 3. An approval is for one run, and for the exact inputs of every change that rests on it. Code lists those inputs on the card. Text from a ticket, a pull request or an agent is shown as a quote, never as part of that list. A file is refused if a change uses something not yet known when its approval is asked.
 4. No answer means no. The run waits, and says what for. A card does not lapse while its run waits. A yes that has run out is asked for again.
@@ -195,7 +195,7 @@ Each has a test named in its story.
 **Files and pictures**
 
 13. The file is what is stored, word for word. An edit on screen replaces that value and nothing else.
-14. A file holds no secret and no address. It names a connection.
+14. A file holds no secret, and no web or network address. It names a connection. A person's email in `person:` is allowed, because it names someone and is not somewhere to connect to.
 15. The picture shows everything the file does. A change that does not show is a fault.
 
 **Access**
@@ -221,7 +221,7 @@ Backend paths start at `orchestrator/`.
 
 | Story | What | Done when |
 |---|---|---|
-| **US-101** The file | Parser, types, rules, references. Refuses: unknown or repeated fields, a loop, a step that uses something that may have been skipped, a wrong type, a secret, an address, a file over 256 KB, a change with no approval (D9), a change that uses something its approvers could not see (rule 3) | Each refusal has a test that checks the line number. Example files parse |
+| **US-101** The file | Parser, types, rules, references. Refuses: unknown or repeated fields, a loop, a step that uses something that may have been skipped, a wrong type, a secret, a web or network address (rule 14), a file over 256 KB, a change with no approval (D9), a change that uses something its approvers could not see (rule 3) | Each refusal has a test that checks the line number. Example files parse |
 | **US-102** The store | Three tables, save as a new version, list, read, archive. Load a set of files with a dry run first: all of them load, or none. Audit records in the same transaction. Workspace export carries them | A saved version cannot be changed by any route. Another workspace gets a 404 |
 | **US-103** The engine | Start, `workflow_tick`, branches, waits, holds, pause, resume, stop, restart, the version and the agents fixed at the start, the record at the end | A run waiting on an approval comes back after a restart. While one run has a 30-second agent step and another has a check that never answers, a third run's wait, check and approval each move within two ticks. Two workers ticking at once run a check once. A paused run with its approval given calls nothing. Each door in rule 11 is refused, one test each. An agent step that tries to merge is refused. A step whose agent was deleted waits, and says so. A run that names a session agent does not start. Pause then resume after a step failed does not run it again. A wait open for an hour beside a running agent step keeps its attempt number. 500 waiting runs add no work to the Missions tick |
 | **US-104** Approval and people's steps | Cards on `approval_grants` with a new subject, one row for each yes that is needed. The answer rule sits in `core/auth/workspace_admin.py`, and is checked again when the engine counts. A count, a no that ends the run, taking a yes back, and a step a person does with typed answers. When a named person is away, an admin can name a stand-in for that person's card, with a reason: never themselves, and never the person who asked unless the approval allows it. Each yes, no, withdrawal and stand-in is written to the audit log in the same transaction, with the run, the version and the inputs. Each person who may answer gets the usual notice when the card opens, and one reminder after a day | With a count of 2, the first yes leaves the step waiting and a second from the same person is refused. A person outside `from` is refused by every route that writes a yes, and so is a request with no person behind it. Someone whose role was taken away no longer counts. A named viewer sees their card, and another editor does not. A card left for a week can still be answered. An editor who approved can take their own yes back. Each person who may answer is told once when the card opens, and once more after a day |
