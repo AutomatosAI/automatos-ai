@@ -12,7 +12,7 @@ Steps:
   3. Plan        — LLM generates a fix plan from ticket + code context
   4. Clone & Fix — GITHUB_CREATE_BRANCH + GITHUB_CREATE_OR_UPDATE_FILE
   5. Open PR     — GITHUB_CREATE_PULL_REQUEST
-  6. Update Jira — JIRA_UPDATE_ISSUE + JIRA_ADD_COMMENT with PR link
+  6. Update Jira — JIRA_TRANSITION_ISSUE + JIRA_ADD_COMMENT with PR link
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -155,7 +155,7 @@ class JiraBugTriageRecipe:
         executor = ComposioToolExecutor(self.db)
         result = await executor.execute(
             action="JIRA_GET_ISSUE",
-            params={"issue_key": issue_key},
+            params={"issue_id_or_key": issue_key},
             agent_id=0,
             workspace_id=self.workspace_id,
             app_name="JIRA",
@@ -167,20 +167,7 @@ class JiraBugTriageRecipe:
                 f"JIRA_GET_ISSUE failed for {issue_key}: {result.get('error', 'unknown')}"
             )
 
-        data = result.get("data", {})
-        fields = data.get("fields", data)
-
-        return {
-            "key": issue_key,
-            "summary": fields.get("summary", envelope.metadata.get("summary", "")),
-            "description": fields.get("description", envelope.metadata.get("description", "")),
-            "issue_type": _extract_name(fields.get("issuetype")) or envelope.metadata.get("issue_type", ""),
-            "priority": _extract_name(fields.get("priority")) or envelope.metadata.get("priority", ""),
-            "project": _extract_key(fields.get("project")) or envelope.metadata.get("project", ""),
-            "reporter": _extract_name(fields.get("reporter")) or envelope.metadata.get("reporter", ""),
-            "labels": fields.get("labels", []),
-            "status": _extract_name(fields.get("status", "")),
-        }
+        return _normalize_ticket(issue_key, result.get("data"), envelope.metadata)
 
     # ------------------------------------------------------------------
     # Step 2 — Analyse codebase
@@ -488,11 +475,11 @@ class JiraBugTriageRecipe:
         executor = ComposioToolExecutor(self.db)
 
         # Transition ticket status (e.g., "In Progress" or "In Review")
-        update_result = await executor.execute(
-            action="JIRA_UPDATE_ISSUE",
+        transition_result = await executor.execute(
+            action="JIRA_TRANSITION_ISSUE",
             params={
-                "issue_key": issue_key,
-                "status": "In Progress",
+                "issue_id_or_key": issue_key,
+                "transition_id_or_name": "In Progress",
             },
             agent_id=0,
             workspace_id=self.workspace_id,
@@ -500,13 +487,13 @@ class JiraBugTriageRecipe:
             skip_validation=True,
         )
 
-        if not update_result.get("success"):
+        if not transition_result.get("success"):
             # Status transition is non-fatal — the ticket may not have
             # an "In Progress" transition available in its workflow.
             logger.warning(
-                "[triage] JIRA_UPDATE_ISSUE status transition failed for %s: %s",
+                "[triage] JIRA_TRANSITION_ISSUE status transition failed for %s: %s",
                 issue_key,
-                update_result.get("error", "unknown"),
+                transition_result.get("error", "unknown"),
             )
 
         # Post PR link as a comment
@@ -563,7 +550,7 @@ class JiraBugTriageRecipe:
         executor = ComposioToolExecutor(self.db)
         result = await executor.execute(
             action="JIRA_ADD_COMMENT",
-            params={"issue_key": issue_key, "body": body},
+            params={"issue_id_or_key": issue_key, "comment": body},
             agent_id=0,
             workspace_id=self.workspace_id,
             app_name="JIRA",
@@ -673,10 +660,114 @@ class JiraBugTriageRecipe:
 # Module-level helpers
 # ---------------------------------------------------------------------------
 
+_COMPOSIO_ENVELOPE_MARKERS = ("successful", "error", "log_id")
+
+
+def _normalize_ticket(
+    issue_key: str, data: Any, metadata: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Build the normalized ticket dict from Composio Jira data and envelope metadata."""
+    fields = _extract_issue_fields(data)
+    raw_labels = fields.get("labels")
+
+    return {
+        "key": issue_key,
+        "summary": (
+            _extract_text(fields.get("summary"))
+            or _extract_text(metadata.get("summary"))
+        ),
+        "description": (
+            _extract_text(fields.get("description"))
+            or _extract_text(metadata.get("description"))
+        ),
+        "issue_type": (
+            _extract_name(fields.get("issue_type"))
+            or _extract_name(fields.get("issuetype"))
+            or _extract_name(metadata.get("issue_type"))
+        ),
+        "priority": (
+            _extract_name(fields.get("priority"))
+            or _extract_name(metadata.get("priority"))
+        ),
+        "project": (
+            _extract_key(fields.get("project"))
+            or _extract_key(metadata.get("project"))
+        ),
+        "reporter": (
+            _extract_name(fields.get("reporter"))
+            or _extract_name(metadata.get("reporter"))
+            or _extract_name(metadata.get("reporter_name"))
+        ),
+        "labels": raw_labels if isinstance(raw_labels, list) else [],
+        "status": _extract_name(fields.get("status")),
+    }
+
+
+def _extract_issue_fields(data: Any) -> Dict[str, Any]:
+    """Unwrap Composio SDK v3 envelopes, response_data, or Jira v2 fields."""
+    if not isinstance(data, dict):
+        return {}
+    payload = data
+    if "data" in payload and (
+        len(payload) == 1
+        or any(marker in payload for marker in _COMPOSIO_ENVELOPE_MARKERS)
+    ):
+        if not isinstance(payload["data"], dict):
+            return {}
+        payload = payload["data"]
+    response_data = payload.get("response_data")
+    if isinstance(response_data, dict) and response_data:
+        payload = response_data
+    fields = payload.get("fields")
+    if isinstance(fields, dict) and fields:
+        return fields
+    return payload
+
+
+_ADF_INLINE_CONTAINERS = frozenset(
+    {"paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption"}
+)
+
+
+def _extract_adf_text(node: Any) -> str:
+    """Convert an Atlassian Document Format node to plain text."""
+    if not isinstance(node, dict):
+        return ""
+    node_type = node.get("type")
+    if node_type == "hardBreak":
+        return "\n"
+    text = node.get("text")
+    if isinstance(text, str):
+        return text
+    content = node.get("content")
+    if not isinstance(content, list):
+        return ""
+    children = [_extract_adf_text(child) for child in content]
+    if node_type in _ADF_INLINE_CONTAINERS:
+        return "".join(children)
+    return "\n".join(part for part in children if part)
+
+
+def _extract_text(value: Any) -> str:
+    """Convert a Jira text or ADF field value to a plain string."""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict) or not value:
+        return ""
+    extracted = _extract_adf_text(value)
+    if extracted or value.get("type") == "doc":
+        return extracted
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
 def _extract_name(obj: Any) -> str:
-    """Safely extract 'name' or 'displayName' from a Jira field value."""
+    """Safely extract 'name', 'display_name', or 'displayName' from a Jira field value."""
     if isinstance(obj, dict):
-        return obj.get("name", "") or obj.get("displayName", "")
+        for key in ("name", "display_name", "displayName"):
+            val = obj.get(key)
+            if isinstance(val, str) and val:
+                return val
+        return ""
     if isinstance(obj, str):
         return obj
     return ""
@@ -685,7 +776,8 @@ def _extract_name(obj: Any) -> str:
 def _extract_key(obj: Any) -> str:
     """Safely extract 'key' from a Jira project/entity dict."""
     if isinstance(obj, dict):
-        return obj.get("key", "")
+        val = obj.get("key")
+        return val if isinstance(val, str) and val else ""
     if isinstance(obj, str):
         return obj
     return ""
