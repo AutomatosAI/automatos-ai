@@ -28,28 +28,12 @@ export function registerWidget<TData = unknown>(
 }
 
 /**
- * Unregister a widget type
- * @param type - The widget type to unregister
- */
-export function unregisterWidget(type: WidgetType): boolean {
-  return widgetRegistry.delete(type)
-}
-
-/**
  * Get a widget definition by type
  * @param type - The widget type to look up
  * @returns The widget definition or undefined if not found
  */
 export function getWidget(type: WidgetType): WidgetDefinition | undefined {
   return widgetRegistry.get(type)
-}
-
-/**
- * Get all registered widget definitions
- * @returns Array of all registered widget definitions
- */
-export function getAllWidgets(): WidgetDefinition[] {
-  return Array.from(widgetRegistry.values())
 }
 
 /**
@@ -67,36 +51,4 @@ export function getRegisteredTypes(): WidgetType[] {
  */
 export function isWidgetRegistered(type: WidgetType): boolean {
   return widgetRegistry.has(type)
-}
-
-/**
- * Get widgets by capability
- * @param capability - The capability to filter by
- * @returns Array of widget definitions that have the specified capability
- */
-export function getWidgetsByCapability(
-  capability: string
-): WidgetDefinition[] {
-  return getAllWidgets().filter((def) =>
-    def.capabilities.includes(capability as any)
-  )
-}
-
-/**
- * Clear all registered widgets (useful for testing)
- */
-export function clearRegistry(): void {
-  widgetRegistry.clear()
-}
-
-/**
- * Initialize default widgets
- * This is called at app startup to register the Phase 1 widgets
- */
-export function initializeDefaultWidgets(): void {
-  // Widget registrations are done via imports in index.ts
-  // This function can be used for any additional initialization
-  console.log(
-    `[Widget Registry] Initialized with ${widgetRegistry.size} widget types`
-  )
 }

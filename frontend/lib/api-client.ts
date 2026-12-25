@@ -1860,29 +1860,8 @@ class ApiClient {
     return this.request('/api/workflows')
   }
 
-  async getWorkflow(workflowId: string) {
-    return this.request(`/api/workflows/${workflowId}`)
-  }
-
   async getWorkflowStatsDashboard() {
     return this.request('/api/workflows/stats/dashboard')
-  }
-
-  async getWorkflowExecutions(workflowId?: string) {
-    const url = workflowId
-      ? `/api/workflows/executions/?workflow_id=${workflowId}`
-      : '/api/workflows/executions/'
-    return this.request(url)
-  }
-
-  async getWorkflowExecution(executionId: string) {
-    return this.request(`/api/workflows/executions/${executionId}`)
-  }
-
-  async cancelWorkflowExecution(executionId: string) {
-    return this.request(`/api/workflows/executions/${executionId}/cancel`, {
-      method: 'POST'
-    })
   }
 
   // ===== WORKFLOW RECIPES ENDPOINTS =====

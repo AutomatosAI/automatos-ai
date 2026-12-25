@@ -9,7 +9,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/widgets/CodeWidget/index.tsx](frontend/components/widgets/CodeWidget/index.tsx)
 - [frontend/components/widgets/DataWidget/index.tsx](frontend/components/widgets/DataWidget/index.tsx)
 - [frontend/components/widgets/DocumentWidget/index.tsx](frontend/components/widgets/DocumentWidget/index.tsx)
-- [frontend/components/widgets/ImageWidget/index.tsx](frontend/components/widgets/ImageWidget/index.tsx)
 - [frontend/components/widgets/WidgetBase.tsx](frontend/components/widgets/WidgetBase.tsx)
 - [frontend/components/widgets/WidgetWrapper.tsx](frontend/components/widgets/WidgetWrapper.tsx)
 - [frontend/components/widgets/registry.ts](frontend/components/widgets/registry.ts)

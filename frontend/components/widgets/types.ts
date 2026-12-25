@@ -10,21 +10,17 @@ import type { ApprovalView } from '@/lib/proactive/types'
 
 /**
  * All supported widget types
- * Phase 1: code, data, document, image
- * Phase 2+: email, terminal, workflow, memory, file, chart, form, chat
+ * Phase 1: code, data, document
+ * Phase 2+: email, terminal, chart, form, chat
  */
 export type WidgetType =
   // Phase 1 (migrate existing artifacts)
   | 'code'        // Code viewer/editor
   | 'data'        // Tables, charts (NL2SQL)
   | 'document'    // RAG results, markdown
-  | 'image'       // Generated/uploaded images
   // Phase 2+ (future widgets)
   | 'email'       // Email viewer/composer
   | 'terminal'    // Command output
-  | 'workflow'    // Workflow status/control
-  | 'memory'      // Memory inspector
-  | 'file'        // File preview/download
   | 'chart'       // Standalone charts
   | 'form'        // Input forms
   | 'chat'        // Embedded chat (for SDK)
@@ -308,20 +304,6 @@ export interface DocumentWidgetData {
   hasFullContent?: boolean
 }
 
-/**
- * Image widget data (from image generation, uploads)
- */
-export interface ImageWidgetData {
-  src: string
-  alt?: string
-  width?: number
-  height?: number
-  mimeType?: string
-  prompt?: string  // For generated images
-  model?: string
-  base64?: string
-}
-
 // ============================================
 // Phase 2 Widget Data Types
 // ============================================
@@ -426,129 +408,6 @@ export interface TerminalWidgetData {
   workspaceId?: string
   /** Enable interactive mode (command input + history) */
   interactive?: boolean
-}
-
-/**
- * Workflow status type
- */
-export type WorkflowStatus =
-  | 'pending'
-  | 'running'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-
-/**
- * Workflow step structure
- */
-export interface WorkflowStep {
-  id: string
-  name: string
-  type: 'action' | 'condition' | 'loop' | 'parallel'
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
-  startedAt?: string
-  completedAt?: string
-  duration?: number
-  result?: unknown
-  error?: string
-  children?: WorkflowStep[]  // For nested/parallel steps
-}
-
-/**
- * Workflow widget data (from workflow orchestrator)
- */
-export interface WorkflowWidgetData {
-  workflowId: string
-  workflowName: string
-  status: WorkflowStatus
-  steps: WorkflowStep[]
-  startedAt?: string
-  completedAt?: string
-  error?: string
-  result?: unknown
-  variables?: Record<string, unknown>
-}
-
-/**
- * Memory type categories
- */
-export type MemoryType = 'fact' | 'preference' | 'context' | 'instruction'
-
-/**
- * Memory item structure
- */
-export interface Memory {
-  id: string
-  type: MemoryType
-  content: string
-  source: {
-    conversationId?: string
-    timestamp: string
-    trigger?: string
-  }
-  relevance?: number  // For injected memories
-  metadata?: Record<string, unknown>
-}
-
-/**
- * Memory widget data (from memory system)
- */
-export interface MemoryWidgetData {
-  mode: 'injected' | 'stored' | 'all'
-  // Memories injected into this conversation
-  injectedMemories?: Memory[]
-  // Memories stored from this conversation
-  storedMemories?: Memory[]
-  // Search results
-  searchResults?: Memory[]
-  searchQuery?: string
-  // Stats
-  totalMemories?: number
-  conversationMemories?: number
-}
-
-/**
- * File info structure
- */
-export interface FileInfo {
-  name: string
-  path: string
-  type: 'file' | 'directory'
-  size: number
-  mimeType?: string
-  createdAt?: string
-  modifiedAt?: string
-  permissions?: string
-}
-
-/**
- * File widget data (from file operations)
- */
-export interface FileWidgetData {
-  mode: 'single' | 'list' | 'preview'
-  // Single file
-  file?: FileInfo
-  // File list
-  files?: FileInfo[]
-  currentPath?: string
-  // Preview content (text-based) OR URL (binary: pdf, image, video, audio, docx, xlsx)
-  previewContent?: string
-  previewUrl?: string
-  previewType?:
-    | 'text'
-    | 'image'
-    | 'pdf'
-    | 'code'
-    | 'binary'
-    | 'html'
-    | 'markdown'
-    | 'csv'
-    | 'video'
-    | 'audio'
-    | 'docx'
-    | 'xlsx'
-    | 'json'
 }
 
 // ============================================

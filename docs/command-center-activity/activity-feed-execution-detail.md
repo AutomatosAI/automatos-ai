@@ -211,10 +211,6 @@ Opening a routine shows `ExecutionDetail` in the feed's place [frontend/componen
 *   **Edit Routine**: opens the agent's Heartbeat tab; shown to a person who can act.
 *   **View Report**: opens the agent's Activity tab, where the routine's reports are.
 
-## Memory Cards
-
-While not explicitly detailed as "Memory Cards" in the provided snippets, the `MemoryWidget` [frontend/components/workspace/index.ts:15]() is listed as a Phase 2 widget. This suggests that there are UI components designed to display and interact with the agent's memory, likely within the context of an execution detail or a dedicated memory explorer. These would visualize the different memory tiers (L0-L4) and the context assembled for an agent's operation.
-
 ## Reports Viewer and Grading
 
 The `AgentReportsWidget` [frontend/components/activity/widgets/agent-reports-widget.tsx:185-301]() displays summaries of agent reports. This widget allows users to pin specific agents and view their latest execution summaries.
