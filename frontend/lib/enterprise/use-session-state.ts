@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { onUnauthorized } from '@/lib/api-unauthorized'
+import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { isPublicPath, isStatelessPublicPath } from '@/lib/public-routes'
 
 import { currentPath, fetchWhoAmI, type WhoAmI } from './auth-api'
@@ -99,16 +100,16 @@ function useEndedSession(): { ended: boolean; endedReason: string | null } {
 }
 
 /**
- * Ask who-am-I on arrival off the sign-in page and stateless public routes, and again only when a
- * page that needs a person is opened by someone the API did not know: never on each navigation
- * inside the app.
+ * Ask who-am-I on arrival off the sign-in page, stateless public routes, and routes unavailable in
+ * this edition, and again only when a page that needs a person is opened by someone the API did
+ * not know: never on each navigation inside the app.
  */
-function useAskOnArrival(gate: PageGate, stateless: boolean, load: SessionLoad, ask: () => Promise<void>): void {
+function useAskOnArrival(gate: PageGate, skipProbe: boolean, load: SessionLoad, ask: () => Promise<void>): void {
   const loadRef = useRef(load)
   loadRef.current = load
   const askedRef = useRef(false)
   useEffect(() => {
-    if (gate === 'sign-in' || stateless) {
+    if (gate === 'sign-in' || skipProbe) {
       askedRef.current = false
       return
     }
@@ -118,7 +119,7 @@ function useAskOnArrival(gate: PageGate, stateless: boolean, load: SessionLoad, 
     }
     // Keyed on what the page needs only; `ask` is stable for a stable navigate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate, stateless])
+  }, [gate, skipProbe])
 }
 
 export function useSessionState(
@@ -129,7 +130,7 @@ export function useSessionState(
   const [who, setWho] = useState<WhoAmI | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const gate = pageGateOf(pathname)
-  const stateless = isStatelessPublicPath(pathname)
+  const skipProbe = isStatelessPublicPath(pathname) || (pathname !== null && !isRouteAvailableInEdition(pathname))
   const gateRef = useRef(gate)
   gateRef.current = gate
 
@@ -155,7 +156,7 @@ export function useSessionState(
     }
   }, [navigate])
 
-  useAskOnArrival(gate, stateless, load, reload)
+  useAskOnArrival(gate, skipProbe, load, reload)
   const { ended, endedReason } = useEndedSession()
   return {
     load, who, workspaceId, ended, endedReason,

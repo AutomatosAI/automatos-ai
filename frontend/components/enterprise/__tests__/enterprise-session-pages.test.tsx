@@ -148,6 +148,43 @@ describe('public pages stay public', () => {
     rerender({ path: '/marketplace' })
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
   })
+
+  it.each(['/accept-invitation', '/sign-up', '/reset-password', '/sso-callback'])(
+    'skips GET /api/v1/auth/me and logs zero errors on Enterprise SaaS-only route %s',
+    (path) => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        nav.pathname = path
+        api.get.mockRejectedValue(new Error('network down'))
+        render(<EnterpriseSessionProvider><p>saas only notice</p></EnterpriseSessionProvider>)
+        expect(screen.getByText('saas only notice')).toBeTruthy()
+        expect(api.get).not.toHaveBeenCalled()
+        expect(errorSpy).not.toHaveBeenCalled()
+        expect(screen.queryByText(UNREACHABLE_TITLE)).toBeNull()
+        expect(screen.queryByText(SESSION_ENDED_TITLE)).toBeNull()
+      } finally {
+        errorSpy.mockRestore()
+      }
+    },
+  )
+
+  it('probes GET /api/v1/auth/me when navigating from /accept-invitation to /marketplace or /agents', async () => {
+    window.history.replaceState(null, '', '/agents')
+    api.get.mockRejectedValue(unauthorized())
+    const navigate = vi.fn()
+    const { result, rerender } = renderHook(({ path }) => useSessionState(path, navigate), {
+      initialProps: { path: '/accept-invitation' },
+    })
+    expect(api.get).not.toHaveBeenCalled()
+
+    rerender({ path: '/marketplace' })
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
+    await waitFor(() => expect(result.current.load).toBe('signed-out'))
+    expect(navigate).not.toHaveBeenCalled()
+
+    rerender({ path: '/agents' })
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(signInPageFor('/agents')))
+  })
 })
 
 describe('"Your session ended"', () => {
