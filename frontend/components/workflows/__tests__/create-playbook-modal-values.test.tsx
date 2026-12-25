@@ -1,7 +1,7 @@
 /**
  * What the Playbook editor holds: a new Playbook starts empty whatever was edited before it, and an edit saves the
  * inputs as they stand in the form, none included. The editor, its inputs and the save are the real ones; the backend
- * is a stub that keeps the saves it was sent.
+ * is a stub that holds the digest and keeps the saves it was sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -35,8 +35,10 @@ const DIGEST: PlaybookFormValues = {
 const saves: Array<Record<string, unknown>> = []
 
 async function backend(_url: string, init?: RequestInit): Promise<Response> {
-  if (init?.method === 'PUT') saves.push(JSON.parse(String(init.body)))
-  return new Response(JSON.stringify({ recipe: { template_id: ADDRESS } }), {
+  const saved = init?.method === 'PUT'
+  if (saved) saves.push(JSON.parse(String(init?.body)))
+  const stored = { template_id: ADDRESS, inputs: INPUTS }
+  return new Response(JSON.stringify(saved ? { recipe: stored } : stored), {
     status: 200, headers: { 'Content-Type': 'application/json' },
   })
 }

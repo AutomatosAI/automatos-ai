@@ -48,6 +48,7 @@ UNRECORDED: Dict[Tuple[str, str], str] = {
     ("core/seeds/seed_shopify_agents.py", "agents"): "the install's own agents, at start",
     ("modules/rag/access_tracking.py", "documents"): "read counters",
     ("modules/rag/ingestion/manager.py", "documents"): "recorded with record_with_cursor; the rest is processing state",
+    ("modules/rag/ingestion/new_version.py", "documents"): "recorded with record_with_cursor; the rest is processing state",
     ("modules/rag/ingestion/chunk_store.py", "documents"): "processing state",
     ("modules/rag/ingestion/document_status.py", "documents"): "processing state",
     ("modules/tools/discovery/document_key_writes.py", "documents"): "processing state",
