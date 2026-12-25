@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 import time
 from datetime import timedelta
 
@@ -283,13 +284,57 @@ PLACES = """  - {id: strict, title: Owners agree, approval: [{from: [role:owner]
 @pytest.mark.parametrize("places", [("docs", "prod"), ("prod", "prod")])
 def test_a_change_that_goes_to_the_place_of_another_needs_what_that_one_needed(places):
     found = of(flow(PLACES % places), flow(PLACES % ("prod", "docs")))["warnings"]
-    assert any("“Merge two”" in said and "no longer needs 2 different owners" in said for said in found), found
+    assert any("“Merge two”" in said and re.search("(no longer needs|does not need) 2 different owners", said) for said in found), found
 
 
 def test_two_changes_of_people_that_trade_ids_and_words_are_compared_with_both():
     new = (SWAPPED % tuple(DOES)).replace("Merge prod", "Do the docs").replace("Merge docs", "Do prod").replace(
         "Switch prod on", "The docs").replace("Switch the docs on", "Production")
     assert any("“Do prod”" in said and "2 different owners" in said for said in of(flow(new), flow(SWAPPED % tuple(DOES)))["warnings"])
+
+
+ORDINARY = """  - {id: ask, title: Take it in, agent: Writer, does: Take it in.}
+  - {id: began, title: Say it began, tell: [role:viewer], says: Go}
+  - {id: agree, title: Agree, after: [ask], approval: [{from: [role:admin]}]}
+  - {id: send, title: Send it, after: [agree], agent: Writer, does: Send it.}
+  - {id: tell, title: Tell them, after: [send], tell: [role:viewer], says: Sent}
+  - {id: pay, title: Pay it, after: [agree], people: [role:editor], does: Pay it., changes: true}
+  - {id: again, title: Agree again, after: [pay], approval: [{from: [role:owner], count: 2}]}
+  - {id: post, title: Post it, after: [again], people: [role:editor], does: Post it., changes: true}
+  - {id: close, title: Close it, after: [again], check: pull.close, with: {repo: prod}}
+"""
+
+
+@pytest.mark.parametrize("pairs", [
+    [("title: Take it in, agent: Writer, does: Take it in.", "title: Read what came, agent: Writer, does: Sum it up.")],
+    [("title: Say it began", "title: Announce it")],
+    [("title: Pay it, after: [agree], people: [role:editor], does: Pay it.", "title: Mail the letter, after: [agree], people: [role:editor], does: Mail it.")],
+    [("  - {id: close,", "  - {id: other, title: Close the other, after: [agree], check: pull.close, with: {repo: docs}}\n  - {id: close,")],
+    [("id: send", "id: mail"), ("after: [send]", "after: [mail]")],
+    [("title: Tell them, after: [send]", "title: Tell them all, after: [send, pay]")],
+])
+def test_an_ordinary_edit_is_not_warned_about(pairs):
+    new = flow(ORDINARY)
+    for old, now in pairs:
+        assert old in new
+        new = new.replace(old, now)
+    assert of(new, flow(ORDINARY))["warnings"] == []
+
+
+def test_a_sign_off_that_moved_behind_the_work_under_another_id_is_said():
+    old = """  - {id: agree, title: Agree, approval: [{from: [role:admin], count: 2}]}
+  - {id: send, title: Send it, after: [agree], agent: Writer, does: Send it.}
+"""
+    new = """  - {id: send, title: Send it, agent: Writer, does: Send it.}
+  - {id: later, title: Agree, after: [send], approval: [{from: [role:admin], count: 2}]}
+"""
+    assert of(flow(new), flow(old))["warnings"] == ["“Send it” no longer waits for “Agree”"]
+
+
+def test_one_more_change_that_is_like_another_never_needed_what_that_one_needs():
+    new = PLACES % ("prod", "docs") + "  - {id: more, title: Merge more, after: [weak], check: pull.merge, with: {repo: prod, commit: c3}}\n"
+    assert of(flow(new), flow(PLACES % ("prod", "docs")))["warnings"] == [
+        "“Merge more”, which is like “Merge one”, does not need 2 different owners, other than the person who started the run, to say yes"]
 
 
 @pytest.mark.parametrize("work", ["people: [role:editor]", "agent: Writer"])
@@ -399,7 +444,7 @@ def test_another_way_to_the_same_change_is_compared_with_the_first():
   - id: switch
 """))
     said = of(quick)["warnings"]
-    assert "“Merge it now”, which does the same as “Merge it”, no longer needs 2 different owners or admins, other than the person who started the run, to say yes" in said
+    assert "“Merge it now”, which does the same as “Merge it”, does not need 2 different owners or admins, other than the person who started the run, to say yes" in said
     assert all(one.startswith("“Merge it now”, which") for one in said)
 
 
