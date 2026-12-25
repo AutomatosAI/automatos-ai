@@ -14,7 +14,8 @@ import type { RunStep, WorkflowRun } from '@/types/workflows'
 import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
-import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime } from './say'
+import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime, sayWhoStarted } from './say'
+import { Items } from './step-items'
 import { Tickets } from './tickets'
 import { Values } from './values'
 
@@ -45,6 +46,7 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
       {step.error && <p className="break-words text-foreground">Its last error: {step.error}</p>}
       {step.by && step.state === 'done' && <p className="text-muted-foreground">Done by {step.by}{step.ended && `, ${sayTime(step.ended)}`}</p>}
       <Values values={step.found} />
+      <Items items={step.items} />
       <Tickets tickets={step.tickets} />
       <Approvals step={step} run={run} />
     </div>
@@ -71,7 +73,7 @@ function Head({ run }: { run: WorkflowRun }) {
         <h2 className="break-words text-xl font-semibold text-foreground">{run.title}: {run.about}</h2>
         <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <StatusBadge status={status}>{says}</StatusBadge>
-          <span>Started by {run.started_by}, {sayTime(run.started_at)}, on{' '}
+          <span>{sayWhoStarted(run)}, {sayTime(run.started_at)}, on{' '}
             <Link className="underline underline-offset-2 hover:text-foreground" href={workflowHref(run.definition_id) as any}>version {run.version}</Link>
             {run.version !== run.latest_version && `. The latest is ${run.latest_version}`}
           </span>

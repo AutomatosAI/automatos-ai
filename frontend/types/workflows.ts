@@ -57,7 +57,15 @@ export interface WantedFact {
 }
 
 export interface Picture {
-  head: { title: string; name: string; about: Part[]; starts: string; facts: WantedFact[] }
+  head: {
+    title: string
+    name: string
+    about: Part[]
+    starts: string
+    /** What it fills in when it starts by itself. */
+    given: Array<{ label: string; parts: Part[] }>
+    facts: WantedFact[]
+  }
   cards: PictureCard[]
   arrows: PictureArrow[]
 }
@@ -106,6 +114,36 @@ export interface WorkflowsPage {
   examples: Example[]
   /** Why the reader can look and do nothing, because the server cannot tell who they are. */
   only_looking: string | null
+  /** Why new workflows are not written here: the workspace keeps them in a repository. */
+  kept_elsewhere: string | null
+}
+
+export interface Repository {
+  repo: string
+  branch: string
+  folder: string
+}
+
+export interface LoadedFile {
+  /** Empty for a workflow that is here and has no file there. */
+  path: string
+  name: string | null
+  result: 'new' | 'changed' | 'same' | 'only here' | 'read' | 'refused'
+  version: number | null
+  error: string | null
+  line: number | null
+  /** Once it is saved: the workflow, whether this version waits for a second person, and the version that runs until then. */
+  id: string | null
+  waits: boolean
+  runs: number | null
+}
+
+/** What loading a commit would do, or did. */
+export interface Loaded {
+  commit: string
+  good: boolean
+  saved: boolean
+  files: LoadedFile[]
 }
 
 export interface Example {
@@ -136,7 +174,42 @@ export interface Workflow {
   runs_head: Picture['head'] | null
   /** Set when the version on the screen waits for a second person's yes. */
   waiting: WaitingVersion | null
+  /** Why this file is not changed here: a module brought it, or the workspace keeps its files in a repository. */
+  kept_elsewhere: string | null
+  /** Why it starts no runs: the module that brought it is not on. */
+  module_is_off: string | null
+  /** What starts it when no person does. Null when only a person can. */
+  by_itself: ByItself | null
 }
+
+export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook'
+
+export interface ByItself {
+  sort: StartSort
+  says: string
+  on: boolean
+  /** Why it is turned on and starts nothing any more. */
+  problem: string | null
+  /** Why it started nothing the last time. */
+  last_problem: { why: string; at: string } | null
+  /** Tickets whose run could not start. Nobody does their work unless a person sees to it. */
+  lost: Array<{ why: string; at: string }>
+  turned_on_by: string | null
+  turned_on_at: string | null
+  /** The next time, on a schedule that is on. */
+  next: string | null
+  /** Where a signed call goes, under this server's own address. */
+  address: string | null
+  can_turn_on: boolean
+  why_not: string | null
+  can_turn_off: boolean
+}
+
+/** What started a run, when no person did. */
+export type Because =
+  | { by: 'schedule'; planned: string; late: boolean }
+  | { by: 'ticket'; ticket: number; number: string; column: string }
+  | { by: 'webhook'; call: string }
 
 export interface WorkflowVersionRow {
   version: number
@@ -182,6 +255,13 @@ export interface TicketSaid {
   found: Value[]
 }
 
+export interface StepItems {
+  of: number
+  done: number
+  failed: number
+  rows: Array<{ item: string; state: StepState | null; why: string | null; found: Value[] }>
+}
+
 export interface RunStep {
   /** Absent: the step has not begun. */
   state?: StepState
@@ -193,6 +273,8 @@ export interface RunStep {
   error?: string
   by: string | null
   found: Value[]
+  /** A step that is done once for each thing in a list: how far it is. Those that failed or wait are first in the rows. */
+  items: StepItems | null
   /** Each ticket that an approval waits for, as it was read last. */
   tickets: TicketSaid[]
   approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean; taken_back: { by: string; at: string } | null }>
@@ -230,6 +312,8 @@ export interface WorkflowRun extends WorkflowRunRow {
   latest_version: number
   mission_id: string | null
   started_by: string | null
+  /** Null when a person started it. */
+  because: Because | null
   picture: Picture
   facts: Value[]
   steps: Record<string, RunStep>

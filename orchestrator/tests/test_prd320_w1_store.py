@@ -13,7 +13,7 @@ from alembic.runtime.migration import MigrationContext
 
 from core.database.base import Base
 from core.models.person_groups import PersonGroups
-from core.models.workflow_definitions import WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowStandingRule, WorkflowVersion
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowStandingRule, WorkflowStart, WorkflowVersion
 from services.workflow_engine import start, store
 from services.workflow_engine.format import BadWorkflow
 from tests.helpers_prd320 import FACTS, flow
@@ -121,8 +121,9 @@ def test_a_moved_workflow_does_not_take_the_name_of_one_that_is_here(world, db):
 # --- the migration ----------------------------------------------------------------------------------------------------------
 
 PARENT = "prd317_prompt_version_aim_20261223"
-REVISIONS = ("prd320_w1_workflows_20261225", "prd320_w2_workflow_drafts_20261225", "prd320_w3_approvals_20261225")  # in their order
-MODELS = (WorkflowDefinition, WorkflowVersion, WorkflowRun, WorkflowDraft, WorkflowStandingRule, PersonGroups)
+REVISIONS = ("prd320_w1_workflows_20261225", "prd320_w2_workflow_drafts_20261225", "prd320_w3_approvals_20261225",
+             "prd320_w4_starts_20261225")  # in their order
+MODELS = (WorkflowDefinition, WorkflowVersion, WorkflowRun, WorkflowDraft, WorkflowStandingRule, WorkflowStart, PersonGroups)
 TABLES = [model.__tablename__ for model in MODELS]
 _SNAPSHOT = (
     "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
@@ -151,6 +152,7 @@ def empty(db):
     conn.execute(sa.text(f"SET LOCAL search_path TO {schema}"))
     for table, kind in (("workspaces", "UUID"), ("users", "INTEGER"), ("orchestration_runs", "UUID")):
         conn.execute(sa.text(f"CREATE TABLE {table} (id {kind} PRIMARY KEY)"))
+    conn.execute(sa.text("CREATE TABLE approval_grants (subject_type VARCHAR, details JSONB)"))
     yield conn
     db.rollback()
 

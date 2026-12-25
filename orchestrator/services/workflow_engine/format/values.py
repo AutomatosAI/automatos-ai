@@ -33,8 +33,10 @@ def fill(value: Any, facts: Mapping[str, Any]) -> Any:
 def in_text(value: Any) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, Mapping):
+        return ", ".join(f"{name}: {in_text(one)}" for name, one in value.items())
     if isinstance(value, list):
-        return ", ".join(in_text(one) for one in value)
+        return ("\n" if any(isinstance(one, Mapping) for one in value) else ", ").join(in_text(one) for one in value)
     return str(value)
 
 

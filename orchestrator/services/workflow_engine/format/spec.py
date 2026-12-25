@@ -14,6 +14,8 @@ MAX_TEXT = 4_000
 MAX_GROUP = 255  # characters in the name of one
 MAX_PEOPLE = 20
 MAX_YESES = 100  # that one approval asks for
+MAX_ITEMS = 500  # that one step goes through
+AT_ONCE, MOST_AT_ONCE = 5, 20
 
 NAME = re.compile(rf"[a-z][a-z0-9-]{{0,{MAX_NAME - 1}}}")
 REF = re.compile(r"\$\{([\w-]+(?:\.[\w-]+)*)\}")
@@ -23,9 +25,10 @@ SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 TOP = ("name", "title", "about", "facts", "starts", "steps")
 KINDS = ("agent", "people", "check", "approval", "wait", "tell")
 COMMON = ("id", "title", "after", "when")
+EACH = ("for_each", "at_once")
 # Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
-GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", "without_approval"),
-             "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval"), "approval": ("valid_for",),
+GOES_WITH = {"agent": ("does", "gives", *EACH, "may_fail"), "people": ("does", "gives", "changes", "without_approval"),
+             "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval", *EACH), "approval": ("valid_for",),
              "wait": (), "tell": ("says",)}
 FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
@@ -35,8 +38,8 @@ SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("reques
 MAX_TICKETS = 10  # and standing rules, that one approval asks
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
-BY_HAND = "hand"
-RESERVED = ("about", "item")
+ITEM = "item"
+RESERVED = ("about", ITEM)
 
 
 @dataclass(frozen=True)

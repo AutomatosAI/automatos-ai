@@ -13,11 +13,11 @@ from core.models.core import BoardTask
 from services.ticket_numbers import TicketId, resolve_ticket_ref, ticket_number
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed
 from services.workflow_engine.format.spec import CheckSpec
+from services.workflow_engine.marks import FILED_BY
 
 STATUSES = ("inbox", "assigned", "in_progress", "review", "blocked", "done", "failed", "cancelled", "closed")
 # Not "assigned" or "in_progress": either would start an agent's work, which only an agent step may do.
 MOVES_TO = ("inbox", "review", "done", "closed")
-FILED_BY = "workflow"
 TITLE_CHARS = 500
 
 

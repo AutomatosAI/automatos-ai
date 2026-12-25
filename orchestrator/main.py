@@ -994,7 +994,10 @@ UPLOAD_PATHS = ("/api/documents/upload", "/api/admin/plugins/upload", "/api/docu
 # get theirs.
 from modules.documents.brand_fonts import BRAND_FONTS_ROUTE, MAX_FONT_BYTES
 from modules.documents.brand_logo import BRAND_LOGO_ROUTE, MAX_LOGO_BYTES
+from api.workflow_calls import MAX_BYTES as WORKFLOW_CALL_MAX_BYTES, ROUTE as WORKFLOW_CALLS_ROUTE
 PATH_BODY_LIMITS = {
+    # PRD-320: a signed call that starts a workflow is counted on the wire, because it carries no session.
+    WORKFLOW_CALLS_ROUTE: WORKFLOW_CALL_MAX_BYTES,
     BRAND_LOGO_ROUTE: MAX_LOGO_BYTES + 512 * 1024,
     BRAND_FONTS_ROUTE: MAX_FONT_BYTES + 512 * 1024,
     # PRD-261 A-07a: a .autotheme up to THEME_MAX_PACKAGE_MB, plus the multipart envelope.

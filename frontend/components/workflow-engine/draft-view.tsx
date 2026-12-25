@@ -9,7 +9,7 @@ import { formatRelative } from '@/lib/format-relative'
 import { workflowHref, WORKFLOWS_HREF } from '@/lib/workflow-links'
 import type { Draft } from '@/types/workflows'
 import { BackToWorkflows } from './back'
-import { Changes, DraftEnd, Warnings } from './draft-parts'
+import { Changes, DraftEnd, HowItStarts, Warnings } from './draft-parts'
 import { EditablePicture } from './editable-picture'
 
 function Head({ draft }: { draft: Draft }) {
@@ -36,6 +36,7 @@ export function DraftView({ id }: { id: string }) {
       <BackToWorkflows />
       <Head draft={draft} />
       <Warnings draft={draft} />
+      <HowItStarts picture={draft.picture} />
       {draft.changes.length > 0 && <section className="rounded-xl border border-border bg-card px-4 py-1"><Changes changes={draft.changes} /></section>}
       <DraftEnd
         draft={draft} onSaved={(workflow) => router.push(workflowHref(workflow) as any)}

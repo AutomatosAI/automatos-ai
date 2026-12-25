@@ -119,7 +119,7 @@ def test_a_fault_in_a_check_is_that_steps_fault_and_is_logged(world, caplog):
 def test_a_call_that_hangs_is_cut_off(world):
     import asyncio
 
-    async def forever():
+    async def forever(_call):
         await asyncio.sleep(60)
     world.outside.answers = [forever]
     run = world.start(READ)

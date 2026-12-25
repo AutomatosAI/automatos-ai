@@ -15,7 +15,7 @@ from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
-from services.workflow_engine import approvals, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
+from services.workflow_engine import approvals, by_itself, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
@@ -23,13 +23,15 @@ from services.workflow_engine.format.edit import editable
 from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
 from services.workflow_engine.format.values import in_text
-from services.workflow_engine.moving import Moving
+from services.workflow_engine.moving import COPY, Moving
+from services.workflow_engine.origin import kept_elsewhere, module_is_off
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
 from services.workflow_engine.picture.say import Say, kind_in_words
 
 View = Dict[str, Any]
 # What a step's entry shows as it is. The rest of an entry is the engine's own.
+ITEMS_SHOWN = 50
 _ENTRY = ("state", "began", "ended", "why", "since", "stuck", "error", "again_at")
 
 
@@ -60,8 +62,9 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
         "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
-                      "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at} for one in every],
-        "runs_version": runs.version if runs else None,
+                      "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at, "came_from": one.came_from} for one in every],
+        "runs_version": runs.version if runs else None, "by_itself": by_itself.view(db, found, viewer),
+        "kept_elsewhere": kept_elsewhere(db, workspace_id, found), "module_is_off": module_is_off(db, found),
         # What a start asks for. While a newer version waits, that is not what the picture says.
         "runs_head": (draw(store.body_of(runs), checks)["head"]) if runs else None,
         "waiting": _waiting(db, found, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,
@@ -175,7 +178,7 @@ class _Run:
         run, facts = self.run, self.moving.body["facts"]
         return {
             **run_row(run), "latest_version": latest_version, "mission_id": str(run.mission_id) if run.mission_id else None,
-            "started_by": self._name(run.started_by), "picture": draw(self.moving.body, self.moving.checks),
+            "started_by": self._name(run.started_by), "because": run.because, "picture": draw(self.moving.body, self.moving.checks),
             "facts": [{"label": words.plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
             "cards": self._open_cards(), "changed": changed.listed(self.moving),
@@ -200,7 +203,17 @@ class _Run:
     def _step(self, one: str) -> View:
         entry = self.moving.entry(one)
         return {**{name: entry[name] for name in _ENTRY if name in entry}, "by": self._by(one, entry), "found": self._found(one),
-                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one))}
+                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one)),
+                "items": self._items(one, entry) if "items" in entry else None}
+
+    def _items(self, one: str, entry: Mapping[str, Any]) -> View:
+        """How far a step is that is done once for each thing in a list. Those that failed or wait come first, and say why."""
+        copies = [(number, self.moving.entry(copy)) for number, copy in enumerate(self.moving.copies(one))]
+        rows = [{"item": in_text(entry["items"][number]), "state": copy.get("state"), "why": copy.get("why"),
+                 "found": self._found(f"{one}{COPY}{number}")} for number, copy in copies]
+        order = {journal.FAILED: 0, journal.WAITING: 1, journal.WORKING: 2, journal.STOPPED: 3, None: 5}
+        return {"of": len(rows), "done": sum(row["state"] == journal.DONE for row in rows), "failed": sum(row["state"] == journal.FAILED for row in rows),
+                "rows": sorted(rows, key=lambda row: order.get(row["state"], 4))[:ITEMS_SHOWN]}
 
     def _tickets(self, step: Step) -> List[View]:
         """What each ticket of an approval said last, and what it is short of. And each standing rule, while it is asked for."""
@@ -227,11 +240,26 @@ class _Run:
         step, entry = self.moving.step(one), self.moving.entry(one)
         if "approval" in step or "wait" in step:
             return []
+        if "items" in entry:  # each has a row of its own (``_items``)
+            return []
         if entry.get("missed"):
             nobody = words.listed([words.all_of(source) for source in entry["missed"]])
             return [{"label": "told", "value": entry["gave"]["told"] or "nobody"}, {"label": "no one here is", "value": nobody}]
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
         return [{"label": words.plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
+
+    def _of_each(self, one: str) -> List[View]:
+        """All that a step found that is done once for each thing in a list, one line for each. Somebody has to answer on it."""
+        items = self.moving.entry(one).get("items")
+        if items == []:
+            return [{"label": "done for", "value": "nothing, because the list was empty"}]
+        return [{"label": in_text(item), "value": self._in_one_line(copy)} for item, copy in zip(items or (), self.moving.copies(one))]
+
+    def _in_one_line(self, copy: str) -> str:
+        found, entry = self._found(copy), self.moving.entry(copy)
+        if entry.get("state") != journal.DONE:
+            return str(entry.get("why") or "not done")
+        return in_text(found[0]["value"]) if len(found) == 1 else in_text({one["label"]: one["value"] for one in found}) or "done"
 
     def _as_written(self, one: str, parts: Mapping[str, Any]) -> List[Tuple[str, Any]]:
         """``parts`` in the order that the file, or the check, names them. The database keeps none."""
@@ -284,6 +312,6 @@ class _Run:
     def _before(self, one: str) -> List[View]:
         """What the steps before it found, to read before answering."""
         graph = self.moving.graph
-        found = [(other, self._found(other)) for other in graph.order if other in graph.before(one)]
+        found = [(other, self._of_each(other) or self._found(other)) for other in graph.order if other in graph.before(one)]
         return [{"step": graph.steps[other]["title"], "by": self._by(other, self.moving.entry(other)), "found": lines}
                 for other, lines in found if lines]

@@ -47,7 +47,8 @@ _MOVED = (
           "A trigger's webhook id (its URL's only key) and signing secret stay behind.",
           redacted_keys=MappingProxyType({"schedule_config": ("webhook_id", "webhook_secret")})),
     moved("workflows", AGENTS, "Workflow definitions api/workflows.py still serves."),
-    moved("workflow_definitions", AGENTS, "The workspace's workflows (PRD-320)."),
+    moved("workflow_definitions", AGENTS, "The workspace's workflows (PRD-320). One that a module brought is the workspace's own there.",
+          derived_columns=("module_id",)),
     child("workflow_versions", "workflow_definitions", "definition_id", AGENTS, "Each saved file of a workflow, word for word. A yes that it may run is given again on the target.",
           derived_columns=("writers", "yeses", "confirmed_by", "confirmed_at")),
     moved("patterns", AGENTS, "Coordination patterns the workspace defined (its routes are gone; old rows may remain)."),
@@ -224,6 +225,8 @@ _NOT_MOVED = (
     not_moved("tool_routing_affinities", "Learned tool-routing weights; relearned on the target."),
     not_moved("tool_routing_edges", "Learned tool-routing edges; relearned on the target."),
     not_moved("workflow_standing_rules", "Approvals that an admin gave ahead (PRD-320). Moving a workspace approves nothing: turn them on there."),
+    not_moved("workflow_starts", "What starts a workflow by itself (PRD-320), in the name of the person who turned it on: turn it on there.",
+              secret_columns=("secret_encrypted",)),
     not_moved("workflow_drafts", "Proposed changes to workflows that nobody has saved (PRD-320). Save one first, and it is a version."),
     not_moved("workflow_runs", "What each run of a workflow did and who approved it (PRD-320): a record of this install, "
               "about people and tickets the other one does not have."),

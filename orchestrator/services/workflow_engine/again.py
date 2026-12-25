@@ -10,11 +10,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Set
 
-from services.workflow_engine import journal, reads, words
+from services.workflow_engine import each, journal, reads, words
+from services.workflow_engine.calls import ANSWERED, FAILED, NO_ANSWER
 from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import Step
-from services.workflow_engine.format.values import fill, look_up
+from services.workflow_engine.format.values import fill, in_text, look_up
 from services.workflow_engine.moving import Moving
 
 KEY = "again"
@@ -31,7 +32,7 @@ class Now:
 
 def look(moving: Moving, step: Step, windows: List[str], seconds: float) -> Now:
     """How things stand for this change, by readings that are no older than this. ``windows``: the waits that it rests on."""
-    found = {one: reads.fresh(moving, _source(moving, one), seconds) for one in _sources(moving, step, windows)}
+    found = {one: _fresh(moving, one, seconds) for one in _sources(moving, step, windows)}
     failed = [f"{_title(moving, one)} could not be read again. {it.error}" for one, it in found.items()
               if it is not None and not it.answered and not it.says_nothing]
     if failed:
@@ -46,14 +47,14 @@ def look(moving: Moving, step: Step, windows: List[str], seconds: float) -> Now:
 
 def by_the_last(moving: Moving, step: Step, windows: List[str]) -> Now:
     """The same by whatever was answered last, with nothing asked and nothing waited for."""
-    found = {one: reads.last(moving, one, KEY) for one in _sources(moving, step, windows)}
+    found = {one: _last(moving, one) for one in _sources(moving, step, windows)}
     return _judge(moving, step, windows, {one: it.gave for one, it in found.items() if it and it.answered})
 
 
 def kept(moving: Moving, step: Step, windows: List[str]) -> Iterator[Mapping[str, Any]]:
     """What was read again, for the record of a change that is made on it."""
     for one in _sources(moving, step, windows):
-        reading = reads.last(moving, one, KEY)
+        reading = _last(moving, one)
         if reading is not None and reading.answered:
             yield {"read": one, "check": moving.step(one)["check"], "gave": dict(reading.gave), "at": reading.at.isoformat()}
 
@@ -77,7 +78,7 @@ def _seen_before_a_change(moving: Moving, before: Set[str]) -> Set[str]:
 
 
 def _can_be_asked(moving: Moving, step: Step) -> bool:
-    if "check" not in step or step.get("may_fail"):
+    if "check" not in step or step.get("may_fail") or ("for_each" in step and "items" not in moving.entry(step["id"])):
         return False
     check = moving.checks[step["check"]]
     return check.looks or check.gone
@@ -85,7 +86,33 @@ def _can_be_asked(moving: Moving, step: Step) -> bool:
 
 def _source(moving: Moving, one: str) -> reads.Source:
     step = moving.step(one)
-    return reads.Source(one, KEY, moving.checks[step["check"]], moving.filled(step.get("with", {})))
+    return reads.Source(one, KEY, moving.checks[step["check"]], moving.filled(step.get("with", {}), one))
+
+
+# --- a check that was made once for each thing in a list is read again for each of them --------------------------------------
+
+def _fresh(moving: Moving, one: str, seconds: float) -> Optional[reads.Reading]:
+    if "for_each" not in moving.step(one):
+        return reads.fresh(moving, _source(moving, one), seconds)
+    found = reads.fresh_list(moving, [_source(moving, copy) for copy in moving.copies(one)], seconds)
+    return None if found is None else _together(moving, one, found)
+
+
+def _last(moving: Moving, one: str) -> Optional[reads.Reading]:
+    if "for_each" not in moving.step(one):
+        return reads.last(moving, one, KEY)
+    found = [reads.last(moving, copy, KEY) for copy in moving.copies(one)]
+    return _together(moving, one, [it for it in found if it is not None]) if all(found) else None
+
+
+def _together(moving: Moving, one: str, found: List[reads.Reading]) -> reads.Reading:
+    """One reading for the whole list. A refusal of one of them is a refusal, and one that gave no answer leaves nothing known."""
+    items = moving.entry(one)["items"]
+    wrong = [f"{in_text(item)}: {it.error}" for item, it in zip(items, found) if not it.answered and not it.says_nothing]
+    silent = [f"{in_text(item)}: {it.error}" for item, it in zip(items, found) if it.says_nothing]
+    how = FAILED if wrong else NO_ANSWER if silent else ANSWERED
+    gave = each.together([{"item": item, **it.gave} for item, it in zip(items, found)])
+    return reads.Reading(min((it.at for it in found), default=moving.now), how, gave, (wrong or silent or [""])[0], max((it.back for it in found), default=moving.now))
 
 
 # --- what it says ----------------------------------------------------------------------------------------------------------------

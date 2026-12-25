@@ -3,13 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
-import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, StandingRules, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
+import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, Loaded, Repository, StandingRules, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
 import { needsYouQueryKeys } from './use-needs-you'
 
 const DEFINITIONS = '/api/workflow-definitions'
 const RUNS = '/api/workflow-runs'
 const DRAFTS = '/api/workflow-drafts'
 const RULES = '/api/workflow-rules'
+const REPOSITORY = '/api/workflow-repository'
 const OPEN_RUN_MS = 5_000
 const LIST_MS = 30_000
 
@@ -21,6 +22,7 @@ export const workflowKeys = {
   run: (id: string) => ['workflow-engine', 'run', id] as const,
   drafts: ['workflow-engine', 'drafts'] as const,
   rules: ['workflow-engine', 'rules'] as const,
+  repository: ['workflow-engine', 'repository'] as const,
   draft: (id: string) => ['workflow-engine', 'draft', id] as const,
   path: (source: string, given: Record<string, unknown>) => ['workflow-engine', 'path', source, given] as const,
   drawn: (source: string) => ['workflow-engine', 'drawn', source] as const,
@@ -137,6 +139,11 @@ export const useEditValues = () => useChange((given: GivenEdits) => send<Draft>(
 export const useArchiveWorkflow = (id: string) =>
   useChange((archived: boolean) => send<{ archived: boolean }>(`${DEFINITIONS}/${id}/${archived ? 'archive' : 'restore'}`))
 
+/** From now on it starts by itself. The secret of a signed call comes back this once. */
+export const useTurnOn = (id: string) => useChange((_: void) => send<{ id: string; address: string | null; secret: string | null }>(`${DEFINITIONS}/${id}/turn-on`))
+
+export const useTurnOff = (id: string) => useChange((_: void) => send<{ id: string }>(`${DEFINITIONS}/${id}/turn-off`))
+
 export const useStartRun = (id: string) =>
   useChange((facts: Record<string, unknown>) => send<WorkflowRunRow>(`${DEFINITIONS}/${id}/runs`, { facts }))
 
@@ -164,6 +171,19 @@ export const useTakeBack = (id: string) => useRunChange(id, (card: number) => se
 export const useNameStandIn = (id: string) =>
   useRunChange(id, ({ card, ...who }: { card: number; person: number; reason: string }) =>
     send(`${RUNS}/${id}/cards/${card}/stand-in`, who))
+
+export function useWorkflowRepository() {
+  return useQuery<{ repository: Repository | null; may: boolean }>({ queryKey: workflowKeys.repository, queryFn: () => apiClient.request(REPOSITORY) })
+}
+
+/** Where the files are kept: a repository, or null for here. */
+export const useKeepWorkflowsIn = () =>
+  useChange((where: Repository | null) => apiClient.request(REPOSITORY, where ? { method: 'PUT', body: JSON.stringify(where) } : { method: 'DELETE' }))
+
+/** What loading the newest commit would do. It changes nothing here. */
+export const useLookInRepository = () => useMutation<Loaded, Error, void>({ mutationFn: () => send<Loaded>(`${REPOSITORY}/look`) })
+
+export const useLoadFromRepository = () => useChange((commit: string) => send<Loaded>(`${REPOSITORY}/load`, { commit }))
 
 export function useStandingRules() {
   return useQuery<StandingRules>({ queryKey: workflowKeys.rules, queryFn: () => apiClient.request(RULES) })

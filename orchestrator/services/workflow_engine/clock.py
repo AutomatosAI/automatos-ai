@@ -5,6 +5,7 @@ task of its own, with a database session of its own, and the tick waits for none
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -18,7 +19,7 @@ from config import config
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import RunState, TaskState
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
-from services.workflow_engine import move, notices
+from services.workflow_engine import due, move, notices
 from services.workflow_engine.calls import make
 from services.workflow_engine.moving import Claim
 
@@ -50,7 +51,8 @@ class WorkflowClock:
         logger.info("[workflows] runs are moved every %ds", config.WORKFLOW_TICK_SECONDS)
 
     async def tick(self) -> int:
-        """Start moving each run that has something to look at. Returns how many."""
+        """Start what is due, then start moving each run that has something to look at. Returns how many."""
+        await self._start_what_is_due()
         try:
             due = await asyncio.to_thread(self._with_session, runs_to_look_at)
         except Exception:  # noqa: BLE001 -- the next tick looks again
@@ -62,6 +64,22 @@ class WorkflowClock:
             self._moving[run_id] = task
             task.add_done_callback(lambda _done, run_id=run_id: self._moving.pop(run_id, None))
         return len(started)
+
+    async def _start_what_is_due(self) -> None:
+        try:
+            for start_id in await asyncio.to_thread(self._with_session, due.to_look_at):
+                await asyncio.to_thread(self._with_session, functools.partial(self._look, start_id=start_id))
+        except Exception:  # noqa: BLE001 -- the next tick looks again, and the runs that are open go on
+            logger.exception("[workflows] what is due could not be read")
+
+    @staticmethod
+    def _look(db: Session, start_id: UUID) -> None:
+        try:
+            due.look(db, start_id)
+        except Exception:  # noqa: BLE001 -- one workflow's fault holds up no other; nothing of this look was saved, and its page says so
+            logger.exception("[workflows] %s could not start what is due", start_id)
+            db.rollback()
+            due.could_not(db, start_id)
 
     async def settle(self) -> None:
         """Wait for all that is going on now. For tests, and for a clean stop."""

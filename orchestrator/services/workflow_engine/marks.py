@@ -9,6 +9,8 @@ KEY = "workflow"
 STEP_KEY = "workflow_step"
 # Who the engine is in a Mission's history.
 ACTOR = "workflow_engine"
+# The ``source_type`` of a ticket that a workflow filed, and of the card that any Mission's step has on the board.
+FILED_BY, STEP_CARD = "workflow", "orchestration_task"
 
 
 def resource(run: Any) -> Dict[str, Any]:

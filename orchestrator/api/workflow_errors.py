@@ -7,6 +7,10 @@ from typing import Iterator
 from fastapi import HTTPException
 
 from services.workflow_engine.answers import CannotAnswer, NoCard, NotYours
+from services.workflow_engine.by_itself import CannotTurnItOn, NotOn
+from services.workflow_engine.calls_in import NotAccepted, NotNow, NotSigned
+from services.workflow_engine.origin import KeptElsewhere
+from services.workflow_engine.repository import CannotRead, Moved, NotLikeThis
 from services.workflow_engine.confirm import CannotConfirm
 from services.workflow_engine.control import CannotNow, NoRun
 from services.workflow_engine.drafts import DraftClosed, NoDraft, NothingNew
@@ -22,6 +26,7 @@ _STATUS = {
     NoDraft: 404, CannotEdit: 422, WrongType: 422, NothingNew: 409, DraftClosed: 409,
     NameTaken: 409, OutOfDate: 409, CannotNow: 409, CannotAnswer: 409,
     CannotConfirm: 409, NoRule: 404, CannotTurnOn: 422,
+    CannotTurnItOn: 409, KeptElsewhere: 409, NotLikeThis: 422, CannotRead: 502, Moved: 409, NotOn: 404, NotSigned: 401, NotNow: 503, NotAccepted: 422,
 }
 
 

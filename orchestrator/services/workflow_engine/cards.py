@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
-from core.models.workflow_definitions import WorkflowRun
+from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
 from core.services.approval_grants import create_grant
 from services.workflow_engine import words
 from services.workflow_engine.people import Members, People, addresses_in, find, person_in
@@ -20,6 +20,10 @@ APPROVAL, WORK, ASK = "approval", "work", "ask"
 HAPPENED, DID_NOT = "happened", "did_not"
 # The part of an approval that is there because nobody who said yes may make the change (rule 7).
 PERMISSION = "permission"
+
+
+ASKED = ("This approval does not take a yes from whoever asked for the run. You started it, or you turned on what starts it, or you saved the "
+         "version that it runs, or it started with your ticket.")
 
 
 def subject_id(run_id: UUID, step_id: str) -> str:
@@ -42,11 +46,20 @@ def open_card(
     grant = create_grant(
         db, run.workspace_id, subject_type=SUBJECT_WORKFLOW_STEP, subject_id=subject_id(run.id, step["id"]), now=now,
         reason=f"{run.title} is waiting for {words.some(sources)}.", question_md=f"{step['title']}: {run.about}",
-        details={"run": str(run.id), "step": step["id"], "sort": sort, "from": list(sources), "asker": run.started_by,
+        details={"run": str(run.id), "step": step["id"], "sort": sort, "from": list(sources), "askers": _askers(db, run),
                  "people": find(db, run.workspace_id, addresses_in(sources)), "opened": now.isoformat(), **details})
     grant.expires_at = None
     db.flush()
     return grant
+
+
+def _askers(db: Session, run: WorkflowRun) -> List[int]:
+    """Who asked for it: whoever started the run. When nobody did, whoever turned on what starts it, whoever saved the version, and
+    whoever the ticket that started it is from."""
+    if not run.because:
+        return [run.started_by] if run.started_by is not None else []
+    saved = db.get(WorkflowVersion, (run.definition_id, run.version))
+    return sorted({one for one in (run.started_by, saved.saved_by, run.because.get("raised_by")) if one is not None})
 
 
 def close(card: ApprovalGrant, why: str) -> None:
@@ -76,8 +89,8 @@ def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collecti
         return f"This is for {words.some(details['from'])}."
     if details["sort"] != APPROVAL:
         return None
-    if person == details.get("asker") and not details.get("asker_may"):
-        return "You started this run, and this approval does not take a yes from the person who started it."
+    if person in details["askers"] and not details.get("asker_may"):
+        return ASKED
     if person in said_yes:
         return "You have already said yes here, or turned on a standing rule that does. It needs another person."
     if details.get("needs") and not people.may(person, details["needs"]):

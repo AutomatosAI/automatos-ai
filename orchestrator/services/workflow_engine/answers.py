@@ -96,7 +96,7 @@ def name_stand_in(
         raise NotYours("Only an owner or admin can name a stand-in.")
     if stand_in == person:
         raise NotYours("You cannot name yourself.")
-    if stand_in == card.details.get("asker") and card.details["sort"] == cards.APPROVAL and not card.details.get("asker_may"):
+    if stand_in in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not card.details.get("asker_may"):
         raise NotYours("This person started the run, and this approval does not take their yes.")
     if not card.details.get("people") or not cards.is_open(card) or run.state not in OPEN_STATES:
         raise CannotAnswer("Only an open card that is for a named person can have a stand-in.")

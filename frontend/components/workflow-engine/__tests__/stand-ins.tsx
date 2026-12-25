@@ -11,7 +11,7 @@ const step = (id: string, kind: Picture['cards'][number]['kind'], title: string,
 
 export const PICTURE: Picture = {
   head: {
-    title: 'Take a change live', name: 'change-to-live', starts: 'A person starts it', about: [{ fact: 'repo' }, { text: '#' }, { fact: 'pull' }],
+    title: 'Take a change live', name: 'change-to-live', starts: 'A person starts it', given: [], about: [{ fact: 'repo' }, { text: '#' }, { fact: 'pull' }],
     facts: [{ name: 'repo', label: 'repo', kind: 'text', says: 'text' }, { name: 'pull', label: 'pull', kind: 'number', says: 'a number' }],
   },
   cards: [
@@ -34,12 +34,12 @@ export const CARD: RunCard = {
 }
 
 export const RUN: WorkflowRun = {
-  ...ROW, latest_version: 1, mission_id: 'mission-1', started_by: 'Sam', picture: PICTURE,
+  ...ROW, latest_version: 1, mission_id: 'mission-1', started_by: 'Sam', because: null, picture: PICTURE,
   facts: [{ label: 'repo', value: 'acme/shop' }, { label: 'pull', value: 12 }],
   steps: {
-    review: { state: 'done', ended: '2026-12-25T01:04:00Z', by: 'Reviewer', found: [{ label: 'risk', value: 'low' }], approvals: [], tickets: [] },
-    approve: { state: 'waiting', why: 'Waiting for a yes from an owner or admin', since: '2026-12-25T01:05:00Z', by: null, found: [], approvals: [], tickets: [] },
-    merge: { by: null, found: [], approvals: [], tickets: [] },
+    review: { state: 'done', ended: '2026-12-25T01:04:00Z', by: 'Reviewer', found: [{ label: 'risk', value: 'low' }], approvals: [], tickets: [], items: null },
+    approve: { state: 'waiting', why: 'Waiting for a yes from an owner or admin', since: '2026-12-25T01:05:00Z', by: null, found: [], approvals: [], tickets: [], items: null },
+    merge: { by: null, found: [], approvals: [], tickets: [], items: null },
   },
   cards: [CARD], changed: [], people: [], paused_because: null,
 }
@@ -47,7 +47,7 @@ export const RUN: WorkflowRun = {
 export const WORKFLOW: Workflow = {
   id: 'flow-1', name: 'change-to-live', title: 'Take a change live', archived: false, version: 1, latest_version: 1, source: 'name: change-to-live', picture: PICTURE,
   versions: [{ version: 1, note: null, saved_at: '2026-12-25T00:50:00Z', saved_by: 'Sam', digest: 'd', waits: false, let_run_by: 'Kim', let_run_at: '2026-12-25T00:55:00Z' }],
-  runs_version: 1, runs_head: PICTURE.head, waiting: null,
+  runs_version: 1, runs_head: PICTURE.head, waiting: null, by_itself: null, kept_elsewhere: null, module_is_off: null,
   edits: { '': [{ path: ['title'], label: 'Title', kind: 'title', value: 'Take a change live' }] }, drafts: [],
 }
 

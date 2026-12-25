@@ -14,6 +14,7 @@ from services.workflow_engine.format import CheckSpec, parse
 from services.workflow_engine.format.errors import Fault
 from services.workflow_engine.format.meaning import check_meaning
 from services.workflow_engine.format.shape import check_shape
+from services.workflow_engine.format.starting import check_starts
 from services.workflow_engine.picture import draw
 from tests.helpers_prd320 import flow
 
@@ -44,6 +45,11 @@ steps:
   - {id: tell, title: Say so, after: [merge], people: [role:viewer], does: "Tell ${repo}", changes: true}
   - {id: post, title: Post it, people: [role:viewer], does: Post it, changes: true, without_approval: true}
 """
+_REST = 'opens: "2031-01-01T00:00:00Z", closes: "2031-01-02T00:00:00Z", level: 1, names: [a]'
+BY_ITSELF = [EVERYTHING.replace("starts: {by: hand}", f"starts: {starts}") for starts in (
+    f'{{by: schedule, at: "0 9 * * 1", zone: Europe/London, with: {{repo: "to ${{schedule.time}}", pull: 7, urgent: true, {_REST}}}}}',
+    f'{{by: ticket, column: review, with: {{repo: "${{ticket.id}}", pull: 7, urgent: false, {_REST}}}}}',
+    f'{{by: webhook, with: {{repo: "${{body.repo.name}}", pull: "${{body.number}}", urgent: false, {_REST}}}}}')]
 
 
 def words_of(picture):
@@ -51,6 +57,7 @@ def words_of(picture):
     head = picture["head"]
     said = [head["title"], head["name"], head["starts"], *(fact["label"] + fact["says"] for fact in head["facts"])]
     said += ["".join(part.get("text") or f"[{part['fact']}]" for part in head["about"])]
+    said += [one["label"] + "".join(part.get("text") or f"[{part['fact']}]" for part in one["parts"]) for one in head["given"]]
     for card in picture["cards"]:
         said += [card["title"], *("".join(part.get("text") or f"[{part['fact']}]" for part in line["parts"]) for line in card["lines"])]
     return said
@@ -82,7 +89,8 @@ def others(value, body):
         return [value + 1, value + 2]
     facts = ["${%s}" % name for name in body["facts"]] + ["${read.commit}", "${tests.commit}", "${release.saw}"]
     roles = ["role:owner", "role:admin", "role:editor", "role:viewer", "person:sam@example.com"]
-    return [value + "x", "9h", "running", "passed", "text", "number", "yes/no", "time", "Writer", "2031-05-05T00:00:00Z", *facts, *roles,
+    return [value + "x", "9h", "running", "passed", "text", "number", "yes/no", "time", "Writer", "2031-05-05T00:00:00Z", "30 7 1 * *", "Asia/Tokyo", "done",
+            "${schedule.time}", "${ticket.id}", "${ticket.title}", "${body.other}", *facts, *roles,
             *body["facts"], *CATALOGUE]
 
 
@@ -114,6 +122,7 @@ def still_good(body):
     """``body`` when a file could say it. What ``parse`` checks, without writing and reading thousands of files."""
     try:
         check_shape(body)
+        check_starts(body)
         check_meaning(body, CATALOGUE)
     except Fault:
         return None
@@ -130,8 +139,8 @@ def does_the_same(path, value):
     return path[-1] in SAYS_WHAT_IS_SO_ANYWAY and value == SAYS_WHAT_IS_SO_ANYWAY[path[-1]] or path[-1] == "id"
 
 
-@pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING],
-                         ids=[*(path.stem for path in EXAMPLES), "everything"])
+@pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING, *BY_ITSELF],
+                         ids=[*(path.stem for path in EXAMPLES), "everything", "on-a-schedule", "by-a-ticket", "by-a-call"])
 def test_every_change_that_alters_what_a_file_does_alters_its_picture(outside_system, source):
     body = parse(source, CATALOGUE).body
     was, tried = seen(body), 0
@@ -152,7 +161,7 @@ def test_every_change_that_alters_what_a_file_does_alters_its_picture(outside_sy
     assert tried > 50
 
 
-@pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING])
+@pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING, *BY_ITSELF])
 def test_no_card_shows_what_only_a_file_has(outside_system, source):
     said = "\n".join(words_of(draw(parse(source, CATALOGUE).body, CATALOGUE)))
     for never in ("${", "role:", "person:", "\x02", *CATALOGUE):

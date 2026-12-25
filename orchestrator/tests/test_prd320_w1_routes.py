@@ -90,7 +90,7 @@ def test_a_wrong_file_is_refused_with_its_line(site):
 def test_files_are_loaded_after_a_look(site):
     files = [{"path": "workflows/live.yaml", "source": FILE}]
     assert site("POST", "workflow-definitions/load", files=files) == {"good": True, "saved": False, "files": [
-        {"path": "workflows/live.yaml", "name": "live", "result": "new", "version": 1, "error": None, "line": None}]}
+        {"path": "workflows/live.yaml", "name": "live", "result": "new", "version": 1, "error": None, "line": None, "id": None, "waits": False, "runs": None}]}
     assert site("GET", "workflow-definitions")["workflows"] == []
     assert site("POST", "workflow-definitions/load", files=files, dry_run=False)["saved"]
     assert len(site("GET", "workflow-definitions")["workflows"]) == 1

@@ -16,15 +16,16 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, Wo
 from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
-from services.workflow_engine import confirm, store
+from services.workflow_engine import confirm, store, words
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
-from services.workflow_engine.format.kinds import fit
-from services.workflow_engine.format.spec import Body
+from services.workflow_engine.format.kinds import TIME, as_time, fit
+from services.workflow_engine.format.spec import AT_ONCE, Body
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
+from services.workflow_engine.origin import module_is_off
 
 
 NOT_YET = ("Version {version} changes something outside, or takes the place of one that does, so a second person has to say that it may "
@@ -44,14 +45,25 @@ class Starter:
     created_by: str
 
 
+@dataclass(frozen=True)
+class Because:
+    """What started it, when no person did. ``key`` is the same for the same thing, which then starts one run and not two."""
+
+    start_id: UUID
+    key: Optional[str]
+    why: Mapping[str, Any]
+
+
 def start(
     db: Session, workspace_id: UUID, definition_id: UUID, facts: Mapping[str, Any], by: Starter, *,
-    version: Optional[int] = None,
+    version: Optional[int] = None, because: Optional[Because] = None,
 ) -> WorkflowRun:
     """Make the run and the Mission that carries it. The caller commits, and the engine moves it from there."""
     found = store.definition(db, workspace_id, definition_id)
     if found.archived_at is not None:
         raise CannotStart(f"{found.title} is archived. Restore it to run it.")
+    if (why := module_is_off(db, found)) is not None:
+        raise CannotStart(why)
     checks = checks_here(db, workspace_id)
     saved = _version(db, found, version)
     try:
@@ -63,15 +75,22 @@ def start(
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
-                      about=str(fill(body["about"], given)), facts=given, agents=agents, started_by=by.person,
-                      started_at=datetime.now(timezone.utc), record={})
+                      about=_about(body, given), facts=given, agents=agents, started_by=by.person,
+                      started_at=datetime.now(timezone.utc), record={},
+                      **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
     db.flush()
-    run.mission_id = _mission(db, run, saved, len(agents), by).id
+    run.mission_id = _mission(db, run, saved, _agents_at_once(body), by).id
     AuditService(db).add(workspace_id, by.person, "workflow_run:started", **resource(run),
-                         details={"version": saved.version, "digest": saved.digest, "facts": given})
+                         details={"version": saved.version, "digest": saved.digest, "facts": given, **({"by_itself": dict(because.why)} if because else {})})
     db.flush()
     return run
+
+
+def _about(body: Body, given: Mapping[str, Any]) -> str:
+    """What this run is called. It is read by people, so a time in it is written as they write one."""
+    said = {name: words.moment(as_time(value)) if body["facts"][name] == TIME else value for name, value in given.items()}
+    return str(fill(body["about"], said))
 
 
 def _version(db: Session, found: WorkflowDefinition, number: Optional[int]) -> WorkflowVersion:
@@ -115,6 +134,11 @@ def _the_one(name: str, found: List[Agent]) -> int:
     return int(found[0].id)
 
 
+def _agents_at_once(body: Body) -> int:
+    """How many agents this workflow could have at work together. A step for each thing in a list has several."""
+    return sum(step.get("at_once", AT_ONCE) if "for_each" in step else 1 for step in body["steps"] if "agent" in step)
+
+
 def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: int, by: Starter) -> OrchestrationRun:
     """The Mission underneath. It has no steps yet: each agent step is added when its turn comes."""
     mission = OrchestrationRun(
@@ -126,7 +150,8 @@ def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: in
         max_concurrent=max(1, min(agents, config.WORKFLOW_AGENTS_AT_ONCE)))
     db.add(mission)
     db.flush()
-    emit_event(db=db, run_id=mission.id, event_type=EventType.RUN_CREATED, actor_type=ActorType.HUMAN, actor_id=by.created_by,
+    emit_event(db=db, run_id=mission.id, event_type=EventType.RUN_CREATED,
+               actor_type=ActorType.SYSTEM if run.because else ActorType.HUMAN, actor_id=by.created_by,
                payload={"goal": mission.goal[:500], KEY: str(run.id)})
     card = create_mission_board_task(db, mission)
     if card is not None:

@@ -17,7 +17,8 @@ from services.workflow_engine.picture.say import in_words
 SAME, NEW, CHANGED, GONE = "same", "new", "changed", "gone"
 Card = Dict[str, Any]
 Link = Tuple[str, str]
-_HEAD = (("title", "Its name"), ("about", "What each run is about"), ("starts", "What starts it"), ("facts", "What it asks for"))
+_HEAD = (("title", "Its name"), ("about", "What each run is about"), ("starts", "What starts it"), ("given", "What it fills in when it starts by itself"),
+         ("facts", "What it asks for"))
 
 
 def compare(old: Optional[Body], new: Body, catalogue: Catalogue) -> Dict[str, Any]:
@@ -83,6 +84,8 @@ def _of_the_head(was: Dict[str, Any], now: Dict[str, Any]) -> List[Dict[str, Any
     def said(head: Dict[str, Any], field: str) -> List[str]:
         if field == "about":
             return [in_words({"parts": head[field]})]
+        if field == "given":
+            return [f"{one['label']}: {in_words(one)}" for one in head[field]]
         return [f"{fact['label']}: {fact['says']}" for fact in head[field]] if field == "facts" else [head[field]]
     both = [(title, said(was, field), said(now, field)) for field, title in _HEAD]
     return [_change(CHANGED, title, old, new) for title, old, new in both if old != new]

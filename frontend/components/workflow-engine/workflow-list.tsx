@@ -13,6 +13,7 @@ import { workflowHref } from '@/lib/workflow-links'
 import type { Example, WorkflowRow } from '@/types/workflows'
 import { DraftRows } from './draft-parts'
 import { NewWorkflowDialog } from './new-dialog'
+import { WhereTheyAreKept } from './repository'
 import { RunRows } from './run-rows'
 import { RUN_STATES } from './say'
 import { StandingRules } from './standing-rules'
@@ -62,6 +63,7 @@ export function WorkflowList() {
   if (isLoading) return <LoadingState />
   if (isError || !data) return <ErrorState error={error} onRetry={() => void refetch()} />
   const running = open.data?.runs ?? []
+  const mayWrite = canAct && !data.kept_elsewhere
   return (
     <div className="space-y-6">
       {open.isError && <p role="alert" className="text-sm text-destructive">The runs could not be loaded. Try again shortly.</p>}
@@ -81,7 +83,7 @@ export function WorkflowList() {
         <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className={HEADING}>Your workflows</h3>
-            {canAct && <Button size="sm" variant="outline" onClick={() => setMaking({ from: null })}><Plus className="mr-1 h-4 w-4" aria-hidden="true" />New workflow</Button>}
+            {mayWrite && <Button size="sm" variant="outline" onClick={() => setMaking({ from: null })}><Plus className="mr-1 h-4 w-4" aria-hidden="true" />New workflow</Button>}
           </div>
           <div className={GRID}>{data.workflows.map((one) => <WorkflowCard key={one.id} workflow={one} />)}</div>
         </section>
@@ -89,7 +91,7 @@ export function WorkflowList() {
         <EmptyState
           icon={GitBranch} title="No workflows yet"
           description="A workflow takes work through steps, checks and approvals in a fixed order, and waits as long as it has to. Tell Auto what has to happen, and it draws one for you to save."
-          action={canAct && (
+          action={mayWrite && (
             <div className="flex flex-wrap justify-center gap-2">
               <Button asChild><Link href="/chat">Ask Auto to make one</Link></Button>
               <Button variant="outline" onClick={() => setMaking({ from: null })}>Write its file</Button>
@@ -98,7 +100,8 @@ export function WorkflowList() {
         />
       )}
       <StandingRules />
-      {canAct && <Examples examples={data.examples} onPick={(from) => setMaking({ from })} />}
+      <WhereTheyAreKept />
+      {mayWrite && <Examples examples={data.examples} onPick={(from) => setMaking({ from })} />}
       {making && <NewWorkflowDialog example={making.from} onClose={() => setMaking(null)} />}
     </div>
   )

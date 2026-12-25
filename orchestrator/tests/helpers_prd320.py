@@ -7,6 +7,7 @@ A stand-in check (``Outside``) is a system that can answer, fail, hang, or do th
 from __future__ import annotations
 
 import asyncio
+import inspect
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -57,7 +58,8 @@ class Outside:
         if isinstance(answer, Exception):
             raise answer
         if callable(answer):
-            return await answer()
+            answer = answer(call)
+            return await answer if inspect.isawaitable(answer) else answer
         return answer
 
     async def read_ticket(self, call: Call) -> Ticket:

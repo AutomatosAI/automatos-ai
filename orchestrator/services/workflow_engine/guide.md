@@ -46,12 +46,20 @@ steps:
 - `wait`: `{for: 4h}` or `{until: "${opens}", no_later_than: "${closes}"}`.
 - `tell` with `says`: a message to these people. The run does not wait.
 
+**Once for each thing in a list:** give an `agent` or a `check` step `for_each: "${build.files}"`, or a list written in the file, and use `${item}` in it, or `${item.name}` when each thing has parts. `at_once: 5` is how many go at a time. A step that changes something outside cannot have it. Later steps use `<id>.answers` (a list with `item` and what the step gives for it), `<id>.done`, `<id>.not-done`, and with `may_fail: true` also `<id>.failed` and `<id>.error`. Without `may_fail`, one that fails makes the step fail, after the others are done.
+
 **People** are `role:owner`, `role:admin`, `role:editor`, `role:viewer` (each means that role or higher), or `person:` and an email, or `group:` and the name of a group of the organisation's sign-in, such as `"group:Release managers"`. Write a group's name exactly as the person gives it, and ask for it if they have not.
 
 **A branch** is a step with `when`: `{fact: review.risk, in: [high]}`. Compare with in, not_in, over, under, at_least, at_most or empty (true or false), or put rules in `{all: [...]}` or `{any: [...]}`.
 - When its rule does not hold, a step is skipped. A step is skipped too when every step in its `after` was skipped.
 - So a step after a branch names both ways in `after`: `after: [approve, security]`. It waits for those that run.
 - A step cannot use an answer of a step that may have been skipped.
+
+**What starts a run.** `starts: {by: hand}`: a person does. A person can always start it by hand as well. Otherwise `with` gives every fact, because nobody is there to fill it in:
+- `{by: schedule, at: "0 9 * * 1", zone: Europe/London, with: {repo: acme/shop}}`: cron's five fields, on the clock of that place, at most once in 5 minutes. `${schedule.time}` is the time it was for. Ask for the zone if you do not know it.
+- `{by: ticket, column: review, with: {ticket: "${ticket.id}"}}`: a ticket on this workspace's board comes into that column: inbox, assigned, in_progress, review, blocked, done or failed. It can use `${ticket.id}` and `${ticket.title}`. A ticket that a `ticket.file` step filed starts nothing. One that an agent files does, so no agent step may file a ticket into the column that starts its own workflow.
+- `{by: webhook, with: {repo: "${body.repository.name}"}}`: a signed call from another system, with JSON. It can use any `${body.…}`.
+  Saving the file starts nothing by itself. A person turns that on, on the workflow's page, and the runs are in that person's name. Say so.
 
 **Filling in:** `${repo}` is a fact, `${tests.commit}` is part of an earlier step's answer, `${about}` is what the run is about.
 

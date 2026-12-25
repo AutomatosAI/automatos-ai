@@ -14,6 +14,7 @@ from typing import Mapping
 
 from services.module_host.brings import KIND_AGENT, check_brought
 from services.module_host.manifest import Manifest
+from services.module_host.module_workflows import check_module_workflows
 from services.module_host.page_defaults import default_pages
 from services.module_host.partner_packs import check_partner_packs
 from services.module_host.records.declared import declared_of
@@ -22,13 +23,15 @@ from services.module_host.room_kinds import check_room_kinds
 
 def check_content(manifest: Manifest, files: Mapping[str, str]) -> None:
     """``declared_of(manifest, files)``, then ``default_pages(manifest, files, declared, arriving=True)``, then
-    ``check_brought(manifest, files)``, then ``check_room_kinds``, then ``check_partner_packs``.
+    ``check_brought(manifest, files)``, then ``check_room_kinds``, then ``check_partner_packs``, then
+    ``check_module_workflows`` (PRD-320 US-404).
     Raises ``ManifestRefused`` naming the file and what broke."""
     declared = declared_of(manifest, files)
     default_pages(manifest, files, declared, arriving=True)
     brought = check_brought(manifest, files)
     check_room_kinds(manifest, files, frozenset(item.key for item in brought if item.kind == KIND_AGENT))
     check_partner_packs(manifest, files)
+    check_module_workflows(manifest, files)
 
 
 __all__ = ["check_content"]

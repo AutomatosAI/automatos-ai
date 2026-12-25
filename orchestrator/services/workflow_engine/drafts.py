@@ -48,6 +48,7 @@ def make(
     before = _open(db, workspace_id, replaces) if replaces is not None else None
     if before is not None:
         definition_id, based_on = before.definition_id, before.based_on
+    store.refuse_if_kept_elsewhere(db, workspace_id, store.definition(db, workspace_id, definition_id) if definition_id else None)
     if definition_id is None:
         store.name_is_free(db, workspace_id, parsed.body["name"])
         based_on = None

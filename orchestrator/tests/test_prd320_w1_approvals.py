@@ -39,7 +39,7 @@ def test_a_person_outside_from_is_refused(world, who, says):
 def test_whoever_started_it_does_not_count(world):
     run = world.start(PATH, by="admin")
     world.go(run)
-    with pytest.raises(answers.NotYours, match="You started this run"):
+    with pytest.raises(answers.NotYours, match="does not take a yes from whoever asked for the run"):
         world.answer(run, "approve", "admin")
     world.answer(run, "approve", "admin2")
     assert world.go(run).state == "finished"
