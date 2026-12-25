@@ -630,15 +630,13 @@ async def serve_generated_file(
 
     Tries local filesystem first, then falls back to S3 (containers are ephemeral).
     """
-    from pathlib import Path
-
     # Validate filename to prevent path traversal
     if os.path.basename(filename) != filename or os.path.sep in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
-    base_dir = Path(GENERATED_DIR) / str(ctx.workspace_id) / "generated"
-    file_path = str((base_dir / filename).resolve())
-    if not file_path.startswith(str(base_dir.resolve())):
+    base_dir = os.path.realpath(os.path.join(GENERATED_DIR, str(ctx.workspace_id), "generated"))
+    file_path = os.path.realpath(os.path.join(base_dir, filename))
+    if not file_path.startswith(base_dir + os.sep):
         raise HTTPException(status_code=400, detail="Invalid filename")
 
     # Try local filesystem first

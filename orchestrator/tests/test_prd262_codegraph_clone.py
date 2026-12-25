@@ -31,7 +31,7 @@ from typing import Iterator, List
 import pytest
 
 import modules.codegraph.codegraph_service as codegraph_service
-from modules.agents.services.skill_loader import SkillLoader
+from modules.agents.services.skill_loader import SkillLoader, SkillLoaderConfig, checkout_folder
 from modules.codegraph.codegraph_service import CodeGraphService
 
 BRANCH = "main"
@@ -151,3 +151,15 @@ def test_a_branch_that_is_no_branch_name_reaches_no_git_command(tmp_path, monkey
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("git was run"))
     pulled = SkillLoader.__new__(SkillLoader)._git_pull(str(tmp_path), branch)
     assert pulled["success"] is False and "Invalid branch" in pulled["error"]
+
+
+def test_a_sources_folder_is_one_of_its_own_inside_the_skills_folder(tmp_path, monkeypatch):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "elsewhere").symlink_to(tmp_path)
+    monkeypatch.setattr(SkillLoaderConfig, "SKILLS_BASE_DIR", str(skills))
+
+    assert checkout_folder("team-skills") == str(skills.resolve() / "team-skills")
+    for name in ("", ".", "..", "../other", "/etc", "elsewhere"):
+        with pytest.raises(ValueError):
+            checkout_folder(name)

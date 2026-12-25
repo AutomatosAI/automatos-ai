@@ -103,6 +103,15 @@ def estimate_tokens(text: str) -> int:
     return len(text) // SkillLoaderConfig.CHARS_PER_TOKEN
 
 
+def checkout_folder(source_name: str) -> str:
+    """Where a source's repository is kept: a folder of its own, inside the skills folder."""
+    base = os.path.realpath(SkillLoaderConfig.SKILLS_BASE_DIR)
+    folder = os.path.realpath(os.path.join(base, source_name))
+    if not folder.startswith(base + os.sep):
+        raise ValueError("The source's folder is not inside the skills folder")
+    return folder
+
+
 def validate_git_url(git_url: str) -> Tuple[bool, Optional[str]]:
     """Validate Git URL — delegates to centralized git_sanitizer (PRD-70 FIX-01)."""
     return _secure_validate_git_url(git_url, SkillLoaderConfig.ALLOWED_GIT_DOMAINS)
@@ -357,7 +366,7 @@ class SkillLoader:
         Returns {"status": "error", "error": ...} on clone failure, or
         {"status": "success", "skill_source": ..., "index_result": ..., "commit_sha": ...}.
         """
-        local_path = os.path.join(SkillLoaderConfig.SKILLS_BASE_DIR, source_name)
+        local_path = checkout_folder(source_name)
         logger.info(f"Cloning {git_url} to {local_path}...")
 
         clone_result = self._git_clone(git_url, local_path, branch)
@@ -611,6 +620,7 @@ class SkillLoader:
 
             result = subprocess.run(
                 cmd,
+                executable="git",
                 timeout=SkillLoaderConfig.GIT_CLONE_TIMEOUT,
                 capture_output=True,
                 text=True
@@ -679,10 +689,8 @@ class SkillLoader:
     def _git_checkout(self, local_path: str, commit_sha: str) -> Dict[str, Any]:
         """Execute git checkout"""
         try:
-            cmd = ["git", "-C", local_path, "checkout", commit_sha]
-            
             result = subprocess.run(
-                cmd,
+                ["git", "-C", local_path, "checkout", commit_sha],
                 timeout=60,
                 capture_output=True,
                 text=True
@@ -705,8 +713,7 @@ class SkillLoader:
     def _get_commit_sha(self, local_path: str) -> str:
         """Get current commit SHA"""
         try:
-            cmd = ["git", "-C", local_path, "rev-parse", "HEAD"]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["git", "-C", local_path, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
             return result.stdout.strip()
         except Exception as e:
             logger.warning(f"Failed to get commit SHA: {e}")
