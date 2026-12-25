@@ -50,7 +50,7 @@ def let(world, db, version, by):
 @pytest.mark.parametrize("steps", [MERGE, BY_HAND])
 def test_it_does_not_run_before_a_second_person_says_so(world, db, steps):
     version = saved(world, db, steps)
-    with pytest.raises(start.CannotStart, match="Version 1 changes something outside, so someone who did not write it"):
+    with pytest.raises(start.CannotStart, match="Version 1 changes something outside, .* so a second person has to say"):
         go(world, db, version)
     with pytest.raises(confirm.CannotConfirm, match="You wrote this version, so someone else"):
         let(world, db, version, "editor")
@@ -88,6 +88,84 @@ def test_the_writer_of_a_draft_cannot_say_so_and_whoever_saved_it_can(world, db)
     with pytest.raises(confirm.CannotConfirm, match="You wrote this version"):
         let(world, db, version, "editor")
     assert let(world, db, version, "admin").confirmed_by == world.people["admin"]
+
+
+# --- each part is seen by somebody who did not write that part
+
+WEAKER = flow(MERGE).replace("[role:admin]", "[role:editor]")
+RETITLED = WEAKER.replace("Merge it", "Merge it now")
+
+
+def next_one(world, db, first, source, by, based_on):
+    return store.save(db, world.id, first.definition_id, source, saved_by=world.people[by], based_on=based_on)
+
+
+@pytest.fixture
+def on_top(world, db):
+    """Version 1 runs. The editor asks for less in version 2, and nobody says yes. The admin changes a title in version 3."""
+    first = saved(world, db)
+    let(world, db, first, "admin2")
+    next_one(world, db, first, WEAKER, "editor", 1)
+    return next_one(world, db, first, RETITLED, "admin", 2)
+
+
+def test_a_save_on_top_does_not_make_the_first_writer_a_second_person(world, db, on_top):
+    page = views.workflow(db, world.id, on_top.definition_id, viewer=world.people["editor"])["waiting"]
+    assert page["written_by"] == "Editor and Admin" or page["written_by"] == "Admin and Editor"
+    let(world, db, on_top, "editor")  # that is a yes to what the admin wrote, and to nothing else
+    with pytest.raises(start.CannotStart, match="Version 3"):
+        go(world, db, on_top, number=3)
+    assert go(world, db, on_top).version == 1
+    with pytest.raises(confirm.CannotConfirm, match="You have said yes. You wrote part of it"):
+        let(world, db, on_top, "editor")
+    assert views.workflow(db, world.id, on_top.definition_id, viewer=world.people["admin"])["waiting"]["said_yes"] == "Editor"
+    let(world, db, on_top, "admin")
+    assert go(world, db, on_top).version == 3
+
+
+def test_somebody_who_wrote_none_of_it_is_enough(world, db, on_top):
+    let(world, db, on_top, "editor2")
+    assert go(world, db, on_top).version == 3
+
+
+def test_someone_who_edits_another_persons_draft_does_not_take_their_place(world, db):
+    made = drafts.make(db, world.id, flow(MERGE), made_for=world.people["editor"], by_auto=True)
+    edited = drafts.make(db, world.id, flow(MERGE).replace("Merge it", "Merge it now"), made_for=world.people["admin"], by_auto=False, replaces=made.id)
+    version = drafts.save(db, world.id, edited.id, world.people["editor"])
+    assert version.writers == sorted((world.people["editor"], world.people["admin"]))
+    let(world, db, version, "editor")
+    with pytest.raises(start.CannotStart):
+        go(world, db, version)
+
+
+def test_one_that_leaves_the_change_out_needs_it_too(world, db):
+    """The same work as a plain step of a person: nothing in the file says any more that it changes something."""
+    first = saved(world, db)
+    let(world, db, first, "admin")
+    plain = next_one(world, db, first, flow("  - {id: merge, title: Merge it, people: [role:editor], does: Merge it}\n"), "editor", 1)
+    assert go(world, db, first).version == 1
+    let(world, db, plain, "admin")
+    assert go(world, db, first).version == 2
+    after = next_one(world, db, first, flow(QUIET), "editor", 2)
+    assert go(world, db, after).version == 3, "nothing outside is at stake any more"
+
+
+def test_a_version_that_was_replaced_starts_no_more(world, db):
+    first = saved(world, db)
+    let(world, db, first, "admin")
+    assert go(world, db, first, number=1).version == 1
+    let(world, db, next_one(world, db, first, RETITLED, "editor", 1), "admin")
+    with pytest.raises(start.CannotStart, match="Version 1 was replaced by version 2"):
+        go(world, db, first, number=1)
+
+
+def test_the_page_says_what_a_start_asks_for_and_not_what_the_waiting_version_would(world, db):
+    first = saved(world, db)
+    let(world, db, first, "admin")
+    next_one(world, db, first, RETITLED.replace("pull: number}", "pull: number, day: text}"), "editor", 1)
+    page = views.workflow(db, world.id, first.definition_id, viewer=world.people["editor"])
+    assert [fact["name"] for fact in page["runs_head"]["facts"]] == ["repo", "pull"]
+    assert [fact["name"] for fact in page["picture"]["head"]["facts"]] == ["repo", "pull", "day"]
 
 
 def test_it_is_said_once(world, db):
@@ -157,7 +235,7 @@ def test_the_page_says_what_it_waits_for_and_what_it_changes(world, db):
     version = saved(world, db)
     first = views.workflow(db, world.id, version.definition_id, viewer=world.people["editor"])
     assert first["runs_version"] is None and first["versions"][0]["waits"]
-    assert first["waiting"] == {"since": None, "changes": [], "warnings": [], "may": False, "why_not": confirm.YOU_WROTE_IT, "written_by": "Editor", "alone": False}
+    assert first["waiting"] == {"since": None, "changes": [], "warnings": [], "may": False, "why_not": confirm.YOU_WROTE_IT, "written_by": "Editor", "alone": False, "said_yes": None}
     let(world, db, version, "admin")
     store.save(db, world.id, version.definition_id, flow(MERGE).replace("role:admin", "role:editor"), saved_by=world.people["editor"], based_on=1)
     second = views.workflow(db, world.id, version.definition_id, viewer=world.people["admin"])
@@ -201,7 +279,7 @@ def test_a_moved_workspace_asks_again():
     from services.workspace_move.table_map import TABLE_RULES
 
     rules = TABLE_RULES["workflow_versions"]
-    assert {"written_by", "confirmed_by", "confirmed_at"} <= set(rules.derived_columns)
+    assert {"writers", "yeses", "confirmed_by", "confirmed_at"} <= set(rules.derived_columns)
 
 
 def test_there_is_no_version_of_another_workspace(world, db):

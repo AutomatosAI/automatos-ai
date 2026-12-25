@@ -24,6 +24,7 @@ ID = "{id}"
 PAGES: Mapping[str, Tuple[str, str]] = {
     "task": (f"/command-center/board?task_id={ID}", "/command-center/board"),
     "mission": (f"/assignments?tab=missions&mission={ID}", "/assignments?tab=missions"),
+    "workflow": (f"/assignments?tab=workflows&workflow={ID}", "/assignments?tab=workflows"),
     "workflow_run": (f"/assignments?tab=workflows&run={ID}", "/assignments?tab=workflows"),
     "playbook": (f"/assignments?tab=playbooks&execution={ID}", "/assignments?tab=playbooks"),
     "heartbeat": ("/command-center/activity", "/command-center/activity"),

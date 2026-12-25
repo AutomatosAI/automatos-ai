@@ -25,7 +25,7 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
     for step_id in moving.graph.order:
         entry = moving.entry(step_id)
         if entry.get("unsettled") and entry.get("state") not in journal.OVER:
-            moving.write(step_id, state=journal.WORKING, asked=None, since=None, stuck=None)
+            moving.write(step_id, state=journal.WORKING, asked=None, since=None, stuck=None, again_at=None)
         elif entry.get("state") not in journal.OVER and not entry.get("call"):
             asked = changed.may_have_begun(moving, moving.step(step_id))
             moving.write(step_id, state=journal.STOPPED, ended=moving.now.isoformat(), since=None, stuck=None,

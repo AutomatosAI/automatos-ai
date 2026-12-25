@@ -13,7 +13,7 @@ from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
 from services.workflow_engine import again, by_ticket, cards, journal, people, standing, words
-from services.workflow_engine.format.asks import asks, tickets_of
+from services.workflow_engine.format.asks import asks, rules_of, tickets_of
 from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import REF, ROLES, Step
@@ -73,7 +73,7 @@ def _done(moving: Moving, step: Step) -> None:
 
 
 def _wait_for(moving: Moving, step: Step, missing: Sequence[ApprovalGrant], short: Sequence[Other] = ()) -> None:
-    said_yes = _said_yes(moving, step)
+    said_yes = _said_yes(moving, step) | standing.givers(moving, [step["id"]])
     stuck = not _enough([cards.who_may(cards.people_for(moving.members, card), card, said_yes) for card in missing])
     asked = [card.details["from"] for card in missing]
     each = list(dict.fromkeys(words.some(one, asked.count(one)) for one in asked))
@@ -114,7 +114,7 @@ def _slots(step: Step, latest: Mapping[Tuple[str, int], ApprovalGrant]) -> Itera
 def _missing(moving: Moving, step: Step) -> List[ApprovalGrant]:
     """The open cards of this step, after opening one for each yes that is not there. Raises ``Refused`` at a no."""
     latest = _latest(moving, step)
-    said_yes: Set[int] = set()
+    said_yes = standing.givers(moving, [step["id"]])
     missing = []
     for slot in _slots(step, latest):
         card = latest.get((slot.part, slot.number))
@@ -138,7 +138,7 @@ def _counts(moving: Moving, card: Optional[ApprovalGrant], said_yes: Set[int]) -
 
 
 def _counted(moving: Moving, step: Step) -> List[ApprovalGrant]:
-    said_yes: Set[int] = set()
+    said_yes = standing.givers(moving, [step["id"]])
     found = []
     for card in _latest(moving, step).values():
         by = _counts(moving, card, said_yes)
@@ -155,7 +155,8 @@ def _said_yes(moving: Moving, step: Step) -> Set[int]:
 def _open(moving: Moving, step: Step, slot: Slot) -> ApprovalGrant:
     return moving.ask(
         step, cards.APPROVAL, list(slot.sources), part=slot.part, number=slot.number, asker_may=slot.asker_may, needs=slot.needs,
-        covers=covers(moving, step["id"]), valid_for=seconds(step.get("valid_for", VALID_FOR)))
+        covers=covers(moving, step["id"]), valid_for=seconds(step.get("valid_for", VALID_FOR)),
+        rules=rules_of(step["approval"]))
 
 
 # --- what a yes is for ------------------------------------------------------------------------------------------------
@@ -194,10 +195,12 @@ def cleared(moving: Moving, step: Step) -> bool:
     now = again.look(moving, step, _behind(moving, step["id"], "wait"), config.WORKFLOW_FRESH_SECONDS)
     if now.late:
         raise StepFailed(now.late)
+    resting = _behind(moving, step["id"], "approval")
     if now.wait:
+        if now.opens is None:  # it is being read: the tickets too, or by turns each would be too old for the other
+            _others_say_yes(moving, step, resting)
         moving.waits(step["id"], now.wait, look=now.opens)
         return False
-    resting = _behind(moving, step["id"], "approval")
     if not resting and not step.get("without_approval") and not signed(step, moving.checks):  # its check only looked when the file was saved, and changes things now
         raise StepFailed("This changes something outside, and nobody has to approve it. Add an approval before it")
     for one in resting:
@@ -267,7 +270,7 @@ def lapsed(moving: Moving, step: Step) -> Optional[str]:
 
 
 def _stands(moving: Moving, step: Step) -> bool:
-    latest, said_yes = _latest(moving, step), set()
+    latest, said_yes = _latest(moving, step), standing.givers(moving, [step["id"]])
     for slot in _slots(step, latest):
         by = _counts(moving, latest.get((slot.part, slot.number)), said_yes)
         if by is None:
@@ -297,7 +300,7 @@ def acts_for(moving: Moving, step: Step) -> Optional[int]:
             raise StepFailed(f"{people.name_of(moving.db, starter)} started this run, and may not do this")
         return starter
     said_yes: List[Optional[int]] = [by for one in resting for by in sorted(_said_yes(moving, moving.step(one)))]
-    said_yes.append(standing.giver(moving, resting))  # a rule is the yes of whoever turned it on
+    said_yes.extend(sorted(standing.givers(moving, resting)))  # a rule is the yes of whoever turned it on
     if not any(said_yes) and any(tickets_of(moving.step(one)["approval"]) for one in resting):  # a ticket is nobody here
         said_yes = [starter]
     return _first_who_may(moving, said_yes, check.permission)

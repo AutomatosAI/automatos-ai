@@ -94,22 +94,22 @@ def name_is_free(db: Session, workspace_id: UUID, name: str) -> None:
 
 
 def create(
-    db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, writer: Optional[int] = None,
+    db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, writers: Sequence[int] = (),
     **details: Any,
 ) -> WorkflowVersion:
-    """Save a new workflow as its version 1. ``writer`` is who wrote it, when that is not who saves it. ``details`` go on the audit row."""
+    """Save a new workflow as its version 1. ``writers`` is who wrote it, when that is not who saves it. ``details`` go on the audit row."""
     checks = checks_here(db, workspace_id)
     parsed = parse(source, checks)
     name_is_free(db, workspace_id, parsed.body["name"])
     found = WorkflowDefinition(workspace_id=workspace_id, name=parsed.body["name"], title=parsed.body["title"], latest_version=0)
     db.add(found)
     db.flush()
-    return _add_version(db, found, parsed, checks, _Saver(saved_by, writer, note), **details)
+    return _add_version(db, found, parsed, checks, _Saver(saved_by, writers, note), **details)
 
 
 def save(
     db: Session, workspace_id: UUID, definition_id: UUID, source: str, *, saved_by: int, based_on: int,
-    note: Optional[str] = None, writer: Optional[int] = None, **details: Any,
+    note: Optional[str] = None, writers: Sequence[int] = (), **details: Any,
 ) -> WorkflowVersion:
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
     checks = checks_here(db, workspace_id)
@@ -122,13 +122,25 @@ def save(
     latest = version(db, found)
     if latest.digest == parsed.digest:
         return latest
-    return _add_version(db, found, parsed, checks, _Saver(saved_by, writer, note), **details)
+    return _add_version(db, found, parsed, checks, _Saver(saved_by, writers, note), **details)
 
 
 def may_run(db: Session, found: WorkflowDefinition, checks: Optional[Catalogue] = None) -> Optional[WorkflowVersion]:
     """The latest version that may run. A newer one may still wait for a second person's yes (``confirm``)."""
     checks = checks or checks_to_read(db, found.workspace_id)
     return next((one for one in versions(db, found) if not confirm.waits(one, body_of(one), checks)), None)
+
+
+def wrote(db: Session, found: WorkflowDefinition, saved: WorkflowVersion, checks: Catalogue) -> List[int]:
+    """Everyone who wrote any of what is new in this version since the last one that may run. A version that nobody said yes to is still
+    in the ones after it, so whoever wrote it cannot say yes to those alone."""
+    who = set(confirm.writers_of(saved))
+    for one in versions(db, found):
+        if one.version < saved.version:
+            if not confirm.waits(one, body_of(one), checks):
+                break
+            who |= set(confirm.writers_of(one))
+    return sorted(who)
 
 
 def waiting(db: Session, workspace_id: UUID, found: Collection[WorkflowDefinition]) -> Set[UUID]:
@@ -144,14 +156,16 @@ def let_run(db: Session, workspace_id: UUID, definition_id: UUID, number: int, p
     """A second person says that this version may run (US-307)."""
     found = definition(db, workspace_id, definition_id, lock=True)
     saved = version(db, found, number)
+    checks = checks_to_read(db, workspace_id)
     if saved.confirmed_at is not None:
         raise confirm.CannotConfirm(f"{people.name_of(db, saved.confirmed_by)} already said that version {number} may run.")
-    if not confirm.changes_outside(body_of(saved), checks_to_read(db, workspace_id)):
+    if not confirm.waits(saved, body_of(saved), checks):
         raise confirm.CannotConfirm(f"Version {number} changes nothing outside, so it may run without this.")
-    if (why := confirm.why_not(people.members_of(db, workspace_id), saved, person)) is not None:
+    members, who = people.members_of(db, workspace_id), wrote(db, found, saved, checks)
+    if (why := confirm.why_not(members, saved, who, person)) is not None:
         raise confirm.CannotConfirm(f"{why}.")
-    saved.confirmed_by, saved.confirmed_at = person, datetime.now(timezone.utc)
-    AuditService(db).add(workspace_id, person, "workflow:version_confirmed", **_resource(found), details=dict(confirm.record(saved, person)))
+    confirm.say_yes(saved, who, members, person, datetime.now(timezone.utc))
+    AuditService(db).add(workspace_id, person, "workflow:version_confirmed", **_resource(found), details=dict(confirm.record(saved, who, person, members)))
     db.flush()
     return saved
 
@@ -216,7 +230,7 @@ def _load_one(
         return FileResult(path, name, NEW, number)
     if version(db, found).digest == parsed.digest:
         return FileResult(path, name, SAME, found.latest_version)
-    number = found.latest_version + 1 if dry_run else _add_version(db, found, parsed, checks_here(db, workspace_id), _Saver(saved_by, None, note)).version
+    number = found.latest_version + 1 if dry_run else _add_version(db, found, parsed, checks_here(db, workspace_id), _Saver(saved_by, (), note)).version
     return FileResult(path, name, CHANGED, number)
 
 
@@ -228,23 +242,25 @@ def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDef
 @dataclass(frozen=True)
 class _Saver:
     person: int
-    writer: Optional[int]
+    writers: Sequence[int]
     note: Optional[str]
 
 
 def _add_version(
     db: Session, found: WorkflowDefinition, parsed: Parsed, checks: Catalogue, by: _Saver, **details: Any,
 ) -> WorkflowVersion:
+    runs = may_run(db, found, checks)
     found.latest_version += 1
     found.title = parsed.body["title"]
     row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=parsed.text,
-                          digest=parsed.digest, note=by.note, saved_by=by.person, written_by=by.writer or by.person)
+                          digest=parsed.digest, note=by.note, saved_by=by.person, writers=sorted(by.writers) or [by.person], yeses=[],
+                          follows_changes=runs is not None and confirm.changes_outside(body_of(runs), checks))
     db.add(row)
     AuditService(db).add(found.workspace_id, by.person, "workflow:saved", **_resource(found),
                          details={"version": row.version, "digest": row.digest, **details})
     db.flush()
     if confirm.waits(row, parsed.body, checks):
-        confirm.ask(db, found, row)
+        confirm.ask(db, found, row, wrote(db, found, row, checks))
     return row
 
 

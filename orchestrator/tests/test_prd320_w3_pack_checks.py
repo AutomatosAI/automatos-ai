@@ -321,4 +321,10 @@ def test_a_jira_issue_says_who_set_its_status_last(world, answers):
     with world.sessions() as db:
         found = asyncio.run(checks_here(db, world.id)["jira.issue"].ticket(call(world, key="OPS-12")))
     assert (list(found.set_by), found.ours) == (["ann"], "robot")
+    with world.sessions() as db:
+        history[0]["items"] = [{"field": "description"}]  # after the yes, somebody wrote another change into it
+        with pytest.raises(CheckFailed, match="What it says was changed after its status was set"):
+            asyncio.run(checks_here(db, world.id)["jira.issue"].ticket(call(world, key="OPS-12")))
+        source = checks_here(db, world.id)["jira.issue"].source()
     assert found.gave == {"title": "Deploy web 4.2", "type": "Change", "status": "Approved"}
+    assert (source["pack"], len(source["digest"])) == ("jira", 64) and set(source) == {"pack", "version", "digest", "credential"}

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core.models.approval_grants import ApprovalGrant
 from core.models.orchestration import OrchestrationRun
 from core.models.workflow_definitions import WorkflowRun
@@ -23,6 +24,7 @@ from services.workflow_engine.people import Members, members_of
 
 # How long after its time limit a call still counts as being made. After that, whoever made it is taken for dead.
 LATE = timedelta(seconds=30)
+ASK_AFTER_A_PART = 20
 
 
 class StepFailed(RuntimeError):
@@ -43,6 +45,8 @@ class Claim:
     call: Call
     # Only find out whether an earlier try made the change. It makes none.
     only_ask: bool = False
+    # Withdraw it first, because the run does not want it any more.
+    take_back: bool = False
     # A person looked, and said that the change did not happen. That stands unless the other system says that it did.
     said_not: bool = False
     # It reads something again for the step (``reads``), under this name.
@@ -113,6 +117,11 @@ class Moving:
 
     def filled(self, value: Any) -> Any:
         return fill(value, self.facts())
+
+    def patience(self, since: Optional[str]) -> float:
+        """How long to leave something that waits before it is asked about again: the longer it has waited, the longer."""
+        waited = (self.now - (journal.moment(since) or self.now)).total_seconds() / ASK_AFTER_A_PART
+        return min(max(waited, config.WORKFLOW_ASK_AGAIN_SECONDS), config.WORKFLOW_LOOK_AGAIN_SECONDS)
 
     def cards(self, step_id: str) -> List[ApprovalGrant]:
         return cards.cards_of(self.db, self.run, [step_id])

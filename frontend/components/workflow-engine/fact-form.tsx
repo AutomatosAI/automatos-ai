@@ -43,10 +43,18 @@ export function read(typed: string, kind: Kind, label: string): unknown {
     if (typed.trim() === '' || !Number.isFinite(number)) throw new Error(`${label} has to be a number.`)
     return number
   }
-  if (kind === 'yes/no') return typed === 'yes'
+  if (kind === 'yes/no') {
+    const said = typed.trim().toLowerCase()
+    if (!ANSWERS.includes(said)) throw new Error(`${label} is yes or no.`)
+    return said === 'yes'
+  }
   if (kind === 'time') return new Date(typed).toISOString()
   const choices = choicesOf(kind)
-  if (choices) return choices.find((one) => String(one) === typed)
+  if (choices) {
+    const chosen = choices.find((one) => String(one) === typed)
+    if (chosen === undefined) throw new Error(`${label} is one of: ${choices.join(', ')}.`)
+    return chosen
+  }
   const item = itemOf(kind)
   if (item && typeof item === 'string') return typed.split('\n').filter((line) => line.trim() !== '').map((line) => read(line.trim(), item, label))
   try {

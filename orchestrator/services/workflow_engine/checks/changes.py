@@ -2,7 +2,8 @@
 
 The signature is the approval: it is given to the exact change, on its own card, and nothing here stands in for it. The change hangs
 on the run's own ticket. It is asked for in the name of whoever started the run and never of an approver, since whoever asks for a
-change of medium or high risk may not sign it."""
+change of medium or high risk may not sign it. Only a change that is exactly the one the step asks for counts, because anyone who may
+ask for changes can file another one on that ticket."""
 from __future__ import annotations
 
 import asyncio
@@ -20,10 +21,12 @@ from services.changes.asking import Ask, Asker, ask_for_change
 from services.changes.executors import active_executors, executor_named, is_quiet
 from services.changes.hello import template_named
 from services.changes.records import ChangeProblem, change_in, utc_now
+from services.changes.signing import decline
 from services.ticket_numbers import ticket_number
 from services.workflow_engine import people
 from services.workflow_engine.checks.base import Answer, Call, CannotTell, Check, CheckFailed, NotMade, NotYet
 from services.workflow_engine.format.spec import CheckSpec
+from services.workflow_engine.marks import ACTOR
 
 PERMISSION = "missions:create"
 WHOLE_NUMBER = re.compile(r"-?\d{1,18}")
@@ -42,11 +45,16 @@ _NOT_MADE = {
     # What the change itself says of these is a whole sentence already.
     states.DECLINED: "", states.EXPIRED: "",
 }
+_NOT_BEGUN = (states.REQUESTED, states.DRAFTED, states.SIGNED)
 BLOCKED = "The change did not pass its check, and could not be put back"
 
 
 async def ask(call: Call) -> Answer:
     return await asyncio.to_thread(_ask, call)
+
+
+async def withdraw(call: Call) -> None:
+    await asyncio.to_thread(_withdraw, call)
 
 
 async def how_it_went(call: Call) -> Optional[Answer]:
@@ -63,6 +71,18 @@ def _ask(call: Call) -> Answer:
     raise NotYet(said)
 
 
+def _withdraw(call: Call) -> None:
+    """Take the change back while the Executor has not collected it. After that only the Executor knows what becomes of it."""
+    with get_db_session() as db:
+        found = _latest(db, call, _ticket(db, call))
+        if found is None:
+            return
+        now = utc_now()
+        change = change_in(db, call.workspace_id, found.id, now=now, lock=True)
+        if change.state in _NOT_BEGUN and change.collected_at is None:
+            decline(db, call.workspace_id, change.id, by=ACTOR, user_pk=None, now=now)
+
+
 def _look(call: Call) -> Optional[Answer]:
     with get_db_session() as db:
         ticket = _ticket(db, call)
@@ -72,8 +92,9 @@ def _look(call: Call) -> Optional[Answer]:
         change = change_in(db, call.workspace_id, found.id, now=utc_now())
         state, detail, collected = change.state, change.outcome_detail or change.outcome_code or "", change.collected_at is not None
         said = _how_it_waits(db, change, ticket) if state in _WAITS else ""
+        made = {"change": str(change.id), "signed-by": ", ".join(str(one.get("name") or "someone with no name") for one in change.signatures)}
     if state == states.VERIFIED:
-        return {}
+        return made
     if state in _WAITS:
         raise NotYet(said)
     _ended(state, detail, collected)
@@ -103,14 +124,28 @@ def _ticket(db: Session, call: Call, *, lock: bool = False) -> BoardTask:
 
 
 def _latest(db: Session, call: Call, ticket: BoardTask) -> Optional[ChangeProposal]:
-    """The change that this step asked for last. Its option on the ticket is the step's name."""
-    return db.query(ChangeProposal).filter(
+    """The change that this step asked for last. Its option on the ticket is the step's name, whoever started the run asked for it,
+    and it is the step's own change in every part."""
+    found = db.query(ChangeProposal).filter(
         ChangeProposal.workspace_id == call.workspace_id, ChangeProposal.task_id == ticket.id,
-        ChangeProposal.asked["option"].astext == call.step).order_by(ChangeProposal.created_at.desc()).first()
+        ChangeProposal.asked["option"].astext == call.step, ChangeProposal.asked_by_user == _starter(db, call)).order_by(ChangeProposal.created_at.desc())
+    return next((one for one in found if _is_it(one, call.inputs)), None)
+
+
+def _is_it(change: ChangeProposal, given: Mapping[str, Any]) -> bool:
+    asked, same = change.asked, ("template", "resource", "pass_if")
+    return (change.executor_id == given["executor"] and all(asked[one] == given[one] for one in same)
+            and asked["paths"] == list(given["paths"]) and asked["blast_radius"] == given["could_break"]
+            and asked["window_seconds"] == _whole(given["window_seconds"])
+            and {name: str(value) for name, value in asked["params"].items()} == {one["name"]: str(one["value"]) for one in given["values"]})
+
+
+def _starter(db: Session, call: Call) -> Optional[int]:
+    return db.query(WorkflowRun.started_by).filter(WorkflowRun.id == call.run_id).scalar()
 
 
 def _asked(db: Session, call: Call, ticket: BoardTask) -> ChangeProposal:
-    given, starter = call.inputs, db.query(WorkflowRun.started_by).filter(WorkflowRun.id == call.run_id).scalar()
+    given, starter = call.inputs, _starter(db, call)
     if starter is None or not people.People(people.members_of(db, call.workspace_id), {}).may(starter, PERMISSION):
         raise CheckFailed(f"{people.name_of(db, starter)} started this run, and may not ask for a change")
     wanted = Ask(
@@ -147,6 +182,7 @@ def _how_it_waits(db: Session, change: ChangeProposal, ticket: BoardTask) -> str
 SIGNED = Check(
     spec=CheckSpec(takes={
         "executor": "text", "template": "text", "values": {"list_of": {"name": "text", "value": "text"}}, "resource": "text",
-        "paths": {"list_of": "text"}, "pass_if": "text", "window_seconds": "number", "could_break": "text"}, gives={}, changes=True, signed=True),
+        "paths": {"list_of": "text"}, "pass_if": "text", "window_seconds": "number", "could_break": "text"}, gives={"change": "text", "signed-by": "text"},
+        changes=True, signed=True),
     title="Make a signed change", says="Have the Executor {executor} make the change {template} to {resource}, once people have signed it",
-    do=ask, already=how_it_went, permission=PERMISSION)
+    do=ask, already=how_it_went, permission=PERMISSION, take_back=withdraw)

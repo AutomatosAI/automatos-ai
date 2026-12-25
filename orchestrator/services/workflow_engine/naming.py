@@ -8,9 +8,10 @@ from services.workflow_engine.format.values import in_text
 
 
 def not_named(things: Mapping[str, Any], text: str) -> List[str]:
-    """The ones of ``things`` that ``text`` does not name, letter for letter. Each value of a list has to be there."""
+    """The ones of ``things`` that ``text`` does not name, letter for letter. Each value of a list has to be there. None is
+    named by nothing."""
     said = " ".join(text.split())
-    return [what for what, value in things.items() if not all(_names(said, " ".join(in_text(one).split())) for one in _each(value))]
+    return [what for what, value in things.items() if value is None or not all(_names(said, " ".join(in_text(one).split())) for one in _each(value))]
 
 
 def _each(value: Any) -> List[Any]:

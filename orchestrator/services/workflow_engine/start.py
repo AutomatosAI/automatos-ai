@@ -27,8 +27,9 @@ from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
 
 
-NOT_YET = ("Version {version} changes something outside, so someone who did not write it has to say that it may run first. "
-           "They do that on the workflow's page.")
+NOT_YET = ("Version {version} changes something outside, or takes the place of one that does, so a second person has to say that it may "
+           "run first. They do that on the workflow's page.")
+REPLACED = "Version {version} was replaced by version {latest}, which may run. Start that one."
 
 
 class CannotStart(ValueError):
@@ -75,7 +76,10 @@ def start(
 
 def _version(db: Session, found: WorkflowDefinition, number: Optional[int]) -> WorkflowVersion:
     """The one asked for, or else the latest that may run. When none may, the latest, and ``start`` says what it waits for."""
-    return store.version(db, found, number) if number else store.may_run(db, found) or store.version(db, found)
+    latest = store.may_run(db, found)
+    if number and latest is not None and number < latest.version:  # it may ask for less than the one that took its place
+        raise CannotStart(REPLACED.format(version=number, latest=latest.version))
+    return store.version(db, found, number) if number else latest or store.version(db, found)
 
 
 def _facts(body: Body, given: Mapping[str, Any]) -> Dict[str, Any]:

@@ -81,6 +81,10 @@ class Check:
     permission: Optional[str] = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     gone: bool = False
+    # Withdraw what was asked for, if nobody has begun on it. ``already`` then says how it ended.
+    take_back: Optional[Callable[[Call], Awaitable[None]]] = None
+    # What the call goes through, for the record of a change that rests on its answer.
+    source: Optional[Callable[[], Mapping[str, Any]]] = None
     # Asking it again only looks again, so what a change rests on can be read once more just before it.
     looks: bool = False
     # For a check whose record can be an approval (``CheckSpec.ticket``).

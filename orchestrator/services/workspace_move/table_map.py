@@ -49,7 +49,7 @@ _MOVED = (
     moved("workflows", AGENTS, "Workflow definitions api/workflows.py still serves."),
     moved("workflow_definitions", AGENTS, "The workspace's workflows (PRD-320)."),
     child("workflow_versions", "workflow_definitions", "definition_id", AGENTS, "Each saved file of a workflow, word for word. A yes that it may run is given again on the target.",
-          derived_columns=("written_by", "confirmed_by", "confirmed_at")),
+          derived_columns=("writers", "yeses", "confirmed_by", "confirmed_at")),
     moved("patterns", AGENTS, "Coordination patterns the workspace defined (its routes are gone; old rows may remain)."),
     moved("voice_profiles", AGENTS, "The voices the workspace's agents speak with."),
     child("agent_skills", "agents", "agent_id", AGENTS, "Which skills each agent uses, in priority order."),

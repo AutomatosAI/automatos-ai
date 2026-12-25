@@ -11,7 +11,7 @@ import { NewRuleDialog } from './new-rule-dialog'
 import { failureOf, sayTime } from './say'
 
 const howItStands = (rule: StandingRule) =>
-  rule.on ? `On until ${sayTime(rule.ends_at)}` : rule.turned_off_by ? `Turned off by ${rule.turned_off_by} at ${sayTime(rule.turned_off_at ?? rule.ends_at)}` : `Ended at ${sayTime(rule.ends_at)}`
+  rule.on && rule.counts_for_nothing ? `On, but it counts for nothing: ${rule.counts_for_nothing}` : rule.on ? `On until ${sayTime(rule.ends_at)}` : rule.turned_off_by ? `Turned off by ${rule.turned_off_by} at ${sayTime(rule.turned_off_at ?? rule.ends_at)}` : `Ended at ${sayTime(rule.ends_at)}`
 
 function Rule({ rule, may }: { rule: StandingRule; may: boolean }) {
   const turnOff = useTurnRuleOff()

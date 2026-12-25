@@ -132,6 +132,8 @@ export interface Workflow {
   versions: WorkflowVersionRow[]
   /** The latest version that may run, which is what Start runs. Null when none may. */
   runs_version: number | null
+  /** What a start asks for and says it is about: that of the version that runs, which is not the latest while that one waits. */
+  runs_head: Picture['head'] | null
   /** Set when the version on the screen waits for a second person's yes. */
   waiting: WaitingVersion | null
 }
@@ -154,6 +156,8 @@ export interface WaitingVersion {
   changes: Change[]
   warnings: string[]
   written_by: string
+  /** Who has said yes already, when that was not enough. */
+  said_yes: string | null
   /** Whether the reader's yes counts, and why not. */
   may: boolean
   why_not: string | null
@@ -306,6 +310,8 @@ export interface StandingRule {
   ends_at: string
   turned_on_at: string
   turned_on_by: string
+  /** Why it says yes to nothing, though it is on. */
+  counts_for_nothing: string | null
   turned_off_at: string | null
   turned_off_by: string | null
 }

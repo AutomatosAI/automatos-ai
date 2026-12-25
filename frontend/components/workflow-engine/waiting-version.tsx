@@ -23,7 +23,8 @@ export function WaitingForAYes({ workflow, waiting }: { workflow: Workflow; wait
       <div className="space-y-1 text-sm">
         <h3 className="font-semibold text-foreground">Version {version} cannot run yet</h3>
         <p className="text-foreground">
-          It changes something outside, and {waiting.written_by} wrote it. {!waiting.alone && 'Someone else has to say that it may run. '}
+          It can change something outside, or takes the place of a version that can. {waiting.written_by} wrote it.{' '}
+          {waiting.said_yes ? `${waiting.said_yes} said yes. Someone else has to as well. ` : !waiting.alone && 'Someone else has to say that it may run. '}
           {runs ? `Until then, version ${runs} runs.` : 'Until then, nothing runs.'}
         </p>
         <p className="text-muted-foreground">{sayWho(waiting)}</p>

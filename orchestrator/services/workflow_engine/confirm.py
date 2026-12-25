@@ -1,18 +1,23 @@
 """PRD-320 US-307: a version that can change something outside runs only after a second person says that it may.
 
-It is the same however the version arrived: on the picture, from Auto, as a file or from a load. Whoever wrote it cannot say so.
-Whoever wrote it is the person the draft was made for, or without a draft the person who saved it, so someone who saves what
-another person wrote may be the second one. Only a person who is the only one here who may change workflows says it for themselves,
-and never on an organisation's own install. The record then says that they did it alone."""
+It is the same however the version arrived: on the picture, from Auto, as a file or from a load. And it is the same for a version
+that takes the place of one that changes something, because leaving out what made it a change is how a file asks for less.
+
+Each part of it has to be seen by somebody who did not write that part. So a yes counts for what others wrote since the last version
+that may run, and never for one's own. One yes from someone who wrote none of it is enough. When two people wrote it, a yes from each
+of them is enough too. Whoever wrote it is the person the draft was made for, and without a draft the person who saved it. Only a
+person who is the only one here who may change workflows says it for themselves, and never on an organisation's own install. The
+record then says that they did it alone."""
 from __future__ import annotations
 
-from typing import List, Mapping, Optional
+from datetime import datetime
+from typing import Collection, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
 from core import editions
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
-from services.workflow_engine import people
+from services.workflow_engine import people, words
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.spec import Body, Catalogue
 from services.workflow_engine.people import Members, People
@@ -23,6 +28,7 @@ LINK = "workflow"
 YOU_WROTE_IT = "You wrote this version, so someone else has to say that it may run"
 NOBODY_ELSE = "You wrote this version, and nobody else here may change workflows. An admin has to add someone who may"
 NOT_ALLOWED = "Someone who may change workflows here has to say that it may run"
+YOU_SAID_IT = "You have said yes. You wrote part of it, so someone else has to say it too"
 
 
 class CannotConfirm(ValueError):
@@ -35,46 +41,68 @@ def changes_outside(body: Body, checks: Catalogue) -> bool:
 
 def waits(saved: WorkflowVersion, body: Body, checks: Catalogue) -> bool:
     """Whether it may not run yet. Asked of today's checks, so a check that began to change things asks for a yes too."""
-    return saved.confirmed_at is None and changes_outside(body, checks)
+    return saved.confirmed_at is None and (saved.follows_changes or changes_outside(body, checks))
 
 
-def writer_of(saved: WorkflowVersion) -> Optional[int]:
-    return saved.written_by if saved.written_by is not None else saved.saved_by
+def writers_of(saved: WorkflowVersion) -> List[int]:
+    return saved.writers or ([saved.saved_by] if saved.saved_by is not None else [])
 
 
-def who_may(members: Members, saved: WorkflowVersion) -> List[int]:
-    """Everyone whose yes would count. The writer is among them only when they are alone."""
+def said_yes(saved: WorkflowVersion) -> List[int]:
+    return [one["by"] for one in saved.yeses]
+
+
+def say_yes(saved: WorkflowVersion, wrote: Collection[int], members: Members, person: int, now: datetime) -> None:
+    """Keep this yes, and let the version run once there are enough."""
+    saved.yeses = [*saved.yeses, {"by": person, "at": now.isoformat()}]
+    if is_alone(members, person) or all(any(by != one for by in said_yes(saved)) for one in wrote):
+        saved.confirmed_by, saved.confirmed_at = person, now
+
+
+def _able(members: Members) -> List[int]:
     here = People(members, {})
-    able = sorted(person for person in members.roles if here.may(person, PERMISSION))
-    others = [person for person in able if person != writer_of(saved)]
-    return others or ([] if editions.current().issues_sessions else able)
+    return sorted(person for person in members.roles if here.may(person, PERMISSION))
 
 
-def why_not(members: Members, saved: WorkflowVersion, person: Optional[int]) -> Optional[str]:
-    """Why this person's yes does not count, or nothing when it does."""
-    may = who_may(members, saved)
-    if person in may:
-        return None
-    if person is None or person != writer_of(saved):
+def is_alone(members: Members, person: Optional[int]) -> bool:
+    """Whether they may say it for themselves."""
+    return _able(members) == [person] and not editions.current().issues_sessions
+
+
+def why_not(members: Members, saved: WorkflowVersion, wrote: Collection[int], person: Optional[int]) -> Optional[str]:
+    """Why this person's yes does not count, or nothing when it does. ``wrote``: who wrote any of what has not run yet."""
+    able = _able(members)
+    if person not in able:
         return NOT_ALLOWED
-    return YOU_WROTE_IT if may else NOBODY_ELSE
+    if person in said_yes(saved):
+        return YOU_SAID_IT
+    if set(wrote) != {person} or is_alone(members, person):
+        return None
+    return YOU_WROTE_IT if len(able) > 1 else NOBODY_ELSE
 
 
-def ask(db: Session, found: WorkflowDefinition, saved: WorkflowVersion) -> None:
-    """Tell those who may say yes, in the transaction that saves the version. In a workspace with admins, only them."""
+def ask(db: Session, found: WorkflowDefinition, saved: WorkflowVersion, wrote: Collection[int]) -> None:
+    """Tell those whose yes is enough by itself, in the transaction that saves the version. In a workspace with admins, only them. When
+    everyone wrote some of it, all of them."""
     members = people.members_of(db, found.workspace_id)
-    may = [person for person in who_may(members, saved) if person != writer_of(saved)]
-    here = People(members, {})
+    able, here = _able(members), People(members, {})
+    may = [person for person in able if person not in wrote] or [person for person in able if set(wrote) != {person}]
     told = [person for person in may if here.may(person, MANAGE)] or may
-    author = people.name_of(db, writer_of(saved))
     people.put_in_the_bell(
         db, found.workspace_id, told, event="workflow_version", link=(LINK, found.id), title=f"{found.title}: version {saved.version} waits for a yes",
-        message=f"{author} wrote it. It changes something outside, so somebody else has to look at it and say that it may run.")
+        message=f"{names_of(db, wrote)} wrote it. It can change something outside, or takes the place of a version that can, so somebody else has "
+                "to look at it and say that it may run.")
 
 
-def record(saved: WorkflowVersion, person: int) -> Mapping[str, object]:
+def names_of(db: Session, some: Collection[int]) -> str:
+    known = people.names(db, some)
+    return words.listed([known.get(one, "someone who has left") for one in some]) if some else "Someone who has left"
+
+
+def record(saved: WorkflowVersion, wrote: Collection[int], person: int, members: Members) -> Mapping[str, object]:
     """What the audit row says of a yes."""
-    return {"version": saved.version, "digest": saved.digest, "written_by": writer_of(saved), "alone": person == writer_of(saved)}
+    return {"version": saved.version, "digest": saved.digest, "written_by": sorted(wrote), "alone": is_alone(members, person) and set(wrote) == {person},
+            "may_run_now": saved.confirmed_at is not None}
 
 
-__all__ = ["CannotConfirm", "LINK", "ask", "changes_outside", "record", "waits", "who_may", "why_not", "writer_of"]
+__all__ = ["CannotConfirm", "LINK", "ask", "changes_outside", "is_alone", "names_of", "record", "said_yes", "say_yes", "waits", "why_not", "writers_of"]

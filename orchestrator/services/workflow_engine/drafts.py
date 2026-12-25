@@ -59,7 +59,8 @@ def make(
         return before
     by_auto = by_auto or (before is not None and before.by_auto)  # a person who corrects a value did not write the rest
     draft = WorkflowDraft(workspace_id=workspace_id, definition_id=definition_id, based_on=based_on, title=parsed.body["title"],
-                          source=source, note=note, by_auto=by_auto, made_for=made_for, state=DRAFT_OPEN)
+                          source=source, note=note, by_auto=by_auto, made_for=made_for, state=DRAFT_OPEN,
+                          writers=_writers(before, made_for))
     db.add(draft)
     db.flush()
     if before is not None:
@@ -69,6 +70,11 @@ def make(
     _tidy(db, workspace_id)
     db.flush()
     return draft
+
+
+def _writers(before: Optional[WorkflowDraft], made_for: Optional[int]) -> List[int]:
+    """Whoever wrote part of it. Someone who only changes a word in another person's draft does not take their place."""
+    return sorted({*(before.writers if before is not None else ()), *([made_for] if made_for is not None else ())})
 
 
 def _can_become_the_next(db: Session, found: WorkflowDefinition, based_on: int, name: str, digest: str) -> None:
@@ -99,12 +105,12 @@ def save(db: Session, workspace_id: UUID, draft_id: UUID, person: int) -> Workfl
     """Make it the next version. If a newer one was saved meanwhile, ``OutOfDate``, and the draft stays open."""
     found = _open(db, workspace_id, draft_id)
     wrote = {"draft": str(found.id), "written_by": "auto" if found.by_auto else "person"}
-    writer = found.made_for
+    writers = found.writers or ([found.made_for] if found.made_for is not None else [])
     if found.definition_id is None:
-        saved = store.create(db, workspace_id, found.source, saved_by=person, note=found.note, writer=writer, **wrote)
+        saved = store.create(db, workspace_id, found.source, saved_by=person, note=found.note, writers=writers, **wrote)
     else:
         saved = store.save(db, workspace_id, found.definition_id, found.source, saved_by=person, based_on=found.based_on,
-                           note=found.note, writer=writer, **wrote)
+                           note=found.note, writers=writers, **wrote)
     _close(found, DRAFT_SAVED)
     found.definition_id, found.based_on, found.saved_version = saved.definition_id, found.based_on or 0, saved.version
     db.flush()

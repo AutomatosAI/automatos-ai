@@ -97,6 +97,22 @@ def test_it_is_asked_again_and_less_often_the_longer_it_takes(world, there):
     assert world.go(run_id).state == "finished"
 
 
+def test_a_slow_ticket_is_not_asked_again_at_once(world, there):
+    """An answer that took longer than the pause between two of them is as old as its call, and still the latest there can be."""
+    there.ticket = ticket("requested")
+    run_id = world.start(FLOW, by="admin")
+    [claim] = world.look(run_id).claims
+    world.later = timedelta(seconds=40)
+    assert world.make(claim).claims == [] and world.look(run_id).claims == []
+    world.later = timedelta(seconds=71)
+    assert len(world.look(run_id).claims) == 1
+
+
+def test_a_refused_key_is_somebodys_to_mend(world, there):
+    there.ticket = CheckFailed("The key was refused")
+    assert world.go(world.start(FLOW, by="admin")).waits[0]["stuck"] is True
+
+
 def test_a_ticket_that_says_no_ends_the_run(world, there):
     there.ticket = ticket("rejected")
     run = world.go(world.start(FLOW, by="admin"))
@@ -280,6 +296,33 @@ def test_what_was_read_before_a_change_of_our_own_is_left_alone(world, there):
     assert world.run(run_id).state == "finished" and there.asked.count("ticket") == 2
 
 
+def test_a_window_is_read_again_also_after_a_change_of_our_own(world, there):
+    """Staging went out in the window. Then the ticket moved to next week, so live has to wait."""
+    more = '  - {id: seen, title: Look at staging, after: [merge], people: [role:editor], does: Look}\n  - {id: live, title: Go live, after: [seen], check: test.merge, with: {repo: "${repo}", number: "${pull}"}}\n'
+    run_id = approved(world, IN_A_WINDOW + more)
+    world.later = timedelta(minutes=10)
+    world.go(run_id)
+    assert world.steps(run_id)["merge"] == "done"
+    there.ticket = ticket(opens=600, closes=700)
+    world.answer(run_id, "seen", "editor", "done", values={})
+    world.later = timedelta(minutes=16)
+    run = world.go(run_id)
+    assert run.state == "running" and run.waits[0]["why"].startswith("The window was moved. Waiting until") and there.asked.count("do") == 1
+
+
+def test_a_slow_window_and_a_slow_ticket_are_read_together(world, there):
+    steps = READ + BY_TICKET.replace("title: Approve it", "title: Approve it, after: [read]") + WINDOW + "  - {id: rest, title: Rest, after: [window], wait: {for: 9m}}\n" + MERGE % "rest"
+    run_id = world.start(steps, by="admin")
+    first = world.go(run_id)
+    world.later = timedelta(minutes=10)
+    claims = world.look(run_id).claims
+    assert first.state != "finished" and {claim.read for claim in claims} == {"0", "again"}
+    world.later = timedelta(minutes=10, seconds=25)
+    assert world.make(claims[0]).claims == []
+    world.later = timedelta(minutes=10, seconds=50)
+    assert [claim.call.step for claim in world.make(claims[1]).claims] == ["merge"]
+
+
 # --- while a person makes the change -------------------------------------------------------------------------------------------------------------
 
 BY_HAND = "  - {id: ship, title: Ship it, after: [%s], people: [role:editor], does: 'Ship ${repo} #${pull}', changes: true}\n"
@@ -418,3 +461,22 @@ def test_nothing_of_the_ticket_is_kept_but_its_answer(world, there):
     with world.sessions() as db:
         kept = db.execute(text("SELECT record::text FROM workflow_runs WHERE id = :id"), {"id": run.id}).scalar()
     assert "secret plan" not in kept and FACTS["repo"] in kept
+
+
+# --- a ticket about nothing
+
+@pytest.mark.parametrize("after, why", [
+    ("  - {id: do, title: Restart it, after: [approve], people: [role:editor], does: Restart the production database, changes: true}\n",
+     "do uses nothing that a ticket could name, so any ticket would do"),
+    ("  - {id: do, title: Look at it, after: [approve], people: [role:editor], does: 'Look at ${repo}'}\n", "no step after it changes something outside"),
+])
+def test_a_ticket_has_to_be_about_a_change(world, after, why):
+    with world.sessions() as db, pytest.raises(BadWorkflow, match=why):
+        parse(flow(BY_TICKET + after), checks_here(db, world.id))
+
+
+def test_and_when_an_older_file_has_one_no_ticket_will_do(world, there):
+    from services.workflow_engine import by_ticket
+    assert by_ticket._to_name([]) == {"a change": None}
+    named = by_ticket._to_name([{"says": "Restart it", "inputs": {}}, {"says": "Merge", "inputs": {"note": "", "number": 12}}])
+    assert not_named(named, "None at all, or 12") == ["anything of “Restart it”"]

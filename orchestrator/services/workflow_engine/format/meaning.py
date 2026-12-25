@@ -5,7 +5,7 @@ from functools import partial
 from typing import Any, Dict, Iterator, List, Mapping, Tuple
 
 from services.workflow_engine.format import kinds, rules
-from services.workflow_engine.format.asks import TICKET, tickets_of
+from services.workflow_engine.format.asks import STANDING_RULE, TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
 from services.workflow_engine.format.graph import Graph, changes, signed
 from services.workflow_engine.format.spec import REF, Body, Catalogue, Step
@@ -100,6 +100,7 @@ class _Step:
             self._wait()
         if "approval" in self.step:
             self._tickets()
+            self._for_changes()
         self._approved_first()
 
     def _known(self, name: str, path: Path) -> None:
@@ -127,6 +128,25 @@ class _Step:
             for word, rule in (("approved_when", ask.approved_when), ("refused_when", ask.refused_when)):
                 if rule is not None:
                     rules.check(rule, partial(self._part_of, check.gives), f"{self.where} {word}", (*path, word))
+
+    def _for_changes(self) -> None:
+        """A ticket and a standing rule say yes to a change that they are about. With no such change after them, or one with nothing in it
+        that a ticket could name, any ticket would do."""
+        approval, one = self.step["approval"], self.step["id"]
+        rest = [step for step in self.graph.steps.values() if one in self.graph.before(step["id"]) and changes(step, self.catalogue) and "undoes" not in step]
+        for number, source in enumerate(approval):
+            word = next((word for word in (TICKET, STANDING_RULE) if word in source), None)
+            if word is None:
+                continue
+            path, what = (*self.path, "approval", number, word), "a ticket" if word == TICKET else "a standing rule"
+            if not rest:
+                raise Fault(f"{self.where}: no step after it changes something outside, so there is nothing for {what} to be about", path)
+            for step in rest:
+                if word == TICKET and not (step.get("with") or [name for _, name in references(step.get("does", ""))]):
+                    raise Fault(f"{self.where}: {step['id']} uses nothing that a ticket could name, so any ticket would do. Put what it is "
+                                "about in it, such as ${about}", path)
+                if word == STANDING_RULE and ("check" not in step or signed(step, self.catalogue)):
+                    raise Fault(f"{self.where}: a standing rule says yes to a check, and {step['id']} is not one that it can cover", path)
 
     def _part_of(self, answer: Mapping[str, Any], name: str, path: Path) -> Any:
         return kinds.part_of(answer, name.split("."), self.where, path)

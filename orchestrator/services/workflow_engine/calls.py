@@ -50,6 +50,8 @@ async def make(claim: Claim) -> Outcome:
 
 async def _answer(check: Check, claim: Claim) -> Optional[Mapping[str, Any]]:
     """What the call gave. None when it only asked, and the change is not there."""
+    if claim.take_back and check.take_back is not None:
+        await check.take_back(claim.call)
     gave = await _already(check, claim) if check.already is not None else None
     if gave is None and claim.only_ask:
         return None

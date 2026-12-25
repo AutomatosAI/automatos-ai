@@ -19,7 +19,7 @@ export interface StartFormProps {
 /** The workflow's facts, each in a field of its own kind, and Start. */
 export function StartForm({ workflow, given = {}, onStarted, onCancel }: StartFormProps) {
   const start = useStartRun(workflow.id)
-  const wanted = workflow.picture.head.facts
+  const wanted = (workflow.runs_head ?? workflow.picture.head).facts
   const [typed, setTyped] = useState<Typed>(() => Object.fromEntries(wanted.map(({ name, kind }) => [name, typedOf(given[name], kind)])))
   const [problem, setProblem] = useState<string | null>(null)
 

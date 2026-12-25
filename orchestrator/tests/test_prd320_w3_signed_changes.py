@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
 
-from services.workflow_engine import calls
+from services.workflow_engine import calls, views
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.picture import draw
@@ -154,7 +154,7 @@ def test_when_nobody_can_tell_whether_it_is_there_a_person_looks(world, signers,
     run = look_later(world, run_id)
     [card] = world.cards(run_id, "scale")
     assert run.state == "running" and card.details["sort"] == "ask" and left in card.details["error"]
-    world.answer(run_id, "scale", "admin", "happened", values={})
+    world.answer(run_id, "scale", "admin", "happened", values={"change": change, "signed-by": "the owner"})
     assert world.go(run_id).state == "finished" and len(changes(world)) == 1
 
 
@@ -175,6 +175,92 @@ def test_what_became_of_it_is_still_found_out_after_a_stop(world, signers):
     signers.report(change, "verified")
     look_later(world, run_id, minutes=6)
     assert world.run(run_id).state == "stopped" and world.steps(run_id)["scale"] == "done"
+    assert world.step(run_id, "scale")["gave"]["change"] == change and world.step(run_id, "scale")["gave"]["signed-by"]
+
+
+# --- a change that the run does not want any more
+
+def state_of(world, change):
+    [found] = [state for one, state, *_ in changes(world) if one == change]
+    return found
+
+
+def test_a_stop_takes_back_what_nobody_has_signed_yet(world, signers):
+    run_id, change = asked(world, signers)
+    signers.draft(change, "medium")
+    look_later(world, run_id)
+    world.control("stop", run_id)
+    world.go(run_id)
+    assert state_of(world, change) == "declined"
+    signers.db.expire_all()
+    assert signers.read(signers.owner, change)["signing"] is None, "nobody is offered it any more"
+    step = world.step(run_id, "scale")
+    assert (step["state"], step["why"]) == ("stopped", "The run ended, and this was not made") and world.run(run_id).look_again_at is None
+
+
+def test_so_does_a_stop_after_the_signature_and_before_the_executor_has_it(world, signers):
+    run_id, change = asked(world, signers)
+    signers.draft(change, "medium")
+    signers.sign(signers.owner, change)
+    world.control("stop", run_id)
+    world.go(run_id)
+    assert state_of(world, change) == "declined"
+
+
+WINDOW = "  - {id: night, title: The night window, wait: {for: 1s, no_later_than: \"%s\"}}\n"
+
+
+def test_a_window_that_closes_while_people_sign_takes_it_back(world, signers):
+    ends = datetime.now(timezone.utc) + timedelta(minutes=30)
+    run_id = world.start(WINDOW % ends.isoformat() + SCALE % "    after: [night]\n", facts=FACTS)
+    world.go(run_id)
+    look_later(world, run_id)
+    [(change, *_)] = changes(world)
+    signers.db.expire_all()
+    signers.draft(change, "medium")
+    assert look_later(world, run_id, minutes=5).state == "running"
+    run = look_later(world, run_id, minutes=40)
+    assert run.state == "failed" and state_of(world, change) == "declined"
+    assert world.step(run_id, "scale")["why"].startswith("It is too late. The night window ended at")
+
+
+def test_a_paused_run_says_that_it_can_still_be_signed_and_takes_it_back_in_time(world, signers):
+    ends = datetime.now(timezone.utc) + timedelta(minutes=30)
+    run_id = world.start(WINDOW % ends.isoformat() + SCALE % "    after: [night]\n", facts=FACTS)
+    world.go(run_id)
+    look_later(world, run_id)
+    [(change, *_)] = changes(world)
+    world.control("pause", run_id)
+    with world.sessions() as db:
+        assert "Scale it up: the change can still be signed and made. Stop the run to take it back" in views.run(db, world.id, run_id, reader=None)["paused_because"]
+    assert look_later(world, run_id, minutes=40).state == "paused" and state_of(world, change) == "declined"
+    world.control("resume", run_id)
+    assert world.go(run_id).state == "failed"
+
+
+@pytest.mark.parametrize("other", [{"window_seconds": 60}, {"blast_radius": "Nothing"}, {"params": {"replicas": 3, "service": "payments-api", "tag": "v1.2"}}])
+def test_another_change_under_the_name_of_the_step_does_not_stand_in_for_it(world, signers, other):
+    """Anyone who may ask for changes chooses the ticket and the option. Here even the starter of the run does."""
+    from services.changes.asking import Ask, Asker, ask_for_change
+    from services.changes.records import utc_now
+    run_id = world.start(FLOW, facts=FACTS)
+    ticket = signers.db.execute(text("SELECT t.id FROM board_tasks t JOIN workflow_runs r ON r.mission_id = t.orchestration_run_id WHERE r.id = :r"), {"r": run_id}).scalar()
+    wanted = {"template": "scale-service", "params": {"replicas": 6, "service": "payments-api", "tag": "v1.2"}, "resource": "acme/payments",
+              "paths": ["deploy/api.yaml"], "pass_if": "< 0.01", "window_seconds": 600, "blast_radius": "Payments could run out of database connections"}
+    decoy = ask_for_change(signers.db, world.id, Ask(task_id=ticket, option="scale", executor_id=EXECUTOR, **{**wanted, **other}),
+                           Asker(user_pk=world.people["editor"]), now=utc_now())
+    signers.db.commit()
+    signers.db.execute(text("UPDATE change_proposals SET state = 'verified' WHERE id = :id"), {"id": decoy.id})
+    signers.db.commit()
+    run = world.go(run_id)
+    assert run.state == "running" and [state for _, state, *_ in changes(world)] == ["verified", "requested"]
+
+
+def test_the_longer_people_take_the_less_often_it_is_asked(world, signers):
+    run_id, _ = asked(world, signers)
+    look_later(world, run_id, minutes=60)
+    again = datetime.fromisoformat(world.step(run_id, "scale")["again_at"])
+    assert again - (datetime.now(timezone.utc) + world.later) > timedelta(minutes=2)
 
 
 def test_an_approver_never_asks_for_it_and_a_yes_does_not_stand_in_for_the_signature(world, signers):

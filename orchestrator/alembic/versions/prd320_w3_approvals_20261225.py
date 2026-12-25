@@ -48,7 +48,10 @@ _INDEXES = (
     "WHERE turned_off_at IS NULL",
 )
 _COLUMNS = (
-    "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS written_by INTEGER REFERENCES users(id) ON DELETE SET NULL",
+    "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS writers JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS follows_changes BOOLEAN NOT NULL DEFAULT false",
+    "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS yeses JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE workflow_drafts ADD COLUMN IF NOT EXISTS writers JSONB NOT NULL DEFAULT '[]'::jsonb",
     "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS confirmed_by INTEGER REFERENCES users(id) ON DELETE SET NULL",
     "ALTER TABLE workflow_versions ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ",
 )
@@ -60,7 +63,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for column in ("confirmed_at", "confirmed_by", "written_by"):
+    op.execute("ALTER TABLE workflow_drafts DROP COLUMN IF EXISTS writers")
+    for column in ("confirmed_at", "confirmed_by", "yeses", "follows_changes", "writers"):
         op.execute(f"ALTER TABLE workflow_versions DROP COLUMN IF EXISTS {column}")
     op.execute("DROP TABLE IF EXISTS workflow_standing_rules")
     op.execute("DROP TABLE IF EXISTS person_groups")

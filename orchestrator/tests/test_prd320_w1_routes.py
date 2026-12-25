@@ -98,7 +98,7 @@ def test_files_are_loaded_after_a_look(site):
 
 def test_a_run_is_started_answered_and_stopped(site, world):
     made = site("POST", "workflow-definitions", 201, source=flow(PATH))
-    assert "someone who did not write it" in site.says("POST", f"workflow-definitions/{made['id']}/runs", 422, facts=FACTS)
+    assert "a second person" in site.says("POST", f"workflow-definitions/{made['id']}/runs", 422, facts=FACTS)
     assert "You wrote this version" in site.says("POST", f"workflow-definitions/{made['id']}/versions/1/let-run", 409)
     site.be("admin2")("POST", f"workflow-definitions/{made['id']}/versions/1/let-run")
     started = site.be("editor")("POST", f"workflow-definitions/{made['id']}/runs", 201, facts=FACTS)

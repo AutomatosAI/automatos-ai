@@ -20,6 +20,7 @@ from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
 from services.workflow_engine.format.edit import editable
+from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
 from services.workflow_engine.format.values import in_text
 from services.workflow_engine.moving import Moving
@@ -61,18 +62,21 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
                       "let_run_by": names.get(one.confirmed_by), "let_run_at": one.confirmed_at} for one in every],
         "runs_version": runs.version if runs else None,
-        "waiting": _waiting(db, workspace_id, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,
+        # What a start asks for. While a newer version waits, that is not what the picture says.
+        "runs_head": (draw(store.body_of(runs), checks)["head"]) if runs else None,
+        "waiting": _waiting(db, found, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,
     }
 
 
-def _waiting(db: Session, workspace_id: UUID, shown: WorkflowVersion, runs: Optional[WorkflowVersion], viewer: Optional[int]) -> View:
+def _waiting(db: Session, found: WorkflowDefinition, shown: WorkflowVersion, runs: Optional[WorkflowVersion], viewer: Optional[int]) -> View:
     """What the second person has to see before they say that this version may run: what it changes in the one that runs now."""
     since = runs if runs is not None and runs.version < shown.version else None
-    seen = compare(store.body_of(since) if since else None, store.body_of(shown), checks_to_read(db, workspace_id))
-    members = people.members_of(db, workspace_id)
-    why = confirm.why_not(members, shown, viewer)
+    checks, members = checks_to_read(db, found.workspace_id), people.members_of(db, found.workspace_id)
+    seen, wrote = compare(store.body_of(since) if since else None, store.body_of(shown), checks), store.wrote(db, found, shown, checks)
+    why = confirm.why_not(members, shown, wrote, viewer)
     return {"since": since.version if since else None, "changes": seen["changes"], "warnings": seen["warnings"], "may": why is None, "why_not": why,
-            "written_by": people.name_of(db, confirm.writer_of(shown)), "alone": why is None and viewer == confirm.writer_of(shown)}
+            "written_by": confirm.names_of(db, wrote), "alone": why is None and wrote == [viewer],
+            "said_yes": confirm.names_of(db, confirm.said_yes(shown)) if shown.yeses else None}
 
 
 # --- drafts -----------------------------------------------------------------------------------------------------------------
@@ -175,9 +179,16 @@ class _Run:
             "facts": [{"label": words.plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
             "cards": self._open_cards(), "changed": changed.listed(self.moving),
-            "paused_because": run.record.get(journal.PAUSED_BECAUSE) if run.state == PAUSED else None,
+            "paused_because": self._paused() if run.state == PAUSED else None,
             "people": self._people(),
         }
+
+    def _paused(self) -> str:
+        """Why, and what a pause cannot hold up: people sign a change on its own card."""
+        asked = [self.moving.step(one)["title"] for one, entry in journal.steps(self.run).items() if entry.get("unsettled") and entry.get("state") not in journal.OVER
+                 and signed(self.moving.step(one), self.moving.checks)]
+        why = self.run.record.get(journal.PAUSED_BECAUSE) or "Paused"
+        return f"{why}. {words.listed(asked)}: the change can still be signed and made. Stop the run to take it back" if asked else why
 
     def _name(self, person: Optional[int]) -> Optional[str]:
         return self.names.get(person, "someone who has left") if person is not None else None

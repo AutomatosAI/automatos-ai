@@ -60,6 +60,8 @@ def advance(db: Session, run_id: UUID, *, now: Optional[datetime] = None) -> Mov
         outside.settle(moving)
     elif _follow_the_mission(moving):
         _steps(moving)
+    else:
+        _watch(moving)
     return _save(moving)
 
 
@@ -182,6 +184,18 @@ def _steps(moving: Moving) -> None:
         ends.end(moving, ends.FINISHED, _how_it_finished(moving))
         return
     notices.remind(moving)
+
+
+def _watch(moving: Moving) -> None:
+    """A paused run starts nothing. What people were asked to sign for it can still be signed, so it is still followed, and is taken
+    back when its time is over."""
+    try:
+        for step_id in moving.graph.order if moving.run.state in OPEN_STATES else ():
+            step, entry = moving.step(step_id), moving.entry(step_id)
+            if entry.get("unsettled") and entry.get("state") not in journal.OVER and moving.checks[step["check"]].take_back is not None:
+                _step(moving, step)
+    except Refused as no:
+        ends.end(moving, STOPPED, str(no))
 
 
 def _how_it_finished(moving: Moving) -> str:

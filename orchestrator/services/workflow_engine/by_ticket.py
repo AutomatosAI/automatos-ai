@@ -7,16 +7,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Mapping, Optional
 
-from config import config
-from services.workflow_engine import journal, reads, words
+from services.workflow_engine import reads, words
 from services.workflow_engine.format import rules
 from services.workflow_engine.format.asks import TICKET, TicketAsk, tickets_of
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.format.values import in_text, look_up
 from services.workflow_engine.moving import Moving, Refused
 
-# While a run waits for a ticket, the longer it has waited the less often it asks.
-ASK_AFTER_A_PART = 20
 OURS = "Automatos set that status itself, so it does not count"
 NOT_YET = "It has not been read yet"
 NOBODY = "It does not say who set that status, so it does not count"
@@ -56,12 +53,12 @@ def _said(moving: Moving, step: Step, ask: TicketAsk, covers: List[Dict[str, Any
     before, says = reads.last(moving, step["id"], ask.part), in_words(moving, ask)
     if seconds is None and before is not None and _short_of(ask, before) is None:
         return Said(ask, says, before)
-    reading = reads.fresh(moving, source, _patience(moving, step) if seconds is None else seconds)
+    reading = reads.fresh(moving, source, moving.patience(moving.entry(step["id"]).get("since")) if seconds is None else seconds)
     if reading is None:
         return Said(ask, says, before, NOT_YET if before is None else _short_of(ask, before), pending=True)
     if reading.answered and ask.refused_when is not None and not reading.gave["not_named"] and rules.holds(ask.refused_when, _in(reading)):
         raise Refused(f"{says}: it says no. {'; '.join(rules.seen(ask.refused_when, _in(reading)))}")
-    return Said(ask, says, reading, _short_of(ask, reading), stuck=source.check.gone)
+    return Said(ask, says, reading, _short_of(ask, reading), stuck=source.check.gone or not (reading.answered or reading.says_nothing))
 
 
 def _short_of(ask: TicketAsk, reading: reads.Reading) -> Optional[str]:
@@ -79,18 +76,15 @@ def _in(reading: reads.Reading) -> Any:
 
 
 def _to_name(covers: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Every input of every change that rests on this approval, by what it is called."""
-    found: Dict[str, Any] = {}
+    """Every input of every change that rests on this approval, by what it is called. With nothing to name, any ticket would do, so
+    then none does."""
+    found: Dict[str, Any] = {} if covers else {"a change": None}
     for change in covers:
+        if all(value in ("", []) for value in change["inputs"].values()):
+            found[f"anything of “{change['says']}”"] = None
         for name, value in change["inputs"].items():
             found[f"{words.path_in_words(name)} {in_text(value)}"] = value
     return found
-
-
-def _patience(moving: Moving, step: Step) -> float:
-    since = journal.moment(moving.entry(step["id"]).get("since")) or moving.now
-    waited = (moving.now - since).total_seconds() / ASK_AFTER_A_PART
-    return min(max(waited, config.WORKFLOW_ASK_AGAIN_SECONDS), config.WORKFLOW_LOOK_AGAIN_SECONDS)
 
 
 def in_words(moving: Moving, ask: TicketAsk) -> str:
@@ -103,4 +97,9 @@ def kept(moving: Moving, step: Step) -> Iterator[Mapping[str, Any]]:
     for one in last_said(moving, step):
         if one.reading is not None and one.why is None:
             yield {"approval": step["id"], TICKET: one.ask.check, "says": one.says, "with": moving.filled(dict(one.ask.given)),
-                   "gave": dict(one.reading.gave["gave"]), "set_by": one.reading.gave["set_by"], "at": one.reading.at.isoformat()}
+                   "gave": dict(one.reading.gave["gave"]), **_through(moving, one.ask), "set_by": one.reading.gave["set_by"], "at": one.reading.at.isoformat()}
+
+
+def _through(moving: Moving, ask: TicketAsk) -> Mapping[str, Any]:
+    source = moving.checks[ask.check].source
+    return {"through": dict(source())} if source is not None else {}

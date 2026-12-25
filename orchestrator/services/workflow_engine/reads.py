@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Mapping, Optional
 from uuid import uuid4
 
+from config import config
 from services.workflow_engine import journal
 from services.workflow_engine.calls import ANSWERED, NO_ANSWER, Outcome
 from services.workflow_engine.checks import Call, Check
@@ -28,6 +29,8 @@ class Reading:
     how: str
     gave: Mapping[str, Any]
     error: str
+    # When the answer was here.
+    back: datetime
 
     @property
     def answered(self) -> bool:
@@ -53,15 +56,19 @@ class Source:
 
 def last(moving: Moving, step: str, key: str) -> Optional[Reading]:
     kept = _kept(moving, step, key).get("last")
-    return Reading(datetime.fromisoformat(kept["at"]), kept["how"], kept.get("gave") or {}, kept.get("error") or "") if kept else None
+    return Reading(datetime.fromisoformat(kept["at"]), kept["how"], kept.get("gave") or {}, kept.get("error") or "",
+                   datetime.fromisoformat(kept["back"])) if kept else None
 
 
 def fresh(moving: Moving, source: Source, seconds: float) -> Optional[Reading]:
-    """The last reading, when it is no older than this. Otherwise None, and a new one is on its way."""
-    found, limit = last(moving, source.step, source.key), timedelta(seconds=seconds)
-    if found is not None and moving.now < found.at + limit:
-        moving.looks.append(found.at + limit)
-        return found
+    """The last reading, when it is no older than this. Otherwise None, and a new one is on its way. One that has only just come back
+    counts too: a slow system would never give one that is young enough, and would be asked again and again with no pause."""
+    found = last(moving, source.step, source.key)
+    if found is not None:
+        good_until = max(found.at + timedelta(seconds=seconds), found.back + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS))
+        if moving.now < good_until:
+            moving.looks.append(good_until)
+            return found
     call = _kept(moving, source.step, source.key).get("call")
     until = journal.moment(call["until"]) if call else None
     if until is None or moving.now >= until:
@@ -85,7 +92,7 @@ def record(moving: Moving, claim: Claim, outcome: Outcome) -> bool:
     if call.get("token") != claim.token:
         logger.warning("[workflows] a late reading for step %s of run %s was dropped", step, claim.run_id)
         return False
-    _keep(moving, step, key, call=None, last={"at": call["started"], "how": outcome.how, "gave": outcome.gave, "error": outcome.error})
+    _keep(moving, step, key, call=None, last={"at": call["started"], "back": moving.now.isoformat(), "how": outcome.how, "gave": outcome.gave, "error": outcome.error})
     return True
 
 

@@ -58,15 +58,19 @@ class Asks(Strict):
 
 class Who(Asks):
     """An account. ``where``: only records with these values count. ``newest_first``: only the first that counts matters, and not
-    each of them."""
+    each of them. ``not_after``: with that, nobody is meant when a newer record has one of these values, because what the account did was
+    done before that."""
 
     path: str = Field(max_length=200)
     where: Dict[str, Scalar] = Field(default_factory=dict, max_length=10)
     newest_first: bool = False
+    not_after: Dict[str, Tuple[Scalar, ...]] = Field(default_factory=dict, max_length=5)
 
     @model_validator(mode="after")
     def _is_plain(self) -> "Who":
-        _plain(self.path, *self.where)
+        _plain(self.path, *self.where, *self.not_after)
+        if self.not_after and not self.newest_first:
+            raise ValueError("not_after needs newest_first")
         return self
 
 

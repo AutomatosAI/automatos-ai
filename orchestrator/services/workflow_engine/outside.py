@@ -39,6 +39,7 @@ def go(moving: Moving, step: Step) -> None:
         raise StepFailed(GONE.format(name=step["check"]))
     if entry.get("asked") and not _admins_answered(moving, step):
         return
+    _still_wanted(moving, step, check)
     entry = moving.entry(step["id"])
     waits_until = journal.moment((entry.get("call") or {}).get("until") or entry.get("again_at"))
     if waits_until is not None and moving.now < waits_until:
@@ -51,6 +52,13 @@ def go(moving: Moving, step: Step) -> None:
     elif approvals.cleared(moving, step):
         moving.write(step["id"], unsettled=True, acts_for=approvals.acts_for(moving, step), rests_on=approvals.rests_on(moving, step))
         _claim(moving, step, check, entry)
+
+
+def _still_wanted(moving: Moving, step: Step, check: Check) -> None:
+    """People may take days to sign a change. If its window closes meanwhile, or a yes behind it is gone, it is taken back."""
+    entry = moving.entry(step["id"])
+    if check.take_back is not None and entry.get("unsettled") and not entry.get("taking_back") and (why := approvals.lapsed(moving, step)):
+        moving.write(step["id"], taking_back=why, again_at=None)
 
 
 def settle(moving: Moving) -> None:
@@ -72,7 +80,8 @@ def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *
                  stuck=None, again_at=None, did_not_happen=None, call={"token": token, "until": until.isoformat(), "started": now.isoformat(),
                                                   "inputs": dict(call.inputs)})
     moving.looks.append(until)
-    moving.claims.append(Claim(moving.run.id, check, token, call, only_ask, bool(entry.get("did_not_happen"))))
+    not_wanted = only_ask and (moving.run.state not in OPEN_STATES or bool(entry.get("taking_back")))
+    moving.claims.append(Claim(moving.run.id, check, token, call, only_ask, not_wanted, bool(entry.get("did_not_happen"))))
 
 
 # --- after the call: the run's row is locked again ------------------------------------------------------------------------
@@ -97,10 +106,12 @@ def record(moving: Moving, claim: Claim, outcome: Outcome) -> bool:
 
 
 def _not_there(moving: Moving, step: Step, check: Check, _error: str) -> None:
-    moving.write(step["id"], unsettled=None, error=None)
+    moving.write(step["id"], unsettled=None, error=None, taking_back=None)
 
 
 def _failed(moving: Moving, step: Step, check: Check, error: str) -> None:
+    if why := moving.entry(step["id"]).get("taking_back"):
+        error = f"{why}. {error}"
     if check.spec.changes:
         changed.not_made(moving, step, by=moving.entry(step["id"]).get("acts_for"), error=error)
     moving.write(step["id"], unsettled=None)
@@ -140,7 +151,7 @@ def _answered(moving: Moving, step: Step, check: Check, gave: Mapping[str, Any])
     if check.spec.changes:
         changed.made(moving, step, by=moving.entry(step["id"]).get("acts_for"), gave=dict(gave))
     found = {"failed": False, "error": ""} if step.get("may_fail") else gave
-    moving.done(step["id"], found, answer=dict(gave), so_far=None, tries=None, unsettled=None)
+    moving.done(step["id"], found, answer=dict(gave), so_far=None, tries=None, unsettled=None, taking_back=None)
 
 
 def _ask_later(moving: Moving, step: Step, why: str) -> None:
@@ -157,7 +168,7 @@ def _ask_later(moving: Moving, step: Step, why: str) -> None:
 
 def _not_yet(moving: Moving, step: Step, check: Check, why: str) -> None:
     """A change that is under way. It ends when the other side says so, so nobody gives up on it here."""
-    again = moving.now + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS)
+    again = moving.now + timedelta(seconds=moving.patience(moving.entry(step["id"])["began"]))
     moving.write(step["id"], again_at=again.isoformat(), error=None, tries=None)
     moving.waits(step["id"], why, look=again, since=moving.entry(step["id"])["began"])
 

@@ -5,6 +5,7 @@ goes through the pack's own runner, with its key, its caps and its audit row."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ _TRY_AGAIN = frozenset({client.TIMED_OUT, client.UNREACHABLE, client.UNREADABLE,
 # The call was sent, and what came back does not say what became of it.
 _SENT = _TRY_AGAIN | {client.REDIRECT_REFUSED, client.RESPONSE_TOO_LARGE, shape.UNEXPECTED_ANSWER, shape.ANSWER_TOO_LARGE}
 SERVER_FAULT = 500
+CHANGED_SINCE = "What it says was changed after its status was set, so it does not count. Set the status again"
 
 
 def offered(db: Session, workspace_id: UUID) -> Mapping[str, Check]:
@@ -88,7 +90,13 @@ class _Offered:
                          ticket=check.ticket is not None)
         return Check(spec, check.title, check.says, self.do, self.already if check.already else None, check.permission,
                      CALL_SECONDS if check.ticket is None else TICKET_SECONDS, looks=check.permission is None,
-                     ticket=self.ticket if check.ticket else None)
+                     ticket=self.ticket if check.ticket else None, source=self._source)
+
+    def _source(self) -> Mapping[str, Any]:
+        """Which pack, and which account, gave an answer. A pack can be installed again and read something else as a yes."""
+        pack = self.installed.pack
+        return {"pack": pack.name, "version": pack.version, "digest": hashlib.sha256(pack.model_dump_json().encode()).hexdigest(),
+                "credential": self.installed.credential_id}
 
     # --- the calls
 
@@ -115,6 +123,11 @@ class _Offered:
         """Whom ``who`` means, each once. Empty when that cannot be told."""
         result = await self._ask(who, call, record)
         rows = result["data"] if isinstance(result["data"], list) else [result["data"]]
+        for row in rows if who.not_after else ():
+            if has(row, who.where):
+                break
+            if any(has(row, {path: value}) for path, values in who.not_after.items() for value in values):
+                raise CheckFailed(CHANGED_SINCE)
         found = [str(value) for row in rows if has(row, who.where) for value in values_at(row, who.path) if value not in (None, "")]
         if who.newest_first:
             return found[:1]

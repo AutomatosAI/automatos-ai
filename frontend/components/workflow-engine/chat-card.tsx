@@ -47,7 +47,8 @@ function DraftCard({ draft }: { draft: Draft }) {
 }
 
 /** What a run with these facts is about, as the server says it. Nothing while a fact that it names is not known. */
-function aboutOf({ picture: { head } }: Workflow, facts: Record<string, unknown>): string | null {
+function aboutOf(workflow: Workflow, facts: Record<string, unknown>): string | null {
+  const head = workflow.runs_head ?? workflow.picture.head
   const byLabel = Object.fromEntries(head.facts.map(({ name, label }) => [label, facts[name]]))
   const parts = head.about.map((part) => (part.fact ? byLabel[part.fact] : part.text))
   return parts.every((part) => ['string', 'number'].includes(typeof part)) ? parts.join('') : null
@@ -78,6 +79,13 @@ function Before({ runs, onAgain }: { runs: WorkflowRunRow[]; onAgain?: () => voi
   )
 }
 
+/** That a start runs an older version than the one that was saved last. */
+export function RunsAnOlderOne({ workflow: { runs_version: runs, latest_version: latest } }: { workflow: Workflow }) {
+  return runs === null || runs === latest ? null : (
+    <p className="text-sm text-muted-foreground">This runs version {runs}. Version {latest} is not used yet: it waits for a yes.</p>
+  )
+}
+
 function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<string, unknown> }) {
   const canAct = useCanAct()
   const [again, setAgain] = useState(false)
@@ -93,9 +101,9 @@ function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<stri
           Started for {run.about}. <Link href={workflowRunHref(run.id) as any} className="font-medium text-foreground underline underline-offset-2">Follow it</Link>
         </p>
       ) : workflow.archived ? <p className="text-sm text-muted-foreground">It is archived. Restore it to start it.</p>
-        : !workflow.runs_version ? <p className="text-sm text-muted-foreground">It cannot run yet. Someone who did not write it has to say on its page that it may.</p>
+        : !workflow.runs_version ? <p className="text-sm text-muted-foreground">It cannot run yet. Its page says who has to look at it first.</p>
         : before.length > 0 && !again ? <Before runs={before} onAgain={may ? () => setAgain(true) : undefined} />
-        : canAct ? <StartForm workflow={workflow} given={facts} onStarted={setRun} />
+        : canAct ? <><RunsAnOlderOne workflow={workflow} /><StartForm workflow={workflow} given={facts} onStarted={setRun} /></>
           : <p className="text-sm text-muted-foreground">Someone who may start workflows can start it.</p>}
     </section>
   )

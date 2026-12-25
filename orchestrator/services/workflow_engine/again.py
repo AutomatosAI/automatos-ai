@@ -2,8 +2,8 @@
 window opens and closes, and each answer that a rule looked at.
 
 What a rule decided stays decided. When it would decide otherwise now, the change is not made and the step says so, because the
-approvals on the way were asked for the other case. What was read before a change that this run has already made is left alone,
-because that change may be what moved it."""
+approvals on the way were asked for the other case. What a rule looked at before a change that this run has already made is left
+alone, because that change may be what moved it. A window is always read again."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -64,11 +64,10 @@ def _sources(moving: Moving, step: Step, windows: List[str]) -> List[str]:
     """The checks that can be asked again and whose answer a window behind the change, or a rule on the way to it, uses."""
     graph = moving.graph
     before = graph.before(step["id"])
-    used = {name for one in windows for _, name in references(moving.step(one)["wait"])}
-    for one in (*before, step["id"]):
-        if "when" in moving.step(one) and "rule" in moving.entry(one):
-            used |= {rule["fact"] for _, rule in rules.comparisons(moving.step(one)["when"])}
-    wanted = {name.split(".")[0] for name in used} - _seen_before_a_change(moving, before)
+    ruled = {rule["fact"].split(".")[0] for one in (*before, step["id"]) if "when" in moving.step(one) and "rule" in moving.entry(one)
+             for _, rule in rules.comparisons(moving.step(one)["when"])}
+    wanted = {name.split(".")[0] for one in windows for _, name in references(moving.step(one)["wait"])} | (
+        ruled - _seen_before_a_change(moving, before))
     return [one for one in graph.order if one in wanted and one in graph.steps and _can_be_asked(moving, moving.step(one))]
 
 
@@ -92,12 +91,14 @@ def _source(moving: Moving, one: str) -> reads.Source:
 # --- what it says ----------------------------------------------------------------------------------------------------------------
 
 def _judge(moving: Moving, step: Step, windows: List[str], gave: Mapping[str, Mapping[str, Any]]) -> Now:
-    facts: Dict[str, Any] = {**moving.facts(), **gave}
+    before, known = moving.graph.before(step["id"]), moving.facts()
     for one in windows:
-        now = _window(moving, one, facts)
+        now = _window(moving, one, {**known, **gave})
         if now is not None:
             return now
-    for one in (*[other for other in moving.graph.order if other in moving.graph.before(step["id"])], step["id"]):
+    seen = _seen_before_a_change(moving, before)
+    facts: Dict[str, Any] = {**known, **{one: value for one, value in gave.items() if one not in seen}}
+    for one in (*[other for other in moving.graph.order if other in before], step["id"]):
         changed = _another_way(moving, one, facts)
         if changed is not None:
             return Now(late=changed)

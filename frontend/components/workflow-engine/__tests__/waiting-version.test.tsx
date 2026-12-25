@@ -14,7 +14,7 @@ import { WorkflowsTab } from '../workflows-tab'
 import { DRAFT, show, WORKFLOW } from './stand-ins'
 
 const [FIRST] = WORKFLOW.versions
-const WAITING: WaitingVersion = { since: 1, changes: DRAFT.changes, warnings: DRAFT.warnings, written_by: 'Sam', may: true, why_not: null, alone: false }
+const WAITING: WaitingVersion = { since: 1, changes: DRAFT.changes, warnings: DRAFT.warnings, written_by: 'Sam', may: true, why_not: null, alone: false, said_yes: null }
 const workflow = (waiting: Partial<WaitingVersion> = {}, more: Partial<Workflow> = {}): Workflow => ({
   ...WORKFLOW, version: 2, latest_version: 2, waiting: { ...WAITING, ...waiting },
   versions: [{ ...FIRST, version: 2, waits: true, let_run_by: null, let_run_at: null }, FIRST], ...more,
@@ -39,7 +39,7 @@ describe('a version that waits for a yes', () => {
   it('shows what it changes and asks for less, and is let run by a second person', async () => {
     show(<WorkflowsTab />)
     const waits = await screen.findByRole('region', { name: 'Version 2 waits for a yes' })
-    expect(waits.textContent).toContain('It changes something outside, and Sam wrote it. Someone else has to say that it may run. Until then, version 1 runs.')
+    expect(waits.textContent).toContain('Sam wrote it. Someone else has to say that it may run. Until then, version 1 runs.')
     expect(waits.textContent).toContain('needs one yes fewer')
     expect(waits.textContent).toContain('What it changes in version 1')
     fireEvent.click(screen.getByRole('button', { name: 'Let version 2 run' }))
@@ -59,6 +59,22 @@ describe('a version that waits for a yes', () => {
     show(<WorkflowsTab />)
     expect(await screen.findByText(/The record shows that you did it alone/)).toBeTruthy()
     expect(screen.queryByText(/Someone else has to say/)).toBeNull()
+  })
+
+  it('says who said yes when that was not enough', async () => {
+    served = workflow({ written_by: 'Sam and Kim', said_yes: 'Kim' })
+    show(<WorkflowsTab />)
+    const waits = await screen.findByRole('region', { name: 'Version 2 waits for a yes' })
+    expect(waits.textContent).toContain('Sam and Kim wrote it. Kim said yes. Someone else has to as well.')
+  })
+
+  it("asks for the facts of the version that runs, on the page and on Auto's card", async () => {
+    const facts = [...WORKFLOW.picture.head.facts, { name: 'day', label: 'day', kind: 'text' as const, says: 'text' }]
+    served = workflow({}, { picture: { ...WORKFLOW.picture, head: { ...WORKFLOW.picture.head, facts } } })
+    show(<WorkflowChatCard card={{ kind: 'start', id: 'flow-1', facts: {} }} />)
+    expect(await screen.findByText('This runs version 1. Version 2 is not used yet: it waits for a yes.')).toBeTruthy()
+    expect(screen.getByLabelText('repo')).toBeTruthy()
+    expect(screen.queryByLabelText('day')).toBeNull()
   })
 
   it('has no Start while nothing may run', async () => {

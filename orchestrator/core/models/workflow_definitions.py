@@ -66,8 +66,11 @@ class WorkflowVersion(Base):
     note = Column(Text, nullable=True)
     saved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     saved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    # Who wrote the draft that it came from, and who said that it may run. Only a version that changes something outside needs it.
-    written_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Everyone who wrote part of the draft that it came from, each yes to it with its time, and when they were enough for it to run.
+    # Only a version that changes something outside, or that follows one that does, needs them.
+    writers = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    follows_changes = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    yeses = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     confirmed_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -109,6 +112,8 @@ class WorkflowDraft(Base):
     note = Column(Text, nullable=True)
     by_auto = Column(Boolean, nullable=False)
     made_for = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Whom it and every draft that it replaced were made for.
+    writers = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     state = Column(String(STATE_MAX), nullable=False, default=DRAFT_OPEN, server_default=DRAFT_OPEN)
     replaced_by = Column(PGUUID(as_uuid=True), ForeignKey("workflow_drafts.id", ondelete="SET NULL"), nullable=True)
     saved_version = Column(Integer, nullable=True)

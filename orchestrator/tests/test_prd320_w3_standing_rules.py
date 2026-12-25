@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text
 
-from services.workflow_engine import standing
+from services.workflow_engine import answers, standing
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, parse
@@ -95,10 +95,13 @@ def test_it_counts_only_while_whoever_turned_it_on_may_still_make_the_change(wor
     assert run.state == "running" and "may not make this change themselves any more" in run.waits[0]["why"]
 
 
-def test_it_is_no_yes_for_what_a_person_does(world):
-    turn_on(world)
-    run = world.go(world.start(APPROVE % RULE + "  - {id: do, title: Ship it, after: [approve], people: [role:editor], does: Ship it, changes: true}\n"))
-    assert run.state == "running" and "It does not cover this: Ship it" in run.waits[0]["why"]
+@pytest.mark.parametrize("after, why", [
+    ("people: [role:editor], does: 'Ship ${repo}', changes: true", "do is not one that it can cover"),
+    ("people: [role:editor], does: Look at it", "no step after it changes something outside"),
+])
+def test_it_is_no_yes_for_what_a_person_does(world, after, why):
+    with world.sessions() as db, pytest.raises(BadWorkflow, match=why):
+        parse(flow(APPROVE % RULE + "  - {id: do, title: Ship it, after: [approve], %s}\n" % after), checks_here(db, world.id))
 
 
 def test_one_change_that_it_does_not_cover_is_enough_to_wait(world):
@@ -114,6 +117,16 @@ def test_a_rule_and_a_person_are_both_needed(world):
     assert world.go(run_id).waits[0]["why"] == "Waiting for a yes from anyone who can edit"
     world.answer(run_id, "approve", "editor2")
     assert world.go(run_id).state == "finished" and world.outside.calls[-1].acts_for == world.people["admin"]
+
+
+def test_whoever_turned_it_on_is_not_the_person_beside_it(world):
+    turn_on(world)
+    run_id = world.start(APPROVE % (RULE + ", {from: [role:admin]}") + MERGE % "approve")
+    world.go(run_id)
+    with pytest.raises(answers.NotYours, match="turned on a standing rule"):
+        world.answer(run_id, "approve", "admin")
+    world.answer(run_id, "approve", "admin2")
+    assert world.go(run_id).state == "finished"
 
 
 # --- turning one on ------------------------------------------------------------------------------------------------------------------------
@@ -162,6 +175,22 @@ def test_the_list_says_what_each_covers_and_who_turned_it_on(world):
         assert (row["covers"], row["turned_on_by"], row["reason"]) == ("Merge pull request any number in acme/shop", "Admin", "Small and safe")
         assert {one["name"] for one in standing.can_be_covered(db, world.id)} >= {"test.merge", "github.merge"}
         assert "test.read" not in {one["name"] for one in standing.can_be_covered(db, world.id)}
+
+
+def test_a_rule_that_is_on_never_falls_off_the_list(world, monkeypatch):
+    monkeypatch.setattr(standing, "OVER_SHOWN", 1)
+    turn_on(world, name="the-old-one")
+    for _ in range(3):
+        turn_off(world, turn_on(world))
+    with world.sessions() as db:
+        assert [(row["name"], row["on"]) for row in standing.listed(db, world.id)] == [("the-old-one", True), ("small-fixes", False)]
+
+
+def test_the_list_says_when_one_that_is_on_counts_for_nothing(world):
+    turn_on(world)
+    world.role("admin", "editor")
+    with world.sessions() as db:
+        assert standing.listed(db, world.id)[0]["counts_for_nothing"] == standing.GIVER_MAY_NOT
 
 
 def test_both_are_audited(world):

@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Collection, Dict, Iterator, List, Mapping, Optional, Set
 from uuid import UUID
 
+from sqlalchemy import and_, not_
 from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowStandingRule
@@ -27,7 +28,9 @@ LONGEST = timedelta(days=366)
 MAX_VALUES = 50
 NOT_ON = "It is not on"
 GIVER_MAY_NOT = "Whoever turned it on may not make this change themselves any more"
+COVERS_NOTHING = "No change rests on it, so there is nothing that it could cover"
 ANY = "any"
+OVER_SHOWN = 50  # rules that are off, on the screen
 
 
 class CannotTurnOn(ValueError):
@@ -141,13 +144,17 @@ def said(moving: Moving, step: Step, covers: List[Dict[str, Any]]) -> List[Stand
 
 
 def _short_of(moving: Moving, rule: WorkflowStandingRule, covers: List[Dict[str, Any]]) -> Optional[str]:
+    if not covers:
+        return COVERS_NOTHING
     outside = [change["says"] for change in covers if not _covers(moving, rule, change)]
     if outside:
         return f"It does not cover this: {words.listed(outside)}"
-    permission, may = moving.checks[rule.check_name].permission, people.People(moving.members, {})
-    if rule.turned_on_by is None or not may.may(rule.turned_on_by, PERMISSION) or not may.may(rule.turned_on_by, str(permission)):
-        return GIVER_MAY_NOT
-    return None
+    return None if _giver_still_may(moving.members, moving.checks[rule.check_name], rule) else GIVER_MAY_NOT
+
+
+def _giver_still_may(members: people.Members, check: Check, rule: WorkflowStandingRule) -> bool:
+    here, giver = people.People(members, {}), rule.turned_on_by
+    return giver is not None and here.may(giver, PERMISSION) and here.may(giver, str(check.permission))
 
 
 def _covers(moving: Moving, rule: WorkflowStandingRule, change: Mapping[str, Any]) -> bool:
@@ -156,10 +163,14 @@ def _covers(moving: Moving, rule: WorkflowStandingRule, change: Mapping[str, Any
     return all(name in change["inputs"] and rules.COMPARE["in"](change["inputs"][name], values) for name, values in rule.only_for.items())
 
 
-def giver(moving: Moving, steps: List[str]) -> Optional[int]:
-    """Whose yes the rules of these approvals are."""
-    found = (_on(moving.db, moving.run.workspace_id, name) for one in steps for name in rules_of(moving.step(one)["approval"]))
-    return next((rule.turned_on_by for rule in found if rule is not None), None)
+def givers(moving: Moving, steps: List[str]) -> Set[int]:
+    """Whose yes the rules of these approvals are. None of them is a second person beside their own rule."""
+    return turned_on_by(moving.db, moving.run.workspace_id, [name for one in steps for name in rules_of(moving.step(one)["approval"])])
+
+
+def turned_on_by(db: Session, workspace_id: UUID, names: Collection[str]) -> Set[int]:
+    rules_on = (_on(db, workspace_id, name) for name in names)
+    return {rule.turned_on_by for rule in rules_on if rule is not None and rule.turned_on_by is not None}
 
 
 def kept(moving: Moving, step: Step) -> Iterator[Mapping[str, Any]]:
@@ -174,17 +185,25 @@ def kept(moving: Moving, step: Step) -> Iterator[Mapping[str, Any]]:
 # --- for the screen --------------------------------------------------------------------------------------------------------------------
 
 def listed(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
-    """The rules that are on, and those that were, the latest first."""
-    found = db.query(WorkflowStandingRule).filter(WorkflowStandingRule.workspace_id == workspace_id).order_by(
-        WorkflowStandingRule.turned_on_at.desc()).limit(MAX_VALUES).all()
-    here, now = checks_here(db, workspace_id), datetime.now(timezone.utc)
+    """Every rule that is on, because only a rule on this list can be turned off, and the latest of those that were."""
+    now, rule = datetime.now(timezone.utc), WorkflowStandingRule
+    every, on = db.query(rule).filter(rule.workspace_id == workspace_id).order_by(rule.turned_on_at.desc()), and_(rule.turned_off_at.is_(None), rule.ends_at > now)
+    found = [*every.filter(on), *every.filter(not_(on)).limit(OVER_SHOWN)]
+    here, members = checks_here(db, workspace_id), people.members_of(db, workspace_id)
     names = people.names(db, {one for rule in found for one in (rule.turned_on_by, rule.turned_off_by) if one is not None})
     return [{
         "id": str(rule.id), "name": rule.name, "check": rule.check_name, "covers": _in_words(here.get(rule.check_name), rule), "reason": rule.reason,
         "ends_at": rule.ends_at, "turned_on_at": rule.turned_on_at, "turned_on_by": names.get(rule.turned_on_by, "someone who has left"),
-        "on": rule.turned_off_at is None and rule.ends_at > now, "turned_off_at": rule.turned_off_at,
+        "on": rule.turned_off_at is None and rule.ends_at > now, "counts_for_nothing": _why_nothing(here.get(rule.check_name), members, rule), "turned_off_at": rule.turned_off_at,
         "turned_off_by": names.get(rule.turned_off_by) if rule.turned_off_by is not None else None,
     } for rule in found]
+
+
+def _why_nothing(check: Optional[Check], members: people.Members, rule: WorkflowStandingRule) -> Optional[str]:
+    """Why a rule that is on says yes to nothing now, whatever it covers."""
+    if check is None or check.gone:
+        return f"{rule.check_name} is not here any more"
+    return None if _giver_still_may(members, check, rule) else GIVER_MAY_NOT
 
 
 def _in_words(check: Optional[Check], rule: WorkflowStandingRule) -> str:

@@ -79,7 +79,7 @@ def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collecti
     if person == details.get("asker") and not details.get("asker_may"):
         return "You started this run, and this approval does not take a yes from the person who started it."
     if person in said_yes:
-        return "You have already said yes here. It needs another person."
+        return "You have already said yes here, or turned on a standing rule that does. It needs another person."
     if details.get("needs") and not people.may(person, details["needs"]):
         return "This needs someone who may make the change themselves."
     return None

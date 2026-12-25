@@ -3,7 +3,7 @@
   "name": "servicenow",
   "title": "ServiceNow changes",
   "version": "1.0.0",
-  "description": "Reads one ServiceNow change request. A workflow can wait for its approval, and for its planned start and end. It changes nothing. Give Automatos a ServiceNow account of its own that can only read: an approval that this account gave never counts.",
+  "description": "Reads one ServiceNow change request. A workflow can wait for its approval, and for its planned start and end. It changes nothing. Give Automatos a ServiceNow account of its own that can only read: an approval that this account gave never counts. ServiceNow does not say when a text was changed, so lock the text of a change there once it is approved.",
   "auth_driver": "http_basic_auth",
   "max_concurrency": 4,
   "max_calls_per_minute": 120,

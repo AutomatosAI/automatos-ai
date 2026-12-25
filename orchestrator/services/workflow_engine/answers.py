@@ -15,7 +15,7 @@ from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, Gr
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun, WorkflowVersion
 from core.services.approval_grants import approval_values, is_authorising
 from core.workspaces.audit import AuditService
-from services.workflow_engine import cards, journal
+from services.workflow_engine import cards, journal, standing
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import ROLES
@@ -119,7 +119,7 @@ def said_yes(db: Session, run: WorkflowRun, card: ApprovalGrant) -> Set[int]:
     if card.details["sort"] != cards.APPROVAL:
         return set()
     others = [one for one in cards.cards_of(db, run, [card.details["step"]]) if one.id != card.id]
-    return {by for one in others if is_authorising(one) and (by := cards.answered_by(one)) is not None}
+    return standing.turned_on_by(db, run.workspace_id, card.details.get("rules") or ()) | {by for one in others if is_authorising(one) and (by := cards.answered_by(one)) is not None}
 
 
 def _open(db: Session, workspace_id: UUID, card_id: int, run_id: Optional[UUID]) -> Tuple[ApprovalGrant, WorkflowRun, People]:
