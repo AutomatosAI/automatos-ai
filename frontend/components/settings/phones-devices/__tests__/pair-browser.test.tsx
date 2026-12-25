@@ -5,8 +5,9 @@
  * a one-time code, like a phone, before the app shows. The token is kept in browser storage and
  * rides every API call through the existing seam (LocalAuthProvider → apiClient's token getter);
  * the theme files proxy gets it from a SameSite=Strict cookie on its own path. A 401
- * device_revoked or device_pairing_required brings the screen back. /go/ stays public (W3's
- * /go/pair). SaaS, and a local install that is off or open, are unchanged.
+ * device_revoked or device_pairing_required brings the screen back. Stateless public paths
+ * (/safe-mode, /verify, /verify/(.*), exact /go/pair) stay open without discovery fetches. SaaS,
+ * and a local install that is off or open, are unchanged.
  *
  * The real apiClient runs over a stubbed fetch, so every refusal travels the real error path
  * (api-client.ts httpErrorOf → lib/api-unauthorized.ts → the gate).
@@ -249,32 +250,66 @@ describe('PRD-266 US-005b — local, paired mode', () => {
 })
 
 describe('PRD-266 US-005b — the public paths', () => {
-  it('names them in one constant: /go/', async () => {
-    const gate = await import('@/components/settings/phones-devices/pair-browser-gate')
-    expect(gate.PAIRING_GATE_PUBLIC_PREFIXES).toEqual(['/go/'])
-    expect(gate.isPairingGatePublicPath('/go/pair')).toBe(true)
-    for (const gated of ['/', '/go', '/gopher', '/settings', '/api/go/pair', null]) {
-      expect(gate.isPairingGatePublicPath(gated)).toBe(false)
-    }
-  })
+  it.each(['/safe-mode', '/verify', '/verify/abc', '/go/pair'])(
+    'renders %s for an unpaired browser without fetching discovery',
+    async (publicPath) => {
+      nav.pathname = publicPath
+      const calls = stubApi({ [DISCOVERY]: discovery(true) })
+      await mountLocal()
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(screen.getByText(APP)).toBeInTheDocument()
+      expect(screen.queryByRole('heading', SCREEN)).toBeNull()
+      expect(calls).toEqual([])
+    },
+  )
 
-  it('renders /go/pair for an unpaired browser, and every other route still shows the gate', async () => {
+  it('keeps /go/pairing and every other non-public route gated for an unpaired browser', async () => {
     stubApi({ [DISCOVERY]: discovery(true) })
     const { Provider, rerender } = await mountLocal()
     await screen.findByRole('heading', SCREEN)
 
-    nav.pathname = '/go/pair'
-    rerender(<Provider><p>{APP}</p></Provider>)
-    expect(screen.getByText(APP)).toBeInTheDocument()
-    expect(screen.queryByRole('heading', SCREEN)).toBeNull()
+    for (const publicPath of ['/safe-mode', '/verify', '/verify/abc', '/go/pair']) {
+      nav.pathname = publicPath
+      rerender(<Provider><p>{APP}</p></Provider>)
+      expect(screen.getByText(APP)).toBeInTheDocument()
+      expect(screen.queryByRole('heading', SCREEN)).toBeNull()
+    }
 
-    for (const path of ['/', '/chat', '/settings', '/go', '/gopher']) {
-      nav.pathname = path
+    for (const gatedPath of ['/go/pairing', '/', '/chat', '/settings', '/go', '/gopher', '/verify-email', '/safe-mode/test', '/api/go/pair', null]) {
+      nav.pathname = gatedPath
       rerender(<Provider><p>{APP}</p></Provider>)
       expect(screen.getByRole('heading', SCREEN)).toBeInTheDocument()
       expect(screen.queryByText(APP)).toBeNull()
     }
   })
+
+  it.each(['/safe-mode', '/go/pair'])(
+    'triggers discovery and enforces pairing when navigating client-side from %s to a gated route',
+    async (startPath) => {
+      nav.pathname = startPath
+      const calls = stubApi({ [DISCOVERY]: discovery(true) })
+      const { Provider, rerender } = await mountLocal()
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+      expect(screen.getByText(APP)).toBeInTheDocument()
+      expect(calls).toEqual([])
+
+      nav.pathname = '/'
+      rerender(<Provider><p>{APP}</p></Provider>)
+
+      expect(await screen.findByRole('heading', SCREEN)).toBeInTheDocument()
+      expect(screen.queryByText(APP)).toBeNull()
+      expect(lastCall(calls, DISCOVERY)).toBeDefined()
+
+      nav.pathname = '/go/pairing'
+      rerender(<Provider><p>{APP}</p></Provider>)
+      expect(screen.getByRole('heading', SCREEN)).toBeInTheDocument()
+      expect(screen.queryByText(APP)).toBeNull()
+    },
+  )
 })
 
 describe('PRD-266 US-005b — SaaS, and local off or open: nothing changes', () => {

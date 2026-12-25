@@ -183,11 +183,11 @@ function followRefusals(setToken: Setter<string | null>, setPairingOn: Setter<bo
 }
 
 /** The pairing gate's state: local edition only; SaaS never needs pairing. */
-export function useBrowserPairing(): BrowserPairing {
+export function useBrowserPairing({ enabled = true }: { readonly enabled?: boolean } = {}): BrowserPairing {
   const [token, setToken] = useState<string | null>(() => (isLocal ? readDeviceToken() : null))
   const [pairingOn, setPairingOn] = useState<boolean | null>(null)
-  useEffect(() => (isLocal ? followRefusals(setToken, setPairingOn) : undefined), [])
-  useEffect(() => (isLocal ? followDiscovery(setToken, setPairingOn) : undefined), [])
+  useEffect(() => (isLocal && enabled ? followRefusals(setToken, setPairingOn) : undefined), [enabled])
+  useEffect(() => (isLocal && enabled ? followDiscovery(setToken, setPairingOn) : undefined), [enabled])
   const keepPairing = useCallback((answer: PairedBrowser) => {
     storeDevicePairing(answer)
     setToken(answer.token)
