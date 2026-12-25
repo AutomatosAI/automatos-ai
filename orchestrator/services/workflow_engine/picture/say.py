@@ -7,7 +7,6 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from config import config
 from services.workflow_engine import words
 from services.workflow_engine.approvals import VALID_FOR
-from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.format import Graph, rules
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
@@ -179,7 +178,7 @@ class Say:
             yield GIVES, f"{how} {words.plain(part)}: {kind_in_words(kind)}"
 
     def _check(self, step: Step) -> Iterator[Tuple[str, str]]:
-        check, given = CATALOGUE[step["check"]], step.get("with", {})
+        check, given = self.catalogue[step["check"]], step.get("with", {})
         yield WHO, "Automatic, with no AI"
         yield DOES, check.in_words({name: self._fill(value) for name, value in given.items()})
         for name, value in given.items():

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional, Tuple
 from uuid import UUID
 
 from services.workflow_engine.format.spec import CheckSpec
@@ -50,7 +50,7 @@ class Check:
 
     A check that changes something also has ``already``: the answer ``do`` would have given if the change is there, or None
     if it surely is not. It raises ``NoAnswer`` or ``CannotTell``. And ``permission`` is the workspace permission the
-    change needs today, when a person makes it by hand.
+    change needs today, when a person makes it by hand. ``gone``: a file names it, and the workspace does not have it any more.
     """
 
     spec: CheckSpec
@@ -60,6 +60,24 @@ class Check:
     already: Optional[Callable[[Call], Awaitable[Optional[Answer]]]] = None
     permission: Optional[str] = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    gone: bool = False
+
+    # What the format asks of a check (``format.spec.CheckSpec``), so that one mapping serves the format and the engine.
+    @property
+    def takes(self) -> Mapping[str, Any]:
+        return self.spec.takes
+
+    @property
+    def gives(self) -> Mapping[str, Any]:
+        return self.spec.gives
+
+    @property
+    def changes(self) -> bool:
+        return self.spec.changes
+
+    @property
+    def reverses(self) -> Tuple[str, ...]:
+        return self.spec.reverses
 
     def in_words(self, given: Mapping[str, str]) -> str:
         """What one call with these inputs does. A file that was saved before the check asked for one of them can still be read."""

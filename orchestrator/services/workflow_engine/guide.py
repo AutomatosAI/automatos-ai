@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent
 from services.workflow_engine.agents import cannot_take_a_step
-from services.workflow_engine.checks import CATALOGUE
+from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format.kinds import said
 
 ACTIVE = "active"
@@ -22,14 +22,14 @@ def _how() -> str:
 
 
 def guide(db: Session, workspace_id: UUID) -> str:
-    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks()}\n\n**Agents:** {_agents(db, workspace_id)}\n"
+    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks(db, workspace_id)}\n\n**Agents:** {_agents(db, workspace_id)}\n"
 
 
-def _checks() -> str:
+def _checks(db: Session, workspace_id: UUID) -> str:
     def parts(kinds) -> str:
         return ", ".join(f"{name} ({said(kind)})" for name, kind in kinds.items())
-    return "\n".join(f"- `{name}`: {check.title}. Takes {parts(check.spec.takes)}. Gives {parts(check.spec.gives)}."
-                     + (" It changes something outside." if check.spec.changes else "") for name, check in CATALOGUE.items())
+    return "\n".join(f"- `{name}`: {check.title}. Takes {parts(check.takes)}. Gives {parts(check.gives)}."
+                     + (" It changes something outside." if check.changes else "") for name, check in checks_here(db, workspace_id).items())
 
 
 def _agents(db: Session, workspace_id: UUID) -> str:

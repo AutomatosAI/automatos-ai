@@ -6,7 +6,7 @@ import json
 import pytest
 
 from services.workflow_engine import tell, views
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.edit import editable
 from services.workflow_engine.picture import draw
@@ -71,8 +71,8 @@ def test_a_skipped_message_is_not_sent(world, notices):
 
 
 def test_the_picture_says_who_and_what_and_that_nobody_waits():
-    body = parse(flow(STEPS), SPECS).body
-    card = draw(body, SPECS)["cards"][1]
+    body = parse(flow(STEPS), CATALOGUE).body
+    card = draw(body, CATALOGUE)["cards"][1]
     assert card["kind"] == "tell"
     assert ["".join(part.get("text") or f"[{part['fact']}]" for part in line["parts"]) for line in card["lines"]] == [
         "Tells all owners and admins", "Risk of [what this run is about]: [risk]", "A message in the app. The run does not wait for anyone to read it"]
@@ -85,4 +85,4 @@ def test_the_picture_says_who_and_what_and_that_nobody_waits():
 ])
 def test_a_wrong_message_is_refused(wrong, says):
     with pytest.raises(BadWorkflow, match=says):
-        parse(flow(f"  - {{id: say, title: Say it, {wrong}}}\n"), SPECS)
+        parse(flow(f"  - {{id: say, title: Say it, {wrong}}}\n"), CATALOGUE)

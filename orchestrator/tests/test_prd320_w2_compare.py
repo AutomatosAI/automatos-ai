@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from services.workflow_engine.checks import SPECS, catalogue
+from services.workflow_engine.checks import CATALOGUE, catalogue
 from services.workflow_engine.checks.base import Check
 from services.workflow_engine.compare import compare, differ, follow, strict
 from services.workflow_engine.compare.strict import Yes
@@ -86,7 +86,7 @@ def checks_with_words(monkeypatch):
 
 
 def body(text):
-    return parse(text, CHECKS).body
+    return parse(text, CATALOGUE).body
 
 
 def changed(*pairs):
@@ -98,7 +98,7 @@ def changed(*pairs):
 
 
 def of(new, old=RELEASE):
-    return compare(body(old), body(new), CHECKS)
+    return compare(body(old), body(new), CATALOGUE)
 
 
 # --- less than before --------------------------------------------------------------------------------------------------------------
@@ -401,7 +401,7 @@ ALONE = flow("""  - {id: close, title: Close it, check: pull.close, with: {repo:
 
 
 def test_a_new_workflow_is_warned_about_what_nobody_approves():
-    assert compare(None, body(ALONE), CHECKS)["warnings"] == ["“Close it” changes something outside, and nobody has to approve it"]
+    assert compare(None, body(ALONE), CATALOGUE)["warnings"] == ["“Close it” changes something outside, and nobody has to approve it"]
 
 
 TWO_FACTS = """  - {id: read, title: Read it, agent: Writer, does: Read, gives: {kind: {one_of: [normal, urgent]}, risk: {one_of: [low, high]}}}
@@ -417,7 +417,7 @@ def test_a_change_that_some_cases_make_with_nobody_s_yes_says_which():
     assert of(new, old)["warnings"] == [
         f"“Close it” changes something outside, and nobody has to approve it{when}",
         f"“Close it” no longer needs an owner or admin, other than the person who started the run, to say yes{when}"]
-    assert compare(None, body(new), CHECKS)["warnings"] == of(new, old)["warnings"][:1]
+    assert compare(None, body(new), CATALOGUE)["warnings"] == of(new, old)["warnings"][:1]
 
 
 def test_a_step_that_was_taken_out_is_first_on_the_list():
@@ -511,14 +511,14 @@ def test_a_rule_with_many_words_is_answered_soon():
     text = flow(f"  - {{id: read, title: Read, agent: Writer, does: Read, gives: {{kind: text}}}}\n{rules}"
                 f"  - {{id: last, title: Last, after: [read], when: {{fact: read.kind, in: [{many}]}}, agent: Writer, does: Go}}\n")
     parsed, began = body(text), time.monotonic()
-    follow(parsed, CHECKS, {})
+    follow(parsed, CATALOGUE, {})
     assert time.monotonic() - began < 1
 
 
 def test_an_approval_that_asks_for_a_crowd_is_refused():
     crowd = ", ".join("{from: [role:admin], count: 20}" for _ in range(6))
     with pytest.raises(BadWorkflow, match="at most 100"):
-        parse(flow(f"  - {{id: agree, title: Agree, approval: [{crowd}]}}\n"), CHECKS)
+        parse(flow(f"  - {{id: agree, title: Agree, approval: [{crowd}]}}\n"), CATALOGUE)
 
 
 def test_the_strictest_way_to_pair_yeses_is_found():
@@ -567,25 +567,25 @@ def test_the_name_the_facts_and_what_a_run_is_about_are_on_the_list():
 
 
 def test_a_new_workflow_has_a_picture_and_nothing_to_compare():
-    found = compare(None, body(RELEASE), CHECKS)
+    found = compare(None, body(RELEASE), CATALOGUE)
     assert found["changes"] == found["warnings"] == [] and len(found["picture"]["cards"]) == 8
 
 
 # --- what if ------------------------------------------------------------------------------------------------------------------------
 
 def test_what_if_asks_only_what_matters_on_the_way():
-    asked, case, ran = follow(body(RELEASE), CHECKS, {"review.risk": "high"})
+    asked, case, ran = follow(body(RELEASE), CATALOGUE, {"review.risk": "high"})
     assert [one.path for one in asked] == ["review.risk"] and case == {"review.risk": "high"} and "security" in ran
-    _, case, ran = follow(body(RELEASE), CHECKS, {})
+    _, case, ran = follow(body(RELEASE), CATALOGUE, {})
     assert case == {"review.risk": "low"} and "security" not in ran and "switch" in ran
     with pytest.raises(WrongType):
-        follow(body(RELEASE), CHECKS, {"review.risk": "medium"})
+        follow(body(RELEASE), CATALOGUE, {"review.risk": "medium"})
 
 
 def test_a_number_is_tried_on_each_side_of_every_line():
     text = RELEASE.replace("gives: {risk: {one_of: [low, high]}}", "gives: {risk: number}").replace(
         "when: {fact: review.risk, in: [high]}", "when: {any: [{fact: review.risk, over: 2}, {fact: review.risk, under: 1.5}]}")
-    asked, _, _ = follow(body(text), CHECKS, {})
+    asked, _, _ = follow(body(text), CATALOGUE, {})
     assert asked[0].values == [0.5, 1.5, 1.75, 2, 3]
 
 
@@ -609,7 +609,7 @@ def test_the_path_shown_is_the_path_a_run_takes(world, risk, size, sure):
         world.later = timedelta(seconds=seconds)
         if world.go(run).state == "finished":
             break
-    _, _, ran = follow(parse(flow(PATHS), SPECS).body, SPECS, {"ask.risk": risk, "ask.size": size, "ask.sure": sure})
+    _, _, ran = follow(parse(flow(PATHS), CATALOGUE).body, CATALOGUE, {"ask.risk": risk, "ask.size": size, "ask.sure": sure})
     assert {one for one, state in world.steps(run).items() if state == "done"} == ran
 
 

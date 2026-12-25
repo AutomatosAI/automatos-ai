@@ -17,7 +17,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.workflow_engine import examples, start, store, views
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.spec import MAX_BYTES
 from services.workflow_engine.picture import draw
@@ -80,19 +80,21 @@ def create_workflow(
 
 
 @router.post("/picture", dependencies=[READ])
-def draw_a_file(body: File):
+def draw_a_file(body: File, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
     """The picture of a file that is not saved, or what is wrong with it and on which line."""
+    checks = checks_here(db, ctx.workspace_id)
     try:
-        return {"picture": draw(parse(body.source, SPECS).body, SPECS), "problem": None}
+        return {"picture": draw(parse(body.source, checks).body, checks), "problem": None}
     except BadWorkflow as problem:
         return {"picture": None, "problem": {"message": problem.message, "line": problem.line}}
 
 
 @router.post("/path", dependencies=[READ])
-def follow_a_case(body: Case):
+def follow_a_case(body: Case, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
     """What if: the steps that run when the rules see these values, and the questions that matter on the way."""
+    checks = checks_here(db, ctx.workspace_id)
     with said_plainly():
-        return views.path(parse(body.source, SPECS).body, body.given)
+        return views.path(parse(body.source, checks).body, checks, body.given)
 
 
 @router.post("/load", dependencies=[CREATE, UPDATE])

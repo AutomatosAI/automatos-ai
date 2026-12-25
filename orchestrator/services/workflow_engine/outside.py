@@ -17,13 +17,13 @@ from config import config
 from core.models.approval_grants import GrantStatus
 from core.models.workflow_definitions import OPEN_STATES
 from services.workflow_engine import approvals, cards, changed, journal, words
-from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.checks.base import Call, CannotTell, Check, CheckFailed, NoAnswer
+from services.workflow_engine.checks.here import GONE
 from services.workflow_engine.format import rules
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import ROLES, Step
 from services.workflow_engine.format.values import look_up, seconds
-from services.workflow_engine.moving import Claim, Moving
+from services.workflow_engine.moving import Claim, Moving, StepFailed
 from services.workflow_engine.people import person_in
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,9 @@ class Outcome:
 # --- before the call: the run's row is locked --------------------------------------------------------------------------
 
 def go(moving: Moving, step: Step) -> None:
-    entry, check = moving.entry(step["id"]), CATALOGUE[step["check"]]
+    entry, check = moving.entry(step["id"]), moving.checks[step["check"]]
+    if check.gone and not entry.get("unsettled"):
+        raise StepFailed(GONE.format(name=step["check"]))
     if entry.get("asked") and not _admins_answered(moving, step):
         return
     entry = moving.entry(step["id"])
@@ -71,7 +73,7 @@ def settle(moving: Moving) -> None:
         if entry.get("unsettled") and entry.get("state") not in journal.OVER:
             due = journal.moment((entry.get("call") or {}).get("until") or entry.get("again_at"))
             if due is None or moving.now >= due:
-                _claim(moving, moving.step(step_id), CATALOGUE[moving.step(step_id)["check"]], entry, only_ask=True)
+                _claim(moving, moving.step(step_id), moving.checks[moving.step(step_id)["check"]], entry, only_ask=True)
 
 
 def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *, only_ask: bool = False) -> None:
@@ -83,13 +85,13 @@ def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *
                  stuck=None, again_at=None, did_not_happen=None, call={"token": token, "until": until.isoformat(), "started": now.isoformat(),
                                                   "inputs": dict(call.inputs)})
     moving.looks.append(until)
-    moving.claims.append(Claim(moving.run.id, step["check"], token, call, only_ask, bool(entry.get("did_not_happen"))))
+    moving.claims.append(Claim(moving.run.id, check, token, call, only_ask, bool(entry.get("did_not_happen"))))
 
 
 # --- the call: no lock, no transaction ----------------------------------------------------------------------------------
 
 async def make(claim: Claim) -> Outcome:
-    check = CATALOGUE[claim.check]
+    check = claim.check
     try:
         check.has_what_it_needs(claim.call.inputs)
         async with asyncio.timeout(check.timeout_seconds):
@@ -109,7 +111,7 @@ async def make(claim: Claim) -> Outcome:
     except TimeoutError:
         return Outcome(NO_ANSWER, error=f"No answer in {check.timeout_seconds:g} seconds")
     except Exception:  # noqa: BLE001 -- a fault in one check is that step's error, with its trace in the log
-        logger.exception("[workflows] %s broke in step %s of run %s", claim.check, claim.call.step, claim.run_id)
+        logger.exception("[workflows] %s broke in step %s of run %s", check.title, claim.call.step, claim.run_id)
         return Outcome(NO_ANSWER, error=f"{check.title} broke. The server's log says why")
 
 
@@ -136,7 +138,7 @@ def record(moving: Moving, claim: Claim, outcome: Outcome) -> bool:
     if (entry.get("call") or {}).get("token") != claim.token:
         logger.warning("[workflows] a late answer for step %s of run %s was dropped", step_id, claim.run_id)
         return False
-    step, check = moving.step(step_id), CATALOGUE[claim.check]
+    step, check = moving.step(step_id), claim.check
     moving.write(step_id, call=None, last_call={"started": entry["call"]["started"], "inputs": entry["call"]["inputs"]})
     if outcome.how == ANSWERED:
         _answered(moving, step, check, dict(outcome.gave or {}))

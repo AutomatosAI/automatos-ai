@@ -12,7 +12,7 @@ from sqlalchemy import inspect
 
 from core.models.workflow_definitions import WorkflowDraft
 from services.workflow_engine import drafts, examples, store, views
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.edit import CannotEdit, change, editable
 from services.workflow_engine.format.errors import WrongType
@@ -163,7 +163,7 @@ OTHER = {"title": "Something: “else”, #1 - yes", "number": 7, "length": "45m
 
 def every_edit():
     for name, source in FILES.items():
-        for some in editable(parse(source, SPECS).body).values():
+        for some in editable(parse(source, CATALOGUE).body).values():
             for one in some:
                 yield pytest.param(source, one, id=f"{name} {'.'.join(map(str, one['path']))}")
 
@@ -175,7 +175,7 @@ def test_an_edit_changes_that_value_and_no_other_letter(source, one):
     end = next(n for n, (a, b) in enumerate(zip(reversed(source), reversed(new))) if a != b)
     was = source[start:len(source) - end]
     assert "\n" not in was and "#" not in was and len(was) <= len(str(one["value"])) + 2
-    at = parse(new, SPECS).body
+    at = parse(new, CATALOGUE).body
     for key in one["path"]:
         at = at[key]
     assert at == OTHER[one["kind"]]
@@ -202,7 +202,7 @@ def test_quotes_comments_and_odd_spacing_stay():
     assert change(ODD, ("steps", 0, "wait", "for"), "2h") == ODD.replace("1h", "2h")
     assert change(ODD, ("steps", 1, "wait", "until"), "2031-01-01T00:00:00Z") == ODD.replace("2030", "2031")
     plain = change(ODD.replace("'Pat''s way'", "Mine"), ("title",), "true")
-    assert 'title: "true"' in plain and parse(plain, SPECS).body["title"] == "true"
+    assert 'title: "true"' in plain and parse(plain, CATALOGUE).body["title"] == "true"
 
 
 def test_what_the_picture_does_not_offer_is_not_changed():

@@ -17,7 +17,7 @@ from core.models.workflow_definitions import (
     DRAFT_OPEN, DRAFT_REPLACED, DRAFT_SAVED, DRAFT_THROWN_AWAY, WorkflowDefinition, WorkflowDraft, WorkflowVersion,
 )
 from services.workflow_engine import store
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 
 MOST_OPEN = 200
@@ -44,7 +44,7 @@ def make(
     based_on: Optional[int] = None, note: Optional[str] = None, replaces: Optional[UUID] = None,
 ) -> WorkflowDraft:
     """Keep ``source``, once it is a good file. ``BadWorkflow`` has the line and the reason, for whoever wrote it."""
-    parsed = parse(source, SPECS)
+    parsed = parse(source, checks_here(db, workspace_id))
     before = _open(db, workspace_id, replaces) if replaces is not None else None
     if before is not None:
         definition_id, based_on = before.definition_id, before.based_on

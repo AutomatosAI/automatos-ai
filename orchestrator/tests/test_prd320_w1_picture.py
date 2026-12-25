@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from services.workflow_engine import examples, store
-from services.workflow_engine.checks import SPECS, catalogue
+from services.workflow_engine.checks import CATALOGUE, catalogue
 from services.workflow_engine.checks.base import Check
 from services.workflow_engine.format import CheckSpec, parse
 from services.workflow_engine.format.errors import Fault
@@ -25,7 +25,6 @@ def a_check_that_measures(outside_system, monkeypatch):
     spec = CheckSpec(takes={"repo": "text", "number": "number"}, gives={
         "tests": {"one_of": ["passed", "failed", "running"]}, "commit": "text", "size": "number"})
     monkeypatch.setitem(catalogue._CHECKS, "test.size", Check(spec, "Measure it", "Measure {repo}", outside_system.read))
-    monkeypatch.setitem(catalogue._SPECS, "test.size", spec)
 
 EXAMPLES = sorted((Path(store.__file__).parent / "examples").glob("*.yaml"))
 EVERYTHING = """name: everything
@@ -59,7 +58,7 @@ def words_of(picture):
 
 def seen(body):
     """What a person sees: the words, which card has them, and the arrows. Not the ids."""
-    picture = draw(body, SPECS)
+    picture = draw(body, CATALOGUE)
     number = {card["id"]: at for at, card in enumerate(picture["cards"])}
     return json.dumps([words_of(picture), sorted([number[one["from"]], number[one["to"]]] for one in picture["arrows"])])
 
@@ -84,7 +83,7 @@ def others(value, body):
     facts = ["${%s}" % name for name in body["facts"]] + ["${read.commit}", "${tests.commit}", "${release.saw}"]
     roles = ["role:owner", "role:admin", "role:editor", "role:viewer", "person:sam@example.com"]
     return [value + "x", "9h", "running", "passed", "text", "number", "yes/no", "time", "Writer", "2031-05-05T00:00:00Z", *facts, *roles,
-            *body["facts"], *SPECS]
+            *body["facts"], *CATALOGUE]
 
 
 def put(body, path, value):
@@ -115,7 +114,7 @@ def still_good(body):
     """``body`` when a file could say it. What ``parse`` checks, without writing and reading thousands of files."""
     try:
         check_shape(body)
-        check_meaning(body, SPECS)
+        check_meaning(body, CATALOGUE)
     except Fault:
         return None
     return body
@@ -134,7 +133,7 @@ def does_the_same(path, value):
 @pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING],
                          ids=[*(path.stem for path in EXAMPLES), "everything"])
 def test_every_change_that_alters_what_a_file_does_alters_its_picture(outside_system, source):
-    body = parse(source, SPECS).body
+    body = parse(source, CATALOGUE).body
     was, tried = seen(body), 0
     for path, value in leaves(body):
         for other in others(value, body):
@@ -155,13 +154,13 @@ def test_every_change_that_alters_what_a_file_does_alters_its_picture(outside_sy
 
 @pytest.mark.parametrize("source", [*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING])
 def test_no_card_shows_what_only_a_file_has(outside_system, source):
-    said = "\n".join(words_of(draw(parse(source, SPECS).body, SPECS)))
-    for never in ("${", "role:", "person:", "\x02", *SPECS):
+    said = "\n".join(words_of(draw(parse(source, CATALOGUE).body, CATALOGUE)))
+    for never in ("${", "role:", "person:", "\x02", *CATALOGUE):
         assert never not in said
 
 
 def test_each_step_a_person_does_says_whether_it_changes_something_outside(outside_system):
-    picture = draw(parse(EVERYTHING, SPECS).body, SPECS)
+    picture = draw(parse(EVERYTHING, CATALOGUE).body, CATALOGUE)
     said = {card["id"]: words for card in picture["cards"] for words in ["\n".join(
         "".join(part.get("text", "") for part in line["parts"]) for line in card["lines"])]}
     assert "Changes nothing outside this workspace" in said["check"]
@@ -172,8 +171,8 @@ def test_each_step_a_person_does_says_whether_it_changes_something_outside(outsi
 
 
 def test_a_fact_is_told_apart_from_text_that_looks_like_one(outside_system):
-    body = parse(EVERYTHING.replace('does: "Tell ${repo}"', 'does: "Tell [repo] \\x02repo\\x03"'), SPECS).body
-    tell = next(card for card in draw(body, SPECS)["cards"] if card["id"] == "tell")
+    body = parse(EVERYTHING.replace('does: "Tell ${repo}"', 'does: "Tell [repo] \\x02repo\\x03"'), CATALOGUE).body
+    tell = next(card for card in draw(body, CATALOGUE)["cards"] if card["id"] == "tell")
     assert {"text": "Tell [repo] repo"} in [line["parts"][0] for line in tell["lines"]]
 
 
@@ -182,14 +181,14 @@ def test_two_answers_with_one_name_say_which_step_they_are_from(outside_system):
     both = one.replace("  - {id: post", '  - {id: too, title: Too, after: [check], people: [role:viewer], does: "See ${again.commit}"}\n'
                        '  - {id: again, title: Read again, check: test.size, with: {repo: "${repo}", number: 1}}\n  - {id: post')
     both = both.replace("after: [check], people: [role:viewer], does: \"See ${again", "after: [check, again], people: [role:viewer], does: \"See ${again")
-    assert "See [commit]" in words_of(draw(parse(one, SPECS).body, SPECS))
-    said = words_of(draw(parse(both, SPECS).body, SPECS))
+    assert "See [commit]" in words_of(draw(parse(one, CATALOGUE).body, CATALOGUE))
+    said = words_of(draw(parse(both, CATALOGUE).body, CATALOGUE))
     assert "See [commit (from “Read it”)]" in said and "See [commit (from “Read again”)]" in said
 
 
 def test_every_card_is_below_what_it_waits_for_and_no_two_share_a_place(outside_system):
     for source in (*(path.read_text("utf-8") for path in EXAMPLES), EVERYTHING):
-        picture = draw(parse(source, SPECS).body, SPECS)
+        picture = draw(parse(source, CATALOGUE).body, CATALOGUE)
         row = {card["id"]: card["place"]["row"] for card in picture["cards"]}
         places = [(at["row"], at["column"]) for at in [card["place"] for card in picture["cards"]]
                   + [spot for arrow in picture["arrows"] for spot in arrow["through"]]]
@@ -207,6 +206,6 @@ def test_a_change_that_only_some_cases_need_a_yes_for_says_so(outside_system):
   - {id: agree, title: Agree, after: [read], when: {fact: read.risk, in: [high]}, approval: [{from: [role:admin]}]}
   - {id: post, title: Post it, after: [read, agree], people: [role:editor], does: Post it., changes: true, without_approval: true}
 """)
-    card, = (card for card in draw(parse(source, SPECS).body, SPECS)["cards"] if card["id"] == "post")
+    card, = (card for card in draw(parse(source, CATALOGUE).body, CATALOGUE)["cards"] if card["id"] == "post")
     said = "".join(part["text"] for part in card["lines"][-1]["parts"])
     assert said == "Changes something outside, and in some cases nobody has to approve it. Just before, “Agree” must still hold, unless skipped"

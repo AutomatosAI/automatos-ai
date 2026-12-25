@@ -17,10 +17,10 @@ from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
 from services.workflow_engine import cards, changed, control, drafts, journal, people, store, words
 from services.workflow_engine.answers import said_yes
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
 from services.workflow_engine.format.edit import editable
-from services.workflow_engine.format.spec import ROLES, Body
+from services.workflow_engine.format.spec import ROLES, Body, Catalogue
 from services.workflow_engine.format.values import in_text
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import People
@@ -54,7 +54,7 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
     body = store.body_of(shown)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
-        "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, SPECS),
+        "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, checks_to_read(db, workspace_id)),
         "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest} for one in every],
@@ -86,14 +86,14 @@ def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> View:
         **draft_row(found), "source": found.source, "made_for": made_for, "closed": drafts.why_closed(found),
         "replaced_by": str(found.replaced_by) if found.replaced_by else None, "saved_version": found.saved_version,
         "out_of_date": latest if found.state == DRAFT_OPEN and found.based_on and latest != found.based_on else None,
-        "edits": editable(body) if found.state == DRAFT_OPEN else {}, **compare(old, body, SPECS),
+        "edits": editable(body) if found.state == DRAFT_OPEN else {}, **compare(old, body, checks_to_read(db, workspace_id)),
     }
 
 
-def path(body: Body, given: Mapping[str, Any]) -> View:
+def path(body: Body, checks: Catalogue, given: Mapping[str, Any]) -> View:
     """The way that a case takes. Each question has the values that are worth trying, and the one that was taken."""
-    say = Say(body, SPECS)
-    questions, case, ran = follow(body, SPECS, given)
+    say = Say(body, checks)
+    questions, case, ran = follow(body, checks, given)
     return {"ran": [step["id"] for step in body["steps"] if step["id"] in ran],
             "questions": [{"path": one.path, "label": say.name(one.path), "values": [{"value": value, "says": in_text(value)} for value in one.values],
                            "taken": case[one.path]} for one in questions]}
@@ -157,7 +157,7 @@ class _Run:
         run, facts = self.run, self.moving.body["facts"]
         return {
             **run_row(run), "latest_version": latest_version, "mission_id": str(run.mission_id) if run.mission_id else None,
-            "started_by": self._name(run.started_by), "picture": draw(self.moving.body, SPECS),
+            "started_by": self._name(run.started_by), "picture": draw(self.moving.body, self.moving.checks),
             "facts": [{"label": words.plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
             "cards": self._open_cards(), "changed": changed.listed(self.moving),
@@ -197,7 +197,7 @@ class _Run:
     def _as_written(self, one: str, parts: Mapping[str, Any]) -> List[Tuple[str, Any]]:
         """``parts`` in the order that the file, or the check, names them. The database keeps none."""
         step = self.moving.step(one)
-        order = list(SPECS[step["check"]].gives if "check" in step else step.get("gives", ()))
+        order = list(self.moving.checks[step["check"]].gives if "check" in step else step.get("gives", ()))
         return sorted(parts.items(), key=lambda part: order.index(part[0]) if part[0] in order else len(order))
 
     def _yes(self, yes: Mapping[str, Any]) -> View:

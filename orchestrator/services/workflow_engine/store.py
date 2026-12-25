@@ -14,10 +14,10 @@ from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
 from core.workspaces.audit import AuditService
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, Parsed, parse
 from services.workflow_engine.format.reader import read
-from services.workflow_engine.format.spec import Body
+from services.workflow_engine.format.spec import Body, Catalogue
 
 NEW, CHANGED, SAME, ONLY_HERE = "new", "changed", "same", "only here"
 
@@ -95,7 +95,7 @@ def create(
     db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, **details: Any,
 ) -> WorkflowVersion:
     """Save a new workflow as its version 1. ``details`` go on the audit row."""
-    parsed = parse(source, SPECS)
+    parsed = parse(source, checks_here(db, workspace_id))
     name_is_free(db, workspace_id, parsed.body["name"])
     found = WorkflowDefinition(workspace_id=workspace_id, name=parsed.body["name"], title=parsed.body["title"], latest_version=0)
     db.add(found)
@@ -108,7 +108,7 @@ def save(
     note: Optional[str] = None, **details: Any,
 ) -> WorkflowVersion:
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
-    parsed = parse(source, SPECS)
+    parsed = parse(source, checks_here(db, workspace_id))
     found = definition(db, workspace_id, definition_id, lock=True)
     if parsed.body["name"] != found.name:
         raise BadWorkflow(f"this workflow is called {found.name}. A file with another name is another workflow", 1)
@@ -140,7 +140,7 @@ def load(
     """Make the saved workflows match ``files``: ``(whether every file is good, what happens to each)``.
 
     One bad file, and nothing is saved. A workflow with no file is named and left alone, never archived."""
-    good, results = _read_all(files)
+    good, results = _read_all(files, checks_here(db, workspace_id))
     if any(one.error for one in results):
         return False, results
     here = {one.name: one for one in db.query(WorkflowDefinition).filter(
@@ -151,13 +151,13 @@ def load(
     return True, done + left
 
 
-def _read_all(files: Sequence[Tuple[str, str]]) -> Tuple[List[Tuple[str, Parsed]], List[FileResult]]:
+def _read_all(files: Sequence[Tuple[str, str]], checks: Catalogue) -> Tuple[List[Tuple[str, Parsed]], List[FileResult]]:
     good: List[Tuple[str, Parsed]] = []
     results: List[FileResult] = []
     taken: Dict[str, str] = {}
     for path, source in files:
         try:
-            one = parse(source, SPECS)
+            one = parse(source, checks)
         except BadWorkflow as problem:
             results.append(FileResult(path, None, "refused", error=problem.message, line=problem.line))
             continue

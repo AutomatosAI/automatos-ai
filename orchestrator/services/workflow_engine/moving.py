@@ -15,8 +15,8 @@ from core.models.orchestration import OrchestrationRun
 from core.models.workflow_definitions import WorkflowRun
 from services.push.recipients import roles_by_person
 from services.workflow_engine import cards, journal
-from services.workflow_engine.checks.base import Call
-from services.workflow_engine.format.graph import Graph
+from services.workflow_engine.checks import Call, Check, checks_to_read
+from services.workflow_engine.format.graph import Graph, changes
 from services.workflow_engine.format.spec import Body, Step
 from services.workflow_engine.format.values import fill
 
@@ -34,7 +34,7 @@ class Claim:
     """An outside call that this process, and no other, may make now."""
 
     run_id: UUID
-    check: str
+    check: Check
     token: str
     call: Call
     # Only find out whether an earlier try made the change. It makes none.
@@ -66,6 +66,11 @@ class Moving:
         return Graph(self.body)
 
     @cached_property
+    def checks(self) -> Mapping[str, Check]:
+        """What the workspace can call now. A check that is gone says so."""
+        return checks_to_read(self.db, self.run.workspace_id)
+
+    @cached_property
     def roles(self) -> Dict[int, Set[str]]:
         """Everyone in the workspace today, and their roles."""
         return roles_by_person(self.db, self.run.workspace_id, None)
@@ -75,6 +80,10 @@ class Moving:
 
     def entry(self, step_id: str) -> journal.Entry:
         return journal.entry(self.run, step_id)
+
+    def changes(self, step: Step) -> bool:
+        """Whether it changes something outside this workspace."""
+        return changes(step, self.checks)
 
     def state(self, step_id: str) -> Optional[str]:
         return self.entry(step_id).get("state")

@@ -12,9 +12,7 @@ from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
 from services.workflow_engine import cards, journal, people, words
-from services.workflow_engine.checks import CATALOGUE, SPECS
 from services.workflow_engine.format import kinds
-from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import REF, ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
@@ -160,7 +158,7 @@ def covers(moving: Moving, approval: str) -> List[Dict[str, Any]]:
 def _resting_on(moving: Moving, approval: str) -> List[str]:
     graph = moving.graph
     return [one for one in graph.order
-            if approval in graph.before(one) and changes(graph.steps[one], SPECS) and "undoes" not in graph.steps[one]]
+            if approval in graph.before(one) and moving.changes(graph.steps[one]) and "undoes" not in graph.steps[one]]
 
 
 def what(moving: Moving, step: Step) -> Dict[str, Any]:
@@ -171,7 +169,7 @@ def what(moving: Moving, step: Step) -> Dict[str, Any]:
         does = REF.sub(lambda found: f"[{words.path_in_words(found.group(1))}]", step["does"])
         return {"step": step["id"], "says": step["title"], "does": does, "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
     inputs = moving.filled(step.get("with", {}))
-    says = CATALOGUE[step["check"]].in_words({name: in_text(value) for name, value in inputs.items()})
+    says = moving.checks[step["check"]].in_words({name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}
 
 
@@ -250,14 +248,14 @@ def _windows_open(moving: Moving, step_id: str) -> None:
 def _behind(moving: Moving, step_id: str, kind: str) -> List[str]:
     graph = moving.graph
     ran = [one for one in graph.order if moving.state(one) != journal.OFF]
-    return graph.resting_on(step_id, kind, ran, [one for one in ran if changes(graph.steps[one], SPECS) and moving.state(one) == journal.DONE])
+    return graph.resting_on(step_id, kind, ran, [one for one in ran if moving.changes(graph.steps[one]) and moving.state(one) == journal.DONE])
 
 
 # --- whose permission it is (rule 7) ----------------------------------------------------------------------------------
 
 def acts_for(moving: Moving, step: Step) -> Optional[int]:
     """The person whose permission this change is made with."""
-    check = CATALOGUE[step["check"]]
+    check = moving.checks[step["check"]]
     if check.permission is None:
         return None
     if "undoes" in step:
@@ -276,7 +274,7 @@ def _somebody_may(moving: Moving, last: str, step: Step) -> bool:
     """Someone who said yes may make this change themselves. If nobody may, one more yes is asked for."""
     if "check" not in step or acts_for(moving, step) is not None:
         return True
-    approval, permission = moving.step(last), str(CATALOGUE[step["check"]].permission)
+    approval, permission = moving.step(last), str(moving.checks[step["check"]].permission)
     role = next(one for one in reversed(ROLES) if workspace_has_permission(one, permission))
     asker_may = any(one.get("requester_may_approve") for one in approval["approval"])
     card = _open(moving, approval, Slot(cards.PERMISSION, 0, (f"role:{role}",), asker_may, permission))

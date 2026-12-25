@@ -259,7 +259,6 @@ def outside_system(monkeypatch: pytest.MonkeyPatch) -> Outside:
     there = Outside(answers=[PASSED])
     for name, check in checks(there).items():
         monkeypatch.setitem(catalogue._CHECKS, name, check)
-        monkeypatch.setitem(catalogue._SPECS, name, check.spec)
     return there
 
 

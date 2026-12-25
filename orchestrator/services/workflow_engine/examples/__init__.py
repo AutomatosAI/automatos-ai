@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.format import parse
 
 # The one we use ourselves comes first.
@@ -20,7 +20,7 @@ def offered() -> Tuple[Dict[str, Any], ...]:
 
 def _one(name: str) -> Dict[str, Any]:
     source = (Path(__file__).parent / f"{name}.yaml").read_text(encoding="utf-8")
-    body = parse(source, SPECS).body
+    body = parse(source, CATALOGUE).body
     return {
         "name": name, "title": body["title"], "for": source.splitlines()[0].lstrip("# "), "source": source,
         "agents": list(dict.fromkeys(step["agent"] for step in body["steps"] if "agent" in step)),

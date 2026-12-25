@@ -8,8 +8,6 @@ from typing import Optional
 
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from services.workflow_engine import approvals, cards, changed, people, words
-from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.spec import ROLES, Step
 from services.workflow_engine.moving import Moving
 
@@ -25,12 +23,12 @@ def go(moving: Moving, step: Step) -> None:
         _did(moving, step, card)
     elif cards.is_open(card):
         _still_open(moving, step, card)
-    elif not changes(step, SPECS) or approvals.cleared(moving, step):
+    elif not moving.changes(step) or approvals.cleared(moving, step):
         _wait_for(moving, step, _ask(moving, step))
 
 
 def _ask(moving: Moving, step: Step) -> ApprovalGrant:
-    if changes(step, SPECS):
+    if moving.changes(step):
         moving.write(step["id"], rests_on=approvals.rests_on(moving, step))
     moving.write(step["id"], began=moving.entry(step["id"]).get("began") or moving.now.isoformat())
     return moving.ask(step, cards.WORK, step["people"], does=moving.filled(step["does"]), gives=step.get("gives", {}),
@@ -38,7 +36,7 @@ def _ask(moving: Moving, step: Step) -> ApprovalGrant:
 
 
 def _still_open(moving: Moving, step: Step, card: ApprovalGrant) -> None:
-    gone = approvals.lapsed(moving, step) if changes(step, SPECS) and card.details["sort"] == cards.WORK else None
+    gone = approvals.lapsed(moving, step) if moving.changes(step) and card.details["sort"] == cards.WORK else None
     _wait_for(moving, step, card if gone is None else _was_it_done(moving, step, card, gone))
 
 
@@ -57,7 +55,7 @@ def _wait_for(moving: Moving, step: Step, card: ApprovalGrant) -> None:
 
 def _did(moving: Moving, step: Step, card: ApprovalGrant) -> None:
     by: Optional[int] = people.person_in(card.granted_by)
-    if changes(step, SPECS):
+    if moving.changes(step):
         changed.made(moving, step, by=by, gave=card.details.get("gave", {}), said_by_a_person=True)
         moving.looks.append(moving.now)  # an approval that was asked for again meanwhile has nothing left to hold up
     moving.done(step["id"], {**card.details.get("gave", {}), "by": people.name_of(moving.db, by)}, said_by=by)

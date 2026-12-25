@@ -17,7 +17,7 @@ from modules.policy.roles import workspace_has_permission
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.execution.workflow_card import CARD_KEY, DRAFT, START
 from services.workflow_engine import drafts, store, views
-from services.workflow_engine.checks import SPECS
+from services.workflow_engine.checks import checks_here, checks_to_read
 from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, WrongType, parse
 from services.workflow_engine.format.kinds import fit
@@ -128,8 +128,9 @@ async def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
     draft_id, is_new, both = str(made.id), made.definition_id is None, views.before_and_after(db, made)
     # The comparison can take a moment, so other turns go on meanwhile. The commit is first: a lock that is held here would hold
     # up the next draft on this same event loop, and then nothing could go on to let go of it.
+    checks = checks_to_read(db, workspace_id, at_once=True)
     db.commit()
-    shown = await asyncio.to_thread(compare, *both, SPECS)
+    shown = await asyncio.to_thread(compare, *both, checks)
     return {
         "draft_id": draft_id, "warnings": shown["warnings"],
         "changes": "It is a new workflow" if is_new else [_in_a_line(one) for one in shown["changes"]] or "Only comments or the layout of the file",
@@ -171,7 +172,7 @@ async def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
     values = params.get("values") or {}
     if not isinstance(values, Mapping):
         raise Refused("values is a list of names and values, such as {\"review.risk\": \"high\"}.")
-    way = await asyncio.to_thread(views.path, body, values)
+    way = await asyncio.to_thread(views.path, body, checks_to_read(db, workspace_id, at_once=True), values)
     titles: Dict[str, str] = {step["id"]: step["title"] for step in body["steps"]}
     asked = {one["path"] for one in way["questions"]}
     unknown: List[str] = [name for name in values if name not in asked]
@@ -185,7 +186,7 @@ async def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
 
 async def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
     workflow = _which(db, workspace_id, params.get("workflow_id"))
-    wanted = parse(store.version(db, workflow).source, SPECS).body["facts"]
+    wanted = parse(store.version(db, workflow).source, checks_here(db, workspace_id)).body["facts"]
     given = params.get("facts") or {}
     if not isinstance(given, Mapping) or (unknown := [name for name in given if name not in wanted]):
         raise Refused(f"The facts of {workflow.title} are {', '.join(wanted) or 'none'}. It has no {', '.join(unknown)}."

@@ -164,7 +164,6 @@ def test_a_check_that_starts_to_change_things_needs_a_yes_in_a_run_already_under
                       "  - {id: look, title: Look, after: [rest], check: test.read, with: {repo: \"${repo}\", number: \"${pull}\"}}\n")
     world.go(run)
     monkeypatch.setitem(catalogue._CHECKS, "test.read", catalogue._CHECKS["test.merge"])
-    monkeypatch.setitem(catalogue._SPECS, "test.read", catalogue._SPECS["test.merge"])
     world.later = timedelta(hours=2)
     assert "nobody has to approve it" in world.go(run).outcome and world.outside.asked == []
 

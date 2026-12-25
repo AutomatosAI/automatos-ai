@@ -9,8 +9,6 @@ from typing import Any, List, Optional
 from core.models.approval_grants import GrantStatus
 from core.workspaces.audit import AuditService
 from services.workflow_engine import approvals, cards, journal, words
-from services.workflow_engine.checks import SPECS
-from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.format.values import in_text
 from services.workflow_engine.marks import resource
@@ -53,7 +51,7 @@ def may_have_begun(moving: Moving, step: Step) -> bool:
 
 def listed(moving: Moving) -> List[str]:
     """What a stop does not undo: each change that was made outside, may have been made, or is being made by somebody now."""
-    return [said for one in moving.graph.order if changes(moving.step(one), SPECS) and (said := _said(moving, moving.step(one)))]
+    return [said for one in moving.graph.order if moving.changes(moving.step(one)) and (said := _said(moving, moving.step(one)))]
 
 
 def _said(moving: Moving, step: Step) -> Optional[str]:
