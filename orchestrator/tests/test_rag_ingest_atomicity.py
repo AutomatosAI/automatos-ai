@@ -96,23 +96,26 @@ if "magic" not in sys.modules:
     _magic.from_file = lambda *a, **k: "text/plain"
     sys.modules["magic"] = _magic
 
+import importlib.util  # noqa: E402
+
 # pytesseract / PIL are pulled by the multimodal processors which
 # manager.py reaches only at *call* time — but ``modules.rag.__init__`` does
-# top-level eager imports, so stubbing here is the simplest unblock. (pandas
-# was stubbed here too until PRD-262 US-025: the processors no longer use it.)
+# top-level eager imports, so stubbing here is the simplest unblock when
+# Pillow is not installed. Never shadow a real Pillow installation in
+# sys.modules, or later tests in the same shard fail on PIL.Image / PIL.ImageCms.
 sys.modules.setdefault("pytesseract", types.ModuleType("pytesseract"))
 
-# Pillow itself where it is installed: a stand-in put in sys.modules here, at collection, stays for
-# every test file in the same process, and the ones that draw images need the real package.
-try:
-    import PIL.Image  # noqa: F401
-except ImportError:
+_LEAKED_PARENT_STUBS: dict[str, types.ModuleType] = {}
+
+if "PIL" not in sys.modules and importlib.util.find_spec("PIL") is None:
     _pil = types.ModuleType("PIL")
     _pil_img = types.ModuleType("PIL.Image")
     _pil_img.Image = type("Image", (), {})  # type-annotation marker
     _pil.Image = _pil_img
     sys.modules["PIL"] = _pil
     sys.modules["PIL.Image"] = _pil_img
+    _LEAKED_PARENT_STUBS["PIL"] = _pil
+    _LEAKED_PARENT_STUBS["PIL.Image"] = _pil_img
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +130,6 @@ except ImportError:
 # Record the path-only parent stubs we create so ``teardown_module`` can drop
 # them again — a leaked bare ``modules`` stub has no ``tools`` attribute and
 # breaks later siblings' ``monkeypatch.setattr("modules.tools.…")`` walks.
-_LEAKED_PARENT_STUBS = {}
 for _pkg in ("modules", "modules.rag", "modules.rag.ingestion"):
     if _pkg not in sys.modules:
         _stub = types.ModuleType(_pkg)
@@ -161,8 +163,6 @@ _mm_stub.MultimodalDocumentProcessor = MagicMock
 sys.modules.setdefault("modules.rag.ingestion.multimodal", _mm_stub)
 _LEAKED_PARENT_STUBS["modules.rag.chunking.semantic_chunker"] = _sc_stub
 _LEAKED_PARENT_STUBS["modules.rag.ingestion.multimodal"] = _mm_stub
-
-import importlib.util  # noqa: E402
 
 _manager_path = ORCH_ROOT / "modules" / "rag" / "ingestion" / "manager.py"
 _spec = importlib.util.spec_from_file_location(
