@@ -28,6 +28,7 @@ ANSWER = {"candidates": [{"content": {"role": "model", "parts": [{"text": "A cat
 @pytest.fixture
 def sent(monkeypatch):
     """The real SDK over a fake Gemini API; yields the request bodies it sent."""
+    from google import genai
     from google.genai import types
 
     bodies = []
@@ -36,14 +37,14 @@ def sent(monkeypatch):
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json=ANSWER)
 
-    real = google_client.genai.Client
+    real = genai.Client
 
     def client(**kwargs):
         options = kwargs.pop("http_options", None) or types.HttpOptions()
         transport = httpx.Client(transport=httpx.MockTransport(handle))
         return real(**kwargs, http_options=options.model_copy(update={"httpx_client": transport}))
 
-    monkeypatch.setattr(google_client.genai, "Client", client)
+    monkeypatch.setattr(genai, "Client", client)
     yield bodies
 
 

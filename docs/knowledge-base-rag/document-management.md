@@ -24,7 +24,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/rag/ingestion/coverage.py](orchestrator/modules/rag/ingestion/coverage.py)
 - [orchestrator/modules/rag/services/cloud_file_downloader.py](orchestrator/modules/rag/services/cloud_file_downloader.py)
 - [orchestrator/modules/rag/services/cloud_sync_service.py](orchestrator/modules/rag/services/cloud_sync_service.py)
-- [orchestrator/services/composio_api_service.py](orchestrator/services/composio_api_service.py)
 - [orchestrator/services/document_versions.py](orchestrator/services/document_versions.py)
 - [orchestrator/tests/test_f072_cloud_download_receipt.py](orchestrator/tests/test_f072_cloud_download_receipt.py)
 - [orchestrator/tests/test_f087_same_name_upload_replaces.py](orchestrator/tests/test_f087_same_name_upload_replaces.py)
@@ -54,7 +53,7 @@ The Documents section has its own row of three tabs: Library, Search and Process
 
 ## 1. Document Management UI and query hooks
 
-The frontend document API hooks use React Query for document lists, individual document details, statistics, processing status, and search. `useDocuments(team)` includes the optional team value in its query key and calls `apiClient.getDocuments(team)`. `useDocument(documentId)` is enabled only when an ID is present and calls `apiClient.getDocument`. [frontend/hooks/use-document-api.ts:12-27]()[frontend/hooks/use-document-api.ts:39-62]()
+The frontend document API hooks use React Query for document lists, statistics, upload, deletion and starting processing. The processing queue and semantic search have hook files of their own. `useDocuments(team)` includes the optional team value in its query key and calls `apiClient.getDocuments(team)`. [frontend/hooks/use-document-api.ts:12-40]()
 
 The `DocumentList` component takes the loaded documents and the callbacks for upload, details, download and delete. It shows the first twenty, then twenty more at a time, and keeps the search and the ticked documents. `BulkTeamBar` sets the teams of the ticked documents. [frontend/components/documents/library/document-list.tsx:19-32]()[frontend/components/documents/library/document-list.tsx:71-126]()[frontend/components/documents/library/bulk-team-bar.tsx:16-49]()
 
@@ -77,7 +76,6 @@ graph LR
     subgraph "Code Entity Space"
         DocumentListComponent["DocumentList"]
         UseDocuments["useDocuments"]
-        UseDocument["useDocument"]
         BulkUpdate["useBulkUpdateTeamAccess"]
         UploadProviderModal["UploadProviderModal"]
         DocumentDetailsModal["DocumentDetailsModal"]
@@ -88,28 +86,24 @@ graph LR
     DocumentList --> DocumentListComponent
     DocumentList --> UseDocuments
     DocumentDetails --> DocumentDetailsModal
-    DocumentDetails --> UseDocument
     TeamEdit --> BulkUpdate
     UploadFlow --> UploadProviderModal
     ProviderSelection --> UploadProviderModal
 ```
 
-Sources: [frontend/components/documents/library/document-list.tsx:71-126]()[frontend/hooks/use-document-api.ts:39-62]()[frontend/components/documents/upload-provider-modal.tsx:45-58]()[frontend/components/documents/upload-provider-modal.tsx:61-93]()[frontend/components/documents/document-details-modal.tsx:36-85]()[frontend/components/documents/document-details-modal.tsx:110-116]()
+Sources: [frontend/components/documents/library/document-list.tsx:71-126]()[frontend/hooks/use-document-api.ts:29-40]()[frontend/components/documents/upload-provider-modal.tsx:45-58]()[frontend/components/documents/upload-provider-modal.tsx:61-93]()[frontend/components/documents/document-details-modal.tsx:36-85]()[frontend/components/documents/document-details-modal.tsx:110-116]()
 
 ### Query behavior
 
 | Hook | Code-backed behavior |
 |---|---|
-| `useDocuments(team)` | Uses a query key containing the optional team, fetches through `apiClient.getDocuments(team)`, and sets a 30-second stale time. [frontend/hooks/use-document-api.ts:39-49]() |
-| `useDocument(documentId)` | Fetches one document when `documentId` is truthy; uses a 30-second stale time. [frontend/hooks/use-document-api.ts:51-62]() |
-| `useProcessingStatus(documentId)` | Calls `apiClient.processDocument` when an ID is present and polls every five seconds. [frontend/hooks/use-document-api.ts:92-103]() |
-| `useProcessingQueue()` | Calls `apiClient.getProcessingQueue()` to fetch the processing queue status, polls every 30 seconds, and considers data fresh for 15 seconds. [frontend/hooks/use-document-api.ts:109-119]() |
-| `useDocumentSearch(query, filters, enabled)` | Uses a query key containing the query and filters; runs only when enabled and the query exceeds two characters. Its query function calls `apiClient.getDocuments()`. [frontend/hooks/use-document-api.ts:121-133]() |
-| `useSemanticSearch(query, options, enabled)` | Calls `apiClient.semanticSearch` and maps results into document name/type, relevance, excerpt, chunk, and source metadata fields. [frontend/hooks/use-document-api.ts:135-165]() |
-| `useDocumentInsights(documentId)` | Fetches document details using `apiClient.getDocument` (as a placeholder until a dedicated insights API exists). [frontend/hooks/use-document-api.ts:171-179]() |
-| `useDocumentAnalytics(timeRange)` | Calls `apiClient.getDocumentAnalytics` to fetch analytics data. [frontend/hooks/use-document-api.ts:185-193]() |
+| `useDocuments(team)` | Uses a query key containing the optional team, fetches through `apiClient.getDocuments(team)`, and sets a 30-second stale time. [frontend/hooks/use-document-api.ts:29-40]() |
+| `useDocumentStats()` | Calls `apiClient.getDocumentAnalytics` for the document statistics, with a 60-second stale time. [frontend/hooks/use-document-api.ts:42-53]() |
+| `useStartProcessing()` | Calls `apiClient.processDocument` for one document and then invalidates that document's query. [frontend/hooks/use-document-api.ts:104-118]() |
+| `useProcessingQueue(options)` | Reads `GET /api/documents/queue/status`, every 10 seconds unless the caller sets another interval. [frontend/hooks/use-processing-queue-api.ts:61-81]() |
+| `useSemanticSearch(params, options)` | Posts to `/api/documents/search`; runs only when there is a query. [frontend/hooks/use-semantic-search-api.ts:43-82]() |
 
-Sources: [frontend/hooks/use-document-api.ts:39-193]()
+Sources: [frontend/hooks/use-document-api.ts:29-118](), [frontend/hooks/use-processing-queue-api.ts:61-81](), [frontend/hooks/use-semantic-search-api.ts:43-82]()
 
 ---
 

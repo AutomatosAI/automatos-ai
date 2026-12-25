@@ -14,7 +14,7 @@ import type { Permission, SdkApiKey } from "@/components/settings/api-keys/api-k
 import { FOCUS_RING, StateChip, TOUCH_TARGET } from "@/components/shared/fold/chips";
 import { COVERS_HEADER } from "@/components/shared/fold/settings-card";
 import { cn } from "@/lib/utils";
-import { formatDate, formatRelative, getKeyStatus } from "./api-key-format";
+import { formatDate, getKeyStatus, lastUsed } from "./api-key-format";
 import {
   MODELS_LABEL, PUBLIC_KEY, SCOPES_LABEL, SCOPES_NAMED_WHEN_MORE, SCOPES_SHOWN, SERVER_KEY,
   lastUsedLine, madeLine, moreScopes,
@@ -108,7 +108,7 @@ function KeyLine({ apiKey: key, open, detailId, onToggle }: KeyLineProps) {
       </StateChip>
       <StatusWord apiKey={key} />
       <code className="relative z-[1] font-mono text-[12.5px] text-foreground" data-testid="key-prefix">{key.key_prefix}</code>
-      <span className="text-[12.5px] text-muted-foreground">{lastUsedLine(formatRelative(key.last_used_at))}</span>
+      <span className="text-[12.5px] text-muted-foreground">{lastUsedLine(lastUsed(key.last_used_at))}</span>
     </div>
   );
 }

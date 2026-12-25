@@ -2,7 +2,7 @@
 
 ``main.py`` passes ``_body_limit_for`` to ``CappedBodyMiddleware`` as ``chunked_limit_for``, so a body
 sent with ``Transfer-Encoding: chunked`` outside ``PATH_BODY_LIMITS`` is counted against the same limit
-``limit_request_body`` holds a ``Content-Length`` to on that path: 413 past it, and the app never reads
+``DeclaredBodyLimitMiddleware`` holds a ``Content-Length`` to on that path: 413 past it, and the app never reads
 past it. Requests without chunking, the capped prefixes, websocket scopes and responses are as before.
 
 The harness is ``test_prd261_body_limit.py``'s: the middleware driven directly over ASGI with a fake
@@ -137,8 +137,8 @@ def test_a_request_with_no_body_and_neither_header_passes_through_untouched(meth
     assert status == 200 and app.ran and app.body == b"" and len(read) == 1  # no 411 outside the capped prefixes
 
 
-def test_a_declared_content_length_on_an_ordinary_path_is_left_to_limit_request_body():
-    # Over the default limit by its header: limit_request_body (in main.py) refuses that; this middleware
+def test_a_declared_content_length_on_an_ordinary_path_is_left_to_the_declared_body_limit():
+    # Over the default limit by its header: DeclaredBodyLimitMiddleware refuses that; this middleware
     # neither refuses nor counts a request that isn't chunked, as before.
     app, status, _, _ = _run(_scope(headers={"content-length": "60"}), [b"x" * 30, b"x" * 30])
     assert status == 200 and app.seen == [30, 30]

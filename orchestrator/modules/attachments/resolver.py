@@ -322,8 +322,8 @@ class AttachmentResolver:
 
         try:
             content = await self._store.open(ref.attachment_id, workspace_id)
-            text = extract_text(
-                content, ref.mime, ref.filename, max_chars=budget_chars
+            text = await asyncio.to_thread(
+                extract_text, content, ref.mime, ref.filename, max_chars=budget_chars
             )
 
             if not text or is_extraction_failure(text):

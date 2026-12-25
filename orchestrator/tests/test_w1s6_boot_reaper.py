@@ -321,6 +321,41 @@ def test_a_failed_surface_is_rolled_back_before_the_next(monkeypatch):
     assert db.rollbacks >= 1          # before: the poisoned transaction was carried into the next surface
 
 
+class _LedgerSession(_FakeSession):
+    """Keeps the order of its commits and rollbacks; its first ``failing_commits`` commits fail."""
+
+    def __init__(self, rows_by_model, raise_for=None, failing_commits=0):
+        super().__init__(rows_by_model, raise_for)
+        self.ledger, self.failing_commits = [], failing_commits
+
+    def commit(self):
+        if self.failing_commits:
+            self.failing_commits -= 1
+            raise RuntimeError("commit failed")
+        self.ledger.append("commit")
+
+    def rollback(self):
+        self.ledger.append("rollback")
+
+
+def test_a_failed_surface_does_not_take_back_what_an_earlier_one_reaped(monkeypatch):
+    monkeypatch.setattr(reaper, "record_error", MagicMock())
+    db = _LedgerSession({BusinessProfile: [_profile("p", "scraping", OLD)]}, raise_for={WorkflowExecution})
+
+    assert _reap(db) == 1
+    assert db.ledger == ["commit", "rollback"]  # before: rolled back first, and still counted as reaped
+
+
+def test_a_surface_that_cannot_be_committed_counts_for_nothing(monkeypatch):
+    rec = MagicMock()
+    monkeypatch.setattr(reaper, "record_error", rec)
+    db = _LedgerSession({BusinessProfile: [_profile("p", "scraping", OLD)],
+                         WorkflowExecution: [_wfe(2, "running", OLD_NAIVE)]}, failing_commits=1)
+
+    assert _reap(db) == 1  # the workflow; the wizard profile was rolled back
+    assert db.ledger == ["rollback", "commit"]
+
+
 def test_one_orphan_that_cannot_be_closed_does_not_stop_the_others(monkeypatch):
     import api.board_tasks as board_tasks
 

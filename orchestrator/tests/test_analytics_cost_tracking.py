@@ -170,6 +170,18 @@ def test_a_metered_route_with_no_row_falls_back_to_the_catalogue_then_the_estima
     assert session.added[0].total_cost == 0                  # nothing matched: $0, logged — never a made-up rate
 
 
+@pytest.mark.parametrize("prompt, completion, rate", [
+    (None, None, None),              # a router model: its price is the picked model's
+    (-1.0, -1.0, None),              # the same, as an older sync stored it
+    (0.0, 0.0, (0.0, 0.0)),          # free on purpose
+    (0.000001, 0.000002, (0.001, 0.002)),
+])
+def test_a_catalogue_row_with_no_price_is_not_a_price_of_zero(prompt, completion, rate):
+    row = SimpleNamespace(model_id="openrouter/auto", prompt_cost=prompt, completion_cost=completion)
+    session = _FakeSession({"OpenRouterModelCache": [row]})
+    assert ut._rate_from_openrouter_cache(session, "openrouter/auto") == (rate and pytest.approx(rate))
+
+
 def test_a_free_route_books_zero_whatever_the_fallback_says(fake_db):
     session = fake_db({"LLMModel": [_route_row()]})  # only the OpenRouter row exists
     ut.UsageTracker.track(workspace_id=WS, model_id="moonshotai/kimi-k3", provider="nvidia",

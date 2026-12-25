@@ -16,8 +16,9 @@
  * dashboard is changed by hand all call it.
  *
  * `send(sentence, from)`: a sentence sent while the dashboard is changed by hand gives the change made by hand, when
- * there is one. It is kept as the unsaved change first (held in Data's store, as a change Auto drafted is), and the
- * sentence starts from it.
+ * there is one, with the version the editor made it from. It is kept as the unsaved change first (held in Data's store,
+ * as a change Auto drafted is), and the sentence starts from it. That version is not always the one shown now: someone
+ * may have saved while the editor was open, and their version must not be saved over.
  *
  * A sentence sent while a change waits unsaved for this dashboard (one Auto drafted, or one made by hand) carries
  * that change's document as it was before the sentence (`heldDocument`), so Auto reads what is on the screen. With
@@ -36,8 +37,15 @@ import type { DashboardAnswer, PageMessage } from '@/lib/dashboards/types'
 
 import { tileLabelOf } from './exchanges'
 import { outcomeFor, useSavedOutcomeStore } from './saved-outcome'
+import { useAskBeforeReplacing, type Replacing } from './use-ask-before-replacing'
 import { useAttached, type Attached } from './use-attached'
 import { useSentences, type Sentences, type SentencesInput } from './use-sentences'
+
+/** A change made by hand in the editor: the document as changed, and the version the editor started from. */
+export interface HandChange {
+  readonly document: PageMessage
+  readonly baseVersion: string | null
+}
 
 export interface TellAuto {
   readonly sentences: Sentences
@@ -51,7 +59,7 @@ export interface TellAuto {
    * Sends the field's sentence with the tiles attached; `from`, a change made by hand, is kept first, and `leaving`
    * runs just before (the editor closing). Asks first when a draft for another dashboard would be replaced.
    */
-  readonly send: (sentence: string, from?: PageMessage | null, leaving?: () => void) => void
+  readonly send: (sentence: string, from?: HandChange | null, leaving?: () => void) => void
   readonly attachTile: (partId: string) => void
   /** Takes the tile out as an unsaved change, asking first when that replaces a draft held elsewhere; `then` runs
    * once it is taken out (never when the person keeps the other draft). */
@@ -60,28 +68,6 @@ export interface TellAuto {
   readonly saved: (sentence: string) => void
   /** The question before a draft held for another dashboard is replaced. */
   readonly replacing: Replacing
-}
-
-/** The question before a draft held for another dashboard is replaced: open while a send or a Remove waits on it. */
-export interface Replacing {
-  readonly open: boolean
-  readonly keep: () => void
-  readonly replace: () => void
-}
-
-/** Runs an act at once, or, while `elsewhere` (a draft for another dashboard is held), once the person says Replace it. */
-function useAskBeforeReplacing(elsewhere: boolean) {
-  const [pending, setPending] = useState<(() => void) | null>(null)
-  const askFirst = (act: () => void) => (elsewhere ? setPending(() => act) : act())
-  const replacing: Replacing = {
-    open: pending !== null,
-    keep: () => setPending(null),
-    replace: () => {
-      setPending(null)
-      pending?.()
-    },
-  }
-  return { askFirst, replacing }
 }
 
 /** The outcome a save on the Dashboards page left for this dashboard, taken once. */
@@ -111,11 +97,11 @@ export function baseVersionOf(held: HeldDraft | null, answer: DashboardAnswer): 
 }
 
 /** A change made by hand to this dashboard, as the store holds it once it is kept. */
-function keptOf(workspaceId: string, answer: DashboardAnswer, held: HeldDraft | null, from: PageMessage): HeldDraft {
+function keptOf(workspaceId: string, answer: DashboardAnswer, held: HeldDraft | null, from: HandChange): HeldDraft {
   const { id, title, described_as } = answer.dashboard
   return {
-    workspaceId, draft: { title, described_as, document: from, dashboard_id: id }, chatId: held?.chatId ?? null,
-    baseVersion: baseVersionOf(held, answer),
+    workspaceId, draft: { title, described_as, document: from.document, dashboard_id: id }, chatId: held?.chatId ?? null,
+    baseVersion: from.baseVersion,
   }
 }
 
@@ -134,14 +120,14 @@ export function useTellAuto(answer: DashboardAnswer): TellAuto {
   const [refused, setRefused] = useState<string | null>(null)
   const [outcome, setOutcome] = useTakenOutcome(workspaceId, id)
   // A change made by hand, held as the unsaved change: what the store holds once it is put there.
-  const keptByHand = (from: PageMessage | null | undefined): HeldDraft | undefined => {
+  const keptByHand = (from: HandChange | null | undefined): HeldDraft | undefined => {
     if (from === null || from === undefined || workspaceId === undefined) return undefined
     const kept = keptOf(workspaceId, answer, held, from)
-    sentences.holding.put(kept.draft, kept.chatId)
+    sentences.holding.put(kept.draft, kept.chatId, kept.baseVersion)
     return kept
   }
 
-  const send = (sentence: string, from?: PageMessage | null, leaving?: () => void) => askFirst(() => {
+  const send = (sentence: string, from?: HandChange | null, leaving?: () => void) => askFirst(() => {
     leaving?.()
     setRefused(null)
     setOutcome(null)

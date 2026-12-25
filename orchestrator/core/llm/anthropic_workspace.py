@@ -23,7 +23,7 @@ import hashlib
 import logging
 import re
 import time
-from typing import Dict, Optional, Tuple
+from typing import Dict, NamedTuple, Optional
 
 from config import config
 
@@ -35,13 +35,23 @@ WORKSPACE_ID_MAX_LENGTH = 64
 _WORKSPACE_ID = re.compile(r"^wrkspc_[A-Za-z0-9]{6,57}$")
 # The key's fingerprint: PBKDF2-HMAC-SHA256 with a fixed, purpose-bound salt, so the same key
 # always gives the same fingerprint (it is looked up by it) and a stored one is slow to test guesses
-# against. A provider key is high-entropy; the cost (tens of ms) is paid once per key per cache window.
+# against. The cost (tens of ms or more) is paid once per key: ``_cache`` is looked up by the key itself.
 FINGERPRINT_SALT = b"automatos/anthropic-key-workspace/v1"
 FINGERPRINT_ITERATIONS = 100_000
-# A key's workspace rarely changes; a short, bounded cache keeps client construction off the database.
+# A key's workspace rarely changes; a short, bounded cache keeps client construction off the database. It
+# is looked up by the API key string, as ``clients.shared_clients`` keeps its clients (which hold the same
+# string): the slow fingerprint is what the cache is there to avoid. It is never logged or printed.
 CACHE_SECONDS = 300.0
 CACHE_MAX_KEYS = 256
-_cache: Dict[str, Tuple[float, Optional[str]]] = {}
+_cache: Dict[str, "_Found"] = {}
+
+
+class _Found(NamedTuple):
+    """One key's lookup: when it was read, the key's fingerprint and the workspace saved with it."""
+
+    read_at: float
+    fingerprint: str
+    workspace_id: Optional[str]
 
 
 class WorkspaceIdRefused(ValueError):
@@ -89,14 +99,15 @@ def workspace_for_key(api_key: Optional[str]) -> Optional[str]:
         return None
     if config.ANTHROPIC_WORKSPACE_ID and api_key == config.ANTHROPIC_API_KEY:
         return config.ANTHROPIC_WORKSPACE_ID
-    fingerprint = key_fingerprint(api_key)
-    cached = _cache.get(fingerprint)
-    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
-        return cached[1]
+    found = _cache.get(api_key)
+    if found is not None and time.monotonic() - found.read_at < CACHE_SECONDS:
+        return found.workspace_id
+    # A key's fingerprint never changes, so a lapsed entry still gives it.
+    fingerprint = found.fingerprint if found is not None else key_fingerprint(api_key)
     workspace_id = _stored_workspace(fingerprint)
     if len(_cache) >= CACHE_MAX_KEYS:
         _cache.clear()
-    _cache[fingerprint] = (time.monotonic(), workspace_id)
+    _cache[api_key] = _Found(time.monotonic(), fingerprint, workspace_id)
     return workspace_id
 
 

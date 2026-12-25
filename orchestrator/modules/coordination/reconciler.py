@@ -4,8 +4,9 @@ Mission Reconciler — PRD-82A Sequential Mission Coordinator
 
 Reconciles active missions on every coordinator tick:
 - Verification: COMPLETED tasks → verify via VerificationService → VERIFIED/RETRYING/FAILED
+  (and VERIFYING tasks whose check was cut off, ``interrupted_checks``)
 - Stall detection: ASSIGNED tasks >60s, RUNNING tasks >300s → mark stalled
-- Stalled recovery: stalled → assigned for re-dispatch
+- Stalled recovery: stalled → queued for re-dispatch, or failed once its attempts are spent
 - Completion check: all tasks terminal & verified → advance run to verifying
 - Failure check: any task failed with retries exhausted → fail the mission
 
@@ -48,11 +49,14 @@ from modules.coordination.verification import (
     VerificationResult,
     VerificationService,
 )
+from modules.coordination.criteria import as_criteria
+from modules.coordination.interrupted_checks import forget_cut_offs, steps_to_check, takes_up_again
 from modules.coordination.limit_pause import check_waits_for_the_limit
 from modules.coordination.unfinished_work import redo_or_fail_unfinished, unfinished_failures
 from modules.coordination.mission_ends import counts_only_its_live_steps, fails_when_nothing_can_move
 from modules.coordination.what_was_asked import checked_against_its_goal
 from modules.coordination.session_step_origin import born_on_a_widget
+from modules.coordination.step_saves import count_check_tokens, save_on_run
 from services.budgets.errors import SpendingStop
 from services.orchestration_board_bridge import sync_board_status
 from services.workflow_engine.marks import is_workflow_run
@@ -164,31 +168,6 @@ class MissionReconciler:
             stalls_detected = stall_counts[0]
             stalls_recovered = stall_counts[1]
 
-            # --- Escalate repeated stalls ---
-            if stalls_detected > 0:
-                try:
-                    from services.escalation_service import escalate_stalled_task
-
-                    stalled_tasks = (
-                        db.query(OrchestrationTask)
-                        .filter(
-                            OrchestrationTask.run_id == run_id,
-                            OrchestrationTask.state == TaskState.STALLED.value,
-                        )
-                        .all()
-                    )
-                    for st in stalled_tasks:
-                        escalate_stalled_task(
-                            db=db,
-                            workspace_id=run.workspace_id,
-                            task_id=st.id,
-                            task_title=st.title or "Untitled",
-                            stall_count=st.attempt_number or 1,
-                            agent_name=str(st.assigned_agent_id or "Unknown"),
-                        )
-                except Exception as e:
-                    logger.warning("Escalation service error (non-fatal): %s", e)
-
             if is_workflow_run(run):  # PRD-320: the workflow engine reads its steps and ends the run
                 return ReconcileResult(run_id=run_id, stalls_detected=stalls_detected, stalls_recovered=stalls_recovered,
                                        tasks_verified=tasks_verified, tasks_verification_failed=tasks_verification_failed)
@@ -294,10 +273,13 @@ class MissionReconciler:
         run: OrchestrationRun,
     ) -> tuple:
         """
-        Find tasks in COMPLETED state, verify them via VerificationService.
+        Verify the run's finished tasks via VerificationService: those in COMPLETED, and
+        those left in VERIFYING by a check that was cut off.
 
         Flow per task:
           COMPLETED → VERIFYING → verify_task() → VERIFIED / RETRYING / FAILED
+
+        Each verdict is committed by itself, so a later task's trouble cannot lose it.
 
         Returns (tasks_verified, tasks_verification_failed) counts.
         """
@@ -305,18 +287,7 @@ class MissionReconciler:
         tasks_verified = 0
         tasks_verification_failed = 0
 
-        completed_tasks: List[OrchestrationTask] = (
-            db.query(OrchestrationTask)
-            .filter(
-                and_(
-                    OrchestrationTask.run_id == run_id,
-                    OrchestrationTask.state == TaskState.COMPLETED.value,
-                )
-            )
-            .order_by(OrchestrationTask.sequence_number)
-            .all()
-        )
-
+        completed_tasks = steps_to_check(db, run_id)
         if not completed_tasks:
             return (0, 0)
 
@@ -325,14 +296,15 @@ class MissionReconciler:
         if skip_verification:
             for task in completed_tasks:
                 # Must go COMPLETED → VERIFYING → VERIFIED (state machine requires it)
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.VERIFYING,
-                    actor_type=ActorType.COORDINATOR,
-                    actor_id="reconciler",
-                    reason="Verification skipped — transitioning through VERIFYING",
-                )
+                if task.state == TaskState.COMPLETED.value:
+                    transition_task(
+                        db=db,
+                        task=task,
+                        new_state=TaskState.VERIFYING,
+                        actor_type=ActorType.COORDINATOR,
+                        actor_id="reconciler",
+                        reason="Verification skipped — transitioning through VERIFYING",
+                    )
                 await MissionReconciler._apply_verdict_pass(db, task)
                 emit_event(
                     db=db,
@@ -369,28 +341,14 @@ class MissionReconciler:
         verification_service = VerificationService()
 
         for task in completed_tasks:
-            # Transition COMPLETED → VERIFYING
-            try:
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.VERIFYING,
-                    actor_type=ActorType.COORDINATOR,
-                    actor_id="reconciler",
-                    reason="Starting verification",
-                )
-                sync_board_status(db, task)
-            except ConflictError:
-                logger.warning(
-                    "Conflict transitioning task %s to verifying", task.id,
-                )
+            if not MissionReconciler._starts_check(db, task):
                 continue
 
             # Resolve executor model from assigned agent
             executor_model = MissionReconciler._get_executor_model(db, task)
 
             # Parse verification criteria from task spec
-            criteria = task.verification_criteria if task.verification_criteria else None
+            criteria = as_criteria(task.verification_criteria) or None
 
             # Strip required_sections from synthesis tasks — exact heading
             # matching causes PARTIAL downgrades that burn tokens on retries.
@@ -463,6 +421,10 @@ class MissionReconciler:
                     reasoning="Verification service raised an exception",
                 )
 
+            # The commit above expired the task, so this reads it as it stands now: a person
+            # may have sent it back, or cancelled the mission, while the check ran.
+            still_being_checked = task.state == TaskState.VERIFYING.value
+
             # Emit verification result event with scores
             emit_event(
                 db=db,
@@ -481,28 +443,10 @@ class MissionReconciler:
                 },
             )
 
-            # Update token tracking
-            if result.tokens_used > 0:
-                task.tokens_used = (task.tokens_used or 0) + result.tokens_used
-                run.tokens_used = (run.tokens_used or 0) + result.tokens_used
-
-                # Check budget warning
-                if (
-                    run.token_budget_estimate
-                    and run.tokens_used > run.token_budget_estimate * 1.5
-                ):
-                    emit_event(
-                        db=db,
-                        run_id=run_id,
-                        event_type=EventType.BUDGET_WARNING,
-                        actor_type=ActorType.COORDINATOR,
-                        actor_id="reconciler",
-                        payload={
-                            "tokens_used": run.tokens_used,
-                            "token_budget_estimate": run.token_budget_estimate,
-                            "ratio": round(run.tokens_used / run.token_budget_estimate, 2),
-                        },
-                    )
+            if not still_being_checked:
+                logger.info("Task %s moved on to %s during its check: the verdict is not applied", t_id, task.state)
+                await MissionReconciler._save_check(db, run, task, result.tokens_used)
+                continue
 
             # Apply the verdict (PRD-200 S1 — the judge now gates once).
             # A FAIL verdict requeues the task once with the verifier's
@@ -515,10 +459,40 @@ class MissionReconciler:
                 tasks_verification_failed += 1
             else:
                 tasks_verified += 1
-
-            db.flush()
+            await MissionReconciler._save_check(db, run, task, result.tokens_used)
 
         return (tasks_verified, tasks_verification_failed)
+
+    @staticmethod
+    def _starts_check(db: Session, task: OrchestrationTask) -> bool:
+        """Put a finished task into VERIFYING, or take up again a check that was cut off.
+        False when the task moved on since it was listed, or somebody changed it first."""
+        if task.state != TaskState.COMPLETED.value:
+            return takes_up_again(db, task)
+        try:
+            forget_cut_offs(task)
+            transition_task(
+                db=db,
+                task=task,
+                new_state=TaskState.VERIFYING,
+                actor_type=ActorType.COORDINATOR,
+                actor_id="reconciler",
+                reason="Starting verification",
+            )
+            sync_board_status(db, task)
+        except ConflictError:
+            db.rollback()
+            logger.warning("Conflict transitioning task %s to verifying", task.id)
+            return False
+        return True
+
+    @staticmethod
+    async def _save_check(db: Session, run: OrchestrationRun, task: OrchestrationTask, tokens: int) -> None:
+        """Commit a task's verdict, then count what its check used. Two commits: the mission's row is
+        changed by people too, and losing that race must not lose the verdict."""
+        await asyncio.to_thread(end_open_transaction, db)
+        if tokens > 0:
+            await asyncio.to_thread(save_on_run, db, run, lambda: count_check_tokens(db, run, task, tokens))
 
     @staticmethod
     async def _apply_verdict(
@@ -695,7 +669,9 @@ class MissionReconciler:
         run_id: UUID,
     ) -> tuple:
         """
-        Detect stalled tasks and recover them by transitioning back to ASSIGNED.
+        Detect stalled tasks and recover them: back to QUEUED, or FAILED once their
+        attempts are spent. A task already in STALLED was left there by an earlier pass
+        that could not finish, so it is recovered at once.
 
         Returns (stalls_detected, stalls_recovered) counts.
         """
@@ -706,7 +682,7 @@ class MissionReconciler:
         stalls_detected = 0
         stalls_recovered = 0
 
-        # Find ASSIGNED or RUNNING tasks for this run
+        # Find ASSIGNED, RUNNING or already STALLED tasks for this run
         active_tasks: List[OrchestrationTask] = (
             db.query(OrchestrationTask)
             .filter(
@@ -715,6 +691,7 @@ class MissionReconciler:
                     OrchestrationTask.state.in_([
                         TaskState.ASSIGNED.value,
                         TaskState.RUNNING.value,
+                        TaskState.STALLED.value,
                     ]),
                 )
             )
@@ -723,6 +700,10 @@ class MissionReconciler:
 
         for task in active_tasks:
             task_state = TaskState(task.state)
+            if task_state == TaskState.STALLED:
+                stalls_detected += 1
+                stalls_recovered += int(await MissionReconciler._recover_stalled_task(db, task))
+                continue
             threshold = (
                 assigned_threshold
                 if task_state == TaskState.ASSIGNED
@@ -786,8 +767,7 @@ class MissionReconciler:
                     )
                     continue
 
-                # Recover: transition STALLED → QUEUED for re-dispatch (not ASSIGNED,
-        # which would block the dispatcher's has_active_task check)
+                # Recover: back to QUEUED for re-dispatch, or FAILED when its attempts are spent
                 recovered = await MissionReconciler._recover_stalled_task(db, task)
                 if recovered:
                     stalls_recovered += 1

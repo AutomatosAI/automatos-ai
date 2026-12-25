@@ -258,7 +258,7 @@ Task state is maintained in two storage tiers:
 
 ### PostgreSQL (Durable Persistence)
 
-The `task_executions` table stores complete task metadata and is updated in lockstep with Redis by the worker.
+The `task_executions` table stores complete task metadata and is updated in lockstep with Redis by the worker. A worker that is killed part-way through a task writes no end for it: the worker that starts next marks the rows left `running` as `failed`, before it takes its first task.
 
 ```sql
 CREATE TABLE task_executions (

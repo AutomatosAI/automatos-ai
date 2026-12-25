@@ -122,7 +122,7 @@ async def test_compact_respects_keep_recent_turns():
     compacted = await guard._compact(
         messages=messages,
         llm_manager=MagicMock(),
-        workspace_id=None,  # skip memory flush
+        workspace_id=None,
         keep_recent_turns=4,
     )
 
@@ -152,3 +152,59 @@ async def test_larger_keep_recent_turns_compacts_fewer():
     assert len(recent) == 12
     tombstone = next(m for m in compacted if m.get("_compact_tombstone"))
     assert tombstone["_compact_tombstone"]["compacted_count"] == 8  # 20 - 12
+
+
+# ---------------------------------------------------------------------------
+# What the kept tail holds, and what compaction does not do
+# ---------------------------------------------------------------------------
+
+def _tool_round(results: int):
+    """An assistant message with ``results`` tool calls, and their results."""
+    calls = [{"id": f"call_{i}", "type": "function", "function": {"name": "search", "arguments": "{}"}}
+             for i in range(results)]
+    return [{"role": "assistant", "content": "", "tool_calls": calls}] + [
+        {"role": "tool", "tool_call_id": call["id"], "content": f"result {i}"} for i, call in enumerate(calls)]
+
+
+async def _compacted(messages, keep, **kwargs):
+    guard = ContextGuard()
+    guard._summarize = AsyncMock(return_value="SUMMARY")
+    result = await guard._compact(messages=messages, llm_manager=MagicMock(), keep_recent_turns=keep, **kwargs)
+    return guard, result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep", [1, 2, 3])
+async def test_a_kept_tool_result_keeps_the_message_that_called_for_it(keep):
+    """A cut among a round's results would send a result with no call, which a provider refuses."""
+    round_ = _tool_round(3)
+    messages = _conversation(6) + round_
+
+    _guard, compacted = await _compacted(messages, keep)
+
+    kept = [m for m in compacted if m.get("role") != "system"]
+    assert kept == round_
+    tombstone = next(m for m in compacted if m.get("_compact_tombstone"))
+    assert tombstone["_compact_tombstone"]["compacted_count"] == 6
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_that_is_one_tool_round_is_kept_whole():
+    messages = [{"role": "system", "content": "You are a helpful agent."}, *_tool_round(5)]
+    guard, compacted = await _compacted(messages, 2)
+    assert compacted == messages
+    guard._summarize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_compaction_stores_nothing_in_memory(monkeypatch):
+    """Shortening a request is not a fact about anyone: the chat's own turn end stores the turn."""
+    import consumers.chatbot.smart_memory as smart_memory
+
+    asked = []
+    monkeypatch.setattr(smart_memory, "get_smart_memory_manager", lambda: asked.append(True) or MagicMock())
+
+    _guard, compacted = await _compacted(_conversation(20), 4, workspace_id="ws-1", agent_id=7)
+
+    assert any(m.get("_compact_tombstone") for m in compacted)
+    assert asked == []

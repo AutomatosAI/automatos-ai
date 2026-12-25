@@ -17,7 +17,8 @@
  *   dismissing it returns to rest.
  *
  * The draft is held in Data's store, so it survives moving between the app's pages; closing or reloading the tab
- * while one is held asks first (the browser's own question).
+ * while one is held asks first (the browser's own question). Starting another while a change to a dashboard is held
+ * asks before replacing it.
  */
 import { useMemo } from 'react'
 
@@ -43,6 +44,7 @@ import {
   UNTITLED_DASHBOARD,
 } from '@/lib/dashboards/labels-tell-auto'
 
+import { ReplaceHeldDialog } from '../chat-card/replace-held-dialog'
 import { barView, drawnMessages, type BarView } from './bar-view'
 import { DescribeBox } from './describe-box'
 import { DockBand } from './dock-band'
@@ -60,6 +62,11 @@ import { WorkingSurface } from './working-surface'
 
 function DraftTiles({ flow, figures, view }: { flow: NewDashboardState; figures: DraftFigures; view: BarView }) {
   const tile = useMemo<TileContextValue>(() => ({ ...DRAFT_TILE, marks: view.marks }), [view.marks])
+  const drawn = figures.answer?.messages ?? null
+  const { open } = flow.sentences
+  const { leaving } = view.openDiff
+  // The same messages from one key typed in the bar to the next: new ones would draw every tile again.
+  const messages = useMemo(() => (drawn === null ? null : drawnMessages(drawn, open, leaving, null)), [drawn, open, leaving])
   if (flow.held === null) {
     if (flow.sentences.turn.running) return <DraftingTiles />
     return (
@@ -70,8 +77,8 @@ function DraftTiles({ flow, figures, view }: { flow: NewDashboardState; figures:
     )
   }
   if (figures.refused !== null) return <Said alert>{figures.refused}</Said>
-  if (figures.answer === null) return <DraftingTiles />
-  return <DashboardSurface messages={drawnMessages(figures.answer.messages, flow.sentences.open, view.openDiff.leaving, null)} tile={tile} />
+  if (messages === null) return <DraftingTiles />
+  return <DashboardSurface messages={messages} tile={tile} />
 }
 
 /** The band shows once a draft is kept (or held from a starting point or an earlier visit), not under a first draft still open. */
@@ -144,6 +151,9 @@ function Describing({ flow }: { flow: NewDashboardState }) {
   )
 }
 
+/** What replaces the waiting draft, in the question before it does. */
+const REPLACED_BY_NEW = 'A draft that is not saved is waiting. Starting a new dashboard replaces it.'
+
 /** Where a new dashboard starts: its own page's box, or a first visit's starting point. */
 export type NewDashboardStart = 'describe' | 'starting-point'
 
@@ -167,8 +177,18 @@ function AtRest({ flow }: { flow: NewDashboardState }) {
   )
 }
 
-export function NewDashboard({ start }: { start: NewDashboardStart }) {
-  const flow = useNewDashboard()
+function Drawn({ flow, start }: { flow: NewDashboardState; start: NewDashboardStart }) {
   if (flow.describing) return <Describing flow={flow} />
   return start === 'describe' ? <AtRest flow={flow} /> : <StartingPoint flow={flow} />
+}
+
+export function NewDashboard({ start }: { start: NewDashboardStart }) {
+  const flow = useNewDashboard()
+  const { open, keep, replace } = flow.replacing
+  return (
+    <>
+      <Drawn flow={flow} start={start} />
+      <ReplaceHeldDialog open={open} line={REPLACED_BY_NEW} onKeep={keep} onReplace={replace} />
+    </>
+  )
 }

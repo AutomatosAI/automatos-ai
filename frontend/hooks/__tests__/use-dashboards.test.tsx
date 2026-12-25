@@ -64,6 +64,15 @@ describe('useDashboards', () => {
   })
 })
 
+/** A read of a dashboard whose only source is the workspace's own data: nothing but a read brings its figures. */
+function builtInRead(total: number) {
+  const answer = parsedRead(total)
+  const shown = answer.messages[0]
+  const feeds = { tasks: { source: { kind: 'automatos', read: 'board.stats' }, shape: { kind: 'count' } } }
+  const createSurface = { ...shown.createSurface, metadata: { extensions: { app_automatos_feeds: feeds } } }
+  return { ...answer, messages: [{ ...shown, createSurface }] }
+}
+
 describe('useDashboardData', () => {
   it('re-reads the figures every minute for a dashboard with a source from a connected app', async () => {
     api.getDashboard.mockResolvedValue(parsedRead())
@@ -76,18 +85,33 @@ describe('useDashboardData', () => {
   })
 
   it('asks for nothing for a dashboard whose sources are all read as the page opens', async () => {
-    const answer = parsedRead()
-    const shown = answer.messages[0]
-    const feeds = { tasks: { source: { kind: 'automatos', read: 'board.stats' }, shape: { kind: 'count' } } }
-    const noTool = {
-      ...shown,
-      createSurface: { ...shown.createSurface, metadata: { extensions: { app_automatos_feeds: feeds } } },
-    }
-    api.getDashboard.mockResolvedValue({ ...answer, messages: [noTool] })
+    api.getDashboard.mockResolvedValue(builtInRead(42))
     const { wrapper } = setup()
     const { result } = renderHook(() => ({ read: useDashboard(DASHBOARD_ID), data: useDashboardData(DASHBOARD_ID) }), { wrapper })
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
     expect(api.getDashboardData).not.toHaveBeenCalled()
+  })
+
+  it('shows the figures of each new read of such a dashboard, though its version is the same', async () => {
+    api.getDashboard.mockResolvedValue(builtInRead(42))
+    const { client, wrapper } = setup()
+    const { result } = renderHook(() => useDashboardData(DASHBOARD_ID), { wrapper })
+    await waitFor(() => expect(result.current.data?.feeds.orders).toEqual(builtInRead(42).feeds.orders))
+    api.getDashboard.mockResolvedValue(builtInRead(57))
+    await client.invalidateQueries(dashboardKeys.one('ws-1', DASHBOARD_ID))
+    await waitFor(() => expect(result.current.data?.feeds.orders).toEqual(builtInRead(57).feeds.orders))
+    expect(api.getDashboardData).not.toHaveBeenCalled()
+  })
+
+  it('opens such a dashboard again on the figures of its latest read, not on those kept from the last visit', async () => {
+    const { client, wrapper } = setup()
+    client.setQueryData(dashboardKeys.one('ws-1', DASHBOARD_ID), builtInRead(42))
+    const visit = renderHook(() => useDashboardData(DASHBOARD_ID), { wrapper })
+    await waitFor(() => expect(visit.result.current.data?.feeds.orders).toEqual(builtInRead(42).feeds.orders))
+    visit.unmount()
+    client.setQueryData(dashboardKeys.one('ws-1', DASHBOARD_ID), builtInRead(57))
+    const { result } = renderHook(() => useDashboardData(DASHBOARD_ID), { wrapper })
+    await waitFor(() => expect(result.current.data?.feeds.orders).toEqual(builtInRead(57).feeds.orders))
   })
 
   it('starts from the figures a cached read carries', async () => {

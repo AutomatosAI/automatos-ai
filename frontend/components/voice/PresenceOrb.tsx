@@ -171,9 +171,15 @@ export function PresenceOrb({
     }
     applySize()
 
+    // Sizing a canvas clears it. The loop paints the next frame anyway; the single frame of reduced motion has to be
+    // painted again (the observer reports once right after observe(), then on every resize).
+    let paintStill: (() => void) | null = null
     let observer: ResizeObserver | null = null
     if (isBackground && host && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(applySize)
+      observer = new ResizeObserver(() => {
+        applySize()
+        paintStill?.()
+      })
       observer.observe(host)
     }
 
@@ -373,13 +379,19 @@ export function PresenceOrb({
 
     if (reducedMotion) {
       for (let i = 0; i < SLOTS; i++) hist[i] = 0.15 + hash(i) * 0.45
-      energyEnv = 0.4
-      smoothAgent = 0.3 // a settled, mid-energy silk frame
-      try {
-        draw(900, false)
-      } catch (err) {
-        console.error('[PresenceOrb] static draw failed', err)
+      paintStill = () => {
+        // Drawing eases these toward the live levels, so each still starts from the same settled, mid-energy values.
+        energyEnv = 0.4
+        smoothAgent = 0.3
+        smoothUser = 0
+        horizonY = horizonTargetRef.current
+        try {
+          draw(900, false)
+        } catch (err) {
+          console.error('[PresenceOrb] static draw failed', err)
+        }
       }
+      paintStill()
       return () => {
         observer?.disconnect()
       }

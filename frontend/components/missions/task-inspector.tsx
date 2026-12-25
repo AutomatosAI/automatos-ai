@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { TaskResponse } from '@/types/missions'
 import { TASK_STATE_CONFIG } from '@/types/missions'
-import { formatDistanceToNow } from 'date-fns'
+import { formatDistance } from 'date-fns'
 
 interface TaskInspectorProps {
   task: TaskResponse
@@ -20,7 +20,7 @@ export function TaskInspector({ task, onClose, className }: TaskInspectorProps) 
 
   const duration =
     task.started_at && task.completed_at
-      ? formatDistanceToNow(new Date(task.started_at), { addSuffix: false })
+      ? formatDistance(new Date(task.completed_at), new Date(task.started_at))
       : task.started_at
         ? 'In progress'
         : null

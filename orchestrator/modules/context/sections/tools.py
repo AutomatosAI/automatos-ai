@@ -7,7 +7,8 @@ calls to populate ``ContextResult.tools`` and ``ContextResult.tool_choice``.
 
 Strategies:
     FULL           — All assigned tools (core + dispatcher + composio).
-    FILTERED       — Intent-based filtering via SmartToolRouter.
+    FILTERED       — The tools every chat turn holds, and what SmartToolRouter adds for
+                     this one; only the router's own choice on your own model server.
     DISPATCHER_ONLY — Only the platform_execute dispatcher schema.
     READ_ONLY      — The check-in lane (PRD-268): read platform actions plus
                      platform_suggest_next_step, each first-class.
@@ -41,6 +42,48 @@ class ToolLoadingStrategy(str, Enum):
     NONE = "none"
 
 
+# Names SmartToolRouter keeps on every turn, whatever it makes of the message.
+_EVERY_TURN_PREFIXES = ("platform_", "telemetry_")
+
+
+def _tool_name(tool: dict[str, Any]) -> str:
+    return tool.get("function", {}).get("name", "")
+
+
+def _tool_block_is_steady(own_server: bool) -> bool:
+    """Whether the tools of a chat turn stay the same from turn to turn. They lead the request,
+    so a tool more or less makes the provider read everything after them again, at full price.
+    Not on your own model server: its window is small, and every tool is counted into it."""
+    from modules.tools.turn_narrowing import enum_is_cache_stable
+
+    return not own_server and enum_is_cache_stable()
+
+
+def _steady_tools(
+    all_tools: list[dict[str, Any]], router: Any, result: Any,
+) -> tuple[list[dict[str, Any]], str]:
+    """The tools the router never drops while it offers any, then those it chose for this turn
+    alone. A tool outside that first group (the database ones, a command, a web request) is
+    offered only when the router chooses it, and comes last, so it moves nothing before it."""
+    every_turn = router.CORE_TOOLS | router._always_include_names()
+    steady = [
+        tool for tool in all_tools
+        if _tool_name(tool) in every_turn or _tool_name(tool).startswith(_EVERY_TURN_PREFIXES)
+    ]
+    held = {_tool_name(tool) for tool in steady}
+    tools = steady + [tool for tool in result.filtered_tools if _tool_name(tool) not in held]
+    if not tools:
+        return [], "none"
+    return tools, "auto" if result.tool_choice == "none" else result.tool_choice
+
+
+def _pinned_names(registry: Any) -> set[str]:
+    """The promoted actions that carry their own schema with nothing ranked in."""
+    from modules.tools.tool_router import _first_class_names
+
+    return _first_class_names(None, {action.name for action in registry.get_all() if action.promoted})
+
+
 class ToolsSection(BaseSection):
     """Unified tool loading across all context modes.
 
@@ -72,8 +115,12 @@ class ToolsSection(BaseSection):
         query: Optional[str] = None,
         conversation_context: Optional[list[dict]] = None,
         prebuilt_tools: Optional[list[dict[str, Any]]] = None,
+        own_server: bool = False,
     ) -> tuple[list[dict[str, Any]], str]:
         """Load tool schemas and determine tool_choice.
+
+        ``own_server``: the call goes to your own model server, whose window every
+        tool takes room in; FILTERED then offers only what the router keeps.
 
         ``prebuilt_tools``: a surface the entrypoint already assembled via
         get_tools_for_agent_async — with ``is_super_admin`` and the PRD-221
@@ -116,6 +163,7 @@ class ToolsSection(BaseSection):
                     query=query,
                     conversation_context=conversation_context,
                     prebuilt_tools=prebuilt_tools,
+                    own_server=own_server,
                 )
                 # F302/F312 (night 9): whatever the router kept, Auto holds the
                 # workspace's database and Knowledge Graph routes first-class.
@@ -175,13 +223,18 @@ class ToolsSection(BaseSection):
         # (open-full/None already exposes everything). Mirrors the page-prior
         # union; gated/unknown names can never be forced in.
         allowed_names = _apply_dispatcher_always_include(allowed_names)
+        # The pinned promoted actions ride beside the dispatcher with their own schemas; every
+        # other promoted action has no schema here, so it stays in the enum like any action.
+        beside = _pinned_names(registry)
+        if from_pins and allowed_names:
+            beside = beside - set(allowed_names)
         schema = registry.to_dispatcher_schema(
             exclude_admin=True,
+            exclude_promoted=False,
             allowed_names=allowed_names,
-            allow_promoted_in_allowlist=from_pins,
+            exclude_names=beside,
             **exclude_kwargs(hidden),
         )
-        # PRD-256 US-006: the pinned writes left the enum; they ride beside it, first-class.
         from modules.tools.first_class_tools import with_first_class
 
         with hidden_scope(hidden):
@@ -229,18 +282,21 @@ class ToolsSection(BaseSection):
         flag is on. A non-empty ``prebuilt_tools`` surface (already built by
         the entrypoint, with su/page-prior context) is used as-is.
         """
-        if prebuilt_tools:
-            return prebuilt_tools, "auto"
+        return prebuilt_tools or await self._agents_tools(agent_id, workspace_id, db_session, query), "auto"
 
+    @staticmethod
+    async def _agents_tools(
+        agent_id: Optional[int], workspace_id: str, db_session: Any, query: Optional[str],
+    ) -> list[dict[str, Any]]:
+        """Every tool the agent holds, built here because the entrypoint brought no surface."""
         from modules.tools.tool_router import get_tools_for_agent_async
 
-        tools = await get_tools_for_agent_async(
+        return await get_tools_for_agent_async(
             agent_id=agent_id,
             db_session=db_session,
             workspace_id=workspace_id,
             query=query,
         )
-        return tools, "auto"
 
     async def _load_filtered(
         self,
@@ -252,25 +308,17 @@ class ToolsSection(BaseSection):
         query: Optional[str] = None,
         conversation_context: Optional[list[dict]] = None,
         prebuilt_tools: Optional[list[dict[str, Any]]] = None,
+        own_server: bool = False,
     ) -> tuple[list[dict[str, Any]], str]:
-        """Return intent-filtered subset of tools via SmartToolRouter."""
+        """The turn's tools and tool_choice: what SmartToolRouter keeps, on top of the
+        tools every turn holds while the tool block is to stay the same (``_steady_tools``)."""
         # Step 1: the tool surface. A non-empty prebuilt surface from the
         # entrypoint is authoritative — it was built with is_super_admin and
         # the PRD-221 page-actions prior, which don't reach this section.
         # Otherwise load here (PRD-138 US-009: pass query so the
         # platform_execute dispatcher's enum narrows even before
         # SmartToolRouter sees the list — both filters compose).
-        if prebuilt_tools:
-            all_tools = prebuilt_tools
-        else:
-            from modules.tools.tool_router import get_tools_for_agent_async
-
-            all_tools = await get_tools_for_agent_async(
-                agent_id=agent_id,
-                db_session=db_session,
-                workspace_id=workspace_id,
-                query=query,
-            )
+        all_tools = prebuilt_tools or await self._agents_tools(agent_id, workspace_id, db_session, query)
 
         if not all_tools:
             return [], "none"
@@ -290,13 +338,16 @@ class ToolsSection(BaseSection):
                     workspace_id=workspace_id,
                 )
 
+                if _tool_block_is_steady(own_server):
+                    return _steady_tools(all_tools, router, result)
+
                 if not result.should_include_tools:
                     # Even when SmartToolRouter says no tools, always
                     # include platform_* tools so the agent can answer
                     # self-awareness queries (PRD-64).
                     platform_tools = [
                         t for t in all_tools
-                        if t.get("function", {}).get("name", "").startswith(("platform_", "telemetry_"))
+                        if _tool_name(t).startswith(_EVERY_TURN_PREFIXES)
                     ]
                     if platform_tools:
                         return platform_tools, "auto"

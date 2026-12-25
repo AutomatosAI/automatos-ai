@@ -4,11 +4,10 @@ pybuild deletes the scipy subpackages no code path loads (stats, io, signal, int
 ndimage, cluster, odr, fftpack, differentiate, datasets, misc; about 29 MB) and fails the
 build when one it keeps is missing. graphifyy's own dedup (its datasketch-compatible
 MinHash/LSH, since GHSA-pcc4-rvhr-2pr8 dropped datasketch itself from the lock) and
-graspologic-native need it; networkx's pagerank reaches scipy.sparse; the app's own one
-use, core/math/probability_theory.py, takes Student's t from scipy.special. `integrate`
-was kept only for datasketch's scipy.integrate.quad and has no other reason to stay, but
-moving it to PRUNED is a separate, unverified change — this suite does not make it. This
-suite checks:
+graspologic-native need it; networkx's pagerank reaches scipy.sparse; the app's own code
+imports none of it. `integrate` was kept only for datasketch's scipy.integrate.quad and
+has no other reason to stay, but moving it to PRUNED is a separate, unverified change —
+this suite does not make it. This suite checks:
 
 - the Dockerfile: the prune RUN in pybuild, on the first half of the lock (scipy is in
   split_lock.py's stable set), after the install and before the compile, with exactly
@@ -17,14 +16,11 @@ suite checks:
   at any depth, lazily or not, nor names one through ``import scipy`` and an attribute;
 - the guard for a scipy bump, on the version the lock installs here: no module of a kept
   subpackage imports a pruned one when it loads (only inside a function);
-- core.math's confidence interval for a small sample is Student's t (2.776 for 4 degrees
-  of freedom at 95 %), which it now takes from scipy.special;
 - scripts/ci/image_scipy.py: the image's bare Python can start it (standard library at
   module level), it imports the app with image_site_packages.py's throwaway settings,
   and both workflows run it inside the image they built.
 
-File reads, ASTs of the installed scipy, and one confidence interval; no Docker, no
-network.
+File reads and ASTs of the installed scipy; no Docker, no network.
 """
 from __future__ import annotations
 
@@ -36,7 +32,6 @@ import sys
 from pathlib import Path
 from typing import Iterator, List, Set, Tuple
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +40,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DOCKERFILE = (ORCH / "Dockerfile").read_text(encoding="utf-8")
 SCRIPT = ROOT / "scripts" / "ci" / "image_scipy.py"
 SCIPY_DIR = "/install/stable/lib/python3.11/site-packages/scipy"
-T_975_DF4 = 2.7764451051977987  # Student's t, 97.5 % quantile, 4 degrees of freedom
 _CONTINUATION = re.compile(r"\\[ \t]*\n")
 
 
@@ -190,18 +184,6 @@ def test_no_kept_subpackage_imports_a_pruned_one_when_it_loads():
     assert found == []
 
 
-def test_a_small_samples_interval_is_students_t():
-    """PRD-262 row #17: the t quantile comes from scipy.special.stdtrit, what scipy.stats.t.ppf
-    returns, so the interval is the one it was (2.776 for 4 degrees of freedom, not 1.96)."""
-    from core.math.probability_theory import ProbabilityTheory
-
-    sample = [10.0, 12.0, 9.0, 11.0, 13.0]
-    interval = ProbabilityTheory.calculate_confidence_interval(sample, confidence_level=0.95)
-    margin = (interval.upper_bound - interval.lower_bound) / 2
-    assert margin == pytest.approx(T_975_DF4 * interval.standard_error, rel=1e-12)
-    assert image_scipy.T_975_DF4 == T_975_DF4 and image_scipy.SAMPLE == tuple(sample)
-
-
 # --------------------------------------------------------------------------- the image check
 
 
@@ -240,7 +222,8 @@ def test_prod_image_parity_runs_it_inside_the_railway_build():
     check = next(i for i, step in enumerate(steps) if "image_scipy.py" in step.get("run", ""))
     assert built < check
     assert steps[check]["run"].strip() == "docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_scipy.py"
-    assert "if" not in steps[check] and "continue-on-error" not in steps[check]
+    assert steps[check]["if"] == steps[built]["if"], "it runs whenever the image is built"
+    assert "continue-on-error" not in steps[check]
 
 
 def test_images_yml_runs_it_inside_every_api_build():

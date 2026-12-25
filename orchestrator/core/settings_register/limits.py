@@ -70,7 +70,7 @@ _SPEND_CEILING = SettingEntry(
 _MISSION_BUDGET_ALERT = SettingEntry(
     category=LLM_COST_AUDIT, key="mission_budget_alert_usd", section=SECTION,
     label="Warn when one Mission spends more than", changed_by=OPERATOR,
-    readers=("orchestrator/services/coordinator_service.py",), default="2.00", advanced=True,
+    readers=("orchestrator/services/mission_cost_summary.py",), default="2.00", advanced=True,
     help="When one Mission's model spend passes this (USD), a warning is written to the server log.",
     seed=seed_fields(
         "number",

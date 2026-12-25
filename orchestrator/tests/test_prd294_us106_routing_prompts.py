@@ -168,7 +168,6 @@ def _brain():
     db = MagicMock()
     db.query.return_value.filter.return_value.limit.return_value.all.return_value = [OPS]
     brain = AutoBrain(db=db, workspace_id="ws-us106")
-    brain._redis = None
     return brain
 
 

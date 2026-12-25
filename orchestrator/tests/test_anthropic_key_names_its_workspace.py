@@ -165,6 +165,20 @@ def test_the_workspace_saved_with_a_key_is_found_and_cached(monkeypatch):
     assert aw.workspace_for_key("") is None
 
 
+def test_a_keys_slow_fingerprint_is_worked_out_once(monkeypatch):
+    """Not again for a second client, nor when the kept answer lapsed: only the workspace is read again."""
+    clock, worked_out, saved = SimpleNamespace(now=1000.0), [], iter([WORKSPACE, None])
+    monkeypatch.setattr(aw, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(aw, "key_fingerprint", lambda key: worked_out.append(key) or "a-fingerprint")
+    monkeypatch.setattr(aw, "_stored_workspace", lambda fingerprint: next(saved))
+
+    assert [aw.workspace_for_key(ORG_KEY), aw.workspace_for_key(ORG_KEY)] == [WORKSPACE, WORKSPACE]
+    clock.now += aw.CACHE_SECONDS
+    assert aw.workspace_for_key(ORG_KEY) is None, "the workspace is read again"
+
+    assert worked_out == [ORG_KEY]
+
+
 class _FingerprintDB:
     """Answers the one fingerprint query; records what it was asked."""
 

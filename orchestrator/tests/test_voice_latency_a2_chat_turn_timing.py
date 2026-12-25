@@ -56,7 +56,7 @@ REPLY = (HANDLER.format_aisdk_text(f"Project {REPLY_WORD} ships on Friday."), FI
 ONE_UNIT_REPLY = (HANDLER.format_aisdk_text("It's five o'clock"), FINISH)  # no sentence end
 STAGE_METHODS = tuple(name for _, name, _ in turn_timing.STAGES)
 STAGE_NAMES = {stage for stage, _, _ in turn_timing.STAGES}
-REQUEST_MARKS = ("authorised", "saved", "history", "routed", "response_started", "producer", "locked", "turn")
+REQUEST_MARKS = ("authorised", "saved", "response_started", "producer", "locked", "history", "routed", "turn")
 TOKEN = '0:"Hi"\n'
 
 
@@ -621,8 +621,8 @@ def route(monkeypatch):
     state = NS(saved=_Saved(), reply=REPLY, session_agent=None, stop_at_the_lock=False, no_session=False,
                registry=_NoRedis(), noted=[], held=[])
 
-    async def _lane(*args, **kwargs):
-        return NS(agent_id=AUTO, assessment=None, dashboards_model=None, session_agent=state.session_agent, suggest_mission=False,
+    def _lane(*args, **kwargs):
+        return NS(awaits_verdict=False, agent_id=AUTO, assessment=None, dashboards_model=None, session_agent=state.session_agent, suggest_mission=False,
                   skip_composio=False)
 
     async def _note(workspace_id, chat_id, message_id, *, cancelled):

@@ -38,13 +38,15 @@ import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
 import { CORE_MENU, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 import { resetMenu, showMenu } from '@/lib/menu/store'
 
-/** What Activity's feed answers: a ticket, and a routine that never was one. */
-const FEED = [{ id: 'task-1', name: 'Order the beans', status: 'done' }, { id: 'routine-4', name: 'Order the milk', status: 'done' }]
+/** A ticket, as the ticket list answers it, and a routine that never was one, as Activity's feed does. */
+const TICKETS = [{ id: 1, title: 'Order the beans', status: 'done' }]
+const FEED = [{ id: 'routine-4', name: 'Order the milk', status: 'completed' }]
 const MEMORY = { id: 'm-1', memory: 'Invoices go out on the first Monday' }
 
-/** Agents answer nothing; Activity answers FEED to "order"; Memory, searched by meaning, answers MEMORY. */
+/** Agents answer nothing; the tickets answer TICKETS to "order"; Memory, searched by meaning, answers MEMORY. */
 function answer(url: string) {
-  if (url.startsWith('/api/activity/feed?search=order')) return Promise.resolve({ items: FEED })
+  if (url.startsWith('/api/v1/tasks?search=order')) return Promise.resolve({ tasks: TICKETS, total: TICKETS.length })
+  if (url.startsWith('/api/activity/feed')) return Promise.resolve({ items: FEED })
   return Promise.resolve(url.startsWith('/api/v1/memory/browse') ? { memories: [MEMORY] } : [])
 }
 

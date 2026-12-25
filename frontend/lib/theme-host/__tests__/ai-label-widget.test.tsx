@@ -17,7 +17,7 @@
  */
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/deliverables',
@@ -39,6 +39,7 @@ vi.mock('@/lib/chat/api', () => ({
   getChatHistory: vi.fn(() => Promise.resolve([])),
   getChatMessages: vi.fn(),
 }))
+vi.mock('@/hooks/use-refresh-history-on-turn-end', () => ({ useRefreshHistoryOnTurnEnd: vi.fn(), useRefreshAgentsOnTurnEnd: vi.fn() }))
 vi.mock('@/hooks/use-chat-session', () => ({ useChatSessionHydration: () => ({ key: 'k', hydrated: true }) }))
 vi.mock('@/stores/chat-session-store', async () => {
   const { EMPTY_CHAT_SESSION } = await import('@/lib/chat/chat-session')
@@ -91,6 +92,7 @@ async function openWidget(): Promise<void> {
     </>,
   )
   fireEvent.click(await screen.findByTitle('Ask Auto'))
+  await screen.findByPlaceholderText(WIDGET_PLACEHOLDER)
 }
 
 function widgetInput(): HTMLElement {
@@ -114,6 +116,11 @@ function hostWarnings(): unknown[][] {
 }
 
 let uninstallLayout: () => void
+
+// The panel is fetched apart from the button: fetched here first, so no test waits for the file.
+beforeAll(async () => {
+  await import('@/components/chatbot/chat-widget-panel')
+})
 
 beforeEach(() => {
   ;({ uninstall: uninstallLayout } = installLabelLayout(LABEL_BOX))

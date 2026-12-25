@@ -31,6 +31,11 @@ const { spawnSync } = require('child_process')
 const FRONTEND_ROOT = path.resolve(__dirname, '..')
 const BASELINE_FILE = path.join(FRONTEND_ROOT, '.tsc-baseline.json')
 
+/** Stopped (out of memory, a signal) or not started: without a diagnostic that is no answer, not zero errors. */
+function gaveNoResult(status, count) {
+  return status !== 0 && count === 0
+}
+
 /** Run `tsc --noEmit` and return { count, output }. */
 function runTsc() {
   // Resolve the project-local tsc binary; fall back to PATH.
@@ -54,6 +59,10 @@ function runTsc() {
   // Count diagnostic lines of the form `path(line,col): error TSxxxx: ...`.
   const matches = output.match(/error TS[0-9]+/g)
   const count = matches ? matches.length : 0
+  if (gaveNoResult(res.status, count)) {
+    console.error(`tsc-baseline: tsc gave no result (exit ${res.status}, signal ${res.signal}).\n${output}`)
+    process.exit(1)
+  }
   return { count, output }
 }
 
@@ -168,4 +177,4 @@ function main() {
 
 if (require.main === module) main()
 
-module.exports = { syntaxErrors }
+module.exports = { syntaxErrors, gaveNoResult }

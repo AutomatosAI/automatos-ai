@@ -15,7 +15,8 @@ every category (``tests/helpers_prd273_workspace.py``) is exported, and the zip 
 * with a passphrase every part but the manifest is sealed, opens with the passphrase and not
   without it, and an entry changed after sealing is refused;
 * a workspace with 100,000 rows exports with flat memory use;
-* a table no rule classifies is skipped and listed; the size cap stops an export clearly.
+* a table no rule classifies is skipped and listed; the size cap stops an export clearly;
+* a part with more rows than an import takes is named in the manifest and the job's summary.
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from services.marketplace_bundles.validate import validate_bundle
 from services.workspace_move import memory as move_memory
 from services.workspace_move.crypto import WrongPassphrase, key_from_manifest, open_entry
 from services.workspace_move.export import write_workspace_file
+from services.workspace_move.reader import ImportValidationError, validate_archive
 from services.workspace_move.rules import looks_secret
 from services.workspace_move.table_map import TABLE_RULES
 from services.workspace_move.writer import ExportTooLarge, MoveFileWriter
@@ -235,6 +237,22 @@ def test_the_size_cap_stops_an_export_clearly():
     writer = MoveFileWriter(io.BytesIO(), key=None, stamp=datetime(2026, 11, 6), max_bytes=10)
     with pytest.raises(ExportTooLarge):
         writer.write_json("workspace.json", {"name": "more than ten bytes"})
+
+
+def test_an_export_names_the_parts_an_import_would_refuse_for_their_rows(db_session, workspace, monkeypatch):
+    zf, whole = _export(db_session, workspace)
+    assert _manifest(zf)["over_row_limit"] == whole.summary["over_row_limit"] == []
+    monkeypatch.setattr(config, "WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE", 2)
+
+    zf, result = _export(db_session, workspace)
+
+    over = {entry["part"]: entry for entry in _manifest(zf)["over_row_limit"]}
+    assert over["sql/documents.jsonl"] == {"part": "sql/documents.jsonl", "rows": 3, "limit": 2}
+    assert over["files/index.jsonl"]["rows"] == 3 and "sql/agents.jsonl" not in over
+    assert result.summary["over_row_limit"] == _manifest(zf)["over_row_limit"]
+    with pytest.raises(ImportValidationError, match="WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE") as refused:
+        validate_archive(zf, db_session, require_passphrase=False)
+    assert refused.value.code == "row_limit"
 
 
 ROWS_SMALL, ROWS_LARGE = 10_000, 100_000

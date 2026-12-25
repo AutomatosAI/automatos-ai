@@ -1,5 +1,5 @@
 """
-Composio tool executors -- direct action, meta-tool, and tool router.
+Composio tool executors -- a registry tool's own action, and composio_execute.
 Extracted from unified_executor.py.
 """
 
@@ -175,7 +175,7 @@ def _attach_schemas(executor, result: Dict[str, Any], action: str) -> None:
         if action_cache:
             if action_cache.response_schema:
                 result["response_schema"] = action_cache.response_schema
-                logger.info(f"[Composio] Attached response_schema for {action_cache.action_name}")
+                logger.debug("[Composio] Attached response_schema for %s", action_cache.action_name)
             if action_cache.parameters:
                 result["parameters_schema"] = action_cache.parameters
         else:
@@ -249,71 +249,3 @@ async def execute_composio_execute(
         from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY
         return {**result, EXTERNAL_SOURCE_KEY: "composio"}
     return result
-
-
-async def execute_composio_tool_router(
-    executor,
-    tool_name: str,
-    parameters: Dict[str, Any],
-    agent_id: int,
-    workspace_id: Optional[UUID] = None,
-    trace_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Execute Composio Tool Router meta-tools (search_tools, execute_tool).
-
-    Tool Router is scoped to agent's assigned apps for better action selection.
-    """
-    from modules.tools.execution.composio_router_executor import ComposioToolRouterExecutor
-
-    try:
-        # Initialize Tool Router executor for this agent
-        router_executor = ComposioToolRouterExecutor(
-            db_session=executor.db_session,
-            workspace_id=workspace_id,
-            agent_id=agent_id
-        )
-
-        # Route to appropriate method
-        if tool_name == "composio_search_tools":
-            query = parameters.get("query")
-            max_results = parameters.get("max_results", 5)
-
-            if not query:
-                return {
-                    "success": False,
-                    "error": "Missing required parameter: query",
-                    "tool": tool_name
-                }
-
-            result = router_executor.search_tools(query, max_results)
-
-        elif tool_name == "composio_execute_tool":
-            action = parameters.get("action")
-            params = parameters.get("params", {})
-
-            if not action:
-                return {
-                    "success": False,
-                    "error": "Missing required parameter: action",
-                    "tool": tool_name
-                }
-
-            result = router_executor.execute_tool(action, params)
-
-        else:
-            return {
-                "success": False,
-                "error": f"Unknown Tool Router tool: {tool_name}",
-                "tool": tool_name
-            }
-
-        return result
-
-    except Exception as e:
-        logger.error(f"[Tool Router] Execution failed: {e}")
-        return {
-            "success": False,
-            "error": str(e),
-            "tool": tool_name
-        }

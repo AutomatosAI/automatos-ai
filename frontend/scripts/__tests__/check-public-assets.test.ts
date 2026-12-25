@@ -3,7 +3,7 @@
  * PRD-262 US-049: public/ holds only what the app serves, at the size it's shown.
  *
  * - The logos are resized to at most 128 px and stored as real PNGs under their old names,
- *   which the backend's seed and lib/logo-service.ts build from brand names. Before this
+ *   which the backend's seed builds from brand names. Before this
  *   story 73 were ICO files named .png, Microsoft.png and Nginx.png were HTML pages, and
  *   Sentry.png was in no image format.
  * - scripts/check-public-assets.js, a hard step in test.yml's frontend-ci, fails when public/
@@ -223,7 +223,7 @@ describe('the committed logos', () => {
     expect(over).toEqual([])
   })
 
-  it('include real images under the names the seed and logo-service use for Microsoft, Nginx and Sentry', () => {
+  it('include real images under the names the seed uses for Microsoft, Nginx and Sentry', () => {
     for (const name of ['Microsoft.png', 'Nginx.png', 'Sentry.png']) {
       expect(gate.sniff(fs.readFileSync(path.join(LOGOS, name)))).toBe('png')
     }

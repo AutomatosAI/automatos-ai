@@ -59,14 +59,10 @@ def test_delete_failure_does_not_leak_the_exception():
 
 def _consolidate(service, fetch_side_effect=None, store_side_effect=None):
     body = memory_stats.ConsolidateRequest(memory_ids=["a", "b"], strategy="merge")
+    service.read_by_ids = AsyncMock(side_effect=fetch_side_effect, return_value=[
+        {"id": "a", "memory": "likes tea"}, {"id": "b", "memory": "likes coffee"}])
     with patch.object(memory_stats, "_get_memory_service", return_value=service), \
-         patch.object(memory_stats, "_get_agent_ids", return_value=[7]), \
-         patch.object(memory_stats, "_fetch_all_scoped_memories",
-                       AsyncMock(side_effect=fetch_side_effect) if fetch_side_effect else
-                       AsyncMock(return_value=[
-                           ("global", {"id": "a", "memory": "likes tea"}),
-                           ("global", {"id": "b", "memory": "likes coffee"}),
-                       ])):
+         patch.object(memory_stats, "_get_agent_ids", return_value=[7]):
         return asyncio.run(memory_stats.consolidate_memories(body, ctx=_ctx(), db=MagicMock()))
 
 

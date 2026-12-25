@@ -6,7 +6,6 @@ import logging
 import redis
 import redis.asyncio as aioredis
 from typing import Optional, Dict, Any
-from contextlib import contextmanager, asynccontextmanager
 
 from core.redis.connection import (
     ConnectionKind,
@@ -48,17 +47,6 @@ class RedisClient:
     def get_redis(self):
         """Get a Redis connection from the pool"""
         return redis.Redis(connection_pool=self.pool)
-
-    @contextmanager
-    def pubsub_client(self):
-        """Context manager for pub/sub client (synchronous)"""
-        redis_client = self.get_redis()
-        pubsub = redis_client.pubsub()
-        try:
-            yield pubsub
-        finally:
-            pubsub.close()
-            redis_client.close()
 
     async def get_async_pubsub(self, channel: str):
         """
@@ -103,36 +91,6 @@ class RedisClient:
         finally:
             if redis_client:
                 redis_client.close()
-
-    def publish_workflow_event(
-        self,
-        workflow_id: int,
-        execution_id: int,
-        event_type: str,
-        data: Dict[str, Any]
-    ) -> bool:
-        """
-        Publish a workflow execution event
-        
-        Args:
-            workflow_id: Workflow ID
-            execution_id: Execution ID
-            event_type: Event type (e.g., 'execution_started', 'subtask_execution_update')
-            data: Event data
-            
-        Returns:
-            True if successful, False otherwise
-        """
-        channel = f"workflow:{workflow_id}:execution:{execution_id}"
-        message = {
-            "type": event_type,
-            "data": {
-                "execution_id": execution_id,
-                "workflow_id": workflow_id,
-                **data
-            }
-        }
-        return self.publish(channel, message)
 
     def test_connection(self) -> bool:
         """Test Redis connection"""

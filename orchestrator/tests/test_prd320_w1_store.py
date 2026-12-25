@@ -167,11 +167,15 @@ def _schema(conn):
     return [sorted(tuple(map(str, row)) for row in conn.execute(sa.text(sql), {"t": TABLES})) for sql in _SNAPSHOT]
 
 
-def test_the_migrations_are_one_after_another_and_end_in_the_one_head():
+def test_the_migrations_are_one_after_another_and_lead_to_the_one_head():
     revisions = _revisions()
     assert [_migration(one).revision for one in REVISIONS] == list(REVISIONS)
     assert [_parents(revisions[one]) for one in REVISIONS] == [[PARENT], *([one] for one in REVISIONS[:-1])]
-    assert set(revisions) - {parent for down in revisions.values() for parent in _parents(down)} == {REVISIONS[-1]}
+    (head,) = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
+    under_it = [head]
+    for one in under_it:  # every revision the head stands on, the head itself among them
+        under_it += [parent for parent in _parents(revisions[one]) if parent not in under_it]
+    assert REVISIONS[-1] in under_it
 
 
 def test_the_migrations_build_what_the_models_say(empty):

@@ -14,7 +14,7 @@ applied by the platform:
   length is the brief's.
 * :func:`brand_assets`: the logo, colours, fonts and design system, render-ready, for a renderer
   that has no brand kit of its own (the spreadsheet; the PDF, Word and social renders
-  already read the kit, ``DocumentGenerationService._brand_kit_for``).
+  already read the kit, ``DocumentGenerationService._brand_kit_off_loop``).
 * :func:`on_brand_text`: a deterministic pass over finished text. A placeholder
   signature ("[Your name]", "[Your Name/Company]", "[Name]" on its own line) becomes
   the kit's sign-off; a banned word is not rewritten but said plainly in a note

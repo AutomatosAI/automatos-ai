@@ -388,19 +388,16 @@ def gdpr_export_workspace(
     parity with the Shopify payload and audit provenance; the export is
     workspace-scoped (the platform has no data-subject tag on the derived stores —
     the same gap the subject-level erasure documents). Delegates to
-    ``gdpr_service.export_workspace`` (audited). 404 if no workspace matches.
+    ``gdpr_service.export_workspace`` (audited). 404 if no workspace matches, 503 when the
+    export could not be made.
     """
+    from api.gdpr import export_answer
+
     workspace = _resolve_workspace_by_external_id(db, vertical, external_id)
 
-    from services.gdpr_service import export_workspace
-
-    bundle = export_workspace(
-        db,
-        workspace.id,
-        requested_by=_webhook_actor(vertical, external_id),
-    )
+    answer = export_answer(db, workspace.id, requested_by=_webhook_actor(vertical, external_id))
     logger.info(
         "[PRD-183 GDPR] export vertical=%s external_id=%s workspace=%s customer_id=%s",
         vertical, external_id, workspace.id, customer_id,
     )
-    return JSONResponse(content=bundle)
+    return answer

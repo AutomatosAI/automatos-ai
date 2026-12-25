@@ -53,7 +53,7 @@ export function AgentOption({ agent }: { agent: any }) {
   const cantRun = cantRunLine(agent)
   return (
     <span className="flex items-center gap-1.5" title={cantRun ? agent.unavailable : undefined}>
-      <PremiumIcon name={agent.agent_icon ?? null} size={14} />
+      <PremiumIcon name={agent.premium_icon ?? null} size={14} />
       {agent.name}
       {cantRun && <span className="text-warning">· {cantRun}</span>}
     </span>

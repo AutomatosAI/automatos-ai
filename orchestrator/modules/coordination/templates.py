@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 KEYWORD_MATCH_THRESHOLD = 2
+# A long goal fits in a step's brief, not in its title.
+GOAL_IN_TITLE_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -35,7 +37,6 @@ class TaskTemplate:
     title_pattern: str
     description_pattern: str
     required_tools: List[str] = field(default_factory=list)
-    expected_output: str = ""
     verification_criteria: List[Dict[str, object]] = field(default_factory=list)
     complexity: str = "moderate"
     parallel_group: Optional[str] = None
@@ -52,9 +53,6 @@ class DecompositionTemplate:
     description: str
     keywords: List[str]
     task_templates: List[TaskTemplate]
-    min_tasks: int
-    max_tasks: int
-    output_format: str = "markdown"
 
 
 # ---------------------------------------------------------------------------
@@ -73,9 +71,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "research", "compare", "evaluate", "benchmark",
             "framework", "survey", "review",
         ],
-        min_tasks=6,
-        max_tasks=8,
-        output_format="markdown",
         task_templates=[
             TaskTemplate(
                 sequence=1,
@@ -86,7 +81,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "relevant to: {goal}. Produce a research brief listing "
                     "3-5 evaluation criteria, target sources, and scope boundaries."
                 ),
-                expected_output="Research brief with criteria and source list",
                 complexity="moderate",
                 parallel_group="research",
                 depends_on=[],
@@ -108,7 +102,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "benchmarks related to: {goal}. Compile raw findings "
                     "with source citations."
                 ),
-                expected_output="Raw findings with sources",
                 complexity="moderate",
                 parallel_group="research",
                 depends_on=[],
@@ -125,7 +118,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "unified set of findings. Resolve contradictions, "
                     "deduplicate, and produce a coherent research synthesis."
                 ),
-                expected_output="Unified research synthesis",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -142,7 +134,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "criteria. Produce a structured comparison with "
                     "pros/cons and scoring for each candidate."
                 ),
-                expected_output="Comparative analysis with scoring",
                 complexity="moderate",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -163,7 +154,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "executive summary, detailed findings, comparison "
                     "tables, and actionable recommendations for: {goal}."
                 ),
-                expected_output="Complete research report",
                 complexity="complex",
                 depends_on=["task_4"],
                 verification_criteria=[
@@ -188,7 +178,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "and quality. Check claims against source data, fix "
                     "any inconsistencies, and produce the final version."
                 ),
-                expected_output="Reviewed and finalized report",
                 complexity="moderate",
                 depends_on=["task_5"],
                 task_type="review",
@@ -209,9 +198,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "write", "blog", "article", "content",
             "draft", "copywrite", "newsletter",
         ],
-        min_tasks=6,
-        max_tasks=8,
-        output_format="markdown",
         task_templates=[
             TaskTemplate(
                 sequence=1,
@@ -222,7 +208,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "for: {goal}. Identify trending angles, competitor "
                     "content, and unique value propositions."
                 ),
-                expected_output="Research notes with key talking points",
                 complexity="moderate",
                 parallel_group="research",
                 depends_on=[],
@@ -239,7 +224,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "and examples relevant to: {goal}. Compile a source "
                     "document with citations."
                 ),
-                expected_output="Source material with citations",
                 complexity="moderate",
                 parallel_group="research",
                 depends_on=[],
@@ -256,7 +240,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "detailed content outline with sections, key points per "
                     "section, and target word count for: {goal}."
                 ),
-                expected_output="Content outline with sections and key points",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -273,7 +256,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "for: {goal}. Maintain consistent tone, include "
                     "transitions, and ensure all outline points are covered."
                 ),
-                expected_output="Complete content draft",
                 complexity="complex",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -289,7 +271,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "Ensure all key points are covered, resolve any gaps, "
                     "and produce a cohesive final draft."
                 ),
-                expected_output="Merged final draft",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_4"],
@@ -306,7 +287,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "and factual accuracy. Produce the final polished "
                     "version ready for publication."
                 ),
-                expected_output="Final polished content",
                 complexity="moderate",
                 depends_on=["task_5"],
                 task_type="review",
@@ -327,9 +307,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "competitive", "market analysis", "compare companies",
             "industry", "landscape", "players",
         ],
-        min_tasks=6,
-        max_tasks=8,
-        output_format="markdown",
         task_templates=[
             TaskTemplate(
                 sequence=1,
@@ -341,7 +318,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "List each with description, market position, strengths, "
                     "weaknesses, pricing, and key differentiators."
                 ),
-                expected_output="Competitor profiles for group A",
                 complexity="moderate",
                 parallel_group="competitor_research",
                 depends_on=[],
@@ -359,7 +335,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "features, market share, recent developments, and "
                     "competitive advantages."
                 ),
-                expected_output="Competitor profiles for group B",
                 complexity="moderate",
                 parallel_group="competitor_research",
                 depends_on=[],
@@ -376,7 +351,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "landscape. Deduplicate entries, resolve contradictions, "
                     "and produce a comprehensive competitor database."
                 ),
-                expected_output="Unified competitor landscape",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -393,7 +367,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "gaps, opportunities, threats, and positioning "
                     "recommendations for: {goal}."
                 ),
-                expected_output="Strategic insights and recommendations",
                 complexity="moderate",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -414,7 +387,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "analysis report with executive summary, competitor "
                     "comparison matrix, and strategic recommendations."
                 ),
-                expected_output="Complete competitive analysis report",
                 complexity="complex",
                 depends_on=["task_4"],
                 verification_criteria=[
@@ -439,7 +411,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "completeness, and strategic soundness. Verify claims "
                     "against source data and produce the final version."
                 ),
-                expected_output="Reviewed competitive analysis report",
                 complexity="moderate",
                 depends_on=["task_5"],
                 task_type="review",
@@ -459,9 +430,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "investigate", "audit", "diagnose", "track",
             "monitor", "analyze data", "find",
         ],
-        min_tasks=5,
-        max_tasks=7,
-        output_format="markdown",
         task_templates=[
             TaskTemplate(
                 sequence=1,
@@ -472,7 +440,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "benchmarks, and reference material related to: {goal}. "
                     "Document sources and note any relevant patterns."
                 ),
-                expected_output="External evidence collection with sources",
                 complexity="moderate",
                 parallel_group="gathering",
                 depends_on=[],
@@ -489,7 +456,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "evidence related to: {goal}. Document anomalies and "
                     "patterns observed in the data."
                 ),
-                expected_output="Internal evidence collection",
                 complexity="moderate",
                 parallel_group="gathering",
                 depends_on=[],
@@ -506,7 +472,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "evidence base. Resolve contradictions, identify gaps, "
                     "and produce a coherent evidence synthesis."
                 ),
-                expected_output="Unified evidence synthesis",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -523,7 +488,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "causes, correlations, and patterns for: {goal}. Provide "
                     "a diagnosis with confidence levels for each finding."
                 ),
-                expected_output="Diagnosis with findings and confidence levels",
                 complexity="moderate",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -544,7 +508,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "with findings, root cause analysis, and recommended "
                     "actions for: {goal}."
                 ),
-                expected_output="Investigation report with recommendations",
                 complexity="moderate",
                 depends_on=["task_4"],
                 verification_criteria=[
@@ -578,9 +541,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "startup plan", "venture plan", "go-to-market",
             "revenue model", "financial projections",
         ],
-        min_tasks=12,
-        max_tasks=14,
-        output_format="markdown",
         task_templates=[
             # ── Phase 1: Research (3 parallel + 1 synthesis) ──────────
             TaskTemplate(
@@ -593,7 +553,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "and key demographics. Produce a market research brief "
                     "with data-backed findings."
                 ),
-                expected_output="Market research brief with data and trends",
                 complexity="moderate",
                 parallel_group="bp_research",
                 depends_on=[],
@@ -616,7 +575,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "pricing, market position, and differentiators. Identify "
                     "market gaps and competitive advantages."
                 ),
-                expected_output="Competitive landscape analysis",
                 complexity="moderate",
                 parallel_group="bp_research",
                 depends_on=[],
@@ -639,7 +597,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "and 3-year P&L forecast. Identify key assumptions "
                     "and financial risks."
                 ),
-                expected_output="Financial model with projections and assumptions",
                 complexity="complex",
                 parallel_group="bp_research",
                 depends_on=[],
@@ -663,7 +620,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "produce an integrated research foundation for the "
                     "business plan."
                 ),
-                expected_output="Integrated research synthesis",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2", "task_3"],
@@ -683,7 +639,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "model, and funding requirements. Keep it concise "
                     "and persuasive."
                 ),
-                expected_output="Executive summary (1-2 pages)",
                 complexity="moderate",
                 depends_on=["task_4"],
                 verification_criteria=[
@@ -705,7 +660,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "target market analysis, customer personas, competitive "
                     "landscape, and market entry strategy."
                 ),
-                expected_output="Market analysis section",
                 complexity="moderate",
                 depends_on=["task_5"],
                 verification_criteria=[
@@ -731,7 +685,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "cash flow projections, break-even analysis, and "
                     "funding requirements with use of proceeds."
                 ),
-                expected_output="Financial projections section",
                 complexity="complex",
                 depends_on=["task_6"],
                 verification_criteria=[
@@ -759,7 +712,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "implementation timeline. Ensure consistent tone "
                     "and formatting throughout."
                 ),
-                expected_output="Complete business plan document",
                 complexity="complex",
                 task_type="synthesis",
                 depends_on=["task_5", "task_6", "task_7"],
@@ -795,7 +747,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_create_agent",
                     "platform_install_skill",
                 ],
-                expected_output="List of created agents with roles and skills",
                 complexity="moderate",
                 parallel_group="bp_workspace_config",
                 depends_on=["task_8"],
@@ -815,7 +766,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "cadence. Use platform_create_playbook for each."
                 ),
                 required_tools=["platform_create_playbook"],
-                expected_output="List of created playbooks with schedules",
                 complexity="moderate",
                 parallel_group="bp_workspace_config",
                 depends_on=["task_8"],
@@ -839,7 +789,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_board_summary",
                     "platform_configure_agent_heartbeat",
                 ],
-                expected_output="Board tasks and heartbeat configurations",
                 complexity="moderate",
                 parallel_group="bp_workspace_config",
                 depends_on=["task_8"],
@@ -861,7 +810,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "produce a final summary report with any "
                     "recommendations."
                 ),
-                expected_output="Final review report with summary and recommendations",
                 complexity="moderate",
                 task_type="review",
                 depends_on=["task_9", "task_10", "task_11"],
@@ -893,9 +841,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "react app", "web app", "webapp", "landing page",
             "build a frontend", "scaffold an app", "prototype app",
         ],
-        min_tasks=7,
-        max_tasks=9,
-        output_format="zip",
         task_templates=[
             # ── Phase 1: Research & Design (parallel) ──────────────────
             TaskTemplate(
@@ -909,7 +854,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "recharts, lucide-react), and data model. Produce a "
                     "research brief with concrete recommendations."
                 ),
-                expected_output="Research brief with pages, features, and library recommendations",
                 complexity="moderate",
                 parallel_group="app_research",
                 depends_on=[],
@@ -933,7 +877,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "props interfaces, and data flow. Output a technical "
                     "design document with the full file tree."
                 ),
-                expected_output="Technical design with file tree and component specs",
                 complexity="moderate",
                 parallel_group="app_research",
                 depends_on=[],
@@ -958,7 +901,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "key imports, and implementation notes. This is the "
                     "blueprint the coder will follow."
                 ),
-                expected_output="Unified app specification and build plan",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -986,7 +928,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "config files manually via workspace_write_file."
                 ),
                 required_tools=["workspace_exec", "workspace_write_file"],
-                expected_output="Scaffolded project file tree and build confirmation",
                 complexity="moderate",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -1012,7 +953,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "(not API calls) so the app works standalone."
                 ),
                 required_tools=["workspace_write_file", "workspace_read_file"],
-                expected_output="List of all page files created with descriptions",
                 complexity="complex",
                 depends_on=["task_4"],
                 verification_criteria=[
@@ -1036,7 +976,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "lucide-react for icons."
                 ),
                 required_tools=["workspace_write_file", "workspace_read_file"],
-                expected_output="List of all component files created with descriptions",
                 complexity="complex",
                 depends_on=["task_5"],
                 verification_criteria=[
@@ -1064,7 +1003,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "workspace_write_file",
                     "workspace_read_file",
                 ],
-                expected_output="Clean build output confirming compilation success",
                 complexity="moderate",
                 depends_on=["task_6"],
                 verification_criteria=[
@@ -1098,7 +1036,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "workspace_write_file",
                     "workspace_list_dir",
                 ],
-                expected_output="Zip file path, size, and contents summary",
                 complexity="moderate",
                 depends_on=["task_7"],
                 verification_criteria=[
@@ -1126,9 +1063,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
             "restructure", "org design", "team structure", "staffing plan",
             "workforce", "department", "roster review",
         ],
-        min_tasks=6,
-        max_tasks=9,
-        output_format="markdown",
         task_templates=[
             # ── Phase 1: Audit & Discovery (parallel) ─────────────────
             TaskTemplate(
@@ -1146,7 +1080,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "Output a structured roster report with recommendations."
                 ),
                 required_tools=["platform_list_agents"],
-                expected_output="Roster audit with keep/retire/upgrade recommendations",
                 complexity="moderate",
                 parallel_group="discovery",
                 depends_on=[],
@@ -1176,7 +1109,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_browse_marketplace_plugins",
                     "platform_list_llms",
                 ],
-                expected_output="Marketplace catalog organized by department",
                 complexity="moderate",
                 parallel_group="discovery",
                 depends_on=[],
@@ -1196,7 +1128,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "keep existing, upgrade existing, or hire from marketplace.\n\n"
                     "Output a gap analysis with specific recommendations per role."
                 ),
-                expected_output="Gap analysis with hire/keep/upgrade per role",
                 complexity="moderate",
                 task_type="synthesis",
                 depends_on=["task_1", "task_2"],
@@ -1222,7 +1153,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "Output the org chart as a structured document with a table of all "
                     "positions and a clear hierarchy."
                 ),
-                expected_output="Org chart document with positions, hierarchy, and staffing plan",
                 complexity="complex",
                 depends_on=["task_3"],
                 verification_criteria=[
@@ -1261,7 +1191,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_install_skill",
                     "platform_configure_agent_heartbeat",
                 ],
-                expected_output="Execution log with all agents created/updated and their IDs",
                 complexity="complex",
                 parallel_group="execute",
                 depends_on=["task_4"],
@@ -1291,7 +1220,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_create_playbook",
                     "platform_add_playbook_step",
                 ],
-                expected_output="List of playbooks created with IDs and step summaries",
                 complexity="complex",
                 parallel_group="execute",
                 depends_on=["task_4"],
@@ -1321,7 +1249,6 @@ TEMPLATE_REGISTRY: List[DecompositionTemplate] = [
                     "platform_list_agents",
                     "platform_list_playbooks",
                 ],
-                expected_output="Final org chart document with hierarchy, agent table, and playbook summary",
                 complexity="moderate",
                 depends_on=["task_5", "task_6"],
                 verification_criteria=[
@@ -1390,6 +1317,14 @@ def match_template(goal: str) -> Optional[DecompositionTemplate]:
 # ---------------------------------------------------------------------------
 
 
+def goal_for_a_title(goal: str) -> str:
+    """The goal's first line, cut to what a step's title has room for."""
+    first_line = next((line.strip() for line in goal.splitlines() if line.strip()), "")
+    if len(first_line) <= GOAL_IN_TITLE_CHARS:
+        return first_line
+    return first_line[:GOAL_IN_TITLE_CHARS].rstrip() + "…"
+
+
 def render_template(
     template: DecompositionTemplate,
     goal: str,
@@ -1407,9 +1342,10 @@ def render_template(
     depends_on references to these temp_ids instead of auto-chaining.
     """
     tasks: List[Dict[str, object]] = []
+    title_goal = goal_for_a_title(goal)
 
     for idx, tt in enumerate(template.task_templates, start=1):
-        title = tt.title_pattern.replace("{goal}", goal)
+        title = tt.title_pattern.replace("{goal}", title_goal)
         description = tt.description_pattern.replace("{goal}", goal)
         temp_id = f"task_{idx}"
 

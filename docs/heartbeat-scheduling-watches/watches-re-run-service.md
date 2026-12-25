@@ -198,12 +198,11 @@ Sources: `[orchestrator/services/watch_rerun.py:12-43]`, `[orchestrator/services
 
 ## Escalation Subsystem
 
-`escalation_service` creates board tasks for human review. Its escalation paths include long-blocked board tasks, watch-specific escalation, and repeatedly stalled tasks. Watch escalation is deliberately distinct from stall escalation: it uses watch-specific tags and a watch-specific deduplication key. [orchestrator/services/escalation_service.py:1-9]() [orchestrator/services/escalation_service.py:109-121]()
+`escalation_service` creates board tasks for human review. Its escalation paths are long-blocked board tasks and watch-specific escalation. Watch escalation uses watch-specific tags and a watch-specific deduplication key. [orchestrator/services/escalation_service.py:1-9]() [orchestrator/services/escalation_service.py:109-121]()
 
 - **Blocked tasks:** `check_blocked_escalations` selects workspace board tasks blocked for more than `BLOCKED_ESCALATION_HOURS` (24 hours), skips tasks with an existing open escalation, and creates an escalation card. [orchestrator/services/escalation_service.py:23-76]()
 - **Watch escalation:** `escalate_watch` creates a high-priority human-review `BoardTask` tagged `escalation` and `watch:{watch_id}`. It deduplicates against existing non-done cards for the same watch. The caller dispatches the `watch_escalation` notification. [orchestrator/services/escalation_service.py:109-170]()
-- **Stalled tasks:** `escalate_stalled_task` only creates an escalation for repeated stalls (two or more) and avoids duplicating an open card for the task. [orchestrator/services/escalation_service.py:173-204]()
 
-Sources: `[orchestrator/services/escalation_service.py:23-76]`, `[orchestrator/services/escalation_service.py:109-204]`
+Sources: `[orchestrator/services/escalation_service.py:23-76]`, `[orchestrator/services/escalation_service.py:109-170]`
 
 ---

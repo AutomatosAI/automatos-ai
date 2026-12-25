@@ -5,9 +5,9 @@ Static checks on ``.github/workflows/images.yml``, ``.github/image-budgets.json`
 and ``scripts/ci/image_report.py`` fed recorded values:
 
 * images.yml builds ``services/media-render`` (target ``production``) for amd64 and
-  arm64 on native runners, on pull requests that touch it and on every main run. It
-  pushes only to the job's ``registry:2`` and is never published (§9-Q6: it carries
-  GPL-3.0 espeak-ng and phonemizer and GPL x264);
+  arm64 on native runners, on pull requests and main pushes that touch it and on every
+  weekly, manual and tag run. It pushes only to the job's ``registry:2`` and is never
+  published (§9-Q6: it carries GPL-3.0 espeak-ng and phonemizer and GPL x264);
 * its build cache is a private GHCR ref, ``automatos-media-render:buildcache-<arch>``:
   every run reads it, only publishing runs write it, and the job logs in to GHCR to
   read it. The other images keep the GHA cache (§9-Q13);

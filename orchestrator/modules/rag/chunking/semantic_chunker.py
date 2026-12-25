@@ -15,7 +15,7 @@ from enum import Enum
 import numpy as np
 
 # Import mathematical foundations from shared
-from core.math import InformationTheory, VectorOperations, StatisticalAnalysis
+from core.math import InformationTheory, VectorOperations
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,6 @@ class SemanticChunker:
         # Initialize mathematical components
         self.info_theory = InformationTheory()
         self.vector_ops = VectorOperations()
-        self.stats = StatisticalAnalysis()
         
         # Embedding manager for REAL semantic similarity
         self._embedding_manager = None

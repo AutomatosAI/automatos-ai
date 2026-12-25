@@ -1,19 +1,18 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
-import type { Credential } from '@/lib/api/credentials'
-import { listAllCredentials } from '@/lib/api/list-all-credentials'
 import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import {
   formatAgentIdsError,
   parseAgentIdsInput,
   pinnedToolsOf,
   type McpServerView,
-  type McpWorkspaceAgent,
 } from './mcp-connector-types'
+import { useBlockReads } from './use-block-reads'
+import { useFormAgents, useFormCredentials } from './use-form-lookups'
 
 interface SaveServerInput {
   slug: string
@@ -25,6 +24,8 @@ interface SaveServerInput {
   trustHints: boolean
   readOnlyTools: readonly string[]
   servers: McpServerView[]
+  /** The form was opened with a card's Edit, not to add a server. */
+  editing: boolean
 }
 
 async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; message: string }> {
@@ -33,6 +34,9 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     return { ok: false, message: 'Provide a lowercase slug and an https:// endpoint URL.' }
   }
   const existing = input.servers.find((s) => s.name === name)
+  if (existing && !input.editing) {
+    return { ok: false, message: `An MCP server named "${name}" is already registered. Use Edit on it to change it.` }
+  }
   const allow_tools = pinnedToolsOf(input.allowToolsInput)
   // Only pinned tools can be marked: a tick left on a tool that was since unpinned is dropped.
   const read_only_tools = input.readOnlyTools.filter((tool) => allow_tools.includes(tool))
@@ -71,44 +75,6 @@ function useBusyAction(setBusy: (b: boolean) => void) {
   }
 }
 
-async function fetchActiveCredentials(): Promise<Credential[]> {
-  try {
-    return await listAllCredentials({ active_only: true })
-  } catch {
-    return []
-  }
-}
-
-interface RawWorkspaceAgent {
-  id?: number | string
-  name?: string | null
-}
-
-function normalizeWorkspaceAgents(raw: unknown): McpWorkspaceAgent[] {
-  const rows = Array.isArray(raw)
-    ? raw
-    : Array.isArray((raw as { items?: unknown } | null)?.items)
-      ? ((raw as { items: unknown[] }).items)
-      : []
-  const agents: McpWorkspaceAgent[] = []
-  for (const row of rows as RawWorkspaceAgent[]) {
-    const id = typeof row?.id === 'number' ? row.id : Number(row?.id)
-    if (!Number.isInteger(id) || id <= 0) continue
-    const name = row?.name?.trim() || `Agent #${id}`
-    agents.push({ id, name })
-  }
-  return agents
-}
-
-async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
-  try {
-    const raw = await apiClient.getAgents()
-    return normalizeWorkspaceAgents(raw)
-  } catch {
-    return []
-  }
-}
-
 /** The register form's fields, their setters, and `resetFields`. */
 function useMcpServerFields() {
   const [slug, setSlug] = useState('')
@@ -137,45 +103,35 @@ function useMcpServerFields() {
   }
 }
 
-function useMcpConnectorData() {
+/** The servers, read when they are due; `closeForm` runs when the person switched to another workspace. */
+function useMcpConnectorData(closeForm: () => void) {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
-  const [credentials, setCredentials] = useState<Credential[]>([])
-  const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
 
-  const refresh = useCallback(async () => {
+  const read = useCallback(async (isShown: () => boolean) => {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
+      if (!isShown()) return
       setServers(res?.servers ?? [])
       setLoadError(null)
       setAvailable(true)
-      const [creds, workspaceAgents] = await Promise.all([
-        fetchActiveCredentials(),
-        fetchWorkspaceAgents(),
-      ])
-      setCredentials(creds)
-      setAgents(workspaceAgents)
     } catch (err) {
-      if (isHiddenStatus(err)) {
-        setLoadError(null)
-        setAvailable(false)
-      } else {
-        setLoadError(LOAD_FAILED_LINE)
-        setAvailable(true)
-      }
+      if (!isShown()) return
+      const hidden = isHiddenStatus(err)
+      setLoadError(hidden ? null : LOAD_FAILED_LINE)
+      setAvailable(!hidden)
     }
   }, [])
+  const refresh = useBlockReads(read, () => {
+    setAvailable(null); setLoadError(null); setServers([])
+    closeForm()
+  })
 
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  return { available, loadError, servers, credentials, agents, refresh }
+  return { available, loadError, servers, refresh }
 }
 
 export function useMcpConnectors() {
-  const { available, loadError, servers, credentials, agents, refresh } = useMcpConnectorData()
   const [showForm, setShowForm] = useState(false)
   const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -183,7 +139,11 @@ export function useMcpConnectors() {
   const [editing, setEditing] = useState<string | null>(null)
   const withBusy = useBusyAction(setBusy)
 
+  const agents = useFormAgents(showForm)
+  const { credentials } = useFormCredentials(showForm)
+
   const resetForm = () => { setShowForm(false); setEditing(null); fields.resetFields() }
+  const { available, loadError, servers, refresh } = useMcpConnectorData(() => { resetForm(); setStatusMsg(null) })
 
   /** The page's Add: the form opens empty. One already open to add a server keeps what was typed. */
   const openAddForm = () => {
@@ -199,7 +159,7 @@ export function useMcpConnectors() {
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ ...fields, servers })
+      const res = await submitMcpServer({ ...fields, servers, editing: editing !== null })
       if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }

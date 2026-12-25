@@ -53,12 +53,13 @@ def test_a_date_inside_the_recorded_data_has_no_note(monkeypatch):
     assert "notes" not in answer
 
 
-def test_a_range_that_starts_after_the_data_is_called_out_too():
-    from modules.nl2sql.agent_answer import future_date_notes
+def test_a_range_that_starts_after_the_data_is_called_out_too(monkeypatch):
+    from modules.nl2sql import agent_answer
 
+    monkeypatch.setattr(agent_answer, "today", lambda zone: shop.TODAY)
     sql = ("SELECT COUNT(*) FROM subscription_orders WHERE box_month >= DATE '2026-10-01' "
            "AND shipped_on BETWEEN '2026-10-05' AND '2026-10-09'")
-    notes = future_date_notes(sql, shop.SHOP_SCHEMA, shop.SHOP_FACTS)
+    notes = agent_answer.future_date_notes(sql, shop.SHOP_SCHEMA, shop.SHOP_FACTS)
 
     assert [n.split(",")[0] for n in notes] == [
         "subscription_orders.box_month has nothing recorded after 2026-09-01",

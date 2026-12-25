@@ -1,9 +1,10 @@
 """PRD-299 US-301 (analytics): what a server key's turn reads through the analytics actions.
 
 The analytics actions answer with counts, sums and averages over the workspace's model calls (``llm_usage``)
-and its runs (``workflow_executions``). Neither table carries a team or a person, so a key holding
-``analytics:read`` reads those numbers as the owner does. Two answers also carry something of another
-category, and on a server key's turn each is read by that category's rule:
+and its runs: Playbook runs, tickets and legacy workflow runs (``workspace_runs``). The runs are read as counts
+and averages only, never a ticket's or a run's own words, so a key holding ``analytics:read`` reads those numbers
+as the owner does. Three answers also carry something of another category, and on a server key's turn each is read
+by that category's rule:
 
 - ``platform_workspace_stats`` counts the workspace's documents. A key counts only the documents it can read:
   those no team limits and no person keeps (``services.document_key_access.reachable_clause``, the rule

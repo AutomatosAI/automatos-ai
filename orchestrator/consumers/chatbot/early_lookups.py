@@ -131,13 +131,48 @@ def _owners_own_on_its_own_session(result: Any, workspace_id: Any) -> Any:
 async def _owners_own(db: Any, off_loop: bool, result: Any, workspace_id: Any) -> Any:
     """The search result without what an agent wrote (F269/F287, night 8: never an agent's
     writing as facts). In place it reads on ``db`` on the loop, as the turn always did;
-    ``off_loop`` (the early prefetch) it reads in a thread, on a session that thread opens and
-    closes, so a pool wait never holds the loop and a cancel closes no session under a read."""
+    ``off_loop`` (the early prefetch, or searches that run together) it reads in a thread, on a
+    session that thread opens and closes, so a pool wait never holds the loop, a cancel closes no
+    session under a read, and no two searches read on one session."""
     from services.draft_guides import owners_own
 
     if off_loop:
         return await asyncio.to_thread(_owners_own_on_its_own_session, result, workspace_id)
     return owners_own(db, result, workspace_id)
+
+
+class _InTheOrderAsked:
+    """The searches' results, kept in the order the searches began, whichever ends first. ``into`` is
+    the caller's own list: it holds what has come back so far, so a caller that is cancelled still
+    has it."""
+
+    def __init__(self, into: List[Any]) -> None:
+        self._into = into
+        self._answers: Dict[int, Any] = {}
+        self._begun = 0
+
+    def begin(self) -> int:
+        """This search's place."""
+        self._begun += 1
+        return self._begun
+
+    def keep(self, place: int, result: Any) -> None:
+        self._answers[place] = result
+        self._into[:] = [self._answers[kept] for kept in sorted(self._answers)]
+
+
+def _searches_together(latest_text: str, how: Dict[str, Any]) -> int:
+    """How many of this turn's searches may run at the same time: ``SEARCHES_AT_ONCE`` for a message
+    that asks several questions, one for any other. Each search takes its connection on the event
+    loop, and a second one waiting there for a full pool would hold up the first, which has a
+    connection to give back: without room in the pool they run one at a time."""
+    from consumers.chatbot.knowledge_prefetch import SEARCHES_AT_ONCE, split_questions
+
+    if not how.get("question_only", True) or not split_questions(latest_text):
+        return 1
+    if not pool_has_room(EARLY_KNOWLEDGE_FREE_CONNECTIONS + SEARCHES_AT_ONCE - 1):
+        return 1
+    return SEARCHES_AT_ONCE
 
 
 async def run_prefetch(chat: Any, db: Any, latest_text: str, agent_runtime: Any, chat_id: str,
@@ -147,7 +182,8 @@ async def run_prefetch(chat: Any, db: Any, latest_text: str, agent_runtime: Any,
     """Search the documents for this turn (``knowledge_prefetch.prefetch``) with ``db`` as the
     session the count and the owner's-documents filter read on. Each search's result is handed
     back, never recorded on ``chat``; ``into``, when given, is the caller's list each result is
-    also put in as it arrives, so a caller that is cancelled still holds what was searched.
+    also put in as it arrives, so a caller that is cancelled still holds what was searched. The
+    results are in the order of the questions, also when several were searched together.
     What was searched is returned even when ``prefetch`` raised. Never raises but for a cancel.
 
     ``on_its_own`` is the early prefetch, which never reads on the turn's session: ``db`` is
@@ -158,12 +194,15 @@ async def run_prefetch(chat: Any, db: Any, latest_text: str, agent_runtime: Any,
 
     session = None if on_its_own else db
     results: List[Any] = [] if into is None else into
+    in_order = _InTheOrderAsked(results)
+    at_once = _searches_together(latest_text, how)
     search_failed = False
 
     async def _search(args: Dict[str, Any]) -> Dict[str, Any]:
         nonlocal search_failed
+        place = in_order.begin()
         try:
-            result = await _owners_own(session, on_its_own, await chat.tool_router.execute_and_format(
+            result = await _owners_own(session, on_its_own or at_once > 1, await chat.tool_router.execute_and_format(
                 tool_name=PREFETCH_TOOL, tool_args=args,
                 agent_id=agent_runtime.agent_id if hasattr(agent_runtime, "agent_id") else DEFAULT_AGENT_ID,
                 workspace_id=chat.workspace_id,
@@ -173,7 +212,7 @@ async def run_prefetch(chat: Any, db: Any, latest_text: str, agent_runtime: Any,
         except Exception:
             search_failed = True
             raise
-        results.append(result)
+        in_order.keep(place, result)
         return result
 
     try:
@@ -184,6 +223,7 @@ async def run_prefetch(chat: Any, db: Any, latest_text: str, agent_runtime: Any,
             enabled=config.CHATBOT_KNOWLEDGE_PREFETCH if enabled is None else enabled, **how,
             limit=config.KNOWLEDGE_PREFETCH_PASSAGES, min_score=config.KNOWLEDGE_PREFETCH_MIN_SCORE,
             **({} if counted is None else {"counted": counted}),
+            **({"at_once": at_once} if at_once > 1 else {}),
         )
     except Exception as exc:  # noqa: BLE001 — handed back as the failure; the caller decides who logs it
         return Searched(None, tuple(results), failed=True, error=exc)

@@ -73,11 +73,10 @@ def _answer(style: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _changed(db: Session, workspace: Workspace, style: Dict[str, Any]) -> Dict[str, Any]:
-    """Save the style, then read the profile again in the background."""
-    saved = refs.save_style(db, workspace, style)
+def _changed(workspace: Workspace, saved: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer to a saved change of the references, their profile read again in the background."""
     anyio.from_thread.run_sync(brand_style.launch_refresh, workspace.id)
-    return _answer({**refs.style_of(workspace.settings), **saved})
+    return _answer(saved)
 
 
 @router.get("/brand-kit/references")
@@ -95,14 +94,13 @@ def upload_style_reference(
 ) -> Dict[str, Any]:
     """Store an image as a style reference, with its note and stance (the module docstring)."""
     workspace = _workspace(db, ctx)
-    style = refs.style_of(workspace.settings)
     data = file.file.read(refs.MAX_REFERENCE_BYTES + 1)
     try:
-        references = refs.add_reference(workspace.id, style["references"], data, note=note, stance=stance)
+        saved = refs.add_reference(db, workspace, data, note=note, stance=stance)
     except refs.BrandReferenceError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     logger.info("[BrandKit] a style reference was added for workspace %s (%d bytes)", workspace.id, len(data))
-    return _changed(db, workspace, {**style, "references": references})
+    return _changed(workspace, saved)
 
 
 @router.put("/brand-kit/references/{ref_id}", dependencies=[_MANAGE])
@@ -110,24 +108,22 @@ def update_style_reference(
     ref_id: str, body: ReferenceChange, db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)
 ) -> Dict[str, Any]:
     workspace = _workspace(db, ctx)
-    style = refs.style_of(workspace.settings)
     try:
-        references = refs.update_reference(style["references"], ref_id, body.model_dump(exclude_unset=True))
+        saved = refs.update_reference(db, workspace, ref_id, body.model_dump(exclude_unset=True))
     except refs.BrandReferenceError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
-    if references is None:
+    if saved is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
-    return _changed(db, workspace, {**style, "references": references})
+    return _changed(workspace, saved)
 
 
 @router.delete("/brand-kit/references/{ref_id}", dependencies=[_MANAGE])
 def delete_style_reference(ref_id: str, db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
     workspace = _workspace(db, ctx)
-    style = refs.style_of(workspace.settings)
-    references = refs.remove_reference(style["references"], ref_id)
-    if references is None:
+    saved = refs.remove_reference(db, workspace, ref_id)
+    if saved is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
-    return _changed(db, workspace, {**style, "references": references})
+    return _changed(workspace, saved)
 
 
 @router.get("/brand-kit/references/{ref_id}/image")
@@ -155,6 +151,4 @@ def read_style_again(db: Session = Depends(get_db), ctx: RequestContext = Depend
 
 @router.put("/brand-kit/style", dependencies=[_MANAGE])
 def update_style_settings(body: StyleSettings, db: Session = Depends(get_db), ctx: RequestContext = Depends(get_request_context_hybrid)) -> Dict[str, Any]:
-    workspace = _workspace(db, ctx)
-    saved = refs.save_style(db, workspace, {**refs.style_of(workspace.settings), "send_liked": body.send_liked})
-    return _answer(saved)
+    return _answer(refs.set_send_liked(db, _workspace(db, ctx), body.send_liked))

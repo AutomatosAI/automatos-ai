@@ -22,7 +22,6 @@ import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import type {
-  CreateSocialPostInput,
   SocialPost,
   SocialPostMediaLink,
   SocialPostsResponse,
@@ -197,20 +196,6 @@ export function useSetWorkspaceSocials() {
     },
     onError: (error, enabled) => {
       toast.error(error.message || (enabled ? 'Could not turn on Socials' : 'Could not turn off Socials'))
-    },
-  })
-}
-
-export function useCreateSocialPost() {
-  const invalidate = useInvalidateSocials()
-  return useMutation<SocialPost, Error, CreateSocialPostInput>({
-    mutationFn: (input) => apiClient.createSocialPost(input),
-    onSuccess: async () => {
-      await invalidate()
-      toast.success('Draft created')
-    },
-    onError: (error) => {
-      toast.error(error.message || 'Could not create the draft')
     },
   })
 }

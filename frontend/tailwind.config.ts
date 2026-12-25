@@ -11,6 +11,9 @@ const config: Config = {
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
+    // Class names kept beside their data: a ticket's status dot, a Mission task's border and tint.
+    './types/**/*.{js,ts,jsx,tsx,mdx}',
+    './lib/**/*.{js,ts,jsx,tsx,mdx}',
     // PRD-288 §10.4: built-in screens live in ee/ when a build has it; a glob for no folder matches nothing.
     './ee/**/*.{js,ts,jsx,tsx,mdx}',
   ],

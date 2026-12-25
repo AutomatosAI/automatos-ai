@@ -88,11 +88,14 @@ def load_terminal_runs_with_fields(db: Session) -> List[OrchestrationRun]:
 
 
 def load_referenced_field_ids(db: Session) -> Set[str]:
-    """Return all non-null field_id values referenced by orchestration_runs."""
+    """Every field_id a Mission names, archived ones included. One statement, so a run
+    that is being archived is seen on one side or the other."""
     rows = db.execute(
         text(
             "SELECT config->>'field_id' FROM orchestration_runs "
-            "WHERE config->>'field_id' IS NOT NULL"
+            "WHERE config->>'field_id' IS NOT NULL "
+            "UNION SELECT archive_data->'run'->'config'->>'field_id' FROM orchestration_archive "
+            "WHERE archive_data->'run'->'config'->>'field_id' IS NOT NULL"
         )
     ).fetchall()
     return {row[0] for row in rows if row[0]}
@@ -115,11 +118,14 @@ def load_pending_output_runs(db: Session) -> List[OrchestrationRun]:
 
 
 def load_field_workspace_ids(db: Session) -> List[str]:
-    """Return distinct workspace_ids that have accumulated mission field data."""
+    """Return distinct workspace_ids that have accumulated mission field data, from
+    their runs and their archived runs (an archived run's field is kept)."""
     rows = db.execute(
         text(
-            "SELECT DISTINCT workspace_id FROM orchestration_runs "
-            "WHERE config->>'field_id' IS NOT NULL"
+            "SELECT workspace_id FROM orchestration_runs "
+            "WHERE config->>'field_id' IS NOT NULL "
+            "UNION SELECT workspace_id FROM orchestration_archive "
+            "WHERE archive_data->'run'->'config'->>'field_id' IS NOT NULL"
         )
     ).fetchall()
     return [str(row[0]) for row in rows if row[0] is not None]

@@ -17,6 +17,7 @@ from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.auth.principal import resolve_user_pk
 from modules.rag.feedback_writer import write_rag_feedback
 from services.rag_feedback_stats import feedback_stats
 
@@ -38,15 +39,6 @@ class RAGFeedbackRequest(BaseModel):
     execution_time_ms: Optional[float] = None
 
 
-class FeedbackStatsResponse(BaseModel):
-    total_feedback: int = 0
-    avg_rating: Optional[float] = None
-    thumbs_up_pct: float = 0.0
-    thumbs_down_pct: float = 0.0
-    correction_count: int = 0
-    time_range: str = "7d"
-
-
 # --- Endpoints ---
 
 @router.post("", dependencies=[Depends(require_workspace_permission("agents:execute"))])
@@ -62,7 +54,7 @@ def submit_feedback(
             db,
             query=feedback.query,
             workspace_id=ctx.workspace_id,
-            user_id=getattr(ctx, "user_id", None),
+            user_id=resolve_user_pk(db, ctx),
             document_ids=feedback.document_ids,
             chunk_ids=feedback.chunk_ids,
             rating=feedback.rating,

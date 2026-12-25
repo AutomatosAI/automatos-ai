@@ -33,9 +33,8 @@ _SUBJECTS = ("board_task", "playbook_run", "tool_call")
 # A terminal board task can neither be parked nor resumed by an answer
 # (_requeue_blocked_task only re-queues a 'blocked' task), so asking against one
 # is rejected up front rather than fabricating a Parked confirmation (P225-RVW-8).
-# done/failed are the canonical board terminals (board_tasks.VALID_STATUSES);
-# 'cancelled' is included defensively, matching services/ask_cascade.
-_TERMINAL_STATUSES = ("done", "failed", "cancelled")
+# The board's finished statuses (board_tasks.VALID_STATUSES), matching services/ask_cascade.
+_TERMINAL_STATUSES = ("done", "failed", "cancelled", "closed")
 
 # F091 (night 3): a question card ended in raw "</question><options>…</invoke>"
 # — the asking model wrote the tool call's own markup into the question text.

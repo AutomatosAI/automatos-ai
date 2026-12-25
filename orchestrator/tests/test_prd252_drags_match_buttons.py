@@ -108,6 +108,20 @@ def test_run_now_starts_a_clean_run_too(monkeypatch):
     assert task.planning_data["previous_runs"][-1]["result"] == "Half the numbers"
 
 
+def test_run_now_on_a_closed_ticket_is_a_rerun_even_when_it_had_no_result(monkeypatch):
+    from api import board_tasks as bt
+    from tests.test_board_task_handlers import _FakeSession
+
+    monkeypatch.setattr(bt, "record_operator_consent", lambda *a, **k: None)
+    monkeypatch.setattr(bt, "notify_task_available", lambda *a, **k: None)
+    task = _ticket("closed", result=None)
+
+    out = bt.run_task_now(task.id, ctx=CTX, db=_FakeSession(agent=NS(id=5), task=task))
+
+    assert out["rerun_of"] == "closed" and out["message"].startswith("Re-running")
+    assert [run["status"] for run in task.planning_data["previous_runs"]] == ["closed"]
+
+
 def test_other_drags_still_move_the_ticket(board):
     task = _ticket("review")
 

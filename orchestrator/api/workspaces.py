@@ -20,7 +20,8 @@ from core.models.workspaces import Workspace
 from services.onboarding_state import public_snapshot
 from services.plan_tiers import exposure_for_workspace
 from services.workspace_prompts.gate import PromptGateRefused
-from services.workspace_view import ai_providers_or_none, masked_settings, webhook_fields
+from services.readiness import service as readiness
+from services.workspace_view import ai_providers_or_none, caller_role, masked_settings, webhook_fields
 from services.harness_mode import harness_settings_view, merge_harness_update, validate_harness_update
 from services.auto_settings_values import (
     NO_RESET, ROUTE_PATHS, ResetRequest, install_default_llm, read_facts, reset_auto_row, reset_paths, reset_settings,
@@ -40,9 +41,7 @@ from services.orchestrator_auto_agent import (
 
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import (
-    may_see_webhook_address, require_workspace_permission, workspace_permission_granted,
-)
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.llm.defaults import get_default_model_config
 from core.workspaces.audit_route import records
 from core.seeds.seed_auto_agent import (
@@ -149,6 +148,7 @@ def list_my_workspaces(
 
 @router.get("/current")
 def get_current_workspace(
+    ai_providers: bool = True,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -160,6 +160,8 @@ def get_current_workspace(
 
     The response carries the server-side onboarding snapshot (`onboarding`:
     {stage, trial}); the frontend drives the Auto-led flow off `onboarding.stage`.
+    A client that does not use `ai_providers`, the slowest field to work out, sends
+    `?ai_providers=false` and reads null there.
     """
     workspace = db.query(Workspace).get(ctx.workspace_id)
 
@@ -170,24 +172,12 @@ def get_current_workspace(
     if not workspace.webhook_key:
         workspace.webhook_key = uuid4().hex
         db.commit()
-    webhook = webhook_fields(workspace.webhook_key, may_see_webhook_address(db, ctx))
+    # The real per-tenant role, not the system role: what the write gates enforce.
+    member_role, address_shown = caller_role(db, ctx)
+    webhook = webhook_fields(workspace.webhook_key, address_shown)
 
     # Mask sensitive integration tokens for the GET response
     settings = masked_settings(workspace.settings)
-
-    # PRD-195 S8 (C.1): this used to return the SYSTEM-role twin
-    # (ctx.user.role) while the frontend typed it as a workspace role — the
-    # exact twin confusion the dossier flagged. Return the real per-tenant
-    # role: member row (owner fallback) via the S2 resolver; the trusted
-    # single-user lanes (local/anonymous) and the super-admin operator render
-    # owner affordances; every other non-member renders read-only — matching
-    # what the write gates now enforce (G5 UI honesty).
-    if ctx.auth_type == "anonymous" or getattr(ctx.user, "system_role", None) == "super_admin":
-        member_role = "owner"
-    else:
-        from core.auth.workspace_permission import resolve_workspace_role
-
-        member_role = resolve_workspace_role(db, ctx) or "viewer"
 
     from modules.voice.live_settings import voice_live_state
 
@@ -221,8 +211,9 @@ def get_current_workspace(
         **webhook,
         "settings": settings,
         # PRD-266 US-017c (D23): the AI providers for the app's consent sheet; null
-        # on a read failure. Last, so a failed read leaves no later read to break.
-        "ai_providers": ai_providers_or_none(db, workspace.id),
+        # on a read failure, and to a client that asked not to have it. Last, so a failed
+        # read leaves no later read to break.
+        "ai_providers": ai_providers_or_none(db, workspace.id) if ai_providers else None,
     }
 
 
@@ -332,6 +323,22 @@ def _workspace_checklist_counts(db: Session, workspace: Workspace) -> dict[str, 
     }
 
 
+def _checklist(db: Session, workspace: Workspace) -> Dict[str, Any]:
+    """The checklist as the read and the update both answer it. The invite item is left out for one
+    seat, which is what an edition with one person has, whatever the workspace's plan says."""
+    from core import editions
+    from services.onboarding_state import build_checklist, get_onboarding
+
+    onboarding = get_onboarding(workspace)
+    plan_limits = workspace.plan_limits or {}
+    return build_checklist(
+        **_workspace_checklist_counts(db, workspace),
+        plan_seats=int(plan_limits.get("max_members") or 1) if editions.current().multi_person else 1,
+        comfort=(onboarding.get("segment") or {}).get("comfort"),
+        stored=onboarding.get("checklist"),
+    )
+
+
 @router.get("/current/onboarding/checklist")
 def get_current_onboarding_checklist(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -343,25 +350,10 @@ def get_current_onboarding_checklist(
     stored tick); only the dismissal flags live in ``onboarding.checklist``. The
     invite item is omitted on single-seat plans.
     """
-    from core import editions
-    from services.onboarding_state import build_checklist, get_onboarding
-
     workspace = db.query(Workspace).get(ctx.workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
-
-    counts = _workspace_checklist_counts(db, workspace)
-    onboarding = get_onboarding(workspace)
-    plan_limits = workspace.plan_limits or {}
-    plan_seats = int(plan_limits.get("max_members") or 1) if editions.current().multi_person else 1
-    return build_checklist(
-        connections_count=counts["connections_count"],
-        missions_count=counts["missions_count"],
-        members_count=counts["members_count"],
-        plan_seats=plan_seats,
-        comfort=(onboarding.get("segment") or {}).get("comfort"),
-        stored=onboarding.get("checklist"),
-    )
+    return _checklist(db, workspace)
 
 
 class ChecklistUpdateRequest(BaseModel):
@@ -384,7 +376,7 @@ def update_current_onboarding_checklist(
     flags via ``update_checklist`` (full-JSONB reassignment); item completion
     stays derived. Returns the fresh checklist so the caller reflects the change.
     """
-    from services.onboarding_state import build_checklist, get_onboarding, update_checklist
+    from services.onboarding_state import update_checklist
 
     workspace = db.query(Workspace).get(ctx.workspace_id)
     if not workspace:
@@ -393,19 +385,7 @@ def update_current_onboarding_checklist(
     update_checklist(
         db, workspace, dismissed=payload.dismissed, academy_done=payload.academy_done
     )
-
-    counts = _workspace_checklist_counts(db, workspace)
-    onboarding = get_onboarding(workspace)
-    plan_limits = workspace.plan_limits or {}
-    plan_seats = int(plan_limits.get("max_members") or 1)
-    return build_checklist(
-        connections_count=counts["connections_count"],
-        missions_count=counts["missions_count"],
-        members_count=counts["members_count"],
-        plan_seats=plan_seats,
-        comfort=(onboarding.get("segment") or {}).get("comfort"),
-        stored=onboarding.get("checklist"),
-    )
+    return _checklist(db, workspace)
 
 
 @router.get("/current/integrations")
@@ -477,6 +457,7 @@ def save_integrations(
     from sqlalchemy.orm.attributes import flag_modified
     flag_modified(workspace, "settings")
     db.commit()
+    readiness.forget(workspace.id)
 
     logger.info("Updated integrations for workspace %s: keys=%s", workspace.id, list(integrations.keys()))
 
@@ -565,6 +546,7 @@ def save_byok_preferences(
     from sqlalchemy.orm.attributes import flag_modified
     flag_modified(workspace, "settings")
     db.commit()
+    readiness.forget(workspace.id)
 
     logger.info("Updated BYOK preferences for workspace %s: %s", workspace.id, overrides)
     return {"status": "saved", "byok_overrides": overrides}
@@ -852,6 +834,7 @@ def reset_orchestrator_setting(
     flag_modified(workspace, "settings")
     reset_auto_row(_get_or_seed_auto_agent(db, ctx.workspace_id), body.path)
     db.commit()
+    readiness.forget(ctx.workspace_id)
     apply_saved_heartbeat(str(ctx.workspace_id), workspace.settings)  # best effort, as a save
     return get_orchestrator_settings(ctx=ctx, db=db)
 
@@ -922,6 +905,7 @@ def save_orchestrator_settings(
         logger.exception("Failed to sync orchestrator settings to Auto agent for workspace %s", ctx.workspace_id)
 
     db.commit()
+    readiness.forget(ctx.workspace_id)
     apply_saved_heartbeat(str(ctx.workspace_id), settings)  # best effort; the leader's tick applies it within a minute
 
     logger.info("Updated orchestrator settings for workspace %s", workspace.id)

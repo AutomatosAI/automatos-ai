@@ -15,7 +15,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/learning/tests/conftest.py](orchestrator/modules/learning/tests/conftest.py)
 - [orchestrator/modules/rag/pinned_context.py](orchestrator/modules/rag/pinned_context.py)
 - [orchestrator/modules/rag/retrieval_filters.py](orchestrator/modules/rag/retrieval_filters.py)
-- [orchestrator/modules/search/tests/conftest.py](orchestrator/modules/search/tests/conftest.py)
 - [orchestrator/modules/search/tests/test_math_foundations.py](orchestrator/modules/search/tests/test_math_foundations.py)
 - [orchestrator/modules/tools/discovery/actions_documents.py](orchestrator/modules/tools/discovery/actions_documents.py)
 - [orchestrator/modules/tools/discovery/actions_governance.py](orchestrator/modules/tools/discovery/actions_governance.py)
@@ -205,19 +204,13 @@ Sources: [orchestrator/conftest.py:1-93](), [orchestrator/scripts/init_test_db.p
 
 Many modules include their own `conftest.py` files to provide fixtures specific to their testing needs.
 
-### Search Module
-The `orchestrator/modules/search/tests/conftest.py` provides fixtures for the `ContextOptimizer` and sample embeddings.
-*   `context_optimizer`: Provides an instance of `ContextOptimizer` for testing context optimization logic [orchestrator/modules/search/tests/conftest.py:26-29]().
-*   `sample_embeddings`: A factory to generate random normalized embeddings of a specified dimension, used for vector-based tests [orchestrator/modules/search/tests/conftest.py:32-44]().
-*   `sample_context_items` and `diverse_context_items`: Fixtures that generate `ContextItem` objects with varying content, sources, and relevance scores for testing context optimization and diversity [orchestrator/modules/search/tests/conftest.py:47-102]().
-
 ### CodeGraph Module
 The `orchestrator/modules/codegraph/tests/conftest.py` provides fixtures for testing the CodeGraph service, including a `codegraph_service` fixture that stubs out external dependencies like the embedding manager and GitHub client for isolated testing.
 
 ### Learning Module
 The `orchestrator/modules/learning/tests/conftest.py` provides fixtures for testing the learning module, such as `learning_service` and `mock_llm_client`, which allow for controlled testing of learning algorithms without external LLM calls.
 
-Sources: [orchestrator/modules/search/tests/conftest.py:1-102]()
+Sources: [orchestrator/modules/codegraph/tests/conftest.py](), [orchestrator/modules/learning/tests/conftest.py]()
 
 ## Specific Test Suites and Examples
 

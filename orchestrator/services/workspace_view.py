@@ -7,18 +7,23 @@ parts of the route's answer that are more than a field read live here:
   masked, as the route has always shown them (moved out unchanged);
 * ``ai_providers_or_none``: the AI providers this workspace's data goes to
   (``services.ai_providers``, D23), or ``None`` when they cannot be read;
+* ``caller_role``: the caller's role there, and whether they are shown the webhook address, from one
+  read of the role;
 * ``webhook_fields``: the workspace's webhook address and key, for a caller who is shown them.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
+from core.auth import workspace_permission
+from core.auth.super_admin import SUPER_ADMIN_ROLE
+from modules.policy.roles import WorkspaceRole, workspace_has_permission
 from services import ai_providers
 from services.mobile.urls import MobileUrlError, web_url
 
@@ -70,6 +75,22 @@ def ai_providers_or_none(db: Session, workspace_id: Any) -> Optional[List[Dict[s
         return None
 
 
+def caller_role(db: Session, ctx: Any) -> Tuple[str, bool]:
+    """The caller's role in their workspace, and whether they are shown its webhook address.
+
+    The role is the caller's own there (their member row, else the owner by the older owner column). The
+    trusted single-user lane and the super admin are shown the owner's screens; anyone who is no member
+    reads as a viewer. The second answer is ``workspace_permission.may_see_webhook_address``'s, whose rule
+    is that same role's permission, so the role is read once for both.
+    """
+    if ctx.auth_type == "anonymous" or getattr(ctx.user, "system_role", None) == SUPER_ADMIN_ROLE:
+        return WorkspaceRole.OWNER.value, workspace_permission.may_see_webhook_address(db, ctx)  # reads no role
+    role = workspace_permission.resolve_workspace_role(db, ctx)
+    a_person = ctx.user is not None and ctx.auth_type != "sdk_key"
+    shown = a_person and workspace_has_permission(role, workspace_permission.WEBHOOK_ADDRESS_PERMISSION)
+    return role or WorkspaceRole.VIEWER.value, shown
+
+
 def _webhook_base_url() -> str:
     """Resolve the webhook origin: explicit BACKEND_URL first, then web_url() when the API shares it."""
     configured = (config.BACKEND_URL or "").strip().rstrip("/")
@@ -95,4 +116,4 @@ def webhook_fields(webhook_key: Optional[str], shown: bool) -> Dict[str, Optiona
     return {"webhook_url": f"{base}{WORKSPACE_WEBHOOK_PATH}{webhook_key}", "webhook_key": webhook_key}
 
 
-__all__ = ["ai_providers_or_none", "masked_settings", "webhook_fields"]
+__all__ = ["ai_providers_or_none", "caller_role", "masked_settings", "webhook_fields"]

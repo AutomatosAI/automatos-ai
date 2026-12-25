@@ -8,6 +8,7 @@ was deleted with it.
 import pytest
 
 from modules.tools.execution.tool_execution_tracker import ToolExecutionTracker
+from services.budgets.stopped_work import OUTCOME_UNKNOWN
 
 
 # ── Direct tool limits ──────────────────────────────────────────────
@@ -214,6 +215,26 @@ def test_a_write_that_failed_or_waits_for_the_owner_leaves_the_read_skipped(resu
     assert tracker.should_skip_execution("platform_execute", BROWSE)[0] is True
 
 
+def test_a_write_that_may_have_acted_before_it_failed_is_never_told_as_nothing_done():
+    tracker = ToolExecutionTracker()
+    command = {"command": "git push && python3 notify.py"}
+    failed = {"success": False, "error": "the worker timed out"}
+    _ran(tracker, "platform_execute", BROWSE, {"success": True, "memories": []})
+    _ran(tracker, "workspace_exec", command, {"success": False, "raw_result": failed, OUTCOME_UNKNOWN: True})
+
+    skip, reason = tracker.should_skip_execution("workspace_exec", command)
+    assert skip is True and "the worker timed out" in reason and "may have done some or all of its work" in reason
+    assert "Nothing was done" not in reason
+    assert "workspace_exec" in tracker.failed and "workspace_exec" not in tracker.succeeded
+    assert tracker.should_skip_execution("platform_execute", BROWSE)[0] is False    # what it changed can be read
+
+
+def test_a_read_that_raised_still_did_nothing():
+    tracker = ToolExecutionTracker()
+    _ran(tracker, "platform_execute", BROWSE, {"success": False, "error": "no answer", OUTCOME_UNKNOWN: True})
+    assert "Nothing was done" in tracker.should_skip_execution("platform_execute", BROWSE)[1]
+
+
 def test_a_read_after_a_read_and_a_search_after_a_write_are_still_skipped():
     tracker = ToolExecutionTracker()
     search = {"query": "posting rules"}
@@ -224,3 +245,40 @@ def test_a_read_after_a_read_and_a_search_after_a_write_are_still_skipped():
     _ran(tracker, "platform_execute", DELETE, {"success": True})
     skip, reason = tracker.should_skip_execution("search_knowledge", search)
     assert skip is True and "same search already ran" in reason                     # F085-A / F120 dedupe stands
+
+
+# ── A search that asks something else runs, though it reads like the last one ──
+
+def _searched_then(tool_name, first, second):
+    """Whether the second search is skipped, asked in a later response than the first."""
+    tracker = ToolExecutionTracker()
+    tracker.begin_round()
+    tracker.record_execution(tool_name, {"query": first})
+    tracker.begin_round()
+    return tracker.should_skip_execution(tool_name, {"query": second})[0]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("total sales for january by region", "total sales for february by region"),
+    ("refund policy for EU customers", "refund policy for US customers"),
+    ("annual revenue report 2024", "annual revenue report 2025"),
+    ("delivery times to Germany", "delivery times to France"),
+    ("list of active suppliers", "list of inactive suppliers"),
+])
+def test_a_search_about_something_else_runs(first, second):
+    assert _searched_then("search_knowledge", first, second) is False
+
+
+@pytest.mark.parametrize("first, second", [
+    ("refund policy for customers", "what is the refund policy for our customers?"),
+    ("wholesale price per kilo", "wholesale prices per kilo"),
+    ("refund policy", "refund policy details"),
+])
+def test_a_rephrased_search_is_still_skipped(first, second):
+    assert _searched_then("search_knowledge", first, second) is True
+
+
+@pytest.mark.parametrize("tool_name", ["smart_query_database", "query_database"])
+def test_a_database_question_is_skipped_only_when_it_is_the_same(tool_name):
+    assert _searched_then(tool_name, "orders by customer", "orders by customer name") is False
+    assert _searched_then(tool_name, "orders by customer", "orders by customer") is True

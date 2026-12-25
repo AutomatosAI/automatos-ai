@@ -12,6 +12,7 @@ so S3 is the source of truth for downloads.
 """
 
 import asyncio
+import functools
 import logging
 import mimetypes
 import os
@@ -20,14 +21,16 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jinja2
 from jinja2.sandbox import SandboxedEnvironment
 from sqlalchemy.orm import Session
 
 from modules.documents.url_fetcher import _safe_url_fetcher  # PRD-156 S4: the SSRF guard
+from api.content_disposition import content_disposition
 from config import config
+from core.database.read_release import release_if_read_only
 from core.media_render_bundle import build_bundle, with_template_inputs
 from core.media_render_client import MediaRenderClient
 from core.media_render_quota import book_render_seconds, declared_seconds, release_render, reserve_render, sessions_for
@@ -50,18 +53,20 @@ from modules.documents.brand_kit import get_brand_kit
 from modules.documents.brand_fonts import brand_kit_for_media_render
 from modules.documents.legacy_jinja import legacy_brand, with_document_filters
 from modules.documents.blocks import (
-    legacy_render_data, collect_variable_paths, render_document_docx, render_document_html, validate_blocks,
+    legacy_render_data, collect_variable_paths, render_document_html, save_document_docx, validate_blocks,
 )
 from modules.documents.variables import VariableResolver
 from modules.documents.xlsx_render import write_xlsx
 from modules.documents.brand_signing import a_document_is_signed
 from modules.documents.currency_notice import unpriced_amounts_are_said
+from modules.documents.embedded_charts import embed_charts
 from modules.documents.deliverable_extra import deliverable_extra, the_parties_are_remembered
 from modules.documents.data_coverage import template_for, unused_data_keys
 from modules.documents.legacy_guard import legacy_fields_are_required
 from modules.documents.letterhead import fallback_blocks
 from modules.documents.template_formats import refuse_unsupported_format
-from modules.documents.pdf_writer import write_pdf
+from modules.documents.pdf_writer import on_the_pdf_thread, write_pdf
+from modules.documents.template_files import restore_template_file
 from modules.documents.workspace_documents import copy_when_registered
 from modules.documents.kit_dates import dates_follow_the_kit  # F383: ISO dates print in the kit's style
 from modules.documents.marked_documents import ai_documents_are_marked, marked_before_it_is_kept  # PRD-264 EUAI-09
@@ -98,12 +103,6 @@ def _rendered_seconds(record: dict) -> float:
         if isinstance(output, dict)
     ]
     return float(sum(d for d in durations if isinstance(d, (int, float)) and not isinstance(d, bool)))
-
-
-# PRD-167 S2/S4: the hardcoded `_FALLBACK_PDF_TEMPLATE` (with the `#ff6b35` Automatos
-# orange) is gone. When a template has no blocks and no template_content, the no-template
-# PDF path renders through the brand-aware block renderer via `blocks_from_legacy(data)`,
-# so branding comes from the workspace brand kit — never hardcoded.
 
 
 class DocumentGenerationService:
@@ -166,6 +165,7 @@ class DocumentGenerationService:
         elif format == "pdf":
             result = await self.generate_pdf(template, data, ws, title, user_id=user_id)
         elif format == "docx":
+            await asyncio.to_thread(restore_template_file, ws, getattr(template, "template_file_path", None))
             result = await self.generate_docx(template, data, ws, title, user_id=user_id)
         elif format == "xlsx":
             result = await self.generate_xlsx(data, ws, title=title, template=template)
@@ -205,13 +205,17 @@ class DocumentGenerationService:
     # Block rendering helpers (PRD-167 S2/S3/S4)
     # ------------------------------------------------------------------
 
-    def _brand_kit_for(self, workspace_id: UUID) -> dict:
-        """The workspace brand kit, render-ready: an uploaded logo (PRD-242 S3) and the uploaded
-        font files (F347: the PDF's ``@font-face``) inlined as ``data:`` URIs, so no renderer reaches the store."""
+    def _stored_brand_kit(self, workspace_id: UUID) -> dict:
         ws = self.db.query(Workspace).filter(Workspace.id == workspace_id).first()
-        return brand_kit_for_media_render(get_brand_kit(getattr(ws, "settings", None)))
+        return get_brand_kit(getattr(ws, "settings", None))
 
-    def _render_block_html(self, block_doc, data, workspace_id, user_id, title, brand_kit=None):
+    async def _brand_kit_off_loop(self, workspace_id: UUID) -> dict:
+        """The workspace brand kit, render-ready: an uploaded logo (PRD-242 S3) and the uploaded font files
+        (F347: the PDF's ``@font-face``), read on a worker thread and inlined as ``data:`` URIs, so no renderer
+        reaches the store."""
+        return await asyncio.to_thread(brand_kit_for_media_render, self._stored_brand_kit(workspace_id))
+
+    async def _render_block_html(self, block_doc, data, workspace_id, user_id, title, brand_kit=None):
         """Resolve a block document's variables and render it to a full HTML page.
 
         Returns ``(html, unresolved, unknown)`` — the render-honesty lists are
@@ -219,13 +223,16 @@ class DocumentGenerationService:
         discarded behind a log line. The renderer marks BOTH empty-known and
         unknown paths as visible ``[[markers]]``; the authoring errors (unknown)
         are split out so each list stays honest. ``brand_kit``: the render-ready kit, when
-        the caller has read it already.
+        the caller has read it already. The database is read here; the page is drawn on the
+        PDF thread, because a brand board prints its miniatures while it is drawn.
         """
         paths = collect_variable_paths(block_doc)
         resolver = VariableResolver(self.db)
         resolved = resolver.resolve(workspace_id, user_id, paths, extra_data=data)
-        brand_kit = self._brand_kit_for(workspace_id) if brand_kit is None else brand_kit
-        rendered = render_document_html(block_doc, resolved.values, brand_kit, title=title, data=data)
+        brand_kit = await self._brand_kit_off_loop(workspace_id) if brand_kit is None else brand_kit
+        release_if_read_only(self.db)  # no connection is held while the page is drawn, here or in the renders below
+        rendered = await on_the_pdf_thread(
+            render_document_html, block_doc, resolved.values, brand_kit, title=title, data=data)
         unknown = list(resolved.unknown)
         unresolved = [p for p in rendered.unresolved if p not in set(unknown)]
         return rendered.html, unresolved, unknown
@@ -298,9 +305,8 @@ class DocumentGenerationService:
             return get_public_s3_client().generate_presigned_url(
                 "get_object",
                 Params={
-                    "Bucket": bucket,
-                    "Key": result.s3_key,
-                    "ResponseContentDisposition": f'attachment; filename="{result.filename}"',
+                    "Bucket": bucket, "Key": result.s3_key,
+                    "ResponseContentDisposition": content_disposition("attachment", result.filename),
                 },
                 ExpiresIn=expires_in,
             )
@@ -344,7 +350,7 @@ class DocumentGenerationService:
         if block_payload:
             # Path 1: canonical block template.
             block_doc = validate_blocks(block_payload)
-            rendered_html, unresolved, unknown = self._render_block_html(
+            rendered_html, unresolved, unknown = await self._render_block_html(
                 block_doc, data, workspace_id, user_id, title
             )
         elif template and template.template_content:
@@ -353,29 +359,30 @@ class DocumentGenerationService:
             # PRD-167 S4: expose the brand kit to legacy templates as {{ brand.* }} so
             # they pick up workspace palette instead of hardcoded Automatos colours.
             template_lane = "legacy"
-            render_ctx = {**legacy_render_data(data), "brand": legacy_brand(self._brand_kit_for(workspace_id))}
+            render_ctx = {**legacy_render_data(data), "brand": legacy_brand(await self._brand_kit_off_loop(workspace_id))}
             try:
                 jinja_template = self._jinja_env.from_string(template.template_content)
                 rendered_html = jinja_template.render(**render_ctx)
             except jinja2.TemplateError as e:
                 raise ValueError(f"Template rendering error: {e}")
-            rendered_html = self._embed_charts(rendered_html, data)
+            rendered_html = embed_charts(rendered_html, data)
         else:
             # Path 3: no template — brand-aware block render of the legacy data shape.
             logger.info("No template found — rendering data via brand-aware block fallback")
-            brand_kit = self._brand_kit_for(workspace_id)
+            brand_kit = await self._brand_kit_off_loop(workspace_id)
             block_doc = await fallback_blocks(data, self.db, workspace_id, brand_kit)  # F331: under the kit's letterhead
-            rendered_html, unresolved, unknown = self._render_block_html(
+            rendered_html, unresolved, unknown = await self._render_block_html(
                 block_doc, data, workspace_id, user_id, title, brand_kit=brand_kit
             )
 
         # Generate PDF
         output_path = self._output_path(workspace_id, title, "pdf")
-        page = HTML(string=rendered_html, url_fetcher=_safe_url_fetcher)
-        await write_pdf(page, output_path, self.db, workspace_id)  # F331: by the brand kit's name
+        build_page = functools.partial(HTML, string=rendered_html, url_fetcher=_safe_url_fetcher)
+        release_if_read_only(self.db)
+        await write_pdf(build_page, output_path, self.db, workspace_id)  # F331: by the brand kit's name
 
-        return self._build_result(
-            output_path, "pdf", title, workspace_id,
+        return await asyncio.to_thread(  # the AI mark and the upload block too
+            self._build_result, output_path, "pdf", title, workspace_id,
             unresolved=unresolved, unknown=unknown, template_lane=template_lane,
         )
 
@@ -404,19 +411,22 @@ class DocumentGenerationService:
         if block_payload or not getattr(template, "template_file_path", None):
             # Path 1: the block template → compiled DOCX (Q71). F348: a template with no body
             # (the Meeting Notes starter), or none, is its data under the letterhead, as a PDF is.
-            brand_kit = self._brand_kit_for(workspace_id)
+            brand_kit = await self._brand_kit_off_loop(workspace_id)
             block_doc = validate_blocks(block_payload) if block_payload else await fallback_blocks(
                 data, self.db, workspace_id, brand_kit)
             paths = collect_variable_paths(block_doc)
             resolved = VariableResolver(self.db).resolve(workspace_id, user_id, paths, extra_data=data)
-            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data, workspace_id=workspace_id)
+            release_if_read_only(self.db)
+            left_unresolved = await on_the_pdf_thread(  # a brand board prints its miniatures while it is drawn
+                save_document_docx, output_path, block_doc, resolved.values, brand_kit,
+                data=data, workspace_id=workspace_id,
+            )
             # P2-09 S3: capture the render-honesty lists for the finalisation
             # gate in generate() — same unknown/unresolved split as the HTML path.
             unknown = list(resolved.unknown)
-            unresolved = [p for p in rendered.unresolved if p not in set(unknown)]
-            rendered.document.save(output_path)
-            return self._build_result(
-                output_path, "docx", title, workspace_id,
+            unresolved = [p for p in left_unresolved if p not in set(unknown)]
+            return await asyncio.to_thread(
+                self._build_result, output_path, "docx", title, workspace_id,
                 unresolved=unresolved, unknown=unknown, template_lane="block",
             )
 
@@ -468,8 +478,10 @@ class DocumentGenerationService:
         if not data.get("columns"):
             raise ValueError("XLSX generation requires 'columns' in data.")
         output_path = self._output_path(workspace_id, title, "xlsx")
-        write_xlsx(output_path, title, data, brand_assets(self.db, workspace_id), workspace_id=workspace_id)
-        return self._build_result(output_path, "xlsx", title, workspace_id)
+        brand = await asyncio.to_thread(brand_assets, self.db, workspace_id)  # an uploaded logo is a file
+        release_if_read_only(self.db)
+        await asyncio.to_thread(write_xlsx, output_path, title, data, brand, workspace_id=workspace_id)
+        return await asyncio.to_thread(self._build_result, output_path, "xlsx", title, workspace_id)
 
     # ------------------------------------------------------------------
     # Social image / video (PRD-251 S1.2): rendered by media-render
@@ -526,10 +538,12 @@ class DocumentGenerationService:
                 fmt=format,
             ))
             output_path = Path(self._output_path(workspace_id, title, file_type))
+            release_if_read_only(self.db)
             music = await self._render_social_file(bundle, output_path, workspace_id, reference)
         finally:
             await release_render(sessions, reservation)
-        result = self._build_result(str(output_path), file_type, title, workspace_id, template_lane=SOCIAL_LANE)
+        result = await asyncio.to_thread(
+            self._build_result, str(output_path), file_type, title, workspace_id, template_lane=SOCIAL_LANE)
         result.music = music.extra() if music is not None else None
         return result
 
@@ -617,18 +631,6 @@ class DocumentGenerationService:
                     "[DocGen] Section '%s' has empty content. Keys present: %s",
                     section.get("title", "?"), list(section.keys()),
                 )
-
-    def _embed_charts(self, html: str, data: dict) -> str:
-        """Replace {{ chart:field_name }} tags with base64 PNG images."""
-        charts = data.get("_charts", {})
-        for chart_ref in re.findall(r"\{\{\s*chart:(\w+)\s*\}\}", html):
-            if chart_ref in charts:
-                b64 = charts[chart_ref]
-                html = html.replace(
-                    f"{{{{ chart:{chart_ref} }}}}",
-                    f'<img src="data:image/png;base64,{b64}" style="max-width:100%"/>',
-                )
-        return html
 
     @staticmethod
     def _data_to_markdown(data: dict, title: str) -> str:
@@ -740,12 +742,16 @@ class DocumentGenerationService:
         return "\n".join(lines)
 
     def _output_path(self, workspace_id: UUID, title: str, ext: str) -> str:
-        """Build output file path, creating directories as needed."""
+        """A new file's path, creating directories as needed. The random part keeps two documents of
+        one title made in the same second apart: the name is also the upload's key and the Deliverable's."""
         safe_title = re.sub(r"[^\w\s-]", "", title).strip().replace(" ", "_")[:80]
         timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        directory = os.path.join(GENERATED_DIR, str(workspace_id), "generated")
+        directory = os.path.normpath(os.path.join(GENERATED_DIR, str(workspace_id), "generated"))
+        path = os.path.normpath(os.path.join(directory, f"{timestamp}_{uuid4().hex[:8]}_{safe_title}.{ext}"))
+        if not path.startswith(directory + os.sep):
+            raise ValueError("a generated document is written in its workspace's own folder")
         os.makedirs(directory, exist_ok=True)
-        return os.path.join(directory, f"{timestamp}_{safe_title}.{ext}")
+        return path
 
     @marked_before_it_is_kept  # PRD-264 EUAI-09: marked and recorded after its last write, before upload
     def _build_result(
@@ -820,17 +826,9 @@ class DocumentGenerationService:
             client = get_s3_client()
 
             with open(local_path, "rb") as f:
-                client.put_object(
-                    Bucket=bucket,
-                    Key=s3_key,
-                    Body=f,
-                    ContentType=content_type,
-                )
+                client.put_object(Bucket=bucket, Key=s3_key, Body=f, ContentType=content_type)
 
-            logger.info(
-                "[DocGen] Uploaded to S3: s3://%s/%s (%d bytes)",
-                bucket, s3_key, os.path.getsize(local_path),
-            )
+            logger.info("[DocGen] Uploaded to S3: s3://%s/%s (%d bytes)", bucket, s3_key, os.path.getsize(local_path))
             return True
 
         except Exception:

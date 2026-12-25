@@ -51,11 +51,16 @@ def validate_git_url(
     if url.startswith("-"):
         return False, "URL must not start with a dash"
 
-    # Check for dangerous flag substrings embedded anywhere
-    url_lower = url.lower()
-    for flag in _DANGEROUS_GIT_FLAGS:
-        if flag in url_lower:
+    # A git flag is a word of its own. Inside the address the same letters are only part of
+    # a name ("claude-code", "web-client"), so whole words are compared, never substrings.
+    for word in url.lower().split()[1:]:
+        flag = word.split("=", 1)[0]
+        if flag in _DANGEROUS_GIT_FLAGS:
             return False, f"URL contains disallowed git flag: {flag}"
+
+    # One address is one word: anything after a space is not part of it.
+    if re.search(r"\s", url):
+        return False, "URL must not contain spaces"
 
     try:
         parsed = urlparse(url)

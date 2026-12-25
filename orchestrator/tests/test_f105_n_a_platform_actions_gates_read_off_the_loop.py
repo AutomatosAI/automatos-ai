@@ -4,8 +4,8 @@ Wave 1 moved ``PlatformActionExecutor.clear`` to the threadpool. The rest of a c
 read the session on the loop: ``answers_the_question_first`` and ``follows_the_owner`` read
 the owner's words in a person's chat; ``asks_the_owner_first`` read the board and the grants
 for an owner-only call; and ``_run_cleared`` ran the hierarchy check (``can_actor_modify``),
-the team scope's running-mission lookup, the person a mission action is made for, the
-caller's admin role for ``platform_list_tools`` and a failed handler's rollback.
+the person a mission action is made for, the caller's admin role for ``platform_list_tools``
+and a failed handler's rollback.
 
 Each now runs in FastAPI's threadpool while the call waits for it; the handler still runs on
 the loop. ``_run_cleared`` was split verbatim (every string, call, condition, returned dict
@@ -34,20 +34,10 @@ READ = NS(name="platform_query_graph", permission_level="read", requires_confirm
 
 
 class _Db:
-    """The executor's session: a running mission for the team scope, and a rollback."""
+    """The executor's session: a rollback, and nothing to read."""
 
     def __init__(self, seen):
         self.seen = seen
-
-    def query(self, *_):
-        return self
-
-    def filter(self, *_):
-        return self
-
-    def first(self):
-        self.seen.append(("running mission read", threading.get_ident()))
-        return NS(config={"agent_id": 12})
 
     def rollback(self):
         self.seen.append(("rolled back", threading.get_ident()))
@@ -138,13 +128,14 @@ def test_a_hierarchy_check_that_fails_still_denies(seen, monkeypatch):
         True, "permission_check_failed", "auto")
 
 
-def test_the_server_params_are_read_off_the_loop_and_the_handler_runs_on_it(seen, monkeypatch):
+def test_a_graph_call_with_no_agent_takes_none_from_a_running_mission(seen):
+    """The session here answers no query: another mission's agent is never looked up for the call."""
     loop, answer = _run(seen, "platform_query_graph", {"query": "suppliers", "_turn_id": "spoofed"}, READ,
                         caller_context={"turn_id": "turn-105"})
 
-    assert answer["params"] == {"query": "suppliers", "_agent_id": 12, "_turn_id": "turn-105"}
-    assert [name for name, _ in seen] == ["owner's words read", "running mission read", "handler"]
-    assert _off_the_loop(seen, loop, "running mission read") and dict(seen)["handler"] == loop
+    assert answer["params"] == {"query": "suppliers", "_turn_id": "turn-105"}
+    assert [name for name, _ in seen] == ["owner's words read", "handler"]
+    assert dict(seen)["handler"] == loop
 
 
 def test_a_mission_action_finds_its_person_off_the_loop(seen, monkeypatch):

@@ -76,15 +76,34 @@ def _asks_for_verb(app_name: str, requested: str, name: str) -> bool:
     )
 
 
+def _spelled(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _is_bare_name_of(app_name: str, requested: str, name: str) -> bool:
+    """Whether ``requested`` is all of ``name`` but the app in front: ``find_file`` for ``GOOGLEDRIVE_FIND_FILE``.
+
+    Some actions carry their app twice (``ONE_DRIVE_ONEDRIVE_FIND_FILE``). Anything else in front is part of
+    the action, so ``message`` is not the bare name of ``GMAIL_GET_MESSAGE``.
+    """
+    bare, app = _spelled(requested), _spelled(app_name)
+    front, found, rest = _spelled(name).rpartition(f"_{bare}")
+    if not (bare and found) or rest:
+        return False
+    return set(front.split("_")) <= {*app.split("_"), app.replace("_", "")}
+
+
 def _score(app_name: str, requested: str, name: str, slug: str, description: str) -> Candidate:
     known_as = f"{name} {slug} {description}"
+    is_bare_name = _is_bare_name_of(app_name, requested, name)
     return Candidate(
         name=name,
         description=description[:160],
         overlap=len(_words(requested) & _words(known_as)),
-        ratio=SequenceMatcher(None, requested.lower(), name.lower()).ratio(),
+        # Compared letter by letter, a long app name would make a name that only lacks it look like another.
+        ratio=1.0 if is_bare_name else SequenceMatcher(None, requested.lower(), name.lower()).ratio(),
         dangerous=any(word in known_as.lower() for word in DANGEROUS_WORDS),
-        same_verb=_asks_for_verb(app_name, requested, name),
+        same_verb=is_bare_name or _asks_for_verb(app_name, requested, name),
     )
 
 
@@ -104,13 +123,20 @@ def _is_meant(off: Candidate, best: Optional[Candidate]) -> bool:
     return off.same_verb and off.ratio >= best.ratio
 
 
-def _known_actions(db: Session, app_name: str, disabled: Set[str]) -> List[Any]:
-    """Every switched-off action, and a bounded read of the others: neither can crowd the other out."""
+def _known_actions(db: Session, app_name: str, requested: str, disabled: Set[str]) -> List[Any]:
+    """Every switched-off action, and a bounded read of the others: neither can crowd the other out.
+
+    Names that end with the one asked for are read first, so the bound cannot leave out the action a
+    name without its app means.
+    """
     is_off = func.upper(ComposioActionCache.action_name).in_(sorted(disabled))
     known = db.query(
         ComposioActionCache.action_name, ComposioActionCache.action_slug, ComposioActionCache.description,
     ).filter(ComposioActionCache.app_name == app_name)
-    others = known.filter(~is_off).order_by(ComposioActionCache.action_name).limit(MAX_CANDIDATES)
+    ends_with_it = func.lower(ComposioActionCache.action_name).endswith(f"_{_spelled(requested)}", autoescape=True)
+    others = known.filter(~is_off).order_by(
+        ends_with_it.desc(), ComposioActionCache.action_name,
+    ).limit(MAX_CANDIDATES)
     return [*known.filter(is_off).all(), *others.all()]
 
 
@@ -118,7 +144,7 @@ def nearest_action(db: Session, app_name: str, requested: str, disabled: Set[str
     """Match ``requested`` against the app's known actions, given the workspace's switched-off names."""
     allowed: List[Candidate] = []
     switched_off: List[Candidate] = []
-    for name, slug, description in _known_actions(db, app_name, disabled):
+    for name, slug, description in _known_actions(db, app_name, requested, disabled):
         if not name:
             continue
         candidate = _score(app_name, requested, str(name), str(slug or ""), str(description or ""))

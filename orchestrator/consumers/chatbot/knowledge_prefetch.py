@@ -36,10 +36,12 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy import text
 
+from consumers.chatbot.together import together
 from core.database.read_release import release_if_read_only
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,8 @@ PREFETCH_DATABASE_NOTE = (
 # F227: several questions in one message, each searched on its own.
 MAX_QUESTIONS = 8
 MIN_QUESTION_CHARS = 8
+SEARCHES_AT_ONCE = 2   # each search holds a database connection of the worker's pool while it runs
+SEARCH_FINISH_SECONDS = 1.0   # a search under way when another fails still ends, so the turn records what it read
 PER_QUESTION_MIN = 2
 MULTI_HEADER = (
     "Passages from this workspace's documents, found for each of the owner's questions before you answered "
@@ -296,6 +300,7 @@ async def prefetch(
     viewer: Optional[str] = None,
     drafting: bool = False,
     counted: Optional[int] = None,
+    at_once: int = 1,
 ) -> Optional[Prefetch]:
     """Search the documents for a question before the model answers, or None
     when this turn does not qualify (dial off, not a question, no documents)
@@ -305,7 +310,9 @@ async def prefetch(
     ``viewer`` (the turn's person, P256-FIX-N13-3): their standing rules go
     above the passages, which they outrank. ``drafting`` (P256-FIX-N17-11): the passages
     are for something the owner asked Auto to write (``DRAFTING_HEADER``). ``counted``: the
-    workspace's document count when the caller already read it, so it is not read again here."""
+    workspace's document count when the caller already read it, so it is not read again here.
+    ``at_once``: how many of several questions' searches may run together; more than one only when
+    ``search`` uses no session it shares."""
     if not enabled or (question_only and not asks_the_documents(message)):
         return None
     try:
@@ -325,7 +332,8 @@ async def prefetch(
     each = max(PER_QUESTION_MIN, limit // len(queries)) if questions else limit
     started = time.monotonic()
     try:
-        searches = [await _search_one(search, query, each, min_score) for query in queries]
+        searches = await together(*(partial(_search_one, search, query, each, min_score) for query in queries),
+                                  at_once=at_once, finish_seconds=SEARCH_FINISH_SECONDS)
     except Exception:  # noqa: BLE001 — the model can still search for itself
         logger.warning("[F085] retrieval first failed", exc_info=True)
         return None

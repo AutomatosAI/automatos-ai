@@ -7,10 +7,8 @@ Proves:
 2. dispatch_ready() respects max_concurrent=1 (regression)
 3. dispatch_ready() respects dependency ordering
 4. count_active_tasks() returns correct count
-5. has_active_task() and dispatch_next() emit deprecation warnings
 """
 import sys
-import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch, PropertyMock
@@ -278,39 +276,3 @@ class TestDispatchReady:
         assert len(results) == 1
         assert not results[0].dispatched
         assert results[0].skipped_reason == "no_ready_tasks"
-
-
-# ---------------------------------------------------------------------------
-# Deprecation warnings
-# ---------------------------------------------------------------------------
-
-
-class TestDeprecation:
-    def test_has_active_task_emits_deprecation(self):
-        db = MagicMock()
-        q = MagicMock()
-        q.filter.return_value = q
-        q.count.return_value = 0
-        db.query.return_value = q
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            MissionDispatcher.has_active_task(db, uuid4())
-            deprecation_warnings = [x for x in w if issubclass(x.category, DeprecationWarning)]
-            assert len(deprecation_warnings) >= 1
-            assert "dispatch_ready" in str(deprecation_warnings[0].message)
-
-    def test_dispatch_next_emits_deprecation(self):
-        run = _make_run(max_concurrent=1)
-        db = MagicMock()
-        q = MagicMock()
-        q.filter.return_value = q
-        q.count.return_value = 1  # active task → early return
-        db.query.return_value = q
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            MissionDispatcher.dispatch_next(db, run, [])
-            deprecation_warnings = [x for x in w if issubclass(x.category, DeprecationWarning)]
-            assert len(deprecation_warnings) >= 1
-            assert "dispatch_ready" in str(deprecation_warnings[0].message)

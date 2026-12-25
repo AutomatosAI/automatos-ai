@@ -25,6 +25,7 @@ import pytest
 from api import dashboard_efficiency as de
 from api import system_health_checks as shc
 from api import system_metrics_report as smr
+from core.models import Document
 
 SNAPSHOT = {"cpu": {"average_usage": 12.345}, "memory": {"percent": 40.0}, "disk": {"percent": 70.5}}
 # The host's figures are a system admin's (``api.system.get_system_metrics``).
@@ -65,6 +66,12 @@ def test_the_efficiency_route_on_an_empty_workspace(db_session, seed_workspace):
 
 def test_the_database_check_reaches_postgres(db_session):
     assert shc._database(db_session)() == ("healthy", {"connection": "active"})
+
+
+def test_the_documents_check_loads_the_search_service_and_counts_the_documents(monkeypatch, db_session):
+    monkeypatch.setattr("modules.rag.get_rag_service", lambda: None)
+    status, metrics = shc._document_processor(db_session)()
+    assert status == "healthy" and metrics["documents_in_db"] == db_session.query(Document).count()
 
 
 def test_a_failing_check_is_unhealthy_with_its_failure_metrics_and_is_logged(caplog):

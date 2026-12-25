@@ -141,13 +141,14 @@ export function FilterBar({ filters, onFiltersChange, total, viewMode, onViewMod
     setSearchInput(filters.search)
   }, [filters.search])
 
-  // Push debounced search up — skip no-op updates to avoid extra renders.
+  // Push the search up only when the typing settles on a new value. A change of the filters
+  // themselves (Clear) must not push: the settled value is still the old text at that moment.
   useEffect(() => {
     if (debouncedSearch !== filters.search) {
       onFiltersChange({ ...filters, search: debouncedSearch })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, filters.search, onFiltersChange])
+  }, [debouncedSearch])
 
   const active = hasActiveFilters(filters)
 

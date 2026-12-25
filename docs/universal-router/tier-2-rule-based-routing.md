@@ -32,7 +32,7 @@ The following files were used as context for generating this wiki page:
 
 
 
-Tier 2 implements deterministic, rule-based routing for the `UniversalRouter`. It executes after Tier 0 (User Overrides) and Tier 1 (Cache Lookup) fail to produce a routing decision `[orchestrator/core/routing/engine.py:95-108]()`. Tier 2 consists of sequential sub-strategies that match incoming requests against workspace-configured routing rules, trigger subscriptions, and intent patterns `[orchestrator/core/routing/engine.py:109-146]()`.
+Tier 2 implements deterministic, rule-based routing for the `UniversalRouter`. Its source rules (2a) and trigger subscriptions (2b) run right after Tier 0 (User Overrides), before Tier 1 (Cache Lookup); its keyword rules (2c) run after the cache and Tier 2.5 (Semantic Similarity) `[orchestrator/core/routing/engine.py:121-150]()`. A source rule therefore takes effect at once. Creating or deleting a rule also clears the workspace's cached answers, so none stands in a new keyword rule's way; a keyword rule applies when semantic matching finds no candidate. Tier 2 consists of sequential sub-strategies that match incoming requests against workspace-configured routing rules, trigger subscriptions, and intent patterns `[orchestrator/core/routing/engine.py:109-146]()`.
 
 Tier 2 provides workspace administrators with explicit control over routing behavior through:
 - **Tier 2a**: Source pattern matching against `RoutingRule` table entries `[orchestrator/core/routing/engine.py:109-115]()`.

@@ -43,3 +43,14 @@ describe('syntaxErrors', () => {
     expect(gate.syntaxErrors([file], OPTIONS)).toEqual([])
   })
 })
+
+describe('gaveNoResult', () => {
+  it.each([
+    ['a tsc that was stopped', null, 0, true],
+    ['a tsc that could not start', 1, 0, true],
+    ['a clean check', 0, 0, false],
+    ['a check that found errors', 2, 7, false],
+  ])('%s', (_what, status, count, expected) => {
+    expect(gate.gaveNoResult(status, count)).toBe(expected)
+  })
+})

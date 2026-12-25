@@ -38,6 +38,7 @@ from core.llm.own_server_limits import checks_for
 from api.workspace_keys_gate import refuse_when_keys_kept_to_install
 from api.model_moves_out import AgentsToMoveOut, AutoMoveOut, follow_up_fields
 from services.key_follow_up import after_a_passing_key
+from services.readiness import service as readiness
 from core.llm.anthropic_workspace import (
     WORKSPACE_ID_MAX_LENGTH, WorkspaceIdRefused, clean_workspace_id, clear_cache, key_fingerprint,
 )
@@ -332,6 +333,7 @@ def _store_checked_key(
     db.commit()
     db.refresh(row)
     clear_cache()
+    readiness.forget(fields["workspace_id"])
     return row
 
 
@@ -381,6 +383,7 @@ def _record_test(db: Session, key: _KeyUnderTest, result: ApiKeyValidation, work
     if key_state.record_test(key.row, result, key.raw_key):  # False only when the key may not be at fault
         db.commit()
         clear_cache()
+        readiness.forget(workspace_id)
         if changed:
             model_notice.tell_key_refused(db, key.row.id, workspace_id)
 
@@ -507,6 +510,7 @@ def delete_api_key(
     db.delete(row)
     db.commit()
     clear_cache()
+    readiness.forget(ctx.workspace_id)
     logger.info(f"API key {key_id} deleted for workspace={ctx.workspace_id}")
 
 
@@ -718,6 +722,7 @@ def set_platform_key(
         logger.exception("The install's key could not be saved for provider=%s", slug)
         raise HTTPException(500, INSTALL_KEY_NOT_SAVED) from exc
     install_credentials.forget()
+    readiness.forget()
     # Nothing from the request body is logged (the body carries the key): the registry's own slug.
     logger.info("The install's key %s for provider=%s", status, slug)
     return {"status": status, "provider": slug}
@@ -749,5 +754,6 @@ def remove_platform_key(
         _audit_install_key(db, row.id, AUDIT_REMOVED, actor, slug, workspace_id=row.workspace_id or workspace_id)
     db.commit()
     install_credentials.forget()
+    readiness.forget()
     logger.info("The install's key removed for provider=%s (%d credential(s))", slug, len(rows))
     return {"status": "removed", "provider": slug, "removed": len(rows)}

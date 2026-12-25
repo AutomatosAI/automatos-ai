@@ -80,7 +80,7 @@ class WorkflowActionResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Stage definitions (mirrors WorkflowStageTracker.STAGES)
+# Stage definitions
 # ---------------------------------------------------------------------------
 
 _STAGES: Dict[int, str] = {
@@ -143,9 +143,8 @@ def _build_steps(execution: Optional[WorkflowExecution]) -> List[WorkflowStepSta
     """
     Derive step statuses from execution metadata.
 
-    The ``execution_metadata`` JSON column stores per-stage data written by
-    ``WorkflowStageTracker``.  When no metadata exists we fall back to a
-    skeleton derived from the static stage list.
+    The ``execution_metadata`` JSON column may hold per-stage data.  When it
+    holds none we fall back to a skeleton derived from the static stage list.
     """
     if execution is None:
         return []

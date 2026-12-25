@@ -10,7 +10,8 @@ as before, and every other reason carries its own:
 * ``NOT_COUNTED``: rows an aggregate did not count because their field is there but is not a number
   (``Shaped.not_counted``);
 * ``FUTURE``: rows dated after the run's moment, left out of a shape that buckets by time (``Shaped.future``);
-* ``CAPPED``: a log query's count that stops at its limit (``telemetry.runner``).
+* ``CAPPED``: a log query's count that stops at its limit (``telemetry.runner``);
+* ``CAPPED_LINES``: a log query's table that stops at its limit (``telemetry.runner``).
 
 With any of them, a cut-off answer's line comes first (``CUT_OFF``), so nothing is lost. The sentences are a
 person's: they name no feed, shape or field. Pure.
@@ -30,6 +31,8 @@ NOT_COUNTED = ("{count} rows not counted: their figure is not a number.", "1 row
                "number.")
 FUTURE = ("{count} rows dated in the future left out.", "1 row dated in the future left out.")
 CAPPED = "At least {limit}: the count stops at {limit}."
+CAPPED_LINES = ("Only the newest {count} lines were read: there may be more.", "Only the newest line was read: there "
+                "may be more.")
 SENTENCE_GAP = " "
 
 
@@ -64,6 +67,6 @@ def run_partial(shape: Mapping[str, Any], answer: Any, rows: Optional[Sequence[A
 
 
 __all__ = [
-    "CAPPED", "CUT_OFF", "FIRST_PAGE", "FUTURE", "NOT_COUNTED", "counted", "partial_sentence", "run_partial",
-    "shaped_reasons",
+    "CAPPED", "CAPPED_LINES", "CUT_OFF", "FIRST_PAGE", "FUTURE", "NOT_COUNTED", "counted", "partial_sentence",
+    "run_partial", "shaped_reasons",
 ]

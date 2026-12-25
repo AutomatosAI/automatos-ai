@@ -7,7 +7,7 @@
  * and next/dynamic are stubbed so the card renders without a real editor.
  */
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 
 // Stub next/dynamic to synchronously return a lightweight component so the
 // dynamically-imported DiffEditor renders deterministically in jsdom.
@@ -64,6 +64,20 @@ describe('DiffCard', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     expect(onDecide).toHaveBeenCalledWith('r1', 'deny')
+  })
+
+  it('takes one answer at a time: the buttons are off until it is sent, and back if it stays pending', async () => {
+    let settle: () => void = () => {}
+    const onDecide = vi.fn(() => new Promise<void>((resolve) => { settle = resolve }))
+    render(<DiffCard card={editCard()} onDecide={onDecide} />)
+    fireEvent.click(screen.getByTestId('diff-approve'))
+    expect(screen.getByTestId('diff-approve')).toBeDisabled()
+    expect(screen.getByTestId('diff-deny')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('diff-deny'))
+    expect(onDecide).toHaveBeenCalledTimes(1)
+
+    await act(async () => settle())
+    expect(screen.getByTestId('diff-approve')).toBeEnabled()
   })
 
   it('an auto-accepted card shows the badge and NO action buttons', () => {

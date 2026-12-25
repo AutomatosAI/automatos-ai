@@ -4,9 +4,9 @@
  *
  *   - MEDIA_ORIGINS: the media origins for the Content-Security-Policy (media-origins.ts). Unset or
  *     blank is allowed (no media origin); anything that is not a list of origins is refused.
- *   - BACKEND_INTERNAL_URL: where the web app's own server code (the chat, workflow stream, theme
- *     files and generated images routes, the theme boot, the Marketplace share card) reaches the
- *     API inside the cluster. The browser never sees it. Without it those fall back to
+ *   - BACKEND_INTERNAL_URL: where the web app's own server code (the chat, theme files
+ *     and generated images routes, the theme boot, the Marketplace share card) reaches the API
+ *     inside the cluster. The browser never sees it. Without it those fall back to
  *     http://localhost:8000, which inside the web app's container is the web app itself, so it is
  *     required: an origin and nothing else, `http` or `https`, a host and an optional port. No
  *     trailing slash and no path, since the routes append `/api/…` to it as it is.

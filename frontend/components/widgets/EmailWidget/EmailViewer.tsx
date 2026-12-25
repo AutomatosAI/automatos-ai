@@ -30,7 +30,7 @@ import {
 } from 'lucide-react'
 import { externalHttpUrl, openExternalUrl } from '@/lib/external-url'
 import { useApiFileDownload } from '@/hooks/use-api-file-download'
-import { cn } from '@/lib/utils'
+import { cn, formatFileSize } from '@/lib/utils'
 import { format, isToday, isYesterday } from 'date-fns'
 import { EmailActions } from './EmailActions'
 import type { EmailFull, EmailAddress, EmailAttachment } from '../types'
@@ -86,15 +86,6 @@ function proxyExternalImages(html: string): string {
  */
 function formatAddress(address: EmailAddress): string {
   return address.name ? `${address.name} <${address.email}>` : address.email
-}
-
-/**
- * Format file size for display
- */
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 /**

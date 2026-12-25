@@ -10,7 +10,10 @@ them), and those ids never leave: each step names its agent by a local id of the
 (a1, a2… in the order the steps first name them), whose reference is ``{slug}`` for a seeded
 marketplace agent, ``{item}`` for an agent of an exported lineage (one of ``exported_agents``' rows, or
 the submitter's own agent the lineage was cloned from), and otherwise ``{name}``, the step's own agent
-name, shown to the user and never resolved. Only marketplace rows are read for this: an agent of any
+name, shown to the user and never resolved. Most stored steps carry no agent name (the Playbook editor and
+Auto write only the agent's id): their agent is ``Helper`` and its number in the Playbook, never the name of
+the submitter's agent. A step with no order of its own gets the one a read of the Playbook gives it
+(``core.playbook_steps``). Only marketplace rows are read for this: an agent of any
 workspace, the submitter's or another tenant's, is never loaded, so nothing of it but what the step
 itself says can travel. A step keeps only the format's keys (schema.STEP_KEYS; its config only the
 document step's keys; a review gate whole, PRD-298, and none when it has none); inputs, outputs and
@@ -25,6 +28,7 @@ from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core.models.core import Agent, WorkflowTemplate as WorkflowRecipe
+from core.playbook_steps import step_order
 from services.marketplace_bundles.exported import (
     MARKETPLACE_OWNER, ExportedItem, Lineage, envelope, exported_item, items_by_row, newest_per_lineage,
     publisher_name,
@@ -38,6 +42,8 @@ from services.marketplace_public.publishers import publisher_names
 ITEM_TYPE = "playbook"
 AGENT_ITEM_TYPE = "agent"
 LOCAL_ID_PREFIX = "a"
+# What an agent that nothing the bundle may carry names is called, by its number among the Playbook's agents.
+UNNAMED_AGENT = "Helper {number}"
 # The step keys whose null travels as null (the format allows it); any other null key is left out.
 NULLABLE_STEP_KEYS = tuple(key for key in STEP_KEYS if STEP_SPEC["fields"][key].get("nullable"))
 
@@ -60,7 +66,7 @@ class _AgentRefs:
 
     def ref_of(self, step: Mapping[str, Any]) -> Optional[Dict[str, str]]:
         """The step's agent as a reference: {slug}, {item} or the step's own {name}; None when nothing
-        names it (the Playbook's bundle is then refused)."""
+        names it."""
         agent_id = _agent_id(step)
         row = self.rows.get(agent_id) if agent_id is not None else None
         if row is not None and is_seeded_agent(row.slug):
@@ -124,7 +130,7 @@ def _step_agent_rows(db: Session, lineages: Iterable[Lineage]) -> Dict[int, Any]
 
 def _body(row: Any, refs: _AgentRefs) -> Dict[str, Any]:
     """The playbook object of ``row``'s bundle."""
-    steps = _steps(row.steps)
+    steps = _ordered(_steps(row.steps))
     agents, local_ids = _playbook_agents(steps, refs)
     return {
         "agents": agents,
@@ -137,14 +143,18 @@ def _body(row: Any, refs: _AgentRefs) -> Dict[str, Any]:
 
 
 def _playbook_agents(steps: List[Any], refs: _AgentRefs) -> Tuple[Dict[str, Any], Dict[Hashable, str]]:
-    """(local id -> reference, step agent key -> local id), local ids in the order steps first name agents."""
+    """(local id -> reference, step agent key -> local id), local ids in the order steps first name agents.
+    An agent no reference names is ``UNNAMED_AGENT``."""
     firsts: Dict[Hashable, Any] = {}
     for step in steps:
         key = _agent_key(step)
         if key is not None and key not in firsts:
             firsts[key] = step
-    local_ids = {key: f"{LOCAL_ID_PREFIX}{number}" for number, key in enumerate(firsts, start=1)}
-    return {local_ids[key]: refs.ref_of(step) for key, step in firsts.items()}, local_ids
+    numbers = {key: number for number, key in enumerate(firsts, start=1)}
+    local_ids = {key: f"{LOCAL_ID_PREFIX}{number}" for key, number in numbers.items()}
+    agents = {local_ids[key]: refs.ref_of(step) or {"name": UNNAMED_AGENT.format(number=numbers[key])}
+              for key, step in firsts.items()}
+    return agents, local_ids
 
 
 def _agent_key(step: Any) -> Optional[Hashable]:
@@ -203,6 +213,12 @@ def _apps(required_tools: Any) -> List[str]:
 
 def _steps(value: Any) -> List[Any]:
     return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _ordered(steps: List[Any]) -> List[Any]:
+    """The steps, each one stored without an order given its own (a new dict), as a read gives it."""
+    return [{**step, "order": step_order(step, place)} if isinstance(step, dict) and step.get("order") is None else step
+            for place, step in enumerate(steps)]
 
 
 def _agent_id(step: Any) -> Optional[int]:

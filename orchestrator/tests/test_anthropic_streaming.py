@@ -58,6 +58,7 @@ import pytest
 from config import config
 from consumers.chatbot import spoken_model as sm
 from core.llm import request_scope
+from core.llm.clients import live_read
 from core.llm.clients.anthropic_client import AnthropicProvider
 from core.llm.clients.anthropic_stream import INTERRUPTED, NO_STOP_REASON, AnthropicStreamInterrupted, read_stream
 from core.llm.request_scope import LIVE, QUICK_ASK, set_spoken_turn, spoken_turn
@@ -312,12 +313,15 @@ def test_the_streamed_request_is_the_whole_calls_request():
     streamed_call(provider, tools=TOOLS)
 
     sent = provider.client.messages.stream.call_args.kwargs
+    timeout = sent.pop("timeout")
     assert sent == provider.client.messages.create.call_args.kwargs
+    assert (timeout.read, timeout.connect) == (180.0, 5.0)      # only a stream has a silence limit by default
     assert provider.client.messages.stream.call_args.args == ()
     assert (sent["model"], sent["max_tokens"]) == (MODEL, CONFIG_MAX_TOKENS)
     assert [block["text"] for block in sent["system"]] == [CACHED_PREFIX, SYSTEM[len(CACHED_PREFIX):]]
     assert count_cache_breakpoints(sent["system"]) == 1 and "cache_control" in sent["system"][0]
-    assert sent["messages"] == [{"role": "user", "content": "What is open?"}]
+    assert sent["messages"] == [{"role": "user", "content": [
+        {"type": "text", "text": "What is open?", "cache_control": {"type": "ephemeral"}}]}]
     assert [tool["name"] for tool in sent["tools"]] == ["platform_list_tasks"]
     assert "temperature" not in sent and "stream" not in sent
 
@@ -525,7 +529,7 @@ def test_a_cancelled_reader_closes_its_stream():
 
 
 def test_a_closed_loop_stops_the_reader():
-    """``_emit`` sets the stop flag when the loop it hands text to is closed (an ended Auto Live call)."""
+    """``emit`` sets the stop flag when the loop it hands text to is closed (an ended Auto Live call)."""
     stop = threading.Event()
     stream = FakeStream([text_of("You have "), text_of("three "), text_of("open tasks.")], _text_only())
 
@@ -537,13 +541,23 @@ def test_a_closed_loop_stops_the_reader():
 
 
 def test_the_client_tells_its_reader_to_stop_when_the_loop_is_closed():
-    source = inspect.getsource(AnthropicProvider._read_live)
-    handed_over = source.index("loop.call_soon_threadsafe(handoff.put_nowait, text)")
+    source = inspect.getsource(live_read.read_live)
+    handed_over = source.index("loop.call_soon_threadsafe(handoff.put_nowait, piece)")
     closed = source.index("except RuntimeError:")
 
     assert handed_over < closed < source.index("stop.set()")
     assert "await producer" in source.split("finally:")[-2]     # awaited on the normal path only
     assert source.split("finally:")[-1].strip() == "stop.set()"   # the way out never waits for the thread
+    assert "return await read_live(" in inspect.getsource(AnthropicProvider._read_live)
+
+
+def test_a_call_stopped_before_its_thread_was_free_is_never_sent():
+    opened = []
+
+    answer = read_stream(lambda: opened.append("asked"), lambda text: None, lambda: True,
+                         AnthropicProvider._llm_response)
+
+    assert answer is None and opened == []
 
 
 # --------------------------------------------------------------------------- the switch, per surface

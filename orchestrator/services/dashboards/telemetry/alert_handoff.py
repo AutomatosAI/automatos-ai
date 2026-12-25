@@ -230,23 +230,6 @@ async def deliver_alert_notifications_own_session(spec: AlertNotificationSpec) -
         db.close()
 
 
-async def notify_dashboard_alert(
-    db: Session,
-    *,
-    workspace_id: Any,
-    dashboard_id: Any,
-    rule: ThresholdRule,
-    observed: Optional[float],
-    note: Optional[str] = None,
-) -> HandoffResult:
-    """Dispatch ``dashboard_alert_fired`` notification to workspace managers linking to ``/dashboards/{id}``."""
-    spec = build_alert_notification_spec(
-        db, workspace_id=workspace_id, dashboard_id=dashboard_id, rule=rule, observed=observed, note=note
-    )
-    await deliver_alert_notifications(db, spec)
-    return HandoffResult(kind="notify", fingerprint=rule.fingerprint, url=f"/dashboards/{dashboard_id}")
-
-
 def _find_open_alert_task(db: Session, workspace_id: Any, fingerprint: str) -> Optional[BoardTask]:
     return (
         db.query(BoardTask)
@@ -659,26 +642,12 @@ def _fire_handoff_db(
     return HandoffResult(kind="notify", fingerprint=rule.fingerprint, url=f"/dashboards/{dashboard.id}"), spec
 
 
-async def dispatch_alert_transition(
-    db: Session,
-    *,
-    transition: AlertTransition,
-    dashboard: Dashboard,
-    feed_row: DashboardFeedValue,
-) -> Optional[HandoffResult]:
-    """Execute the configured ``on_fire`` action (or post a non-closing recovery notice on resolve)."""
-    res, spec = execute_alert_transition_db(db, transition=transition, dashboard=dashboard, feed_row=feed_row)
-    if spec is not None:
-        await deliver_alert_notifications(db, spec)
-    return res
-
-
 __all__ = [
     "ALERT_MESSAGE_ORIGIN", "DASHBOARD_ALERT_EVENT", "INCIDENT_KEY", "WAR_ROOM_INCIDENT_KIND",
     "AlertNotificationSpec", "HandoffResult",
     "build_alert_handoff_payload", "build_alert_notification_spec",
     "deliver_alert_notifications", "deliver_alert_notifications_own_session",
-    "dispatch_alert_transition", "execute_alert_transition_db", "notify_dashboard_alert",
+    "execute_alert_transition_db",
     "observed_text", "open_or_reuse_alert_task", "open_or_reuse_war_room_incident", "post_incident_to_room",
     "post_recovery_notice_to_room",
 ]

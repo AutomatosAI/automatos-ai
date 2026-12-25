@@ -1,5 +1,4 @@
 import numpy as np
-from typing import List, Dict, Any
 
 class InformationTheory:
     @staticmethod
@@ -17,8 +16,3 @@ class InformationTheory:
             if probability > 0:
                 entropy -= probability * np.log2(probability)
         return entropy
-    
-    @staticmethod
-    def calculate_mutual_information(text1: str, text2: str) -> float:
-        return 0.5  # Stub implementation
-

@@ -216,10 +216,8 @@ Sources: [orchestrator/api/recipe_executor.py:14-16](), [orchestrator/api/recipe
 
 ## UI and Progress Visualization
 
-The workflow execution frontend defines an `ExecutionKitchen` component with workflow and recipe execution identifiers, optional recipe metadata, and a recipe step shape containing `step_id`, `order`, `prompt_template`, and `agent_id` [frontend/components/workflows/execution-kitchen.tsx:46-54](). Its log-entry type includes event categories such as `stage_start`, `stage_complete`, `agent_spawn`, `task_progress`, `task_complete`, `task_error`, `inter_agent`, and `memory_write` [frontend/components/workflows/execution-kitchen.tsx:56-70](). The component imports `PlaybookStepProgress` and `WorkflowStreamViewer` for execution display [frontend/components/workflows/execution-kitchen.tsx:25-44]().
+The page of one Playbook run is `ExecutionKitchen`, given the Playbook and run ids. It reads the run with `usePlaybookRun`, every few seconds until the run finishes and not while the tab is hidden, and draws the steps with `PlaybookStepProgress` and the result with `PlaybookRunOutput` [frontend/components/workflows/execution-kitchen.tsx](), [frontend/components/workflows/use-playbook-run.ts]().
 
-The supplied frontend excerpt does not show how recipe step logs are fetched, how S3-backed logs are retrieved, or how backend events map to the displayed recipe progress.
-
-Sources: [frontend/components/workflows/execution-kitchen.tsx:25-70]()
+Sources: [frontend/components/workflows/execution-kitchen.tsx](), [frontend/components/workflows/use-playbook-run.ts]()
 
 ---

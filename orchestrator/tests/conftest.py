@@ -72,6 +72,19 @@ if _orchestrator_root not in sys.path:
 
 
 @pytest.fixture(autouse=True)
+def _no_setting_left_on_the_object():
+    """``monkeypatch.setattr(config, NAME, value)`` is undone by setting the class's value on the object, and that
+    copy hides the class: a later test that patches ``type(config)`` changes nothing. Such copies go before each
+    test, so it does not matter which tests share a shard. Only a module already imported, as below."""
+    settings, absent = getattr(sys.modules.get("config"), "config", None), object()
+    if type(settings).__name__ == "Config":  # not a test's stand-in
+        for name, value in list(vars(settings).items()):
+            if value is getattr(type(settings), name, absent):
+                delattr(settings, name)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_composio_deny_list_cache():
     """PRD-251 S0.6: the Composio deny list is cached per process
     (core/composio/deny_list.py), and so is the Socials post gate's list of
@@ -275,6 +288,17 @@ def pytest_collectstart(collector):
     if not name.startswith("test_prd143"):
         return
     _restore_real_app_modules()
+
+
+LONGEST_VALUE_IN_A_NAME = 1_000
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    """A test given a long text is named by the text's size. The name is printed, and one of 7 MB stopped
+    GitHub's runner: the shard ran into its time limit and left no log."""
+    if isinstance(val, (str, bytes)) and len(val) > LONGEST_VALUE_IN_A_NAME:
+        return f"{argname}-of-{len(val)}"
+    return None
 
 
 def pytest_configure(config):

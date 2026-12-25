@@ -5,7 +5,7 @@ Automatos Modules
 Standalone, sellable product modules.
 
 Available Modules (Complete):
-- search/      - Core search engine (vector store, embeddings, retrieval, optimization) ✅
+- search/      - Core search engine (vector store backends) ✅
 - rag/         - Document RAG (chunking, ingestion) ✅
 - memory/      - Multi-type memory system ✅
 - agents/      - Agent lifecycle management ✅
@@ -14,10 +14,10 @@ Available Modules (Complete):
 - codegraph/   - Code analysis and search ✅
 
 Usage:
-    from modules.search import ContextOptimizer
+    from modules.search.vector_store import get_vector_store
     from modules.rag import RAGService, SemanticChunker
     from modules.memory.unified_memory_service import get_unified_memory_service
-    from modules.agents import AgentService, AgentFactory
+    from modules.agents import AgentFactory
     from modules.tools import ToolRegistry, get_tools_for_agent
 """
 

@@ -16,7 +16,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, GitBranch, Save, Terminal } from 'lucide-react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { apiClient } from '@/lib/api-client'
 
@@ -28,8 +27,8 @@ import { RepoSelector } from '../widgets/CodingCanvasWidget/RepoSelector'
 import { InteractiveTerminal } from '../widgets/TerminalWidget/InteractiveTerminal'
 import { FilePreview, inferPreviewType } from '../widgets/FileWidget/FilePreview'
 import type { FilePreviewType } from '../widgets/FileWidget/FilePreview'
-import type { OpenFileTab } from '../widgets/types'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { useEditorTabs } from './use-editor-tabs'
 
 /**
  * Preview-capable types. For all others, the toggle is hidden and only
@@ -48,10 +47,14 @@ const PREVIEWABLE_TYPES: ReadonlySet<FilePreviewType> = new Set([
   'json',
 ])
 
+const NO_FILES: readonly string[] = []
+
 export interface WorkspaceExplorerProps {
   workspaceId: string
   /** File event from task streaming — auto-opens the file when set */
   lastEvent?: { path: string; type: string; timestamp?: number } | null
+  /** Every file the Canvas's session has written, in order: the new ones open as they are added. */
+  writtenFiles?: readonly string[]
   /** Deep-link: auto-open this file path on mount (from ?path= URL param) */
   initialFilePath?: string | null
   /** Minimum height CSS class (default: h-full) */
@@ -61,15 +64,46 @@ export interface WorkspaceExplorerProps {
   /** PRD-239: offer the worker shell (a terminal INSIDE the platform's worker container).
    *  The Runtime Canvas turns it off — its terminal is the operator's own machine. */
   terminal?: boolean
+  /** Read the file tree again whenever this number changes (the Canvas's Refresh button). */
+  refreshKey?: number
+}
+
+/**
+ * A session can name a file by its full path. The file API takes only a path inside the
+ * workspace's folder, which is named after the workspace.
+ */
+function pathInWorkspace(path: string, workspaceId: string): string {
+  const folder = `/${workspaceId}/`
+  const at = path.startsWith('/') ? path.indexOf(folder) : -1
+  return at < 0 ? path : path.slice(at + folder.length)
+}
+
+/** Open each file a session writes, and read the tree again. Several can arrive in one render. */
+function useWrittenFiles(
+  writtenFiles: readonly string[],
+  workspaceId: string,
+  openWrittenFile: (path: string) => Promise<void>,
+  refreshTree: () => Promise<void>
+) {
+  const seen = useRef(0)
+  useEffect(() => {
+    const added = new Set(writtenFiles.slice(seen.current).map((path) => pathInWorkspace(path, workspaceId)))
+    seen.current = writtenFiles.length
+    if (added.size === 0) return
+    added.forEach((path) => void openWrittenFile(path))
+    void refreshTree()
+  }, [writtenFiles, workspaceId, openWrittenFile, refreshTree])
 }
 
 export function WorkspaceExplorer({
   workspaceId,
   lastEvent,
+  writtenFiles = NO_FILES,
   initialFilePath,
   className = 'h-full',
   rootPath,
   terminal = true,
+  refreshKey = 0,
 }: WorkspaceExplorerProps) {
   const root = rootPath || '.'
   // File system hook
@@ -78,21 +112,26 @@ export function WorkspaceExplorer({
     isLoadingTree,
     treeError,
     fetchDirectory,
+    refreshTree,
     fetchFileContent,
-    invalidateCache,
   } = useWorkspaceFiles(workspaceId, root)
 
   // Editor state
   // PRD-246: files above the editor on a phone; the side-by-side split is a desktop shape.
   const isPhone = useIsMobile()
-  const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([])
-  const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
-
-  // Track original content so we can detect dirty state
-  const originalContentRef = useRef<Map<string, string>>(new Map())
-
-  // Saving state
-  const [isSaving, setIsSaving] = useState(false)
+  const {
+    openTabs,
+    activeTabPath,
+    setActiveTabPath,
+    openFile,
+    openWrittenFile,
+    closeTab,
+    changeContent,
+    setViewMode,
+    isSaving,
+    saveFile,
+  } = useEditorTabs(workspaceId, fetchFileContent)
+  useWrittenFiles(writtenFiles, workspaceId, openWrittenFile, refreshTree)
 
   // Repo selector dialog
   const [repoSelectorOpen, setRepoSelectorOpen] = useState(false)
@@ -120,59 +159,31 @@ export function WorkspaceExplorer({
     }
   }, [workspaceId, root, fetchDirectory])
 
+  useEffect(() => {
+    if (refreshKey > 0) void refreshTree()
+    // The tree already loads itself when the root changes; only a new key asks again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
+
   // Deep-link: auto-open file from URL ?path= param after tree loads
   const initialFileOpened = useRef(false)
   useEffect(() => {
     if (initialFilePath && !initialFileOpened.current && !isLoadingTree) {
       initialFileOpened.current = true
-      handleFileSelect(initialFilePath)
+      openFile(initialFilePath)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFilePath, isLoadingTree])
+  }, [initialFilePath, isLoadingTree, openFile])
 
   // When a new file event comes in from task streaming, auto-open it
   useEffect(() => {
     if (lastEvent?.path && lastEvent.type === 'file_write') {
-      handleFileSelect(lastEvent.path, { forceReload: true })
-      invalidateCache()
-      fetchDirectory(root)
+      void openWrittenFile(lastEvent.path)
+      void refreshTree()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastEvent?.timestamp])
 
   // ------ Handlers ------
-
-  const handleFileSelect = useCallback(
-    async (filePath: string, options?: { forceReload?: boolean }) => {
-      const existing = openTabs.find((t) => t.path === filePath)
-      if (!options?.forceReload && existing && !existing.isLoading && existing.content != null) {
-        setActiveTabPath(filePath)
-        return
-      }
-
-      setOpenTabs((prev) => {
-        if (prev.find((t) => t.path === filePath)) return prev
-        const name = filePath.split('/').pop() || filePath
-        return [...prev, { path: filePath, name, language: 'plaintext', isLoading: true }]
-      })
-      setActiveTabPath(filePath)
-
-      const result = await fetchFileContent(filePath)
-      if (result) {
-        // Store original content for dirty tracking
-        originalContentRef.current.set(filePath, result.content ?? '')
-        setOpenTabs((prev) =>
-          prev.map((t) => (t.path === filePath ? { ...result, isDirty: false } : t))
-        )
-      } else {
-        setOpenTabs((prev) => prev.filter((t) => t.path !== filePath))
-        setActiveTabPath((prev) =>
-          prev === filePath ? null : prev
-        )
-      }
-    },
-    [openTabs, fetchFileContent]
-  )
 
   const handleDirectoryToggle = useCallback(
     (dirPath: string) => {
@@ -181,68 +192,11 @@ export function WorkspaceExplorer({
     [fetchDirectory]
   )
 
-  const handleCloseTab = useCallback(
-    (path: string) => {
-      originalContentRef.current.delete(path)
-      setOpenTabs((prev) => {
-        const remaining = prev.filter((t) => t.path !== path)
-        setActiveTabPath((active) =>
-          active === path
-            ? remaining.length > 0 ? remaining[remaining.length - 1].path : null
-            : active
-        )
-        return remaining
-      })
-    },
-    []
-  )
-
-  const handleContentChange = useCallback(
-    (path: string, newContent: string) => {
-      const original = originalContentRef.current.get(path) ?? ''
-      const isDirty = newContent !== original
-
-      setOpenTabs((prev) =>
-        prev.map((t) =>
-          t.path === path ? { ...t, content: newContent, isDirty } : t
-        )
-      )
-    },
-    []
-  )
-
-  const handleSave = useCallback(
-    async (path: string, content: string) => {
-      setIsSaving(true)
-      try {
-        await apiClient.saveWorkspaceFile(workspaceId, path, content)
-        // Update original content reference to the saved version
-        originalContentRef.current.set(path, content)
-        // Mark tab as clean
-        setOpenTabs((prev) =>
-          prev.map((t) =>
-            t.path === path ? { ...t, isDirty: false } : t
-          )
-        )
-        toast.success(`Saved ${path.split('/').pop()}`)
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Save failed'
-        toast.error(msg)
-      } finally {
-        setIsSaving(false)
-      }
-    },
-    [workspaceId]
-  )
-
   const handleCloneStarted = useCallback(
     (_taskId: string) => {
-      setTimeout(() => {
-        invalidateCache()
-        fetchDirectory(root)
-      }, 3000)
+      setTimeout(() => void refreshTree(), 3000)
     },
-    [invalidateCache, fetchDirectory]
+    [refreshTree]
   )
 
   const activeFile = openTabs.find((t) => t.path === activeTabPath) ?? null
@@ -257,18 +211,6 @@ export function WorkspaceExplorer({
     activePreviewType && PREVIEWABLE_TYPES.has(activePreviewType)
   )
   const activeViewMode: 'source' | 'preview' = activeFile?.viewMode ?? 'source'
-
-  const handleSetViewMode = useCallback(
-    (mode: 'source' | 'preview') => {
-      if (!activeTabPath) return
-      setOpenTabs((prev) =>
-        prev.map((t) =>
-          t.path === activeTabPath ? { ...t, viewMode: mode } : t
-        )
-      )
-    },
-    [activeTabPath]
-  )
 
   return (
     <div className={className}>
@@ -307,7 +249,7 @@ export function WorkspaceExplorer({
                   entries={tree}
                   isLoading={isLoadingTree}
                   error={treeError}
-                  onFileSelect={handleFileSelect}
+                  onFileSelect={openFile}
                   onDirectoryToggle={handleDirectoryToggle}
                   selectedPath={activeTabPath}
                 />
@@ -340,10 +282,10 @@ export function WorkspaceExplorer({
                       tabs={openTabs}
                       activeTabPath={activeTabPath}
                       onSelectTab={setActiveTabPath}
-                      onCloseTab={handleCloseTab}
+                      onCloseTab={closeTab}
                       activeSupportsPreview={activeSupportsPreview}
                       activeViewMode={activeViewMode}
-                      onSetViewMode={handleSetViewMode}
+                      onSetViewMode={setViewMode}
                     />
                   </div>
                   {/* Save button — visible when active file is dirty */}
@@ -353,7 +295,7 @@ export function WorkspaceExplorer({
                       size="icon"
                       className="h-7 w-7 shrink-0 mr-0.5"
                       onClick={() => {
-                        if (activeFile) handleSave(activeFile.path, activeFile.content ?? '')
+                        if (activeFile) void saveFile(activeFile.path, activeFile.content ?? '')
                       }}
                       disabled={isSaving}
                       title="Save (Ctrl+S)" aria-label="Save (Ctrl+S)"
@@ -388,8 +330,8 @@ export function WorkspaceExplorer({
                   ) : (
                     <CodeEditor
                       file={activeFile}
-                      onContentChange={handleContentChange}
-                      onSave={handleSave}
+                      onContentChange={changeContent}
+                      onSave={saveFile}
                     />
                   )}
                 </div>

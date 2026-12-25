@@ -176,7 +176,7 @@ The frontend’s Node-runtime tracing implementation is in `frontend/lib/otel/no
 
 The web service name defaults to `automatos-web`, can be overridden with `OTEL_SERVICE_NAME`, and merges detected environment resource attributes. The redacting exporter sanitizes URL query values and removes exception text and stack traces before exporting; a span that cannot be redacted is dropped. [frontend/lib/otel/node.ts:35-74](), [frontend/lib/otel/node.ts:94-103](), [frontend/lib/otel/settings.ts:11-14]()
 
-The Node SDK does not cover Edge-runtime routes (such as middleware). The chat and workflow-stream proxies (`/api/chat`, `/api/workflows/stream`) run on the Node runtime and are traced with this SDK (#1094). [frontend/lib/otel/node.ts:2-8]()
+The Node SDK does not cover Edge-runtime routes (such as middleware). The chat proxy (`/api/chat`) runs on the Node runtime and is traced with this SDK (#1094). [frontend/lib/otel/node.ts:2-8]()
 
 ### Collector and Helm Configuration
 

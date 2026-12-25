@@ -34,7 +34,8 @@ never takes that path:
 
 Five decorators wire this into ``api/chat.py``, a line each: ``get_user_id``, ``_checked_lean_request``,
 ``_open_chat``, ``_chat_turn`` (the turn the route ``stream_chat`` runs) and ``_after_the_turn`` are wrapped;
-everyone else passes straight through. ``with_its_agents_id`` is the first line of ``_chat_turn``.
+everyone else passes straight through. ``with_its_agents_id`` is the first line of ``_opened_turn``,
+the preparation ``_chat_turn`` runs in the threadpool.
 """
 from __future__ import annotations
 
@@ -75,12 +76,16 @@ IDEMPOTENCY_PARAMETER = "idempotency_key"
 
 
 def service_user_for(db: Any, key_id: Any) -> int:
-    """The ``users.id`` the key's chat turns run as, made on its first turn."""
+    """The ``users.id`` the key's chat turns run as, made on its first turn. Only making it locks the key's
+    row: every request with the key writes that row's ``last_used_at``, and would wait for the lock."""
     from core.models.core import User
     from core.models.sdk_api_keys import SdkApiKey
 
-    key = db.get(SdkApiKey, key_id, with_for_update=True)
+    key = db.get(SdkApiKey, key_id)
     if key.service_user_id is not None:
+        return key.service_user_id
+    key = db.get(SdkApiKey, key_id, with_for_update=True, populate_existing=True)
+    if key.service_user_id is not None:  # another turn made it while this one waited for the lock
         return key.service_user_id
     user = User(username=SERVICE_USER_NAME.format(key_id=key.id), email=SERVICE_USER_EMAIL.format(key_id=key.id),
                 name=SERVICE_USER_DISPLAY.format(name=key.name)[:255], is_active=True)
@@ -109,7 +114,7 @@ def acts_as_its_service_user(get_user_id: Callable[..., int]) -> Callable[..., i
 
 
 def with_its_agents_id(db: Any, ctx: Any, request: Any) -> Any:
-    """``request`` as the turn reads it, ``agentId`` the agent's integer id or none. ``api.chat._chat_turn``
+    """``request`` as the turn reads it, ``agentId`` the agent's integer id or none. ``api.chat._opened_turn``
     calls it first, so every reader after it sees an integer, and it logs the turn's workspace and agent.
 
     A person names the agent by integer, as before; a UUID is a 422. A key names it by UUID, found in the

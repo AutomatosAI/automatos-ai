@@ -65,15 +65,22 @@ export interface EditorDraft {
   footageOn: boolean | null
   /** PRD-251B US-B305: the footage the post asks for, slot → prompt (an AI image's, or the b-roll's). */
   footage: Record<string, string>
+  /** The words the post's own footage was saved with (`footageWords`): while they stand, each slot keeps its prompt. */
+  footageWords: string
   slot: EditorSlot | null
   /** PRD-251D US-D301: the post's own look; a key left out is the kit's own (look-options-model.ts). */
   look: PostLook
 }
 
+/** What a slot with no prompt of its own is asked from: the brief, else the title. */
+function footageWords(brief: string, title: string): string {
+  return brief.trim() || title.trim()
+}
+
 export function newDraft(): EditorDraft {
   return {
     title: '', brief: '', format: 'image', templateId: null, lengthSeconds: null, base: '', perChannel: {},
-    variables: {}, sources: {}, kinds: {}, options: {}, footageOn: false, footage: {}, slot: null, look: {},
+    variables: {}, sources: {}, kinds: {}, options: {}, footageOn: false, footage: {}, footageWords: '', slot: null, look: {},
   }
 }
 
@@ -101,6 +108,7 @@ export function draftFromPost(post: SocialPost): EditorDraft {
     options: Object.fromEntries(targets.filter((t) => Object.keys(t.options ?? {}).length > 0).map((t) => [t.toolkit, t.options])),
     footageOn: null,
     footage: Object.fromEntries(Object.entries(post.footage ?? {}).map(([slot, asked]) => [slot, asked.prompt])),
+    footageWords: footageWords(post.brief ?? '', post.title),
     slot: slotOfPost(post),
     look: orderedLook(post.look),
   }
@@ -117,26 +125,36 @@ export function footageSwitchOn(draft: EditorDraft, videoSlots: ReadonlyArray<st
 }
 
 /**
- * The footage a save asks for: the hook and b-roll while the switch is on (a video's, from
- * its brief), and every AI image slot the post asks for, with its own prompt, so a save
- * never drops the options made for it (PRD-251B US-B305). null when it asks for none.
+ * The footage a save asks for: the hook and b-roll while the switch is on (a video's), and
+ * every AI image slot the post asks for, with its own prompt, so a save never drops the
+ * options made for it (PRD-251B US-B305). The hook and b-roll keep their own prompts too: the
+ * server keeps the clip and the chosen toolkit only for a prompt that did not change, and a
+ * dropped clip is made and paid for again. A changed brief asks them anew, from the brief.
+ * null when it asks for none.
  */
 export function footageAsked(draft: EditorDraft, footageSlots: ReadonlyArray<string>, imageSlots: ReadonlyArray<string>) {
-  const brief = draft.brief.trim() || draft.title.trim()
+  const words = footageWords(draft.brief, draft.title)
+  const own: Record<string, string> = words === draft.footageWords ? draft.footage : {}
   const videoSlots = videoSlotsOf(footageSlots, imageSlots)
   const switched = draft.format === 'video' && footageSwitchOn(draft, videoSlots) ? videoSlots : []
   const stills = imageSlots.filter((slot) => footageSlots.includes(slot) && draft.footage[slot])
   const asked = Object.fromEntries([
-    ...switched.map((slot) => [slot, { prompt: brief }] as const),
+    ...switched.map((slot) => [slot, { prompt: own[slot] || words }] as const),
     ...stills.map((slot) => [slot, { prompt: draft.footage[slot] }] as const),
   ])
   return Object.keys(asked).length > 0 ? asked : null
 }
 
-/** The editor's fields as the post saves them (POST /posts or PATCH). */
-export function postFields(draft: EditorDraft, footageSlots: ReadonlyArray<string>, imageSlots: ReadonlyArray<string> = []): CreateSocialPostInput {
+/** Whether a save would ask a video's hook and b-roll anew: the post asks for footage, and the words it was asked from changed. */
+export function footageAskedAnew(draft: EditorDraft): boolean {
+  return draft.format === 'video' && Object.keys(draft.footage).length > 0 && footageWords(draft.brief, draft.title) !== draft.footageWords
+}
+
+/** The editor's fields as the post saves them (POST /posts or PATCH). `footageSlots` is null while the
+ * chosen template is not known (its list is loading, failed, or leaves it out): the save then says
+ * nothing about footage, so the post keeps what it has. */
+export function postFields(draft: EditorDraft, footageSlots: ReadonlyArray<string> | null, imageSlots: ReadonlyArray<string> = []): CreateSocialPostInput {
   const video = draft.format === 'video'
-  const footage = footageAsked(draft, footageSlots, imageSlots)
   return {
     title: draft.title.trim() || NEW_POST_TITLE,
     brief: draft.brief.trim() || null,
@@ -146,7 +164,7 @@ export function postFields(draft: EditorDraft, footageSlots: ReadonlyArray<strin
     length_seconds: video ? draft.lengthSeconds : null,
     variables: draft.variables,
     sources: draft.sources,
-    footage,
+    ...(footageSlots === null ? {} : { footage: footageAsked(draft, footageSlots, imageSlots) }),
     look: lookToSave(draft.look),
   }
 }

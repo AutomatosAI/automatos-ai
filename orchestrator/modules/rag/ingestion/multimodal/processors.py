@@ -19,12 +19,9 @@ from __future__ import annotations
 
 import logging
 import re
-import hashlib
 from typing import Dict, List, Optional, Any, Tuple
 from typing import TYPE_CHECKING
 from dataclasses import dataclass
-from enum import Enum
-from datetime import datetime
 import base64
 from io import BytesIO
 
@@ -62,31 +59,6 @@ def clean_table_rows(rows: List[List[Optional[str]]]) -> List[List[str]]:
     padded = [row + [""] * (width - len(row)) for row in kept_rows]
     kept_columns = [index for index in range(width) if any(row[index] for row in padded)]
     return [[row[index] for index in kept_columns] for row in padded]
-
-
-class ContentModality(Enum):
-    """Types of content modalities"""
-    TEXT = "text"
-    TABLE = "table"
-    IMAGE = "image"
-    FORMULA = "formula"
-    DIAGRAM = "diagram"
-    CHART = "chart"
-    CODE = "code"
-    MIXED = "mixed"
-
-
-@dataclass
-class ProcessedContent:
-    """Processed content with modality-specific information"""
-    modality: ContentModality
-    original_content: Any  # Original data
-    processed_text: str  # Text representation for embedding
-    searchable_text: str  # Optimized for search
-    metadata: Dict[str, Any]
-    quality_score: float  # 0.0-1.0
-    confidence_score: float  # 0.0-1.0
-    embeddings_ready: bool = True
 
 
 @dataclass
@@ -495,8 +467,9 @@ class FormulaProcessor:
     
     def __init__(self):
         self.formula_patterns = {
-            'inline': r'\$[^\$]+\$',
-            'display': r'\$\$[^\$]+\$\$',
+            # One line, no blank just inside the marks, no digit after the last: not two prices
+            'inline': r'(?<![\\$])\$(?![\s$])[^$\n]+(?<![\s\\])\$(?![$0-9A-Za-z])',
+            'display': r'\$\$[^$]+\$\$',
             'equation': r'\\begin\{equation\}.*?\\end\{equation\}',
         }
     
@@ -510,14 +483,10 @@ class FormulaProcessor:
         Returns:
             List of extracted formulas
         """
-        # Clean text first - fix double characters from PDF extraction
-        import re
-        cleaned_text = re.sub(r'(.)\1+', r'\1', text)  # Remove duplicate characters
-        
         formulas = []
         
         for formula_type, pattern in self.formula_patterns.items():
-            matches = re.finditer(pattern, cleaned_text, re.DOTALL)
+            matches = re.finditer(pattern, text, re.DOTALL)
             for match in matches:
                 latex = match.group(0)
                 formula = self._process_formula(latex, formula_type)
@@ -697,37 +666,6 @@ class MultimodalDocumentProcessor:
                 logger.error(f"Formula extraction failed: {e}")
         
         return results
-    
-    def detect_modality(self, content: Any, context: Dict[str, Any] = None) -> ContentModality:
-        """
-        Detect content modality from content and context.
-        
-        Args:
-            content: Content to analyze
-            context: Additional context (file_type, metadata, etc.)
-        
-        Returns:
-            Detected modality
-        """
-        if context and 'modality' in context:
-            return ContentModality(context['modality'])
-        
-        # Simple heuristics
-        if isinstance(content, dict):
-            if 'headers' in content and 'rows' in content:
-                return ContentModality.TABLE
-            elif 'image_data' in content or 'format' in content:
-                return ContentModality.IMAGE
-            elif 'latex' in content:
-                return ContentModality.FORMULA
-        
-        if isinstance(content, str):
-            if '$' in content or '\\begin{equation}' in content:
-                return ContentModality.FORMULA
-            elif '|' in content and '---' in content:
-                return ContentModality.TABLE
-        
-        return ContentModality.TEXT
 
 
 # Convenience function for easy importing

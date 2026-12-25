@@ -81,8 +81,11 @@ export function CodeEditor({ file, onContentChange, onSave }: CodeEditorProps) {
     )
   }
 
+  // One editor per file: Monaco takes a new value as an edit it can undo, so an editor shared by
+  // two files would put the first one's text into the second on Undo.
   return (
     <Editor
+      key={file.path}
       height="100%"
       language={file.language}
       value={file.content ?? ''}

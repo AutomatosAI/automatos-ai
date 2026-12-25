@@ -92,13 +92,13 @@ async def _create_agent(api_key: str, voice_id: Optional[str]) -> str:
         raise ArmRefused(HTTP_BAD_GATEWAY, str(exc)) from exc
 
 
-async def _repoint_agent(api_key: str, agent_id: str) -> None:
+async def _repoint_agent(api_key: str, agent_id: str, *, key_is_new: bool) -> None:
     """Re-arm: ONE PATCH carrying the tuning and the current endpoints.
 
-    Non-fatal, as the re-tune always was: a bad ``PUBLIC_API_HOST`` sends the
-    tuning alone (the agent keeps its endpoints), and a PATCH failure is
-    logged — arming goes on either way (the agent works with its prior
-    settings).
+    A bad ``PUBLIC_API_HOST`` sends the tuning alone (the agent keeps its
+    endpoints). A PATCH failure with the stored key is logged and arming goes
+    on: the agent works with its prior settings. With a new key it is a 502:
+    the PATCH is the key's first use, so a key that fails it is not stored.
     """
     settings = retell_api.build_agent_tuning()
     try:
@@ -110,6 +110,17 @@ async def _repoint_agent(api_key: str, agent_id: str) -> None:
         await retell_api.update_agent(api_key, agent_id, settings)
     except retell_api.RetellApiError as exc:
         logger.warning("voice_live_arm_tune_failed agent=%s err=%s", agent_id, exc)
+        if key_is_new:
+            raise ArmRefused(HTTP_BAD_GATEWAY, f"The new API key was not saved. {exc}") from exc
+
+
+def webhook_secret_takes_new_key(webhook_secret: Optional[str], old_key: Optional[str]) -> bool:
+    """Whether a new API key also becomes the webhook secret, for every place that saves the key.
+
+    Retell signs webhooks with the API key unless a distinct secret is configured: an empty slot, or
+    one holding the old API key, takes the new key; a distinct secret is never overwritten.
+    """
+    return (webhook_secret or "").strip() in ("", (old_key or "").strip())
 
 
 def _store_credentials(
@@ -117,9 +128,7 @@ def _store_credentials(
 ) -> None:
     """File key, signing key and agent id, and flip the master toggle on, each as ``saved_by``'s save."""
     live_settings.set_voice_setting(db, live_settings.KEY_RETELL_API_KEY, api_key, saved_by)
-    # Retell signs webhooks with the API key unless a distinct secret is
-    # configured — only fill the slot when it is empty, never overwrite one.
-    if not creds.webhook_secret:
+    if webhook_secret_takes_new_key(creds.webhook_secret, creds.api_key):
         live_settings.set_voice_setting(db, live_settings.KEY_RETELL_WEBHOOK_SECRET, api_key, saved_by)
     live_settings.set_voice_setting(db, live_settings.KEY_RETELL_AGENT_ID, agent_id, saved_by)
     live_settings.set_voice_setting(db, live_settings.KEY_LIVE_ENABLED, "true", saved_by)
@@ -158,8 +167,9 @@ async def arm(
     """Arm (or disarm) Auto Live platform-wide; ``caller`` (the request context) is a platform admin.
 
     ``enabled=False`` flips the master toggle only (creds stay, instant kill
-    preserved). Raises ``ArmRefused`` when there is no key or Retell refuses
-    the first-arm agent creation. Every row written is the caller's save: it
+    preserved). Raises ``ArmRefused``, storing nothing, when there is no key or
+    Retell refuses the first-arm agent creation or, with a new key, the re-arm's
+    agent update. Every row written is the caller's save: it
     records when and the caller's ``users.id`` (PRD-293 §4.6).
     """
     actor = getattr(getattr(caller, "user", None), "id", "?")
@@ -177,7 +187,7 @@ async def arm(
 
     agent_id = creds.agent_id
     if agent_id:
-        await _repoint_agent(key, agent_id)
+        await _repoint_agent(key, agent_id, key_is_new=key != creds.api_key)
     else:
         agent_id = await _create_agent(key, voice_id)
 

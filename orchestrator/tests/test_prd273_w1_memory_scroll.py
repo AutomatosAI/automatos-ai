@@ -2,9 +2,9 @@
 
 The GDPR export read at most 10,000 memories of each store; a move needs them all, a page at a
 time. ``DurableMemoryStore.scroll_workspace`` and ``VectorFieldSharedContext.scroll_workspace``
-follow Qdrant's scroll offsets to the end, without vectors, and both stores' ``export_workspace``
-(the GDPR leg) now read through them and keep their cap. Qdrant is faked: a store is built
-without its constructor (which dials Qdrant) and given a client that serves pages.
+follow Qdrant's scroll offsets to the end, without vectors, and the GDPR export reads through
+them. Qdrant is faked: a store is built without its constructor (which dials Qdrant) and given a client
+that serves pages.
 """
 from __future__ import annotations
 
@@ -61,14 +61,6 @@ def test_field_memory_scrolls_every_page_without_a_cap():
     client = FakeQdrant(POINTS)
     items = asyncio.run(_all(_field(client).scroll_workspace("ws-1")))
     assert [item["key"] for item in items] == [f"k{n}" for n in range(POINTS)]
-
-
-def test_the_gdpr_exports_keep_their_cap():
-    durable = asyncio.run(_durable(FakeQdrant(POINTS)).export_workspace("ws-1", limit=300))
-    assert len(durable) == 300 and durable[0]["memory"] == "memory 0"
-    field = asyncio.run(_field(FakeQdrant(POINTS)).export_workspace("ws-1", limit=300))
-    assert len(field) == 300 and set(field[0]) == {"key", "value", "strength", "agent_id", "mission_id", "task_id",
-                                                   "created_at"}
 
 
 def test_durable_memory_off_scrolls_nothing():

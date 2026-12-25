@@ -49,14 +49,3 @@ from core.security.url_validator import blocked_network_for
 )
 def test_blocked_network_for(ip, expected):
     assert blocked_network_for(ip) == expected
-
-
-def test_a_hostname_resolving_to_an_ipv4_compatible_loopback_is_refused(monkeypatch):
-    import socket
-
-    from core.security import url_validator
-
-    answer = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::127.0.0.1", 443, 0, 0))]
-    monkeypatch.setattr(url_validator.socket, "getaddrinfo", lambda *a, **k: answer)
-    assert url_validator.validate_webhook_url("https://hook.example.com/x") == (
-        False, "Resolved to blocked range (::/96)")

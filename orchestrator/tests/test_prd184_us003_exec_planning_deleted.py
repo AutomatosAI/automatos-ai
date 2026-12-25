@@ -73,7 +73,6 @@ def test_live_dispatch_neighbours_survive():
     document/composio/widget dispatch entries in the same dict are intact."""
     unified = _UNIFIED.read_text()
     for keep in (
-        "'create_pdf': self._execute_document_tool",
         "'composio_execute': self._execute_composio_execute",
         "'generate_document': self._execute_generate_document",
         "'widget_open_callback_form': self._execute_widget_callback",

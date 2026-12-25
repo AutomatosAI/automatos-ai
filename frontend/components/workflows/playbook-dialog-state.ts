@@ -32,6 +32,8 @@ export interface StoredScheduleConfig {
   trigger_config?: Record<string, unknown> | null
   webhook_id?: string
   enabled?: boolean
+  /** The zone its times are in; none is UTC. */
+  timezone?: string | null
 }
 
 /** The fields of a stored Playbook the dialogs read. Everything else passes through untouched. */
@@ -131,6 +133,7 @@ function scheduleFormOf(stored: StoredScheduleConfig): PlaybookFormValues['sched
     trigger_config: stored.trigger_config || {},
     webhook_id: stored.webhook_id,
     ...(stored.enabled === false ? { enabled: false } : {}),
+    ...(stored.timezone ? { timezone: stored.timezone } : {}),
   }
 }
 

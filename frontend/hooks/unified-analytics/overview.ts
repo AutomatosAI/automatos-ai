@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
 import { meteredCost, type ProviderUsage } from '@/lib/analytics-usage'
 import { documentFigures, readDocumentTotals } from './documents'
 import { missionFigures, type MissionStats } from './mission-numbers'
 import { readParts } from './read-parts'
+import { readRoster } from './roster'
 import { periodFor, unifiedAnalyticsKeys } from './shared'
 
 const FRESH_FOR_MS = 60_000
@@ -41,12 +42,13 @@ function spendFigures(summary: SpendSummary | null, projection: SpendProjection 
 
 /** The four headline figures. `failed` names the reads that did not answer; their figures are not zeros. */
 export function useAnalyticsOverview(days: number = 30) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: unifiedAnalyticsKeys.overview(days),
     queryFn: async () => {
       const period = periodFor(days)
       const { data, failed, someFailed } = await readParts({
-        agents: () => apiClient.getAgents(),
+        agents: () => readRoster(queryClient),
         spend: () => apiClient.request<SpendSummary>(`/api/analytics/llm/summary?period=${period}`),
         projection: () => apiClient.request<SpendProjection>(`/api/analytics/llm/projections?period=${period}`),
         documents: readDocumentTotals,

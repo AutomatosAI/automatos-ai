@@ -44,6 +44,7 @@ import { flattenRows } from '@/lib/dashboards/width-edit'
 import { Said } from '../draft/draft-parts'
 import { UnsavedChangeView } from '../draft/unsaved-change'
 import { useMadeFrom } from '../draft/use-made-from'
+import type { HandChange } from '../draft/use-tell-auto'
 import { AddPart } from './add-part'
 import { DropChangeDialog } from './drop-change-dialog'
 import { EditorLeaveGuard } from './editor-leave-guard'
@@ -69,8 +70,11 @@ export interface DashboardEditorProps {
   readonly onSaved: (sentence: string) => void
   /** "Ask Auto" on a part: hands the part's id to the "Tell Auto" bar. */
   readonly onAskAuto: (partId: string) => void
-  /** The change made by hand, as it is now: null while nothing was changed, and once the editor closes. */
-  readonly onHandChange: (hand: PageMessage | null) => void
+  /**
+   * The change made by hand, as it is now, with the version the editor started from: null while nothing was changed,
+   * and once the editor closes.
+   */
+  readonly onHandChange: (hand: HandChange | null) => void
 }
 
 /** The change held for this dashboard in Data's store, and clearing it once saved. */
@@ -92,7 +96,8 @@ function useStartedFrom(answer: DashboardAnswer, heldBase: string | null | undef
 }
 
 /** Says the change made by hand to `onHandChange` as it changes, and that there is none once the editor closes. */
-function useSayHand(hand: PageMessage | null, onHandChange: (hand: PageMessage | null) => void) {
+function useSayHand(document: PageMessage | null, baseVersion: string | null, onHandChange: (hand: HandChange | null) => void) {
+  const hand = useMemo<HandChange | null>(() => (document === null ? null : { document, baseVersion }), [document, baseVersion])
   useEffect(() => onHandChange(hand), [hand, onHandChange])
   useEffect(() => () => onHandChange(null), [onHandChange])
 }
@@ -125,7 +130,7 @@ export function DashboardEditor(props: DashboardEditorProps) {
   const held = useHeldChange(answer)
   const started = useStartedFrom(answer, held.here?.baseVersion)
   const [asking, setAsking] = useState(false)
-  useSayHand(editor.changed ? editor.working : null, props.onHandChange)
+  useSayHand(editor.changed ? editor.working : null, started.version, props.onHandChange)
   const shown = started.shown
   const inPlace = useInPlaceState({ editor, feeds: data?.feeds ?? answer.feeds, onAskAuto })
   const open = inPlace.value.more

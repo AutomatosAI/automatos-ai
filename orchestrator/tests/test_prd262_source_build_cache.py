@@ -10,7 +10,7 @@
 * No Railway-built Dockerfile has a BuildKit cache mount: Railway fails one without its
   service id, and the ids are unknown (PRD-262 §10). The experiment measures the layer
   cache alone.
-* CI: ``smoke-fresh-clone.yml``'s source-build-cache job runs
+* CI: ``source-build-cache.yml`` runs
   ``scripts/ci/build-cache-experiment.sh``: a build, a plain prune, a one-line change and
   a rebuild (recorded by ``scripts/ci/build_cache.py``), then ``make clean``, another
   change and a rebuild, which must leave both installs CACHED. The fresh-clone smoke runs
@@ -41,7 +41,7 @@ _MAKEFILE = _REPO / "Makefile"
 _GUIDE = _REPO / "docs" / "getting-started" / "self-hosting.md"
 _SMOKE = _REPO / "scripts" / "ci" / "smoke-fresh-clone.sh"
 _EXPERIMENT = _REPO / "scripts" / "ci" / "build-cache-experiment.sh"
-_WORKFLOW = _REPO / ".github" / "workflows" / "smoke-fresh-clone.yml"
+_WORKFLOWS = _REPO / ".github" / "workflows"
 _WEEK_PRUNE = "docker builder prune -f --filter until=168h"
 NS = 1_000_000_000
 T0 = 1_792_100_000  # a whole epoch second
@@ -342,13 +342,18 @@ def test_the_experiment_fails_when_make_clean_lets_an_install_run_again(tmp_path
 # --------------------------------------------------------------------------- the workflow
 
 
-def _workflow() -> dict:
-    return yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))
+def _workflow(name: str) -> dict:
+    return yaml.safe_load((_WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _triggers(name: str) -> dict:
+    data = _workflow(name)
+    return data.get("on", data.get(True))  # PyYAML reads the bare `on:` key as True
 
 
 def test_the_source_build_cache_job_runs_the_experiment_and_uploads_its_logs():
-    job = _workflow()["jobs"]["source-build-cache"]
-    assert job["if"] == "github.event_name != 'schedule'" and job["runs-on"] == "ubuntu-24.04"
+    job = _workflow("source-build-cache.yml")["jobs"]["source-build-cache"]
+    assert "if" not in job and job["runs-on"] == "ubuntu-24.04"
     run = next(step for step in job["steps"] if step.get("run") == "bash scripts/ci/build-cache-experiment.sh")
     checkout = next(step for step in job["steps"] if "actions/checkout" in step.get("uses", ""))
     assert checkout["with"]["persist-credentials"] is False
@@ -357,14 +362,40 @@ def test_the_source_build_cache_job_runs_the_experiment_and_uploads_its_logs():
     assert upload["with"]["path"].rstrip("/") == run["env"]["BUILD_CACHE_OUT_DIR"].rstrip("/")
 
 
-def test_the_workflow_watches_what_make_build_and_the_experiment_run():
-    triggers = _workflow().get("on", _workflow().get(True))  # PyYAML reads the bare `on:` key as True
-    wanted = {"Makefile", "scripts/ci/build-cache-experiment.sh", "scripts/ci/build_cache.py",
-              "scripts/ci/build_context.py", "scripts/ci/smoke_build_overlap.py", "scripts/stack_images.py",
+def test_the_fresh_clone_workflow_watches_what_make_build_runs():
+    triggers = _triggers("smoke-fresh-clone.yml")
+    wanted = {"Makefile", "scripts/ci/build_context.py", "scripts/ci/smoke_build_overlap.py", "scripts/stack_images.py",
               "scripts/stack_env.sh", "scripts/stack_docker_floor.sh", ".env.example",
               "orchestrator/Dockerfile", "frontend/Dockerfile", "frontend/package-lock.json"}
     for event in ("push", "pull_request"):
         assert wanted <= set(triggers[event]["paths"]), event
+
+
+def _copied_before(dockerfile: str, install: str) -> set:
+    """What a Dockerfile copies from its build context before the first RUN that names ``install``."""
+    folder = Path(dockerfile).parent
+    copied = set()
+    for line in (_REPO / dockerfile).read_text(encoding="utf-8").splitlines():
+        if line.startswith("RUN ") and install in line:
+            return copied
+        if line.startswith("COPY ") and "--from=" not in line:
+            copied |= {(folder / name).as_posix() for name in line.split()[1:-1]}
+    raise AssertionError(f"{dockerfile} has no RUN with {install!r}")
+
+
+def test_the_experiment_runs_when_what_it_measures_changes_and_not_for_application_code():
+    triggers = _triggers("source-build-cache.yml")
+    installs = (_copied_before("orchestrator/Dockerfile", "split_lock.py")
+                | _copied_before("frontend/Dockerfile", "npm ci"))
+    assert {"orchestrator/requirements.lock", "frontend/package-lock.json"} <= installs
+    wanted = installs | {
+        "docker-compose.yml", "Makefile", "orchestrator/Dockerfile", "orchestrator/.dockerignore",
+        "frontend/Dockerfile", "frontend/.dockerignore", "scripts/ci/build-cache-experiment.sh",
+        "scripts/ci/build_cache.py", "scripts/ci/build_context.py", ".github/workflows/source-build-cache.yml"}
+    for event in ("push", "pull_request"):
+        paths = set(triggers[event]["paths"])
+        assert wanted <= paths, f"{event} does not watch {sorted(wanted - paths)}"
+        assert paths == wanted | {"envs/*.defaults"}, f"{event} watches a path that cannot change the answer"
 
 
 # --------------------------------------------------------------------------- the fresh-clone smoke

@@ -67,6 +67,23 @@ def unpin_document(db: Any, *, chat_id: Any, document_id: Any, workspace_id: Any
     return {"success": True, "chat_id": str(chat_id), "document_id": document_id}
 
 
+def move_pins(db: Any, *, document_id: int, new_document_id: int, workspace_id: Any) -> None:
+    """Have every chat that pins ``document_id`` pin ``new_document_id``, which takes its place in the
+    workspace. A chat that already pins the new one keeps that pin. The caller commits."""
+    db.execute(
+        sa_text(
+            """
+            UPDATE pinned_documents p SET document_id = :new
+            WHERE p.document_id = :old AND p.workspace_id = CAST(:ws AS uuid)
+              AND EXISTS (SELECT 1 FROM documents d WHERE d.id = :new AND d.workspace_id = p.workspace_id)
+              AND NOT EXISTS (SELECT 1 FROM pinned_documents held
+                              WHERE held.chat_id = p.chat_id AND held.document_id = :new)
+            """
+        ),
+        {"old": document_id, "new": new_document_id, "ws": str(workspace_id)},
+    )
+
+
 def list_pinned(db: Any, *, chat_id: Any, workspace_id: Any) -> List[Dict[str, Any]]:
     rows = db.execute(
         sa_text(

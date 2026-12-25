@@ -18,12 +18,9 @@ retrieved" warning at GC time, invisible to our telemetry.
 
 This is the lightweight half of WS-C. It deliberately does NOT try to make
 request-scoped closures (board task runs, wizard scrape pipelines) serializable
-onto the Redis ``queued`` backend — that backend runs structured ``AgentTask``
-descriptors, not arbitrary coroutines, and inventing a queue for them is the
-risk the PRD warns against. Restart-survival for those surfaces is delivered by
-the W1-S6 boot reaper, which marks any row stranded by a crash/restart terminal.
-Where a true durable executor already exists (the workflow ``queued`` backend),
-callers still prefer it; this launcher only replaces the in-process fallback.
+onto a queue: inventing one for them is the risk the PRD warns against.
+Restart-survival for those surfaces is delivered by the W1-S6 boot reaper, which
+marks any row stranded by a crash/restart terminal.
 
 F105: a plain ``def`` route runs in FastAPI's threadpool, where no event loop runs, so
 ``create_task`` there raised "no running event loop" after the route's work was

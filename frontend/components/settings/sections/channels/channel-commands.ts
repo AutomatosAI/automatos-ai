@@ -1,5 +1,5 @@
 /**
- * PRD-293 US-112, US-407: what Settings → Channels says after connect and Test. The data calls live in
+ * PRD-293 US-112, US-407: what Settings → Channels says after connect, Start and Test. The data calls live in
  * `use-channels.ts`; these wrap them with their toasts. A refused connect is thrown back to the form, which
  * says why under it and keeps what was typed.
  */
@@ -9,7 +9,7 @@ import type {
   ChannelMode, ChannelPlatform, ChannelVerify, ConnectChannelAnswer,
 } from '@/components/settings/channels/channel-types'
 
-import { TEST_FAILED_FALLBACK, TEST_OK, UNKNOWN_ERROR, VERIFY_FAILED, connectedToast } from './copy'
+import { STARTED, START_FAILED, TEST_FAILED_FALLBACK, TEST_OK, UNKNOWN_ERROR, VERIFY_FAILED, connectedToast } from './copy'
 import type { ChannelActions } from './use-channels'
 
 function errorText(err: unknown, fallback: string): string {
@@ -39,6 +39,15 @@ export async function connectChannel(
     toast.success(connectedToast(name, whoVerified(verify)))
   }
   return answer
+}
+
+export async function startChannel(actions: ChannelActions, channelId: string): Promise<void> {
+  try {
+    await actions.start.mutateAsync(channelId)
+    toast.success(STARTED)
+  } catch (err) {
+    toast.error(errorText(err, START_FAILED))
+  }
 }
 
 export async function testChannel(actions: ChannelActions, channelId: string): Promise<void> {

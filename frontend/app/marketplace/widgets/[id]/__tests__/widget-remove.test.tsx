@@ -59,6 +59,19 @@ describe('what a widget’s page reads from the server', () => {
   })
 })
 
+describe('a widget saved without its optional lists', () => {
+  it('opens, with no categories, permissions or screenshots', async () => {
+    const bare = { ...WIDGET, screenshots: null, categories: null, permissions: null }
+    api.get.mockImplementation(async (path: string) => (path.endsWith('/widgets/w-1') ? bare : []))
+    render(<WidgetDetailPage />)
+    expect(await screen.findByRole('heading', { name: 'Price list' })).toBeInTheDocument()
+    expect(screen.queryByText('Categories')).not.toBeInTheDocument()
+    expect(screen.queryByText('Permissions')).not.toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Screenshots' }), { button: 0 })
+    expect(await screen.findByText('No screenshots available')).toBeInTheDocument()
+  })
+})
+
 describe('Remove from Workspace on a widget’s page', () => {
   it('asks first, and Cancel removes nothing', async () => {
     const question = await askToRemove()

@@ -328,7 +328,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # person_groups and workflow_standing_rules (new tables), and who wrote and confirmed each workflow_versions row.
 # 2026-12-25 (PRD-320 Wave 4): prd320_w4_starts_20261225 chains onto prd320_w3_approvals_20261225 —
 # workflow_starts (a new table): what starts a workflow by itself; where a file came from, and what started a run (new nullable columns).
-EXPECTED_HEAD = "prd320_w4_starts_20261225"
+# 2026-12-24: hot_reads_indexes_20261224 chains onto prd320_w4_starts_20261225 — indexes for frequent reads of
+# board_tasks, orchestration_runs, llm_usage and heartbeat_results that had none, built CONCURRENTLY.
+EXPECTED_HEAD = "hot_reads_indexes_20261224"
 
 
 def _literal(node: ast.AST):

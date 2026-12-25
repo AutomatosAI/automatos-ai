@@ -204,6 +204,64 @@ def test_the_worker_runs_a_handler_and_records_a_failure(new_session, workspaces
     assert _row(new_session, bad)[0] == "queued" and "receiver down" in _row(new_session, bad)[3]
 
 
+def _one_tick(monkeypatch):
+    """One tick of a worker that knows both kinds, its jobs run to their end: how many it started, the
+    kinds it tried to claim, and every statement it sent before a job ran."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    from core.jobs import worker as jobs_worker
+
+    tried, sent = [], []
+    real_claim = queue.claim
+    monkeypatch.setattr(jobs_worker, "_record", lambda job, exc: None)
+    monkeypatch.setattr(jobs_worker, "registered", lambda: (KIND, FLAKY))
+    monkeypatch.setattr(queue, "claim", lambda db, spec, *args: tried.append(spec.kind) or real_claim(db, spec, *args))
+
+    def note(conn, cursor, statement, parameters, context, executemany):
+        sent.append(statement)
+
+    async def one_pass():
+        w = jobs_worker.JobWorker("w-test")
+        started = await w.tick()
+        event.remove(Engine, "before_cursor_execute", note)
+        while w.inflight():
+            await asyncio.sleep(0.05)
+        return started
+
+    event.listen(Engine, "before_cursor_execute", note)
+    return asyncio.run(one_pass()), tried, [s for s in sent if "jobs.jobs" in s or "advisory" in s]
+
+
+def test_a_worker_with_nothing_due_asks_once_and_tries_no_claim(new_session, workspaces, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    _do(new_session, queue.enqueue, KIND, {}, workspace_id=workspaces(), key="later",
+        run_at=datetime.now(timezone.utc) + timedelta(hours=1))
+    _do(new_session, queue.enqueue, KIND, {}, workspace_id=workspaces(deleted=True))  # never claimed, so never due
+    monkeypatch.setattr(queue, "sweep_expired", lambda db: 0)  # another test's lapsed job is not this one's
+    started, tried, sent = _one_tick(monkeypatch)
+    assert (started, tried) == (0, [])
+    assert all(statement.lstrip().startswith("SELECT j.kind") for statement in sent) and len(sent) <= 2
+
+
+def test_a_worker_claims_only_the_kinds_with_a_job_due(new_session, workspaces, monkeypatch):
+    _do(new_session, queue.enqueue, KIND, {"n": 1}, workspace_id=workspaces())
+    started, tried, _ = _one_tick(monkeypatch)
+    assert (started, tried) == (1, [KIND]) and SEEN == [{"n": 1}]
+
+
+def test_a_job_whose_lease_ran_out_is_swept_and_started_again_in_one_tick(new_session, workspaces, monkeypatch):
+    job_id = _do(new_session, queue.enqueue, KIND, {"n": 2}, workspace_id=workspaces())
+    (lost,) = _claim(new_session)
+    assert KIND not in _do(new_session, queue.waiting)[0]  # running, its lease still good: nothing is due
+    _expire(new_session, lost.id)
+    assert _do(new_session, queue.waiting)[1] is True
+    started, tried, _ = _one_tick(monkeypatch)
+    assert (started, tried) == (1, [KIND]) and SEEN == [{"n": 2}]
+    assert _row(new_session, job_id)[:2] == ("done", 2)
+
+
 def test_a_purge_deletes_the_workspaces_jobs_before_its_data(new_session, workspaces):
     from core.jobs.erasure import jobs_stop_first
 

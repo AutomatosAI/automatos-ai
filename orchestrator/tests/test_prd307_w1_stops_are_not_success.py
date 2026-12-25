@@ -76,6 +76,20 @@ def test_a_scheduled_task_that_ran_is_delivered_as_before(the_run, monkeypatch):
     assert _scheduled(monkeypatch, origin=str(uuid.uuid4())) == (["Here is the digest."], [])
 
 
+@pytest.mark.parametrize("failure, reason", [
+    ({"status": "error", "error": "The model did not answer in time."}, "The model did not answer in time."),
+    ({"status": "failed", "result": ""}, "RUN_FAILED"),
+])
+def test_a_scheduled_task_that_failed_says_so_and_keeps_why(the_run, monkeypatch, caplog, failure, reason):
+    from services.scheduled_task_steps import RUN_FAILED
+
+    the_run.result, reason = failure, RUN_FAILED if reason == "RUN_FAILED" else reason
+    with caplog.at_level(logging.INFO):
+        told, errors = _scheduled(monkeypatch, origin=str(uuid.uuid4()))
+    assert told == [f"This scheduled task did not finish. {reason}"] and errors == [reason]
+    assert "completed task" not in caplog.text
+
+
 # ── a channel's message ─────────────────────────────────────────────────────
 
 def _channel_message(monkeypatch):

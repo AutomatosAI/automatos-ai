@@ -45,7 +45,7 @@ vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { describeText } from '@/lib/dashboards/describe'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
@@ -67,6 +67,7 @@ import {
   connectedLine,
   savedEveryone,
 } from '@/lib/dashboards/labels'
+import { KEEP_THE_DRAFT, REPLACE_HELD_TITLE, REPLACE_IT } from '@/lib/dashboards/labels-chat-card'
 import {
   AS_IT_WAS,
   AUTO_ANSWER,
@@ -287,6 +288,40 @@ describe('the dashboard being described', () => {
     expect(await screen.findByRole('heading', { name: 'Orders and refunds' })).toBeInTheDocument()
     expect(api.draftDashboard).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('region', { name: DRAFT })).toBeInTheDocument()
+  })
+})
+
+describe('describing one while a change to a dashboard waits unsaved', () => {
+  const WAITING = {
+    workspaceId: 'ws-1',
+    draft: { ...AUTO_DRAFT, title: 'Support queue', dashboard_id: DASHBOARD_ID },
+    chatId: null,
+    baseVersion: 'v-2',
+  }
+
+  async function asked() {
+    const turn = holdTurn(describeTurn)
+    useDraftStore.getState().hold(WAITING)
+    renderPage()
+    say(WHAT_TO_SEE, SENTENCE)
+    return { turn, question: await screen.findByRole('alertdialog', { name: REPLACE_HELD_TITLE }) }
+  }
+
+  it('asks first; Keep the draft sends nothing, and leaves the change and the sentence as they are', async () => {
+    const { turn, question } = await asked()
+    fireEvent.click(within(question).getByRole('button', { name: KEEP_THE_DRAFT }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(turn.requests()).toHaveLength(0)
+    expect(useDraftStore.getState().held).toEqual(WAITING)
+    expect(screen.getByLabelText(WHAT_TO_SEE)).toHaveValue(SENTENCE)
+  })
+
+  it('goes on once the person says Replace it', async () => {
+    const { turn, question } = await asked()
+    fireEvent.click(within(question).getByRole('button', { name: REPLACE_IT }))
+    await waitFor(() => expect(turn.requests()).toEqual([{ sentence: SENTENCE, chatId: null }]))
+    await turn.play((h) => h.onDraft(AUTO_DRAFT))
+    expect(useDraftStore.getState().held?.draft).toEqual(AUTO_DRAFT)
   })
 })
 

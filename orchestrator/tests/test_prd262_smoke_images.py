@@ -14,7 +14,7 @@ modes and ``images.yml``'s tags. The lane itself runs only in CI:
   database volume exists) must leave a placeholder ``.env`` as it was and exit non-zero
   (scripts/ci/smoke-make-env.sh);
 * the pull-request variant watches compose, the Makefile, ``envs/`` and every
-  images.yml input, and builds the three amd64 images with images.yml's context,
+  images.yml input of the images it boots, and builds the three amd64 images with images.yml's context,
   target, build args, labels and GHA cache (read only), tagged as compose expects;
 * images.yml's merge job no longer pushes ``edge``; ``promote-edge`` moves it after
   both arches pass, for the images the merge job publishes;
@@ -53,6 +53,8 @@ _SECRETS = ("POSTGRES_PASSWORD", "REDIS_PASSWORD", "API_KEY")
 _SETTINGS = ("AUTH_EDITION", "REQUIRE_AUTH", "DEFAULT_WORKSPACE_ID")
 _GENERATED_SECRET = "GENERATED_SECRET='^(POSTGRES_PASSWORD|REDIS_PASSWORD|API_KEY)=[0-9a-f]{48}$'"
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+# images.yml's two images no job here builds or boots; images.yml builds and scans them itself.
+_NOT_BOOTED = {"services/media-render/**", "services/voice-tts/**"}
 
 
 def _yaml(path: Path) -> dict:
@@ -116,7 +118,8 @@ def test_only_a_successful_publish_from_this_repositorys_main_is_booted():
 def test_the_pull_request_variant_watches_compose_the_makefile_envs_and_every_image_input():
     paths = _triggers(WORKFLOW)["pull_request"]["paths"]
     assert len(paths) == len(set(paths)), "a path is listed twice"
-    image_inputs = set(_triggers(IMAGES_WORKFLOW)["pull_request"]["paths"])
+    image_inputs = set(_triggers(IMAGES_WORKFLOW)["pull_request"]["paths"]) - _NOT_BOOTED
+    assert not _NOT_BOOTED & set(paths), "a change to an image this lane never builds cannot change its result"
     missing = (image_inputs | {"docker-compose*.yml", "Makefile", "envs/**"}) - set(paths)
     assert not missing, f"smoke-images.yml does not watch {sorted(missing)}"
     own = {"scripts/ci/smoke-fresh-clone.sh", "scripts/ci/smoke_boot.py", "scripts/ci/smoke_report.py",

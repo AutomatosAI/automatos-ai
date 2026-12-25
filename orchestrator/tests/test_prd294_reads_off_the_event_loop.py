@@ -31,6 +31,7 @@ from core.services.prompt_registry import (
 from modules.context.sections import identity
 from modules.context.sections.base import SectionContext
 from modules.context.sections.identity import IdentitySection
+from tests.helpers_prd294_store import replace_store_read
 
 SLUGS = ("auto-tools", "auto-plan-mode")
 
@@ -46,7 +47,7 @@ def store(monkeypatch):
         return f"{slug} v3", 3
 
     ticks = itertools.count()
-    monkeypatch.setattr(registry_module, "_load_live_version", _load)
+    replace_store_read(monkeypatch, _load)
     monkeypatch.setattr(registry_module, "prompt_registry",
                         PromptRegistry(clock=lambda: next(ticks) * (PROMPT_CACHE_SECONDS + 1)))
     return SimpleNamespace(reads=reads)

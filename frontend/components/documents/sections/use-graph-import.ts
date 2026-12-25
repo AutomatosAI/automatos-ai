@@ -1,58 +1,57 @@
 'use client'
 
-import { useState, type ChangeEvent, type RefObject } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { GRAPH_IMPORT_FAILED } from './copy'
+import type { ApiHttpError } from '@/lib/api-client'
 
-const GRAPH_FILE_SUFFIX = '.json'
+import { GRAPH_IMPORTED, GRAPH_IMPORT_FAILED } from './copy'
+
 /** What the Knowledge Graph section reads (components/knowledge/BusinessGraphPanel.tsx). */
 const GRAPH_QUERIES = ['business-graph']
 
+/** The import's answer: how large the graph is now, when the server counted it. */
+type ImportedGraph = { meta?: { node_count?: number; edge_count?: number } } | null
+
 /** Why the server refused the file ("File too large (max 50MB)"), in its own words; ours when it gave none. */
-async function refusalOf(res: Response): Promise<string> {
-  const answer: unknown = await res.json().catch(() => null)
-  const detail = answer !== null && typeof answer === 'object' ? (answer as { detail?: unknown }).detail : null
+function refusalOf(err: unknown): string {
+  const body = (err as ApiHttpError | null)?.body as { detail?: unknown } | null | undefined
+  const detail = body?.detail
   return typeof detail === 'string' && detail !== '' ? detail : GRAPH_IMPORT_FAILED
 }
 
+/** What the graph holds after the import; just that it is done when the answer has no counts. */
+function doneWords(answer: ImportedGraph): string {
+  const { node_count: nodes, edge_count: edges } = answer?.meta ?? {}
+  if (nodes === undefined || edges === undefined) return GRAPH_IMPORTED
+  return `${GRAPH_IMPORTED}. The Knowledge Graph now has ${nodes.toLocaleString()} nodes and ${edges.toLocaleString()} connections.`
+}
+
 /**
- * Import graph in the Knowledge Base head: sends a chosen `.json` graph to the Knowledge Graph import, then reads the
- * graph on screen again. A failure is shown to the person with the server's reason.
+ * Import graph in the Knowledge Base head: sends a `.json` graph to the Knowledge Graph import, in place of the graph
+ * there or added to it, says how large it is now and reads the graph on screen again. `importGraph` rejects when it
+ * failed, after showing the person the server's reason, which keeps the question open to try again.
  */
-export function useGraphImport(graphFileRef: RefObject<HTMLInputElement>) {
+export function useGraphImport() {
   const [importing, setImporting] = useState(false)
   const queryClient = useQueryClient()
 
-  const importGraph = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || !file.name.endsWith(GRAPH_FILE_SUFFIX)) return
-    if (graphFileRef.current) graphFileRef.current.value = ''
-    setImporting(true)
+  const send = async (file: File, merge: boolean): Promise<ImportedGraph> => {
     try {
       const { default: apiClient } = await import('@/lib/api-client')
-      const formData = new FormData()
-      formData.append('file', file)
-      formData.append('merge', 'false')
-      const headers: Record<string, string> = { ...(await apiClient.getAuthHeaders()) }
-      const wsId = localStorage.getItem('last_active_workspace') || localStorage.getItem('last_active_org')
-      if (wsId) headers['X-Workspace-ID'] = wsId
-      const res = await fetch(`${apiClient.getBaseUrl()}/api/knowledge/graph/import`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      })
-      if (!res.ok) {
-        const refusal = await refusalOf(res)
-        console.error('[GraphImport]', res.status, refusal)
-        toast.error(refusal)
-        return
-      }
-      await queryClient.invalidateQueries({ queryKey: GRAPH_QUERIES })
+      return (await apiClient.importBusinessGraph(file, merge)) as ImportedGraph
     } catch (err) {
-      console.error('[GraphImport]', err instanceof Error ? err.message : err)
-      toast.error(GRAPH_IMPORT_FAILED)
+      toast.error(refusalOf(err))
+      throw err
+    }
+  }
+
+  const importGraph = async (file: File, merge: boolean): Promise<void> => {
+    setImporting(true)
+    try {
+      toast.success(doneWords(await send(file, merge)))
+      await queryClient.invalidateQueries({ queryKey: GRAPH_QUERIES })
     } finally {
       setImporting(false)
     }

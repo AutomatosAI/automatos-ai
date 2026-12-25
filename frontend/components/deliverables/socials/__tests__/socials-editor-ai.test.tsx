@@ -6,7 +6,10 @@
  *   is picked (PUT /posts/{id}/ai-options/{slot});
  * * a template without an image slot, or a workspace without an AI images tool, says so;
  * * a save keeps every AI image slot the post asks for, with its own prompt, so it never
- *   drops the options made for it; the AI footage switch asks only the hook and b-roll.
+ *   drops the options made for it; the AI footage switch asks only the hook and b-roll;
+ * * a save keeps the hook's and the b-roll's own prompts until the brief changes, and says
+ *   nothing about footage while the post's template is not known; a changed brief is not
+ *   saved until it is known, so the footage always follows the brief.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
@@ -24,10 +27,11 @@ vi.mock('@/components/widgets/FileWidget/FilePreview', () => ({
   inferPreviewType: () => 'image',
 }))
 
+import { toast } from 'sonner'
 import type { SocialTemplateSummary } from '@/lib/api-client'
-import { SocialsEditor } from '@/components/deliverables/socials/studio/socials-editor'
+import { SocialsEditor, TEMPLATE_NOT_READ } from '@/components/deliverables/socials/studio/socials-editor'
 import { NO_IMAGE_SLOT } from '@/components/deliverables/socials/studio/editor-look-ai'
-import { footageAsked, newDraft } from '@/components/deliverables/socials/studio/editor-model'
+import { draftFromPost, footageAsked, newDraft } from '@/components/deliverables/socials/studio/editor-model'
 import { anyInFlight } from '@/components/deliverables/socials/socials-status'
 import { IMAGE_TEMPLATE, VIDEO_TEMPLATE, api, post, renderWith, resetApi } from './socials-editor-harness'
 
@@ -114,6 +118,67 @@ describe('the footage a save asks for', () => {
       broll: { prompt: 'Three weeks to Lisbon' }, hook: { prompt: 'Three weeks to Lisbon' },
     })
     expect(footageAsked({ ...draft, footageOn: false, footage: {} }, STORY_TEMPLATE.footage_slots, ['hero'])).toBeNull()
+  })
+
+  const CLIPS = { hook: { prompt: 'A tram at sunrise', status: 'done', name: 'hook.mp4' }, broll: { prompt: 'Hands packing a stand' } }
+  const storyPost = () => post({ format: 'video', template_id: 'tpl-vid', brief: 'Three weeks to Lisbon', footage: CLIPS as any })
+  const saveDraft = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(api.updateSocialPost).toHaveBeenCalled())
+    return api.updateSocialPost.mock.calls[0][1]
+  }
+
+  it('keeps the prompt of each video slot while the brief stands, and asks from a changed brief', () => {
+    const draft = draftFromPost(storyPost())
+    expect(footageAsked({ ...draft, base: 'A new caption', title: 'A new title' }, STORY_TEMPLATE.footage_slots, ['hero'])).toEqual({
+      hook: { prompt: 'A tram at sunrise' }, broll: { prompt: 'Hands packing a stand' },
+    })
+    expect(footageAsked({ ...draft, brief: 'Doors open today' }, STORY_TEMPLATE.footage_slots, ['hero'])).toEqual({
+      hook: { prompt: 'Doors open today' }, broll: { prompt: 'Doors open today' },
+    })
+  })
+
+  it('a slot the post did not ask for yet is asked from the brief', () => {
+    const draft = draftFromPost(post({ format: 'video', brief: 'Three weeks to Lisbon', footage: { hook: CLIPS.hook } as any }))
+    expect(footageAsked(draft, STORY_TEMPLATE.footage_slots, ['hero'])).toEqual({
+      hook: { prompt: 'A tram at sunrise' }, broll: { prompt: 'Three weeks to Lisbon' },
+    })
+  })
+
+  it('Save draft with nothing about the footage changed sends every clip its own prompt', async () => {
+    renderWith(<SocialsEditor role="owner" post={storyPost()} go={go} />)
+    await within(look()).findByRole('list', { name: 'Templates' })
+    await within(look()).findByRole('button', { name: /Story promo/ })
+    expect((await saveDraft()).footage).toEqual({ hook: { prompt: 'A tram at sunrise' }, broll: { prompt: 'Hands packing a stand' } })
+  })
+
+  it('says nothing about the footage while the templates are not read, or no longer hold the one the post has', async () => {
+    api.listSocialTemplates.mockRejectedValue(new Error('offline'))
+    renderWith(<SocialsEditor role="owner" post={storyPost()} go={go} />)
+    expect(await saveDraft()).not.toHaveProperty('footage')
+    cleanup()
+
+    api.updateSocialPost.mockClear()
+    api.listSocialTemplates.mockResolvedValue([{ ...STORY_TEMPLATE, id: 'tpl-other', name: 'Another promo' }])
+    renderWith(<SocialsEditor role="owner" post={storyPost()} go={go} />)
+    await within(look()).findByRole('button', { name: /Another promo/ })
+    expect(await saveDraft()).not.toHaveProperty('footage')
+  })
+
+  it('a changed brief waits for the templates, then is saved with footage asked from it', async () => {
+    api.listSocialTemplates.mockRejectedValueOnce(new Error('offline'))
+    renderWith(<SocialsEditor role="owner" post={storyPost()} go={go} />)
+    await waitFor(() => expect(within(look()).queryByText('Loading templates…')).toBeNull())
+    fireEvent.change(screen.getByRole('textbox', { name: 'Brief' }), { target: { value: 'Doors open today' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(toast.error).toHaveBeenCalledWith(TEMPLATE_NOT_READ)
+    expect(api.updateSocialPost).not.toHaveBeenCalled()
+
+    // The refused save read the templates again; the brief is still on screen.
+    await within(look()).findByRole('button', { name: /Story promo/ })
+    expect(await saveDraft()).toMatchObject({
+      brief: 'Doors open today', footage: { hook: { prompt: 'Doors open today' }, broll: { prompt: 'Doors open today' } },
+    })
   })
 
   it('the post list polls while options are being made', () => {

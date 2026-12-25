@@ -32,10 +32,10 @@ name: smoke-images
 #   from the run's created_at as images.yml does, and promote-edge moves `edge` to it
 #   only after it boots, so OS fixes reach `edge` the same way code does.
 # - smoke-images-pr: on pull requests that touch compose, the Makefile, envs/ or an
-#   image input (images.yml's pull_request paths, plus the backend's entrypoint and
-#   healthcheck and this lane's own files), it builds the three amd64 images in the job
-#   with images.yml's GHA cache (read only), build args and labels, tags them with the
-#   GHCR names and `pr-<7>`, and boots them the same way. It measures the boot; the pull
+#   image input (images.yml's pull_request paths for the images booted here, plus the
+#   backend's entrypoint and healthcheck and this lane's own files), it builds the three
+#   amd64 images in the job with images.yml's GHA cache (read only), build args and
+#   labels, tags them with the GHCR names and `pr-<7>`, and boots them the same way. It measures the boot; the pull
 #   numbers (bytes, seconds, nothing built) come from the main runs alone. Before the
 #   boot, it checks that the api image installs no package the code never imports
 #   (PRD-262 US-015). Its backend runs WEB_CONCURRENCY=2 (a compose override the
@@ -124,7 +124,8 @@ on:
       - main
       - "release/**"
     # images.yml's pull_request paths (orchestrator/tests/test_prd262_smoke_images.py
-    # holds them in), plus compose, the Makefile, envs/, the backend's entrypoint and
+    # holds them in) without media-render's and voice-tts's, which these jobs neither build
+    # nor boot, plus compose, the Makefile, envs/, the backend's entrypoint and
     # healthcheck, and this lane's script, tools and workflow.
     paths:
       - ".github/workflows/smoke-images.yml"
@@ -187,8 +188,6 @@ on:
       - "frontend/scripts/check-standalone-image.sh"
       - "frontend/scripts/check-enterprise-image.sh"
       - "services/workspace-worker/**"
-      - "services/media-render/**"
-      - "services/voice-tts/**"
 
 # A newer push to a pull request cancels its older run. Main and manual runs are
 # measurements, so they finish; a re-run of one commit waits for the run before it.

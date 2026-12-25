@@ -9,9 +9,10 @@
  *
  * A saved draft is kept (`saved`) until the versions read has it: while the versions are read
  * again, or when that read failed, the text shown is the one saved, never an older one, and `behind` says that
- * the versions on screen do not have it yet, so nothing may test it or make it live.
+ * the versions on screen do not have it yet, so nothing may test it or make it live. Once they have it, it is let go:
+ * a draft deleted after that is gone from the versions for good, and the text goes back to what they hold.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
@@ -43,6 +44,9 @@ export function usePromptText(promptId: string, read: string, versions: readonly
   const [saved, setSaved] = useState<PromptVersion | null>(null)
   const refresh = useRefreshPrompts()
   const behind = saved !== null && !versions.some((version) => version.id === saved.id)
+  useEffect(() => {
+    if (saved !== null && !behind) setSaved(null)
+  }, [saved, behind])
   const base = behind && saved ? saved.content : read
   const content = edits.content ?? base
   const note = edits.note ?? ''

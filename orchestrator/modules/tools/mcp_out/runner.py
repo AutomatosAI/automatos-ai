@@ -38,7 +38,7 @@ from modules.tools.mcp_out.registry import (
     split_mcp_tool_name,
 )
 from modules.tools.partner.request import PartnerRefusal, auth_headers
-from modules.tools.partner.store import credential_fields, on_own_session, record_call
+from modules.tools.partner.store import credential_fields, oauth_access_token, on_own_session, record_call
 from modules.tools.untrusted_output import MCP_KEY
 
 logger = logging.getLogger(__name__)
@@ -90,21 +90,15 @@ async def _auth_headers_for(
                 403,
             )
     if "scope_kind" in fields or "token_url" in fields or (fields.get("access_token") and not fields.get("api_key")):
-        from core.credentials.drivers.oauth2_pkce import OAuth2DriverError, assert_token_access_allowed
-
         if for_admin_refresh and str(fields.get("scope_kind") or "workspace").lower() == "user":
             raise PartnerRefusal(
                 "mcp_user_cred_forbidden",
                 "Personal user-scoped OAuth credentials cannot be used for workspace MCP refresh.",
                 403,
             )
-        try:
-            assert_token_access_allowed(fields, acting_user_id=acting_user_id)
-        except OAuth2DriverError as exc:
-            raise PartnerRefusal("mcp_scope_denied", str(exc), 403) from None
-        token = str(fields.get("access_token") or "").strip()
-        if not token:
-            raise PartnerRefusal("mcp_credential_failed", "The MCP OAuth credential has no active access token.")
+        token = await oauth_access_token(
+            fields, workspace_id=workspace_id, credential_id=server.credential_id,
+            acting_user_id=acting_user_id, denied="mcp_scope_denied", failed="mcp_credential_failed")
         return {"Authorization": f"Bearer {token}"}
     return auth_headers(fields)
 

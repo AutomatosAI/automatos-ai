@@ -60,7 +60,7 @@ The frontend package is named `app`, is private, and requires Node.js `>=20.0.0`
 | `test` / `test:watch` | Run Vitest once or in watch mode. [frontend/package.json:11-12]() |
 | `engines.node` | Declares Node.js `>=20.0.0`. [frontend/package.json:14-16]() |
 
-The manifest declares Next.js `^15.5.28`, React and React DOM `18.2.0`, Clerk’s Next.js integration, TanStack React Query, Zustand, and the AI SDK packages. It also includes OpenTelemetry packages for Node-side tracing. [frontend/package.json:45-125]()
+The manifest declares Next.js `^15.5.28`, React and React DOM `18.2.0`, Clerk’s Next.js integration, TanStack React Query, and Zustand. It also includes OpenTelemetry packages for Node-side tracing. [frontend/package.json:45-125]()
 
 ### Natural Language to Code Entity Map: Package Tooling
 
@@ -81,7 +81,6 @@ flowchart LR
     "Server state management" --> "@tanstack/react-query"
     "Client state store" --> "zustand"
     "Authentication integration" --> "@clerk/nextjs"
-    "AI SDK integration" --> "@ai-sdk/react"
 ```
 
 Sources: [frontend/package.json:4-16](), [frontend/package.json:45-125]()

@@ -188,34 +188,3 @@ class DependencyResolver:
         )
 
         return ready
-
-    @staticmethod
-    def get_topological_order(
-        task_ids: Sequence[UUID],
-        deps: Sequence[OrchestrationTaskDependency],
-    ) -> List[UUID]:
-        """
-        Return task IDs in a valid topological execution order.
-
-        Args:
-            task_ids: Sequence of task UUIDs.
-            deps: Sequence of dependency edges.
-
-        Returns:
-            List of task UUIDs in topological order.
-
-        Raises:
-            CyclicDependencyError: If the graph contains a cycle.
-        """
-        # Build adjacency: node → set of predecessors
-        graph: dict[UUID, set[UUID]] = {tid: set() for tid in task_ids}
-        for dep in deps:
-            graph[dep.task_id].add(dep.depends_on_task_id)
-
-        sorter = TopologicalSorter(graph)
-        try:
-            order = list(sorter.static_order())
-        except CycleError as e:
-            raise CyclicDependencyError(str(e)) from e
-
-        return order

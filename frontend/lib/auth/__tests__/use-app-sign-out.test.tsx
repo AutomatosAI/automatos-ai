@@ -77,6 +77,28 @@ describe('useAppSignOut', () => {
     expect(getMenuState()).toEqual({ status: 'loading', menu: null })
   })
 
+  it('forgets which theme choices the tab checked, and keeps what else the session holds', async () => {
+    auth.signOut.mockResolvedValueOnce(undefined)
+    window.sessionStorage.setItem('automatos-theme-choice:ws-1', 'checked')
+    window.sessionStorage.setItem('automatos-theme-choice:ws-2', 'reloaded')
+    window.sessionStorage.setItem('automatos-theme-choice-workspace', 'ws-1')
+    window.sessionStorage.setItem('another-key', 'kept')
+
+    const client = new QueryClient()
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useAppSignOut(), { wrapper })
+    await act(async () => {
+      await result.current()
+    })
+
+    expect(window.sessionStorage.getItem('automatos-theme-choice:ws-1')).toBeNull()
+    expect(window.sessionStorage.getItem('automatos-theme-choice:ws-2')).toBeNull()
+    expect(window.sessionStorage.getItem('automatos-theme-choice-workspace')).not.toBe('ws-1')
+    expect(window.sessionStorage.getItem('another-key')).toBe('kept')
+  })
+
   it('passes redirectUrl and restores last_active_workspace on error when requested', async () => {
     window.localStorage.setItem('last_active_workspace', 'ws-prev')
     auth.signOut.mockRejectedValueOnce(new Error('network error'))

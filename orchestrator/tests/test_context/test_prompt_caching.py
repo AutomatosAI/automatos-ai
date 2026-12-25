@@ -15,7 +15,7 @@ _ORCH = Path(__file__).resolve().parent.parent.parent
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
 
-from core.llm.prompt_cache import build_cached_system, count_cache_breakpoints, read_cache_usage
+from core.llm.prompt_cache import build_cached_system, count_cache_breakpoints
 from modules.context.budget import RenderedSection
 from modules.context.service import ContextService
 
@@ -88,13 +88,6 @@ def test_empty_system_is_not_cached():
     assert build_cached_system("") == ""  # opt-in on content, never a bare marker
 
 
-def test_read_cache_usage_extracts_prize_fields():
-    usage = SimpleNamespace(cache_read_input_tokens=900, cache_creation_input_tokens=100, input_tokens=50)
-    got = read_cache_usage(usage)
-    assert got == {"cache_read_input_tokens": 900, "cache_creation_input_tokens": 100, "input_tokens": 50}
-    assert read_cache_usage(None)["cache_read_input_tokens"] == 0
-
-
 # --- cache_control only on the Anthropic route ---
 
 
@@ -137,9 +130,10 @@ def test_no_cache_control_on_non_anthropic_client_source():
     # only for Anthropic ids reached through a provider that passes breakpoints
     # through (OpenRouter), via core/llm/prompt_cache.apply_openai_cache_control.
     # tests/test_openrouter_prompt_cache.py pins that a Gemini/OpenAI id on the same
-    # route gets no marker. Every other client file still never emits it.
+    # route gets no marker. anthropic_cache.py marks the end of the conversation for the
+    # Anthropic client. Every other client file still never emits it.
     clients = _ORCH / "core" / "llm" / "clients"
-    allowed = {"anthropic_client.py", "bedrock_client.py", "openai_compatible_client.py"}
+    allowed = {"anthropic_cache.py", "anthropic_client.py", "bedrock_client.py", "openai_compatible_client.py"}
     offenders = [
         p.name
         for p in clients.glob("*.py")

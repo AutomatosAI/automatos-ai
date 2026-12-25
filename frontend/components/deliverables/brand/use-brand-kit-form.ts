@@ -12,7 +12,7 @@
  * PRD-315 6.7: `stored` is the kit as the server last held it, so each card of the page can say
  * whether it holds a change not saved yet (brand-kit-card-ids.ts).
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { templateBlocksApi } from '@/components/documents/blocks/api'
@@ -120,19 +120,29 @@ function useKitSave(
   return { saving, save: () => store(sync.loadedStamp), saveOver: () => store(undefined) }
 }
 
-/** The kit read from the server into the page: on load, and again on Reload (F372). */
+export const RELOAD_FAILED = 'Could not reload the brand kit'
+
+/**
+ * The kit read from the server into the page: on load, and again on Reload (F372). `loadError` is
+ * for a page with no kit to show; a reload that fails leaves the kit and its edits, and a toast says so.
+ */
 function useKitLoad(showStoredKit: (kit: BrandKit) => void, showImages: (kit: BrandKit) => void) {
   const [loadError, setLoadError] = useState<string | null>(null)
   // Each load remounts the fields that keep their own typed text (the voice lists).
   const [loads, setLoads] = useState(0)
+  const hasKit = useRef(false)
   const load = useCallback(async () => {
     try {
       const k = withD5Fields(await templateBlocksApi.getBrandKit())
       showStoredKit(k)
       setLoads((n) => n + 1)
       showImages(k)
+      hasKit.current = true
+      setLoadError(null)
     } catch (e: any) {
-      setLoadError(e?.message || 'Failed to load brand kit')
+      const reason = e?.message || 'Failed to load brand kit'
+      if (hasKit.current) toast.error(RELOAD_FAILED, { description: reason })
+      else setLoadError(reason)
     }
   }, [showStoredKit, showImages])
   return { loadError, loads, load }

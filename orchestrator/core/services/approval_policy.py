@@ -92,7 +92,8 @@ def set_approval_policy(
 ) -> Dict[str, Any]:
     """Persist approval-policy fields to ``workspace.settings.approval_policy``.
 
-    Only provided fields are changed. Caller owns the transaction (stages + flushes).
+    Only provided fields are changed: None leaves a field as it is, and an
+    ``auto_proceed_after_seconds`` of 0 turns the countdown off. Caller owns the transaction (stages + flushes).
     """
     from core.models.workspaces import Workspace
     from sqlalchemy.orm.attributes import flag_modified

@@ -2,19 +2,15 @@
 Agents Module
 =============
 
-Agent lifecycle, factory, and registry.
+Agent lifecycle and factory.
 
 Usage:
-    from modules.agents import AgentService, AgentFactory, AgentRegistry
+    from modules.agents import AgentFactory
     
-    service = AgentService(db_session)
-    capabilities = service.get_agent_capabilities(agent_id)
-    result = await service.execute_task(agent_id, task)
+    factory = AgentFactory(db_session)
 
 Sellable as: automatos-agents
 """
-
-from .service import AgentService, AgentServiceConfig
 
 # Factory exports
 from .factory import (
@@ -25,25 +21,11 @@ from .factory import (
     ModelConfiguration,
 )
 
-# Registry exports
-from .registry import (
-    AgentRegistry,
-    AgentCapabilities,
-)
-
 __all__ = [
-    # Main Service
-    "AgentService",
-    "AgentServiceConfig",
-
     # Factory
     "AgentFactory",
     "AgentRuntime",
     "AgentMetadata",
     "AgentLifecycle",
     "ModelConfiguration",
-
-    # Registry
-    "AgentRegistry",
-    "AgentCapabilities",
 ]

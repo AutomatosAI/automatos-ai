@@ -4,7 +4,7 @@
  *
  * Everything under frontend/public ships in the frontend image as its own layer, and
  * every browser downloads the logos it shows. The logos are shown at 24-64 px
- * (components/ui/tool-logo.tsx, lib/logo-service.ts), so they are kept at 128 px or less.
+ * (components/ui/tool-logo.tsx), so they are kept at 128 px or less.
  * Three of them were not images at all (two HTML pages and a file in no image format),
  * and 73 were ICO files named .png. This check keeps it that way. It fails when:
  *

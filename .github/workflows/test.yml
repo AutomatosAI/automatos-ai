@@ -61,6 +61,9 @@ jobs:
       pull-requests: read
     outputs:
       prod_images: ${{ steps.match.outputs.prod_images }}
+      parity_frontend: ${{ steps.match.outputs.parity_frontend }}
+      parity_backend: ${{ steps.match.outputs.parity_backend }}
+      parity_worker: ${{ steps.match.outputs.parity_worker }}
       frontend: ${{ steps.match.outputs.frontend }}
       cli_host: ${{ steps.match.outputs.cli_host }}
       automatos_cli: ${{ steps.match.outputs.automatos_cli }}
@@ -129,7 +132,7 @@ jobs:
             echo "backend_shard_count=$BACKEND_SHARDS"
           }
           all() {
-            { printf '%s=true\n' prod_images frontend cli_host automatos_cli sim references; full_backend; } | tee -a "$GITHUB_OUTPUT"
+            { printf '%s=true\n' prod_images parity_frontend parity_backend parity_worker frontend cli_host automatos_cli sim references; full_backend; } | tee -a "$GITHUB_OUTPUT"
             echo "every lane runs: $1"
           }
           if [ "$EVENT" != "pull_request" ]; then all "$EVENT"; exit 0; fi
@@ -139,8 +142,16 @@ jobs:
           if [ "$(wc -l <<< "$files")" -ge 3000 ]; then all "the PR lists 3000+ files"; exit 0; fi
           # A here-string, not a pipe: under pipefail grep -q closing a pipe early reads as no match.
           lane() { if grep -qE "$2" <<< "$files"; then echo "$1=true"; else echo "$1=false"; fi; }
+          # Which of prod-image-parity's three images to build: the ones whose folders hold a
+          # changed PROD_IMAGE_PATHS file. $2 is the folders that belong to the other images,
+          # so a path in none of them (this file, or one added later) builds all three.
+          prod_files=$(grep -E "$PROD_IMAGE_PATHS" <<< "$files" || true)
+          parity() { if [ -n "$(grep -vE "$2" <<< "$prod_files")" ]; then echo "$1=true"; else echo "$1=false"; fi; }
           {
             lane prod_images "$PROD_IMAGE_PATHS"
+            parity parity_frontend '^(orchestrator|scripts/ci|services/workspace-worker)/'
+            parity parity_backend '^(frontend|services/workspace-worker)/'
+            parity parity_worker '^(frontend|orchestrator|scripts/ci)/'
             lane frontend "$FRONTEND_PATHS"
             lane cli_host "$CLI_HOST_PATHS"
             lane automatos_cli "$AUTOMATOS_CLI_PATHS"
@@ -243,10 +254,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            orchestrator/requirements.lock
-            orchestrator/requirements-dev.lock
 
       # The downloaded .debs, kept a week: on 7 Oct (run 37689615384) the Azure
       # Ubuntu mirror served ghostscript and its libraries at 58 kB/s, 5 min 18 s
@@ -286,13 +293,15 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
 
       # The locks, exactly (PRD-262 US-022): every pin with its hashes, the versions the
-      # API image installs. One command: a hashed lock puts pip in hash-checking mode for
-      # the whole command, and a dev install of its own could move a locked version.
+      # API image installs. One command: a dev install of its own could move a locked
+      # version. Installed by uv, at the version the API's Dockerfile pins, which fetches
+      # and unpacks in parallel. --compile-bytecode, as pip does, so the first test pays for
+      # no compiling.
       - name: Install Python dependencies
         id: deps
         run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+          python -m pip install "uv==$(sed -nE 's|^FROM ghcr\.io/astral-sh/uv:([0-9.]+)@.*|\1|p' Dockerfile)"
+          uv pip install --system --compile-bytecode --require-hashes -r requirements.lock -r requirements-dev.lock
 
       # PRD-140 hierarchy audit (F147): every mutating platform action is
       # hierarchy-gated or allow-listed with its reason. A new unlisted
@@ -390,6 +399,23 @@ jobs:
         env:
           IMPORT_MAIN_BUDGET_SECONDS: ""
         run: python ../scripts/ci/import_main_report.py --budget-seconds "$IMPORT_MAIN_BUDGET_SECONDS" --summary "$GITHUB_STEP_SUMMARY"
+
+      # The four evals' numbers: tool selection per tenant (the operating graph against
+      # BM25 and embeddings), memory recall, retrieval recall, and the Graphiti gate's
+      # verdict. Report only: a low number is an honest outcome, never a failure, and
+      # each prints whatever the one before it did. They read the fixtures in the
+      # repository, with no model and no database. Their own tests, and the NL2SQL
+      # eval's, are in the shards above.
+      - name: Eval numbers (informational)
+        if: ${{ !cancelled() && matrix.shard == 0 && needs.changes.outputs.backend_mode == 'full' && steps.deps.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          failed=0
+          python -m evals.operating_graph_uplift --json || failed=1
+          python -m evals.memory_recall --json || failed=1
+          python -m evals.retrieval_recall --json || failed=1
+          python -m evals.graphiti_vs_baseline || failed=1
+          exit "$failed"
 
   # The required check (the Protect-Main ruleset names `orchestrator-tests`). It
   # always reports: green when every shard passed, or when no backend test reads
@@ -490,273 +516,6 @@ jobs:
       - name: Function length, nesting and file size on changed Python
         run: python scripts/ci/check_changed_code_shape.py --base "origin/${GITHUB_BASE_REF:-main}"
 
-  # PRD-160 S5 — NL2SQL regression eval. NON-REQUIRED (same posture as the test
-  # net). Self-contained: it seeds an in-memory SQLite DB, so it needs no
-  # Postgres service. The always-on checks prove every golden SQL executes and
-  # passes the S2 validator; the generation-accuracy eval (no-regression vs
-  # baseline.json) runs only when RUN_NL2SQL_EVAL=1 with an LLM configured.
-  nl2sql-eval:
-    name: NL2SQL eval (non-required)
-    needs: changes
-    if: needs.changes.outputs.backend_mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    env:
-      # Dummy values keep any import-time config resolution from failing; the
-      # eval itself uses SQLite, not these. Flip RUN_NL2SQL_EVAL on (with an
-      # embedding/LLM provider) to run the full generation-accuracy eval.
-      POSTGRES_USER: test
-      POSTGRES_PASSWORD: test
-      POSTGRES_HOST: 127.0.0.1
-      POSTGRES_PORT: "5432"
-      POSTGRES_DB: test_db
-      ENVIRONMENT: development
-      # PRD-175: run the suite in the local edition so the anonymous dev-fallback
-      # is on (REQUIRE_AUTH=false). Without it, saas-default requires Clerk creds
-      # and every unauthenticated endpoint test 401s.
-      AUTH_EDITION: local
-      # AUTH_EDITION=local's boot guard requires DEFAULT_WORKSPACE_ID; set it so
-      # any config.validate_auth_edition() reached during the eval passes. The
-      # eval is SQLite-only and never resolves this workspace, but the flag must
-      # be internally consistent with AUTH_EDITION=local (mirrors the test job).
-      DEFAULT_WORKSPACE_ID: "00000000-0000-0000-0000-0000000000c1"
-
-    defaults:
-      run:
-        working-directory: orchestrator
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            orchestrator/requirements.lock
-            orchestrator/requirements-dev.lock
-
-      - name: Install system libraries
-        run: |
-          # The runner image carries third-party apt sources (Google Chrome,
-          # Microsoft); a stale index there ("Hash Sum mismatch", 2026-09-09) makes
-          # apt-get update exit 100 and bash -e kills the step before a single
-          # test runs. The packages below come from Ubuntu's own archive, so a
-          # partial update is fine — install fails loudly if THAT index is stale.
-          sudo apt-get update || echo "::warning::apt-get update reported errors (a third-party index?) — continuing with the indexes that did refresh"
-          sudo apt-get install -y --no-install-recommends \
-            libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
-            libcairo2 libffi-dev libmagic1 fonts-urw-base35
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
-
-      - name: Run NL2SQL eval
-        run: |
-          pytest tests/nl2sql_eval \
-            --timeout=120 \
-            --timeout-method=thread \
-            -p no:cacheprovider \
-            -v
-
-  # PRD-177 S6 — operating-graph uplift eval. NON-REQUIRED (same posture as the
-  # test net). The moat business gate: measures learned-edge tool-selection
-  # accuracy vs BM25 + embedding baselines, PER TENANT, and prints the uplift.
-  # Pure Python stdlib + the bundled eval_set fixture — no Postgres, no LLM, no
-  # embedding provider. A sub-threshold number is a valid, honest outcome and
-  # NEVER fails the job (the number is the deliverable); TOOL_ROUTING_GRAPH is
-  # only flipped on once this clears the gate against PRODUCTION per-tenant
-  # telemetry, not the bundled fixture.
-  operating-graph-uplift-eval:
-    name: Operating-graph uplift eval (non-required)
-    needs: changes
-    if: needs.changes.outputs.backend_mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    env:
-      # Dummy values keep any import-time config resolution from failing; the
-      # eval itself reads only the jsonl fixture and stdlib.
-      POSTGRES_USER: test
-      POSTGRES_PASSWORD: test
-      POSTGRES_HOST: 127.0.0.1
-      POSTGRES_PORT: "5432"
-      POSTGRES_DB: test_db
-      ENVIRONMENT: development
-
-    defaults:
-      run:
-        working-directory: orchestrator
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Run the uplift harness self-tests
-        run: |
-          python -m pip install --upgrade pip pytest
-          pytest tests/test_prd177_uplift_eval.py -q -p no:cacheprovider
-
-      # A sub-threshold uplift is a BUSINESS signal, not a CI failure — the
-      # number is the deliverable. The harness already exits 0 on a low uplift
-      # (evals/operating_graph_uplift.main returns 0 always); continue-on-error
-      # is belt-and-braces so this informational emit can never redden the job.
-      # The self-tests step above stays the real gate.
-      - name: Emit the per-tenant uplift number (informational)
-        continue-on-error: true
-        run: |
-          python -m evals.operating_graph_uplift --json
-
-  # PRD-185 S10 — the first memory quality number: recall@5 / MRR + a
-  # with-vs-without task-lift of the memory retriever over a labelled workspace
-  # gold-set. NON-REQUIRED, same posture as the uplift eval above — the number is
-  # the deliverable, a sub-threshold recall is an honest outcome, not a CI
-  # failure. The real gate is this harness run against a LIVE workspace snapshot
-  # with the production retriever injected (--corpus + retriever_factory).
-  memory-recall-eval:
-    name: Memory-recall eval (non-required)
-    needs: changes
-    if: needs.changes.outputs.backend_mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    env:
-      # Dummy values keep any import-time config resolution from failing; the
-      # eval itself reads only the jsonl fixtures and stdlib.
-      POSTGRES_USER: test
-      POSTGRES_PASSWORD: test
-      POSTGRES_HOST: 127.0.0.1
-      POSTGRES_PORT: "5432"
-      POSTGRES_DB: test_db
-      ENVIRONMENT: development
-
-    defaults:
-      run:
-        working-directory: orchestrator
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Run the memory-recall harness self-tests
-        run: |
-          python -m pip install --upgrade pip pytest
-          pytest tests/test_p2w0_memory_recall.py -q -p no:cacheprovider
-
-      # A sub-threshold recall is a BUSINESS signal, not a CI failure — the
-      # number is the deliverable. The harness already exits 0 on a low recall
-      # (evals/memory_recall.main returns 0 always); continue-on-error is
-      # belt-and-braces so this informational emit can never redden the job.
-      # The self-tests step above stays the real gate.
-      - name: Emit the per-tenant memory-recall number (informational)
-        continue-on-error: true
-        run: |
-          python -m evals.memory_recall --json
-
-  # PRD-198 S1 — the Graphiti-vs-baseline A/B gate. NON-REQUIRED, exit-0:
-  # prints the honest verdict — PENDING until the S10 memory baseline is
-  # frozen (docs/runbooks/S10-MEMORY-BASELINE-FREEZE.md) and a graphiti
-  # treatment run exists (S2-gated); uplift-vs-margin after. Pure stdlib +
-  # committed artifacts — no Postgres, no LLM, no graph store. The gate can
-  # NEVER read green ahead of the measurement (the PRD's whole discipline).
-  graphiti-gate:
-    name: Graphiti-vs-baseline gate (non-required)
-    needs: changes
-    if: needs.changes.outputs.backend_mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    defaults:
-      run:
-        working-directory: orchestrator
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Run the gate self-tests
-        run: |
-          python -m pip install --upgrade pip pytest
-          pytest tests/test_prd198_graphiti_gate.py -q -p no:cacheprovider
-
-      - name: Emit the gate verdict (informational)
-        continue-on-error: true
-        run: |
-          python -m evals.graphiti_vs_baseline
-
-  # PRD-188 S5 (P2-07) — the RAG quality number: document-level recall@5 / MRR
-  # per retrieval variant (dense proxy, BM25, hybrid RRF) over a labelled
-  # workspace gold-set, including the Internal-Audit-v1 phrasing-sensitivity
-  # slice (natural vs keyword pairs). NON-REQUIRED, same posture as the memory
-  # eval above — the number is the deliverable, a sub-threshold recall is an
-  # honest outcome, not a CI failure. The real verdict is the --live lever grid
-  # (rerank / hybrid / query-enhancement toggled) against a provisioned
-  # workspace snapshot.
-  retrieval-recall-eval:
-    name: Retrieval-recall eval (non-required)
-    needs: changes
-    if: needs.changes.outputs.backend_mode == 'full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    env:
-      # Dummy values keep any import-time config resolution from failing; the
-      # eval itself reads only the jsonl fixtures and stdlib.
-      POSTGRES_USER: test
-      POSTGRES_PASSWORD: test
-      POSTGRES_HOST: 127.0.0.1
-      POSTGRES_PORT: "5432"
-      POSTGRES_DB: test_db
-      ENVIRONMENT: development
-
-    defaults:
-      run:
-        working-directory: orchestrator
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Run the retrieval-recall harness self-tests
-        run: |
-          python -m pip install --upgrade pip pytest
-          pytest tests/test_p2w1_retrieval_recall.py -q -p no:cacheprovider
-
-      # A sub-threshold recall is a BUSINESS signal, not a CI failure — the
-      # number is the deliverable. The harness already exits 0 on a low recall
-      # (evals/retrieval_recall.main returns 0 always); continue-on-error is
-      # belt-and-braces so this informational emit can never redden the job.
-      # The self-tests step above stays the real gate.
-      - name: Emit the per-variant retrieval-recall number (informational)
-        continue-on-error: true
-        run: |
-          python -m evals.retrieval_recall --json
-
   # PRD-176 F010 / PRD-209 S2 — the reliability bar: a fresh database reaches
   # exactly ONE head via the SUPPORTED fresh-clone path. NON-REQUIRED (same
   # posture as the test net) until the owner flips branch protection (Q2).
@@ -820,10 +579,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            orchestrator/requirements.lock
-            orchestrator/requirements-dev.lock
 
       - name: Install system libraries
         run: |
@@ -839,8 +594,8 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+          python -m pip install "uv==$(sed -nE 's|^FROM ghcr\.io/astral-sh/uv:([0-9.]+)@.*|\1|p' Dockerfile)"
+          uv pip install --system --compile-bytecode --require-hashes -r requirements.lock -r requirements-dev.lock
 
       # Gate 1 — the single-head invariant (Step 1, green now, no DB needed).
       - name: Assert exactly one Alembic head
@@ -1024,8 +779,9 @@ jobs:
   # no graspologic, since PRD-262 US-027), the worker's browser. The one arg the
   # frontend gets is a dummy Clerk publishable key, which Railway passes for real; the
   # local edition is built too, with images.yml's args, and both frontends are booted
-  # (PRD-262 US-046). Non-required like the other lanes; the required flip is the repo
-  # admin's call.
+  # (PRD-262 US-046). A pull request builds and checks only the images whose files it
+  # changed (each step's `if`); main and a change to this file build all three.
+  # Non-required like the other lanes; the required flip is the repo admin's call.
   prod-image-parity:
     name: Prod images built with default args carry production behaviour (non-required)
     needs: changes
@@ -1038,6 +794,7 @@ jobs:
       # throw without them, so the build gets a format-valid production-instance publishable
       # key, made here and never committed. The edition is still the Dockerfile's default.
       - name: Frontend — edition baked with no edition arg must be saas
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           pk="pk_live_$(printf 'clerk.example.com$' | base64)"
           echo "PARITY_CLERK_PK=${pk}" >> "$GITHUB_ENV"
@@ -1058,6 +815,7 @@ jobs:
           fi
       # PRD-262 US-007: the runtime is Alpine plus the node binary of the node:24 base.
       - name: Frontend — Node 24, and no npm, curl, yarn or corepack
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           version=$(docker run --rm parity-fe node -v)
           echo "node $version"
@@ -1075,6 +833,7 @@ jobs:
       # never committed: gitleaks' Stripe rule matches sk_live_…), answers /sign-in with 200
       # and carries no sharp, libvips or TypeScript (frontend/scripts/check-standalone-image.sh).
       - name: Frontend — the SaaS build serves /sign-in with no network, without sharp, libvips or TypeScript
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           sk="sk_live_$(openssl rand -hex 16)"
           bash frontend/scripts/check-standalone-image.sh parity-fe /sign-in -e CLERK_SECRET_KEY="$sk"
@@ -1082,6 +841,7 @@ jobs:
       # builder installs only the musl sharp, at the lock's release. US-046 keeps sharp out of
       # the runtime image, so this looks in the builder stage, a cache hit of the build above.
       - name: Frontend — the builder's sharp at the lock's release, and no glibc build
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           docker build --target builder --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$PARITY_CLERK_PK" -t parity-fe-builder frontend/
           want=$(jq -r '.packages["node_modules/sharp"].version' frontend/package-lock.json)
@@ -1101,6 +861,7 @@ jobs:
       # PRD-262 US-046: the local edition, built with the args images.yml publishes it with,
       # answers /chat with 200 with no network and carries no sharp, libvips or TypeScript.
       - name: Frontend — the local build serves /chat with no network, without sharp, libvips or TypeScript
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           set -o pipefail
           start=$SECONDS
@@ -1115,6 +876,7 @@ jobs:
       # PRD-262 US-047: the local build differs from the SaaS one only in its build args, which
       # the Dockerfile reads after the install, so BuildKit reuses the npm ci layer (CACHED).
       - name: Frontend — a build that changes only build args reuses the npm ci layer
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           log="$RUNNER_TEMP/parity-fe-local.log"
           step=$(grep -m1 -oE '^#[0-9]+ \[[^]]* [0-9]+/[0-9]+\] RUN npm ci( |$)' "$log" | cut -d' ' -f1 || true)
@@ -1129,12 +891,14 @@ jobs:
       # and public/ files and a different bundle, so it reuses every layer up to public and makes
       # its own server layer (frontend/scripts/check-layer-reuse.sh).
       - name: Frontend — the local build reuses the SaaS build's node_modules and public layers
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: bash frontend/scripts/check-layer-reuse.sh parity-fe parity-fe-local
       # PRD-262 US-048: frontend/.dockerignore keeps tests, docs and tsconfig.tsbuildinfo out of
       # the build context. The development stage is the install plus `COPY . .`, so its /app
       # outside node_modules is the context exactly as the builder copies it. The listing runs
       # from /app (`find .`), so `find /app` stays the backend ownership step's own (US-016).
       - name: Frontend — the build context leaves out tests, docs and tsconfig.tsbuildinfo
+        if: needs.changes.outputs.parity_frontend == 'true'
         run: |
           docker build --target development -t parity-fe-context frontend/
           found=$(docker run --rm -w /app parity-fe-context sh -c 'find . -path ./node_modules -prune -o \( -name __tests__ -o -name "*.test.*" -o -name "*.md" -o -name tsconfig.tsbuildinfo \) -print')
@@ -1147,6 +911,7 @@ jobs:
       # __pycache__ and the eval and import-linter caches, each a file of random bytes
       # as large as the context budget, before the backend build below.
       - name: Backend — seed dummy uploads and caches in the build context
+        if: needs.changes.outputs.parity_backend == 'true'
         run: python3 scripts/ci/build_context.py seed orchestrator
       # PRD-262 US-027: the Knowledge Graph's Leiden clustering comes from graspologic-native
       # through modules/knowledge/leiden_partition.py, in this build as in every other.
@@ -1154,6 +919,7 @@ jobs:
       # graspologic, which Railway's [leiden] extra installed with about 585 MB, does not
       # import.
       - name: Backend — Leiden through graspologic-native, and no graspologic
+        if: needs.changes.outputs.parity_backend == 'true'
         env:
           LEIDEN: |
             import graspologic_native
@@ -1175,12 +941,14 @@ jobs:
       # it, PRD-262 US-032), so what the build sent is what orchestrator/.dockerignore let
       # in (scripts/ci/build_context.py reads it off the log).
       - name: Backend — the build context left the uploads and caches out
+        if: needs.changes.outputs.parity_backend == 'true'
         run: python3 scripts/ci/build_context.py check "$RUNNER_TEMP/parity-be-build.log"
       # PRD-262 US-014: the test tools are in requirements-dev.txt, which only CI
       # installs, so `import pytest` fails in the image and no distribution that
       # file names is installed there (scripts/ci/image_dists_absent.py reads the
       # image's package metadata with the image's own Python).
       - name: Backend — no test tools in the production image
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           if docker run --rm parity-be python -c 'import pytest'; then
             echo "::error::the production backend image imports pytest"; exit 1
@@ -1200,6 +968,7 @@ jobs:
       # seaborn, umap-learn). US-028: nor tree-sitter-language-pack, which downloaded its
       # grammars; the code graph parses with each language's own package.
       - name: Backend — no package the code never imports
+        if: needs.changes.outputs.parity_backend == 'true'
         env:
           REMOVED: nltk passlib python-jose ecdsa rsa pgvector scikit-learn futureagi gotenberg-client camelot-py opencv-python-headless google-generativeai google-ai-generativelanguage google-api-python-client pandas langchain-text-splitters langchain-core langsmith zstandard graspologic numba llvmlite pot gensim statsmodels matplotlib seaborn umap-learn tree-sitter-language-pack
         run: |
@@ -1211,6 +980,7 @@ jobs:
       # imports, and DEVELOPMENT_ONLY, watchfiles, which only the development stage's
       # --reload uses (tests/test_prd262_left_out_packages.py holds this list equal to both).
       - name: Backend — the lock's left-out and development-only packages are not in the image
+        if: needs.changes.outputs.parity_backend == 'true'
         env:
           LEFT_OUT: tree-sitter-bash tree-sitter-elixir tree-sitter-fortran tree-sitter-groovy tree-sitter-json tree-sitter-julia tree-sitter-lua tree-sitter-objc tree-sitter-powershell tree-sitter-scala tree-sitter-verilog tree-sitter-zig watchfiles
         run: |
@@ -1224,6 +994,7 @@ jobs:
       # this build has always had, each with its reason). This is the Railway build;
       # images.yml runs the same check on the GHCR build, on both arches.
       - name: Backend — every native library in site-packages loads, without debug info
+        if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_site_packages.py
       # PRD-262 US-021: pybuild keeps botocore's models for the services we call (s3,
       # s3vectors, bedrock-runtime, bedrock, sts, sso, sso-oidc) and its top-level files, and
@@ -1233,14 +1004,16 @@ jobs:
       # arches, and the fresh-clone smoke stores a document in MinIO through the pruned
       # botocore and fetches it back by its presigned URL.
       - name: Backend — botocore keeps the services we call, and builds a client for each
+        if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_botocore.py
       # PRD-262 row #17: pybuild deletes the scipy subpackages no code path loads. The kept
-      # ones import, every path by which the code reaches scipy runs (datasketch's
-      # MinHashLSH, graphify's dedup, the code graph's pagerank, the Knowledge Graph's
-      # Leiden chain, core.math's Student's t), and none of it loads a deleted subpackage
-      # or graphify.extract (scripts/ci/image_scipy.py). This is the Railway build;
-      # images.yml runs the same check on the GHCR build, on both arches.
+      # ones import, every path by which the code reaches scipy runs (graphify's dedup,
+      # the code graph's pagerank and the Knowledge Graph's Leiden chain), and none of
+      # it loads a deleted subpackage or graphify.extract (scripts/ci/image_scipy.py).
+      # This is the Railway build; images.yml runs the same check on the GHCR build, on both
+      # arches.
       - name: Backend — scipy keeps what the code reaches, and it runs
+        if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_scipy.py
       # PRD-262 US-032: the compile stage compiles the boot modules (the image's own
       # scripts/boot_modules.py lists them), and the production stage copies them in with
@@ -1249,12 +1022,14 @@ jobs:
       # none of it; the modules it compiles at start-up anyway are reported
       # (scripts/ci/image_app_bytecode.py). Runs as the image's own user.
       - name: Backend — the boot modules ship as bytecode of their own source
+        if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_app_bytecode.py
       # PRD-262 US-016: the code is copied in owned by the automatos user (uid and
       # gid 1000) instead of through a `chown -R /app` layer, and /app and the
       # directories the named volumes mount on are the user's own, so the app writes
       # there as before. Runs as the image's own user.
       - name: Backend — the app and its writable directories belong to the automatos user
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           docker run --rm --entrypoint sh parity-be -c '
             set -eu
@@ -1271,6 +1046,7 @@ jobs:
       # user's in the image, so a fresh automatos_workspaces_data volume is uid 1000 when
       # the backend mounts it before the worker does (the core stack has no worker).
       - name: Backend — /workspaces belongs to the automatos user
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           owner=$(docker run --rm --entrypoint stat parity-be -c '%u:%g' /workspaces) \
             || { echo "::error::the production backend image has no /workspaces"; exit 1; }
@@ -1278,6 +1054,7 @@ jobs:
           echo "/workspaces: owned by 1000:1000"
       # PRD-262 US-019: Debian ghostscript left the image; nothing called gs.
       - name: Backend — no ghostscript
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           if ! docker run --rm --entrypoint sh parity-be -c '! command -v gs'; then
             echo "::error::the production backend image has gs on its PATH"; exit 1
@@ -1290,8 +1067,10 @@ jobs:
       # gone and nothing links them, and fontconfig serves fonts-urw-base35's OpenType
       # faces with its Type1 copies gone. images.yml runs it on both arches.
       - name: Backend — the system packages the code calls work, and the rest are gone
+        if: needs.changes.outputs.parity_backend == 'true'
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_system_tools.py
       - name: Backend — git clones a public repository over HTTPS
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           docker run --rm --entrypoint sh parity-be -c '
             set -eu
@@ -1306,7 +1085,7 @@ jobs:
       # off the network, so only the fonts and libraries can move a line. Pull requests only:
       # on main, `edge` is still the image this push replaces until smoke-images promotes it.
       - name: Backend — a Helvetica brand font prints as it does in edge
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.parity_backend == 'true'
         env:
           EDGE: ghcr.io/automatosai/automatos-api:edge
         run: |
@@ -1331,6 +1110,7 @@ jobs:
       # the skill loader loads modules/rag/service.py, which fetches tiktoken's encoding
       # when imported until PRD-262 US-033.
       - name: Backend — the clone tests pass in the test image
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           python3 scripts/ci/image_test_image.py build parity-be parity-be-test
           python3 scripts/ci/image_test_image.py pytest parity-be-test \
@@ -1342,6 +1122,7 @@ jobs:
       # the image lacked would fail here instead of being fetched. The test image goes
       # after this, its last run.
       - name: Backend — the code-graph parser reads every language off the network, in the test image
+        if: needs.changes.outputs.parity_backend == 'true'
         run: |
           python3 scripts/ci/image_test_image.py pytest parity-be-test --network none \
             -q --timeout=120 tests/test_prd262_codegraph_languages.py
@@ -1350,6 +1131,7 @@ jobs:
       # library it links resolves after Mesa's drivers are purged, and Playwright runs
       # on the image's Node rather than its own bundled copy.
       - name: Worker — the headless shell only, every library resolved, no Mesa
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           docker build -t parity-wk services/workspace-worker/
           # --entrypoint: the worker image's entrypoint.sh execs the worker itself
@@ -1386,6 +1168,7 @@ jobs:
       # text must be drawn with a font fontconfig lists for U+4E2D; then the worker's
       # html_to_png on a workspace file.
       - name: Worker — renders PNGs as uid 1000, CJK included
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           docker run --rm -i --user 1000 --entrypoint python parity-wk - <<'PY'
           import asyncio
@@ -1453,6 +1236,7 @@ jobs:
       # PRD-262 US-007: Node 24 copied from the official image, with npm, corepack and
       # the exact pnpm pin; nothing NodeSource brought (one package per check).
       - name: Worker — Node 24 from the official image, pnpm pinned, no NodeSource leftovers
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           # As root: the leftovers it looks for include root's own /root/.npm, which uid
           # 1000, the image's default user (PRD-280 US-201), cannot see into.
@@ -1480,6 +1264,7 @@ jobs:
       # PRD-262 US-043: the local edition and the GHCR image (INSTALL_BROWSER=false)
       # carry no Playwright and no browser.
       - name: Worker — the INSTALL_BROWSER=false build carries no Playwright
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           docker build --build-arg INSTALL_BROWSER=false -t parity-wk-local services/workspace-worker/
           if docker run --rm --entrypoint python parity-wk-local -c 'import playwright' 2> /dev/null; then
@@ -1493,6 +1278,7 @@ jobs:
       # pinned uv: the SDK at the lock's pin with its bundled CLI runnable, uv at its
       # image's tag, no SQLAlchemy, and an installed set whose requirements hold.
       - name: Worker — the locked set, the SDK at the lock's pin, uv at its tag, no SQLAlchemy
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           want_sdk=$(grep -oE '^claude-agent-sdk==[^ ;\\]+' services/workspace-worker/requirements.lock | cut -d= -f3)
           want_uv=$(grep -oE 'ghcr\.io/astral-sh/uv:[0-9]+\.[0-9]+\.[0-9]+@' services/workspace-worker/Dockerfile | sed -E 's/.*uv:([0-9.]+)@/\1/')
@@ -1538,6 +1324,7 @@ jobs:
       # uid 1000 can write it starts the worker, on one root owns it stops with a message and
       # re-owns nothing.
       - name: Worker — the entrypoint re-owns the volume without following links, and logs what it cannot
+        if: needs.changes.outputs.parity_worker == 'true'
         run: |
           default_user=$(docker run --rm --entrypoint id parity-wk -u)
           if [ "$default_user" != 1000 ]; then
@@ -1701,11 +1488,11 @@ jobs:
   #   * tsc     — baselined gate: fails only if the error count REGRESSES above
   #               .tsc-baseline.json (measured floor). `ignoreBuildErrors` stays
   #               true for deploy; this is the separate enforcement lane.
-  #   * eslint  — reports (non-blocking): 208 pre-existing problems surface in
-  #               the log without failing the lane.
+  #   * eslint  — reports (non-blocking): the changed files' problems on a pull
+  #               request, the whole app's on main, without failing the lane.
   #   * route-contract (S3) — HARD gate on a NEW frontend call to a backend path
-  #               absent from route-manifest.json (35 pre-existing drifts are
-  #               baselined in scripts/route-contract-baseline.json).
+  #               absent from route-manifest.json (older drifts are baselined
+  #               in scripts/route-contract-baseline.json).
   #
   # NON-REQUIRED at introduction (the workflow's established posture); flip to a
   # required check in branch protection once it has run green — that flip is the
@@ -1753,24 +1540,37 @@ jobs:
       - name: TypeScript (tsc --noEmit, baselined)
         run: node scripts/tsc-baseline-check.js
 
-      # Report-only — surfaces the pre-existing lint problems without blocking.
-      - name: ESLint (report only)
-        continue-on-error: true
-        run: npx eslint . --ext .ts,.tsx
-
       # HARD gate — fails on a NEW frontend call to a non-existent backend path.
       - name: Frontend route-contract (consumes route-manifest.json)
         run: node scripts/check-route-contract.js
 
       # HARD gate on changed lines only (AGENTS.md → Code shape): function length
       # (components 150), depth, new-file size, and the apiClient-only rule that the
-      # full ESLint run above only reports. Needs the base branch and enough history
+      # ESLint report below only reports. Needs the base branch and enough history
       # for the merge-base.
       - name: Code shape and apiClient on changed lines (ESLint)
+        id: changed_lines
         run: |
           git fetch --no-tags --unshallow origin "+refs/heads/${GITHUB_BASE_REF:-main}:refs/remotes/origin/${GITHUB_BASE_REF:-main}" \
             || git fetch --no-tags origin "+refs/heads/${GITHUB_BASE_REF:-main}:refs/remotes/origin/${GITHUB_BASE_REF:-main}"
           node scripts/check-changed-lines-eslint.js "origin/${GITHUB_BASE_REF:-main}"
+
+      # Report-only — every rule's findings, without blocking: in the files the change
+      # touches on a pull request, in the whole app on main and when the lint settings or
+      # the packages change. After the step above, which fetches the base branch, whether
+      # that passed or not.
+      - name: ESLint (report only)
+        if: ${{ !cancelled() && steps.changed_lines.outcome != 'skipped' }}
+        continue-on-error: true
+        run: |
+          range="origin/${GITHUB_BASE_REF:-main}...HEAD"
+          if [ -z "$GITHUB_BASE_REF" ] || ! git diff --quiet "$range" -- .eslintrc.json package.json package-lock.json; then
+            npx eslint . --ext .ts,.tsx
+            exit
+          fi
+          mapfile -t files < <(git diff --name-only --diff-filter=d --relative "$range" -- '*.ts' '*.tsx')
+          if [ "${#files[@]}" -eq 0 ]; then echo "No .ts or .tsx file changed."; exit 0; fi
+          npx eslint "${files[@]}"
 
       # PRD-262 US-049: HARD gate. public/ ships in the frontend image, so it stays within
       # scripts/public-budget.json, and every file under public/logos is a real PNG or SVG by
@@ -1833,10 +1633,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            orchestrator/requirements.lock
-            orchestrator/requirements-dev.lock
 
       - name: Install system libraries
         run: |
@@ -1852,8 +1648,8 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+          python -m pip install "uv==$(sed -nE 's|^FROM ghcr\.io/astral-sh/uv:([0-9.]+)@.*|\1|p' Dockerfile)"
+          uv pip install --system --compile-bytecode --require-hashes -r requirements.lock -r requirements-dev.lock
 
       - name: Initialise test database schema
         run: python scripts/init_test_db.py

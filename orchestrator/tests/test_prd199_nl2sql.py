@@ -248,11 +248,12 @@ _KILLED_FILES = [
     "modules/nl2sql/intelligence/rephraser.py",
     "modules/nl2sql/intelligence/visualizer.py",
     "modules/nl2sql/query/schema_linker.py",
+    "modules/nl2sql/schema/provider.py",  # a second schema reader, whose cache nothing filled
 ]
 
 _KILLED_IMPORT = re.compile(
     r"^\s*(?:from|import)\s+[\w.]*"
-    r"(?:nl2sql\.intelligence\b|schema_linker\b"
+    r"(?:nl2sql\.intelligence\b|schema_linker\b|nl2sql\.schema\.provider\b"
     r"|SchemaLinker|SmartNL2SQLAgent|create_smart_agent)",
     re.M,
 )
@@ -274,6 +275,26 @@ def test_no_intelligence_or_schemalinker_imports_remain():
         if _KILLED_IMPORT.search(py.read_text(errors="ignore")):
             offenders.append(rel)
     assert offenders == []
+
+
+def test_a_schema_refresh_stores_what_it_read_and_says_so(monkeypatch):
+    """The route used to clear the deleted reader's cache after storing the new schema."""
+    from api import database_knowledge as dk
+
+    fresh = {"tables": [{"name": "orders", "columns": []}], "relationships": []}
+    source = SimpleNamespace(id=1, credential_id=5, dialect="postgresql", schema_metadata={}, last_introspected=None)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = source
+    monkeypatch.setattr(dk, "CredentialStore", MagicMock())
+    inspector = MagicMock()
+    inspector.return_value.introspect.return_value = fresh
+    monkeypatch.setattr(dk, "DatabaseIntrospectionService", inspector)
+
+    answer = dk.refresh_schema(1, ctx=SimpleNamespace(workspace_id="ws-1"), db=db)
+
+    assert answer["success"] is True and answer["tables"] == 1
+    assert source.schema_metadata == fresh
+    db.commit.assert_called_once()
 
 
 def test_legacy_limb_removed():
@@ -382,6 +403,32 @@ async def test_benchmark_generated_failure_scores_nonmatch():
     assert detail["execution_match"] is False
     assert "relation does not exist" in detail["error"]
     assert result.execution_match_rate == 0.0
+
+
+@pytest.mark.asyncio
+async def test_benchmark_waits_for_the_model_on_a_thread():
+    """generate_sql blocks until the model answers; on the event loop it would hold up every
+    other request this worker is serving, once for each example."""
+    import threading
+
+    from modules.nl2sql.benchmarks.runner import NL2SQLBenchmarkRunner
+
+    ran_on = []
+
+    class _Generator(_ScriptedGenerator):
+        def generate_sql(self, question, schema_metadata, dialect):
+            ran_on.append(threading.get_ident())
+            return super().generate_sql(question, schema_metadata, dialect)
+
+    result = await NL2SQLBenchmarkRunner(nl2sql_service=_Generator()).run_benchmark(
+        database_source_id="1",
+        workspace_id="ws-a",
+        schema_metadata={"tables": []},
+        test_examples=[dict(_GOLDEN), dict(_GOLDEN)],
+    )
+
+    assert result.total == 2
+    assert len(ran_on) == 2 and threading.get_ident() not in ran_on
 
 
 def test_benchmark_no_exact_match_fallback():

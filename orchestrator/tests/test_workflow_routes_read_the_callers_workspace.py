@@ -8,7 +8,8 @@ The execution routes (``GET /executions/``, ``GET /executions/{id}``,
 request context and touch only the caller's workspace's runs and workflows: a run
 of another workspace is not found. ``POST /{id}/execute-advanced`` runs a named
 agent only when it may serve the caller's workspace, and with none named picks the
-workspace's own first active agent. ``GET /stats/dashboard`` counts only the
+workspace's own first active agent; an install whose workspace worker cannot run
+workflows refuses, and records no run. ``GET /stats/dashboard`` counts only the
 caller's workspace's workflows and agents, and ``GET /templates/recommended`` is
 built from them alone. A new workflow's name and a duplicate's name are checked
 against the caller's workspace's names, and a new workflow's named agents are the
@@ -182,9 +183,8 @@ def _execute(shops, monkeypatch, body):
 
     monkeypatch.setattr(workflows, "get_task_runner", lambda: NS(backend_name="local"))
     monkeypatch.setattr(workflows, "launch_guarded", record)
-    answer = asyncio.run(workflows.execute_workflow_advanced(
-        workflow_id=shops.our_workflow, execution_data=body, background_tasks=None,
-        ctx=_ctx(shops.ours), db=shops.db))
+    answer = workflows.execute_workflow_advanced(
+        workflow_id=shops.our_workflow, execution_data=body, ctx=_ctx(shops.ours), db=shops.db)
     return answer, launched
 
 
@@ -212,6 +212,21 @@ def test_with_no_agent_named_the_callers_own_active_agent_runs(shops, monkeypatc
     stored = shops.db.execute(text("SELECT agent_id, workspace_id FROM workflow_executions WHERE id = :i"),
                               {"i": answer["execution_id"]}).one()
     assert (stored[0], str(stored[1])) == (our_agent, str(shops.ours))
+
+
+def test_an_install_that_cannot_run_workflows_says_so_and_leaves_no_run(shops, monkeypatch):
+    _agent(shops.db, shops.ours, "Stock Clerk")
+    monkeypatch.setattr(workflows, "get_task_runner", lambda: NS(backend_name="queued"))
+
+    with pytest.raises(HTTPException) as refused:
+        workflows.execute_workflow_advanced(
+            workflow_id=shops.our_workflow, execution_data={}, ctx=_ctx(shops.ours), db=shops.db)
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        501, "This install cannot run workflows. Start a Mission instead.")
+    runs = shops.db.execute(text("SELECT count(*) FROM workflow_executions WHERE workflow_id = :w"),
+                            {"w": shops.our_workflow}).scalar()
+    assert runs == 1  # only the fixture's run
 
 
 # ── the dashboard ───────────────────────────────────────────────────────────

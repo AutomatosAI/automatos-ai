@@ -15,7 +15,6 @@ import logging
 import pathlib
 import zipfile
 import asyncio
-from uuid import uuid4
 
 from config import config
 from core.storage import ensure_bucket, get_s3_client
@@ -38,20 +37,6 @@ class MarketplaceS3Service:
         """Self-create the marketplace bucket on MinIO before the first write."""
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, lambda: ensure_bucket(self.bucket))
-
-    async def upload_zip(self, slug: str, version: str, zip_bytes: bytes) -> str:
-        upload_id = str(uuid4())
-        key = f"_uploads/pending/{upload_id}.zip"
-        await self._ensure_bucket()
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            None,
-            lambda: self.client.put_object(
-                Bucket=self.bucket, Key=key, Body=zip_bytes, ContentType="application/zip",
-            ),
-        )
-        logger.info("Uploaded zip for %s@%s to %s", slug, version, key)
-        return key
 
     async def extract_plugin(self, slug: str, version: str, zip_bytes: bytes) -> str:
         prefix = f"plugins/{slug}/{version}/"
@@ -145,4 +130,3 @@ class MarketplaceS3Service:
             deleted += len(response.get("Deleted", batch))
         logger.info("Deleted %d objects for %s@%s", deleted, slug, version)
         return deleted
-

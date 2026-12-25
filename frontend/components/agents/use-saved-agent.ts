@@ -1,18 +1,18 @@
 'use client'
 
 /**
- * PRD-274 — the saved agent (`GET /api/agents/{id}`), read once for the profile choices of its
- * Model tab: the runtime profile reads `is_system_agent` and
- * `configuration.runtime_profile` from it, the memory profile `configuration.memory_profile`.
+ * PRD-274 — the saved agent (`GET /api/agents/{id}`) for the profile choices of its Model tab: the
+ * runtime profile reads `is_system_agent` and `configuration.runtime_profile` from it, the memory
+ * profile `configuration.memory_profile`.
  *
- * Through the shared lazy `apiClient` import, as the Model tab's session reads are
- * (`lazy-api-client.ts`), not react-query: the profile fields' tests render them without a
- * QueryClientProvider. Never throws: a failed read is a state the fields show.
+ * It is the agent page's own read (`useAgent`), not a second one: a save there refreshes it, so the
+ * fields show what was just saved. Never throws: a failed read is a state the fields show. A read that
+ * fails after one that worked keeps what was read.
  */
 
-import { useEffect, useState } from 'react'
-import { loadApiClient } from './lazy-api-client'
-import { agentDetailPath } from './session-tool-groups-model'
+import { useMemo } from 'react'
+
+import { useAgent } from '@/hooks/use-agent-api'
 
 export type SavedAgentRead =
   | { status: 'loading' }
@@ -22,25 +22,11 @@ export type SavedAgentRead =
 const LOADING: SavedAgentRead = { status: 'loading' }
 const FAILED: SavedAgentRead = { status: 'failed' }
 
-/** The saved agent's detail, read once per agent. */
+/** The saved agent's detail, as the agent page last read it. */
 export function useSavedAgent(agentId: number): SavedAgentRead {
-  const [read, setRead] = useState<SavedAgentRead>(LOADING)
-  useEffect(() => {
-    let cancelled = false
-    setRead(LOADING)
-    void (async () => {
-      try {
-        const apiClient = await loadApiClient()
-        const detail = await apiClient.request<unknown>(agentDetailPath(agentId, null))
-        if (!cancelled) setRead({ status: 'ready', detail })
-      } catch (error) {
-        console.error('Failed to load the agent for its profile settings:', error)
-        if (!cancelled) setRead(FAILED)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [agentId])
-  return read
+  const { data, error } = useAgent(String(agentId))
+  return useMemo(() => {
+    if (data) return { status: 'ready', detail: data }
+    return error ? FAILED : LOADING
+  }, [data, error])
 }

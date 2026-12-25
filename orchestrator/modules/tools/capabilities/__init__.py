@@ -6,7 +6,7 @@ Provides capability-based action filtering and classification for Composio tools
 
 Components:
 - taxonomy.py: Capability taxonomy definitions
-- classifier.py: Heuristic-first action classifier
+- classifier.py: Action classifier (name and description patterns)
 - models.py: SQLAlchemy models for action metadata
 """
 

@@ -6,11 +6,12 @@ OpenAI GPT models provider.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List
 
 from config import config
 from .base import BaseLLMProvider, LLMResponse, accepts_sampling_params, run_blocking
 from .openai_chat_request import chat_kwargs, level_off_kwargs, tool_calls_from
+from .openai_shared import openai_client
 from core.llm.no_key import no_key_sentence
 from core.llm.reasoning_request import create_without_refused
 
@@ -61,7 +62,7 @@ class OpenAIProvider(BaseLLMProvider):
             if self.config.organization_id:
                 client_kwargs["organization"] = self.config.organization_id
 
-            self.client = OpenAI(**client_kwargs)
+            self.client = openai_client(OpenAI, **client_kwargs)
             logger.info(f"Initialized OpenAI client with model: {self.config.model}")
     
     def _chat_kwargs(self, messages: List[Dict[str, str]]) -> Dict[str, Any]:

@@ -207,7 +207,7 @@ Sources: [orchestrator/core/composio/client.py:22-27](), [orchestrator/core/comp
 
 ## Degradation Handling
 
-`composio_available` and `composio_unavailable_reason` are imported into `api/tools.py`, and `IntegrationsStatusOut` represents availability, a reason, whether a key is configured, cached app count, last sync, and sync-job status. The Tools & Integrations page uses `useIntegrationsStatus` and `IntegrationsDisabledCard` to show when no key is configured; its **Sync** button, shown to system admins only, refreshes the catalogue cache. [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
+`composio_available` and `composio_unavailable_reason` are imported into `api/tools.py`, and `IntegrationsStatusOut` represents availability, a reason, whether a key is configured, cached app count, last sync, and sync-job status. The Tools & Integrations page uses `useIntegrationsStatus` and `IntegrationsDisabledCard` to show when no key is configured; its **Sync** button, shown to system admins only, refreshes the catalogue cache. [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147]()
 
 The SDK wrapper logs when the API key is missing, and its lazy import helpers raise explicit errors if the required SDK packages are unavailable. These are distinct conditions from the marketplace status representation; the available excerpts do not show the full availability predicate or every caller’s behavior when Composio is unavailable. [orchestrator/core/composio/client.py:40-63](), [orchestrator/core/composio/client.py:96-105]()
 
@@ -243,7 +243,7 @@ flowchart LR
     SDK -. "fetch error" .-> AppsRoute
 ```
 
-Sources: [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147](), [orchestrator/api/composio.py:130-147](), [frontend/components/workflows/execution-kitchen.tsx:28-29]()
+Sources: [orchestrator/api/tools.py:25-30](), [orchestrator/api/tools.py:138-147](), [orchestrator/api/composio.py:130-147]()
 
 ## Tool Execution and File Resolution
 

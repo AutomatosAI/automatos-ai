@@ -11,12 +11,14 @@ function Wrapper({
   cronExpression = '',
   webhookId,
   enabled,
+  timezone,
   children,
 }: {
   defaultType?: string
   cronExpression?: string
   webhookId?: string
   enabled?: boolean
+  timezone?: string
   children?: React.ReactNode
 }) {
   const methods = useForm<PlaybookFormValues>({
@@ -40,6 +42,7 @@ function Wrapper({
         cron_expression: cronExpression,
         trigger_config: {},
         ...(enabled === undefined ? {} : { enabled }),
+        ...(timezone === undefined ? {} : { timezone }),
       },
     },
   })
@@ -106,17 +109,39 @@ describe('PlaybookScheduleConfig', () => {
     expect(cronInput.value).toBe('0 9 * * *')
   })
 
-  it('valid cron shows next runs preview', () => {
-    render(<Wrapper defaultType="cron" cronExpression="0 9 * * *" />)
+  it.each([
+    ['0 9 * * *', 'Every day at 09:00'],
+    ['*/15 * * * *', 'Every 15 minutes'],
+    ['0 9 * * 0', 'Sundays at 09:00'],
+    ['0 9,17 * * *', 'Every day at 09:00 and 17:00'],
+    ['0 9 1 * *', 'On the 1st of every month at 09:00'],
+  ])('says when %s runs, and does not call it invalid', (cronExpression, words) => {
+    render(<Wrapper defaultType="cron" cronExpression={cronExpression} />)
 
-    // "Next 5 runs" section should appear
-    expect(screen.getByText('Next 5 runs')).toBeInTheDocument()
+    expect(screen.getByText('When it runs')).toBeInTheDocument()
+    expect(screen.getByText(words)).toBeInTheDocument()
+    expect(screen.queryByText(/invalid cron/i)).not.toBeInTheDocument()
   })
 
-  it('invalid cron shows error message', () => {
-    render(<Wrapper defaultType="cron" cronExpression="not-valid" />)
+  it('names the zone of a stored timer that is not the reader\'s', () => {
+    const elsewhere = Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Tokyo' ? 'Europe/London' : 'Asia/Tokyo'
+    render(<Wrapper defaultType="cron" cronExpression="0 9 * * *" timezone={elsewhere} />)
+
+    expect(screen.getByText(`Every day at 09:00, ${elsewhere.split('/')[1]} time`)).toBeInTheDocument()
+  })
+
+  it('says nothing of a timer it has no words for, and does not call it invalid', () => {
+    render(<Wrapper defaultType="cron" cronExpression="*/7 8-18 * * *" />)
+
+    expect(screen.queryByText('When it runs')).not.toBeInTheDocument()
+    expect(screen.queryByText(/invalid cron/i)).not.toBeInTheDocument()
+  })
+
+  it.each(['not-valid', '@daily', '0 9 * *'])('invalid cron %s shows error message', (cronExpression) => {
+    render(<Wrapper defaultType="cron" cronExpression={cronExpression} />)
 
     expect(screen.getByText(/invalid cron/i)).toBeInTheDocument()
+    expect(screen.queryByText('When it runs')).not.toBeInTheDocument()
   })
 
   it('has a "Timer is on" switch that shows and changes whether the timer runs (PRD-319 US-103)', async () => {
@@ -124,11 +149,11 @@ describe('PlaybookScheduleConfig', () => {
 
     const timer = screen.getByRole('switch', { name: 'Timer is on' })
     expect(timer).not.toBeChecked()
-    expect(screen.queryByText('Next 5 runs')).not.toBeInTheDocument()
+    expect(screen.queryByText('When it runs')).not.toBeInTheDocument()
     await userEvent.click(timer)
 
     expect(timer).toBeChecked()
-    expect(screen.getByText('Next 5 runs')).toBeInTheDocument()
+    expect(screen.getByText('When it runs')).toBeInTheDocument()
   })
 
   // ---------------------------------------------------------------------------

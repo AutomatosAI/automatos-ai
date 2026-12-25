@@ -14,8 +14,6 @@
 * The heartbeat config: the GET answers no ``channel_id`` even when the stored block holds one; a PUT that
   still sends one is accepted (the payload ignores an undeclared field) and stores the settings it sent
   without it, and the agent's other configuration is kept.
-* The registry's availability arithmetic gives the numbers it gave before: a full load of 5 tasks for every
-  agent, whatever attribute an agent object carries.
 * The seeds and the agents module pass none of the three.
 
 No database: the routes are called with doubles of the session, as the neighbouring suites call them.
@@ -203,25 +201,31 @@ def test_the_priority_enum_is_gone_with_its_last_reader():
 # --------------------------------------------------------------------------- the performance answer
 
 
-def test_the_performance_answer_has_every_measured_number_and_no_placeholder(monkeypatch):
+def test_the_performance_answer_has_every_measured_number_and_no_placeholder():
     agent_endpoints = _real("api.agent_endpoints")
 
-    async def status(agent_id):
-        return {"status": "active"}
-
-    monkeypatch.setattr(agent_endpoints, "get_agent_factory", lambda: NS(get_agent_status=status))
     agent = NS(name="Ada", status="active",
                performance_metrics={"success_rate": 0.5, "avg_execution_time_ms": 1250, "total_tasks_executed": 10,
                                     "avg_tokens_per_task": 500},
                model_usage_stats={"total_tokens": 5000, "total_cost": 0.5, "total_requests": 10})
 
-    answer = asyncio.run(agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent)))
+    answer = agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent))
 
     assert not set(PLACEHOLDERS) & set(answer)
     assert (answer["success_rate"], answer["average_response_time"], answer["total_tasks"]) == (50.0, 1.25, 10)
     assert (answer["completed_tasks"], answer["failed_tasks"], answer["overall_score"]) == (5, 5, 50)
     assert (answer["total_tokens_used"], answer["total_cost"], answer["total_requests"]) == (5000, 0.5, 10)
     assert answer["average_tokens_per_task"] == 500
+
+
+@pytest.mark.parametrize("stored", ["active", "inactive"])
+def test_the_performance_answer_gives_the_agents_stored_status(stored):
+    agent_endpoints = _real("api.agent_endpoints")
+    agent = NS(name="Ada", status=stored, performance_metrics=None, model_usage_stats=None)
+
+    answer = agent_endpoints.get_agent_performance(AGENT_ID, ctx=_ctx(), db=_db_answering(agent))
+
+    assert (answer["status"], answer["runtime"], answer["llm_info"]) == (stored, None, None)
 
 
 # --------------------------------------------------------------------------- the heartbeat's channel_id
@@ -278,22 +282,7 @@ def test_a_put_that_still_sends_channel_id_is_accepted_and_stores_the_rest_witho
     assert scheduled == [saved["heartbeat"]]
 
 
-# --------------------------------------------------------------------------- the registry, seeds and factory
-
-
-@pytest.mark.parametrize("running, workload, available", [(0, 0.0, True), (3, 0.6, True), (4, 0.8, False),
-                                                          (7, 1.0, False)])
-def test_availability_counts_a_full_load_of_five_for_every_agent(running, workload, available):
-    registry_module = _real("modules.agents.registry.agent_registry")
-    db = MagicMock()
-    db.query.return_value.filter.return_value.count.return_value = running
-    db.query.return_value.filter.return_value.first.return_value = NS(status="active", max_concurrent_tasks=2)
-
-    answer = registry_module.AgentRegistry(db)._get_agent_availability(AGENT_ID)
-
-    assert registry_module.AGENT_TASK_CAPACITY == 5
-    assert answer == {"status": "active", "current_tasks": running, "max_concurrent": 5,
-                      "workload": workload, "is_available": available}
+# --------------------------------------------------------------------------- the seeds and the agents module
 
 
 @pytest.mark.parametrize("script", ["seed_starter_agents.py", "seed_marketplace_agents_v2.py"])

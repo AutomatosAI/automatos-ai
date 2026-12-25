@@ -67,7 +67,7 @@ describe('page context wiring (source contracts)', () => {
   const read = (p: string) => readFileSync(path.resolve(__dirname, '..', '..', p), 'utf8')
 
   it('the widget sends structured pageContext, not a label string', () => {
-    const src = read('components/chatbot/chat-widget.tsx')
+    const src = read('components/chatbot/widget-conversation.tsx')
     expect(src).toContain('usePageContext')
     expect(src).toContain('pageContext')
     expect(src).not.toContain('pageContext: pageLabel')
@@ -80,7 +80,7 @@ describe('page context wiring (source contracts)', () => {
   })
 
   it('the request context type no longer carries userRole', () => {
-    const src = read('types/chat.ts')
+    const src = read('lib/page-context.ts')
     expect(src).not.toContain('userRole')
   })
 

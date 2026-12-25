@@ -19,7 +19,7 @@ import { CANCEL, START, START_FAILED, START_TITLE, startLine } from './copy'
 import { EstimateFacts } from './estimate-facts'
 import { CONFLICT_STATUS, isRunActive, refusalSentence, statusOf } from './prompt-model'
 import { useOpenRun, usePromptPlace } from './prompt-place'
-import { useEstimate } from './prompt-queries'
+import { useEstimate, useRefreshRuns } from './prompt-queries'
 
 /** Starts a run of the draft; when one is already under way, its id instead. */
 async function startOrFindRun(promptId: string, versionId: string): Promise<string> {
@@ -43,6 +43,7 @@ interface BodyProps {
 function StartBody({ promptId, slug, version, onClose }: BodyProps) {
   const estimate = useEstimate(promptId, version.id, true)
   const openRun = useOpenRun(slug)
+  const refreshRuns = useRefreshRuns(promptId)
   const ownPrompt = usePromptPlace() !== null
   const [starting, setStarting] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
@@ -51,6 +52,7 @@ function StartBody({ promptId, slug, version, onClose }: BodyProps) {
     setRefused(null)
     try {
       const runId = await startOrFindRun(promptId, version.id)
+      void refreshRuns()
       onClose()
       openRun(runId)
     } catch (error) {

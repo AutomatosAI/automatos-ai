@@ -45,14 +45,13 @@ def file_auto_review(*, workspace_id: str, source_agent_id: Optional[int], sourc
     the workspace has no Auto or the write failed (logged). Auto's heartbeat already scans its
     assigned tickets, so a ticket is enough: no scheduler, no notification."""
     from core.database.database import SessionLocal
-    from core.models import Agent
     from core.models.core import BoardTask
     from services.board_consent import consent_for_lane_ticket
+    from services.orchestrator_auto_agent import auto_row
 
     db = SessionLocal()
     try:
-        auto = db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.is_system_agent.is_(True),
-                                      Agent.name == "Auto").first()
+        auto = auto_row(db, workspace_id)
         if not auto:
             logger.warning("[Heartbeat] report_to=auto but no canonical Auto found for ws=%s — "
                            "falling back to silent (DB only).", workspace_id)

@@ -144,11 +144,8 @@ from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_tur
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from services.workspace_prompts.gate import PromptGateRefused  # PRD-307 §4.3: a prompt that must be tested first
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
-from modules.tools.discovery.handlers_board_tasks import (
-    wait_for_board_task,
-    get_board_task,
-    update_board_task,
-)
+from modules.tools.discovery.board_task_wait import wait_for_board_task
+from modules.tools.discovery.handlers_board_tasks import get_board_task, update_board_task
 from modules.tools.discovery.handlers_board_task_assign import assign_board_task  # F309 (9): an answered card reruns
 from modules.tools.discovery.handlers_board_task_done import update_board_task_status  # F235: done files its report
 from modules.tools.discovery.handlers_scheduling import (
@@ -1058,9 +1055,8 @@ class PlatformActionExecutor:
         full_autonomy: bool,
     ) -> Dict[str, Any]:
         """The params the handler gets: what only the server knows, injected, with any
-        caller-supplied copy stripped first. In the threadpool (F105): the team scope's
-        mission, the person a mission action is made for and the caller's admin role are
-        database reads."""
+        caller-supplied copy stripped first. In the threadpool (F105): the person a mission
+        action is made for and the caller's admin role are database reads."""
         params = self._bound_to_the_run(action_name, params, caller_context)
         params = self._attributed(action_name, params, caller_context)
         params = _carried_from_the_chat(action_name, params, caller_context)
@@ -1073,17 +1069,7 @@ class PlatformActionExecutor:
     def _bound_to_the_run(
         self, action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        """The team scope, the calling task's field and the ask-Auto binding."""
-        # PRD-124/126: Auto-inject _agent_id for graph tools (team scoping).
-        # PRD-157 S2: the document-reading tools are team-scoped the same way.
-        if (
-            action_name.startswith("platform_graph")
-            or action_name == "platform_query_graph"
-            or action_name in ("platform_read_document", "platform_grep_documents", "platform_search_documents")
-        ):
-            if "_agent_id" not in params:
-                params = self._team_scope(params)
-
+        """The calling task's field and the ask-Auto binding."""
         # PRD-108 / PRD-178 S1 (F020): Auto-inject field_id for field tools from
         # the CALLING task's run — threaded down via caller_context["field_context"]
         # by the agent runtime. The previous `.first()`-on-any-running-run lookup
@@ -1108,27 +1094,6 @@ class PlatformActionExecutor:
         # (exec_platform). Only the server context wins.
         if action_name == "platform_ask_orchestrator":
             params = _bind_ask_orchestrator_context(params, caller_context)
-        return params
-
-    def _team_scope(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """PRD-124: the running mission's agent, for a graph or document tool that names none."""
-        # Resolve agent_id from the active mission or caller context
-        try:
-            from core.models.orchestration import OrchestrationRun
-            active_run = (
-                self.db.query(OrchestrationRun)
-                .filter(
-                    OrchestrationRun.workspace_id == self.workspace_id,
-                    OrchestrationRun.state == "running",
-                )
-                .first()
-            )
-            if active_run:
-                _aid = (active_run.config or {}).get("agent_id")
-                if _aid:
-                    params = {**params, "_agent_id": int(_aid)}
-        except Exception as e:  # noqa: BLE001 — no running mission read: the call stays unscoped, as before
-            logger.debug("[PRD-124] Failed to resolve _agent_id for graph tool: %s", e)
         return params
 
     def _attributed(

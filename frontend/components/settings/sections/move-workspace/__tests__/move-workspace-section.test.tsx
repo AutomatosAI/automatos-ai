@@ -127,6 +127,31 @@ describe('MoveWorkspaceSection (PRD-273 US-273-08)', () => {
     expect(screen.getByTestId('export-job-status')).toHaveTextContent('acme-2026-12-12.automatos-workspace')
   })
 
+  it('warns that an import may refuse the file, naming the parts over its row limit and the setting', async () => {
+    mockUseWorkspace.mockReturnValue({ workspace: { id: 'ws-1', role: 'owner' } })
+    mockApi.getMoveCapabilities.mockResolvedValue({
+      export_enabled: true, import_enabled: false, storage_configured: true, max_upload_mb: 512, edition: 'saas',
+    })
+    const job = {
+      id: 'exp-big', status: 'ready', categories: ['auto'], encrypted: false, file_name: 'big.automatos-workspace',
+      size_bytes: 2048, error: null, created_at: null, started_at: null, finished_at: null, expires_at: null,
+      downloaded_at: null, notice: null,
+    }
+    const over = [{ part: 'sql/messages.jsonl', rows: 300000, limit: 250000 }]
+    mockApi.startWorkspaceExport.mockResolvedValueOnce({ ...job, summary: { over_row_limit: over } })
+
+    renderSection()
+    fireEvent.click(await screen.findByTestId('export-start-btn'))
+    const warning = await screen.findByTestId('export-over-row-limit')
+    expect(warning).toHaveTextContent('sql/messages.jsonl (300,000 rows)')
+    expect(warning).toHaveTextContent('WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE')
+
+    mockApi.startWorkspaceExport.mockResolvedValueOnce({ ...job, summary: { over_row_limit: [] } })
+    fireEvent.click(screen.getByTestId('export-start-btn'))
+    await waitFor(() => expect(screen.queryByTestId('export-over-row-limit')).toBeNull())
+    expect(screen.getByTestId('export-download-btn')).toBeInTheDocument()
+  })
+
   it('runs upload -> preview (counts, unresolved, reconnect) -> confirm -> progress & re-indexing on local edition', async () => {
     mockUseWorkspace.mockReturnValue({ workspace: { id: 'ws-local', role: 'owner' } })
     mockApi.getMoveCapabilities.mockResolvedValue({

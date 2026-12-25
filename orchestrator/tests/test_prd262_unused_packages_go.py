@@ -11,9 +11,8 @@ text strategy, and opencv-python-headless, which only camelot imported, went wit
 #1169 moved Gemini onto google-genai, and US-024's own route through the OpenAI-compatible
 adapter yielded to it: google-generativeai left, with google-ai-generativelanguage and
 google-api-python-client (Google's API discovery documents), which only it brought.
-US-025 removed pandas: create_xlsx reads CSV and JSON with the standard library, and
-PandasAIService, which cannot run (pandasai was never installed), imports it only inside
-its methods. US-026 vendored the two text splitters
+US-025 removed pandas: PandasAIService, which cannot run (pandasai was never installed),
+imports it only inside its methods. US-026 vendored the two text splitters
 the ingest uses: langchain-text-splitters and langchain-core left, and with them
 langsmith and zstandard, which only langchain-core brought. US-027 serves graphify's
 Leiden calls from graspologic-native: graspologic left with graphifyy's [leiden] extra,
@@ -83,7 +82,7 @@ FORBIDDEN_IMPORTS = {
     "google.generativeai": "google-generativeai",  # US-024 / #1169: Gemini is on google-genai
     "google.ai.generativelanguage": "google-ai-generativelanguage",  # US-024: only the SDK
     "googleapiclient": "google-api-python-client",  # US-024: brought these two
-    "pandas": "pandas",  # US-025: create_xlsx reads CSV and JSON with the standard library
+    "pandas": "pandas",  # US-025: only PandasAIService names it, inside its methods
     "langchain_text_splitters": "langchain-text-splitters",  # US-026: vendored in
     "langchain_core": "langchain-core",  # modules/rag/chunking/text_splitters.py
     # US-027: modules/knowledge/leiden_partition.py calls graspologic_native, which this
@@ -304,8 +303,8 @@ def test_pandas_is_allowed_only_inside_the_pandasai_services_methods():
 
 
 def test_the_pandasai_service_imports_pandas_inside_its_methods_only():
-    """US-025: importing the module (at boot, through modules/tools/services/__init__.py and
-    modules/nl2sql/service.py) never loads pandas; an enabled service still binds it."""
+    """US-025: importing the module (at boot, through modules/tools/services/__init__.py)
+    never loads pandas; an enabled service still binds it."""
     source = (ORCH / PANDAS_SERVICE).read_bytes()
     sites = [site for site in import_sites(source, PANDAS_SERVICE) if forbidden(site)]
     assert sites, "PandasAIService binds pandas once pandasai imports"

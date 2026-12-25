@@ -87,7 +87,14 @@ class _RecoveringStream:
                 return
             logger.warning("[F264] the provider's web search failed in the stream (%s); sending the call again "
                            "without it", exc)
-            yield from self._again()
+            self._stream = self._again()
+            yield from self._stream
+
+    def close(self) -> None:
+        """Close the stream being read: after a retry that is the second call's, not the first's."""
+        close = getattr(self._stream, "close", None)
+        if close is not None:
+            close()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)

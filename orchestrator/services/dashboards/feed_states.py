@@ -10,8 +10,9 @@ failure never fails the page. A state is::
   its data. Its ``source`` is ``{"kind": "tool", "app": <the app's display name>, "name": <the action's display
   name>}``. ``took_ms`` and ``tried_at`` are the row's last run: how long it took and when it ran, whether or not it
   worked (PRD-300 W2, US-201).
-* **An automatos or a module feed** is read now, as the viewer (``view_reads``): ``not_yours`` with no data for a
-  viewer who may not read it. Its ``fetched_at`` is now; it has no ``every``, ``took_ms`` or ``tried_at``.
+* **An automatos or a module feed** is read now, as the viewer (``view_reads``), once for all the feeds of the same
+  source: ``not_yours`` with no data for a viewer who may not read it. Its ``fetched_at`` is now; it has no
+  ``every``, ``took_ms`` or ``tried_at``.
 * **A definition that no longer passes its check** is ``failed`` with the check's sentence.
 * ``describe`` is ``feeds/describe.py``'s: what the feed asks for and what it shows, in sentences.
 
@@ -40,7 +41,7 @@ from services.dashboards.feeds.describe import describe, unchecked_describe
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.feeds.reads import NAMED_READS
 from services.dashboards.shown import FeedOrRefusal
-from services.dashboards.view_reads import automatos_outcome, module_outcome
+from services.dashboards.view_reads import PageReads, automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
 
 STATUS_STALE = "stale"
@@ -165,11 +166,12 @@ def refreshed_at(states: Mapping[str, Mapping[str, Any]]) -> Optional[str]:
     return max(times, key=datetime.fromisoformat) if times else None
 
 
-def _read_now(db: Session, ctx: Optional[RequestContext], viewer: PageCaller, feed: Feed, now: datetime) -> FeedOutcome:
-    """An automatos or module feed read now, as the viewer."""
+def _read_now(db: Session, ctx: Optional[RequestContext], viewer: PageCaller, feed: Feed, now: datetime,
+              reads: PageReads) -> FeedOutcome:
+    """An automatos or module feed read now, as the viewer, its read shared through ``reads``."""
     if feed.kind == KIND_AUTOMATOS:
-        return automatos_outcome(db, ctx, viewer, feed, now)
-    return module_outcome(db, viewer, feed, now)
+        return automatos_outcome(db, ctx, viewer, feed, now, reads=reads)
+    return module_outcome(db, viewer, feed, now, reads=reads)
 
 
 def feed_states(db: Session, ctx: Optional[RequestContext], caller: PageCaller, dashboard: Dashboard,
@@ -179,6 +181,7 @@ def feed_states(db: Session, ctx: Optional[RequestContext], caller: PageCaller, 
     checked = [feed for feed in feeds.values() if isinstance(feed, Feed)]
     rows = rows_of(db, dashboard.workspace_id, dashboard.id) if any(f.kind in SCHEDULED_KINDS for f in checked) else {}
     sources = {**tool_sources(db, checked), **datasource_sources(db, dashboard.workspace_id, checked)}
+    reads = PageReads()
     states: Dict[str, Dict[str, Any]] = {}
     for key, feed in feeds.items():
         if not isinstance(feed, Feed):
@@ -186,7 +189,7 @@ def feed_states(db: Session, ctx: Optional[RequestContext], caller: PageCaller, 
         elif feed.kind in SCHEDULED_KINDS:
             states[key] = tool_state(rows.get(key), feed, sources[key], moment)
         else:
-            outcome = _read_now(db, ctx, caller, feed, moment)
+            outcome = _read_now(db, ctx, caller, feed, moment, reads)
             states[key] = outcome_state(outcome, feed, read_source(feed), moment)
     return states
 

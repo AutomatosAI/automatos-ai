@@ -67,7 +67,7 @@ from core.cli_runtime import RUNTIME_CLI, runtime_kind_of  # PRD-234 S3
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from core.models.approval_grants import (
     KIND_QUESTION,
@@ -120,6 +120,17 @@ WATCH_STATUS_NEEDS_ATTENTION: str = WatchStatus.NEEDS_ATTENTION.value
 #: Live (non-terminal) watch status values, as strings for the IN-filter.
 _LIVE_WATCH_STATUS_VALUES: tuple[str, ...] = tuple(
     sorted(s.value for s in LIVE_WATCH_STATUSES)
+)
+
+#: What the fleet reads of each row. The rest (results, prompts, plans, personas) stays in the database.
+_AGENT_COLUMNS = (Agent.id, Agent.name, Agent.configuration)
+_BOARD_TASK_COLUMNS = (
+    BoardTask.id, BoardTask.assigned_agent_id, BoardTask.status, BoardTask.title, BoardTask.started_at,
+    BoardTask.blocked_at, BoardTask.updated_at, BoardTask.completed_at, BoardTask.runtime_ref,
+)
+_MISSION_TASK_COLUMNS = (
+    OrchestrationTask.id, OrchestrationTask.assigned_agent_id, OrchestrationTask.state, OrchestrationTask.title,
+    OrchestrationTask.started_at, OrchestrationTask.updated_at, OrchestrationTask.completed_at,
 )
 
 #: Sort floor for nullable ``started_at`` (tz-aware, so comparisons never mix
@@ -550,6 +561,7 @@ def get_fleet_state(db: Session, workspace_id: UUID) -> Dict[str, Any]:
 
     agents = (
         db.query(Agent)
+        .options(load_only(*_AGENT_COLUMNS))
         .filter(
             Agent.workspace_id == workspace_id,
             # Mirror the canonical roster's per-workspace exclusions
@@ -577,6 +589,7 @@ def get_fleet_state(db: Session, workspace_id: UUID) -> Dict[str, Any]:
 
     board_tasks = (
         db.query(BoardTask)
+        .options(load_only(*_BOARD_TASK_COLUMNS))
         .filter(
             BoardTask.workspace_id == workspace_id,
             BoardTask.assigned_agent_id.in_(agent_ids),
@@ -592,6 +605,7 @@ def get_fleet_state(db: Session, workspace_id: UUID) -> Dict[str, Any]:
     # agent_ids), matching the matcher's busy filter exactly.
     orch_tasks = (
         db.query(OrchestrationTask)
+        .options(load_only(*_MISSION_TASK_COLUMNS))
         .filter(
             OrchestrationTask.assigned_agent_id.in_(agent_ids),
             OrchestrationTask.state.in_(BUSY_TASK_STATES),

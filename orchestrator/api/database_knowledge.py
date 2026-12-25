@@ -15,8 +15,7 @@ from pydantic import BaseModel
 from core.database.database import get_db
 from core.models.database_knowledge import (
     DatabaseKnowledgeSourceCreate,
-    DatabaseQueryRequest,
-    QueryTemplateExecute
+    DatabaseQueryRequest
 )
 from modules.nl2sql import DatabaseKnowledgeService, NaturalLanguageToSQLService
 from modules.nl2sql.query_audit import SQL, recorded_query
@@ -163,16 +162,6 @@ async def create_database_source(
         # Create tools for agents
         created_tools = tools.create_database_tools(result)
         
-        # PRD-126: Trigger knowledge graph update on new DB source
-        try:
-            from modules.knowledge.graph_service import get_graph_service
-            get_graph_service().schedule_incremental_update(
-                str(ctx.workspace_id),
-                [{"type": "db_schema", "path": source.name, "id": result.id}],
-            )
-        except Exception:
-            logger.debug("Graph update skipped — service not available")
-
         schema_tables = len(result.schema_metadata.get('tables', {}) or {}) if result.schema_metadata else 0
         message = f"Database source '{source.name}' created and introspected — {schema_tables} table(s)."
         if introspection_error:
@@ -315,19 +304,10 @@ def get_schema(
 ):
     """
     Get database schema metadata.
+
+    ``use_cache`` changes nothing: the schema is always read from the source's row. It stays
+    accepted for the callers that send it.
     """
-    _, cache, _ = get_services()
-    
-    # Try cache first
-    if use_cache:
-        try:
-            cached = cache.get_cached_schema(source_id, tenant_id=str(ctx.workspace_id))
-            if cached:
-                return cached
-        except Exception:
-            # Cache service optional; ignore on failure
-            pass
-    
     # Load from DB
     source: Optional[DatabaseKnowledgeSource] = db.query(DatabaseKnowledgeSource).filter(DatabaseKnowledgeSource.workspace_id == ctx.workspace_id).filter(
         DatabaseKnowledgeSource.id == source_id
@@ -777,7 +757,7 @@ async def get_cache_statistics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
     """
-    The caller's workspace's cache statistics, under the key the schema cache counts them by.
+    The caller's workspace's cache statistics, read under its own id.
     """
     _, cache, _ = get_services()
 
@@ -1064,8 +1044,7 @@ def refresh_schema(
     db: Session = Depends(get_db)
 ):
     """
-    Re-introspect schema and invalidate cache.
-    PRD-61 Bug Fix: Explicit cache invalidation on schema changes.
+    Re-introspect the schema and store it.
     """
     source = db.query(DatabaseKnowledgeSource).filter(
         DatabaseKnowledgeSource.id == source_id,
@@ -1103,14 +1082,6 @@ def refresh_schema(
     source.schema_metadata = metadata
     source.last_introspected = datetime.utcnow()
     db.commit()
-
-    # Invalidate schema cache
-    from modules.nl2sql.schema.provider import get_schema_provider
-    try:
-        provider = get_schema_provider(db)
-        provider.invalidate_cache(str(source_id))
-    except Exception:
-        pass
 
     tables = metadata.get("tables", []) or []
     return {

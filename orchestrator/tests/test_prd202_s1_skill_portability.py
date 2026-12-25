@@ -7,6 +7,8 @@ Pins:
    with the frontmatter ``description`` persisted as the L1 trigger text.
 3. A ``Skill`` row exports back to a standard folder an external runner accepts.
 4. import(export(skill)) round-trips name / description / body.
+5. Tags are a list of strings: one word in the frontmatter is not stored as tags, a number in the
+   list is stored as its text, and one stored word is not exported letter by letter.
 
 All pure — fixture folders on a tmp dir, an in-memory fake session; no git,
 no network, no LLM (the ``workspace`` scheme is trusted → static-only scan on
@@ -19,6 +21,8 @@ import os
 import pathlib
 import sys
 from types import SimpleNamespace
+
+import pytest
 
 for _k, _v in {
     "POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test",
@@ -271,3 +275,57 @@ def test_import_export_roundtrips(tmp_path):
     assert "# Roundtrip" in reimported.prompt_template
     # the exported bundle survived the round trip and was re-indexed
     assert any(f.file_path.endswith("run.py") for f in db.skill_files())
+
+
+# ---------------------------------------------------------------------------
+# 5. Tags are a list, on the way in and on the way out
+# ---------------------------------------------------------------------------
+
+def _import_tagged(tmp_path, db, tags):
+    from modules.agents.services.skill_portability import import_standard_skill_folder
+
+    folder = tmp_path / "tagged"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        f"---\nname: tagged\ndescription: Sums up the month\ntags: {tags}\n---\n\n# Tagged\n", encoding="utf-8")
+    result = asyncio.run(import_standard_skill_folder(db, str(folder), source_scheme="workspace", source_ref="user"))
+    assert result["success"] is True, result
+
+
+@pytest.mark.parametrize("written, stored", [("[month, year]", ["month", "year"]), ("month", []),
+                                             ("[2026, [a, b], on, month]", ["2026", "month"])],
+                         ids=["a-list", "one-word", "a-mixed-list"])
+def test_a_new_import_takes_tags_only_as_a_list(tmp_path, written, stored):
+    db = _FakeSession()
+
+    _import_tagged(tmp_path, db, written)
+
+    assert db.skills()[0].tags == stored
+
+
+@pytest.mark.parametrize("written, stored", [("[month, year]", ["month", "year"]), ("month", ["week"])],
+                         ids=["a-list", "one-word"])
+def test_a_repeated_import_keeps_the_stored_tags_unless_the_file_has_a_list(tmp_path, monkeypatch, written, stored):
+    held = SimpleNamespace(id=4, tags=["week"], category="general", skill_version="1.0.0")
+    monkeypatch.setattr(_FakeQuery, "first", lambda self: held)
+
+    _import_tagged(tmp_path, _FakeSession(), written)
+
+    assert held.tags == stored
+
+
+def test_a_repeated_import_drops_one_word_stored_as_tags(tmp_path, monkeypatch):
+    held = SimpleNamespace(id=4, tags="week", category="general", skill_version="1.0.0")
+    monkeypatch.setattr(_FakeQuery, "first", lambda self: held)
+
+    _import_tagged(tmp_path, _FakeSession(), "month")
+
+    assert held.tags is None
+
+
+@pytest.mark.parametrize("stored, exported", [(["month", "year"], ["month", "year"]), ("month", None)],
+                         ids=["a-list", "one-word"])
+def test_an_export_writes_tags_only_from_a_list(stored, exported):
+    from modules.agents.services.skill_portability import _build_frontmatter
+
+    assert _build_frontmatter(SimpleNamespace(name="tagged", tags=stored)).get("tags") == exported

@@ -31,7 +31,7 @@ if str(_ORCH) not in sys.path:
 from core.observability import genai, otel, tracer as seam  # noqa: E402
 from tests.helpers_otel import fresh_global_providers  # noqa: E402
 
-SECRET = "SECRET-VALUE-7"
+CONTENT = "CONTENT-MARKER-7"  # what was said: it may never reach a span
 MODEL = "gpt-test-1"
 
 
@@ -113,7 +113,7 @@ def _leaks(finished):
     for span in finished:
         values = [*span.attributes.values(), span.status.description or ""]
         values += [v for event in span.events for v in (event.name, *event.attributes.values())]
-        found += [(span.name, v) for v in values if SECRET in str(v)]
+        found += [(span.name, v) for v in values if CONTENT in str(v)]
     return found
 
 
@@ -127,9 +127,9 @@ class _Provider:
         from core.llm.clients.base import LLMResponse
 
         if self.fail:
-            raise RuntimeError(f"provider said no to {SECRET}")
-        return LLMResponse(content=f"reply {SECRET}", model=f"{MODEL}-2026-10-01", finish_reason="tool_calls",
-                           tool_calls=[{"id": "c1", "function": {"name": "search", "arguments": SECRET}}],
+            raise RuntimeError(f"provider said no to {CONTENT}")
+        return LLMResponse(content=f"reply {CONTENT}", model=f"{MODEL}-2026-10-01", finish_reason="tool_calls",
+                           tool_calls=[{"id": "c1", "function": {"name": "search", "arguments": CONTENT}}],
                            usage={"input_tokens": 120, "output_tokens": 30, "cache_read_tokens": 100,
                                   "cache_write_tokens": 5, "cost": 0.0123})
 
@@ -150,7 +150,7 @@ def _manager(provider):
     return manager
 
 
-PROMPT = [{"role": "user", "content": f"tell me about {SECRET}"}]
+PROMPT = [{"role": "user", "content": f"tell me about {CONTENT}"}]
 
 
 def test_an_llm_call_is_a_chat_span_under_the_request_with_tokens_and_cost(spans):
@@ -203,7 +203,7 @@ def test_a_tool_call_is_an_execute_tool_span_dated_by_its_duration(spans):
 
     with _request() as request:
         seam.fire_tool_trace(tool_name="search_knowledge", success=False, duration_ms=40, workspace_id="ws-1",
-                             agent_id=7, error=f"failed on {SECRET}")
+                             agent_id=7, error=f"failed on {CONTENT}")
     [tool] = [s for s in spans() if s.name == "execute_tool search_knowledge"]
     assert tool.parent.span_id == request.get_span_context().span_id
     assert tool.attributes["gen_ai.tool.name"] == "search_knowledge"
@@ -215,7 +215,7 @@ def test_a_tool_call_is_an_execute_tool_span_dated_by_its_duration(spans):
 
 def test_a_retrieval_is_a_span_without_its_query(spans):
     with _request():
-        seam.fire_retrieval_score(query=f"what about {SECRET}", num_docs=4, top_score=0.82, status=seam.STATUS_HIT,
+        seam.fire_retrieval_score(query=f"what about {CONTENT}", num_docs=4, top_score=0.82, status=seam.STATUS_HIT,
                                   workspace_id="ws-1", metadata={"seam": "documents", "latency_ms": 12})
     [retrieval] = [s for s in spans() if s.name == "rag.retrieve"]
     assert retrieval.attributes["automatos.retrieval.num_docs"] == 4
@@ -227,7 +227,7 @@ def test_a_retrieval_is_a_span_without_its_query(spans):
 
 def test_an_assembly_is_a_span_of_its_shape_not_its_content(spans):
     trace = {"mode": "chatbot", "model": MODEL, "budget_total": 1000, "token_estimate": 250, "token_budget": 900,
-             "prep_ms": 3.5, "sections": [{"name": "memory", "rendered": SECRET}],
+             "prep_ms": 3.5, "sections": [{"name": "memory", "rendered": CONTENT}],
              "sections_included": ["identity", "memory"], "sections_trimmed": ["history"],
              "injected_memory_ids": ["m1", "m2"]}
     with _request():

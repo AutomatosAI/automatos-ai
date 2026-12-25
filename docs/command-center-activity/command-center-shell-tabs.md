@@ -158,7 +158,7 @@ Sources:
 
 ## Is-It-Working Strip (`IsItWorkingStrip`)
 
-The `IsItWorkingStrip` component [frontend/components/command-center/is-it-working-strip.tsx]() provides a quick, at-a-glance status of the system's health. It leverages various metrics defined in `api-client.ts`, such as `ActivationMetric`, `MissionSuccessRateMetric`, `ErrorsBySubsystemMetric`, `WidgetEngagementMetric`, `PrimitiveHealthMetric`, `SubstrateHealthMetric`, `SlosMetric`, `WorkspaceActivationMetric`, `DeliverableFreshnessMetric`, and `CommerceIntegrityMetric` [frontend/lib/api-client.ts:38-135](). These metrics are fetched from the `/api/analytics/real` endpoints [orchestrator/main.py:97-98]().
+The `IsItWorkingStrip` component [frontend/components/command-center/is-it-working-strip.tsx]() provides a quick, at-a-glance status of the system's health. It leverages various metrics defined in `api-client.ts`, such as `MissionSuccessRateMetric`, `ErrorsBySubsystemMetric`, `WidgetEngagementMetric`, `PrimitiveHealthMetric`, `SubstrateHealthMetric`, `SlosMetric`, `WorkspaceActivationMetric`, `DeliverableFreshnessMetric`, and `CommerceIntegrityMetric` [frontend/lib/api-client.ts:38-135](). These metrics are fetched from the `/api/analytics/real` endpoints [orchestrator/main.py:97-98]().
 
 Sources:
 * [frontend/components/command-center/is-it-working-strip.tsx]()

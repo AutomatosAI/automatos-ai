@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
@@ -19,6 +20,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from core.utils.background_tasks import on_the_event_loop
 from services import report_knowledge as rk
 
 STARTED = datetime(2026, 10, 2, 12, 0, tzinfo=timezone.utc)
@@ -127,9 +129,14 @@ def filing(monkeypatch):
         filed.append(report_id)
         return 77
 
+    def _remove(db, workspace_id, ids):
+        on_the_event_loop(asyncio.get_running_loop)  # the graph's clean-up schedules there: raises where it can't
+        removed.extend(ids)
+        return list(ids)
+
     monkeypatch.setattr(rk, "file_report", _file)
     monkeypatch.setattr("services.knowledge_flywheel.flywheel_enabled", lambda *args: True)   # F305: opted in
-    monkeypatch.setattr(rk, "remove_documents", lambda db, workspace_id, ids: removed.extend(ids) or list(ids))
+    monkeypatch.setattr(rk, "remove_documents", _remove)
     return filed, removed
 
 
@@ -297,6 +304,51 @@ def test_the_cleanup_keeps_only_approved_work(db_session, seed_workspace, report
     _document(db_session, ws, approved)
     plan = asyncio.run(cleanup.review(db_session, ws))
     assert [d["document"] for d in plan["remove"]] == [doc] and len(plan["keep"]) == 1
+
+
+@pytest.fixture
+def cleanup_run(monkeypatch, capsys):
+    """Run the cleanup's ``main`` over two documents it would remove: what it printed, and each step in order."""
+    from scripts import remove_unapproved_report_documents as cleanup
+
+    steps = []
+
+    async def _review(db, workspace_id):
+        return {"keep": [], "remove": [{"document": 4}, {"document": 9}], "unknown": []}
+
+    def _remove(db, workspace_id, document_ids):
+        asyncio.get_running_loop()  # each delete schedules a graph update, which needs the event loop
+        steps.append(("removed", list(document_ids)))
+        return list(document_ids)
+
+    def _run(ws, *flags, graph_fails=False):
+        async def _forget(workspace_id, document_ids):
+            steps.append(("forgotten", workspace_id, document_ids))
+            if graph_fails:
+                raise RuntimeError("the graph's store is away")
+
+        monkeypatch.setattr("modules.knowledge.graph_service.get_graph_service",
+                            lambda: NS(forget_documents_now=_forget))
+        assert cleanup.main(["--workspace-id", ws, *flags]) == cleanup.EXIT_OK
+        return json.loads(capsys.readouterr().out.splitlines()[-1]), steps
+
+    monkeypatch.setattr(cleanup, "review", _review)
+    monkeypatch.setattr("services.report_knowledge.remove_documents", _remove)
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: NS(rollback=lambda: None, close=lambda: None))
+    return _run
+
+
+@pytest.mark.parametrize("graph_fails", [False, True])
+def test_the_cleanup_takes_the_removed_documents_out_of_the_graph_before_it_ends(cleanup_run, graph_fails):
+    ws = str(uuid4())
+    printed, steps = cleanup_run(ws, "--apply", graph_fails=graph_fails)
+    assert steps == [("removed", [4, 9]), ("forgotten", ws, [4, 9])]
+    assert printed["removed_ids"] == [4, 9]
+
+
+def test_the_cleanups_dry_run_changes_neither_the_documents_nor_the_graph(cleanup_run):
+    printed, steps = cleanup_run(str(uuid4()))
+    assert steps == [] and [d["document"] for d in printed["would_remove"]] == [4, 9]
 
 
 @pytest.mark.parametrize("filename, suffix", [

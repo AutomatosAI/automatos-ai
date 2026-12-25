@@ -24,6 +24,7 @@ file-size limit, so the logic lives here and the service only names it):
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -45,9 +46,11 @@ DOCUMENT_SOURCE_TYPE = COMPOSITE_WITH_TRAINED_ALGORITHMIC_MEDIA
 
 @dataclass(frozen=True)
 class AiDocumentCall:
-    """The agent's generate call in progress: the workspace its document's row belongs to."""
+    """The agent's generate call in progress: the workspace its document's row belongs to, and
+    the event loop the call runs on."""
 
     workspace_id: Any
+    loop: asyncio.AbstractEventLoop
 
 
 _AI_CALL: ContextVar[Optional[AiDocumentCall]] = ContextVar("prd264_ai_document_call", default=None)
@@ -62,7 +65,7 @@ def ai_documents_are_marked(generate: Async) -> Async:
     async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
         arguments = signature.bind_partial(self, *args, **kwargs).arguments
         workspace_id = arguments.get("workspace_id") or getattr(self, "workspace_id", None)
-        call = AiDocumentCall(workspace_id) if arguments.get("user_id") is None else None
+        call = AiDocumentCall(workspace_id, asyncio.get_running_loop()) if arguments.get("user_id") is None else None
         token = _AI_CALL.set(call)
         try:
             return await generate(self, *args, **kwargs)
@@ -81,6 +84,21 @@ def _marked(path: str, fmt: str) -> str:
         raise
 
 
+def _record(call: AiDocumentCall, sha256: str) -> None:
+    """Record the marked file from the call's event loop, which hands the write to the best-effort
+    threads. Written on the worker thread that marks the file, it would hold the document until a
+    database connection is free. The loop runs it before the worker's result reaches ``generate``."""
+    from services.content_provenance import record_produced_file
+
+    record = functools.partial(record_produced_file, call.workspace_id, sha256, DOCUMENT_KIND, DOCUMENT_GENERATOR)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:  # on a worker thread
+        call.loop.call_soon_threadsafe(record)
+    else:
+        record()
+
+
 def marked_before_it_is_kept(build_result: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``DocumentGenerationService._build_result(path, fmt, ...)``: an agent's PDF,
     DOCX or XLSX is marked and recorded before its result (and its upload) is built."""
@@ -88,10 +106,7 @@ def marked_before_it_is_kept(build_result: Callable[..., Any]) -> Callable[..., 
     def wrapped(self: Any, path: str, fmt: str, *args: Any, **kwargs: Any) -> Any:
         call = _AI_CALL.get()
         if call is not None and fmt in MARKED_DOCUMENT_FORMATS:
-            from services.content_provenance import record_produced_file
-
-            sha256 = _marked(path, fmt)
-            record_produced_file(call.workspace_id, sha256, DOCUMENT_KIND, DOCUMENT_GENERATOR)
+            _record(call, _marked(path, fmt))
         return build_result(self, path, fmt, *args, **kwargs)
     return wrapped
 

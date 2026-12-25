@@ -61,17 +61,17 @@ def _envelope(rows: List[Dict[str, Any]], total: int, offset: int, limit: int) -
             "next_offset": after if after < total else None, "tasks": rows}
 
 
-def _agent_filter(db: Session, workspace_id: UUID, name: str) -> Optional[int]:
-    """The id of the workspace's agent called ``name`` (any case), or None."""
+def _agent_ids_named(db: Session, workspace_id: UUID, name: str) -> List[int]:
+    """The ids of the workspace's agents called ``name`` (any case). Two agents may share a name, and one that is
+    switched off still has its cards: the list covers them all, so its total is never one namesake's alone."""
     from sqlalchemy import func as sa_func
 
     from core.models import Agent
 
-    agent = db.query(Agent).filter(
+    return [agent_id for (agent_id,) in db.query(Agent.id).filter(
         Agent.workspace_id == workspace_id,
         sa_func.lower(Agent.name) == name.lower(),
-    ).first()
-    return agent.id if agent else None
+    ).all()]
 
 
 def _filtered(query: Any, params: Dict[str, Any]) -> Any:
@@ -182,14 +182,14 @@ async def list_board_tasks(db: Session, workspace_id: UUID, params: Dict[str, An
     query = _filtered(db.query(BoardTask).filter(BoardTask.workspace_id == workspace_id), params)
     agent_name = params.get("assigned_agent_name")
     if agent_name:
-        agent_id = _agent_filter(db, workspace_id, agent_name)
-        if agent_id is None and _widget_turn():
+        agent_ids = _agent_ids_named(db, workspace_id, agent_name)
+        if not agent_ids and _widget_turn():
             # F155: a widget turn cannot tell a name no agent has from an agent
             # with no tickets: who the agents are is agents:read's, not tasks:read's.
             return _envelope([], 0, offset, limit)
-        if agent_id is None:
+        if not agent_ids:
             return {**_envelope([], 0, offset, limit), "note": f"No agent named '{agent_name}' found"}
-        query = query.filter(BoardTask.assigned_agent_id == agent_id)
+        query = query.filter(BoardTask.assigned_agent_id.in_(agent_ids))
 
     total = int(query.count())
     tasks = query.order_by(BoardTask.created_at.desc(), BoardTask.id.desc()).offset(offset).limit(limit).all()

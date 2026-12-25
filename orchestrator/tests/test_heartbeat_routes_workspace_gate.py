@@ -33,8 +33,10 @@ Pinned here:
 """
 from __future__ import annotations
 
+import json
 import os
 import uuid
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -248,6 +250,35 @@ def test_roles_that_edit_the_agent_read_change_and_fire_its_heartbeat(role, serv
     run = c.post(RUN)
     assert run.status_code == 200, run.text
     assert service.ran == [_AGENT]
+
+
+def _saved_block(db) -> dict:
+    [params] = [call.args[1] for call in db.execute.call_args_list if "UPDATE agents" in str(call.args[0])]
+    return json.loads(params["cfg"])["heartbeat"]
+
+
+def test_a_save_from_the_form_keeps_what_the_form_does_not_carry(service):
+    elsewhere = {"checklist": "- open tickets", "proactive_level": "act_notify", "notification_channel": "slack",
+                 "cadence": {"team_review": {"enabled": True}}}
+    db = _db(role="owner", block={**_SAVED_BLOCK, **elsewhere, "configured_by": "sdk:key-1"})
+    put = _client(_user("owner"), db).put(CONFIG, json={**PAYLOAD, "interval_minutes": 30})
+
+    assert put.status_code == 200, put.text
+    saved = _saved_block(db)
+    assert {key: saved[key] for key in elsewhere} == elsewhere
+    assert saved["interval_minutes"] == 30                    # what the form sends still wins
+    assert "configured_by" not in saved                       # a person's save is no key's
+    assert service.scheduled[-1][2] == saved
+
+
+@pytest.mark.parametrize("path, ran", [(RUN, "ran"), ("/api/heartbeat/orchestrator/run", "orchestrator_ran")])
+def test_the_requests_connection_is_given_back_before_the_run_starts(path, ran, service, fake_redis):
+    db = _db(role="owner")
+    before = []
+    db.rollback.side_effect = lambda: before.append(list(getattr(service, ran)))
+
+    assert _client(_user("owner"), db).post(path).status_code == 200
+    assert before[0] == [] and len(getattr(service, ran)) == 1
 
 
 def test_viewer_reads_but_cannot_change_or_fire(service):
@@ -467,6 +498,14 @@ def test_editors_and_viewers_may_not_run_or_read_the_orchestrator_heartbeat(role
         assert resp.status_code == 403, f"{role} {method} {path}: {resp.status_code} {resp.text}"
         assert resp.json()["detail"] == "Permission denied: workspace:manage"
     assert service.orchestrator_ran == []
+
+
+def test_a_history_rows_time_says_it_is_utc(service):
+    """Sent without its offset, a browser reads it as local time."""
+    row = _result_row(1, _WS)
+    row.created_at = datetime(2026, 9, 22, 9, 30)
+    resp = _client(_user("owner"), _db(role="owner", results=[row])).get(ORCH_HISTORY)
+    assert [r["created_at"] for r in resp.json()["results"]] == ["2026-09-22T09:30:00+00:00"]
 
 
 def test_history_holds_only_the_callers_workspace(service):

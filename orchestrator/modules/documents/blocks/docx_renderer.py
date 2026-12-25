@@ -423,4 +423,14 @@ def render_document_docx(
     return RenderedDocx(document=document, unresolved=list(seen))
 
 
-__all__ = ["RenderedDocx", "render_document_docx"]
+def save_document_docx(
+    output_path: str, doc_model: BlockDocument, values: Dict[str, str], brand_kit: Dict, data: Optional[Dict[str, Any]] = None,
+    workspace_id: Optional[Any] = None,
+) -> List[str]:
+    """:func:`render_document_docx`, saved to ``output_path``; the paths it left unresolved."""
+    rendered = render_document_docx(doc_model, values, brand_kit, data=data, workspace_id=workspace_id)
+    rendered.document.save(output_path)
+    return rendered.unresolved
+
+
+__all__ = ["RenderedDocx", "render_document_docx", "save_document_docx"]

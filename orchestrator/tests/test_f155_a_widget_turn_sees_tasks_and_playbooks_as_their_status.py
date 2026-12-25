@@ -46,13 +46,14 @@ def _task(db, ws, **fields):
 def test_a_widget_turn_sees_a_board_task_as_its_status(db_session, seed_workspace):
     from modules.tools.discovery import board_task_list as board_list
     from modules.tools.discovery import handlers_board_tasks as board
+    from modules.tools.discovery.board_task_wait import wait_for_board_task
 
     ws = UUID(seed_workspace())
     task = _task(db_session, ws, status="done", result=f"Dear chef, {PRIVATE}", error_message=f"retried at {PRIVATE}")
     with _widget_turn("tasks:read"):
         one = asyncio.run(board.get_board_task(db_session, ws, {"task_id": task.id}))
         listed = asyncio.run(board_list.list_board_tasks(db_session, ws, {}))
-        waited = asyncio.run(board.wait_for_board_task(db_session, ws, {"task_id": task.id}))
+        waited = asyncio.run(wait_for_board_task(db_session, ws, {"task_id": task.id}))
     assert set(one["task"]) == VISITOR_TASK and "frontend_data" not in one
     assert [set(t) for t in listed["tasks"]] == [VISITOR_TASK]
     assert set(waited["task"]) == VISITOR_TASK == set(waited["frontend_data"]["task_card"])

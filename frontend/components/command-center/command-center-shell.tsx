@@ -34,6 +34,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { RotateCw } from 'lucide-react'
 
@@ -58,14 +59,18 @@ import { useCommandCenterPeriod } from './use-command-center-period'
 import { usePageRefresh } from './use-page-refresh'
 import { ViewerNotice } from './viewer-notice'
 import { SummaryTab } from './summary-tab'
-import { BoardTab } from './board-tab'
-import { CalendarTab } from './calendar-tab'
-import { ActivityTab } from './activity-tab'
-import { WatchlistTab } from './watchlist-tab'
-import { GovernanceTab } from './governance-tab'
-import { QuestionsTab } from './questions-tab'
 import { useCommandCenterSection } from './use-command-center-address'
 import { useSectionCounts } from './use-section-counts'
+
+// Only Summary comes with the page. Each other section, the board and its drag-and-drop library above all, is
+// downloaded when it is opened.
+const SectionLoading = () => <div className="cc-panel-empty" role="status">Loading…</div>
+const BoardTab = dynamic(() => import('./board-tab').then((m) => m.BoardTab), { loading: SectionLoading })
+const CalendarTab = dynamic(() => import('./calendar-tab').then((m) => m.CalendarTab), { loading: SectionLoading })
+const ActivityTab = dynamic(() => import('./activity-tab').then((m) => m.ActivityTab), { loading: SectionLoading })
+const WatchlistTab = dynamic(() => import('./watchlist-tab').then((m) => m.WatchlistTab), { loading: SectionLoading })
+const GovernanceTab = dynamic(() => import('./governance-tab').then((m) => m.GovernanceTab), { loading: SectionLoading })
+const QuestionsTab = dynamic(() => import('./questions-tab').then((m) => m.QuestionsTab), { loading: SectionLoading })
 
 /** The row's name for a screen reader. */
 const SECTIONS_LABEL = 'Command Center sections'

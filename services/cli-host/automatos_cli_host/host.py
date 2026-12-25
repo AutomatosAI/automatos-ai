@@ -31,7 +31,8 @@ from .allowlist import NotAllowed, choose_default_root, session_deliverables_dir
 from .api import BackendClient, BackendError
 from .config import HostConfig, parse_args
 from .hook_server import hook_server_for
-from .policy import secret_protection_summary
+from .policy import protection_summary
+from .refused_results import RefusedResults
 from .lifecycle import install_signal_handlers, watch_restart_requests
 from .procs import pid_alive
 from .capabilities import host_capabilities
@@ -97,11 +98,13 @@ class Host:
         self.sessions: Dict[str, Session] = {}
         self.threads: Dict[str, threading.Thread] = {}
         self.pending_results: Dict[str, Dict[str, Any]] = {}
+        self.refused_results = RefusedResults(cfg.refused_results_dir)
         self.final_events: Dict[str, List[Dict[str, Any]]] = {}   # a finished session's last events, sent before its result
         self.allow_roots: List[str] = []
         self.default_root: Optional[str] = None
         self.stop = threading.Event()
         self._last_heartbeat = 0.0
+        self._backend_up = True              # the last heartbeat was taken
         self._last_flush = 0.0
         self._claimed_once = False
         self._capabilities: Optional[Dict[str, Any]] = None
@@ -146,7 +149,7 @@ class Host:
         # the backend learns the port at pairing / on the first heartbeat.
         if self.cfg.terminal_enabled:
             self.terminal = TerminalServer(
-                self.allow_roots, self.allow_roots[0], port=self.cfg.terminal_port,
+                self.allow_roots, self.default_root, port=self.cfg.terminal_port,
                 workspace_id=lambda: str((self.identity or {}).get("workspace_id") or ""),
                 # PRD-239 S7 v2: the Runtime Canvas launches the agent's own CLI
                 # session in the PTY; its open/close reach the ticket as events.
@@ -183,6 +186,8 @@ class Host:
             # PRD-239 S7: where the Canvas terminal listens (loopback only).
             caps["terminal_port"] = self.terminal.port if self.terminal is not None else None
             caps["max_terminals"] = MAX_TERMINALS if self.terminal is not None else 0
+            if self.allow_roots:
+                caps["allow_dirs"] = self._announced_dirs(caps["allow_dirs"])
             self._capabilities = caps
             self._capabilities_at = now
         if not paused:
@@ -196,6 +201,16 @@ class Host:
         return {**caps, "clis": clis,
                 "providers": [p for p in caps.get("providers", []) if p not in paused],
                 "paused": {cli: reason for cli, (_, reason, _) in paused.items()}}
+
+    def _announced_dirs(self, given: List[str]) -> List[str]:
+        """What ``prepare`` enforces (folders saved by earlier runs and the default root too), and beside it this
+        run's folders by the absolute names they were ``given``: the backend compares absolute paths as text, and a
+        person writes a folder under a symlink by the name it has there. A name that does not lead to an enforced
+        folder (a ``..`` after a symlink, taken out of the text) is left out."""
+        root = [str(self.cfg.default_root)] if self.cfg.default_root else []
+        named = [os.path.abspath(folder) for folder in (*given, *root)]
+        led_to = [name for name in named if os.path.realpath(name) in self.allow_roots]
+        return list(dict.fromkeys([*led_to, *self.allow_roots]))
 
     # ── F083: usage limits ───────────────────────────────────────────────────
     def _pause_cli(self, cli: str, until_iso: Optional[str], reason: str, stated: bool = True) -> None:
@@ -264,7 +279,7 @@ class Host:
     def run_forever(self) -> int:
         host_id = self.identity["host_id"]
         log.info("CLI host %s (v%s) serving %s — directories: %s", host_id, __version__, self.cfg.url, ", ".join(self.allow_roots))
-        log.info("%s", secret_protection_summary())       # F042: a host with no checkout says so
+        log.info("%s", protection_summary())       # F042: a host with no checkout says so
         if self.cfg.dev_box:
             dev_box.log_summary(self.cfg)                  # dev-box mode: is the GitHub token there?
         state.write_pid(self.cfg.pid_path)
@@ -340,8 +355,10 @@ class Host:
         try:
             out = self.api.heartbeat(host_id, self.capabilities(), running)
         except BackendError as exc:
+            self._backend_up = False
             log.warning("heartbeat failed: %s", exc)
             return
+        self._backend_up = True
         self._check_drift(out)
         # PRD-239 S7: terminal grants the operator asked for since the last beat.
         if self.terminal is not None:
@@ -399,7 +416,8 @@ class Host:
                 self._pause_cli(session.cli, outcome.resets_at, outcome.error or f"paused: {session.cli} usage limit",
                                 stated=outcome.reset_stated)
             self._upload(ticket, outcome)   # #848: before the result, which names the files by their paths
-            self.pending_results[task_id] = outcome.as_result_payload(session.attempt)
+            self.pending_results[task_id] = self.refused_results.sendable(
+                task_id, outcome.as_result_payload(session.attempt))
 
         t = threading.Thread(target=_runner, name=f"session-{task_id}", daemon=True)
         self.threads[task_id] = t
@@ -507,19 +525,34 @@ class Host:
 
     def _retry_results(self, host_id: str) -> None:
         for task_id, payload in list(self.pending_results.items()):
+            if self.refused_results.is_waiting(task_id) and not self.stop.is_set():
+                continue       # a stopping host tries once more: it has no later
             if not self._send_final_events(host_id, task_id):
                 continue
             try:
                 out = self.api.result(host_id, int(task_id), payload)
             except BackendError as exc:
-                if exc.status in (401, 403, 404):
-                    log.error("result for task %s rejected (%s) — dropping", task_id, exc)
-                    self.pending_results.pop(task_id, None)
-                else:
-                    log.warning("result for task %s not accepted yet (%s) — retrying", task_id, exc)
+                self._result_not_taken(task_id, payload, exc)
                 continue
-            self.pending_results.pop(task_id, None)
+            self._drop_result(task_id)
             log.info("task %s → %s (applied=%s)", task_id, out.get("status"), out.get("applied"))
+
+    def _result_not_taken(self, task_id: str, payload: Dict[str, Any], exc: BackendError) -> None:
+        """Keep the result for the next try, send a short error in its place, or drop it."""
+        following = None if exc.status in (401, 403, 404) else self.refused_results.next_payload(
+            task_id, payload, exc.status, backend_up=self._backend_up, leaving=bool(self.draining or self.cfg.once))
+        if following is None:
+            log.error("result for task %s rejected (%s) — dropping", task_id, exc)
+            self._drop_result(task_id)
+        elif following is payload:
+            log.warning("result for task %s not accepted yet (%s) — retrying", task_id, exc)
+        else:
+            log.error("result for task %s refused (%s) — the ticket gets an error instead: %s", task_id, exc, following["error"])
+            self.pending_results[task_id] = following
+
+    def _drop_result(self, task_id: str) -> None:
+        self.pending_results.pop(task_id, None)
+        self.refused_results.forget(task_id)
 
 
 def _service_command(cfg: HostConfig) -> int:

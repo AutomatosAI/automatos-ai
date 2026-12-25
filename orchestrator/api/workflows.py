@@ -7,7 +7,7 @@ Extended workflow API with live progress tracking, real-time updates, and advanc
 """
 
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Body, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session, joinedload, attributes
 from sqlalchemy import and_, or_, func, desc
 from datetime import datetime, timedelta
@@ -19,168 +19,19 @@ from core.database.database import get_db
 from core.utils.background_tasks import launch_guarded
 from core.models import (
     Workflow, WorkflowExecution, Agent, workflow_agents,
-    WorkflowCreate, WorkflowUpdate, WorkflowResponse,
-    WorkflowExecutionCreate, WorkflowExecutionResponse,
     WorkflowStatus, ExecutionStatus
 )
 from core.models.core import RecipeExecution, WorkflowTemplate as WorkflowRecipe
 # websocket_manager removed - using AI SDK SSE streaming
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
-from core.task_runner import get_task_runner, AgentTask, TaskType, TaskPriority
+from core.task_runner import get_task_runner
+from core.task_runner.queued import NOT_RUN_HERE
 from core.auth.dependencies import RequestContext
 from core.security.workspace_scope import agent_in_workspace
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/workflows", tags=["workflow-enhanced"])
-
-
-class WorkflowStageTracker:
-    """Track workflow execution with SSE events — supports both legacy 9-stage and PRD-59 dynamic phases"""
-
-    # Legacy 9-stage names (backward compat)
-    STAGES = {
-        1: "Task Decomposition",
-        2: "Agent Selection",
-        3: "Context Engineering",
-        4: "Agent Execution",
-        5: "Result Aggregation",
-        6: "Learning Update",
-        7: "Quality Assessment",
-        8: "Memory Storage",
-        9: "Response Generation",
-    }
-
-    # PRD-59: Dynamic stage names including sub-stages
-    DYNAMIC_STAGES = {
-        **STAGES,
-        "2b": "Agent Negotiation",
-        "3b": "Prompt Optimization",
-        "4b": "Inter-Agent Coordination",
-    }
-
-    # PRD-59: Phase → stage mapping
-    PHASES = {
-        "PLAN":     {"stages": [1, 2, "2b"], "label": "Planning"},
-        "PREPARE":  {"stages": [3, "3b"],     "label": "Preparation"},
-        "EXECUTE":  {"stages": [4, "4b"],     "label": "Execution"},
-        "EVALUATE": {"stages": [5, 6],        "label": "Evaluation"},
-        "LEARN":    {"stages": [7, 8, 9],     "label": "Learning"},
-    }
-
-    def __init__(self, execution_id: int, redis_client=None, stream_manager=None):
-        self.execution_id = execution_id
-        self.redis = redis_client
-        self.stream_manager = stream_manager
-        self.current_stage = 0
-        self.current_phase = None
-        self.stage_start_times = {}
-        self.phase_start_times = {}
-        self.active_phases = []  # PRD-59: Ordered list of phases selected for this execution
-
-    def set_active_phases(self, phases: list):
-        """PRD-59: Set which phases are active for this execution (from PhaseSelector)"""
-        self.active_phases = phases
-
-    def _get_stage_name(self, stage_id) -> str:
-        """Get stage name supporting both int (legacy) and str (dynamic) IDs"""
-        return self.DYNAMIC_STAGES.get(stage_id, self.DYNAMIC_STAGES.get(str(stage_id), f"Stage {stage_id}"))
-
-    async def start_phase(self, phase_name: str):
-        """PRD-59: Mark a phase as started, emit SSE event"""
-        self.current_phase = phase_name
-        self.phase_start_times[phase_name] = datetime.now()
-        phase_info = self.PHASES.get(phase_name, {"label": phase_name, "stages": []})
-        phase_index = self.active_phases.index(phase_name) if phase_name in self.active_phases else 0
-        total_phases = len(self.active_phases) or 5
-
-        logger.info(f"🔷 PHASE {phase_name} START: {phase_info['label']} ({phase_index+1}/{total_phases})")
-
-        event_data = {
-            "phase": phase_name,
-            "phase_label": phase_info["label"],
-            "phase_index": phase_index,
-            "total_phases": total_phases,
-            "stages": [{"id": s, "name": self._get_stage_name(s)} for s in phase_info.get("stages", [])],
-            "timestamp": datetime.now().isoformat(),
-        }
-        await self._emit("phase_start", event_data)
-
-    async def complete_phase(self, phase_name: str, result: dict = None):
-        """PRD-59: Mark a phase as complete, emit SSE event"""
-        duration_ms = 0
-        if phase_name in self.phase_start_times:
-            duration_ms = int((datetime.now() - self.phase_start_times[phase_name]).total_seconds() * 1000)
-
-        phase_info = self.PHASES.get(phase_name, {"label": phase_name})
-        logger.info(f"🔷 PHASE {phase_name} COMPLETE: {phase_info['label']} ({duration_ms}ms)")
-
-        event_data = {
-            "phase": phase_name,
-            "phase_label": phase_info["label"],
-            "result": result or {},
-            "duration_ms": duration_ms,
-            "timestamp": datetime.now().isoformat(),
-        }
-        await self._emit("phase_complete", event_data)
-
-    async def start_stage(self, stage_num):
-        """Mark stage as started, emit SSE event. Accepts int or str (e.g. '2b')."""
-        self.current_stage = stage_num
-        self.stage_start_times[stage_num] = datetime.now()
-        stage_name = self._get_stage_name(stage_num)
-
-        logger.info(f"🎯 STAGE {stage_num} START: {stage_name}")
-
-        event_data = {
-            "stage": stage_num,
-            "stage_name": stage_name,
-            "phase": self.current_phase,
-            "timestamp": datetime.now().isoformat(),
-        }
-        await self._emit("stage_start", event_data)
-
-    async def complete_stage(self, stage_num, result: dict = None):
-        """Mark stage as complete, emit SSE event. Accepts int or str (e.g. '2b')."""
-        duration_ms = 0
-        if stage_num in self.stage_start_times:
-            duration_ms = int((datetime.now() - self.stage_start_times[stage_num]).total_seconds() * 1000)
-        stage_name = self._get_stage_name(stage_num)
-
-        logger.info(f"✅ STAGE {stage_num} COMPLETE: {stage_name} ({duration_ms}ms)")
-
-        event_data = {
-            "stage": stage_num,
-            "stage_name": stage_name,
-            "phase": self.current_phase,
-            "result": result or {},
-            "duration_ms": duration_ms,
-            "timestamp": datetime.now().isoformat(),
-        }
-        await self._emit("stage_complete", event_data)
-
-    async def _emit(self, event_type: str, data: dict):
-        """Emit event to both SSE stream manager and Redis"""
-        if self.stream_manager:
-            try:
-                await self.stream_manager.broadcast_event(
-                    execution_id=self.execution_id,
-                    event_type=event_type,
-                    data=data,
-                )
-            except Exception as e:
-                logger.warning(f"Failed to broadcast {event_type} event: {e}")
-
-        if self.redis:
-            try:
-                self.redis.publish_workflow_event(
-                    execution_id=self.execution_id,
-                    event_type=event_type,
-                    data=data,
-                )
-            except Exception as e:
-                logger.warning(f"Failed to publish {event_type} to Redis: {e}")
-
 
 
 @router.get("")
@@ -680,7 +531,6 @@ def create_workflow(
     """Create a new workflow with enhanced validation and error handling"""
     try:
         # Debug: Log what we received
-        import json
         logger.info(f"Received workflow_data type: {type(workflow_data)}")
         logger.info(f"Received workflow_data: {workflow_data}")
         
@@ -1099,10 +949,9 @@ def _execute_workflow_advanced_agent_id(db: Session, workspace_id: Any, agent_id
 
 
 @router.post("/{workflow_id}/execute-advanced", dependencies=[Depends(require_workspace_permission("missions:execute"))])
-async def execute_workflow_advanced(
+def execute_workflow_advanced(
     workflow_id: int,
     execution_data: Dict[str, Any],
-    background_tasks: BackgroundTasks,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
@@ -1114,6 +963,10 @@ async def execute_workflow_advanced(
             raise HTTPException(status_code=404, detail="Workflow not found")
         
         agent_id = _execute_workflow_advanced_agent_id(db, ctx.workspace_id, execution_data.get('agent_id'))
+
+        # Refused before a run is recorded: with a workspace worker, no process runs workflows.
+        if get_task_runner().backend_name == "queued":
+            raise HTTPException(status_code=501, detail=NOT_RUN_HERE)
 
         # Create execution record
         execution = WorkflowExecution(
@@ -1128,41 +981,18 @@ async def execute_workflow_advanced(
         db.commit()
         db.refresh(execution)
 
-        # PRD-56: Dispatch through TaskRunner abstraction
-        # When TASK_RUNNER_BACKEND=queued, this enqueues to Redis for the workspace worker.
-        # When TASK_RUNNER_BACKEND=local (default), this runs in-process via asyncio.
-        runner = get_task_runner()
-
-        if runner.backend_name == "queued":
-            # Phase 2: Enqueue to workspace worker
-            task = AgentTask(
-                task_type=TaskType.WORKFLOW_SUBTASK,
-                workspace_id=ctx.workspace_id,
-                agent_id=agent_id,
-                prompt=json.dumps(execution_data.get('input_data', {})),
-                context={
-                    "execution_id": execution.id,
-                    "workflow_id": workflow_id,
-                    "options": execution_data.get('options', {}),
-                },
-                priority=TaskPriority.NORMAL,
-                timeout_seconds=600,
-            )
-            handle = await runner.submit_task(task)
-            logger.info(f"Workflow {workflow_id} execution {execution.id} queued (task={handle.task_id[:8]})")
-        else:
-            # Phase 1 / Local: Run in-process (existing behavior), guarded so a
-            # GC'd loop can't silently cancel it and an uncaught crash is recorded.
-            launch_guarded(
-                execute_workflow_with_progress(
-                    execution.id,
-                    execution_data.get('options', {})
-                ),
-                subsystem="workflow",
-                operation="execute",
-                workspace_id=ctx.workspace_id,
-                extra={"execution_id": execution.id, "workflow_id": workflow_id},
-            )
+        # The run goes on in this process after the answer, guarded so a GC'd loop
+        # can't silently cancel it and an uncaught crash is recorded.
+        launch_guarded(
+            execute_workflow_with_progress(
+                execution.id,
+                execution_data.get('options', {})
+            ),
+            subsystem="workflow",
+            operation="execute",
+            workspace_id=ctx.workspace_id,
+            extra={"execution_id": execution.id, "workflow_id": workflow_id},
+        )
 
         return {
             "execution_id": execution.id,

@@ -18,12 +18,13 @@ const nameOf = () => 'You'
 export interface ThreadGrillMeProps {
   readonly card: TurnGrillMeCard
   readonly chatId: string
-  readonly isReadonly: boolean
+  /** The page has nowhere to send the answers (a theme's ReplyExtras without `onReply`): only an answered card draws. */
+  readonly isReadonly?: boolean
   readonly send?: SendFollowUp
   readonly className?: string
 }
 
-export function ThreadGrillMe({ card, chatId, isReadonly, send, className = ALIGNED_CLASS }: ThreadGrillMeProps) {
+export function ThreadGrillMe({ card, chatId, isReadonly = false, send, className = ALIGNED_CLASS }: ThreadGrillMeProps) {
   const sendHere = send ?? ((text: string) => sendReplyChip(chatId, text))
   return <GrillMeCard card={card} nameOf={nameOf} send={isReadonly ? undefined : sendHere} className={className} />
 }

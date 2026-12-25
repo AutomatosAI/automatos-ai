@@ -26,7 +26,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-Tier 0 is the highest-priority evaluation tier within the **Universal Router**, designed to handle explicit user overrides where a specific agent or workflow ID is directly provided by the client interface or API request. When an override is present, Tier 0 short-circuits the entire routing evaluation chain, bypassing cache lookups, routing rules, semantic similarity matching, intent classification, and fallback LLM steps. It immediately returns a `RoutingDecision` targeting the specified resource with a confidence score of `1.0`.
+Tier 0 is the highest-priority evaluation tier within the **Universal Router**, designed to handle explicit user overrides where a specific agent or workflow ID is directly provided by the client interface or API request. When an override is present, Tier 0 short-circuits the entire routing evaluation chain, bypassing routing rules, cache lookups, semantic similarity matching, intent classification, and fallback LLM steps. It immediately returns a `RoutingDecision` targeting the specified resource with a confidence score of `1.0`.
 
 This mechanism guarantees that intentional user selections—such as picking a specific agent from the UI dropdown or triggering a specific workflow run—are honored deterministically without interference from autonomous heuristic or model-based routing logic.
 
@@ -55,13 +55,13 @@ graph TD
     
     Start --> T0
     T0 -->|"Override Found"| Decision
-    T0 -->|"No Override"| T1
-    T1 -->|"Cache Hit"| Decision
-    T1 -->|"Cache Miss"| T2a
+    T0 -->|"No Override"| T2a
     T2a -->|"Match"| Decision
     T2a -->|"No Match"| T2b
     T2b -->|"Match"| Decision
-    T2b -->|"No Match"| T2_5
+    T2b -->|"No Match"| T1
+    T1 -->|"Cache Hit"| Decision
+    T1 -->|"Cache Miss"| T2_5
     T2_5 -->|"High Conf Match"| Decision
     T2_5 -->|"Low Conf/No Match"| T2c
     T2c -->|"Match"| Decision

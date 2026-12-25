@@ -67,11 +67,36 @@ export interface PlaybookFormValues {
     webhook_id?: string
     /** False while the timer is off; absent means on. */
     enabled?: boolean
+    /** The stored timer's zone, to say its times with; the editor does not change it. */
+    timezone?: string
   }
 }
 
 /** One step as the Playbook form holds it. */
 export type PlaybookFormStep = PlaybookFormValues['steps'][number]
+
+/** What a new Playbook starts from. */
+const BLANK_PLAYBOOK: PlaybookFormValues = {
+  name: '',
+  description: '',
+  inputs: '{}',
+  outputs: '{}',
+  steps: [],
+  execution_config: {
+    mode: 'sequential',
+    max_retries: 3,
+    timeout_per_step: 120000,
+    total_timeout: 600000,
+    auto_learning: true,
+    parallel_limit: 5,
+    memory_isolation: 'shared',
+  },
+  schedule_config: {
+    type: 'manual',
+    cron_expression: '',
+    trigger_config: {},
+  },
+}
 
 interface CreatePlaybookModalProps {
   open: boolean
@@ -108,29 +133,7 @@ export function CreatePlaybookModal({
   /** The values as saved with a new webhook address; while the form still holds them, the button is Done. */
   const [savedValues, setSavedValues] = React.useState<string | null>(null)
 
-  const methods = useForm<PlaybookFormValues>({
-    defaultValues: {
-      name: '',
-      description: '',
-      inputs: '{}',
-      outputs: '{}',
-      steps: [],
-      execution_config: {
-        mode: 'sequential',
-        max_retries: 3,
-        timeout_per_step: 120000,
-        total_timeout: 600000,
-        auto_learning: true,
-        parallel_limit: 5,
-        memory_isolation: 'shared',
-      },
-      schedule_config: {
-        type: 'manual',
-        cron_expression: '',
-        trigger_config: {},
-      },
-    },
-  })
+  const methods = useForm<PlaybookFormValues>({ defaultValues: BLANK_PLAYBOOK })
 
   const stepVersions = useStepVersions({ playbookRowId, initialData, methods })
   const currentStepId = STEPS[currentStep].id
@@ -199,7 +202,8 @@ export function CreatePlaybookModal({
   const handleClose = () => {
     setCurrentStep(0)
     setSavedValues(null)
-    methods.reset()
+    // To the blank form by name: a bare reset goes back to the last Playbook that was edited.
+    methods.reset(BLANK_PLAYBOOK)
     onClose()
     if (stepVersions.changed) onStepsChanged?.()
   }

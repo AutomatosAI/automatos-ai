@@ -5,7 +5,9 @@ asking agent and the person the chain acts for come from the turn's mark, never 
 
 * **The chain** (``chain_of``): the message the turn answers (the mark's ``message_id``) is the person's message
   (a mention: depth 0, the chain's root), an ask's message (an asked turn: that ask's hops and root), or an
-  ask's reply (a turn the late reply started: that ask's hops and root). The mark's person must be the chain's.
+  ask's reply (a turn the late reply started: that ask's hops and root). A turn that follows an approved card
+  answers the line that says what the click ran: its chain is the one of the message the card was raised for
+  (``services.rooms.approvals.request_behind_the_click``). The mark's person must be the chain's.
 * **The checks** (``services.rooms.ask_checks``), under the lock on the person's message (taken after the KEY
   SHARE lock on the room's row, ``lock_the_room_row``: the order a room's delete takes them in): who may ask
   whom, the hop limit, the chain limit.
@@ -79,19 +81,37 @@ def ask_of_turn(db: Any, room_id: Any, message_id: Any) -> Optional[AgentAsk]:
     ).order_by(AgentAsk.created_at.asc()).first()
 
 
+def _chain_at(db: Any, room_id: Any, message_id: Any, asker_id: int) -> Optional[Chain]:
+    """The chain ``message_id`` starts (``asker_id``'s own message) or is part of (an ask's message or its reply, in
+    a chain ``asker_id`` started); None for any other message."""
+    ask = ask_of_turn(db, room_id, message_id)
+    if ask is not None:
+        same_person = ask.root_user_id is not None and int(ask.root_user_id) == asker_id
+        return Chain(ask.root_message_id, ask.root_user_id, int(ask.hops)) if same_person else None
+    row = db.query(Message.id, Message.author_user_id).filter(
+        Message.id == _uuid(message_id), Message.chat_id == _uuid(room_id)).first()
+    if row is None or row.author_user_id is None or int(row.author_user_id) != asker_id:
+        return None
+    return Chain(row.id, asker_id, 0)
+
+
+def chain_from(db: Any, room_id: Any, message_id: Any, asker_id: int) -> Optional[Chain]:
+    """The chain of a turn for ``asker_id`` that answers ``message_id``: that message's, or, when it is the line that
+    says what an approved card ran, the chain of the message the card was raised for (its limits still hold)."""
+    from services.rooms.approvals import request_behind_the_click
+
+    chain = _chain_at(db, room_id, message_id, asker_id)
+    if chain is not None:
+        return chain
+    request = request_behind_the_click(db, room_id, message_id, asker_id)
+    return _chain_at(db, room_id, request, asker_id) if request is not None else None
+
+
 def chain_of(db: Any, mark: Any) -> Optional[Chain]:
     """The chain of the turn ``mark`` marks; None when it answers no message an ask can follow from."""
     if mark is None or mark.later or mark.message_id is None or not mark.asker_id:  # PRD-303: no person, no chain
         return None
-    ask = ask_of_turn(db, mark.room_id, mark.message_id)
-    if ask is not None:
-        same_person = ask.root_user_id is not None and int(ask.root_user_id) == int(mark.asker_id)
-        return Chain(ask.root_message_id, ask.root_user_id, int(ask.hops)) if same_person else None
-    row = db.query(Message.id, Message.author_user_id).filter(
-        Message.id == _uuid(mark.message_id), Message.chat_id == _uuid(mark.room_id)).first()
-    if row is None or row.author_user_id is None or int(row.author_user_id) != int(mark.asker_id):
-        return None
-    return Chain(row.id, int(mark.asker_id), 0)
+    return chain_from(db, mark.room_id, mark.message_id, int(mark.asker_id))
 
 
 def ask_details(ask: AgentAsk) -> dict:
@@ -157,4 +177,4 @@ def record_ask(db: Any, room: Any, mark: Any, *, to_agent_id: int, body: str, wa
 
 
 __all__ = ["ASK_ORIGIN", "AskNotMade", "AskRefusedUnwritten", "Chain", "NO_CHAIN", "ask_details", "ask_of_turn",
-           "chain_of", "record_ask"]
+           "chain_from", "chain_of", "record_ask"]

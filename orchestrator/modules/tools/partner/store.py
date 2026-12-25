@@ -19,10 +19,11 @@ partner's records that installing (``workspace:manage``) did not allow.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from modules.tools.partner.pack import PackError, PartnerPack, parse_pack
@@ -46,6 +47,8 @@ SUPPORTED_V2_CREDENTIAL_TYPES = frozenset({
 SERVICE_NAME = "partner_tools"
 AUDIT_ACTION = "partner_call"
 NO_CREDENTIAL = "partner_no_credential"
+# How long a call waits for the notice that its connection's sign-in has run out to be sent.
+NOTICE_SECONDS = 15.0
 
 
 @dataclass(frozen=True)
@@ -300,6 +303,66 @@ def credential_fields(db: Any, workspace_id: Any, credential_id: Optional[int]) 
         raise missing from None
     except CredentialValidationError:  # inactive or expired; the store's words name the credential
         raise PartnerRefusal(NO_CREDENTIAL, "The pack's credential is inactive or has expired.") from None
+
+
+async def _until_told(refresh: Awaitable[str]) -> str:
+    """The driver's answer, once the notice it may have started is out. That notice is a task of the loop this call
+    alone runs on: the loop ends with the call, and would drop a notice still on its way to Slack or Telegram."""
+    try:
+        return await refresh
+    finally:
+        started = asyncio.all_tasks() - {asyncio.current_task()}
+        if started:
+            await asyncio.wait(started, timeout=NOTICE_SECONDS)
+
+
+def _current_oauth_token(db: Any, workspace_id: Any, credential_id: int, acting_user_id: Optional[str]) -> Optional[str]:
+    """The stored connection's token, refreshed and stored again when it has run out; None for a connection kept
+    in an outside vault, which renews its own. One already marked expired is refused as it was then: the provider
+    is not asked again, nor the workspace told again, until somebody reconnects or edits it. Run in a thread: the
+    driver's requests get a loop of their own."""
+    from core.credentials.drivers.oauth2_pkce import OAuthTokenExpiredError, get_or_refresh_access_token
+    from core.credentials.external_sources import SOURCE_INTERNAL
+    from core.models.credentials import Credential
+
+    credential = db.get(Credential, int(credential_id))
+    if credential is None or not same_workspace(credential.workspace_id, workspace_id):
+        raise PartnerRefusal(NO_CREDENTIAL, "The OAuth connection is no longer in this workspace.")
+    if (credential.source_kind or SOURCE_INTERNAL) != SOURCE_INTERNAL:
+        return None
+    if credential.test_status == "expired":
+        raise OAuthTokenExpiredError(credential.test_message or "The OAuth connection has expired; reconnect required.")
+    return asyncio.run(_until_told(get_or_refresh_access_token(
+        db, credential=credential, workspace_id=workspace_id, acting_user_id=acting_user_id)))
+
+
+async def oauth_access_token(fields: Mapping[str, Any], *, workspace_id: Any, credential_id: Optional[int],
+                             acting_user_id: Optional[str], denied: str, failed: str) -> str:
+    """The access token one call sends for the OAuth connection ``fields``. One with an expiry is asked of the
+    driver, which refreshes it when it has run out, marks the connection expired when the provider refuses that,
+    and tells the workspace (PRD-295 S1.1). Raises :class:`PartnerRefusal`: ``denied`` for another person's
+    connection, ``failed`` when there is no token to send."""
+    from core.credentials.drivers.oauth2_pkce import OAuth2DriverError, assert_token_access_allowed
+
+    try:
+        assert_token_access_allowed(fields, acting_user_id=acting_user_id)
+    except OAuth2DriverError as exc:
+        raise PartnerRefusal(denied, str(exc), 403) from None
+    token = str(fields.get("access_token") or "").strip()
+    if fields.get("expires_at") and credential_id is not None:
+        try:
+            token = await asyncio.to_thread(
+                on_own_session, _current_oauth_token, workspace_id, credential_id, acting_user_id) or token
+        except OAuth2DriverError as exc:
+            raise PartnerRefusal(failed, str(exc)) from None
+        except PartnerRefusal:
+            raise
+        except Exception:  # noqa: BLE001 — logged; the call is refused clearly and nothing is sent
+            logger.exception("[partner-tools] the token of OAuth connection %s could not be refreshed", credential_id)
+            raise PartnerRefusal(failed, "The OAuth connection's token could not be refreshed.") from None
+    if not token:
+        raise PartnerRefusal(failed, "The OAuth connection has no active access token.")
+    return token
 
 
 def github_accepted(db: Any, workspace_id: Any, credential_id: int) -> None:

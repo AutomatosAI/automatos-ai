@@ -4,16 +4,20 @@
  * PRD-297 Wave 2 (US-202) — attach a workspace credential to a module's tool pack via
  * `PATCH /api/partner-packs/{name}/credential`, without replacing the module-managed pack JSON.
  */
-import { useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import { LoadFailed } from '@/components/shared/page/page-parts'
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/workspace-provider'
 import { moduleQueryKeys } from '@/hooks/use-modules'
 import { apiClient } from '@/lib/api-client'
-import type { ModuleWaitingPack } from '@/lib/modules/types'
+import type { ModulePackWaitingCredential } from '@/lib/modules/types'
 import { themeErrorMessage } from '@/lib/theme-host/api'
+
+const CONNECTIONS_PATH = '/api/partner-packs/connections'
+const CONNECTIONS_FAILED = 'The workspace’s credentials did not load.'
 
 interface ConnectionOption {
   readonly id: number
@@ -21,7 +25,7 @@ interface ConnectionOption {
 }
 
 interface PackRowProps {
-  readonly pack: ModuleWaitingPack
+  readonly pack: ModulePackWaitingCredential
   readonly connections: readonly ConnectionOption[]
   readonly onAttached: () => Promise<void>
 }
@@ -75,27 +79,21 @@ function PackCredentialRow({ pack, connections, onAttached }: PackRowProps) {
   )
 }
 
-export function ModulePackCredentials({ packs }: { readonly packs: readonly ModuleWaitingPack[] }) {
+export function ModulePackCredentials({ packs }: { readonly packs: readonly ModulePackWaitingCredential[] }) {
   const workspaceId = useWorkspace().workspace?.id ?? null
   const queryClient = useQueryClient()
-  const [connections, setConnections] = useState<readonly ConnectionOption[]>([])
-
-  useEffect(() => {
-    let active = true
-    apiClient
-      .get<{ connections?: ConnectionOption[] }>('/api/partner-packs/connections')
-      .then((res) => {
-        if (active) setConnections(res?.connections ?? [])
-      })
-      .catch(() => {
-        if (active) setConnections([])
-      })
-    return () => {
-      active = false
-    }
-  }, [workspaceId])
+  const connections = useQuery({
+    queryKey: [...moduleQueryKeys.all(workspaceId), 'pack-connections'],
+    queryFn: async () => (await apiClient.get<{ connections?: ConnectionOption[] }>(CONNECTIONS_PATH))?.connections ?? [],
+    enabled: packs.length > 0,
+    staleTime: 0, // Read each time this opens: the credential to attach is often one just added in the Credential Store.
+    retry: false,
+  })
 
   if (packs.length === 0) return null
+  if (connections.isError && !connections.data) {
+    return <LoadFailed message={CONNECTIONS_FAILED} onRetry={() => { void connections.refetch() }} testId="module-pack-credentials-failed" />
+  }
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: moduleQueryKeys.all(workspaceId) })
@@ -104,7 +102,7 @@ export function ModulePackCredentials({ packs }: { readonly packs: readonly Modu
   return (
     <div className="flex flex-col gap-2 pb-3" data-testid="module-pack-credentials">
       {packs.map((pack) => (
-        <PackCredentialRow key={pack.name} pack={pack} connections={connections} onAttached={refresh} />
+        <PackCredentialRow key={pack.name} pack={pack} connections={connections.data ?? []} onAttached={refresh} />
       ))}
     </div>
   )

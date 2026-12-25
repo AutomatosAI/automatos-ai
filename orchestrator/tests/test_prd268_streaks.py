@@ -44,6 +44,7 @@ from sqlalchemy import text
 from modules.proactive.dedupe import agent_error_key, agent_error_prefix
 from services.proactive import failing_streaks, heartbeat_bell, heartbeat_bridge, streak_text
 from services.proactive.failing_streaks import base_minutes, holds
+from services.budgets.errors import BudgetCheckUnavailableError, BudgetExceededError
 from services.proactive.failures import failure_class
 from services.proactive.heartbeat_bridge import agent_job, orchestrator_job
 
@@ -90,6 +91,8 @@ def _raised_from(outer: Exception, inner: Exception) -> Exception:
     (APITimeoutError("Request timed out."), "timeout"),
     (RuntimeError("Error code: 402 - {'error': {'message': 'This request requires more credits'}}"),
      "out_of_credit"),
+    (BudgetExceededError("The daily spending limit is reached."), "spending_limit"),  # it carries a 402, no provider's
+    (BudgetCheckUnavailableError(), "spending_limit"),
     (RuntimeError("provider refused the key (HTTP 401)"), "RuntimeError"),  # words, not the SDK's form
     (RuntimeError("boom"), "RuntimeError"),
 ])
@@ -126,6 +129,7 @@ def test_the_streak_text_has_both_tables_and_names_each_failure():
     assert title("VECTOR", "http_401") == "VECTOR's check-ins fail: the AI provider refuses its key (HTTP 401)"
     assert title("VECTOR", "http_500") == "VECTOR's check-ins fail: the AI provider refuses the request (HTTP 500)"
     assert title("VECTOR", "out_of_credit") == "VECTOR's check-ins fail: the AI credit ran out"
+    assert title("VECTOR", "spending_limit") == "VECTOR's check-ins fail: the workspace's spending limit stopped them"
     assert title("VECTOR", "timeout") == "VECTOR's check-ins fail: they time out"
     assert title("VECTOR", "cost_ceiling") == "VECTOR's check-ins fail: they pass their cost ceiling"
     assert title("VECTOR", "RuntimeError") == "VECTOR's check-ins fail (RuntimeError)"

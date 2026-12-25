@@ -188,10 +188,6 @@ export function workspaceKeysAllowed(registry: ProviderRegistry): boolean {
   return registry.workspace_keys !== false
 }
 
-export function chatProviders(registry: ProviderRegistry): ProviderSpec[] {
-  return registry.providers.filter((p) => p.chat)
-}
-
 export function findProvider(registry: ProviderRegistry, slug: string | null | undefined): ProviderSpec | undefined {
   if (!slug) return undefined
   return registry.providers.find((p) => p.slug === slug)
@@ -199,10 +195,6 @@ export function findProvider(registry: ProviderRegistry, slug: string | null | u
 
 export function providerLabel(registry: ProviderRegistry, slug: string | null | undefined): string {
   return findProvider(registry, slug)?.label ?? (slug ?? '')
-}
-
-export function hostsVendorModels(registry: ProviderRegistry, slug: string | null | undefined): boolean {
-  return findProvider(registry, slug)?.hosts_vendor_models ?? false
 }
 
 export function keyPlaceholder(registry: ProviderRegistry, slug: string | null | undefined): string {

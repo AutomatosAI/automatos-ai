@@ -30,7 +30,7 @@ const stored = (id: string, role: 'user' | 'assistant', text: string, source: un
 describe('lastTurn', () => {
   it("is the owner's last message and what stays before it", () => {
     const messages = [message('1', 'user', 'Hello'), message('2', 'assistant', 'Hi.'), message('3', 'user', ASK), message('4', 'assistant', '')]
-    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK })
+    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts, askedAgain: 1 })
     expect(messages).toHaveLength(4)
   })
 
@@ -42,7 +42,7 @@ describe('lastTurn', () => {
   it('reads a message loaded from the server, which has its words in parts and no content (M30)', () => {
     expect(lastTurn([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] } as unknown as ChatMessage])?.content).toBe('hello')
     const messages = [stored('1', 'user', 'Hello'), stored('2', 'assistant', 'Hi.'), stored('3', 'user', ASK), stored('4', 'assistant', '⚠️ It failed.')]
-    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK })
+    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts, askedAgain: 1 })
   })
 })
 
@@ -79,12 +79,14 @@ async function end() {
 
 const asks = (messages: ChatMessage[]) => messages.filter((m) => m.role === 'user' && m.content === ASK)
 
-/** The words of the message the request at `index` sent (useChat posts { message: { parts } }). */
-function sentText(index: number): unknown {
+/** The parts of the message the request at `index` sent (useChat posts { message: { parts } }). */
+function sentParts(index: number): Array<{ text?: unknown }> {
   const init = (chatEndpoint.mock.calls[index] as unknown[])[1] as RequestInit | undefined
   const body = JSON.parse(String(init?.body)) as { message: { parts: Array<{ text?: unknown }> } }
-  return body.message.parts[0]?.text
+  return body.message.parts
 }
+
+const sentText = (index: number): unknown => sentParts(index)[0]?.text
 
 beforeEach(() => vi.stubGlobal('fetch', chatEndpoint))
 
@@ -124,6 +126,30 @@ describe("useChatWithReceipts' reload over the real useChat", () => {
     expect(sentText(0)).toBe(ASK)
     expect(asks(result.current.messages)).toHaveLength(1)
     expect(result.current.messages.map((m) => m.id)).not.toContain('s2')
+    await end()
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+  })
+
+  it('sends the files attached to the message again with its words, live and on a reopened chat', async () => {
+    const file = { type: 'file', filename: 'brief.pdf', mediaType: 'application/octet-stream', attachment_id: 'att-1' }
+    const parts = [file, { type: 'text', text: ASK }]
+    const initialMessages = [
+      { id: 's1', role: 'user', parts } as unknown as ChatMessage,
+      stored('s2', 'assistant', 'It is about lamps.'),
+    ]
+    const { result } = renderHook(() => useChatWithReceipts({ id: 'c1', initialMessages }))
+
+    act(() => result.current.reload())
+    await waitFor(() => expect(chatEndpoint).toHaveBeenCalledTimes(1))
+    expect(sentParts(0)).toEqual(parts)
+    await write('0:"It is about ships."')
+    await end()
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    act(() => result.current.reload())
+    await waitFor(() => expect(chatEndpoint).toHaveBeenCalledTimes(2))
+    expect(sentParts(1)).toEqual(parts)
+    expect(result.current.messages[0].parts).toEqual(parts)
     await end()
     await waitFor(() => expect(result.current.isLoading).toBe(false))
   })

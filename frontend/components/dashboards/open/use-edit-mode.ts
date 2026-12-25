@@ -17,16 +17,15 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
-import type { PageMessage } from '@/lib/dashboards/types'
-
+import type { HandChange } from '../draft/use-tell-auto'
 import type { DashboardTools } from '../edit/use-dashboard-tools'
 
 export interface EditMode {
   /** The dashboard is being edited: the frames and the Tell Auto bar are shown. */
   readonly on: boolean
-  /** The change made by hand in the open editor, or null while there is none. */
-  readonly hand: PageMessage | null
-  readonly setHand: (hand: PageMessage | null) => void
+  /** The change made by hand in the open editor, with the version it was made from, or null while there is none. */
+  readonly hand: HandChange | null
+  readonly setHand: (hand: HandChange | null) => void
   /** Done asked whether to drop an unsaved change. */
   readonly asking: boolean
   readonly setAsking: (asking: boolean) => void
@@ -61,7 +60,7 @@ function useEditorOpenWhileEditing(on: boolean, tools: DashboardTools): void {
 export function useEditMode(tools: DashboardTools): EditMode {
   const { tell } = tools
   const [chosen, setChosen] = useState(false)
-  const [hand, setHand] = useState<PageMessage | null>(null)
+  const [hand, setHand] = useState<HandChange | null>(null)
   const [asking, setAsking] = useState(false)
   const on = chosen || tell.held !== null
   useEditorOpenWhileEditing(on, tools)

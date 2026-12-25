@@ -30,6 +30,7 @@ from functools import lru_cache
 
 from core.builtin_skills import builtin_skill_paths, read_seed
 from modules.agents.services.skill_cache import StampedSkillCache
+from modules.agents.services.skill_portability import tag_list
 from core.security.git_sanitizer import (
     validate_git_url as _secure_validate_git_url,
     validate_branch as _secure_validate_branch,
@@ -100,6 +101,15 @@ class SkillLoaderConfig:
 def estimate_tokens(text: str) -> int:
     """Estimate token count for text"""
     return len(text) // SkillLoaderConfig.CHARS_PER_TOKEN
+
+
+def checkout_folder(source_name: str) -> str:
+    """Where a source's repository is kept: a folder of its own, inside the skills folder."""
+    base = os.path.realpath(SkillLoaderConfig.SKILLS_BASE_DIR)
+    folder = os.path.realpath(os.path.join(base, source_name))
+    if not folder.startswith(base + os.sep):
+        raise ValueError("The source's folder is not inside the skills folder")
+    return folder
 
 
 def validate_git_url(git_url: str) -> Tuple[bool, Optional[str]]:
@@ -356,7 +366,7 @@ class SkillLoader:
         Returns {"status": "error", "error": ...} on clone failure, or
         {"status": "success", "skill_source": ..., "index_result": ..., "commit_sha": ...}.
         """
-        local_path = os.path.join(SkillLoaderConfig.SKILLS_BASE_DIR, source_name)
+        local_path = checkout_folder(source_name)
         logger.info(f"Cloning {git_url} to {local_path}...")
 
         clone_result = self._git_clone(git_url, local_path, branch)
@@ -462,7 +472,7 @@ class SkillLoader:
             # 2. Git pull
             logger.info(f"Updating Git repository: {source_name}")
             
-            pull_result = self._git_pull(source.local_cache_path)
+            pull_result = self._git_pull(source.local_cache_path, source.git_branch)
             
             if not pull_result["success"]:
                 return {"status": "error", "error": f"Git pull failed: {pull_result['error']}"}
@@ -610,6 +620,7 @@ class SkillLoader:
 
             result = subprocess.run(
                 cmd,
+                executable="git",
                 timeout=SkillLoaderConfig.GIT_CLONE_TIMEOUT,
                 capture_output=True,
                 text=True
@@ -640,24 +651,22 @@ class SkillLoader:
                 "error": str(e)
             }
     
-    def _git_pull(self, local_path: str) -> Dict[str, Any]:
-        """Execute git pull"""
+    def _git_pull(self, local_path: str, branch: Optional[str]) -> Dict[str, Any]:
+        """Bring the checkout to the newest commit of ``branch``. A rollback leaves the checkout on a commit and on
+        no branch, where git refuses to pull, so the branch is checked out first, once the fetch has worked."""
+        steps = [["fetch"], ["pull"]]
+        if branch:
+            ok, err = _secure_validate_branch(branch)
+            if not ok:
+                return {"success": False, "error": f"Invalid branch: {err}"}
+            steps.insert(1, ["checkout", branch, "--"])
         try:
-            cmd = ["git", "-C", local_path, "pull"]
-            
-            result = subprocess.run(
-                cmd,
-                timeout=SkillLoaderConfig.GIT_PULL_TIMEOUT,
-                capture_output=True,
-                text=True
-            )
-            
-            if result.returncode != 0:
-                return {
-                    "success": False,
-                    "error": result.stderr
-                }
-            
+            for step in steps:
+                result = subprocess.run(["git", "-C", local_path, *step], timeout=SkillLoaderConfig.GIT_PULL_TIMEOUT,
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    return {"success": False, "error": result.stderr}
+
             # Get new commit SHA
             commit_sha = self._get_commit_sha(local_path)
             
@@ -680,10 +689,8 @@ class SkillLoader:
     def _git_checkout(self, local_path: str, commit_sha: str) -> Dict[str, Any]:
         """Execute git checkout"""
         try:
-            cmd = ["git", "-C", local_path, "checkout", commit_sha]
-            
             result = subprocess.run(
-                cmd,
+                ["git", "-C", local_path, "checkout", commit_sha],
                 timeout=60,
                 capture_output=True,
                 text=True
@@ -706,8 +713,7 @@ class SkillLoader:
     def _get_commit_sha(self, local_path: str) -> str:
         """Get current commit SHA"""
         try:
-            cmd = ["git", "-C", local_path, "rev-parse", "HEAD"]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["git", "-C", local_path, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
             return result.stdout.strip()
         except Exception as e:
             logger.warning(f"Failed to get commit SHA: {e}")
@@ -784,7 +790,7 @@ class SkillLoader:
                     existing_skill.skill_version = yaml_data.get('version', '1.0.0')
                     existing_skill.prompt_template = markdown_body
                     existing_skill.filesystem_path = str(skill_dir)
-                    existing_skill.tags = yaml_data.get('tags', [])
+                    existing_skill.tags = tag_list(yaml_data.get('tags')) or []
                     existing_skill.skill_metadata = yaml_data
                     existing_skill.last_sync_at = datetime.now()
                     
@@ -801,7 +807,7 @@ class SkillLoader:
                         skill_source=str(source_id),
                         prompt_template=markdown_body,
                         filesystem_path=str(skill_dir),
-                        tags=yaml_data.get('tags', []),
+                        tags=tag_list(yaml_data.get('tags')) or [],
                         skill_metadata=yaml_data,
                         is_active=True,
                         last_sync_at=datetime.now()
@@ -915,7 +921,7 @@ class SkillLoader:
                 "version": skill.skill_version or "1.0.0",
                 "skill_type": skill.skill_type,
                 "category": skill.category,
-                "tags": list(skill.tags) if skill.tags else [],
+                "tags": tag_list(skill.tags) or [],
             }
 
         metadata["id"] = skill.id

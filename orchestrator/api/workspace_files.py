@@ -28,6 +28,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
+from api.content_disposition import content_disposition
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
@@ -145,7 +146,7 @@ async def get_file_raw(
     return Response(
         content=result["content"],
         media_type=result.get("content_type", "application/octet-stream"),
-        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        headers={"Content-Disposition": content_disposition("inline", filename)},
     )
 
 

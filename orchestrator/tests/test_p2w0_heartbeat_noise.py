@@ -101,6 +101,26 @@ async def test_probe_pings_store_every_tick(monkeypatch):
     assert fake_client.health.await_count == 2
 
 
+@pytest.mark.asyncio
+async def test_an_outage_is_one_error_in_the_log_and_the_recovery_one_line(monkeypatch, caplog):
+    svc = HeartbeatService()  # no scheduler: what the log says never waits for a tile to update
+    fake_client = _install_durable(monkeypatch, healthy=False)
+
+    with caplog.at_level("INFO", logger="services.heartbeat_service"):
+        for _ in range(3):
+            await svc._durable_memory_probe_tick()
+        assert [r.levelname for r in caplog.records] == ["ERROR"]
+
+        fake_client.health = AsyncMock(return_value={"healthy": True})
+        for _ in range(3):
+            await svc._durable_memory_probe_tick()
+        assert [r.levelname for r in caplog.records] == ["ERROR", "INFO"]
+
+        fake_client.health = AsyncMock(return_value={"healthy": False})
+        await svc._durable_memory_probe_tick()
+        assert [r.levelname for r in caplog.records] == ["ERROR", "INFO", "ERROR"]
+
+
 def test_daily_summary_no_fabricated_conversation_or_double_write():
     src = (
         Path(_orchestrator_root) / "services" / "heartbeat_service.py"

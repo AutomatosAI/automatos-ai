@@ -107,16 +107,16 @@ Sources: [orchestrator/api/heartbeat.py:171-192]()
 The frontend interacts with the heartbeat API through typed React Query hooks defined in `frontend/hooks/use-heartbeats-api.ts`.
 
 ### Key Hooks
-- **`useHeartbeats()`**: Fetches all heartbeat configurations for the current workspace from `/api/heartbeat/workspace` [frontend/hooks/use-heartbeats-api.ts:81-88]().
-- **`useHeartbeatExecutions(heartbeatId)`**: Retrieves execution history for a specific agent heartbeat from `/api/heartbeat/{heartbeatId}/executions` [frontend/hooks/use-heartbeats-api.ts:94-107]().
-- **`useToggleHeartbeat()`**: Issues a `PATCH` request to `/api/heartbeat/{heartbeatId}/toggle` to pause or resume routine schedules [frontend/hooks/use-heartbeats-api.ts:115-136]().
-- **`useOrchestratorHeartbeatHistory(limit)`**: Fetches orchestrator history entries (`{results, total}`) via `/api/heartbeat/orchestrator/history` [frontend/hooks/use-heartbeats-api.ts:161-171](). Settings > Orchestrator reads the same route in `useOrchestratorHeartbeatRun` (`frontend/components/settings/use-orchestrator-settings.ts`) and shows its first result.
-- **`useRunOrchestratorHeartbeat()`**: Sends a `POST` request to `/api/heartbeat/orchestrator/run` to execute an on-demand orchestrator tick [frontend/hooks/use-heartbeats-api.ts:176-193]().
+- **`useHeartbeats()`**: Fetches all heartbeat configurations for the current workspace from `/api/heartbeat/workspace` [frontend/hooks/use-heartbeats-api.ts:61-68]().
+- **`useToggleHeartbeat()`**: Issues a `PATCH` request to `/api/heartbeat/{heartbeatId}/toggle` to pause or resume routine schedules [frontend/hooks/use-heartbeats-api.ts:76-97]().
+- **`useOrchestratorHeartbeatHistory(limit)`**: Fetches orchestrator history entries (`{results, total}`) via `/api/heartbeat/orchestrator/history` [frontend/hooks/use-heartbeats-api.ts:122-132]().
+
+The last-heartbeat card in the Auto settings shows the newest of those results. Its **Run now** button sends `POST /api/heartbeat/orchestrator/run` through `apiClient` [frontend/components/settings/sections/auto/last-heartbeat-card.tsx]().
 
 ### Frontend-to-Backend Execution Flow
 ```mermaid
 sequenceDiagram
-    participant UI as "React Component<br/>use-heartbeats-api.ts"
+    participant UI as "LastHeartbeatCard<br/>last-heartbeat-card.tsx"
     participant API as "FastAPI Router<br/>orchestrator/api/heartbeat.py"
     participant HBS as "HeartbeatService"
     participant DB as "PostgreSQL Database"
@@ -128,6 +128,6 @@ sequenceDiagram
     HBS-->>API: Return execution findings
     API-->>UI: JSON Result Response
 ```
-Sources: [frontend/hooks/use-heartbeats-api.ts:176-193](), [orchestrator/api/heartbeat.py:171-184]()
+Sources: [frontend/components/settings/sections/auto/last-heartbeat-card.tsx](), [orchestrator/api/heartbeat.py:171-184]()
 
 ---

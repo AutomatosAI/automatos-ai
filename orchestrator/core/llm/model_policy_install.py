@@ -133,20 +133,6 @@ class InstallModelPolicy:
         """True when ``provider`` matches this lock's canonical provider slug."""
         return canonical_provider(provider) == self.provider
 
-    def allows_chat_model(self, provider: Optional[str], model_id: Optional[str]) -> bool:
-        """True when both ``provider`` (if supplied) and ``model_id`` satisfy the lock."""
-        if provider is not None and not self.allows_provider(provider):
-            return False
-        candidate = (model_id or "").strip()
-        return bool(candidate) and candidate in self.allowed_models
-
-    def allows_embedding_model(self, provider: Optional[str], model_id: Optional[str]) -> bool:
-        """True when ``provider`` and ``model_id`` match the locked embedding route."""
-        if not self.allows_provider(provider):
-            return False
-        candidate = (model_id or "").strip()
-        return bool(self.embedding_model) and candidate == self.embedding_model
-
     def expected_embedding_dimension(self) -> Optional[int]:
         """Native vector dimension for this lock's embedding model, if known: Bedrock's from its table;
         your own model server's is the size declared for it (``OWN_MODEL_EMBEDDING_DIMENSION``, PRD-285

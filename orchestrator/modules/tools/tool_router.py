@@ -10,8 +10,7 @@ Handles:
 - Getting tools from modules.tools.ToolRegistry
 - Executing tools via modules.tools.UnifiedToolExecutor
 - Formatting results for frontend and LLM
-- Capability-based action filtering (PRD-37)
-- Execution-time validation (defense in depth)
+- Execution-time validation against the ask's capabilities (PRD-37)
 """
 
 import asyncio
@@ -32,7 +31,9 @@ from modules.tools.execution.card_raised import holds_the_signal, signals_unless
 from modules.tools.execution.held_context import holds_the_callers_context, the_callers_context
 from modules.tools.discovery.owner_only import the_card_decides
 from modules.tools.execution.owner_reasons import OWNER_REASON, intent_gate_error, intent_refused
+from modules.tools.formatting.document_text import DOCUMENT_SEARCH_TOOLS, with_whole_text
 from modules.tools.formatting.result_formatter import ToolResultFormatter
+from modules.tools.composio_action_list import with_available_actions
 from modules.tools.discovery.signal_recorder import ToolSignal, get_tool_signal_recorder
 from modules.tools.partner.offer import offers_partner_tools  # PRD-275
 from modules.tools.telemetry.offer import offers_telemetry_tools  # PRD-311 Wave 3
@@ -40,13 +41,9 @@ from modules.tools.mcp_out.registry import offers_mcp_tools  # PRD-295 S2.1
 from core.database.database import SessionLocal
 from core.composio.client import composio_available, composio_unavailable_reason
 
-# Capability-based filtering imports (PRD-37)
+# The check of an action against the intent, just before it runs (PRD-37)
 try:
-    from modules.tools.services.action_capability_filter import (
-        ActionCapabilityFilter,
-        get_action_capability_filter,
-        ActionFilterResult,
-    )
+    from modules.tools.services.action_capability_filter import get_action_capability_filter
     CAPABILITY_FILTER_AVAILABLE = True
 except ImportError:
     CAPABILITY_FILTER_AVAILABLE = False
@@ -1019,12 +1016,14 @@ def _get_tools_for_agent_core(
 
         if agent_id is not None:
             filtered_tools = []
+            tiers = registry.tool_tiers([tool.name for tool in all_candidates], session_used)
             for tool in all_candidates:
                 allowed, reason = registry.validate_tool_access(
                     agent_id=agent_id,
                     tool_name=tool.name,
                     db=session_used,
-                    workspace_id=workspace_id
+                    workspace_id=workspace_id,
+                    tiers=tiers,
                 )
                 if allowed:
                     filtered_tools.append(tool)
@@ -1036,100 +1035,8 @@ def _get_tools_for_agent_core(
         for tool in filtered_tools:
             schema = tool.to_openai_format()
 
-            # Enrich composio_execute with available actions from cache
             if tool.name == "composio_execute" and agent_id is not None:
-                try:
-                    from core.models.composio_cache import AgentAppAssignment, ComposioActionCache
-
-                    # Get assigned apps for this agent
-                    assignments = (
-                        session_used.query(AgentAppAssignment)
-                        .filter(
-                            AgentAppAssignment.agent_id == agent_id,
-                            AgentAppAssignment.is_active == True,
-                            AgentAppAssignment.app_type == "EXTERNAL"
-                        )
-                        .all()
-                    )
-
-                    app_names = [a.app_name for a in assignments if a.app_name]
-
-                    # Workspace inheritance: only an agent with no assignments at
-                    # all (F040 — one switched all off inherits nothing)
-                    from core.composio.agent_apps import inherits_workspace_apps
-
-                    if not app_names and workspace_id and inherits_workspace_apps(session_used, agent_id):
-                        try:
-                            from core.composio.entity_manager import EntityManager
-                            manager = EntityManager(session_used)
-                            entity = manager.get_entity_by_workspace(workspace_id)
-                            if entity:
-                                app_names = [
-                                    (c.get("app_name") or "").upper()
-                                    for c in manager.get_entity_connections(str(entity["id"]))
-                                    if c.get("status") == "active"  # PRD-286 R7: connected only
-                                ]
-                                if app_names:
-                                    logger.info(f"[tool-trace {trace_id}] Agent {agent_id} inheriting {len(app_names)} workspace apps")
-                        except Exception:
-                            logger.warning(f"[tool-trace {trace_id}] Workspace app inheritance lookup failed")
-
-                    if app_names:
-                        from core.composio.workspace_action_switches import (
-                            disabled_actions_by_app,
-                            is_action_disabled,
-                        )
-
-                        disabled_by_app = (
-                            disabled_actions_by_app(session_used, workspace_id, app_names)
-                            if workspace_id
-                            else {}
-                        )
-
-                        # Get top actions for these apps from cache
-                        actions = (
-                            session_used.query(ComposioActionCache)
-                            .filter(
-                                ComposioActionCache.app_name.in_(app_names),
-                            )
-                            .order_by(ComposioActionCache.app_name, ComposioActionCache.display_name)
-                            .limit(100)
-                            .all()
-                        )
-
-                        if actions:
-                            # Group by app, omitting workspace switched-off actions (PRD-318 US-101)
-                            actions_by_app = {}
-                            for action in actions:
-                                app = action.app_name
-                                app_upper = str(app or "").upper()
-                                if is_action_disabled(disabled_by_app.get(app_upper, set()), app_upper, action.action_name):
-                                    continue
-                                if app not in actions_by_app:
-                                    actions_by_app[app] = []
-
-                                # Use display_name for readability, fallback to action_name
-                                desc = action.description or ""
-                                actions_by_app[app].append(f"  - {action.action_name}: {desc[:80]}")
-
-                            if actions_by_app:
-                                # Build enriched description
-                                action_list = []
-                                for app in sorted(actions_by_app.keys()):
-                                    action_list.append(f"\n{app} actions:")
-                                    action_list.extend(actions_by_app[app][:10])  # Max 10 per app
-
-                                enriched_desc = (
-                                    schema["description"] +
-                                    "\n\nAvailable actions (use exact action_name):" +
-                                    "\n".join(action_list)
-                                )
-
-                                schema["description"] = enriched_desc
-                                logger.info(f"[tool-trace {trace_id}] Enriched composio_execute with {sum(len(v) for v in actions_by_app.values())} actions from {len(actions_by_app)} apps")
-
-                except Exception as e:
-                    logger.warning(f"[tool-trace {trace_id}] Failed to enrich composio_execute: {e}")
+                schema = with_available_actions(schema, session_used, agent_id, workspace_id, trace_id)
 
             openai_tools.append({
                 "type": "function",
@@ -1247,7 +1154,7 @@ def _get_tools_for_agent_core(
         )
         if denied:
             sample = denied[:10]
-            logger.info(f"[tool-trace {trace_id}] Denied sample: {sample}")
+            logger.debug(f"[tool-trace {trace_id}] Denied sample: {sample}")
         return openai_tools
     except Exception as e:
         logger.error(f"[tool-trace {trace_id}] Error loading tools from registry: {e}")
@@ -1347,8 +1254,8 @@ async def _maybe_log_shadow_surface(
 
     One line per turn: how many first-class promoted schemas would survive
     the hybrid cap vs the ~44 shipped today, and the floored enum size. The
-    rank call shares the turn's deduped/cached query embed, so this costs a
-    cosine pass, not a network call. Any failure is swallowed — shadow may
+    rank call runs inside the build's rank_actions_scope, so it slices the ranking
+    the narrowing already made. Any failure is swallowed — shadow may
     never affect a live turn.
     """
     try:
@@ -1417,28 +1324,31 @@ async def get_tools_for_agent_async(
     trace_id = _new_trace_id()
     start_time = time.time()
     try:
-        workspace_id, is_admin, hidden, ws_key = _prepare_async_surface_inputs(
-            session_used, agent_id, workspace_id, is_admin, trace_id
-        )
-        narrowing = await _narrow_dispatcher_actions_async(
-            query, is_admin, is_super_admin, workspace_id=ws_key, **_exclude_kwargs(hidden)
-        )
-        narrowing = _apply_page_prior(narrowing, page_actions, is_admin, is_super_admin)
-        narrowing = _apply_named_prior(narrowing, query, is_admin, is_super_admin, hidden)
-        narrowing = _apply_onboarding_prior(
-            narrowing, session_used, workspace_id, is_admin, is_super_admin
-        )
-        with _hidden_scope(hidden):
-            tools = _get_tools_for_agent_core(
-                agent_id=agent_id, session_used=session_used, workspace_id=workspace_id,
-                is_admin=is_admin, is_super_admin=is_super_admin, query=query,
-                narrowing=narrowing, trace_id=trace_id, start_time=start_time,
-                driving_user_id=driving_user_id,
+        from modules.tools.discovery.action_semantic_index import rank_actions_scope
+
+        with rank_actions_scope():  # the narrowing and the shadow log share one ranking
+            workspace_id, is_admin, hidden, ws_key = _prepare_async_surface_inputs(
+                session_used, agent_id, workspace_id, is_admin, trace_id
             )
-        tools = _apply_tier_exposure(session_used, workspace_id, tools, trace_id)
-        await _maybe_log_shadow_surface(
-            query, is_admin, is_super_admin, tools, trace_id, workspace_id=ws_key
-        )
+            narrowing = await _narrow_dispatcher_actions_async(
+                query, is_admin, is_super_admin, workspace_id=ws_key, **_exclude_kwargs(hidden)
+            )
+            narrowing = _apply_page_prior(narrowing, page_actions, is_admin, is_super_admin)
+            narrowing = _apply_named_prior(narrowing, query, is_admin, is_super_admin, hidden)
+            narrowing = _apply_onboarding_prior(
+                narrowing, session_used, workspace_id, is_admin, is_super_admin
+            )
+            with _hidden_scope(hidden):
+                tools = _get_tools_for_agent_core(
+                    agent_id=agent_id, session_used=session_used, workspace_id=workspace_id,
+                    is_admin=is_admin, is_super_admin=is_super_admin, query=query,
+                    narrowing=narrowing, trace_id=trace_id, start_time=start_time,
+                    driving_user_id=driving_user_id,
+                )
+            tools = _apply_tier_exposure(session_used, workspace_id, tools, trace_id)
+            await _maybe_log_shadow_surface(
+                query, is_admin, is_super_admin, tools, trace_id, workspace_id=ws_key
+            )
         return tools
     except Exception as e:
         logger.error(f"[tool-trace {trace_id}] Error loading tools from registry: {e}")
@@ -1640,6 +1550,24 @@ class ToolRouter:
             frontend_data = {**frontend_data, "documents": kept}
         return frontend_data
 
+    async def _frontend_data(
+        self, result: Dict[str, Any], tool_name: str, agent_id: Optional[int], workspace_id: Optional[UUID],
+    ) -> Dict[str, Any]:
+        """The screen's view of a successful result. A document search's view reads the database and
+        object storage, so it is built on a worker thread; every other view is built in place."""
+        if tool_name in DOCUMENT_SEARCH_TOOLS:
+            return await asyncio.to_thread(self._documents_view, result, tool_name, agent_id, workspace_id)
+        view = self.formatter.format_for_frontend(result, tool_name)
+        return self._filter_frontend_docs_by_scope(view, agent_id, workspace_id)
+
+    def _documents_view(
+        self, result: Dict[str, Any], tool_name: str, agent_id: Optional[int], workspace_id: Optional[UUID],
+    ) -> Dict[str, Any]:
+        """PRD-157 S5: the documents the answering agent is scoped to see, each with its whole text.
+        Those out of its workspace or team are dropped first, so nothing of them is read."""
+        view = self.formatter.format_for_frontend(result, tool_name)
+        return with_whole_text(self._filter_frontend_docs_by_scope(view, agent_id, workspace_id))
+
     @signals_unless_it_asked     # PRD-263 US-018: an ask sends the routing graph no failure
     @holds_the_callers_context   # P256-FIX-RVW-2: the validation path keeps the caller's context
     async def execute_and_format(
@@ -1663,10 +1591,7 @@ class ToolRouter:
             }
         """
         trace_id = _new_trace_id()
-        logger.info(
-            f"[tool-trace {trace_id}] ToolRouter execute_and_format "
-            f"tool={tool_name} agent={agent_id} workspace={workspace_id} args={_summarize_args(tool_args)}"
-        )
+        logger.debug("[tool-trace %s] ToolRouter execute_and_format tool=%s", trace_id, tool_name)
 
         try:
             # Deterministic guard: if the user asked for a relative date range,
@@ -1720,16 +1645,9 @@ class ToolRouter:
             )
 
             if success:
-                frontend_data = self.formatter.format_for_frontend(result, tool_name)
-                # PRD-157 S5: suppress document widgets/links the answering agent
-                # is not scoped to see (out-of-workspace or out-of-team).
-                frontend_data = self._filter_frontend_docs_by_scope(
-                    frontend_data, agent_id, workspace_id
-                )
+                frontend_data = await self._frontend_data(result, tool_name, agent_id, workspace_id)
                 llm_context = self.formatter.format_for_llm(result, tool_name)
 
-                logger.info(f"[tool-trace {trace_id}] {tool_name} succeeded")
-                logger.info(f"[tool-trace {trace_id}] frontend_data keys: {list(frontend_data.keys()) if frontend_data else 'EMPTY'}")
                 return {
                     "success": True,
                     "frontend_data": frontend_data,
@@ -1892,15 +1810,6 @@ class ToolRouter:
         except Exception:
             pass  # telemetry is best-effort; never break a tool call
 
-    def truncate_for_llm(
-        self,
-        result: Dict[str, Any],
-        tool_name: str = "unknown",
-        max_chars: int = 3000,
-    ) -> str:
-        """Truncate tool results for LLM context."""
-        return self.formatter.format_for_llm(result, tool_name, max_chars)
-
 
 # Module-level singleton
 _tool_router: Optional[ToolRouter] = None
@@ -1915,112 +1824,8 @@ def get_tool_router() -> ToolRouter:
 
 
 # =============================================================================
-# CAPABILITY-BASED FILTERING (PRD-37)
+# CAPABILITY-BASED VALIDATION (PRD-37)
 # =============================================================================
-
-
-async def get_filtered_composio_actions(
-    intent: str,
-    enabled_apps: List[str],
-    db_session=None,
-    include_destructive: bool = False,
-    max_actions: int = 15,
-) -> Dict[str, Any]:
-    """
-    Get Composio actions filtered by capability for a given intent.
-
-    This is the core of the capability-based filtering system:
-    1. Extracts capabilities from intent text
-    2. Filters actions from local metadata (no API calls)
-    3. Excludes destructive actions unless explicitly allowed
-    4. Returns ranked, relevant actions
-
-    Args:
-        intent: User's intent text (e.g., "send a message to #general")
-        enabled_apps: List of Composio app IDs user has enabled
-        db_session: Optional database session
-        include_destructive: Whether to include destructive actions
-        max_actions: Maximum number of actions to return
-
-    Returns:
-        Dict with filtered actions and metadata
-    """
-    # PRD-233 S2: without Composio there is nothing to filter — say why.
-    if not composio_available():
-        reason = composio_unavailable_reason()
-        logger.info(f"Capability filter skipped — integrations unavailable: {reason}")
-        return {
-            "success": False,
-            "error": reason,
-            "error_code": INTEGRATIONS_UNAVAILABLE,
-            "actions": [],
-            "capabilities": [],
-        }
-
-    if not CAPABILITY_FILTER_AVAILABLE:
-        logger.warning("Capability filter not available, returning empty result")
-        return {
-            "success": False,
-            "error": "Capability filter not available",
-            "actions": [],
-            "capabilities": []
-        }
-
-    trace_id = _new_trace_id()
-    session_used = db_session or SessionLocal()
-
-    try:
-        filter_service = get_action_capability_filter(session_used)
-
-        result = await filter_service.get_actions_for_intent(
-            intent=intent,
-            enabled_apps=enabled_apps,
-            include_destructive=include_destructive,
-            max_actions=max_actions
-        )
-
-        logger.info(
-            f"[tool-trace {trace_id}] Capability filter: "
-            f"intent='{intent[:50]}...' caps={result.extracted_capabilities} "
-            f"matched={result.filtered_count}/{result.total_available} "
-            f"fallback={result.fallback_used}"
-        )
-
-        # Convert to dict for API response
-        actions_data = [
-            {
-                "action_id": a.action_id,
-                "app_id": a.app_id,
-                "capabilities": a.capabilities,
-                "relevance_score": a.relevance_score,
-                "description": a.description,
-                "destructive": a.destructive,
-                "requires_confirmation": a.requires_confirmation
-            }
-            for a in result.actions
-        ]
-
-        return {
-            "success": True,
-            "intent": result.intent,
-            "extracted_capabilities": result.extracted_capabilities,
-            "total_available": result.total_available,
-            "filtered_count": result.filtered_count,
-            "fallback_used": result.fallback_used,
-            "actions": actions_data
-        }
-
-    except Exception as e:
-        logger.error(f"[tool-trace {trace_id}] Capability filter error: {e}")
-        return {
-            "success": False,
-            "error": str(e),
-            "actions": [],
-            "capabilities": []
-        }
-    finally:
-        if db_session is None:
-            session_used.close()
 
 
 def _destructive_fail_closed(intent: Optional[str], allow_destructive: bool) -> bool:
@@ -2195,26 +2000,3 @@ async def execute_tool_with_validation(
     # Proceed with normal execution, in the router call's context: the owner's-click gate reads it (P256-FIX-RVW-2)
     return await execute_tool(tool_name=tool_name, tool_args=tool_args, agent_id=agent_id, workspace_id=workspace_id,
                               trace_id=trace_id, caller_context=the_callers_context())
-
-
-def get_capability_filter_stats(db_session=None) -> Dict[str, Any]:
-    """
-    Get statistics about the capability filter system.
-
-    Returns info about classified actions, coverage, etc.
-    """
-    if not CAPABILITY_FILTER_AVAILABLE:
-        return {"available": False, "error": "Capability filter not available"}
-
-    session_used = db_session or SessionLocal()
-
-    try:
-        filter_service = get_action_capability_filter(session_used)
-        stats = filter_service.get_statistics()
-        stats["available"] = True
-        return stats
-    except Exception as e:
-        return {"available": False, "error": str(e)}
-    finally:
-        if db_session is None:
-            session_used.close()

@@ -331,7 +331,7 @@ def test_filtered_path_when_query_and_flag_enabled():
     assert call["query"] == "how do I list agents"
     assert call["top_k"] == 3
     assert call["exclude_admin"] is True
-    assert call["exclude_promoted"] is True
+    assert call["exclude_promoted"] is False  # a promoted action is described here unless it is attached
 
     # Returned markdown contains the ranked names but NOT the unrelated one.
     assert "platform_list_agents" in out
@@ -488,7 +488,7 @@ def test_filtered_render_emits_fewer_tokens_than_full():
 
 
 # ---------------------------------------------------------------------------
-# AC #2: top_k passed through from config, exclude flags fixed to True
+# AC #2: top_k passed through from config; admin actions out, promoted ones in
 # ---------------------------------------------------------------------------
 
 
@@ -505,7 +505,7 @@ def test_top_k_threaded_from_config():
 
     assert fake.calls[0]["top_k"] == 7
     assert fake.calls[0]["exclude_admin"] is True
-    assert fake.calls[0]["exclude_promoted"] is True
+    assert fake.calls[0]["exclude_promoted"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -528,3 +528,57 @@ def test_empty_ranking_falls_back_to_full_dump():
     # Both actions must appear since we fell back to the full dump.
     assert "platform_list_agents" in out
     assert "platform_create_agent" in out
+
+
+# ---------------------------------------------------------------------------
+# A promoted action is called directly only while its own schema is attached.
+# With the tool block kept the same every turn that is the pinned ones alone:
+# any other promoted action is a name in the platform_execute enum, and this
+# catalog is the only place its parameters are said.
+# ---------------------------------------------------------------------------
+
+_PINNED = "platform_pinned_write"
+_UNPINNED = "workspace_read_file"
+_PLAIN = "platform_list_agents"
+
+
+@pytest.fixture
+def pinned(monkeypatch):
+    """One pinned promoted action, one promoted and not pinned, one not promoted."""
+    monkeypatch.setattr(_stub_config_module.config, "TOOL_ROUTING_PROMOTION_PINS", _PINNED, raising=False)
+    _install_registry([
+        _make_action(_PINNED, promoted=True, properties={"title": {}}, required=["title"]),
+        _make_action(_UNPINNED, promoted=True, properties={"path": {}}, required=["path"]),
+        _make_action(_PLAIN),
+    ])
+
+
+def _assert_describes_what_the_dispatcher_calls(out: str) -> None:
+    assert f"- `{_UNPINNED}`: {_UNPINNED} description — params: `path` (required)" in out
+    assert _PLAIN in out
+    assert _PINNED not in out  # its own schema describes it
+    assert "Do NOT wrap them" not in out  # nothing listed here is called directly
+
+
+def test_a_ranked_turn_describes_a_promoted_action_that_is_not_attached(pinned):
+    fake = _install_index_result([(_PINNED, 0.9), (_UNPINNED, 0.8), (_PLAIN, 0.7)])
+    _set_flag(True, top_k=2)
+
+    out = _run(PlatformActionsSection().render(_ctx(query="read the brief")))
+
+    _assert_describes_what_the_dispatcher_calls(out)  # the place the pin took went to the next action
+    assert fake.calls[0]["top_k"] == 3
+
+
+def test_the_whole_catalog_never_says_to_call_a_tool_that_is_not_attached(pinned):
+    _set_flag(False)
+    _assert_describes_what_the_dispatcher_calls(_run(PlatformActionsSection().render(_ctx(query="anything"))))
+
+
+def test_a_tool_block_that_follows_the_ranking_leaves_promoted_actions_out(pinned, monkeypatch):
+    """There a promoted action that ranks in is attached with its own schema."""
+    monkeypatch.setattr(_stub_config_module.config, "TOOL_ENUM_CACHE_STABLE", False, raising=False)
+    fake = _install_index_result([(_PLAIN, 0.7)])
+    out = _run(PlatformActionsSection().render(_ctx(query="read the brief")))
+    assert _PLAIN in out and _UNPINNED not in out
+    assert fake.calls[0]["exclude_promoted"] is True

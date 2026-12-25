@@ -74,7 +74,7 @@ graph TD
         ModelPlugin["MarketplacePlugin"]
         ModelSkill["Skill (workspace_id=NULL)"]
         ModelLLM["LLMModel"]
-        ModelTool["ComposioApp (via composio_apps_cache)"]
+        ModelTool["ComposioAppCache (composio_apps_cache)"]
     end
 
     subgraph "Backend API Routers"

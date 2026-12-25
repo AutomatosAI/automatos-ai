@@ -21,7 +21,7 @@ export interface TaskCardProps {
   card: TaskCardData
 }
 
-const TERMINAL = new Set(['done', 'failed', 'cancelled'])
+const TERMINAL = new Set(['done', 'failed', 'cancelled', 'closed'])
 
 function elapsedLabel(startedAt?: string | null, completedAt?: string | null, now = Date.now()): string {
   if (!startedAt) return ''

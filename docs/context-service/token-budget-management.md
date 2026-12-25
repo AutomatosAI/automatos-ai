@@ -97,7 +97,6 @@ Token budgets are configured per mode in `DEFAULT_BUDGETS` `[orchestrator/module
 | `NL2SQL` | 128,000 | 2,048 | 2,000 | 123,952 |
 | `ROUTER` | 128,000 | 4,096 | 0 | 123,904 |
 | `ORCHESTRATOR_STAGE` | 128,000 | 4,096 | 0 | 123,904 |
-| `COORDINATOR` | 128,000 | 4,096 | 0 | 123,904 |
 | `PLANNING` | 128,000 | 4,096 | 0 | 123,904 |
 | `CHECK_IN` | 128,000 | 4,096 | 0 | 123,904 |
 
@@ -156,12 +155,11 @@ The framework categorizes context sections using a priority number per section (
 | **2** | `standing_rules` | The owner's standing rules | `StandingRulesSection` |
 | **2** | `task_context` | Current task description and metadata | `TaskContextSection` |
 | **2** | `onboarding` | Mission Zero workspace setup prompts | `OnboardingSection` |
-| **2** | `mission_context` | Mission goal, plan, and task statuses | `MissionContextSection` |
 | **2** | `playbook_context`| Recipe execution step data | `PlaybookContextSection` |
 | **2** | `planning_history`| Past failures for learning loop | `PlanningHistorySection` |
 | **2** | `datetime_context`| Current timestamp for temporal grounding | `DatetimeContextSection` |
 | **3** | `planning_knowledge`| Knowledge for planning (e.g., RAG) | `PlanningKnowledgeSection` |
-| **3** | `agent_roster` | Available agents with capabilities for the coordinator | `AgentRosterSection` |
+| **3** | `agent_roster` | Available agents with capabilities, for planning | `AgentRosterSection` |
 | **3** | `tools` | Tool choice and loading | `ToolsSection` |
 | **3** | `conversation` | Formatted chat history | `ConversationSection` |
 | **4** | `skills` | Skill instructions and tool usage guides | `SkillsSection` |

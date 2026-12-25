@@ -2,9 +2,6 @@
 /**
  * PRD-277 US-505 — the web app's own server code, in an image that carries no API address.
  *
- *   - The workflow stream route's GET reaches the API at BACKEND_INTERNAL_URL in enterprise, as its
- *     POST does (the browser-facing address is relative there, so there is nothing else to use);
- *     in local and saas it reads NEXT_PUBLIC_API_URL, as before.
  *   - /automatos-host.json tells the theme CLI where the API is: in enterprise the origin the request
  *     came in on (the API answers on the web app's own host), from its Host and X-Forwarded-Proto,
  *     never X-Forwarded-Host, with `Vary: Host, X-Forwarded-Proto`; a Host that is not a plain host
@@ -14,8 +11,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const EXECUTION = '42'  // execution ids are integers (#1664)
-const INTERNAL = 'http://api.internal.test:8000'
 const PUBLIC_API = 'https://api.example.test'
 
 /** The CLI's request as the handler reads it: its headers (Host set as a proxy passes it on). */
@@ -34,27 +29,6 @@ afterEach(() => {
   vi.doUnmock('@/lib/edition-name')
   vi.restoreAllMocks()
   vi.resetModules()
-})
-
-describe('the workflow stream route’s GET', () => {
-  async function streamedTo(enterprise: boolean): Promise<string> {
-    asEdition(enterprise)
-    vi.stubEnv('BACKEND_INTERNAL_URL', INTERNAL)
-    vi.stubEnv('NEXT_PUBLIC_API_URL', enterprise ? '' : PUBLIC_API)
-    const backend = vi.fn(async (_url: string, _init?: RequestInit) => new Response('', { status: 200 }))
-    vi.stubGlobal('fetch', backend)
-    const { GET } = await import('@/app/api/workflows/stream/route')
-    await GET(new Request(`https://automatos.example.test/api/workflows/stream?executionId=${EXECUTION}`) as never)
-    return backend.mock.calls[0][0]
-  }
-
-  it('calls BACKEND_INTERNAL_URL in enterprise', async () => {
-    expect(await streamedTo(true)).toBe(`${INTERNAL}/api/workflows/executions/${EXECUTION}/stream/aisdk`)
-  })
-
-  it('calls NEXT_PUBLIC_API_URL outside enterprise, as before', async () => {
-    expect(await streamedTo(false)).toBe(`${PUBLIC_API}/api/workflows/executions/${EXECUTION}/stream/aisdk`)
-  })
 })
 
 describe('/automatos-host.json in enterprise', () => {

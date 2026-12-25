@@ -30,18 +30,17 @@ Sources: [frontend/lib/api-client.ts:2-7]()
 
 ## Transport Module and Data Contracts
 
-`frontend/lib/api-client.ts` defines shared TypeScript contracts alongside the transport module. `ApiResponse<T>` describes an envelope with `data`, `success`, and optional message and error fields; `ApiError` describes an error with a message, HTTP status, and optional code. The excerpt also shows domain-specific response types, including `ActivationMetric` and `ApprovalGrant`. [frontend/lib/api-client.ts:40-52](), [frontend/lib/api-client.ts:66-75](), [frontend/lib/api-client.ts:207-240]()
+`frontend/lib/api-client.ts` defines shared TypeScript contracts alongside the transport module. `ApiResponse<T>` describes an envelope with `data`, `success`, and optional message and error fields; `ApiError` describes an error with a message, HTTP status, and optional code. The excerpt also shows domain-specific response types, including `ApprovalGrant`. [frontend/lib/api-client.ts:113-124](), [frontend/lib/api-client.ts:260-295]()
 
 | Contract | Fields visible in the excerpt | Source |
 |---|---|---|
-| `ApiResponse<T>` | `data`, `success`, optional `message` and `error` | [frontend/lib/api-client.ts:40-46]() |
-| `ApiError` | `message`, `status`, optional `code` | [frontend/lib/api-client.ts:47-52]() |
-| `ActivationMetric` | `activated`, `total_workspaces`, `rate`, `generated_at` | [frontend/lib/api-client.ts:67-75]() |
-| `ApprovalGrant` | Grant identity, workspace, subject, status, risk and approval fields, with optional details and owner information | [frontend/lib/api-client.ts:207-240]() |
+| `ApiResponse<T>` | `data`, `success`, optional `message` and `error` | [frontend/lib/api-client.ts:113-118]() |
+| `ApiError` | `message`, `status`, optional `code` | [frontend/lib/api-client.ts:120-124]() |
+| `ApprovalGrant` | Grant identity, workspace, subject, status, risk and approval fields, with optional details and owner information | [frontend/lib/api-client.ts:260-295]() |
 
-The file also notes an exception to assuming every request returns an `ApiResponse<T>` envelope: for the analytics endpoints discussed in its comment, the `request()` helper returns the parsed JSON body directly. That note is specific to those endpoints and does not establish the response shape for every client method. [frontend/lib/api-client.ts:67-69]()
+The file also notes an exception to assuming every request returns an `ApiResponse<T>` envelope: for the analytics endpoints discussed in its comment, the `request()` helper returns the parsed JSON body directly. That note is specific to those endpoints and does not establish the response shape for every client method. [frontend/lib/api-client.ts:126-128]()
 
-Sources: [frontend/lib/api-client.ts:40-52](), [frontend/lib/api-client.ts:67-75](), [frontend/lib/api-client.ts:207-240]()
+Sources: [frontend/lib/api-client.ts:113-128](), [frontend/lib/api-client.ts:260-295]()
 
 ---
 

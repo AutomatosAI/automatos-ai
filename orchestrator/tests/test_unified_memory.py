@@ -11,7 +11,6 @@ pulled in by modules/memory/__init__.py.
 """
 
 import importlib.util
-import inspect
 import json
 import math
 import pathlib
@@ -44,11 +43,9 @@ def _load(name: str, rel_path: str):
 # inside UnifiedMemoryService methods when loaded via importlib.
 _mock_config_obj = MagicMock()
 _mock_config_obj.MEMORY_SESSION_TTL_SECONDS = 86400
-_mock_config_obj.MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS = 3600
 _mock_config_obj.MEMORY_CACHE_TTL_SECONDS = 300
 _mock_config_obj.MEMORY_DECAY_RATE = 0.004  # PRD-154 S3: week-scale (was 0.1/hr)
 _mock_config_obj.MEMORY_DECAY_ARCHIVE_THRESHOLD = 0.3
-_mock_config_obj.MEMORY_DECAY_BATCH_SIZE = 100
 _mock_config_obj.MEMORY_PROMOTION_MIN_IMPORTANCE = 0.7
 _mock_config_obj.MEMORY_PROMOTION_HIGH_SIGNAL_TYPES = "user_fact,preference,procedure"
 _mock_config_obj.MEMORY_PROMOTION_HIGH_SIGNAL_MIN_IMPORTANCE = 0.5
@@ -119,6 +116,7 @@ def mock_durable():
         return_value=[{"id": "m1", "memory": "user likes dark mode", "score": 0.9}]
     )
     m.get_all = AsyncMock(return_value=[{"id": "m1", "memory": "user likes dark mode"}])
+    m.get_newest = AsyncMock(return_value=[{"id": "m1", "memory": "user likes dark mode"}])
     m.delete = AsyncMock(return_value=True)
     return m
 
@@ -129,8 +127,7 @@ def mock_redis_conn():
     conn.get.return_value = None
     conn.setex.return_value = True
     conn.delete.return_value = 1
-    conn.scan.return_value = (0, [])
-    conn.scan_iter.return_value = iter([])
+    conn.mget.return_value = [None, "version-1"]
     return conn
 
 
@@ -186,8 +183,9 @@ class TestMemoryNamespace:
         assert ns.cache_key(42, "abc") == "mem:cache:ws-1:42:abc"
         assert ns.cache_key(None, "abc") == "mem:cache:ws-1:global:abc"
 
-    def test_cache_pattern(self):
-        assert MemoryNamespace("ws-1").cache_pattern() == "mem:cache:ws-1:*"
+    def test_a_search_for_more_is_not_answered_by_a_search_for_fewer(self):
+        ns = MemoryNamespace("ws-1")
+        assert ns.cache_key(42, "abc", limit=5) != ns.cache_key(42, "abc", limit=8)
 
     def test_resolve_with_agent(self):
         assert MemoryNamespace("ws-1").resolve(42) == "mem:ws-1:agent:42"
@@ -317,7 +315,6 @@ class TestL3:
 
     @pytest.mark.asyncio
     async def test_search_cache_miss(self, service, mock_durable, mock_redis_conn):
-        mock_redis_conn.get.return_value = None
         results = await service.search_long_term(WS_ID, "dark mode")
         assert len(results) == 1
         mock_durable.search.assert_called_once()
@@ -325,7 +322,7 @@ class TestL3:
     @pytest.mark.asyncio
     async def test_search_cache_hit(self, service, mock_durable, mock_redis_conn):
         cached = [{"id": "c1", "memory": "cached", "score": 0.8}]
-        mock_redis_conn.get.return_value = json.dumps(cached)
+        mock_redis_conn.mget.return_value = [json.dumps({"version": "version-1", "rows": cached}), "version-1"]
 
         results = await service.search_long_term(WS_ID, "dark mode")
         assert results[0]["id"] == "c1"
@@ -333,13 +330,11 @@ class TestL3:
 
     @pytest.mark.asyncio
     async def test_search_agent_namespace(self, service, mock_durable, mock_redis_conn):
-        mock_redis_conn.get.return_value = None
         await service.search_long_term(WS_ID, "test", agent_id=AGENT_ID)
         assert mock_durable.search.call_args[1]["user_id"] == f"mem:{WS_ID}:agent:{AGENT_ID}"
 
     @pytest.mark.asyncio
     async def test_search_workspace_namespace(self, service, mock_durable, mock_redis_conn):
-        mock_redis_conn.get.return_value = None
         await service.search_long_term(WS_ID, "test")
         assert mock_durable.search.call_args[1]["user_id"] == f"mem:{WS_ID}"
 
@@ -358,22 +353,27 @@ class TestL3:
         )
 
     @pytest.mark.asyncio
-    async def test_recall_touches_each_short_term_result(self, service):
-        # touch_short_term had ZERO callers; recall must now bump access_count so
-        # the L2->L3 promotion threshold becomes reachable.
+    @pytest.mark.parametrize("recall", ["by text", "by time"])
+    async def test_a_recall_counts_all_its_short_term_rows_in_one_write(self, service, recall):
         rows = [{"id": "r1", "content": "a"}, {"id": "r2", "content": "b"}]
-        service._search_short_term_sync = lambda *a, **k: rows
+        service._search_short_term_sync = service._get_short_term_by_time_sync = lambda *a, **k: rows
         touched: list = []
+        service._touch_short_term_sync = lambda workspace_id, row_ids: touched.append((workspace_id, row_ids))
 
-        async def _fake_touch(memory_id):
-            touched.append(memory_id)
-            return True
-
-        service.touch_short_term = _fake_touch
-        out = await service.search_short_term(WS_ID, "anything")
+        now = datetime.now(timezone.utc)
+        out = await (service.search_short_term(WS_ID, "anything") if recall == "by text"
+                     else service.get_short_term_by_time(WS_ID, now - timedelta(days=1), now))
 
         assert out == rows
-        assert set(touched) == {"r1", "r2"}
+        assert touched == [(WS_ID, ["r1", "r2"])]
+
+    @pytest.mark.asyncio
+    async def test_a_recall_whose_count_fails_still_answers(self, service):
+        rows = [{"id": "r1", "content": "a"}]
+        service._search_short_term_sync = lambda *a, **k: rows
+        service._touch_short_term_sync = MagicMock(side_effect=RuntimeError("database down"))
+
+        assert await service.search_short_term(WS_ID, "anything") == rows
 
     @pytest.mark.asyncio
     async def test_store_failure(self, service, mock_durable):
@@ -383,7 +383,6 @@ class TestL3:
 
     @pytest.mark.asyncio
     async def test_search_failure(self, service, mock_durable, mock_redis_conn):
-        mock_redis_conn.get.return_value = None
         mock_durable.search.side_effect = Exception("boom")
         assert await service.search_long_term(WS_ID, "x") == []
 
@@ -391,7 +390,6 @@ class TestL3:
     async def test_a_failed_search_is_an_empty_list_that_says_it_failed(self, service, mock_durable, mock_redis_conn):
         """Recall is best effort, so a failed search stays an empty list; the memory tools ask
         ``read_failed`` so they never answer "0 results" for a search nobody could make."""
-        mock_redis_conn.get.return_value = None
         mock_durable.search.side_effect = Exception("boom")
 
         results = await service.search_long_term(WS_ID, "x")
@@ -400,7 +398,6 @@ class TestL3:
 
     @pytest.mark.asyncio
     async def test_a_search_that_finds_nothing_did_not_fail(self, service, mock_durable, mock_redis_conn):
-        mock_redis_conn.get.return_value = None
         mock_durable.search.return_value = []
 
         results = await service.search_long_term(WS_ID, "x")
@@ -453,7 +450,7 @@ class TestSleepTimeConsolidation:
             deleted.append(mid)
             return True
 
-        with patch.object(service, "get_all_memories", new_callable=AsyncMock) as mock_get, \
+        with patch.object(service, "get_newest_memories", new_callable=AsyncMock) as mock_get, \
              patch.object(service, "delete_memory", side_effect=_del):
             mock_get.return_value = mems
             result = await service.run_sleep_time_consolidation(workspace_id=WS_ID)
@@ -486,7 +483,7 @@ class TestSleepTimeConsolidation:
             {"id": "2", "memory": "InBuildUK is a UK smoke ventilation contractor.",
              "created_at": "2026-06-01", "metadata": {"importance": 0.4}},
         ]
-        with patch.object(service, "get_all_memories", new_callable=AsyncMock, return_value=mems), \
+        with patch.object(service, "get_newest_memories", new_callable=AsyncMock, return_value=mems), \
              patch.object(service, "delete_memory", new_callable=AsyncMock, return_value=True) as mock_del:
             result = await service.run_sleep_time_consolidation(workspace_id=WS_ID)
 
@@ -496,13 +493,13 @@ class TestSleepTimeConsolidation:
 
     @pytest.mark.asyncio
     async def test_one_failing_workspace_is_counted_and_the_rest_still_run(self, service):
-        async def _get(ws_id, limit=200):
+        async def _get(ws_id, limit, none_of):
             if ws_id == "broken":
                 raise RuntimeError("store down")
             return []
 
         with patch.object(service, "_get_active_workspace_ids_sync", return_value=["broken", WS_ID]), \
-             patch.object(service, "get_all_memories", side_effect=_get) as mock_get:
+             patch.object(service, "get_newest_memories", side_effect=_get) as mock_get:
             result = await service.run_sleep_time_consolidation()
 
         assert result == {"workspaces_processed": 2, "merged": 0, "superseded": 0, "errors": 1}
@@ -510,7 +507,7 @@ class TestSleepTimeConsolidation:
 
     @pytest.mark.asyncio
     async def test_empty_workspace_is_noop(self, service):
-        with patch.object(service, "get_all_memories", new_callable=AsyncMock) as mock_get, \
+        with patch.object(service, "get_newest_memories", new_callable=AsyncMock) as mock_get, \
              patch.object(service, "delete_memory", new_callable=AsyncMock) as mock_del:
             mock_get.return_value = []
             result = await service.run_sleep_time_consolidation(workspace_id=WS_ID)
@@ -691,7 +688,15 @@ class TestDailyLogs:
     async def test_get_all_daily_logs(self, service, mock_durable):
         results = await service.get_all_daily_logs(WS_ID)
         assert len(results) == 1
-        assert mock_durable.get_all.call_args[1]["user_id"] == f"mem:{WS_ID}:daily"
+        assert mock_durable.get_newest.call_args.args == (f"mem:{WS_ID}:daily", 50)
+        assert mock_durable.get_newest.call_args.kwargs == {"any_of": None}
+
+    @pytest.mark.asyncio
+    async def test_recent_daily_logs_are_asked_for_by_date(self, service, mock_durable):
+        await service.get_all_daily_logs(WS_ID, limit=10, days=2)
+        today = datetime.now(timezone.utc).date()
+        asked = mock_durable.get_newest.call_args.kwargs["any_of"]["metadata.date"]
+        assert asked[-1] == (today - timedelta(days=1)).isoformat() and len(asked) == 2
 
 
 # ===========================================================================

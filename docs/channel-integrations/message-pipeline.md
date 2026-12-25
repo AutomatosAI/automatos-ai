@@ -160,8 +160,8 @@ The normalized `RequestEnvelope` is passed to the `UniversalRouter` to determine
 
 The routing engine evaluates multiple tiers:
 - **Tier 0:** Explicit user overrides (if an agent ID is specified in the request context).
-- **Tier 1:** Routing cache lookup (`RoutingCache`) for fast workspace-scoped matches.
 - **Tier 2:** Rule-based matching and trigger subscriptions [orchestrator/api/workflow_recipes.py:52-60]().
+- **Tier 1:** Routing cache lookup (`RoutingCache`) for fast workspace-scoped matches.
 - **Tier 2.5:** Semantic similarity via vector embeddings against agent capabilities.
 - **Tier 3:** LLM-based classification when deterministic heuristics do not yield a confident match.
 

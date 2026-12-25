@@ -79,14 +79,16 @@ def _holds_no_caller_connection(
     and the query is run WITHOUT the caller's session: the source lookup then
     takes a short session of its own and closes it straight away, instead of
     re-opening the caller's transaction and keeping it for the whole query.
+    A caller whose reads have ended already (the executor ends them before a tool
+    runs) has no transaction open, so its session is left alone in the same way.
     """
     @functools.wraps(fn)
     async def wrapper(*, db_session: Optional[Any] = None, **kwargs: Any) -> Dict[str, Any]:
         released = False
         if db_session is not None:
-            from core.database.read_release import release_if_read_only
+            from core.database.read_release import has_no_transaction, release_if_read_only
 
-            released = release_if_read_only(db_session)
+            released = release_if_read_only(db_session) or has_no_transaction(db_session)
         # A caller that has written keeps its transaction (and its connection) either
         # way, and only it can see what it wrote (the owner's card, F301): pass it on.
         return await fn(db_session=None if released or db_session is None else db_session, **kwargs)
@@ -108,9 +110,9 @@ async def run_nl2sql(
     ``query_database``, ``smart_query_database`` and ``platform_query_data``
     (F077): one service, one resolver, one audit row.
 
-    ``method`` is ``"smart_query"`` (intelligent router) or ``"query_database"``
-    (direct). Resolution and execution are workspace-scoped end to end;
-    ``database_name`` may be a source's name or its id.
+    ``method`` is ``"smart_query"`` or ``"query_database"``, the service method
+    asked; both run the query and return its rows. Resolution and execution are
+    workspace-scoped end to end; ``database_name`` may be a source's name or its id.
 
     The answer is plain JSON (F299: the agent lane serialises it with a bare
     ``json.dumps``, which raised on money, kilos and dates) and carries the
@@ -301,7 +303,7 @@ async def execute_smart_database_tool(
     workspace_id: Optional[Any] = None,
     caller_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """``smart_query_database`` — intelligent NL→SQL/analysis router, workspace-scoped,
+    """``smart_query_database`` — NL→SQL that returns the query's rows, workspace-scoped,
     in-process (PRD-160 S1)."""
     return await run_nl2sql(
         method="smart_query",

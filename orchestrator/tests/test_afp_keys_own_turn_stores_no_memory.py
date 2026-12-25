@@ -93,47 +93,44 @@ def test_only_a_keys_turn_for_no_end_user_is_its_own(monkeypatch):
 
 def _turn_service(store, widget=False):
     from consumers.chatbot.service import StreamingChatService
-    from consumers.chatbot.streaming import get_streaming_handler
 
     svc = StreamingChatService.__new__(StreamingChatService)
-    svc.widget_mode, svc.streaming_handler = widget, get_streaming_handler()
-    svc._smart_chat = NS(store=store, orchestrator=NS(memory_manager=NS(_last_l3_facts_stored=1,
-                                                                         _last_tier="global")))
+    svc.widget_mode, svc._smart_chat = widget, NS(store=store)
     return svc
 
 
 async def _remembered(svc, lean):
     with end_user_turn(getattr(lean, "end_user", None)), keys_own_turn(lean):
-        return [chunk async for chunk in svc._remember_the_turn(ASKED, SAID, "chat-1", 9)]
+        await svc._remember_the_turn(ASKED, SAID, "chat-1", 9)
 
 
 @pytest.mark.asyncio
-async def test_a_keys_own_turn_distils_nothing_and_says_nothing_was_stored():
+async def test_a_keys_own_turn_distils_nothing():
     store = AsyncMock(return_value=True)
-    assert await _remembered(_turn_service(store), KEYS_OWN_REQUEST) == []
+    await _remembered(_turn_service(store), KEYS_OWN_REQUEST)
     store.assert_not_awaited()  # no distil: no model call, nothing written
 
 
 @pytest.mark.asyncio
 async def test_a_keys_turn_for_its_end_user_still_stores_as_theirs():
     store = AsyncMock(return_value=True)
-    frames = await _remembered(_turn_service(store), FOR_THE_LEARNER)
+    await _remembered(_turn_service(store), FOR_THE_LEARNER)
+    store.assert_awaited_once()
     assert store.await_args.kwargs["subject_id"] == "end_user:learner-7"
-    assert len(frames) == 1 and "memory-stored" in frames[0]
 
 
 @pytest.mark.asyncio
 async def test_a_persons_turn_with_a_lean_agent_still_stores():
     store = AsyncMock(return_value=True)
-    frames = await _remembered(_turn_service(store), PERSONS_LEAN_REQUEST)
+    await _remembered(_turn_service(store), PERSONS_LEAN_REQUEST)
+    store.assert_awaited_once()
     assert store.await_args.kwargs["subject_id"] == "user:9"
-    assert len(frames) == 1 and "memory-stored" in frames[0]
 
 
 @pytest.mark.asyncio
 async def test_a_widget_turn_still_stores_nothing():
     store = AsyncMock(return_value=True)
-    assert await _remembered(_turn_service(store, widget=True), NOTHING_ASKED) == []
+    await _remembered(_turn_service(store, widget=True), NOTHING_ASKED)
     store.assert_not_awaited()
 
 
@@ -169,8 +166,7 @@ def _orchestrator(service):
     from consumers.chatbot.smart_orchestrator import SmartChatOrchestrator
 
     manager = object.__new__(SmartMemoryManager)
-    manager._unified_service, manager._cache = service, {}
-    manager._last_tier, manager._last_l3_facts_stored = None, 0
+    manager._unified_service = service
     manager._distill_durable_facts = AsyncMock(return_value=[
         {"fact": "The learner is revising photosynthesis for an exam.", "type": DEFAULT_FACT_TYPE, "importance": 0.7}])
     manager._get_store_max_chars = lambda: 6000
@@ -203,18 +199,15 @@ async def _post_response(service, lean):
     """``StreamingChatService._post_response`` on the plane, for the turn ``lean`` names."""
     from consumers.chatbot.integration import SmartChatIntegration
     from consumers.chatbot.service import StreamingChatService
-    from consumers.chatbot.streaming import get_streaming_handler
 
     svc = StreamingChatService.__new__(StreamingChatService)
-    svc.widget_mode, svc.streaming_handler = False, get_streaming_handler()
+    svc.widget_mode = False
     svc._smart_chat = SmartChatIntegration.__new__(SmartChatIntegration)
     svc._smart_chat.orchestrator = _orchestrator(service)
     svc.db = NS(query=lambda *a: NS(filter=lambda *a: NS(first=lambda: None)))  # no agent row to count on
     with end_user_turn(getattr(lean, "end_user", None)), keys_own_turn(lean):
-        frames = [c async for c in svc._post_response(ASKED, SAID, "chat-1", NS(), 42, NS(usage=None),
-                                                      user_id=9)]
+        await svc._post_response(ASKED, SAID, "chat-1", NS(), 42, NS(usage=None), user_id=9)
         await _settled()
-    return frames
 
 
 @pytest.mark.asyncio
@@ -222,8 +215,7 @@ async def test_everything_after_a_keys_own_reply_writes_no_memory():
     """The guard: the whole post-response path of a key's own turn, through the real memory plane, makes
     no write. A new write added to that path reaches one of these exits, and fails this test unless held."""
     _store, service, written = _memory_plane()
-    assert await _post_response(service, KEYS_OWN_REQUEST) == [] and written == []
-    await _settled()
+    await _post_response(service, KEYS_OWN_REQUEST)
     assert written == []
 
 
@@ -237,8 +229,8 @@ async def test_a_persons_turn_writes_every_layer_as_before():
 
 @pytest.mark.asyncio
 async def test_a_write_made_during_a_keys_own_turn_is_not_made(monkeypatch):
-    """A tool's outcome, the context guard's flush, a flywheel ingest: each is made during the turn, not
-    after it, through a held write. Each answers as when it stores nothing."""
+    """A tool's outcome, a flywheel ingest: each is made during the turn, not after it,
+    through a held write. Each answers as when it stores nothing."""
     from modules.memory.tool_outcome_capture import write_tool_outcome
     from services import knowledge_flywheel
 

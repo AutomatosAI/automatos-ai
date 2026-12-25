@@ -14,7 +14,7 @@ This is the "brain" that decides HOW to respond, not just WHAT to respond.
 import re
 import logging
 from enum import Enum
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -497,26 +497,6 @@ class SmartIntentClassifier:
         sentences = query.split('.')
 
         return verb_count >= 2 or (len(sentences) >= 3 and len(query) > 150)
-
-    def should_use_tools(self, query: str) -> Tuple[bool, str]:
-        """
-        Quick check: should we even consider tools for this query?
-
-        Returns:
-            (should_use_tools, reason)
-        """
-        result = self.classify(query)
-        return (result.requires_tools, result.reasoning)
-
-    def get_tool_hint(self, query: str) -> Optional[str]:
-        """
-        Get a hint about which tool category might be needed.
-        Used to filter available tools before sending to LLM.
-        """
-        result = self.classify(query)
-        if result.suggested_tools:
-            return result.suggested_tools[0]
-        return None
 
 
 # Module-level singleton

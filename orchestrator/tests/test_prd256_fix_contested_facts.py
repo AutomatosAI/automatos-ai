@@ -153,6 +153,16 @@ def test_score_ties_fall_to_the_document_never_to_arrival():
     assert cf.in_score_order([first, second]) == cf.in_score_order([second, first]) == [second, first]
 
 
+def test_the_searchs_own_order_stands_over_similarity():
+    def placed(name, doc_id, similarity, place):
+        passage = _passage(name, doc_id, None, similarity=similarity)
+        return {**passage, "metadata": {cf.PLACE_KEY: place}}
+
+    best, second, keyword = placed("best.md", 1, 0.51, 0), placed("second.md", 2, 0.7, 1), placed("keyword.md", 3, 1.0, 2)
+    got = cf.dated_for_agent(None, {"success": True, "results": [keyword, second, best]}, None)
+    assert [p["document_id"] for p in got["results"]] == [1, 2, 3]
+
+
 # ---------------------------------------------------------------------------
 # A passage's date: its name's, else its upload's, read in the workspace
 # ---------------------------------------------------------------------------
@@ -204,6 +214,23 @@ def test_platform_search_documents_lists_newest_first(monkeypatch):
     got = asyncio.run(cf.dates_and_ranks("results")(handler)(Session(), uuid4(), {"query": "dispatch day"}))
     assert [p["document_id"] for p in got["results"]] == [30, 3]
     assert [p["metadata"][cf.STANDING_KEY] for p in got["results"]] == [cf.NEWEST, cf.OLDER]
+
+
+def test_platform_search_documents_keeps_the_searchs_order_between_documents_of_one_day(monkeypatch):
+    from modules.rag import service as rag_service
+    from modules.tools.discovery.handlers_documents import search_documents
+
+    monkeypatch.setattr(cf, "document_dates", lambda db, ws, ids: {1: "2026-09-02", 2: "2026-09-02", 3: "2026-10-11"})
+    chunks = [{"document_id": doc_id, "source_file": f"{doc_id}.md", "content": "Monday", "similarity": similarity}
+              for doc_id, similarity in ((1, 0.51), (2, 0.70), (3, 0.40))]        # the reranker's order
+
+    class _Rag:
+        async def retrieve(self, **_kwargs):
+            return NS(chunks=chunks, sources=[])
+
+    monkeypatch.setattr(rag_service, "RAGService", _Rag)
+    got = asyncio.run(search_documents(Session(), uuid4(), {"query": "dispatch day"}))
+    assert [(p["document_id"], p["score"]) for p in got["results"]] == [(3, 0.4), (1, 0.51), (2, 0.7)]
 
 
 def test_the_model_s_own_search_is_dated_after_the_agents_writing_is_left_out(monkeypatch):

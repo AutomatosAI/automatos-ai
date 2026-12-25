@@ -4,7 +4,8 @@ One place covers a route, an agent's tool and a background job alike, so a chang
 without its row (D2) and nobody has to remember to write one. Three ways of writing reach the tables:
 
 * objects saved by a session, seen as the session flushes (:func:`_note_flushed`);
-* an ORM ``update()`` or ``delete()`` of many rows (:func:`_bulk`), compared before and after;
+* an ORM ``update()`` or ``delete()`` of many rows (:func:`_bulk`), compared before and after, unless it
+  sets only columns no row speaks of;
 * SQL written as text, which no event can read. Its caller wraps it in :func:`changes_to`, which compares
   the rows the same way, or names the row it just inserted (:func:`record_new`).
   ``tests/test_prd313_w1_capture_guard.py`` fails when one does neither.
@@ -430,6 +431,25 @@ def _touched(state: ORMExecuteState, table: Table) -> Any:
     return where if where is not None else true()
 
 
+def _column_name(table: Table, key: Any) -> Optional[str]:
+    """The database's name of the column an update sets, or None when ``key`` names none of ``table``'s."""
+    column = table.c.get(key) if isinstance(key, str) else key
+    return getattr(column, "name", None)
+
+
+def _sets_only_quiet(state: ORMExecuteState, table: Table, watched: Watched) -> bool:
+    """Whether an update sets nothing the log records, such as a counter: its rows need no reading. False
+    when a column it names cannot be told, or is the row's key or its workspace."""
+    if not state.is_update:
+        return False
+    statement, given = state.statement, state.parameters or {}
+    keys = [*(statement._values or ()), *(key for key, _ in statement._ordered_values or ())]
+    for values in given if isinstance(given, (list, tuple)) else [given]:
+        keys.extend(values)
+    unrecorded_columns = (watched.quiet | STAMPS) - {WORKSPACE, *watched.key}
+    return bool(keys) and all(_column_name(table, key) in unrecorded_columns for key in keys)
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _bulk(state: ORMExecuteState) -> Any:
     """An ``update()`` or ``delete()`` of a watched table: the rows it is about to touch are read and locked,
@@ -439,6 +459,8 @@ def _bulk(state: ORMExecuteState) -> Any:
     table = getattr(state.statement, "table", None)
     watched = WATCHED.get(getattr(table, "name", ""))
     if watched is None or table.name in state.session.info.get(_COMPARING, ()) or not log_is_here(state.session):
+        return None
+    if _sets_only_quiet(state, table, watched):
         return None
     before = _rows(state.session, table, _touched(state, table), lock=True)
     result = state.invoke_statement()

@@ -34,6 +34,9 @@ class _Db:
     def commit(self):
         pass
 
+    def rollback(self):
+        self.ran.append(("ROLLBACK", {}))
+
     def close(self):
         self.closed = True
 
@@ -72,6 +75,8 @@ def test_a_failed_run_stores_a_fixed_sentence_not_the_exceptions_text(monkeypatc
 
     asyncio.run(service.ScheduledTaskService.execute_task(7))
 
+    # A failed statement leaves the transaction refusing every other one, so it ends first.
+    assert [statement for statement, _params in db.ran][-2] == "ROLLBACK"
     stored = [params for statement, params in db.ran if "SET last_error = :error" in statement]
     assert stored == [{"id": 7, "error": RUN_FAILED}]
     assert DETAIL not in RUN_FAILED and db.closed

@@ -382,6 +382,47 @@ def test_a_warned_version_is_listed_with_its_reason(api):
     assert _install(api, packageId=play.id).status_code == 201
 
 
+def _statements(api, path):
+    """The SQL one GET of ``path`` runs, with nothing loaded before it."""
+    api.db.expunge_all()
+    engine, ran = api.db.get_bind(), []
+
+    def note(_conn, _cursor, statement, *_rest):
+        ran.append(" ".join(statement.split()))
+
+    sa.event.listen(engine, "before_cursor_execute", note)
+    try:
+        assert api.client.get(path).status_code == 200
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", note)
+    return ran
+
+
+@pytest.mark.parametrize("path", ["/api/marketplace/themes", f"/api/marketplace/themes/{PLAY_LISTING}"])
+def test_more_versions_run_no_more_queries_and_no_scan_report_is_read(api, path):
+    _package(api.db, "1.0.0")
+    one = _statements(api, path)
+    for version in ("1.1.0", "1.2.0", "1.3.0"):
+        _package(api.db, version)
+    four = _statements(api, path)
+    assert len(four) == len(one)
+    assert not [statement for statement in four if "scan_report" in statement]
+
+
+def test_the_revocations_are_read_once_for_the_whole_list(api):
+    _package(api.db)
+    _package(api.db, "1.1.0")
+    _package(api.db, theme_id="acme/pen")
+    api.db.add(ThemeRevocation(theme_id=PLAY, version_range="1.1.0", level="disable", reason="Withdrawn."))
+    api.db.add(ThemeRevocation(theme_id="acme/pen", level="warn", reason="Known to flicker."))
+    api.db.commit()
+    listed = _listings(api)
+    assert (listed[PLAY_LISTING]["version"], listed[PLAY_LISTING]["revoked"]) == ("1.0.0", None)
+    assert listed["acme.pen"]["revoked"] == {"level": "warn", "reason": "Known to flicker."}
+    reads = [ran for ran in _statements(api, "/api/marketplace/themes") if "FROM theme_revocations" in ran]
+    assert len(reads) == 1
+
+
 # ---------------------------------------------------------------------------
 # The detail and the versions map
 # ---------------------------------------------------------------------------

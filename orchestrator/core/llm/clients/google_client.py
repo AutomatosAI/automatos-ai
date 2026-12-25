@@ -20,12 +20,6 @@ from .base import BaseLLMProvider, LLMResponse, request_max_tokens, run_blocking
 from .image_blocks import decoded_image
 from core.llm.no_key import no_key_sentence
 
-try:
-    from google import genai
-    from google.genai import types
-except ImportError:
-    genai = types = None
-
 logger = logging.getLogger(__name__)
 
 # Gemini's turn roles; a tool turn has no Gemini equivalent here and is left out, as before.
@@ -41,9 +35,21 @@ _FINISH_REASONS = {
 _GEMINI_IMAGES = frozenset({"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"})
 
 
+def _sdk() -> Tuple[Any, Any]:
+    """The Google SDK and its types. Imported at the first Gemini use, not when the server starts: it
+    is large, and an install that never calls Gemini need not load it."""
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError as exc:
+        raise ImportError("Google Gen AI package not installed. Run: pip install google-genai") from exc
+    return genai, types
+
+
 def gemini_client(api_key: str, timeout_seconds: Optional[float] = None) -> Any:
     """A Gemini API client of its own for ``api_key``: never the process-wide key the old
     SDK kept, and never Vertex AI, whatever GOOGLE_GENAI_USE_VERTEXAI says."""
+    genai, types = _sdk()
     options = types.HttpOptions(timeout=int(timeout_seconds * 1000)) if timeout_seconds else None
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
 
@@ -68,11 +74,12 @@ def _image_part(block: Dict[str, Any]) -> Optional[Any]:
     if media_type not in _GEMINI_IMAGES:
         logger.warning("[gemini] an image of type %r has no Gemini form; left out", media_type)
         return None
-    return types.Part.from_bytes(data=data, mime_type=media_type)
+    return _sdk()[1].Part.from_bytes(data=data, mime_type=media_type)
 
 
 def _parts(content: Any) -> List[Any]:
     """A message's content as Gemini parts: its text, and its images as inline bytes."""
+    _, types = _sdk()
     if not isinstance(content, list):
         text = "" if content is None else str(content)
         return [types.Part(text=text)] if text else []
@@ -94,6 +101,7 @@ def gemini_request(messages: List[Dict[str, Any]]) -> Tuple[List[Any], Optional[
     ``model`` contents, with their text and images; tool turns and empty turns are left
     out. Gemini needs a turn to answer, so a request of system messages alone sends them
     as the user's turn."""
+    _, types = _sdk()
     instruction = "\n\n".join(text for text in (_text(m.get("content")) for m in messages
                                                  if m.get("role") == "system") if text) or None
     turns = [(_ROLES[m.get("role", "user")], _parts(m.get("content")))
@@ -140,9 +148,6 @@ class GoogleProvider(BaseLLMProvider):
     """Google Gemini provider implementation"""
 
     def _initialize_client(self):
-        if genai is None:
-            raise ImportError("Google Gen AI package not installed. Run: pip install google-genai")
-
         api_key = self.config.api_key or config.GOOGLE_API_KEY
 
         # BOOTSTRAP STRATEGY: Don't require key at initialization
@@ -160,7 +165,7 @@ class GoogleProvider(BaseLLMProvider):
     def _generate(self, messages: List[Dict[str, Any]]) -> LLMResponse:
         """One Gemini call. Runs in the caller's thread, or the executor's (run_blocking)."""
         contents, instruction = gemini_request(messages)
-        settings = types.GenerateContentConfig(
+        settings = _sdk()[1].GenerateContentConfig(
             system_instruction=instruction,
             temperature=self.config.temperature,
             max_output_tokens=request_max_tokens(self.config),

@@ -82,13 +82,16 @@
 #   override; orchestrator/tests/test_prd262_self_host_docs.py holds it to this file.
 # =============================================================================
 
+# Every container's log is capped: Docker's default driver keeps all of it, and a full
+# disk stops Postgres. Another driver goes in a compose override file.
+x-logging: &logging {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
 services:
-  # ===========================================================================
   # PostgreSQL Database with pgvector
-  # ===========================================================================
   postgres:
     image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     container_name: automatos_postgres
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
@@ -113,12 +116,11 @@ services:
       start_interval: 1s
     networks: [automatos]
 
-  # ===========================================================================
   # Redis Cache & Session Store
-  # ===========================================================================
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: automatos_redis
+    logging: *logging
     restart: unless-stopped
     # PRD-70 FIX-05: Disable dangerous Redis commands to prevent data wipe if exposed.
     # Note: CONFIG rename breaks redis-cli CONFIG commands — acceptable for production.
@@ -147,9 +149,7 @@ services:
       start_interval: 1s
     networks: [automatos]
 
-  # ===========================================================================
   # minio-volume-owner — hands MinIO's volume to MinIO's own user (PRD-262 US-041)
-  # ===========================================================================
   # MinIO runs as its image's user, uid 65532, not root. A minio_data volume that
   # the official minio/minio image (or this stack, before US-041) wrote as root
   # would refuse it. This one-shot re-owns such a volume to 65532:65532 once,
@@ -163,10 +163,10 @@ services:
   # busybox has stat and chown: root, with no network and only the capabilities
   # chown needs. Its image stays equal to redis's (a test holds them together).
   # $$ is a literal $ to compose, which would otherwise read $owner as a variable.
-  # ===========================================================================
   minio-volume-owner:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: automatos_minio_volume_owner
+    logging: *logging
     restart: "no"
     user: "0:0"
     network_mode: none
@@ -192,14 +192,11 @@ services:
         fi
         echo "minio-volume-owner: /data was owned by $$owner; re-owned it to 65532:65532, the user MinIO runs as (PRD-262 US-041)"
 
-  # ===========================================================================
   # MinIO — local S3-compatible object store (PRD-176 F089)
-  # ===========================================================================
   # Gives the knowledge flywheel a durable local object store so generated
   # outputs persist instead of fail-softing to None on ephemeral disk. The
   # backend talks to it through the existing S3 seam via S3_ENDPOINT_URL.
   # Prod is unchanged (real AWS S3, S3_ENDPOINT_URL unset).
-  # ===========================================================================
   minio:
     # MinIO no longer publishes free images: quay.io/minio/minio and Docker Hub's
     # minio/minio both refuse anonymous pulls (401) since 2026-09, which broke
@@ -208,6 +205,7 @@ services:
     # and Dependabot moves the digest weekly (.github/dependabot.yml, PRD-262).
     image: cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
     container_name: automatos_minio
+    logging: *logging
     restart: unless-stopped
     # No user: key. MinIO runs as the image's own user, uid 65532, never root
     # (PRD-262 US-041); minio-volume-owner, above, re-owns a volume root wrote first.
@@ -239,15 +237,14 @@ services:
   # use for every bucket against any S3-compatible endpoint, so the one-shot mc
   # container was an extra 82 MB image doing work the app now does itself.)
 
-  # ===========================================================================
   # Qdrant — durable (L3) + field memory, in the default stack. envs/api.defaults
   # sets QDRANT_URL=http://qdrant:6333; envs/api.local can point it elsewhere or,
   # empty, turn memory off. Writing a memory needs an embeddings key (self-hosting.md
   # §3). Prod is unchanged (hosted Qdrant via its own QDRANT_URL).
-  # ===========================================================================
   qdrant:
     image: qdrant/qdrant:latest@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
     container_name: automatos_qdrant
+    logging: *logging
     restart: unless-stopped
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${QDRANT_PORT:-6333}:6333"
@@ -272,7 +269,11 @@ services:
       # and mounts the source, the entrypoint and the healthcheck.
       target: production
     container_name: automatos_backend
+    logging: *logging
     restart: unless-stopped
+    # A stopping backend gives open requests 5 s, its running jobs 4.5 s and the queued tool signals 5 s.
+    # Docker's own limit is 10 s; past this one it kills the backend.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -461,12 +462,9 @@ services:
       start_interval: 1s
     networks: [automatos]
 
-  # ===========================================================================
   # Frontend (Next.js)
-  # ===========================================================================
   # Note: For active frontend development, you can run locally instead:
   #   cd frontend && npm install && npm run dev
-  # ===========================================================================
   frontend:
     # The image CI publishes (PRD-262 US-036). It inlines images.yml's build args
     # (the local edition, localhost:8000 and localhost:9000); `make up` builds the
@@ -490,6 +488,7 @@ services:
       labels:
         org.opencontainers.image.revision: ${AUTOMATOS_REVISION:-unknown}
     container_name: automatos_frontend
+    logging: *logging
     restart: unless-stopped
     depends_on:
       backend:
@@ -515,9 +514,7 @@ services:
       - "${WEB_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${FRONTEND_PORT:-3000}:3000"
     networks: [automatos]
 
-  # ===========================================================================
   # Workspace Worker — the Code Canvas runtime (PRD-56 Phase 2 · PRD-170 · PRD-233 S1)
-  # ===========================================================================
   # Runs in the DEFAULT profile: agents act on files that live on YOUR machine.
   # The host directory ${AUTOMATOS_WORKSPACE_DIR:-./workspaces} is bind-mounted
   # as the local workspace's root, /workspaces/<DEFAULT_WORKSPACE_ID> (created
@@ -528,7 +525,6 @@ services:
   # AUTOMATOS_WORKSPACE_DIR in .env is the ONE dial that widens host access.
   # The backend reaches this service over the compose network at
   # WORKER_INTERNAL_URL (envs/api.defaults).
-  # ===========================================================================
   workspace-worker:
     # The image CI publishes (PRD-262 US-036), pulled before anything is built.
     image: ghcr.io/automatosai/automatos-workspace-worker:${AUTOMATOS_IMAGE_TAG:-edge}
@@ -542,7 +538,11 @@ services:
       labels:
         org.opencontainers.image.revision: ${AUTOMATOS_REVISION:-unknown}
     container_name: automatos_workspace_worker
+    logging: *logging
     restart: unless-stopped
+    # A stopping worker finishes the tasks and requests it runs, a clone among them, then exits.
+    # Docker's own limit is 10 s; past this one it kills the worker with whatever still runs.
+    stop_grace_period: 1m
     # PRD-280 US-201: the image starts as uid 1000; compose starts it as root on purpose. The
     # entrypoint then takes your deliverables folder's owner when uid 1000 cannot write it (a
     # Linux host whose user is another uid) and re-owns the volume, before it drops to the
@@ -630,20 +630,18 @@ services:
       start_interval: 1s
     networks: [automatos]
 
-  # ===========================================================================
   # media-render — the Socials renderer (PRD-251 D3). Add with: --profile media
-  # ===========================================================================
   # Turns a template, the brand kit, the Kokoro voice and the music into a
   # finished MP4 or PNG. It assembles; it never generates. The backend reaches
   # it at SOCIALS_RENDER_URL (envs/api.defaults); its port stays inside the
   # compose network. The image carries Chromium, ffmpeg, Hyperframes and Kokoro,
   # so it is the heaviest image in the stack (docs/getting-started/self-hosting.md).
-  # ===========================================================================
   media-render:
     build:
       context: ./services/media-render
       dockerfile: Dockerfile
     container_name: automatos_media_render
+    logging: *logging
     restart: unless-stopped
     profiles: ["media"]
     environment:
@@ -689,6 +687,7 @@ services:
     build:
       context: ./services/voice-tts
     container_name: automatos_voice_tts
+    logging: *logging
     restart: unless-stopped
     profiles: ["voice"]
     environment:
@@ -712,6 +711,7 @@ services:
   sandbox-runner:
     build: {context: ./services/sandbox-runner, dockerfile: Dockerfile}
     container_name: automatos_sandbox_runner
+    logging: *logging
     restart: unless-stopped
     profiles: ["sandbox"]
     group_add: ["${SANDBOX_DOCKER_GID:-0}"]
@@ -735,13 +735,12 @@ services:
     deploy: {resources: {limits: {cpus: '0.5', memory: 256M}}}
     networks: [automatos]
 
-  # ===========================================================================
   # ADMIN TOOLS PROFILE - Add with: --profile all
-  # ===========================================================================
   
   adminer:
     image: adminer:latest@sha256:037125c2bc4836b4917d4fd08a16f817eac2848778c4e9aab87a8340aef08dfd
     container_name: automatos_adminer
+    logging: *logging
     restart: unless-stopped
     profiles: ["all"]
     depends_on:
@@ -753,15 +752,14 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${ADMINER_PORT:-8080}:8080"
     networks: [automatos]
 
-  # ===========================================================================
   # SearXNG - self-hosted web search for agents (PRD-240 S5). No key.
   # Add with: docker compose --profile search up -d
   # then SEARXNG_URL=http://searxng:8080 in .env (the backend resolves it as
   # the third search backend after OpenRouter and Composio).
-  # ===========================================================================
   searxng:
     image: docker.io/searxng/searxng:latest@sha256:8bdd9aa136b2dc3b9332cf24714fa34a375b8a1949a1201ec900c24d7378596e
     container_name: automatos_searxng
+    logging: *logging
     restart: unless-stopped
     profiles: ["search"]
     environment:

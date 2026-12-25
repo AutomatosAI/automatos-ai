@@ -9,7 +9,6 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
-import { useUser } from '@/lib/auth-hooks'
 import {
   LayoutGrid,
   List as ListIcon,
@@ -32,6 +31,7 @@ import {
 import { ErrorState } from '@/components/shared/error-state'
 import { toast } from 'sonner'
 
+import { inPlaybookScope, usePlaybookReader, type PlaybookScope, type ScopedPlaybook } from '../playbook-scope'
 import { StatusHead } from './status-head'
 import { PlaybookCard, type PlaybookLike } from './playbook-card'
 import { PlaybookActions, type PlaybookActionHandlers } from './playbook-actions'
@@ -47,7 +47,6 @@ const PlaybookDialogs = dynamic(
 )
 
 type View = 'grid' | 'list'
-type Scope = 'all' | 'mine' | 'workspace' | 'imported'
 type Sort = 'most_run' | 'recent' | 'success'
 
 /**
@@ -104,7 +103,6 @@ interface PlaybooksBodyProps {
 
 export function PlaybooksBody({ limit = 100, hideFeatured = false, onCreate }: PlaybooksBodyProps) {
   const router = useRouter()
-  const { user } = useUser()
 
   // The List view is a seven-column `act-table` — desktop-only, like the
   // Command Centre's activity table. On a phone it is not offered and a
@@ -112,59 +110,28 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false, onCreate }: P
   const isPhone = useIsMobile()
   const [preferred, setPreferred] = useState<View>('grid')
   const view: View = isPhone && preferred === 'list' ? 'grid' : preferred
-  const [scope, setScope] = useState<Scope>('all')
+  const [scope, setScope] = useState<PlaybookScope>('all')
   const [sort, setSort] = useState<Sort>('most_run')
   const [search, setSearch] = useState('')
 
   const { data, isLoading, isError, refetch } = useWorkflowPlaybooks({ limit })
   const all = (data as { items?: PlaybookLike[] } | undefined)?.items ?? []
 
-  // Identify the current user against the playbook `created_by` field
-  // (set server-side to email or "system"). Same approach as missions-body.
-  const userKey = user?.primaryEmailAddress?.emailAddress || user?.id || ''
-  const userIdNum = user?.id ? Number(user.id) : NaN
-
-  type RawPlaybook = PlaybookLike & {
-    created_by?: string
-    created_by_user_id?: number | null
-    workspace_id?: string | null
-    cloned_from_id?: number | null
-    owner_type?: string
-    is_marketplace_item?: boolean
-  }
-
-  const isMine = (p: RawPlaybook): boolean => {
-    if (!userKey && Number.isNaN(userIdNum)) return false
-    if (p.created_by && userKey && p.created_by === userKey) return true
-    if (p.created_by_user_id != null && !Number.isNaN(userIdNum)
-        && p.created_by_user_id === userIdNum) return true
-    return false
-  }
-
-  const isImported = (p: RawPlaybook): boolean =>
-    (p.cloned_from_id != null) ||
-    p.owner_type === 'marketplace' ||
-    p.is_marketplace_item === true
-
-  const isWorkspace = (p: RawPlaybook): boolean =>
-    p.workspace_id != null && !isMine(p) && !isImported(p)
+  type RawPlaybook = PlaybookLike & ScopedPlaybook
+  const reader = usePlaybookReader()
 
   const counts = useMemo(() => {
     const list = all as RawPlaybook[]
     return {
       all: list.length,
-      mine: list.filter(isMine).length,
-      workspace: list.filter(isWorkspace).length,
-      imported: list.filter(isImported).length,
+      mine: list.filter((p) => inPlaybookScope(p, 'mine', reader)).length,
+      workspace: list.filter((p) => inPlaybookScope(p, 'workspace', reader)).length,
+      imported: list.filter((p) => inPlaybookScope(p, 'imported', reader)).length,
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, userKey, userIdNum])
+  }, [all, reader])
 
   const filtered = useMemo(() => {
-    let list = all as RawPlaybook[]
-    if (scope === 'mine') list = list.filter(isMine)
-    else if (scope === 'workspace') list = list.filter(isWorkspace)
-    else if (scope === 'imported') list = list.filter(isImported)
+    let list = (all as RawPlaybook[]).filter((p) => inPlaybookScope(p, scope, reader))
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       list = list.filter(
@@ -186,8 +153,7 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false, onCreate }: P
       return (b.use_count ?? 0) - (a.use_count ?? 0)
     })
     return sorted
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, scope, sort, search, userKey, userIdNum])
+  }, [all, scope, sort, search, reader])
 
   const featured = useMemo(() => all.filter((p) => p.is_featured).slice(0, 5), [all])
   const totalRuns = all.reduce((acc, p) => acc + (p.use_count ?? 0), 0)
@@ -226,7 +192,7 @@ export function PlaybooksBody({ limit = 100, hideFeatured = false, onCreate }: P
               { k: 'mine', l: 'Mine', c: counts.mine },
               { k: 'workspace', l: 'Workspace', c: counts.workspace },
               { k: 'imported', l: 'Imported', c: counts.imported },
-            ] as { k: Scope; l: string; c: number }[]
+            ] as { k: PlaybookScope; l: string; c: number }[]
           ).map((s) => (
             <button
               key={s.k}

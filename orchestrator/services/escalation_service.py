@@ -1,9 +1,9 @@
 """
-Escalation Service -- auto-escalate blocked and repeatedly-stalled tasks.
+Escalation Service -- hand stuck work to a person.
 
 Creates board tasks for human attention when:
 - A board task has been blocked > 24 hours
-- A task has stalled repeatedly (2+ stalls)
+- The watcher gives up on what it watches
 
 (Budget-paused missions are surfaced by the coordinator's
 ``mission_budget_paused`` notification -- PRD-204 S4 -- not by a board card.)
@@ -16,7 +16,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from core.models.core import BoardTask
-from services.ticket_numbers import ticket_label, ticket_label_for  # PRD-252 R4
+from services.ticket_numbers import ticket_label  # PRD-252 R4
 
 logger = logging.getLogger(__name__)
 
@@ -114,10 +114,8 @@ def escalate_watch(
 ) -> Optional[BoardTask]:
     """PRD-204 S8: hand a watch to a human via a board card.
 
-    A watch-flavoured SIBLING of ``escalate_stalled_task`` -- deliberately
-    NOT an overload of the stall semantics (different tags, different copy,
-    different dedupe key). One open escalation card per watch; the
-    ``watch_escalation`` notification is dispatched by the caller
+    One open escalation card per watch, found again by its ``watch:<id>`` tag.
+    The ``watch_escalation`` notification is dispatched by the caller
     (watch_actions), not here -- this module stays sync + DB-only.
     """
     watch_id = str(getattr(watch, "id", ""))
@@ -166,61 +164,5 @@ def escalate_watch(
         watch_id,
         workspace_id,
         reason,
-    )
-    return escalation
-
-
-def escalate_stalled_task(
-    db: Session,
-    workspace_id,
-    task_id: int,
-    task_title: str,
-    stall_count: int,
-    agent_name: str = "Unknown",
-) -> Optional[BoardTask]:
-    """
-    Escalate a task that has stalled repeatedly (2+ times).
-    Creates a high-priority inbox task for human review.
-    """
-    if stall_count < 2:
-        return None
-
-    # Check for existing escalation
-    existing = (
-        db.query(BoardTask.id)
-        .filter(
-            BoardTask.workspace_id == workspace_id,
-            BoardTask.tags.contains(["escalation", f"stalled:{task_id}"]),
-            BoardTask.status.notin_(["done"]),
-        )
-        .first()
-    )
-    if existing:
-        return None
-
-    escalation = BoardTask(
-        workspace_id=workspace_id,
-        title=f"Repeated stall: '{task_title[:100]}' ({stall_count}x)",
-        description=(
-            f"{ticket_label_for(db, workspace_id, task_id, capital=True)} has stalled {stall_count} times.\n\n"
-            f"**Agent:** {agent_name}\n"
-            f"**Task:** {task_title}\n\n"
-            f"Consider reassigning to a different agent or investigating the root cause."
-        ),
-        status="inbox",
-        priority="high",
-        review_mode="human",
-        created_by_type="system",
-        created_by_id="escalation_service",
-        tags=["escalation", f"stalled:{task_id}"],
-    )
-    db.add(escalation)
-    db.flush()
-
-    logger.warning(
-        "Created stall escalation for task %d (stalled %dx) in workspace %s",
-        task_id,
-        stall_count,
-        workspace_id,
     )
     return escalation

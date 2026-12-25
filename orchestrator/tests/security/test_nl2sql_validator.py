@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 # Import validator directly to avoid pulling in the full nl2sql service
-# which requires sqlparse and other heavy deps not needed for unit tests.
+# which requires heavy deps not needed for unit tests.
 _validator_path = Path(__file__).resolve().parents[2] / "modules" / "nl2sql" / "query" / "validator.py"
 _spec = importlib.util.spec_from_file_location("nl2sql_validator", _validator_path)
 _mod = importlib.util.module_from_spec(_spec)

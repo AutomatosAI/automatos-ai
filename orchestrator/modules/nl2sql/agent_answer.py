@@ -11,10 +11,11 @@
   date ranges, so the agent never has to ask the owner for a table or column name; a
   failed query's error names the real columns of the tables it used.
 * F301 — a query that asks about a date after a column's last recorded value says so:
-  0 there means "not recorded yet", not "none". A grouped query cut to its top few
-  groups says its counts are those groups', not the total (B4: "how many cancelled, and
-  the most common reason?" came back as one row, "too much coffee: 4", and 4 was given
-  as the total; 11 cancelled).
+  for a day still to come, or a period not over yet, 0 means "not recorded yet", not
+  "none"; for one that has come, 0 is the answer, given with the last date the column
+  holds. A grouped query cut to its top few groups says its counts are those groups', not
+  the total (B4: "how many cancelled, and the most common reason?" came back as one row,
+  "too much coffee: 4", and 4 was given as the total; 11 cancelled).
 """
 from __future__ import annotations
 
@@ -22,8 +23,12 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, Dict, List, NamedTuple, Tuple
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from zoneinfo import ZoneInfo
 
+from .asked_dates import dates_asked, last_day_of
 from .schema.live_rows import agent_line, ended_rows_notes
 from .schema.grounding import (
     Facts,
@@ -33,20 +38,24 @@ from .schema.grounding import (
     read_facts,
     remember_facts,
 )
+from .table_names import is_named_in, shared_names
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_DIGEST_MAX_CHARS = 6000
-DATE_LITERAL = r"'(\d{4}-\d{2}-\d{2})"
-# ``col = '2026-10-05'``, ``col >= DATE '2026-10-05'``, ``col BETWEEN '2026-10-05' AND …``
-DATE_COMPARISON = re.compile(
-    r"\b(\w+)\s*(?:=|>=|>|\bBETWEEN\b)\s*(?:DATE\s*)?" + DATE_LITERAL, re.IGNORECASE
-)
+ZONE = "zone"                 # in the grounded schema: the zone the workspace's days are counted in
+UTC = "UTC"
 NAMES_ARE_HERE = "Use these names and ask again; the owner does not know the database's names."
 FUTURE_DATE_NOTE = (
     "{table}.{column} has nothing recorded after {last}, and this query asks about {asked}. "
     "Rows for that date do not exist yet, so 0 or no rows here means 'not recorded yet', not 'none'. "
     "Answer from what is recorded now (for example, who is active) and say that is what you did."
+)
+NOTHING_SINCE_NOTE = (
+    "{table}.{column} has nothing recorded after {last}, and this query asks about {asked}, which has "
+    "already come. 0 or no rows is what the database holds for it: give that answer, and say the last "
+    "date recorded is {last}. If the question is about something still to happen, answer from what is "
+    "recorded now instead (for example, who is active)."
 )
 
 # ``… GROUP BY cancel_reason ORDER BY n DESC LIMIT 1``: the query's last clause is a small LIMIT.
@@ -64,7 +73,7 @@ def json_safe(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-def _column_text(table: str, column: Dict[str, Any], facts: Facts) -> str:
+def _column_text(table: Dict[str, Any], column: Dict[str, Any], facts: Facts) -> str:
     """``plan_code text (one of CLUB | REGULAR | TASTER)`` for one column."""
     fact = facts.get(fact_key(table, column["name"])) or {}
     text = f"{column['name']} {column.get('type') or ''}".strip()
@@ -83,7 +92,7 @@ def _tables(schema_metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
 def table_line(table: Dict[str, Any], facts: Facts) -> str:
     """One table and its columns on one line, then which of its rows are live (F323)."""
     columns = [c for c in table.get("columns") or [] if c.get("name")]
-    line = f"{table['name']}: " + ", ".join(_column_text(table["name"], c, facts) for c in columns)
+    line = f"{table['name']}: " + ", ".join(_column_text(table, c, facts) for c in columns)
     live = agent_line(table, facts)
     return f"{line} — {live}" if live else line
 
@@ -111,10 +120,9 @@ def schema_digest(schema_metadata: Dict[str, Any], facts: Facts) -> List[str]:
 
 def tables_in_sql(sql: str, schema_metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The schema's tables a statement names, as whole words."""
-    return [
-        t for t in _tables(schema_metadata)
-        if re.search(rf"\b{re.escape(str(t['name']))}\b", sql or "", re.IGNORECASE)
-    ]
+    tables = _tables(schema_metadata)
+    shared = shared_names(tables)
+    return [t for t in tables if is_named_in(sql or "", t, shared)]
 
 
 def real_columns_note(sql: str, schema_metadata: Dict[str, Any]) -> str:
@@ -131,38 +139,63 @@ def real_columns_note(sql: str, schema_metadata: Dict[str, Any]) -> str:
     return f"The tables that exist: {names}. {NAMES_ARE_HERE}"
 
 
-def _date_ranges(tables: List[Dict[str, Any]], facts: Facts) -> Dict[str, List[Tuple[str, str]]]:
-    """Column name → [(table, last recorded value)] for the date columns of ``tables``."""
-    ranges: Dict[str, List[Tuple[str, str]]] = {}
+def _date_ranges(tables: List[Dict[str, Any]], facts: Facts) -> Dict[str, List[Tuple[str, str, str]]]:
+    """Column name → [(table, first and last recorded value)] for the date columns of ``tables``."""
+    ranges: Dict[str, List[Tuple[str, str, str]]] = {}
     for table in tables:
         for column in table.get("columns") or []:
-            fact = facts.get(fact_key(table["name"], str(column.get("name")))) or {}
+            fact = facts.get(fact_key(table, str(column.get("name")))) or {}
             if column_kind(column.get("type")) == "date" and fact.get("range"):
-                ranges.setdefault(str(column["name"]).lower(), []).append((table["name"], fact["range"][1]))
+                ranges.setdefault(str(column["name"]).lower(), []).append((table["name"], *fact["range"]))
     return ranges
 
 
 class PastDate(NamedTuple):
-    """A date a query compares a column with, after the last value that column holds."""
+    """A day or period a query asks a column about, after the last value that column holds."""
 
     table: str
     column: str
     last: str
-    asked: str
+    asked: str  # as the notes say it: "2026-10-05", or "2026-10-01 to 2026-10-31"
+    until: str  # the last day of it
 
 
-def dates_past_the_data(sql: str, schema_metadata: Dict[str, Any], facts: Facts) -> List[PastDate]:
-    """Each date the query compares a column with that lies after the last value that
-    column has recorded (F301 B1: ``shipped_on = '2026-10-05'`` where shipped_on ends at
+def today(zone: Optional[str]) -> str:
+    """Today's date in ``zone`` (UTC when there is none), as a query writes a date."""
+    return datetime.now(ZoneInfo(zone or UTC)).date().isoformat()
+
+
+def _dates_after_the_last(sql: str, schema_metadata: Dict[str, Any], facts: Facts) -> List[PastDate]:
+    """Each day or period the query asks a column about that starts after the last value
+    that column has recorded (F301 B1: ``shipped_on = '2026-10-05'`` where shipped_on ends at
     2026-09-11). Any table, any date column: the ranges come from the source's facts."""
     ranges = _date_ranges(tables_in_sql(sql, schema_metadata), facts)
     found: List[PastDate] = []
-    for column, asked in DATE_COMPARISON.findall(sql or ""):
-        for table, last in ranges.get(column.lower(), []):
-            past = PastDate(table, column, last[:10], asked)
-            if asked > past.last and past not in found:
+    for column, first_asked, last_asked in dates_asked(sql or ""):
+        for table, first, last in ranges.get(column.lower(), []):
+            until = max(last_asked, last_day_of(column, first, last, first_asked))
+            asked = str(first_asked) if until == first_asked else f"{first_asked} to {until}"
+            past = PastDate(table, column, last[:10], asked, str(until))
+            if str(first_asked) > past.last and past not in found:
                 found.append(past)
     return found
+
+
+def dates_past_the_data(sql: str, schema_metadata: Dict[str, Any], facts: Facts) -> List[PastDate]:
+    """The dates after the data (:func:`_dates_after_the_last`) that are still to come, or
+    periods not over yet: rows for them may still be recorded. A day that has come is left
+    out: no rows then means none."""
+    now = today(schema_metadata.get(ZONE))
+    return [p for p in _dates_after_the_last(sql, schema_metadata, facts) if p.until > now]
+
+
+def nothing_since_notes(sql: str, schema_metadata: Dict[str, Any], facts: Facts) -> List[str]:
+    """A note for each date after the data that has already come: the 0 stands, and the
+    reader learns how far the data goes, in case the source has stopped being updated. None
+    when the query also asks about a date still to come: that one decides the 0."""
+    if dates_past_the_data(sql, schema_metadata, facts):
+        return []
+    return [NOTHING_SINCE_NOTE.format(**p._asdict()) for p in _dates_after_the_last(sql, schema_metadata, facts)]
 
 
 def future_date_notes(sql: str, schema_metadata: Dict[str, Any], facts: Facts) -> List[str]:
@@ -182,6 +215,22 @@ def top_groups_notes(sql: str, row_count: Any) -> List[str]:
     limit = int(match.group(1))
     full = isinstance(row_count, int) and row_count >= limit
     return [TOP_GROUPS_NOTE.format(limit=limit)] if limit <= TOP_GROUPS_MAX and full else []
+
+
+def _is_zero(value: Any) -> bool:
+    """None, or a number that is 0 (a COUNT or SUM over no rows)."""
+    if value is None:
+        return True
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and value == 0
+
+
+def is_empty_answer(result: Dict[str, Any]) -> bool:
+    """No rows, or rows whose every value is 0 or empty. An answer that carries no
+    ``data`` at all is not one."""
+    if "data" not in result:
+        return False
+    rows = result.get("data") or []
+    return all(_is_zero(v) for row in rows if isinstance(row, dict) for v in row.values())
 
 
 def load_source(source_id: Any, workspace_id: str) -> Any:
@@ -204,13 +253,27 @@ def load_source(source_id: Any, workspace_id: str) -> Any:
         session.close()
 
 
+def load_zone(workspace_id: str) -> str:
+    """The zone the workspace's days are counted in: the one its agents are told today's date
+    in, so "tomorrow" means the same day here. Blocking: run it on a thread."""
+    from core.database.database import SessionLocal
+    from services.todays_date import workspace_zone
+
+    session = SessionLocal()
+    try:
+        return workspace_zone(session, workspace_id)
+    finally:
+        session.close()
+
+
 def _ground(service: Any, source_id: Any, workspace_id: str) -> Dict[str, Any]:
-    """The source's schema; its facts read first when none are cached. Blocking."""
+    """The source's schema and the workspace's zone; the source's facts read first when none
+    are cached. Blocking."""
     source = load_source(source_id, workspace_id)
     if source is None:
         logger.warning("F300: source %s is not in workspace %s; no schema for the agent", source_id, workspace_id)
         return {}
-    schema = dict(source.schema_metadata or {})
+    schema = {**(source.schema_metadata or {}), ZONE: load_zone(workspace_id)}
     if schema.get("tables") and not cached_facts(source_id):
         _read_and_remember(service, source, source_id)
     return schema
@@ -255,6 +318,8 @@ def shape_answer(result: Any, schema_metadata: Dict[str, Any], source_id: Any) -
             shaped["error"] = f"{result['error']} {real_columns_note(sql, schema_metadata)}"
         notes = future_date_notes(sql, schema_metadata, facts) + notes
         if result.get("success"):
+            if is_empty_answer(result):
+                notes = nothing_since_notes(sql, schema_metadata, facts) + notes
             notes += ended_rows_notes(sql, tables_in_sql(sql, schema_metadata), facts)
     if notes:
         shaped["notes"] = notes

@@ -87,6 +87,41 @@ describe('reduceCanvasEvent', () => {
     expect(edited.turns.filter((t) => t.kind === 'file_edit')).toHaveLength(2)
   })
 
+  it('counts an announced edit as written only once its result arrives', () => {
+    const announced = fold([
+      ev(CanvasEventType.FileEdit, { tool_name: 'Write', tool_id: 't1', path: 'a.md' }),
+      ev(CanvasEventType.PermissionRequest, { tool_name: 'Write', path: 'a.md', request_id: 'r1' }),
+    ])
+    expect(announced.turns).toEqual([{ kind: 'file_edit', toolName: 'Write', path: 'a.md' }])
+    expect(announced).toMatchObject({ writtenFiles: [], treeRefreshTick: 0 })
+
+    const written = reduceCanvasEvent(announced, ev(CanvasEventType.ToolResult, { tool_id: 't1', is_error: false }))
+    expect(written).toMatchObject({ writtenFiles: ['a.md'], treeRefreshTick: 1 })
+    // The end of the turn does not count it again.
+    expect(reduceCanvasEvent(written, ev(CanvasEventType.TurnComplete, {})).treeRefreshTick).toBe(1)
+  })
+
+  it('never counts an edit that was refused or failed', () => {
+    const s = fold([
+      ev(CanvasEventType.FileEdit, { tool_name: 'Write', tool_id: 't1', path: 'a.md' }),
+      ev(CanvasEventType.ToolResult, { tool_id: 't1', is_error: true }),
+      ev(CanvasEventType.TurnComplete, {}),
+    ])
+    expect(s).toMatchObject({ writtenFiles: [], treeRefreshTick: 0 })
+  })
+
+  it.each([
+    ['the turn completes', ev(CanvasEventType.TurnComplete, {})],
+    ['the session stops', ev(CanvasEventType.SessionStatus, { status: 'stopped' })],
+  ])('counts edits whose result never came when %s', (_when, end) => {
+    const s = fold([
+      ev(CanvasEventType.FileEdit, { tool_name: 'Write', tool_id: 't1', path: 'a.md' }),
+      ev(CanvasEventType.FileEdit, { tool_name: 'Edit', tool_id: 't2', path: 'b.md' }),
+      end,
+    ])
+    expect(s).toMatchObject({ writtenFiles: ['a.md', 'b.md'], treeRefreshTick: 2, announcedEdits: [] })
+  })
+
   it('queues permission requests for approval cards', () => {
     const s = fold([
       ev(CanvasEventType.PermissionRequest, {

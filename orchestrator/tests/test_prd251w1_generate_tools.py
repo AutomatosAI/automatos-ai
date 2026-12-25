@@ -410,6 +410,23 @@ def test_a_reference_no_earlier_step_answers_fails_the_step_naming_it_and_render
     assert render_env.renderer.bundles == [] and render_env.quota == [] and render_env.registered == []
 
 
+@pytest.mark.parametrize("error_handling", ["retry", "fallback"])
+def test_a_render_that_fails_ends_the_run_with_its_own_error_whatever_the_step_is_set_to(
+        monkeypatch, render_env, error_handling):
+    """Only 'skip' goes on without the document: the step has no agent to retry with or fall back to."""
+    execution = _run_launch_video(
+        monkeypatch,
+        document_step={"title": "Launch video", "format": "social_video", "template_id": str(TEMPLATE_ID),
+                       "data": {"hook_line_1": "{{ step_1.hook }}"}, "error_handling": error_handling},
+        saved={"variables": "{}"},
+    )
+
+    assert execution.status == "failed"
+    assert execution.error_message.startswith("Document generation step failed: ")
+    assert "{{ step_1.hook }}" in execution.error_message
+    assert execution.step_results[-1]["status"] == "failed"
+
+
 def test_a_fixed_step_needs_no_agent_or_prompt_and_an_agent_step_still_does():
     fixed = {"step_id": "s2", "order": 2, "type": PLAYBOOK_DOCUMENT_STEP, "format": "social_video",
              "template_id": str(TEMPLATE_ID), "data": "{{ step_1.variables }}"}
@@ -434,10 +451,8 @@ def test_the_step_config_keeps_one_reference_as_its_data_and_it_must_resolve_to_
 def test_the_scratchpad_gives_a_step_only_the_keys_it_saved():
     pad = _Pad("exec-pad")
     handle_scratchpad_write(key="headline", value="One", scratchpad=pad, step_order=1)
-    # The loop then files every export so far under step 1 ...
-    pad.write_step_results(step_order=1, tool_calls=[], agent_output="done", agent_exports=pad.get_exports())
+    pad.write_step_results(step_order=1, tool_calls=[], agent_output="done")  # as the loop files a finished step
     handle_scratchpad_write(key="variables", value="{}", scratchpad=pad, step_order=2)
-    # ... so a step's own keys are read before that happens to it.
     assert pad.step_exports(2) == {"variables": "{}"}
     assert pad.step_exports(1) == {"headline": "One"}
     assert pad.step_exports(3) == {}

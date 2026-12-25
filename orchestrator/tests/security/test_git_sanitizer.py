@@ -47,6 +47,18 @@ class TestValidateGitUrl:
         assert ok is True
         assert err is None
 
+    @pytest.mark.parametrize("repository", [
+        "acme/claude-code",
+        "acme/web-client",
+        "acme/my-cli.git",
+        "my-company/storefront",
+        "acme/next-js-commerce",
+        "acme/site--template",
+        "acme/app--config",
+    ])
+    def test_accepts_a_repository_whose_name_holds_the_letters_of_a_flag(self, repository):
+        assert validate_git_url(f"https://github.com/{repository}") == (True, None)
+
     # --- Protocol enforcement ---
 
     def test_rejects_http(self):
@@ -100,6 +112,15 @@ class TestValidateGitUrl:
     def test_rejects_config_flag_in_url(self):
         ok, err = validate_git_url("https://github.com/x/y -c protocol.ext.allow=always")
         assert ok is False
+
+    @pytest.mark.parametrize("tail", [
+        " -c", " -cprotocol.ext.allow=always", " --config=core.pager=x", " --template /tmp/x",
+        "\t--receive-pack=x", "\n--exec-path=/tmp", " --depth=1", " other",
+    ])
+    def test_rejects_anything_after_the_address(self, tail):
+        ok, err = validate_git_url("https://github.com/x/y" + tail)
+        assert ok is False
+        assert err
 
     # --- Embedded credentials ---
 

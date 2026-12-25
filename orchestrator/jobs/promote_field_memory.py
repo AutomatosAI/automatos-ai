@@ -269,21 +269,14 @@ async def run_field_promotion_all() -> Dict[str, Any]:
 
 
 def _workspaces_with_field_data() -> List[str]:
-    """Distinct workspace ids that have accumulated field memory (a run with a
-    ``field_id``)."""
-    from sqlalchemy import text
-
+    """Distinct workspace ids that have accumulated field memory (a run, live or
+    archived, with a ``field_id``)."""
     from core.database.database import get_db_session
+    from services.coordinator_db_steps import load_field_workspace_ids
 
     try:
         with get_db_session() as db:
-            rows = db.execute(
-                text(
-                    "SELECT DISTINCT workspace_id FROM orchestration_runs "
-                    "WHERE config->>'field_id' IS NOT NULL"
-                )
-            ).fetchall()
-        return [str(r[0]) for r in rows if r[0] is not None]
+            return load_field_workspace_ids(db)
     except Exception:
         logger.warning("[FieldPromotion] workspace scan failed", exc_info=True)
         return []

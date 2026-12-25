@@ -11,7 +11,6 @@ piece is Composio availability (below).
 modules/tools/
 ├── tool_router.py            ToolRouter — get_tools_for_agent(), execute_tool(), validation,
 │                             the capability filter; the ONE place Composio availability is consulted
-├── composio_tool_router.py   the Composio leg of routing
 ├── registry/                 ToolRegistry, ToolSpec, ToolCategory, SecurityLevel — register_tool(ToolSpec)
 ├── execution/                UnifiedToolExecutor
 ├── discovery/                the platform actions Auto executes: ActionRegistry plus

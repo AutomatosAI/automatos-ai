@@ -35,7 +35,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes the workflow-related API surfaces and execution components visible in the supplied code. It covers the `/api/workflows` and `/api/workflow-recipes` routers, the workflow stage/phase tracker, and the recipe direct executor. Endpoint behavior not shown in the supplied source excerpts— including specific CRUD operations, templates, active-workflow queries, and cleanup routines—is not specified here. [orchestrator/api/workflows.py:1-35](), [orchestrator/api/workflow_recipes.py:1-35](), [orchestrator/api/recipe_executor.py:1-18]()
+This page describes the workflow-related API surfaces and execution components visible in the supplied code. It covers the `/api/workflows` and `/api/workflow-recipes` routers, what running a workflow does, and the recipe direct executor. Endpoint behavior not shown in the supplied source excerpts— including specific CRUD operations, templates, active-workflow queries, and cleanup routines—is not specified here. [orchestrator/api/workflows.py:1-35](), [orchestrator/api/workflow_recipes.py:1-35](), [orchestrator/api/recipe_executor.py:1-18]()
 
 Sources: [orchestrator/api/workflows.py:1-35](), [orchestrator/api/workflow_recipes.py:1-35](), [orchestrator/api/recipe_executor.py:1-18]()
 
@@ -43,7 +43,7 @@ Sources: [orchestrator/api/workflows.py:1-35](), [orchestrator/api/workflow_reci
 
 ## 1. API Architecture Overview
 
-The workflow surface has two routers in the supplied excerpts: `workflows.py` registers `/api/workflows`, and `workflow_recipes.py` registers `/api/workflow-recipes`. The former imports workflow and workflow-execution models and defines `WorkflowStageTracker`; the latter aliases `WorkflowTemplate` as `WorkflowRecipe` and imports `RecipeExecution`. [orchestrator/api/workflows.py:21-38](), [orchestrator/api/workflow_recipes.py:22-35]()
+The workflow surface has two routers in the supplied excerpts: `workflows.py` registers `/api/workflows`, and `workflow_recipes.py` registers `/api/workflow-recipes`. The former imports the workflow and workflow-execution models; the latter aliases `WorkflowTemplate` as `WorkflowRecipe` and imports `RecipeExecution`. [orchestrator/api/workflows.py:21-38](), [orchestrator/api/workflow_recipes.py:22-35]()
 
 The recipe direct executor is a separate execution path. Its module describes step-by-step execution that bypasses the nine-stage pipeline and reuses chatbot components including `ContextService(RECIPE)`, `ComposioHintService.build_hints()`, `create_llm_manager().generate_response()`, and `tool_router.execute_and_format()`. [orchestrator/api/recipe_executor.py:1-18]()
 
@@ -54,13 +54,11 @@ graph LR
     subgraph NaturalLanguageSpace["Natural language concepts"]
         Intent["Manage a workflow"]
         RecipeIntent["Run a recipe step by step"]
-        Progress["Observe workflow progress"]
     end
 
     subgraph CodeEntitySpace["Code entities"]
         WorkflowsRouter["orchestrator/api/workflows.py"]
         RecipesRouter["orchestrator/api/workflow_recipes.py"]
-        Tracker["WorkflowStageTracker"]
         Executor["orchestrator/api/recipe_executor.py"]
         RecipeModel["WorkflowTemplate as WorkflowRecipe"]
         ExecutionModel["RecipeExecution"]
@@ -68,7 +66,6 @@ graph LR
 
     Intent --> WorkflowsRouter
     Intent --> RecipesRouter
-    Progress --> Tracker
     RecipeIntent --> Executor
     RecipesRouter --> RecipeModel
     RecipesRouter --> ExecutionModel
@@ -88,13 +85,11 @@ flowchart LR
     RecipeAPI["/api/workflow-recipes"]
     WorkflowModels["Workflow and WorkflowExecution"]
     RecipeModels["WorkflowTemplate and RecipeExecution"]
-    StageTracker["WorkflowStageTracker"]
     DirectExecutor["Recipe direct executor"]
 
     Request --> WorkflowAPI
     Request --> RecipeAPI
     WorkflowAPI --> WorkflowModels
-    WorkflowAPI --> StageTracker
     RecipeAPI --> RecipeModels
     RecipeModels --> DirectExecutor
 ```
@@ -117,64 +112,22 @@ The `_auto_register_trigger` function in `orchestrator/api/workflow_recipes.py` 
 
 | API surface | What the supplied source establishes |
 |---|---|
-| `/api/workflows` | Router prefix, workflow/execution model imports, and tracker class definition; route-handler details are not visible in the excerpt. [orchestrator/api/workflows.py:21-38]() |
+| `/api/workflows` | Router prefix and workflow/execution model imports; route-handler details are not visible in the excerpt. [orchestrator/api/workflows.py:21-38]() |
 | `/api/workflow-recipes` | Router prefix, `WorkflowTemplate` aliased as `WorkflowRecipe`, `RecipeExecution`, and selected helper functions; route-handler details are not visible in the excerpt. [orchestrator/api/workflow_recipes.py:22-35](), [orchestrator/api/workflow_recipes.py:40-160]() |
 
 Sources: [orchestrator/api/workflows.py:21-38](), [orchestrator/api/workflow_recipes.py:22-35](), [orchestrator/api/workflow_recipes.py:58-102](), [orchestrator/api/workflow_recipes.py:104-160]()
 
 ---
 
-## 3. Workflow Execution & Stage Tracking (SSE)
+## 3. Workflow Execution
 
-`WorkflowStageTracker` is defined in `orchestrator/api/workflows.py`. It supports legacy numbered stages and PRD-59 dynamic phases, stores current stage/phase state and start times, and can be initialized with Redis and stream-manager references. [orchestrator/api/workflows.py:38-80]()
+`POST /api/workflows/{workflow_id}/execute-advanced` requires the `missions:execute` permission. It answers 404 for a workflow or a named agent the workspace may not use, and 400 when no agent is named and the workspace has no active one. On an install with a workspace worker (the `queued` task backend) it then answers 501 and records nothing, because no process there runs workflows. [orchestrator/api/workflows.py](), [orchestrator/core/task_runner/queued.py]()
 
-### Stage and Phase Mapping
+On the `local` backend it records a pending `WorkflowExecution` and starts `execute_workflow_with_progress` in the API process. That function is disabled: it logs a warning and returns, so no step runs and the execution stays pending. Missions are the path that runs work. [orchestrator/api/workflows.py]()
 
-The tracker’s legacy stage names are defined in `STAGES`; dynamic stage names extend that mapping with stages `2b`, `3b`, and `4b`. `PHASES` groups stages into planning, preparation, execution, evaluation, and learning phases. [orchestrator/api/workflows.py:41-69]()
+The same router lists executions (`GET /api/workflows/executions/`), reads one and cancels one. `GET /api/workflows/{workflow_id}/status` and the pause, resume and cancel routes are in `widget_workflows.py`. [orchestrator/api/workflows.py](), [orchestrator/api/widget_workflows.py]()
 
-| Phase key | Label | Included stage IDs |
-|---|---|---|
-| `PLAN` | Planning | `1`, `2`, `2b` — Task Decomposition, Agent Selection, Agent Negotiation. [orchestrator/api/workflows.py:41-65]() |
-| `PREPARE` | Preparation | `3`, `3b` — Context Engineering, Prompt Optimization. [orchestrator/api/workflows.py:41-66]() |
-| `EXECUTE` | Execution | `4`, `4b` — Agent Execution, Inter-Agent Coordination. [orchestrator/api/workflows.py:41-67]() |
-| `EVALUATE` | Evaluation | `5`, `6` — Result Aggregation, Learning Update. [orchestrator/api/workflows.py:41-68]() |
-| `LEARN` | Learning | `7`, `8`, `9` — Quality Assessment, Memory Storage, Response Generation. [orchestrator/api/workflows.py:41-69]() |
-
-`set_active_phases` records the ordered phases selected for an execution. `_get_stage_name` resolves integer or string stage IDs against the dynamic stage mapping. [orchestrator/api/workflows.py:81-88]()
-
-`start_phase` records the phase start time and emits a `phase_start` event; `complete_phase` computes elapsed milliseconds and emits `phase_complete`. Stage-level equivalents are `start_stage` and `complete_stage`, which emit `stage_start` and `stage_complete` events. [orchestrator/api/workflows.py:89-160]()
-
-The visible `_emit` implementation attempts to broadcast events through `stream_manager.broadcast_event`; the class docstring says it tracks execution using SSE events and the router module notes that websocket management was removed in favor of AI SDK SSE streaming. The remainder of `_emit` is outside the supplied excerpt, so this page does not assert its full Redis behavior. [orchestrator/api/workflows.py:28-39](), [orchestrator/api/workflows.py:162-167]()
-
-### Tracker Event Flow
-
-```mermaid
-sequenceDiagram
-    participant Caller as "Workflow execution caller"
-    participant Tracker as "WorkflowStageTracker"
-    participant Stream as "stream_manager"
-    participant Redis as "Redis"
-
-    Caller->>Tracker: "set_active_phases"
-    Tracker->>Tracker: "Record active phases"
-    Caller->>Tracker: "start_phase(phase_name)"
-    Tracker->>Tracker: "Record phase start time"
-    Tracker->>Stream: "broadcast_event(execution_id, 'phase_start', event_data)"
-    Caller->>Tracker: "start_stage(stage_num)"
-    Tracker->>Tracker: "Record stage start time"
-    Tracker->>Stream: "broadcast_event(execution_id, 'stage_start', event_data)"
-    Caller->>Tracker: "complete_stage(stage_num, result)"
-    Tracker->>Tracker: "Calculate duration"
-    Tracker->>Stream: "broadcast_event(execution_id, 'stage_complete', event_data)"
-    Caller->>Tracker: "complete_phase(phase_name, result)"
-    Tracker->>Tracker: "Calculate duration"
-    Tracker->>Stream: "broadcast_event(execution_id, 'phase_complete', event_data)"
-    Tracker-->>Redis: "Event emission path is defined beyond excerpt"
-```
-
-Sources: [orchestrator/api/workflows.py:71-107](), [orchestrator/api/workflows.py:109-167]()
-
-Sources: [orchestrator/api/workflows.py:38-167]()
+Sources: [orchestrator/api/workflows.py](), [orchestrator/api/widget_workflows.py](), [orchestrator/core/task_runner/queued.py]()
 
 ---
 

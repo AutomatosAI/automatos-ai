@@ -210,8 +210,6 @@ class Config:
     # =============================================================================
     # L1 Session: TTL for active sessions (24 hours)
     MEMORY_SESSION_TTL_SECONDS: int = int(os.getenv("MEMORY_SESSION_TTL_SECONDS", "86400"))
-    # L1 Session: TTL after end_session() called (1 hour consolidation window)
-    MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS: int = int(os.getenv("MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS", "3600"))
     # L3 Cache: TTL for durable-store search result caching in Redis
     MEMORY_CACHE_TTL_SECONDS: int = int(os.getenv("MEMORY_CACHE_TTL_SECONDS", "300"))
     # Context Router: per-source sub-budgets (tokens).
@@ -235,8 +233,6 @@ class Config:
     MEMORY_DECAY_RATE: float = float(os.getenv("MEMORY_DECAY_RATE", "0.004"))
     # L2 Decay: threshold below which items are archived
     MEMORY_DECAY_ARCHIVE_THRESHOLD: float = float(os.getenv("MEMORY_DECAY_ARCHIVE_THRESHOLD", "0.3"))
-    # L2 Decay: batch size per workspace (rows per transaction)
-    MEMORY_DECAY_BATCH_SIZE: int = int(os.getenv("MEMORY_DECAY_BATCH_SIZE", "100"))
     # L2→L3 Promotion (PRD-187 S4): fires on distilled IMPORTANCE with
     # type-aware thresholds — the old `AND access_count > N` conjunct was a
     # bootstrap deadlock (promotion needs access → access needs recall → recall
@@ -399,20 +395,6 @@ class Config:
     # LLM settings - loaded from database system_settings
     # Fallback defaults come from active install policy (PRD-284) or core.llm.defaults
     @property
-    def LLM_PROVIDER(self) -> str:
-        """Get LLM provider from system settings (database), install policy, or environment."""
-        from core.llm.defaults import DEFAULT_LLM_PROVIDER
-        from core.llm.model_policy_install import current_install_policy
-
-        policy = current_install_policy()
-        fallback = policy.provider if policy else os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER)
-        try:
-            from core.llm.manager import get_system_setting
-            return get_system_setting("orchestrator_llm", "provider", fallback)
-        except Exception:  # noqa: BLE001 — DB may be unavailable before boot
-            return fallback
-
-    @property
     def LLM_MODEL(self) -> str:
         """Get LLM model from system settings (database), install policy, or environment."""
         from core.llm.defaults import DEFAULT_LLM_MODEL
@@ -456,16 +438,6 @@ class Config:
             return setting_value("system_llm", "model", os.getenv("PLANNER_MODEL"), None)
         except Exception:
             return os.getenv("PLANNER_MODEL")
-
-    @property
-    def PLANNER_MAX_TOKENS(self) -> int:
-        """Planner max_tokens — canonical System LLM max_tokens (PRD-136)."""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("system_llm", "max_tokens", "8000")
-            return int(val)
-        except Exception:
-            return 8000
 
     @property
     def GRAPHIFY_MODEL(self) -> str:
@@ -535,16 +507,6 @@ class Config:
                 return float(os.getenv("MEMORY_RELEVANCE_FLOOR", "0.3"))
             except (TypeError, ValueError):
                 return 0.3
-
-    @property
-    def COORDINATOR_TASK_MAX_TOKENS(self) -> int:
-        """Mission task max_tokens — canonical System LLM max_tokens (PRD-136)."""
-        try:
-            from core.settings_register.resolver import setting_value
-            val = setting_value("system_llm", "max_tokens", os.getenv("COORDINATOR_TASK_MAX_TOKENS"), "8000")
-            return int(val)
-        except Exception:
-            return int(os.getenv("COORDINATOR_TASK_MAX_TOKENS", "8000"))
 
     # =============================================================================
     # TOOL-LOOP LIMITS (chatbot + recipe step execution)
@@ -653,10 +615,6 @@ class Config:
     # ENVIRONMENT
     # =============================================================================
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
-    
-    @property
-    def IS_PRODUCTION(self) -> bool:
-        return self.ENVIRONMENT.lower() == "production"
     
     @property
     def IS_DEVELOPMENT(self) -> bool:
@@ -913,8 +871,6 @@ class Config:
     GITHUB_REPO_NAME: str = os.getenv("GITHUB_REPO_NAME", "")
     GITHUB_DEFAULT_BRANCH: str = os.getenv("GITHUB_DEFAULT_BRANCH", "main")
     GITHUB_WEBHOOK_SECRET: str = os.getenv("GITHUB_WEBHOOK_SECRET", "")
-    GITHUB_WEBHOOK_WORKSPACE_ID: str = os.getenv("GITHUB_WEBHOOK_WORKSPACE_ID") or os.getenv("DEFAULT_WORKSPACE_ID")
-    GITHUB_PR_WORKFLOW_NAME: str = os.getenv("GITHUB_PR_WORKFLOW_NAME", "PR Code Review")
     # PRD-165 S4 (Q36): GitHub App installation auth. When all three are set,
     # codegraph mints installation tokens instead of using the PAT above.
     GITHUB_APP_ID: str = os.getenv("GITHUB_APP_ID", "")
@@ -1006,7 +962,6 @@ class Config:
     # an embedding-bearing full rebuild). Same config-not-inline-getenv
     # convention as PLAYBOOK_BREAKER_THRESHOLD.
     SHOPIFY_SYNC_DEBOUNCE_SECONDS: float = float(os.getenv("SHOPIFY_SYNC_DEBOUNCE_SECONDS", "30"))
-    PLAYBOOKS_REQUIRE_TENANT: bool = os.getenv("PLAYBOOKS_REQUIRE_TENANT", "0").lower() in ("1", "true", "yes")
 
     # =============================================================================
     # TASK RUNNER (PRD-56: Infrastructure Scaling & Physical Workspaces)
@@ -1174,9 +1129,10 @@ class Config:
     TASK_MAX_RETRIES: int = int(os.getenv("TASK_MAX_RETRIES", "2"))
     TASK_MAX_RETRY_BACKOFF_MS: int = int(os.getenv("TASK_MAX_RETRY_BACKOFF_MS", "300000"))  # 5 min cap
     TASK_RECONCILE_INTERVAL_SECONDS: int = int(os.getenv("TASK_RECONCILE_INTERVAL_SECONDS", "60"))
-    # PRD-251 US-120: how often a playbook step that waits on a render (a fixed
-    # generate_document step) stamps the run's progress. Keep it well under
-    # TASK_STALL_TIMEOUT_SECONDS, or the reconciler fails the run as stalled.
+    # How often a Playbook run stamps that it is alive, from its start to its end: while it
+    # queues for its turn too, and whatever its steps wait on. Keep it well under both
+    # TASK_STALL_TIMEOUT_SECONDS and TASK_PENDING_TIMEOUT_SECONDS, or the reconciler fails
+    # the run as stalled.
     PLAYBOOK_PROGRESS_STAMP_SECONDS: int = int(os.getenv("PLAYBOOK_PROGRESS_STAMP_SECONDS", "60"))
 
     # Playbook (Recipe) execution timeouts — defaults used when a recipe's
@@ -1467,12 +1423,6 @@ class Config:
     # =============================================================================
     # PRD-181 W11 — Governance & Compliance staging
     # =============================================================================
-    # EU-AI-Act Art.14 human-oversight tiers (S6 scaffold). The tier *mapping*
-    # from risk class → oversight lives in modules/policy/ai_act.py (pure); this
-    # constant is the canonical ordered vocabulary so config/UI reference the same
-    # strings. Do NOT branch autonomy on these — the policy plane's risk routing
-    # is authoritative; these describe the oversight posture for the approval card.
-    EU_AI_ACT_OVERSIGHT_TIERS: tuple = ("monitor", "human_on_the_loop", "human_in_the_loop")
     # Default TTL (seconds) for a durable approval grant awaiting a human (S2).
     APPROVAL_GRANT_TTL_SECONDS: int = int(os.getenv("APPROVAL_GRANT_TTL_SECONDS", str(24 * 3600)))
 
@@ -1565,7 +1515,6 @@ class Config:
     # runs with more than this many tasks, to keep large plans readable. Default 8
     # (Gerard, 2026-08-27). Narration itself is on for all missions.
     MISSION_NARRATION_TASK_CAP: int = int(os.getenv("MISSION_NARRATION_TASK_CAP", "8"))
-    # COORDINATOR_TASK_MAX_TOKENS is now a @property above (reads from system_settings)
     # Maximum seconds a single task execution can take before being timed out
     COORDINATOR_TASK_EXECUTION_TIMEOUT: int = int(os.getenv("COORDINATOR_TASK_EXECUTION_TIMEOUT", "240"))
     # A mission task worked by a Claude Code session is not an API turn: research
@@ -2174,6 +2123,12 @@ class Config:
     EMBEDDING_QUERY_TIMEOUT_S: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_S", "15"))
     EMBEDDING_BATCH_TIMEOUT_S: float = float(os.getenv("EMBEDDING_BATCH_TIMEOUT_S", "60"))
     EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "1"))
+    # How long an embedding stays in Redis (core/cache/service.py): one vector is about 40 KB, and without
+    # an end every chunk and chat message ever embedded stays. A text met again later is embedded again.
+    EMBEDDING_CACHE_TTL_SECONDS: int = _positive_whole_number("EMBEDDING_CACHE_TTL_SECONDS", 7 * 24 * 3600)
+    # Texts in one request to an OpenAI-style embedding server (core/llm/embedding_batches.py). Self-hosted
+    # servers often refuse more than 32; a server that refuses the list is asked one text at a time.
+    EMBEDDING_BATCH_SIZE: int = _positive_whole_number("EMBEDDING_BATCH_SIZE", 32)
     # PRD-285 §5.10: embeddings on your own model server (EMBEDDING_PROVIDER=own_server). The address
     # (empty: OWN_MODEL_BASE_URL's), the key sent to that address only, and the size its vectors have
     # (0: not declared, and the start is refused). Install settings: a workspace's saved address is never used.
@@ -2265,8 +2220,6 @@ class Config:
     # =============================================================================
     # AGENT EXECUTION
     # =============================================================================
-    AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
-    AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
     # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
     DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
@@ -2274,36 +2227,10 @@ class Config:
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 
     INJECT_DAILY_LOGS: bool = os.getenv("INJECT_DAILY_LOGS", "true").lower() == "true"
-    COMPLEXITY_CACHE_TTL_HOURS: int = int(os.getenv("COMPLEXITY_CACHE_TTL_HOURS", "24"))
 
     # =============================================================================
-    # RAG / KNOWLEDGE SERVICES API
+    # RAG SETTINGS
     # =============================================================================
-    KNOWLEDGE_API_BASE_URL: str = os.getenv("KNOWLEDGE_API_BASE_URL", "http://127.0.0.1:8000")
-    
-    # =============================================================================
-    # RAG SETTINGS - Centralized similarity thresholds (loaded from system_settings)
-    # =============================================================================
-    @property
-    def RAG_MIN_SIMILARITY(self) -> float:
-        """Get min similarity threshold from system settings (default: 0.65)"""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "min_similarity", "0.65")
-            return float(val) if val else 0.65
-        except Exception:
-            return float(os.getenv("RAG_MIN_SIMILARITY", "0.65"))
-    
-    @property
-    def RAG_TOP_K(self) -> int:
-        """Get default top_k results from system settings (default: 5)"""
-        try:
-            from core.llm.manager import get_system_setting
-            val = get_system_setting("rag", "top_k", "5")
-            return int(val) if val else 5
-        except Exception:
-            return int(os.getenv("RAG_TOP_K", "5"))
-    
     @property
     def RAG_RERANK_MODEL(self) -> str:
         """The Cohere rerank model when Settings names none (``embeddings.rerank_model``, read by
@@ -2936,17 +2863,20 @@ class Config:
     CHAT_TURN_TIMING_STAGES_ENABLED: bool = (
         os.getenv("CHAT_TURN_TIMING_STAGES_ENABLED", "true").strip().lower() == "true"
     )
-    # One Anthropic SDK client per key (core/llm/clients/shared_clients.py), kept for five
-    # minutes, in place of a new client and HTTP pool for every provider object. It reaches
-    # every Anthropic call in the worker, not only spoken turns. false = a client per
+    # One SDK client per key and address (core/llm/clients/shared_clients.py), for Anthropic and
+    # for every provider called through the OpenAI SDK (OpenAI, Azure, Grok, OpenRouter and the
+    # other compatible ones), kept for five minutes, in place of a new client and HTTP pool for
+    # every provider object. A client held to an address a workspace saved is never shared. It
+    # reaches every such call in the worker, not only spoken turns. false = a client per
     # provider, as before. KEEPALIVE is how long the shared client's pool keeps an idle
     # connection, read only while REUSE is true; 0 = the SDK's own pool (5 seconds).
     LLM_CLIENT_REUSE: bool = os.getenv("LLM_CLIENT_REUSE", "false").strip().lower() == "true"
     LLM_CLIENT_KEEPALIVE_SECONDS: float = float(os.getenv("LLM_CLIENT_KEEPALIVE_SECONDS", "0"))
     # A chat turn embeds each text once (core/llm/embed_once.py): memory, the knowledge search
     # and the owner's-documents leg share one embedding of the same text for the turn's
-    # length, so fewer embedding calls are made and booked. false = every embed call is made,
-    # as before. Remove the switch once the count of reused calls has been read on a live server.
+    # length, so fewer embedding calls are made and booked. An agent's run and a document search
+    # outside a chat turn embed each text once too. false = every embed call is made, as before.
+    # Remove the switch once the count of reused calls has been read on a live server.
     TURN_EMBED_ONCE: bool = os.getenv("TURN_EMBED_ONCE", "false").strip().lower() == "true"
     # A chat turn starts its two late lookups (connected apps, and the knowledge prefetch for a
     # question or a drafting turn) as soon as its agent is active, beside tool loading and the

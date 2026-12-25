@@ -10,6 +10,8 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+import pytest
+
 from core.models.core import BoardTask
 from core.models.system_prompts import (
     RUN_DONE,
@@ -95,10 +97,11 @@ def test_a_failed_re_test_files_one_ticket_in_review_for_a_person(db_session, se
     assert "claude-sonnet-5-5 (anthropic)" in filed.title and "Ten tasks" in filed.description
 
 
-def test_a_closed_ticket_or_another_change_does_not_stop_a_new_one(db_session, seed_workspace):  # noqa: F811
+@pytest.mark.parametrize("ended", ["done", "closed"])
+def test_a_finished_ticket_or_another_change_does_not_stop_a_new_one(db_session, seed_workspace, ended):  # noqa: F811
     workspace_id = seed_workspace()
     first = ticket.file_ticket(db_session, workspace_id, _verdict())
-    db_session.get(BoardTask, first).status = "done"
+    db_session.get(BoardTask, first).status = ended
     db_session.flush()
     assert ticket.file_ticket(db_session, workspace_id, _verdict()) not in (None, first)
     other = replace(_verdict(), old=NEW, new=check.route_key("planner", "openai", "gpt-6"))

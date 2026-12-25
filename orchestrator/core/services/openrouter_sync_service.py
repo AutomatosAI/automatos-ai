@@ -84,16 +84,18 @@ class OpenRouterSyncService:
 
             for model_data in raw_models:
                 try:
-                    was_new = self._upsert_model(model_data)
+                    # A savepoint each: a row Postgres refuses would otherwise abort the whole
+                    # transaction, and every other model of this fetch with it.
+                    with self.db.begin_nested():
+                        was_new = self._upsert_model(model_data)
                     if was_new:
                         models_added += 1
                     else:
                         models_updated += 1
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 — the model is reported; the others are kept
                     mid = model_data.get("id", "unknown")
-                    error_msg = f"Failed to sync model {mid}: {str(e)}"
-                    logger.error(error_msg)
-                    errors.append(error_msg)
+                    logger.exception("Failed to sync model %s", mid)
+                    errors.append(f"Failed to sync model {mid}: {str(e)}")
 
             models_delisted, delisting_held = self._delist_missing(raw_models, listed_before)
             self.db.commit()
@@ -105,8 +107,11 @@ class OpenRouterSyncService:
             self._sync_job.errors_count = len(errors)
             self._sync_job.error_details = {"errors": errors} if errors else None
 
-        except Exception as e:
-            logger.error(f"OpenRouter sync failed: {e}")
+        except Exception as e:  # noqa: BLE001 — the job row and the answer say it failed
+            logger.exception("OpenRouter sync failed")
+            # The failed transaction can write nothing more: without this the job stays "running".
+            self.db.rollback()
+            models_added = models_updated = models_delisted = 0
             self._sync_job.status = "failed"
             self._sync_job.error_details = {"fatal_error": str(e)}
             errors.append(str(e))
@@ -205,12 +210,12 @@ class OpenRouterSyncService:
 
         # Parse pricing
         pricing = data.get("pricing", {}) or {}
-        prompt_cost = self._safe_float(pricing.get("prompt"))
-        completion_cost = self._safe_float(pricing.get("completion"))
-        image_cost = self._safe_float(pricing.get("image"))
-        request_cost = self._safe_float(pricing.get("request"))
-        cache_read_cost = self._safe_float(pricing.get("input_cache_read"))
-        cache_write_cost = self._safe_float(pricing.get("input_cache_write"))
+        prompt_cost = self._price(pricing.get("prompt"))
+        completion_cost = self._price(pricing.get("completion"))
+        image_cost = self._price(pricing.get("image"))
+        request_cost = self._price(pricing.get("request"))
+        cache_read_cost = self._price(pricing.get("input_cache_read"))
+        cache_write_cost = self._price(pricing.get("input_cache_write"))
 
         # Parse architecture
         arch = data.get("architecture", {}) or {}
@@ -305,16 +310,18 @@ class OpenRouterSyncService:
     # =========================================================================
 
     @staticmethod
-    def _safe_float(val) -> float:
-        if val is None:
-            return 0.0
+    def _price(val) -> Optional[float]:
+        """A listed price; None when it is not known. OpenRouter lists its router models
+        (``openrouter/auto``) at -1: the price is that of the model it picks for the call."""
         try:
-            return float(val)
+            price = float(val or 0)
         except (ValueError, TypeError):
             return 0.0
+        return price if price >= 0 else None
 
     @staticmethod
-    def _categorize_model(data: Dict, supports_vision: bool, supports_reasoning: bool, prompt_cost: float) -> str:
+    def _categorize_model(data: Dict, supports_vision: bool, supports_reasoning: bool,
+                          prompt_cost: Optional[float]) -> str:
         """Categorize model by use-case."""
         name = (data.get("name") or "").lower()
         model_id = (data.get("id") or "").lower()
@@ -325,6 +332,8 @@ class OpenRouterSyncService:
             return "vision"
         if any(kw in name for kw in ["code", "codex", "starcoder", "deepseek-coder", "codestral"]):
             return "coding"
+        if prompt_cost is None:
+            return "balanced"
         if prompt_cost == 0:
             return "free"
         if prompt_cost > 0.00001:  # >$10/1M tokens
@@ -334,8 +343,10 @@ class OpenRouterSyncService:
         return "fast"
 
     @staticmethod
-    def _tier_model(prompt_cost: float) -> str:
-        """Assign a pricing tier."""
+    def _tier_model(prompt_cost: Optional[float]) -> Optional[str]:
+        """Assign a pricing tier; None when the price is not known."""
+        if prompt_cost is None:
+            return None
         if prompt_cost == 0:
             return "free"
         if prompt_cost <= 0.0000005:  # <= $0.50/1M tokens

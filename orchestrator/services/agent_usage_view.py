@@ -4,11 +4,11 @@
 Both read the agent row's stored totals (``model_usage_stats``) and figures (``performance_metrics``):
 
 - ``model_usage_of``: the agent's current model and its usage totals (zeros when none were stored);
-- ``performance_of``: its success rate, average response time and task counts, its token and cost totals, and
-  the in-process runtime status the caller read (``AgentFactory.get_agent_status``). An agent with no stored
-  figures has no score (None), on the route and the action alike; the task counts follow the success rate shown.
+- ``performance_of``: its stored status, its success rate, average response time and task counts, and its token
+  and cost totals. An agent with no stored figures has no score (None), on the route and the action alike; the
+  task counts are the stored ones. ``runtime`` and ``llm_info`` are always None: no run is read here.
 
-Pure: new dicts from the row and the status it is given. Also holds ``record_task_metrics``, the shared
+Pure: new dicts from the row it is given. Also holds ``record_task_metrics``, the shared
 writer helper that keeps rolling ``avg_execution_time_ms`` and ``avg_tokens_per_task`` across task runners.
 """
 from __future__ import annotations
@@ -18,7 +18,6 @@ from typing import Any, Dict, Mapping, Optional
 
 EMPTY_USAGE = {"total_tokens": 0, "total_cost": 0.0, "total_requests": 0, "avg_tokens_per_request": 0,
                "last_used_at": None}
-ACTIVE = "active"
 PERCENT = 100
 MS_PER_SECOND = 1000
 
@@ -147,9 +146,18 @@ def _average_tokens(perf: Mapping[str, Any], stats: Mapping[str, Any], total_tas
     return 0
 
 
+def _task_counts(perf: Mapping[str, Any], total: int, rate: float) -> Dict[str, int]:
+    """How many tasks completed and how many failed, as stored; a row from before the two counts were kept splits
+    its total by its success rate."""
+    if "success_count" in perf and "failure_count" in perf:
+        return {"completed_tasks": _non_negative_int(perf["success_count"]),
+                "failed_tasks": _non_negative_int(perf["failure_count"])}
+    completed = min(total, round(total * rate))
+    return {"completed_tasks": completed, "failed_tasks": total - completed}
+
+
 def _figures(perf: Mapping[str, Any]) -> Dict[str, Any]:
-    """The stored figures, rounded for display; zeros and no score when none were stored. The completed and
-    failed counts split the total by the success rate shown (0 when none was stored)."""
+    """The stored figures, rounded for display; zeros and no score when none were stored."""
     if not isinstance(perf, Mapping) or not perf:
         return {"overall_score": None, "success_rate": 0, "average_response_time": 0,
                 "total_tasks": 0, "completed_tasks": 0, "failed_tasks": 0}
@@ -161,32 +169,29 @@ def _figures(perf: Mapping[str, Any]) -> Dict[str, Any]:
         "success_rate": round(rate * PERCENT, 2),
         "average_response_time": round(avg_ms / MS_PER_SECOND, 2) if avg_ms is not None else 0,
         "total_tasks": total,
-        "completed_tasks": int(total * rate),
-        "failed_tasks": int(total * (1 - rate)),
+        **_task_counts(perf, total, rate),
     }
 
 
-def performance_of(agent_id: int, agent: Any, runtime_status: Any, period: str = "all") -> Dict[str, Any]:
-    """The performance route's answer for ``agent``, with ``runtime_status`` the runtime's status as read."""
+def performance_of(agent_id: int, agent: Any, period: str = "all") -> Dict[str, Any]:
+    """The performance route's answer for ``agent``."""
     raw_perf = getattr(agent, "performance_metrics", None)
     raw_stats = getattr(agent, "model_usage_stats", None)
     perf = raw_perf if isinstance(raw_perf, Mapping) else {}
     stats = raw_stats if isinstance(raw_stats, Mapping) else {}
-    runtime = runtime_status if isinstance(runtime_status, dict) else {}
-    active = runtime.get("status") == ACTIVE
     figures = _figures(perf)
     return {
         "agent_id": agent_id,
         "agent_name": agent.name,
         "period": period,
-        "status": runtime.get("status", agent.status) if isinstance(runtime_status, dict) else agent.status,
+        "status": agent.status,
         **figures,
         "average_tokens_per_task": _average_tokens(perf, stats, figures["total_tasks"]),
         "total_tokens_used": stats.get("total_tokens", 0),
         "total_cost": stats.get("total_cost", 0.0),
         "total_requests": stats.get("total_requests", 0),
-        "runtime": runtime.get("runtime") if active else None,
-        "llm_info": runtime.get("llm") if active else None,
+        "runtime": None,
+        "llm_info": None,
         "raw_performance_metrics": perf,
         "raw_model_stats": stats,
     }

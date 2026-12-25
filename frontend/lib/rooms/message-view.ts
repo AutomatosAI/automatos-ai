@@ -227,8 +227,31 @@ export function toMessageView(
   }
 }
 
-/** Every message's view, each reply-to resolved against the messages loaded. */
+/** A view made earlier, with what it was made from besides the message itself. */
+interface KeptView {
+  readonly me: number | null
+  readonly answered: ShownMessage | undefined
+  readonly view: RoomMessageView
+}
+
+/** Each message's last view; an entry goes with its message. */
+const KEPT_VIEWS = new WeakMap<ShownMessage, KeptView>()
+
+/** The message's view: the same object while the message, the one it answers and the person are the same. */
+function keptView(message: ShownMessage, byId: ReadonlyMap<string, ShownMessage>, me: number | null): RoomMessageView {
+  const answered = message.replyTo ? byId.get(message.replyTo) : undefined
+  const kept = KEPT_VIEWS.get(message)
+  if (kept && kept.me === me && kept.answered === answered) return kept.view
+  const view = toMessageView(message, byId, me)
+  KEPT_VIEWS.set(message, { me, answered, view })
+  return view
+}
+
+/**
+ * Every message's view, each reply-to resolved against the messages loaded. The list is made again on every chunk of a
+ * reply; the views of the messages that did not change are the same objects, so they are not drawn again.
+ */
 export function toMessageViews(messages: readonly ShownMessage[], me: number | null): readonly RoomMessageView[] {
   const byId = new Map(messages.map((message) => [message.id, message] as const))
-  return messages.map((message) => toMessageView(message, byId, me))
+  return messages.map((message) => keptView(message, byId, me))
 }

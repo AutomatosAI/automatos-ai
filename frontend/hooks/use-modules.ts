@@ -11,7 +11,8 @@
  *   shows Clerk's "confirm it's you" and sends the same scopes once more; the local edition calls
  *   straight through.
  * - Every write refreshes the modules and the menu (`['menu']`, the prefix the menu is fetched
- *   under), because switching a module on or off adds or removes its menu entry.
+ *   under), because switching a module on or off adds or removes its menu entry; and the agents,
+ *   because switching a module off or on pauses or resumes its agents.
  * - Replacing a copy with its module's newer default (PRD-290 US-103) is one more write, refreshed the same way,
  *   and through `useStepUp` too.
  * - A refusal shows the server's sentence (`themeErrorMessage`). One that means the row on screen is
@@ -40,6 +41,7 @@ import type {
   ModuleSwitchOnResult,
 } from '@/lib/modules/types'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
+import { AGENTS_KEY } from './agent-roster'
 import { roomsQueryKeys } from './use-rooms'
 
 export const moduleQueryKeys = {
@@ -87,6 +89,7 @@ function useRefreshModules(): () => Promise<void> {
       queryClient.invalidateQueries({ queryKey: moduleQueryKeys.all(workspaceId) }),
       queryClient.invalidateQueries({ queryKey: MENU_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: roomsQueryKeys.all }),
+      queryClient.invalidateQueries({ queryKey: AGENTS_KEY }),
     ])
   }
 }

@@ -122,7 +122,7 @@ The image is built with its version, and the API reports it wherever it reports 
 
 PRD-277 makes the `enterprise` web image call the API by a relative address, which removes the API address from the build. Two per-install settings remain.
 
-- **The WebSocket address** is worked out from the page's own address when none is set and the API address is relative. Before Wave 4 the helper took it from its own setting, or worked it out from an absolute API address, and otherwise had none (`frontend/lib/api-config.ts` `getWebSocketUrl`, now `frontend/lib/websocket-url.ts` **[T]**). Correction: no module imports `lib/api-config.ts`, so that address reached no socket the web app opens; the only WebSocket the web app opens is the canvas terminal's, whose address the API hands it **[T]**. Wave 4 still gives the helper its third case, so any socket that reads it gets the right address.
+- **The WebSocket address** is worked out from the page's own address when none is set and the API address is relative. Before Wave 4 the helper took it from its own setting, or worked it out from an absolute API address, and otherwise had none (`frontend/lib/api-config.ts` `getWebSocketUrl`, now `frontend/lib/websocket-url.ts` **[T]**). Correction: no module imported `lib/api-config.ts`, which has since been removed, so that address reached no socket the web app opens; the only WebSocket the web app opens is the canvas terminal's, whose address the API hands it **[T]**. Wave 4 still gives the helper its third case, so any socket that reads it gets the right address.
 - **Media origins** are read when the server starts, not when the image is built. The content security policy is then built from the running server's settings.
 
 The `local` and `saas` images keep their build-time values and behave as today.
@@ -231,7 +231,7 @@ Each wave is one pull request or a short series. CI is the only gate.
 **Acceptance Criteria:**
 - [x] With no WebSocket address set and no absolute API address, the web app uses the page's own host and scheme. In the `enterprise` edition: `wss://<host>/ws` on an https page, `ws://<host>/ws` on an http one. `local` and `saas` still answer none, as today (§5.7: they keep their build-time values). The address is worked out when it is read, so on the server, with no page, it is none.
 - [x] With either set, behaviour is as today. In every edition, including the old helper's answer for an https API address (`ws://`, not `wss://`).
-- [x] The one helper that works the address out (`getWebSocketUrl`) gains the third case, and a test covers all three. `frontend/lib/websocket-url.ts`, read by `WEBSOCKET_CONFIG.URL`; `frontend/lib/__tests__/websocket-url.test.ts` runs each case under each edition.
+- [x] The one helper that works the address out (`getWebSocketUrl`) gains the third case, and a test covers all three. `frontend/lib/websocket-url.ts`, read through `currentWebSocketUrl()`; `frontend/lib/__tests__/websocket-url.test.ts` runs each case under each edition.
 
 #### US-402: Media origins read at start-up · M
 **Description:** As an operator, I want to give the web app my storage host when it starts, so that images and files stored on my own storage are not blocked.

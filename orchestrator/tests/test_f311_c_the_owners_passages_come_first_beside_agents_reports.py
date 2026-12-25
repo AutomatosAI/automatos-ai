@@ -17,7 +17,6 @@ import pytest
 
 from config import config
 from modules.rag.service import RAGResult, RAGService
-from modules.search import ContextItem
 
 QUESTION = "Are you sure? I'm fairly certain the wholesale terms say something about carriage."
 NOW = datetime(2026, 10, 4)
@@ -50,14 +49,9 @@ def _candidates():
                       _candidate(1525, 0.58, TEAM)]
 
 
-def _rag():
-    rag = RAGService.__new__(RAGService)
-    rag._ContextItem = ContextItem
-    return rag
-
-
 def _select(candidates):
-    return asyncio.run(_rag()._optimize_with_context_optimizer(QUESTION, candidates, 5, 2000, 0.3))
+    rag = RAGService.__new__(RAGService)
+    return asyncio.run(rag._optimize_with_context_optimizer(QUESTION, candidates, 5, 2000, 0.3))
 
 
 @pytest.fixture(autouse=True)

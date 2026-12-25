@@ -12,8 +12,6 @@ Think of consumers as **the backstage crew** of Automatos:
 - 🎭 **Consumers:** The crew (making it all work)
 
 **When you:**
-- Upload a 100-page PDF → **Document Processor** chunks it in the background
-- Start a complex workflow → **Workflow Consumer** orchestrates it asynchronously  
 - Send a chat message → **Chatbot Consumer** streams the response in real-time
 
 **You see instant response. Consumers do the heavy lifting.** 💪
@@ -24,35 +22,26 @@ Think of consumers as **the backstage crew** of Automatos:
 
 ```
 consumers/
-├── chatbot/                  # Real-time chat streaming
-│   ├── streaming.py          # StreamingChatService
-│   ├── tool_router.py        # Tool execution routing
-│   └── history.py            # Chat history management
-│
-├── document_processor/       # Async document processing
-│   ├── processor.py          # Main processing logic
-│   ├── chunker.py            # Smart text chunking
-│   ├── embedder.py           # Generate embeddings
-│   └── queue.py              # Task queue management
-│
-└── workflows/                # Workflow execution
-    ├── streaming.py          # Workflow progress streaming
-    ├── executor.py           # Background execution
-    └── stage_tracker.py      # 9-stage tracking
+└── chatbot/                  # Real-time chat streaming
+    ├── service.py            # ChatService and StreamingChatService
+    ├── streaming.py          # The SSE events a reply is sent as
+    ├── tool_router.py        # The chatbot's names from the shared tool layer
+    └── chat_history.py       # The chat list and chat search
 ```
 
 ---
 
 ## 🔥 Consumer Highlights
 
-### 1️⃣ **Chatbot Consumer** - SSE Streaming Magic
+### **Chatbot Consumer** - SSE Streaming Magic
 
 **The Problem:** WebSockets are complex, break on network changes, require special infrastructure.
 
 **The Solution:** Server-Sent Events (SSE) + AI SDK format
 
 ```python
-# consumers/chatbot/streaming.py
+# The shape of it, simplified. The real code is StreamingChatService,
+# in consumers/chatbot/service.py.
 
 async def stream_chat_response(
     message: str,
@@ -93,127 +82,6 @@ async def stream_chat_response(
 - ✅ **HTTP/2 multiplexing** (1 connection, many streams)
 - ✅ **Simpler** than WebSocket
 - ✅ **Works everywhere** (no special infrastructure)
-
-### 2️⃣ **Document Processor** - Intelligent Background Processing
-
-**The Problem:** User uploads 500MB PDF. They don't want to wait 5 minutes for a response.
-
-**The Solution:** Queue it, process it, notify when done.
-
-```python
-# consumers/document_processor/processor.py
-
-async def process_document_async(document_id: int, db: Session):
-    """Process document in background"""
-    
-    try:
-        # 1. Update status
-        document = db.query(Document).get(document_id)
-        document.status = "processing"
-        db.commit()
-        
-        # 2. Extract text
-        text = await extract_text(document.file_path)
-        
-        # 3. Smart chunking (context-aware)
-        chunks = await smart_chunker.chunk(
-            text=text,
-            max_chunk_size=1000,
-            overlap=200,
-            preserve_context=True  # Don't split mid-sentence!
-        )
-        
-        # 4. Generate embeddings (batch for speed)
-        embeddings = await batch_embed(chunks)
-        
-        # 5. Store in vector DB
-        await vector_db.insert_many(
-            documents=chunks,
-            embeddings=embeddings,
-            metadata={"source_id": document_id}
-        )
-        
-        # 6. Update status
-        document.status = "completed"
-        document.chunk_count = len(chunks)
-        db.commit()
-        
-        # 7. Notify user via Redis pub/sub
-        await redis.publish("document_processed", {
-            "document_id": document_id,
-            "chunks": len(chunks)
-        })
-        
-    except Exception as e:
-        # Robust error handling
-        document.status = "failed"
-        document.error_message = str(e)
-        db.commit()
-        logger.error(f"Document processing failed: {e}")
-```
-
-**Why It's Cool:**
-- ✅ **Non-blocking** - API returns immediately
-- ✅ **Resilient** - Failures don't crash the API
-- ✅ **Scalable** - Add more workers to process faster
-- ✅ **Observable** - Track progress via Redis pub/sub
-
-### 3️⃣ **Workflow Consumer** - Orchestration at Scale
-
-**The Problem:** Workflows can be long-running and complex (multi-agent, multi-stage).
-
-**The Solution:** Background execution with real-time progress streaming.
-
-```python
-# consumers/workflows/streaming.py
-
-async def execute_workflow_with_streaming(
-    execution_id: int,
-    workflow: Workflow,
-    stream_manager: SSEStreamManager
-):
-    """Execute workflow and stream progress"""
-    
-    tracker = WorkflowStageTracker(execution_id, stream_manager)
-    
-    # Stage 1: Initialize
-    await tracker.emit_stage_start(1, "Initializing workflow...")
-    context = await initialize_workflow_context(workflow)
-    await tracker.emit_stage_complete(1)
-    
-    # Stage 2: Decompose into subtasks
-    await tracker.emit_stage_start(2, "Breaking down work...")
-    subtasks = await llm_decompose_tasks(workflow.goal, workflow.context)
-    await tracker.emit_stage_complete(2, {"subtask_count": len(subtasks)})
-    
-    # Stage 3-7: Execute with different strategies
-    for i, subtask in enumerate(subtasks):
-        await tracker.emit_subtask_start(subtask.id, subtask.name)
-        
-        # Execute based on strategy (parallel, sequential, etc.)
-        result = await execute_strategy.run(subtask, context)
-        
-        await tracker.emit_subtask_complete(subtask.id, result)
-    
-    # Stage 8: Aggregate results
-    await tracker.emit_stage_start(8, "Combining results...")
-    final_result = await aggregate_results(subtask_results)
-    await tracker.emit_stage_complete(8)
-    
-    # Stage 9: Quality check
-    await tracker.emit_stage_start(9, "Quality verification...")
-    quality_score = await assess_quality(final_result)
-    await tracker.emit_stage_complete(9, {"score": quality_score})
-    
-    # Done!
-    await tracker.emit_workflow_complete(final_result)
-```
-
-**Why It's Cool:**
-- ✅ **9-stage tracking** - Users see exactly what's happening
-- ✅ **Real-time updates** - SSE streams progress
-- ✅ **Multi-agent** - Coordinates agent collaboration
-- ✅ **Resumable** - Can pause/resume workflows
 
 ---
 
@@ -435,15 +303,13 @@ async def call_external_api(...):
 - Consumers that learn optimal batch sizes
 - Auto-scaling based on queue depth
 - Predictive pre-processing (process before user asks!)
-- Cross-consumer collaboration (workflow triggers document processing)
 
 ---
 
 ## 📚 Learn More
 
 - **[Chatbot Streaming](../../docs/chat-interface/streaming-chat-service.md)** - How chat works
-- **[Document Processing](../../docs/knowledge-base-rag/document-ingestion-pipeline.md)** - The ingestion pipeline
-- **[Execution Streaming](workflows/)** - Real-time execution updates
+- **[Document Processing](../../docs/knowledge-base-rag/document-ingestion-pipeline.md)** - How an upload is ingested (`modules/rag/ingestion/`, not a consumer)
 
 ---
 

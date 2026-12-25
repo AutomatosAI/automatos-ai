@@ -1,10 +1,9 @@
 /**
  * PRD-251 S2.2 (US-207..US-209) — the composer's data: the proposal as the
- * person edits it, the post it saves as, and the targets it writes.
+ * person edits it, and the targets it writes.
  * The server checks all of it again (the post's validators, the channel registry).
  */
 import type {
-  CreateSocialPostInput,
   SocialChannel,
   SocialComposeProposal,
   SocialComposeTemplate,
@@ -89,30 +88,12 @@ export function draftFromProposal(
   }
 }
 
-/** The post the draft saves as (POST /api/socials/posts). */
-export function postInput(draft: ComposerDraft): CreateSocialPostInput {
-  return {
-    title: draft.title.trim(),
-    brief: draft.brief.trim() || null,
-    copy: { base: draft.base, channels: { ...draft.perChannel } },
-    format: draft.format,
-    template_id: draft.templateId,
-    variables: draft.variables,
-    sources: draft.sources,
-  }
-}
-
 /** Where the draft publishes (PUT /api/socials/posts/{id}/targets): one target per chosen channel. */
 export function draftTargets(draft: Pick<ComposerDraft, 'kinds' | 'options'>): SocialPostTargetInput[] {
   return Object.entries(draft.kinds).map(([toolkit, post_kind]) => {
     const options = draft.options[toolkit]
     return options && Object.keys(options).length > 0 ? { toolkit, post_kind, options } : { toolkit, post_kind }
   })
-}
-
-/** Whether the draft renders as a video: a preview render (US-208), else the real one. */
-export function isVideoDraft(draft: Pick<ComposerDraft, 'format' | 'template'>): boolean {
-  return draft.template ? draft.template.format === 'social_video' : draft.format === 'video'
 }
 
 const HASHTAG = /(?<![\w#])#\w+/g
@@ -143,23 +124,4 @@ export function channelsOverLimit(
     const channel = channels.find((c) => c.toolkit === toolkit)
     return copyCount(draft.perChannel[toolkit] ?? draft.base, channel?.copy_limits).over
   })
-}
-
-/** The draft with `toolkit` chosen (its default kind, the base copy to start) or left out. */
-export function withChannel(draft: ComposerDraft, channel: SocialChannel, on: boolean): ComposerDraft {
-  const { [channel.toolkit]: _kind, ...kinds } = draft.kinds
-  if (!on) return { ...draft, kinds }
-  const kind = defaultKind(channel, draft.format)
-  if (!kind) return draft
-  const perChannel = channel.toolkit in draft.perChannel ? draft.perChannel : { ...draft.perChannel, [channel.toolkit]: draft.base }
-  return { ...draft, kinds: { ...kinds, [channel.toolkit]: kind }, perChannel }
-}
-
-/** "1080x1920" → "1080×1920 (9:16)": the template's sizes as the aspect ratios the post renders in. */
-export function aspectLabel(size: string): string {
-  const [w, h] = size.split('x').map(Number)
-  if (!w || !h) return size
-  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
-  const d = gcd(w, h)
-  return `${w}×${h} (${w / d}:${h / d})`
 }

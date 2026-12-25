@@ -158,6 +158,16 @@ async def _send_checked(client: httpx.AsyncClient, url: str, target: OutboundTar
             raise _FetchFailed({"success": False, "error": f"Redirected to a refused address: {target.reason}", "url": url})
 
 
+def _decoded(raw: bytes, encoding: str) -> str:
+    """The body as text in the charset the page declares, or as UTF-8 when Python cannot read that one: a page
+    may declare any name (``utf8mb4``), or one that is not a text encoding (``base64``)."""
+    try:
+        return raw.decode(encoding, errors="replace")
+    except (LookupError, ValueError):
+        logger.info("[web_fetch] the declared charset cannot be read; reading the page as UTF-8")
+        return raw.decode("utf-8", errors="replace")
+
+
 async def _read_capped(resp: httpx.Response, max_bytes: int) -> Tuple[bytes, bool]:
     chunks: List[bytes] = []
     received = 0
@@ -212,7 +222,7 @@ async def _get_text(url: str, accept: str, max_bytes: int) -> _Page:
     except Exception as exc:  # noqa: BLE001 — never crash the agent loop on a bad page
         logger.warning("[web_fetch] unexpected error for %s: %s", url, exc, exc_info=True)
         raise _FetchFailed({"success": False, "error": f"Fetch failed: {type(exc).__name__}", "url": url}) from None
-    return _Page(final_url, status, content_type, raw.decode(encoding, errors="replace"), truncated, hops)
+    return _Page(final_url, status, content_type, _decoded(raw, encoding), truncated, hops)
 
 
 async def _stylesheet(url: str) -> Tuple[str, Optional[str]]:

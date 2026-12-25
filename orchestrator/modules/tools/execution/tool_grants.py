@@ -316,6 +316,10 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
     turn = current_room_turn()
     if turn is not None:
         details["room_id"] = str(turn.room_id)
+        if turn.message_id:
+            from services.rooms.approvals import ROOM_MESSAGE_KEY
+
+            details[ROOM_MESSAGE_KEY] = str(turn.message_id)
         if turn.followup_depth:
             details["approval_followup_depth"] = int(turn.followup_depth)
     return details

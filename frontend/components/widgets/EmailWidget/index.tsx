@@ -14,6 +14,7 @@ import { registerWidget } from '../registry'
 import { EmailList } from './EmailList'
 import { EmailViewer } from './EmailViewer'
 import { EmailComposer } from './EmailComposer'
+import { sendEmail } from './send-email'
 import type {
   WidgetBaseProps,
   EmailWidgetData,
@@ -87,13 +88,17 @@ export function EmailWidget({
     toast.info('Forward functionality will be implemented with backend integration')
   }, [])
 
-  // Handle send email
+  // Handle send email. The composer closes only once the email has gone: until then it keeps the draft.
   const handleSend = useCallback(async (draft: EmailDraft) => {
-    // In a real implementation, this would call the Composio email API
-    toast.success('Email sent (simulated)')
+    const outcome = await sendEmail(draft, replyToEmail)
+    if (!outcome.sent) {
+      toast.error(outcome.title, { description: outcome.reason })
+      return
+    }
+    toast.success('Email sent')
     setViewMode('list')
     setReplyToEmail(undefined)
-  }, [])
+  }, [replyToEmail])
 
   // Handle discard draft
   const handleDiscard = useCallback(() => {

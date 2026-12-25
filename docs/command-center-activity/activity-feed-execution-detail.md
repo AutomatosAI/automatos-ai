@@ -6,15 +6,12 @@
 The following files were used as context for generating this wiki page:
 
 - [frontend/components/activity/__tests__/feed-progress-followup.test.ts](frontend/components/activity/__tests__/feed-progress-followup.test.ts)
-- [frontend/components/activity/activity-feed-item.tsx](frontend/components/activity/activity-feed-item.tsx)
+- [frontend/components/activity/activity-feed-row.tsx](frontend/components/activity/activity-feed-row.tsx)
 - [frontend/components/activity/activity-feed.tsx](frontend/components/activity/activity-feed.tsx)
 - [frontend/components/activity/execution-detail.tsx](frontend/components/activity/execution-detail.tsx)
-- [frontend/components/activity/routine-card.tsx](frontend/components/activity/routine-card.tsx)
 - [frontend/components/activity/widgets/agent-reports-widget.tsx](frontend/components/activity/widgets/agent-reports-widget.tsx)
 - [frontend/components/activity/widgets/recent-activity-widget.tsx](frontend/components/activity/widgets/recent-activity-widget.tsx)
-- [frontend/components/shared/item-card.tsx](frontend/components/shared/item-card.tsx)
 - [frontend/components/workspace/Canvas.tsx](frontend/components/workspace/Canvas.tsx)
-- [frontend/components/workspace/WidgetTray.tsx](frontend/components/workspace/WidgetTray.tsx)
 - [frontend/components/workspace/index.ts](frontend/components/workspace/index.ts)
 - [frontend/hooks/use-activity-api.ts](frontend/hooks/use-activity-api.ts)
 - [frontend/hooks/use-scheduled-tasks-api.ts](frontend/hooks/use-scheduled-tasks-api.ts)
@@ -141,13 +138,13 @@ Each item in the feed is represented by an `ActivityFeedItem` interface [fronten
 
 The `ActivityFeed` component allows users to filter items by `type` and `status`, and paginate through the results. It also supports deep-linking to specific executions via URL parameters `openExecution` and `recipeId` [frontend/components/activity/activity-feed.tsx:175-207]().
 
-Individual activity items are rendered using the `ActivityFeedItemCard` component [frontend/components/activity/activity-feed-item.tsx:208-447](). This component displays the item's type, name, status, summary, and relevant timestamps. It also provides actions like viewing the item or configuring its source.
+Each item is drawn by the `FeedRow` component [frontend/components/activity/activity-feed-row.tsx:180-228](). The row shows the item's type, name, status, summary (for a Playbook run, the step it is on and any error), who ran it, and when it started. Clicking the row or **View** opens the item.
 
 ```mermaid
 graph TD
     subgraph "Frontend Activity Feed"
         AF[ActivityFeed Component]
-        AFIC[ActivityFeedItemCard Component]
+        AFIC[FeedRow Component]
         ED[ExecutionDetail Component]
         EK[ExecutionKitchen Component]
     end
@@ -171,7 +168,7 @@ graph TD
     AFIC -- Displays Details of --> AFIT
 
     AFIC -- "On Click" --> ED
-    ED -- "If Recipe/Mission" --> EK
+    ED -- "Playbook run: View Logs" --> EK
 
     style AF fill:#e0f2f1,stroke:#00796b,stroke-width:2px
     style AFIC fill:#e0f2f1,stroke:#00796b,stroke-width:2px
@@ -186,7 +183,7 @@ graph TD
 Title: Activity Feed Frontend Architecture
 Sources:
 *   `frontend/components/activity/activity-feed.tsx`
-*   `frontend/components/activity/activity-feed-item.tsx`
+*   `frontend/components/activity/activity-feed-row.tsx`
 *   `frontend/hooks/use-activity-api.ts`
 
 ## Execution Detail
@@ -201,24 +198,18 @@ Key features of `ExecutionDetail` include:
 *   **Step Pipeline**: For multi-step activities (recipes, missions), it visualizes the progress through each step, indicating `pending`, `running`, `completed`, or `failed` states [frontend/components/activity/execution-detail.tsx:147-184]().
 *   **Execution Log**: Provides a chronological log of events during the execution, including start, step completion, and errors [frontend/components/activity/execution-detail.tsx:187-220]().
 *   **Action Buttons**: Allows re-running the execution or editing the associated recipe/agent.
-*   **`ExecutionKitchen` Integration**: For recipe and mission executions, it dynamically loads the `ExecutionKitchen` component [frontend/components/activity/activity-feed.tsx:37-40](), which offers a more interactive and detailed view of the workflow, including streaming updates and sub-components like the "theater" view.
+*   **The run's page**: For a Playbook run, **View Logs** opens the run's own page [frontend/app/activity/execution/page.tsx](), which renders `ExecutionKitchen` [frontend/components/workflows/execution-kitchen.tsx](): the run's steps and what they produced, read again every few seconds until the run finishes.
 
 The `ExecutionDetail` component uses `TYPE_CONFIG` [frontend/components/activity/execution-detail.tsx:35-66]() and `STATUS_MAP` [frontend/components/activity/execution-detail.tsx:77-84]() to style and display information based on the activity type and status.
 
-## Routine Cards
+## Routines in the Feed
 
-Routine cards are a specific type of activity feed item that represents agent heartbeats. The `RoutineCard` component [frontend/components/activity/routine-card.tsx:60-199]() displays information about a recurring agent activity.
+A routine is an agent's heartbeat, listed in the feed as an item of type `routine`. Its row carries a **Routine** label and, when known, the tokens it used [frontend/components/activity/activity-feed-row.tsx](). A day's runs of one routine on a page are one row [frontend/components/activity/activity-feed.tsx]().
 
-Key aspects of `RoutineCard`:
+Opening a routine shows `ExecutionDetail` in the feed's place [frontend/components/activity/execution-detail.tsx]():
 
-*   **Heartbeat Configuration**: Displays the agent's name, prompt, interval, last run, and next scheduled run [frontend/components/activity/routine-card.tsx:94-117]().
-*   **Status**: Shows whether the routine is `Active` or `Paused` [frontend/components/activity/routine-card.tsx:97-103]().
-*   **Actions**: Allows users to `Pause`/`Resume` the routine and `Edit` the agent configuration [frontend/components/activity/routine-card.tsx:136-164]().
-*   **Execution History**: When expanded, it fetches and displays a list of past heartbeat executions using `useHeartbeatExecutions` [frontend/components/activity/routine-card.tsx:66-67](), showing their status and timestamps [frontend/components/activity/routine-card.tsx:168-197]().
-
-## Memory Cards
-
-While not explicitly detailed as "Memory Cards" in the provided snippets, the `MemoryWidget` [frontend/components/workspace/index.ts:15]() is listed as a Phase 2 widget. This suggests that there are UI components designed to display and interact with the agent's memory, likely within the context of an execution detail or a dedicated memory explorer. These would visualize the different memory tiers (L0-L4) and the context assembled for an agent's operation.
+*   **Edit Routine**: opens the agent's Heartbeat tab; shown to a person who can act.
+*   **View Report**: opens the agent's Activity tab, where the routine's reports are.
 
 ## Reports Viewer and Grading
 
@@ -238,9 +229,8 @@ Sources:
 *   `orchestrator/api/activity.py`
 *   `frontend/hooks/use-activity-api.ts`
 *   `frontend/components/activity/activity-feed.tsx`
-*   `frontend/components/activity/activity-feed-item.tsx`
+*   `frontend/components/activity/activity-feed-row.tsx`
 *   `frontend/components/activity/execution-detail.tsx`
-*   `frontend/components/activity/routine-card.tsx`
 *   `frontend/components/activity/widgets/agent-reports-widget.tsx`
 *   `frontend/components/workspace/index.ts`
 

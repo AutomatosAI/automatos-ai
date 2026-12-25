@@ -505,7 +505,6 @@ class TestAutoBrainRosterHint:
         db.query.return_value.filter.return_value.limit.return_value.all.return_value = fake_agents
 
         brain = AutoBrain(db=db, workspace_id="ws-auto")
-        brain._redis = None
 
         captured: Dict[str, Any] = {}
 
@@ -532,7 +531,6 @@ class TestAutoBrainRosterHint:
         db = MagicMock()
         db.query.side_effect = RuntimeError("roster query exploded")
         brain = AutoBrain(db=db, workspace_id="ws-auto")
-        brain._redis = None
 
         class _ClassifierLLM:
             async def generate_response(self, messages):

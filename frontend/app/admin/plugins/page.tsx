@@ -4,11 +4,8 @@ import { useState, useEffect, useCallback } from 'react'
 import {
   Shield,
   ShieldCheck,
-  ShieldAlert,
-  ShieldX,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   Loader2,
   ChevronDown,
   ChevronUp,
@@ -19,6 +16,7 @@ import {
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
 import { RejectPluginsQuestion } from '@/components/admin/plugins/reject-plugins-question'
+import { LlmFindingRow, StaticFindingRow, VerdictBadge, type ScanResult } from '@/components/admin/plugins/scan-parts'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { Card, CardContent } from '@/components/ui/card'
@@ -48,87 +46,9 @@ interface PendingPlugin {
   llm_summary: string | null
 }
 
-interface ScanFinding {
-  type?: string
-  category?: string
-  severity: string
-  file?: string
-  line?: number
-  pattern?: string
-  matched_text?: string
-  description?: string
-  evidence?: string
-}
-
-interface ScanResult {
-  id: string
-  plugin_slug: string
-  plugin_version: string
-  static_scan_status: string | null
-  static_findings: ScanFinding[] | null
-  blocked_patterns_found: string[] | null
-  llm_scan_status: string | null
-  llm_risk_score: number | null
-  llm_findings: ScanFinding[] | null
-  llm_summary: string | null
-  llm_model_used: string | null
-  llm_tokens_used: number | null
-  overall_verdict: string | null
-  scanned_at: string | null
-  scanned_by: string | null
-}
-
 // ===================================================================
 // Helpers
 // ===================================================================
-
-function verdictBadge(verdict: string | null) {
-  switch (verdict) {
-    case 'safe':
-      return (
-        <Badge className="bg-success/10 text-success border-success/20">
-          <ShieldCheck className="h-3 w-3 mr-1" />
-          Safe
-        </Badge>
-      )
-    case 'review_required':
-      return (
-        <Badge className="bg-warning/10 text-warning border-warning/20">
-          <ShieldAlert className="h-3 w-3 mr-1" />
-          Review Required
-        </Badge>
-      )
-    case 'blocked':
-      return (
-        <Badge className="bg-destructive/20 text-destructive border-destructive/30">
-          <ShieldX className="h-3 w-3 mr-1" />
-          Blocked
-        </Badge>
-      )
-    default:
-      return (
-        <Badge className="bg-secondary/50 text-muted-foreground border-border/30">
-          <Shield className="h-3 w-3 mr-1" />
-          Pending
-        </Badge>
-      )
-  }
-}
-
-function severityColor(severity: string) {
-  switch (severity) {
-    case 'critical':
-      return 'text-destructive'
-    case 'high':
-      return 'text-primary'
-    case 'medium':
-      return 'text-warning'
-    case 'low':
-      return 'text-info'
-    default:
-      return 'text-muted-foreground'
-  }
-}
 
 function riskScoreColor(score: number | null) {
   if (score === null) return 'text-muted-foreground'
@@ -284,20 +204,23 @@ function AdminPluginsPendingConsole() {
   async function handleBatchApprove() {
     if (selectedIds.size === 0) return
     setBatchActionLoading(true)
+    const ids = Array.from(selectedIds)
+    let approved = 0
     try {
-      const ids = Array.from(selectedIds)
       for (const id of ids) {
         await apiClient.request(`/api/admin/plugins/${id}/approve`, {
           method: 'POST',
         })
+        approved += 1
       }
       setPlugins((prev) => prev.filter((p) => !selectedIds.has(p.id)))
       setTotal((prev) => prev - selectedIds.size)
       setSelectedIds(new Set())
     } catch (err: any) {
-      setError(err?.message || 'Failed to batch approve')
-      // Refresh to get accurate state
-      fetchPlugins()
+      // The ones before the refusal stay approved, so the queue is read again. That read clears the error line, so it
+      // goes first.
+      await fetchPlugins()
+      setError(`${approved} of ${ids.length} approved. ${err?.message || 'Failed to batch approve'}`)
     } finally {
       setBatchActionLoading(false)
     }
@@ -502,7 +425,7 @@ function AdminPluginsPendingConsole() {
                           <Badge variant="outline" className="border-border text-muted-foreground shrink-0">
                             v{plugin.version}
                           </Badge>
-                          {verdictBadge(
+                          <VerdictBadge verdict={
                             plugin.risk_score !== null
                               ? plugin.risk_score < 20
                                 ? 'safe'
@@ -510,7 +433,7 @@ function AdminPluginsPendingConsole() {
                                 ? 'review_required'
                                 : 'blocked'
                               : null
-                          )}
+                          } />
                         </div>
 
                         <p className="text-sm text-muted-foreground font-mono mb-2">
@@ -686,7 +609,7 @@ function AdminPluginsPendingConsole() {
                         {/* Overall Verdict */}
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-muted-foreground">Overall Verdict:</span>
-                          {verdictBadge(scan.overall_verdict)}
+                          <VerdictBadge verdict={scan.overall_verdict} />
                         </div>
 
                         {/* LLM Summary */}
@@ -714,39 +637,7 @@ function AdminPluginsPendingConsole() {
                               Static Findings ({scan.static_findings.length})
                             </h4>
                             <div className="space-y-2 max-h-48 overflow-y-auto">
-                              {scan.static_findings.map((finding, idx) => (
-                                <div
-                                  key={idx}
-                                  className="p-2 rounded bg-secondary/50 border border-secondary text-sm"
-                                >
-                                  <div className="flex items-center gap-2 mb-1">
-                                    <AlertTriangle
-                                      className={`h-3 w-3 ${severityColor(finding.severity)}`}
-                                    />
-                                    <span
-                                      className={`font-medium ${severityColor(finding.severity)}`}
-                                    >
-                                      {finding.severity}
-                                    </span>
-                                    <span className="text-muted-foreground">|</span>
-                                    <span className="text-foreground/90">
-                                      {finding.type || finding.category}
-                                    </span>
-                                  </div>
-                                  <p className="text-foreground/90">{finding.description}</p>
-                                  {finding.file && (
-                                    <p className="text-xs text-muted-foreground mt-1 font-mono">
-                                      {finding.file}
-                                      {finding.line ? `:${finding.line}` : ''}
-                                    </p>
-                                  )}
-                                  {finding.matched_text && (
-                                    <p className="text-xs text-muted-foreground mt-1 font-mono truncate">
-                                      Match: {finding.matched_text}
-                                    </p>
-                                  )}
-                                </div>
-                              ))}
+                              {scan.static_findings.map((finding, idx) => <StaticFindingRow key={idx} finding={finding} />)}
                             </div>
                           </div>
                         )}
@@ -758,38 +649,7 @@ function AdminPluginsPendingConsole() {
                               LLM Findings ({scan.llm_findings.length})
                             </h4>
                             <div className="space-y-2 max-h-48 overflow-y-auto">
-                              {scan.llm_findings.map((finding, idx) => (
-                                <div
-                                  key={idx}
-                                  className="p-2 rounded bg-secondary/50 border border-secondary text-sm"
-                                >
-                                  <div className="flex items-center gap-2 mb-1">
-                                    <AlertTriangle
-                                      className={`h-3 w-3 ${severityColor(finding.severity)}`}
-                                    />
-                                    <span
-                                      className={`font-medium ${severityColor(finding.severity)}`}
-                                    >
-                                      {finding.severity}
-                                    </span>
-                                    <span className="text-muted-foreground">|</span>
-                                    <span className="text-foreground/90">
-                                      {finding.category || finding.type}
-                                    </span>
-                                  </div>
-                                  <p className="text-foreground/90">{finding.description}</p>
-                                  {finding.file && (
-                                    <p className="text-xs text-muted-foreground mt-1 font-mono">
-                                      {finding.file}
-                                    </p>
-                                  )}
-                                  {finding.evidence && (
-                                    <p className="text-xs text-muted-foreground mt-1 font-mono truncate">
-                                      Evidence: {finding.evidence}
-                                    </p>
-                                  )}
-                                </div>
-                              ))}
+                              {scan.llm_findings.map((finding, idx) => <LlmFindingRow key={idx} finding={finding} />)}
                             </div>
                           </div>
                         )}

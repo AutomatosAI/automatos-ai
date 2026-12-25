@@ -10,10 +10,13 @@
  * drawn as the tab strip draws a count (PRD-315 2.16). The server counts them, over every document (PRD-315 3.3).
  *
  * PRD-315 4.13 — the head has the section's one main button, which opens that section's dialog.
+ *
+ * Every section but Documents loads when it is first opened (components/documents/sections/__tests__/
+ * section-loads-when-opened.test.tsx); here each has been opened once before the cases, so it is drawn at once.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 
 const nav = vi.hoisted(() => ({ pathname: '/documents' as string | null, router: { replace: vi.fn(), push: vi.fn() } }))
@@ -40,6 +43,9 @@ const db = vi.hoisted(() => ({ sources: [] as Array<{ id: number; name: string }
 /** A workspace of each case's own: the page keeps its tabs and source per workspace for as long as the app is open. */
 const workspaces = vi.hoisted(() => ({ next: 0 }))
 
+vi.mock('next/dynamic', async () => ({
+  default: (await import('@/components/settings/shell/__tests__/dynamic-double')).dynamicDouble,
+}))
 vi.mock('next/navigation', () => ({
   usePathname: () => nav.pathname,
   useRouter: () => nav.router,
@@ -162,6 +168,8 @@ const ROW = { name: 'Knowledge Base sections' }
 /** The removed cards' own labels ("Documents", the fourth, is also a section's name, so it is not looked for). */
 const OLD_CARD_LABELS = ['Processing Status', 'Storage Used', 'Last Sync']
 const STYLES = [['Studio', true], ['Classic', false]] as const
+/** Room for the four sections' modules to load once, on a busy machine. */
+const LOAD_MS = 60_000
 
 /** A listed document with the given status. */
 const listed = (id: number, status: string): ListedDocument => ({ id, filename: `file-${id}.pdf`, status, file_size: 2048 })
@@ -185,6 +193,21 @@ const ownTabs = (container: HTMLElement) =>
 /** Classic's tab strip: Radix tabs, each label with its count after it. */
 const classicTabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
+beforeAll(async () => {
+  // Loaded first, so that each opening below only has to draw.
+  await Promise.all([
+    import('@/components/documents/sections/codegraph-section'),
+    import('@/components/documents/sections/database-section'),
+    import('@/components/documents/sections/knowledge-graph-section'),
+    import('@/components/documents/sections/memory-section'),
+  ])
+  for (const [label, address, marker] of SECTIONS) {
+    if (label === 'Documents') continue
+    openAt(address)
+    await screen.findByTestId(marker)
+    cleanup()
+  }
+}, LOAD_MS)
 beforeEach(() => {
   nav.router.replace.mockClear()
   Object.assign(view, { studio: true, subEntriesDrawn: true })

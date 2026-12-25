@@ -523,7 +523,8 @@ def test_prod_image_parity_runs_it_inside_the_railway_build():
     check = next(i for i, step in enumerate(steps) if "image_site_packages.py" in step.get("run", ""))
     assert built < check
     assert steps[check]["run"].strip() == SCRIPT_RUN
-    assert "if" not in steps[check] and "continue-on-error" not in steps[check]
+    assert steps[check]["if"] == steps[built]["if"], "it runs whenever the image is built"
+    assert "continue-on-error" not in steps[check]
 
 
 def test_images_yml_runs_it_inside_every_api_build_on_both_arches():

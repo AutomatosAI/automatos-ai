@@ -22,7 +22,6 @@ export interface ChatComposerProps extends Omit<MultimodalInputProps, 'modes'>, 
   readonly suggestions: ToolSuggestionBarProps
   /** PRD-246: on a phone the canvas waits behind the chat; this brings it back. */
   readonly onOpenCanvas?: () => void
-  readonly className?: string
 }
 
 function CanvasPill({ onClick }: { readonly onClick: () => void }) {
@@ -43,7 +42,6 @@ export function ChatComposer({
   firstRunSlot,
   suggestions,
   onOpenCanvas,
-  className,
   codeOn,
   planOn,
   missionOn,
@@ -56,7 +54,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const modes: ChatModes = { codeOn, planOn, missionOn, onCodeClick, onCodeOff, onPlanClick, onMissionClick, onMissionOff }
   return (
-    <div className={className} data-testid="chat-composer">
+    <div data-testid="chat-composer">
       <div ref={firstRunSlot} />
       <div className="space-y-3">
         {onOpenCanvas && <CanvasPill onClick={onOpenCanvas} />}

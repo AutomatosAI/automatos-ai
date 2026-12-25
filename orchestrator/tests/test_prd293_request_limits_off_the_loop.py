@@ -1,6 +1,6 @@
 """PRD-293 US-202: no request reads the database for its limit.
 
-The request limits are asked on the event loop (``AppRateLimitMiddleware.dispatch`` and slowapi's check, which
+The request limits are asked on the event loop (``AppRateLimitMiddleware`` and slowapi's check, which
 calls ``limit_value``), so they answer only from the rows ``core.auth.request_limits`` keeps; a daemon thread
 (``RequestLimitSync``) reads the rows off the loop.
 
@@ -21,6 +21,7 @@ any other thread, the app's own request threads included, is counted.
 from __future__ import annotations
 
 import ast
+import asyncio
 import threading
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -32,7 +33,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config import config
-from core.auth.app_rate_limit import install_app_rate_limit, limit_value
+from core.auth.app_rate_limit import AppRateLimitMiddleware, install_app_rate_limit, limit_value
 from core.auth.request_limit_sync import THREAD_NAME as LIMIT_SYNC_THREAD, RequestLimitSync
 from core.auth.request_limits import (
     LIMIT_KEYS,
@@ -141,6 +142,21 @@ def test_a_request_through_the_limiter_reads_nothing(reads):
     answers = [client.get("/ping").status_code for _ in range(FLOOR + 1)]
     assert answers == [200] * FLOOR + [429]
     assert reads.count == 0
+
+
+@pytest.mark.parametrize("kind, limited", [("http", False), ("websocket", True), ("lifespan", True)])
+def test_what_no_limit_holds_is_handed_on_as_it_came(reads, kind, limited):
+    """The app gets the server's own ``receive`` and ``send``: no task and no queue between them."""
+    if limited:
+        _kept_set_here(SET_HERE)
+    handed = []
+
+    async def app(scope, receive, send):
+        handed.append((scope, receive, send))
+
+    given = ({"type": kind}, object(), object())
+    asyncio.run(AppRateLimitMiddleware(app)(*given))
+    assert handed == [given]
 
 
 def test_a_tick_keeps_what_it_read(reads):

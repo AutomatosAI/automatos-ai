@@ -37,7 +37,6 @@ vi.mock('framer-motion', () => ({
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }))
 vi.mock('@/hooks/use-document-api', () => ({
-  useProcessingQueue: () => ({ data: undefined }),
   useStartProcessing: () => start,
 }))
 vi.mock('@/hooks/use-document-lists', () => ({

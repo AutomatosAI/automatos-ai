@@ -13,13 +13,12 @@ This executor:
 
 import asyncio
 import logging
-import tempfile
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Sequence
 from uuid import UUID
-from datetime import datetime, timezone
 import time
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -29,197 +28,11 @@ from core.composio.deny_list import composio_action_denial_async, denied_result
 from core.composio.post_gate import refused_result
 from core.composio.resolved_action import post_action_refusal  # P256-FIX-RVW-3: + the click on a resolved send
 from core.composio import upload_spec
-from core.composio.linkedin_image_workaround import leaves_its_images_to_the_direct_api
+from core.composio.file_uploads import remove_temp_files, resolve_file_uploads
 from core.composio.room_files import no_workspace_files_in_a_room  # PRD-289 §5.6
+from core.database.read_release import release_if_read_only
 
 logger = logging.getLogger(__name__)
-
-
-# Shared file-upload resolution (ComposioToolExecutor and recipe_executor): ANY Composio action
-# that needs file params gets the URL→S3 conversion regardless of execution path.
-
-UPLOAD_ACTIONS = {
-    "TWITTER_UPLOAD_MEDIA",
-    "TWITTER_INITIALIZE_MEDIA_UPLOAD",
-    "TWITTER_UPLOAD_LARGE_MEDIA",
-    "TWITTER_APPEND_MEDIA_UPLOAD",
-    "LINKEDIN_CREATE_LINKED_IN_POST",
-    "LINKEDIN_CREATE_IMAGE_POST",
-    "LINKEDIN_CREATE_SHARE",
-    "LINKEDIN_INITIALIZE_IMAGE_UPLOAD",
-    "LINKEDIN_REGISTER_IMAGE_UPLOAD",
-}
-
-_FILE_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
-    ".mp4", ".mov", ".avi", ".webm",
-    ".pdf", ".bmp", ".tiff", ".heic",
-}
-
-
-def _is_file_reference(value: str) -> bool:
-    """Return True if a string looks like a URL or workspace file path."""
-    if value.startswith(("http://", "https://")):
-        return True
-    if "/" in value:
-        ext = Path(value).suffix.lower()
-        if ext in _FILE_EXTENSIONS:
-            return True
-    return False
-
-
-async def _resolve_single_file_standalone(
-    value: str,
-    param_name: str,
-    index: Optional[int],
-    http_client,
-    action_slug: str,
-    app_slug: str,
-    workspace_id: UUID,
-):
-    """Resolve a single file reference (URL or workspace path) to FileUploadable."""
-    try:
-        from composio.core.models._files import FileUploadable
-    except ImportError:
-        from composio.client.files import FileUploadable
-
-    temp_files: list[Path] = []
-    label = f"{param_name}[{index}]" if index is not None else param_name
-
-    if value.startswith(("http://", "https://")):
-        logger.info("[FileUpload] Uploading from URL for %s: %s", label, value[:120])
-        uploadable = FileUploadable.from_url(
-            client=http_client,
-            url=value,
-            tool=upload_spec.composio_tool_slug(action_slug),
-            toolkit=app_slug,
-        )
-        logger.info("[FileUpload] Resolved %s -> s3key=%s", label, uploadable.s3key)
-        return uploadable, temp_files
-
-    from core.workspace_client import WorkspaceClient
-    ws_client = WorkspaceClient(workspace_id)
-    logger.info("[FileUpload] Downloading workspace file %s for %s", value, label)
-    dl_result = await ws_client.download_file(value)
-    if not dl_result.get("success"):
-        logger.warning("[FileUpload] Failed to download %s: %s", value, dl_result.get("error"))
-        return None, temp_files
-
-    file_bytes: bytes = dl_result["content"]
-    suffix = Path(value).suffix or ".png"
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    tmp.write(file_bytes)
-    tmp.close()
-    tmp_path = Path(tmp.name)
-    temp_files.append(tmp_path)
-    uploadable = FileUploadable.from_path(
-        client=http_client,
-        file=tmp_path,
-        tool=upload_spec.composio_tool_slug(action_slug),
-        toolkit=app_slug,
-        sensitive_file_upload_protection=False,
-    )
-    logger.info("[FileUpload] Resolved %s -> s3key=%s", label, uploadable.s3key)
-    return uploadable, temp_files
-
-
-@leaves_its_images_to_the_direct_api   # P256-FIX-RVW-2: the direct LinkedIn API reads them itself
-async def resolve_file_uploads(
-    action: str,
-    params: Dict[str, Any],
-    workspace_id: UUID,
-) -> tuple[Dict[str, Any], list[Path]]:
-    """Resolve file references in params to Composio FileUploadable objects.
-
-    Shared by ComposioToolExecutor.execute() and recipe_executor so that
-    every Composio action gets identical file handling regardless of path.
-    """
-    temp_files: list[Path] = []
-    action_upper = action.upper()
-
-    if action_upper not in UPLOAD_ACTIONS:
-        return params, temp_files
-
-    logger.info("[FileUpload] Checking %s params=%s", action_upper, list(params.keys()))
-
-    try:
-        try:
-            from composio.core.models._files import FileUploadable
-        except ImportError:
-            from composio.client.files import FileUploadable
-
-        client = get_composio_client()
-        http_client = client.composio.client
-        action_slug = action_upper.lower().replace("_", "-")
-        app_slug = action_upper.split("_", 1)[0].lower()
-
-        for param_name in list(params.keys()):
-            value = params[param_name]
-            if not value:
-                continue
-            if isinstance(value, dict) and "s3key" in value:
-                continue
-
-            if isinstance(value, list):
-                has_resolvable = any(
-                    (isinstance(it, str) and _is_file_reference(it))
-                    or (isinstance(it, dict) and any(
-                        isinstance(v, str) and _is_file_reference(v)
-                        for v in it.values()
-                    ))
-                    for it in value
-                )
-                if not has_resolvable:
-                    continue
-
-                logger.info("[FileUpload] Resolving %s (%d items)", param_name, len(value))
-                resolved = []
-                for i, item in enumerate(value):
-                    if isinstance(item, dict):
-                        if "s3key" in item:
-                            resolved.append(item)
-                            continue
-                        ref = next(
-                            (v for v in item.values()
-                             if isinstance(v, str) and _is_file_reference(v)),
-                            None,
-                        )
-                        if ref:
-                            up, tfs = await _resolve_single_file_standalone(
-                                ref, param_name, i, http_client, action_slug, app_slug, workspace_id,
-                            )
-                            temp_files.extend(tfs)
-                            resolved.append(up.model_dump() if up else item)
-                            continue
-                        resolved.append(item)
-                        continue
-                    if not isinstance(item, str) or not item:
-                        resolved.append(item)
-                        continue
-                    if not _is_file_reference(item):
-                        resolved.append(item)
-                        continue
-                    up, tfs = await _resolve_single_file_standalone(
-                        item, param_name, i, http_client, action_slug, app_slug, workspace_id,
-                    )
-                    temp_files.extend(tfs)
-                    resolved.append(up.model_dump() if up else item)
-                params[param_name] = resolved
-            elif isinstance(value, str) and _is_file_reference(value):
-                logger.info("[FileUpload] Resolving %s (single ref): %s", param_name, value[:120])
-                up, tfs = await _resolve_single_file_standalone(
-                    value, param_name, None, http_client, action_slug, app_slug, workspace_id,
-                )
-                temp_files.extend(tfs)
-                if up:
-                    params[param_name] = up.model_dump()
-                    logger.info("[FileUpload] Resolved %s -> s3key=%s", param_name, up.s3key)
-    except ImportError:
-        logger.warning("[FileUpload] FileUploadable not found in composio SDK — cannot resolve binary uploads")
-    except Exception as e:
-        logger.warning("[FileUpload] Failed to resolve file uploads for %s: %s", action, e, exc_info=True)
-
-    return params, temp_files
 
 
 class ComposioToolExecutor:
@@ -332,8 +145,6 @@ class ComposioToolExecutor:
         
         manager = EntityManager(self.db)
         return manager.get_or_create_entity(workspace_id)
-
-    _UPLOAD_ACTIONS = UPLOAD_ACTIONS
 
     async def _resolve_file_uploads(
         self,
@@ -564,20 +375,6 @@ class ComposioToolExecutor:
                     )
                     .first()
                 )
-                # Generic fallback: some models emit unprefixed action names (e.g., "send_message").
-                # When app_name is known, try matching by suffix: "*_send_message" or "*-send-message".
-                if not mapped and not action_upper.startswith(f"{app_name}_"):
-                    suffix_snake = f"%_{action_lower_snake}"
-                    suffix_slug = f"%-{action_lower_slug}"
-                    mapped = (
-                        self.db.query(ComposioActionCache)
-                        .filter(ComposioActionCache.app_name == app_name)
-                        .filter(
-                            (func.lower(ComposioActionCache.action_name).like(suffix_snake))
-                            | (func.lower(ComposioActionCache.action_slug).like(suffix_slug))
-                        )
-                        .first()
-                    )
                 if not mapped:
                     # Helpful error: tell the user whether cache is empty and suggest safe alternatives.
                     total_for_app = (
@@ -757,14 +554,24 @@ class ComposioToolExecutor:
                 "execution_time_ms": int((time.time() - start_time) * 1000)
             }
         
+        # Every check has run: the uploads and the app's answer are waited for holding no connection.
+        release_if_read_only(self.db)
+
         # Resolve workspace file paths to binary uploads for actions that need them
         temp_files: list[Path] = []
         try:
             params, temp_files = await self._resolve_file_uploads(
                 action=action_upper, params=params, workspace_id=workspace_id,
             )
-        except Exception as e:
-            logger.warning("[FileUpload] Pre-processing failed (continuing): %s", e)
+        except upload_spec.FileUploadFailed as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_type": upload_spec.ERROR_TYPE_FILE_UPLOAD,
+                "data": None,
+                "action": action_upper,
+                "execution_time_ms": int((time.time() - start_time) * 1000),
+            }
 
         # --- LinkedIn image posts bypass Composio (direct API) ---
         # Composio cannot upload images to LinkedIn (issues #3094, #3113, #3231).
@@ -783,11 +590,7 @@ class ComposioToolExecutor:
                 except Exception as li_exc:
                     logger.error("[LinkedIn] Exception: %s", li_exc, exc_info=True)
                     result = {"success": False, "data": None, "error": str(li_exc)}
-                for tf in temp_files:
-                    try:
-                        tf.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                remove_temp_files(temp_files)
                 execution_time = int((time.time() - start_time) * 1000)
                 return {
                     **result,
@@ -809,21 +612,6 @@ class ComposioToolExecutor:
             )
 
             execution_time = int((time.time() - start_time) * 1000)
-
-            # PRD-41: Extract entities and store in Redis for context-aware suggestions
-            # Only extract if execution was successful
-            if result.get("success", False) and result.get("data"):
-                try:
-                    self._extract_and_store_entities(
-                        app_name=app_name,
-                        action_name=action_upper,
-                        tool_result=result.get("data", {}),
-                        workspace_id=workspace_id,
-                        agent_id=agent_id
-                    )
-                except Exception as extract_error:
-                    # Log but don't fail the execution
-                    logger.warning(f"Failed to extract/store entities for {app_name}: {extract_error}")
 
             answer = {"success": result.get("success", False), "data": result.get("data"), "error": result.get("error"),
                       "execution_time_ms": execution_time, "action": action_upper, "entity_id": composio_entity_id}
@@ -851,11 +639,7 @@ class ComposioToolExecutor:
                 "execution_time_ms": int((time.time() - start_time) * 1000)
             }
         finally:
-            for tmp in temp_files:
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            remove_temp_files(temp_files)
 
     def get_agent_enabled_actions(
         self,
@@ -887,53 +671,6 @@ class ComposioToolExecutor:
             logger.error(f"Error getting enabled actions: {e}")
             return []
     
-    def set_agent_action_enabled(
-        self,
-        agent_id: int,
-        app_name: str,
-        action_name: str,
-        enabled: bool
-    ) -> bool:
-        """
-        Enable or disable an action for an agent.
-        
-        Args:
-            agent_id: Agent ID
-            app_name: App name
-            action_name: Action name
-            enabled: Whether to enable or disable
-            
-        Returns:
-            True if updated successfully
-        """
-        try:
-            from core.models.composio import AgentAppFeature
-            
-            feature = self.db.query(AgentAppFeature).filter(
-                AgentAppFeature.agent_id == agent_id,
-                AgentAppFeature.app_name == app_name,
-                AgentAppFeature.action_name == action_name
-            ).first()
-            
-            if feature:
-                feature.enabled = enabled
-            else:
-                feature = AgentAppFeature(
-                    agent_id=agent_id,
-                    app_name=app_name,
-                    action_name=action_name,
-                    enabled=enabled
-                )
-                self.db.add(feature)
-            
-            self.db.commit()
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error setting action enabled: {e}")
-            self.db.rollback()
-            return False
-    
     def batch_set_agent_actions(
         self,
         agent_id: int,
@@ -941,95 +678,36 @@ class ComposioToolExecutor:
         actions: List[Dict[str, Any]]
     ) -> int:
         """
-        Batch update action enabled states.
-        
+        Set which of an app's actions are on for an agent, all of them or none.
+
         Args:
             agent_id: Agent ID
             app_name: App name
-            actions: List of {"action_name": str, "enabled": bool}
-            
+            actions: List of {"action_name": str, "enabled": bool}; the last one wins
+                for an action named twice
+
         Returns:
-            Number of actions updated
+            Number of actions set. A change that can't be saved raises.
         """
-        count = 0
-        for action in actions:
-            if self.set_agent_action_enabled(
-                agent_id=agent_id,
-                app_name=app_name,
-                action_name=action["action_name"],
-                enabled=action["enabled"]
-            ):
-                count += 1
-        return count
+        from core.models.composio import AgentAppFeature
 
-    def _extract_and_store_entities(
-        self,
-        app_name: str,
-        action_name: str,
-        tool_result: Dict[str, Any],
-        workspace_id: UUID,
-        agent_id: int
-    ) -> None:
-        """
-        Extract entities from tool result and store in Redis (PRD-41: US-005, US-006).
-
-        This enables context-aware suggestions by remembering what tools showed
-        the user (e.g., "urgent email from Sarah", "PR #123").
-
-        Context is stored with 10-minute TTL for ephemeral, short-lived suggestions.
-
-        Args:
-            app_name: Composio app name (e.g., "GMAIL")
-            action_name: Action that was executed
-            tool_result: Response data from tool execution
-            workspace_id: Workspace UUID (used as Redis key component)
-            agent_id: Agent ID (stored in context metadata)
-        """
-        from core.composio.entity_extractors import get_extractor
-        import json
-
-        # Get appropriate extractor for this app (always returns an extractor)
-        extractor = get_extractor(app_name)
-
-        # Extract entities
-        entities = extractor.extract(tool_result)
-        if not entities or not any(entities.values()):
-            logger.debug(f"No entities extracted from {app_name} result")
-            return
-
-        # Store in Redis with 10-minute TTL (PRD-41: Context-aware suggestions)
+        wanted = {action["action_name"]: action["enabled"] for action in actions}
         try:
-            from core.redis.client import get_redis_client
-
-            redis_client = get_redis_client()
-            if not redis_client:
-                logger.warning("Redis client not available, skipping context storage")
-                return
-
-            # Get actual Redis connection
-            redis_conn = redis_client.get_redis()
-
-            # Create context data with timestamp
-            context_data = {
-                "tool": app_name,
-                "action": action_name,
-                "entities": entities,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "agent_id": agent_id
-            }
-
-            # Redis key: tool_context:{workspace_id}:{tool_name}
-            redis_key = f"tool_context:{workspace_id}:{app_name}"
-
-            # Store with 10-minute TTL (600 seconds)
-            redis_conn.setex(
-                redis_key,
-                600,  # 10 minutes
-                json.dumps(context_data)
-            )
-            redis_conn.close()
-
-            logger.info(f"✅ Stored tool context in Redis: {app_name} for workspace {workspace_id}")
-
-        except Exception as e:
-            logger.error(f"Failed to store tool context in Redis: {e}")
+            stored = self.db.query(AgentAppFeature).filter(
+                AgentAppFeature.agent_id == agent_id,
+                AgentAppFeature.app_name == app_name,
+                AgentAppFeature.action_name.in_(list(wanted)),
+            ).all()
+            for feature in stored:
+                feature.enabled = wanted[feature.action_name]
+            known = {feature.action_name for feature in stored}
+            self.db.add_all([
+                AgentAppFeature(agent_id=agent_id, app_name=app_name, action_name=name, enabled=enabled)
+                for name, enabled in wanted.items() if name not in known
+            ])
+            self.db.commit()
+        except SQLAlchemyError:
+            logger.exception("Could not save the %s actions of agent %s", app_name, agent_id)
+            self.db.rollback()
+            raise
+        return len(wanted)

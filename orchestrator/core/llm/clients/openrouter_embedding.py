@@ -7,20 +7,20 @@ supporting 20+ embedding models from multiple providers.
 Uses OpenAI-compatible API at https://openrouter.ai/api/v1/embeddings
 
 Features:
-- Parallel batch processing with configurable concurrency
+- A whole batch in one request, or one text at a time when the list is refused
 - Automatic text truncation based on model context length
 - All top MTEB models accessible via single API key
 """
 
 import logging
 import time
-import asyncio
-from typing import List, Optional
+from typing import Any, List
 
 from config import config
 from .embedding_bounds import client_kwargs, single_text_timeout, timeout_note
+from .embedding_fallback import embed_each, is_batch_shape_error
 from .embedding_usage import record_embedding_usage
-from .base import BaseEmbeddingProvider, EmbeddingConfig
+from .base import BaseEmbeddingProvider
 
 try:
     from openai import APITimeoutError, AsyncOpenAI
@@ -144,6 +144,51 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
             return self.client
         return AsyncOpenAI(api_key=self._api_key, base_url=self._base_url, **client_kwargs())
 
+    def _max_chars(self) -> int:
+        """How much of one text the model takes: about four characters a token."""
+        return OPENROUTER_EMBEDDING_MODELS.get(self.config.model, (4096, 8192))[1] * 4
+
+    def _sized(self, vector: List[float]) -> List[float]:
+        """The vector at the configured dimension, when the model gives more."""
+        return vector[:self.config.dimension] if len(vector) > self.config.dimension else vector
+
+    def _log_failure(self, exc: Exception, started: float, *, single: bool) -> None:
+        if isinstance(exc, APITimeoutError):
+            logger.error("OpenRouter embedding (%s) %s", self.config.model, timeout_note(started, single=single))
+            return
+        # The error's repr: some HTTP errors (a 402 with the credits used up) have an empty str().
+        logger.error("OpenRouter embedding error (%s, status=%s): %r",
+                     self.config.model, getattr(exc, "status_code", "N/A"), exc)
+
+    async def _embed_text(self, client: Any, text: str) -> List[float]:
+        """One request for one text (already cut to the model's length)."""
+        started = time.monotonic()
+        try:
+            response = await client.embeddings.create(
+                model=self.config.model, input=text, extra_body=self._extra_body, timeout=single_text_timeout())
+            record_embedding_usage("openrouter", self.config.model, response, [text], started)
+            return self._sized(response.data[0].embedding)
+        except Exception as exc:
+            self._log_failure(exc, started, single=True)
+            raise
+
+    async def _embed_list(self, client: Any, texts: List[str]) -> List[List[float]]:
+        """One request for all the texts, their vectors in the texts' order; a ``ValueError`` when the
+        answer does not hold one for each."""
+        started = time.monotonic()
+        try:
+            response = await client.embeddings.create(
+                model=self.config.model, input=texts, extra_body=self._extra_body)
+            record_embedding_usage("openrouter", self.config.model, response, texts, started)
+            vectors = {at if item.index is None else item.index: self._sized(item.embedding)
+                       for at, item in enumerate(response.data or [])}
+            if sorted(vectors) != list(range(len(texts))):
+                raise ValueError(f"OpenRouter did not answer one vector for each of {len(texts)} texts")
+            return [vectors[at] for at in range(len(texts))]
+        except Exception as exc:
+            self._log_failure(exc, started, single=False)
+            raise
+
     async def generate_embedding(self, text: str) -> List[float]:
         """Generate a single embedding via OpenRouter API"""
         client = self._client_for_loop()
@@ -152,137 +197,37 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
                 "OpenRouter API key not configured. "
                 "Set OPENROUTER_API_KEY or configure it in Settings → Models"
             )
-
-        # Truncate based on model context length
-        model_info = OPENROUTER_EMBEDDING_MODELS.get(self.config.model, (4096, 8192))
-        max_chars = model_info[1] * 4  # ~4 chars per token estimate
-        if len(text) > max_chars:
-            text = text[:max_chars]
-            logger.debug(f"Text truncated to ~{model_info[1]} tokens for {self.config.model}")
-
-        started = time.monotonic()
-        try:
-            response = await client.embeddings.create(
-                model=self.config.model,
-                input=text,
-                extra_body=self._extra_body,
-                timeout=single_text_timeout(),
-            )
-            record_embedding_usage("openrouter", self.config.model, response, [text], started)
-            embedding = response.data[0].embedding
-
-            # Truncate to configured dimension if model outputs more
-            if len(embedding) > self.config.dimension:
-                embedding = embedding[:self.config.dimension]
-
-            return embedding
-
-        except APITimeoutError:
-            logger.error("OpenRouter embedding (%s) %s", self.config.model, timeout_note(started, single=True))
-            raise
-        except Exception as e:
-            # Use repr(e) — some HTTP errors (e.g. 402 credits exhausted) have empty str()
-            status_code = getattr(e, "status_code", "N/A")
-            logger.error(
-                "OpenRouter embedding error (%s, status=%s): %r",
-                self.config.model, status_code, e,
-            )
-            raise
+        return await self._embed_text(client, text[:self._max_chars()])
 
     async def generate_embeddings_batch(
         self,
         texts: List[str],
         max_concurrent: int = 5
     ) -> List[List[float]]:
-        """
-        Generate embeddings for multiple texts with parallel processing.
-
-        Args:
-            texts: List of texts to embed
-            max_concurrent: Max concurrent API calls (default 5)
-
-        Returns:
-            List of embedding vectors in same order as input texts
-        """
+        """The texts' vectors, in the same order, from one request. When OpenRouter refuses the list
+        itself (``embedding_fallback``) each text is asked for alone, at most ``max_concurrent`` at a
+        time; any other failure (a dead key, no credit, a rate limit, a timeout) is raised."""
         client = self._client_for_loop()
         if client is None:
             raise ValueError("OpenRouter API key not configured.")
-
         if not texts:
             return []
 
-        model_info = OPENROUTER_EMBEDDING_MODELS.get(self.config.model, (4096, 8192))
-        max_chars = model_info[1] * 4
-
-        # Truncate all texts
-        processed_texts = [
-            t[:max_chars] if len(t) > max_chars else t
-            for t in texts
-        ]
-
-        # Try single batch call first (most efficient)
-        # OpenRouter supports array input like OpenAI
-        started = time.monotonic()
+        cut = [text[:self._max_chars()] for text in texts]
         try:
-            response = await client.embeddings.create(
-                model=self.config.model,
-                input=processed_texts,
-                extra_body=self._extra_body,
-            )
-            record_embedding_usage("openrouter", self.config.model, response, processed_texts, started)
+            vectors = await self._embed_list(client, cut)
+        except Exception as exc:
+            if len(cut) == 1 or not is_batch_shape_error(exc):
+                raise
+            logger.warning("OpenRouter did not take %d texts in one request; asking for one at a time", len(cut))
+        else:
+            logger.info("Batch embedded %d texts via OpenRouter (%s) in single request", len(cut), self.config.model)
+            return vectors
 
-            embeddings = [None] * len(processed_texts)
-            for item in response.data:
-                emb = item.embedding
-                if len(emb) > self.config.dimension:
-                    emb = emb[:self.config.dimension]
-                embeddings[item.index] = emb
+        async def embed_one(text: str) -> List[float]:
+            return await self._embed_text(client, text)
 
-            logger.info(
-                f"Batch embedded {len(texts)} texts via OpenRouter "
-                f"({self.config.model}) in single request"
-            )
-            return embeddings
-
-        except Exception as e:
-            reason = timeout_note(started, single=False) if isinstance(e, APITimeoutError) else str(e)
-            logger.warning(
-                f"Batch embedding failed ({reason}), falling back to parallel individual calls"
-            )
-
-        # Fallback: parallel individual calls with semaphore
-        semaphore = asyncio.Semaphore(max_concurrent)
-        results = [None] * len(texts)
-
-        async def embed_one(idx: int, text: str):
-            async with semaphore:
-                t0 = time.monotonic()
-                try:
-                    resp = await client.embeddings.create(
-                        model=self.config.model,
-                        input=text,
-                        extra_body=self._extra_body,
-                        timeout=single_text_timeout(),
-                    )
-                    record_embedding_usage("openrouter", self.config.model, resp, [text], t0)
-                    emb = resp.data[0].embedding
-                    if len(emb) > self.config.dimension:
-                        emb = emb[:self.config.dimension]
-                    results[idx] = emb
-                except Exception as exc:
-                    logger.error(f"Failed to embed text {idx}: {exc}")
-                    raise
-
-        tasks = [
-            embed_one(i, t) for i, t in enumerate(processed_texts)
-        ]
-        await asyncio.gather(*tasks)
-
-        logger.info(
-            f"Parallel embedded {len(texts)} texts via OpenRouter "
-            f"({self.config.model}, concurrency={max_concurrent})"
-        )
-        return results
+        return await embed_each(cut, embed_one, max_concurrent)
 
     def get_dimension(self) -> int:
         """Return configured embedding dimension"""

@@ -129,10 +129,16 @@ _STANDARD_ATTRS = frozenset(
 # Log Relay Handler
 # ---------------------------------------------------------------------------
 
+# At shutdown the lines still queued are sent for at most this long.
+SHUTDOWN_DRAIN_SECONDS = 5.0
+
+
 class LogRelayHandler(logging.Handler):
     """Async batched handler that ships structured logs to log-relay → Loki.
 
-    Uses a background daemon thread with a queue — never blocks the caller.
+    Uses a background daemon thread with a queue — never blocks the caller. A full batch
+    is followed by the next one at once, so a burst is shipped as fast as the relay takes it.
+    A line that finds the queue full is dropped, and the relay is told how many were.
     Gracefully degrades if log-relay is unreachable.
     """
 
@@ -153,17 +159,21 @@ class LogRelayHandler(logging.Handler):
 
         self._queue: queue.Queue = queue.Queue(maxsize=10_000)
         self._shutdown = threading.Event()
+        self._consecutive_failures = 0
+        # Lines the full queue refused (written by emit) and how many of them the relay has
+        # been told about (written by the flusher): two counters, so neither needs a lock.
+        self._dropped = 0
+        self._dropped_reported = 0
         self._thread = threading.Thread(
             target=self._flush_loop, name="log-relay-flusher", daemon=True
         )
         self._thread.start()
-        self._consecutive_failures = 0
 
     def emit(self, record: logging.LogRecord):
         try:
             self._queue.put_nowait(self._format_entry(record))
         except queue.Full:
-            pass  # Drop silently — never block the app
+            self._dropped += 1  # never block the app; reported with the next batch
 
     def _format_entry(self, record: logging.LogRecord) -> dict:
         context = {
@@ -205,16 +215,39 @@ class LogRelayHandler(logging.Handler):
 
     def _flush_loop(self):
         while not self._shutdown.is_set():
-            batch = self._drain()
-            if batch:
-                self._send(batch)
+            batch = self._drain_queue()
+            shipped = bool(batch) and self._ship(batch)
+            if shipped and len(batch) >= self.batch_size:
+                continue  # more lines are probably waiting
             self._shutdown.wait(timeout=self.flush_interval)
-        # Final flush
-        batch = self._drain()
-        if batch:
-            self._send(batch)
 
-    def _drain(self) -> list:
+        # Final flush on shutdown
+        deadline = time.monotonic() + SHUTDOWN_DRAIN_SECONDS
+        while time.monotonic() < deadline:
+            batch = self._drain_queue()
+            if not batch or not self._ship(batch):
+                break
+
+    def _ship(self, batch: list) -> bool:
+        """Send ``batch``, with a line that says how many lines were dropped since the last one."""
+        dropped = self._dropped - self._dropped_reported
+        if not dropped:
+            return self._send_batch(batch)
+        sent = self._send_batch([*batch, self._dropped_entry(dropped)])
+        if sent:
+            self._dropped_reported += dropped
+        return sent
+
+    def _dropped_entry(self, count: int) -> dict:
+        return {
+            "service": self.service,
+            "level": "warning",
+            "message": f"{count} log lines were dropped: the log relay queue was full",
+            "timestamp": time.time(),
+            "context": {"logger": __name__},
+        }
+
+    def _drain_queue(self) -> list:
         batch = []
         while len(batch) < self.batch_size:
             try:
@@ -223,7 +256,8 @@ class LogRelayHandler(logging.Handler):
                 break
         return batch
 
-    def _send(self, batch: list):
+    def _send_batch(self, batch: list) -> bool:
+        """POST ``batch`` to the relay; True when the relay took it."""
         from urllib.request import Request, urlopen
         from urllib.error import URLError
 
@@ -238,21 +272,22 @@ class LogRelayHandler(logging.Handler):
             with urlopen(req, timeout=5) as resp:
                 if resp.status < 400:
                     self._consecutive_failures = 0
-                    return
+                    return True
         except (URLError, OSError, TimeoutError):
             pass
 
         self._consecutive_failures += 1
         if self._consecutive_failures <= 3:
-            print(
+            # stderr, not logging: this handler is part of logging, and must not log itself.
+            sys.stderr.write(
                 f"[log-relay] Failed to send {len(batch)} entries to {self.url} "
-                f"(attempt {self._consecutive_failures})",
-                file=sys.stderr,
+                f"(attempt {self._consecutive_failures})\n"
             )
+        return False
 
     def close(self):
         self._shutdown.set()
-        self._thread.join(timeout=5)
+        self._thread.join(timeout=SHUTDOWN_DRAIN_SECONDS)
         super().close()
 
 

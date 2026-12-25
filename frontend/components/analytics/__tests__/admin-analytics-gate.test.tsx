@@ -5,7 +5,7 @@
  * `isSuperAdmin === false`), so `AdminWorkspaceSwitcher` and the Analytics Admin tab must not
  * mount or poll `/api/admin/analytics/dashboard` for them.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +25,18 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(address.query),
 }))
 
+// next/dynamic as React.lazy: the module loads when the component first renders.
+vi.mock('next/dynamic', async () => {
+  const React = await import('react')
+  return {
+    default: (load: () => Promise<React.ComponentType<Record<string, unknown>>>) => {
+      const Lazy = React.lazy(async () => ({ default: await load() }))
+      return function Dynamic(props: Record<string, unknown>) {
+        return React.createElement(React.Suspense, { fallback: null }, React.createElement(Lazy, props))
+      }
+    },
+  }
+})
 vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => roleRef.current,
 }))
@@ -43,6 +55,7 @@ vi.mock('@/components/analytics/analytics-admin', () => ({ AnalyticsAdmin: () =>
 
 import { AdminWorkspaceSwitcher } from '@/components/analytics/admin-workspace-switcher'
 import { AnalyticsPage, rangeForTab } from '@/components/analytics/analytics-page'
+import { analyticsRosterKey } from '@/hooks/unified-analytics/roster'
 import { unifiedAnalyticsKeys } from '@/hooks/unified-analytics/shared'
 
 function wrap(ui: React.ReactElement) {
@@ -59,7 +72,7 @@ afterEach(() => {
 describe('super-admin gating for /api/admin/analytics/dashboard', () => {
   it('AdminWorkspaceSwitcher renders nothing and does not fetch for an Enterprise install admin (system_role=admin)', () => {
     roleRef.current = { systemRole: 'admin', isAdmin: true, isSuperAdmin: false, isLoading: false }
-    const { container } = wrap(<AdminWorkspaceSwitcher />)
+    const { container } = wrap(<AdminWorkspaceSwitcher onWorkspaceChange={vi.fn()} />)
     expect(container.innerHTML).toBe('')
     expect(requestMock).not.toHaveBeenCalled()
   })
@@ -70,7 +83,7 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
       overview: { total_cost: 0, total_tokens: 0, total_requests: 0, total_workspaces: 1, daily_average: 0, projected_monthly: 0 },
       workspaces: [],
     })
-    wrap(<AdminWorkspaceSwitcher />)
+    wrap(<AdminWorkspaceSwitcher onWorkspaceChange={vi.fn()} />)
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/admin/analytics/dashboard?period=30d'))
   })
 
@@ -117,11 +130,11 @@ describe('super-admin gating for /api/admin/analytics/dashboard', () => {
 describe('the open tab is kept in the address (PRD-315 2.33)', () => {
   const asMember = () => { roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false } }
 
-  it('opens the tab the address names', () => {
+  it('opens the tab the address names', async () => {
     asMember()
     address.query = 'tab=costs'
     wrap(<AnalyticsPage />)
-    expect(screen.getByText('CostsBody')).toBeTruthy()
+    expect(await screen.findByText('CostsBody')).toBeTruthy()
     expect(screen.queryByText('OverviewBody')).toBeNull()
   })
 
@@ -158,11 +171,11 @@ describe('the time range of a tab (PRD-315 6.6)', () => {
     expect(rangeForTab('overview', '90').value).toBe('90')
   })
 
-  it('is handed to LLM & Costs as its days', () => {
+  it('is handed to LLM & Costs as its days', async () => {
     roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
     address.query = 'tab=costs'
     wrap(<AnalyticsPage />)
-    expect(screen.getByText('30 day range')).toBeTruthy()
+    expect(await screen.findByText('30 day range')).toBeTruthy()
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     expect(screen.getByRole('combobox', { name: 'Time range' })).toBeTruthy()
   })
@@ -176,5 +189,30 @@ describe('Refresh (PRD-315 3.3)', () => {
     render(<QueryClientProvider client={client}><AnalyticsPage /></QueryClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(client.getQueryData(unifiedAnalyticsKeys.moreDocuments())).toBeUndefined()
+  })
+
+  it('asks for a figure on screen once', async () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
+    const readFigure = vi.fn().mockResolvedValue(7)
+    function Figure() {
+      const { data } = useQuery({ queryKey: unifiedAnalyticsKeys.overview(30), queryFn: readFigure })
+      return <span>{`Figure ${data}`}</span>
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><AnalyticsPage /><Figure /></QueryClientProvider>)
+    await screen.findByText('Figure 7')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(readFigure).toHaveBeenCalledTimes(2)
+  })
+
+  it('has the agents the figures share read again', () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(analyticsRosterKey(), [])
+    render(<QueryClientProvider client={client}><AnalyticsPage /></QueryClientProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(client.getQueryState(analyticsRosterKey())?.isInvalidated).toBe(true)
   })
 })

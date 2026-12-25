@@ -11,6 +11,7 @@ Tests current system by:
 4. Tracking accuracy over time
 """
 
+import asyncio
 import logging
 import random
 from dataclasses import dataclass, field
@@ -74,10 +75,12 @@ class NL2SQLBenchmarkRunner:
             expected_sql = example.get('sql', '')
 
             try:
-                generated_sql, explanation, metadata = self.nl2sql_service.generate_sql(
+                # generate_sql waits for the model: on a thread, so the loop keeps serving.
+                generated_sql, explanation, metadata = await asyncio.to_thread(
+                    self.nl2sql_service.generate_sql,
                     question=question,
                     schema_metadata=schema_metadata,
-                    dialect=dialect
+                    dialect=dialect,
                 )
 
                 # Exact match stays a free secondary signal only.

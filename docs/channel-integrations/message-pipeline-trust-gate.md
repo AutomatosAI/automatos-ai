@@ -172,40 +172,37 @@ Sources: [orchestrator/api/webhooks.py:30-36](), [orchestrator/api/composio.py:3
 `UniversalRouter` resolves a `RequestEnvelope` into an optional `RoutingDecision`. Its documented tier sequence is:
 
 1. Tier 0: explicit user override, such as `agent_id` or `workflow_id`.
-2. Tier 1: `RoutingCache` lookup.
-3. Tier 2a: workspace and explicit-source-pattern rules.
-4. Tier 2b: `TriggerSubscription` for `jira_trigger`.
+2. Tier 2a: workspace and explicit-source-pattern rules.
+3. Tier 2b: `TriggerSubscription` for `jira_trigger`.
+4. Tier 1: `RoutingCache` lookup.
 5. Tier 2.5: semantic similarity on agent embeddings.
 6. Tier 2c: `IntentClassifier` keyword matching against routing rules.
 7. Tier 3: LLM classification fallback, using semantic candidates when available.
 
 The router returns `None` only when the tiers fail to resolve a route. [orchestrator/core/routing/engine.py:1-15]()
 
-The public `route` method calls `_route_through_tiers`, then applies `_chat_never_routes_to_a_session` and `_chat_never_routes_to_a_refused_model`. The guards shown in the source apply to chatbot-source requests: chat turns are not routed to CLI-session agents or agents whose model is unavailable. The source notes that other consumers, including webhook, trigger, and channel consumers, may legitimately route to a session agent. [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routing/engine.py:97-133](), [orchestrator/core/routing/engine.py:135-161]()
+The public `route` method tries the tiers in that order and passes each decision through `_within_workspace`: one that names another workspace's agent or playbook is dropped, and the next tier runs. [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
 `UniversalRouter.route` returns a routing decision; the supplied excerpt does not show it executing the selected agent. Nor do the supplied files expose the channel message handler’s agent-runtime call site or the code that stores channel conversation messages. These downstream steps cannot be documented at function-level detail from the available sources. [orchestrator/core/routing/engine.py:80-95]()
 
-**Diagram: Router decision path and post-routing guards**
+**Diagram: Router decision path and workspace check**
 
 ```mermaid
 flowchart TD
     Envelope["RequestEnvelope"]
     Route["UniversalRouter.route"]
-    Tiers["_route_through_tiers"]
-    Decision["RoutingDecision or None"]
-    SessionGuard["_chat_never_routes_to_a_session"]
-    ModelGuard["_chat_never_routes_to_a_refused_model"]
-    Result["Final RoutingDecision or None"]
+    Tiers["Tier 0 to Tier 3"]
+    Scope["_within_workspace"]
+    Result["RoutingDecision or None"]
 
     Envelope --> Route
     Route --> Tiers
-    Tiers --> Decision
-    Decision --> SessionGuard
-    SessionGuard --> ModelGuard
-    ModelGuard --> Result
+    Tiers --> Scope
+    Scope -->|"another workspace's target: next tier"| Tiers
+    Scope --> Result
 ```
 
-Sources: [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routing/engine.py:97-133](), [orchestrator/core/routing/engine.py:135-161]()
+Sources: [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
 ---
 

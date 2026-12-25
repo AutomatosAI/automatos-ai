@@ -103,9 +103,8 @@ RUN find /install -type f -path '*/site-packages/*' \( -name '*.c' -o -name '*.c
         -o -name '*.hpp' -o -name '*.pyx' -o -name '*.pxd' -o -name '*.pxi' \) -delete
 
 # scipy keeps the subpackages the code reaches, and no others (PRD-262, the 19 Oct
-# breakdown's row #17, about 29 MB). Nothing in the app imports scipy but
-# core/math/probability_theory.py (Student's t, from scipy.special); it is in the lock
-# for graphifyy's dedup (its own datasketch-compatible MinHash/LSH, scipy-free since
+# breakdown's row #17, about 29 MB). Nothing in the app imports scipy itself; it is in
+# the lock for graphifyy's dedup (its own datasketch-compatible MinHash/LSH, scipy-free since
 # GHSA-pcc4-rvhr-2pr8 dropped datasketch from the lock) and graspologic-native, which
 # never imports it, and networkx's pagerank reaches scipy.sparse. `integrate` was kept
 # only for datasketch's scipy.integrate.quad and has no live reason left, but moving it

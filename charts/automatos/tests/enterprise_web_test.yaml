@@ -173,7 +173,10 @@ tests:
             - {name: http, containerPort: 3000}
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
-          value: {path: /, port: http}
+          value: {path: /favicon.ico, port: http}
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /favicon.ico, port: http}
       - equal:
           path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
           value: true

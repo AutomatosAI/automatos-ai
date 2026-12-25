@@ -619,9 +619,7 @@ async def execute_workspace_action(
 
         # Ensure success=True so tool_router recognizes it
         result["success"] = True
-        logger.info(
-            f"[tool-trace {trace_id or 'no-trace'}] Workspace action {tool_name} completed"
-        )
+        logger.debug("[tool-trace %s] Workspace action %s completed", trace_id or "no-trace", tool_name)
 
         # PRD-129 US-004: auto-register deliverable on successful write.
         # Registration failure MUST NOT break the file write.

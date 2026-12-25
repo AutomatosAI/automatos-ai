@@ -1,5 +1,5 @@
 """PRD-278 W3 (US-301, US-302): one function says how every connection to the app's own
-database is secured, and each driver gets it in the form it takes.
+database is secured, and libpq gets it in the form it takes.
 
 ``core.database.tls.database_tls()`` reads ``DATABASE_SSLMODE`` and ``DATABASE_SSLROOTCERT``:
 
@@ -7,12 +7,10 @@ database is secured, and each driver gets it in the form it takes.
   production default (``sslmode=require`` added when the address names none);
 * with ``verify-full`` and a CA file, libpq gets ``sslmode`` and ``sslrootcert`` (psycopg2,
   and SQLAlchemy through ``connect_args``), with ``gssencmode=disable`` as for every mode that
-  checks a certificate, so libpq cannot use GSSAPI encryption in place of that check; asyncpg gets an ``ssl.SSLContext`` that
-  requires the certificate, trusts that CA and checks the host name;
+  checks a certificate, so libpq cannot use GSSAPI encryption in place of that check;
 * a mode libpq doesn't know, a CA file without a mode that checks it, verify-ca or
   verify-full without a CA file, or a CA file that is missing or holds no certificate, stops
-  start-up with a message that names the settings and never the file's path;
-* a CA file replaced at the same path is loaded again for the next asyncpg connection.
+  start-up with a message that names the settings and never the file's path.
 
 The CA files are made at run time (``tests/helpers_prd278_w3_ca.py``).
 
@@ -21,13 +19,11 @@ No database: the drivers' ``connect`` and SQLAlchemy's ``create_engine`` are rec
 from __future__ import annotations
 
 import ast
-import asyncio
 import os
-import ssl
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -67,12 +63,11 @@ def ca_file(tmp_path) -> str:
 # ── neither setting: every path as before ────────────────────────────────────
 
 
-def test_neither_setting_adds_nothing_for_any_driver(settings):
+def test_neither_setting_adds_nothing(settings):
     found = tls.database_tls()
     assert found == tls.DatabaseTLS()
     assert not found.configured and not found.checks_certificate and not found.verifies_server
     assert found.libpq_params() == {}
-    assert found.asyncpg_kwargs() == {}
     assert found.with_libpq_params({"host": "db", "port": 5432}) == {"host": "db", "port": 5432}
 
 
@@ -281,45 +276,17 @@ def test_with_neither_setting_libpq_receives_the_addresses_own_keys(settings, li
     assert "sslmode=disable" in libpq_strings[0] and "requiressl=1" in libpq_strings[0]
 
 
-def test_verify_full_with_a_ca_gives_asyncpg_a_context_that_checks_the_certificate_and_host(settings, ca_file):
-    settings(sslmode="verify-full", sslrootcert=ca_file)
-    context = tls.database_tls().asyncpg_kwargs()["ssl"]
-    assert isinstance(context, ssl.SSLContext)
-    assert context.verify_mode == ssl.CERT_REQUIRED
-    assert context.check_hostname is True
-    assert context.get_ca_certs(), "the CA file was loaded"
-
-
 def test_verify_ca_with_a_ca_checks_the_certificate_but_not_the_host(settings, ca_file):
     settings(sslmode="verify-ca", sslrootcert=ca_file)
     found = tls.database_tls()
-    context = found.asyncpg_kwargs()["ssl"]
-    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is False
+    assert found.libpq_params() == {"sslmode": "verify-ca", "sslrootcert": ca_file, "gssencmode": "disable"}
     assert found.checks_certificate and not found.verifies_server
 
 
-def test_the_asyncpg_context_trusts_only_the_named_ca(settings, monkeypatch, ca_file):
-    """Like libpq's sslrootcert: the context is made from that file, not the system's CAs."""
-    made = []
-    real = ssl.create_default_context
-
-    def spy(purpose=ssl.Purpose.SERVER_AUTH, **kwargs):
-        made.append((purpose, kwargs))
-        return real(purpose, **kwargs)
-
-    tls._verifying_context.cache_clear()
-    monkeypatch.setattr(tls.ssl, "create_default_context", spy)
-    settings(sslmode="verify-full", sslrootcert=ca_file)
-    tls.database_tls().asyncpg_kwargs()
-    tls._verifying_context.cache_clear()
-    assert made == [(ssl.Purpose.SERVER_AUTH, {"cafile": ca_file})], "built once, from that file only"
-
-
 @pytest.mark.parametrize("mode", ["disable", "allow", "prefer", "require"])
-def test_a_mode_that_checks_no_certificate_reaches_asyncpg_as_text(settings, mode):
-    """asyncpg reads the mode text the way libpq does. A checking mode needs a CA file (below)."""
+def test_a_mode_that_checks_no_certificate_reaches_libpq_alone(settings, mode):
+    """A checking mode needs a CA file (below)."""
     settings(sslmode=mode)
-    assert tls.database_tls().asyncpg_kwargs() == {"ssl": mode}
     assert tls.database_tls().libpq_params() == {"sslmode": mode}
 
 
@@ -490,21 +457,6 @@ def test_an_unusable_ca_file_stops_start_up_without_quoting_its_path(settings, t
     assert refused.value.__context__ is None or refused.value.__suppress_context__
 
 
-def test_a_ca_replaced_at_the_same_path_gives_the_next_asyncpg_connection_a_new_context(settings, tmp_path):
-    """A ConfigMap update replaces the file under a running process: the next connection
-    trusts the new file, as libpq would."""
-    path = write_ca_bundle(tmp_path / "ca.crt", ["first-ca"])
-    settings(sslmode="verify-full", sslrootcert=str(path))
-    first = tls.database_tls().asyncpg_kwargs()["ssl"]
-    assert tls.database_tls().asyncpg_kwargs()["ssl"] is first, "an unchanged file reuses its context"
-    before = os.stat(path)
-    write_ca_bundle(path, ["first-ca", "second-ca"])
-    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
-    second = tls.database_tls().asyncpg_kwargs()["ssl"]
-    assert second is not first
-    assert len(first.get_ca_certs()) == 1 and len(second.get_ca_certs()) == 2
-
-
 def test_the_two_settings_are_config_settings():
     import json
 
@@ -519,49 +471,6 @@ def test_the_unused_config_database_url_helper_is_gone():
 
 
 # ── each connection path is given the settings ───────────────────────────────
-
-
-def _connect_spy(rows=()):
-    conn = MagicMock()
-    conn.fetch = AsyncMock(return_value=list(rows))
-    conn.close = AsyncMock()
-    return AsyncMock(return_value=conn)
-
-
-@pytest.mark.parametrize(("mode", "rootcert", "expected"), [
-    (None, None, {}),
-    ("require", None, {"ssl": "require"}),
-])
-def test_the_bm25_leg_connects_with_the_settings(settings, mode, rootcert, expected):
-    from modules.rag import bm25_leg
-
-    settings(sslmode=mode, sslrootcert=rootcert)
-    connect = _connect_spy()
-    with patch("asyncpg.connect", new=connect):
-        asyncio.run(bm25_leg._fetch_rows("query", "00000000-0000-0000-0000-0000000000c1", 5))
-    ((args, kwargs),) = [(c.args, c.kwargs) for c in connect.await_args_list]
-    assert args == (config.DATABASE_URL,)
-    assert kwargs == expected
-
-
-def test_the_chunk_hydration_connects_with_a_verifying_context(settings, ca_file):
-    from modules.rag import chunk_hydration
-
-    settings(sslmode="verify-full", sslrootcert=ca_file)
-    connect = _connect_spy()
-    with patch("asyncpg.connect", new=connect):
-        asyncio.run(chunk_hydration.fetch_chunk_texts({(10, 1)}, None))
-    context = connect.await_args.kwargs["ssl"]
-    assert isinstance(context, ssl.SSLContext) and context.check_hostname is True
-
-
-def test_the_chunk_hydration_adds_nothing_with_neither_setting(settings):
-    from modules.rag import chunk_hydration
-
-    connect = _connect_spy()
-    with patch("asyncpg.connect", new=connect):
-        asyncio.run(chunk_hydration.fetch_chunk_texts({(10, 1)}, None))
-    assert connect.await_args.kwargs == {}
 
 
 def test_the_scheduler_lock_keeps_its_keepalive_and_gains_the_settings(settings, monkeypatch, ca_file):

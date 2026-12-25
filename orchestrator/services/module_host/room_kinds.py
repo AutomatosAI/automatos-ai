@@ -30,8 +30,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -43,6 +41,7 @@ from services.described_pages.labels import label_problem
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.schema import EXTERNAL_ID_LENGTH, EXTERNAL_ID_PATTERN, choice, flag, listing, obj, text
 from services.marketplace_bundles.validate import check_value
+from services.module_host.bounded_map import BoundedMap
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import ROOMS_SOCKET, Manifest, Part, PartFile
 
@@ -204,35 +203,8 @@ def _check_agents(kind: RoomKind, agent_ids: frozenset) -> None:
 # --------------------------------------------------------------------------- a stored package's kinds
 
 
-class _KindsCache:
-    """A bounded map of (module id, path, sha256) to the kinds read from that file, safe across threadpool
-    workers."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: "OrderedDict[Tuple[str, str, str], Tuple[RoomKind, ...]]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, key: Tuple[str, str, str]) -> Optional[Tuple[RoomKind, ...]]:
-        with self._lock:
-            found = self._items.get(key)
-            if found is not None:
-                self._items.move_to_end(key)
-            return found
-
-    def put(self, key: Tuple[str, str, str], value: Tuple[RoomKind, ...]) -> None:
-        with self._lock:
-            self._items[key] = value
-            self._items.move_to_end(key)
-            while len(self._items) > self._size:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-
-
-kinds_cache = _KindsCache(CACHE_SIZE)
+# The kinds read from each file, by its module, path and sha256.
+kinds_cache: BoundedMap[Tuple[str, str, str], Tuple[RoomKind, ...]] = BoundedMap(CACHE_SIZE)
 
 
 def stored_room_kinds(db: Session, package: ModulePackage, manifest: Manifest,

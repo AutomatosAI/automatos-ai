@@ -72,34 +72,6 @@ def count_cache_breakpoints(system: SystemParam) -> int:
     return sum(1 for block in system if isinstance(block, dict) and "cache_control" in block)
 
 
-def read_cache_usage(usage: Any) -> Dict[str, int]:
-    """Extract the Anthropic prompt-cache usage fields from a response ``usage``.
-
-    Reads ``cache_read_input_tokens`` / ``cache_creation_input_tokens`` (the
-    measured-prize fields, PRD-201 S4 §7) plus ``input_tokens``. Tolerates a
-    dict or an SDK object, and providers that don't report them (→ 0). The
-    realized cache-hit fraction is ``cache_read / (cache_read + cache_creation +
-    input)`` — surfaced through S1's trace, not asserted here.
-    """
-    def _get(name: str) -> int:
-        if usage is None:
-            return 0
-        if isinstance(usage, dict):
-            val = usage.get(name)
-        else:
-            val = getattr(usage, name, None)
-        try:
-            return int(val or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    return {
-        "cache_read_input_tokens": _get("cache_read_input_tokens"),
-        "cache_creation_input_tokens": _get("cache_creation_input_tokens"),
-        "input_tokens": _get("input_tokens"),
-    }
-
-
 # ---------------------------------------------------------------------------
 # The OpenAI-shaped route (OpenRouter → Anthropic), 2026-09-16
 # ---------------------------------------------------------------------------

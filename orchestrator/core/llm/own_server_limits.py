@@ -9,7 +9,7 @@ On ``saas`` and ``enterprise`` the API calls a server a workspace chose, through
   it calls, and never more than a quarter of the pool (:func:`in_flight_per_workspace`); one more is
   refused at once, so no thread waits for a slot;
 - a thread pool of its own (``OWN_MODEL_WORKSPACE_CALL_THREADS`` threads, :func:`call_pool`), so these
-  calls never hold a thread of the default executor every other provider call shares;
+  calls never hold a thread of the pool every other provider call shares (``clients/call_pool.py``);
 - one try: the SDK client over that transport is built with no retries.
 
 The key check, the Test button and the "models on your server" list ask the same server for a short

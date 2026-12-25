@@ -192,14 +192,14 @@ def patch_site_settings_route(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
+    current = get_site(db, ctx.workspace_id, site_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Site not found")
     try:
-        check_callback_settings(body.settings, db=db, workspace_id=ctx.workspace_id)
+        check_callback_settings(body.settings, stored=current.settings, db=db, workspace_id=ctx.workspace_id)
     except CallbackDestinationsRefused as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if touches_disclosure(body.settings):
-        current = get_site(db, ctx.workspace_id, site_id)
-        if current is None:
-            raise HTTPException(status_code=404, detail="Site not found")
         _refuse_a_silent_ai_notice({**(current.settings or {}), **body.settings})
 
     site = update_site_settings(

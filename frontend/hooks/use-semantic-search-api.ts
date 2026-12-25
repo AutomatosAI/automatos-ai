@@ -5,7 +5,7 @@
  * using vector similarity search powered by pgvector and OpenAI embeddings.
  */
 
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 
 export interface SearchResult {
@@ -78,44 +78,5 @@ export function useSemanticSearch(
     enabled: options?.enabled !== false && !!params?.query,
     staleTime: options?.staleTime || 5 * 60 * 1000,
     retry: 2,
-  })
-}
-
-/**
- * Hook for fetching document content with optional chunk highlighting.
- */
-export function useDocumentContent(
-  documentId: number | null,
-  highlightChunkIds?: number[],
-  options?: { enabled?: boolean }
-) {
-  return useQuery({
-    queryKey: ['documents', documentId, 'content', highlightChunkIds],
-    queryFn: async () => {
-      if (!documentId) throw new Error('Document ID required')
-      const params = new URLSearchParams()
-      if (highlightChunkIds?.length) {
-        highlightChunkIds.forEach(id => params.append('highlight_chunk_ids', String(id)))
-      }
-      const qs = params.toString()
-      return apiClient.get(`/api/documents/${documentId}/content${qs ? `?${qs}` : ''}`)
-    },
-    enabled: options?.enabled !== false && !!documentId,
-    staleTime: 5 * 60 * 1000,
-  })
-}
-
-/**
- * Hook for tracking search queries (for analytics)
- */
-export function useTrackSearchQuery() {
-  return useMutation({
-    mutationFn: async (data: { query: string; results_count: number }) => {
-      return apiClient.post('/api/documents/analytics/track', {
-        event_type: 'document_searched',
-        query: data.query,
-        results_count: data.results_count,
-      })
-    },
   })
 }

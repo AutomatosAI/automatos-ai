@@ -134,20 +134,20 @@ def test_setup_logging_puts_the_filter_on_the_access_logger():
 
 
 def test_an_unhandled_error_s_log_line_holds_no_hash(caplog):
-    from core.observability.error_response import json_500_for_unhandled_errors
+    from core.middleware.unhandled_errors import UnhandledErrorMiddleware
 
     app = FastAPI()
-    app.middleware("http")(json_500_for_unhandled_errors)
+    app.add_middleware(UnhandledErrorMiddleware)
 
     @app.get(ROUTE + "/{sha256}")
     def boom(sha256: str):
         raise RuntimeError("lookup failed")
 
-    with caplog.at_level(logging.ERROR, logger="core.observability.error_response"):
+    with caplog.at_level(logging.ERROR, logger="core.middleware.unhandled_errors"):
         response = TestClient(app, raise_server_exceptions=False).get(f"{ROUTE}/{FIRST}")
 
     assert response.status_code == 500
-    (line,) = [r.getMessage() for r in caplog.records if r.name == "core.observability.error_response"]
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "core.middleware.unhandled_errors"]
     assert REDACTED_PATH in line and FIRST not in line
 
 

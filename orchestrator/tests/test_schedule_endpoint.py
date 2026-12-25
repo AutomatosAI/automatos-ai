@@ -95,6 +95,47 @@ def test_next_run_active_hours_mask():
     assert nxt is not None and nxt.hour == 9
 
 
+def _utc(*parts):
+    from datetime import datetime, timezone
+    return datetime(*parts, tzinfo=timezone.utc)
+
+
+@_needs_croniter
+@pytest.mark.parametrize("zone, now, runs_at", [
+    ("Asia/Tokyo", _utc(2026, 12, 14, 12), _utc(2026, 12, 15, 0)),
+    # Clocks in Lisbon go back an hour on 25 October 2026.
+    ("Europe/Lisbon", _utc(2026, 10, 23, 12), _utc(2026, 10, 24, 8)),
+    ("Europe/Lisbon", _utc(2026, 10, 24, 12), _utc(2026, 10, 25, 9)),
+    ("Europe/Lisbon", _utc(2026, 10, 25, 12), _utc(2026, 10, 26, 9)),
+])
+def test_next_run_reads_the_cron_in_its_own_zone(zone, now, runs_at):
+    assert schedule_util.next_run("0 9 * * *", now=now, cron_tz=zone) == runs_at
+
+
+@_needs_croniter
+def test_the_active_hours_zone_does_not_move_the_cron():
+    """A heartbeat's cron fires in server time, whatever zone its active hours are in."""
+    assert schedule_util.next_run("0 9 * * *", now=_utc(2026, 12, 14, 2), tz="Asia/Tokyo") == _utc(2026, 12, 14, 9)
+
+
+@_needs_croniter
+def test_a_cron_with_a_day_and_a_weekday_needs_both():
+    """1 February 2027 is the next 1st that is a Monday, and when the scheduler fires it."""
+    assert schedule_util.next_run("0 9 1 * 1", now=_utc(2026, 12, 2)) == _utc(2027, 2, 1, 9)
+    fires = schedule_util.scheduler_cron_trigger("0 9 1 * 1", timezone="UTC")
+    assert fires.get_next_fire_time(None, _utc(2026, 12, 2)) == _utc(2027, 2, 1, 9)
+
+
+@_needs_croniter
+def test_next_run_looks_no_further_than_until():
+    now = _utc(2026, 12, 14, 12)  # a Monday
+    thursdays = {"days": [3]}
+    assert schedule_util.next_run("0 9 * * *", now=now, active_hours=thursdays) == _utc(2026, 12, 17, 9)
+    assert schedule_util.next_run("0 9 * * *", now=now, active_hours=thursdays, until=_utc(2026, 12, 16)) is None
+    assert schedule_util.next_run("0 9 * * *", now=now, until=_utc(2026, 12, 15)) is None
+    assert schedule_util.next_run("0 9 * * *", now=now, until=_utc(2026, 12, 15, 9)) == _utc(2026, 12, 15, 9)
+
+
 @_needs_croniter
 def test_next_run_bad_expression_returns_none():
     assert schedule_util.next_run("totally invalid") is None
@@ -192,6 +233,16 @@ def test_get_schedule_structured_recurrence_fields():
     routine = next(i for i in out["scheduled"] if i["type"] == "routine")
     assert routine["recurrence"]["interval_minutes"] == 30
     assert routine["recurrence"]["cron_expression"] == "0,30 * * * *"
+
+
+@_needs_croniter
+def test_get_schedule_gives_a_playbook_the_time_it_runs_in_its_own_zone():
+    from datetime import datetime, timezone
+    db = _FakeScheduleDB(templates=[_Row(id=10, name="Morning digest", schedule_config={
+        "type": "cron", "cron_expression": "0 9 * * *", "timezone": "Asia/Tokyo"})])
+    playbook = next(i for i in _svc(db).get_schedule(range_days=7)["scheduled"] if i["type"] == "recipe")
+    runs_at = datetime.fromisoformat(playbook["next_run_at"]).astimezone(timezone.utc)
+    assert (runs_at.hour, runs_at.minute) == (0, 0)
 
 
 @_needs_croniter
@@ -327,7 +378,6 @@ def test_board_task_sla_source_only_reads_open_tasks():
     """Closed tasks are excluded in SQL, not in Python — the query carries the
     closed-status list, so a done task's deadline never reaches the calendar."""
     from datetime import datetime, timezone
-    from services import activity_service as mod
 
     class _CaptureDB(_FakeScheduleDB):
         def execute(self, stmt, params=None):
@@ -337,7 +387,7 @@ def test_board_task_sla_source_only_reads_open_tasks():
     db = _CaptureDB()
     now = datetime.now(timezone.utc)
     _svc(db)._board_task_sla_items(now, now)
-    for status in mod._BOARD_CLOSED_STATUSES:
+    for status in ("done", "failed", "cancelled", "closed"):
         assert f"'{status}'" in db.last_sql
     assert "sla_deadline IS NOT NULL" in db.last_sql
 

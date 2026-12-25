@@ -1,6 +1,6 @@
 /**
  * Heartbeat API hooks (PRD-72 US-007)
- * React Query integration for heartbeat list, toggle, and execution history.
+ * React Query integration for heartbeat list, toggle, and the orchestrator's history.
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -45,31 +45,11 @@ export interface HeartbeatToggleResponse {
   message: string
 }
 
-export interface HeartbeatExecution {
-  id: number
-  status: string
-  started_at: string | null
-  completed_at: string | null
-  duration_seconds: number | null
-  tokens_used: number | null
-  cost: number | null
-  error_message: string | null
-  findings_count: number
-}
-
-export interface HeartbeatExecutionsResponse {
-  agent_id: number
-  agent_name: string
-  executions: HeartbeatExecution[]
-  total: number
-}
-
 // ============= QUERY KEYS =============
 
 export const heartbeatQueryKeys = {
   all: ['heartbeats'] as const,
   detail: (id: number) => ['heartbeats', id] as const,
-  executions: (id: number) => ['heartbeats', id, 'executions'] as const,
 }
 
 // ============= QUERY HOOKS =============
@@ -84,25 +64,6 @@ export function useHeartbeats() {
     queryFn: () => apiClient.request<HeartbeatListResponse>('/api/heartbeat/workspace'),
     staleTime: 15000,
     refetchInterval: 30000,
-  })
-}
-
-/**
- * Fetch execution history for a specific heartbeat (agent).
- * Only fetches when enabled (e.g. when routine card is expanded).
- */
-export function useHeartbeatExecutions(
-  heartbeatId: number | null,
-  options?: { enabled?: boolean }
-) {
-  return useQuery<HeartbeatExecutionsResponse>({
-    queryKey: heartbeatQueryKeys.executions(heartbeatId!),
-    queryFn: () =>
-      apiClient.request<HeartbeatExecutionsResponse>(
-        `/api/heartbeat/${heartbeatId}/executions`
-      ),
-    enabled: !!heartbeatId && (options?.enabled !== false),
-    staleTime: 15000,
   })
 }
 
@@ -167,27 +128,5 @@ export function useOrchestratorHeartbeatHistory(limit: number = 1) {
       ),
     staleTime: 15000,
     refetchInterval: 60000,
-  })
-}
-
-/**
- * Manually trigger an orchestrator heartbeat tick.
- */
-export function useRunOrchestratorHeartbeat() {
-  const queryClient = useQueryClient()
-
-  return useMutation<Record<string, unknown>, Error, void>({
-    mutationFn: () =>
-      apiClient.request<Record<string, unknown>>(
-        '/api/heartbeat/orchestrator/run',
-        { method: 'POST' }
-      ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orchestrator-heartbeat'] })
-      toast.success('Orchestrator heartbeat executed')
-    },
-    onError: (error) => {
-      toast.error(error.message || 'Failed to run orchestrator heartbeat')
-    },
   })
 }

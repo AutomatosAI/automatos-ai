@@ -170,8 +170,8 @@ def test_cross_task_consistency_emits_verification_error(monkeypatch):
         )
     )
 
-    # Consistency also fails open (defaults to passed) — must still record.
-    assert result.passed is True
+    # The check could not run: it says so, never "passed", and must still record.
+    assert result.passed is None and result.reasoning.startswith("Not checked:")
     assert rec.call_count >= 1, "record_error never called from consistency check"
     kw = rec.call_args.kwargs
     assert kw["subsystem"] == "verification"

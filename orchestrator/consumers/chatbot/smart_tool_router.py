@@ -406,48 +406,6 @@ class SmartToolRouter:
         # Default: auto
         return "auto"
 
-    def should_skip_tools_for_message(self, query: str) -> bool:
-        """
-        Quick check: should we skip tools entirely for this message?
-
-        Use this before loading all tools to save time on simple messages.
-        """
-        intent_result = self.classifier.classify(query)
-        return not intent_result.requires_tools
-
-    def get_composio_action_hint(self, query: str) -> Optional[str]:
-        """
-        Get a hint for which Composio action might be needed.
-
-        Returns action keyword hint or None.
-        """
-        query_lower = query.lower()
-
-        # Email patterns
-        if any(w in query_lower for w in ["email", "mail", "inbox", "gmail"]):
-            if any(w in query_lower for w in ["send", "write", "compose"]):
-                return "send_email"
-            elif any(w in query_lower for w in ["read", "check", "list"]):
-                return "list_messages"
-
-        # Slack patterns
-        if any(w in query_lower for w in ["slack", "message", "channel"]):
-            if any(w in query_lower for w in ["send", "post", "write"]):
-                return "post_message"
-            elif any(w in query_lower for w in ["create"]):
-                return "create_channel"
-
-        # GitHub patterns
-        if any(w in query_lower for w in ["github", "repo", "repository", "pr", "pull request"]):
-            if "create" in query_lower and "repo" in query_lower:
-                return "create_repository"
-            elif any(w in query_lower for w in ["pr", "pull request"]):
-                return "pull_request"
-            elif "issue" in query_lower:
-                return "create_issue"
-
-        return None
-
 
 # Module-level singleton
 _router = None

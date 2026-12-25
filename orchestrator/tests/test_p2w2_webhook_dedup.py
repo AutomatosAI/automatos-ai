@@ -37,6 +37,7 @@ import logging  # noqa: E402
 import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
+from unittest.mock import AsyncMock  # noqa: E402
 from uuid import uuid4  # noqa: E402
 
 import pytest  # noqa: E402
@@ -88,6 +89,9 @@ class _FakeRedis:
             return None  # redis-py returns None when NX blocks the write
         self.store[key] = value
         return True
+
+    def delete(self, key):
+        return 1 if self.store.pop(key, None) is not None else 0
 
 
 class _ExplodingRedis:
@@ -160,6 +164,18 @@ def test_seen_before_first_false_then_true(fake_redis):
     assert fake_redis.last_ex == config.WEBHOOK_DEDUP_TTL_SECONDS
     # a different lane is a different key — no cross-lane collision
     assert _run(webhook_dedup.seen_before("recipe:whX", "evt_1")) is False
+
+
+def test_an_event_whose_mark_is_taken_back_is_a_first_delivery_again(fake_redis):
+    """Only on its own lane, and an event with no id has no mark to take back."""
+    for lane in ("composio", "recipe:whX"):
+        assert _run(webhook_dedup.seen_before(lane, "evt_2")) is False
+
+    _run(webhook_dedup.forget("composio", "evt_2"))
+    _run(webhook_dedup.forget("recipe:whX", None))
+
+    assert _run(webhook_dedup.seen_before("composio", "evt_2")) is False
+    assert _run(webhook_dedup.seen_before("recipe:whX", "evt_2")) is True
 
 
 def test_seen_before_without_event_id_is_noop(monkeypatch):
@@ -294,27 +310,90 @@ def test_workspace_dedup_scoped_per_workspace(fake_redis, monkeypatch):
 
 # ---------------------------------------------------------------- playbook lane
 
-def _fake_recipe():
+def _fake_recipe(steps=()):
     return SimpleNamespace(
-        schedule_config={"webhook_id": "wh1"}, steps=[], name="r", workspace_id=uuid4()
+        id=9, schedule_config={"webhook_id": "wh1"}, steps=list(steps), name="r", workspace_id=uuid4(), use_count=0
     )
 
 
-def test_recipe_webhook_dedup_is_noop(monkeypatch, fake_redis):
-    """A redelivered event id does not create a second RecipeExecution."""
-    monkeypatch.setattr(recipes_api.config, "WEBHOOK_SECRET", None)
-    headers = {"content-type": "application/json", "webhook-id": "evt_9"}
+class _RunDb(_RecipeDb):
+    """Takes the run's row, for a delivery that is accepted."""
 
-    # First delivery passes the guard (400: recipe has no steps — past dedup).
-    with pytest.raises(HTTPException) as ei:
-        _run(recipes_api.recipe_webhook(
-            webhook_id="wh1", request=_make_request(headers), db=_RecipeDb(_fake_recipe())))
-    assert ei.value.status_code == 400
+    def __init__(self, recipe):
+        super().__init__(recipe)
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    def commit(self):
+        pass
+
+
+class _UnsavedDb(_RunDb):
+    """The run's row cannot be saved."""
+
+    def commit(self):
+        raise ConnectionError("the database went away")
+
+
+@pytest.fixture()
+def launched(monkeypatch):
+    """The runs launched, in a workspace with room for them."""
+    monkeypatch.setattr(recipes_api.config, "WEBHOOK_SECRET", None)
+    monkeypatch.setattr("services.concurrency_guard.check_concurrency",
+                        AsyncMock(return_value=SimpleNamespace(allowed=True)))
+    runs = []
+    monkeypatch.setattr("services.playbook_engine.get_playbook_engine",
+                        lambda: SimpleNamespace(launch=lambda **run: runs.append(run)))
+    return runs
+
+
+def test_recipe_webhook_dedup_is_noop(launched, fake_redis):
+    """A redelivered event id does not create a second RecipeExecution."""
+    headers = {"content-type": "application/json", "webhook-id": "evt_9"}
+    recipe = _fake_recipe(steps=[{"step_id": "s1"}])
+
+    # First delivery: accepted, one run.
+    db = _RunDb(recipe)
+    first = _run(recipes_api.recipe_webhook(webhook_id="wh1", request=_make_request(headers), db=db))
+    assert first["status"] == "started"
+    assert len(db.added) == 1 and len(launched) == 1
 
     # Redelivery: no-op ack; _RecipeDb.add raises if an execution row is built.
     result = _run(recipes_api.recipe_webhook(
-        webhook_id="wh1", request=_make_request(headers), db=_RecipeDb(_fake_recipe())))
+        webhook_id="wh1", request=_make_request(headers), db=_RecipeDb(recipe)))
     assert result == {"status": "duplicate", "event_id": "evt_9"}
+    assert len(launched) == 1
+
+
+def test_an_event_whose_run_could_not_be_saved_runs_when_it_is_sent_again(launched, fake_redis):
+    """Its mark was kept, so the retry of a delivery that failed was answered "duplicate"."""
+    headers = {"content-type": "application/json", "webhook-id": "evt_10"}
+    recipe = _fake_recipe(steps=[{"step_id": "s1"}])
+
+    with pytest.raises(ConnectionError):
+        _run(recipes_api.recipe_webhook(webhook_id="wh1", request=_make_request(headers), db=_UnsavedDb(recipe)))
+    assert launched == []
+
+    retry = _run(recipes_api.recipe_webhook(webhook_id="wh1", request=_make_request(headers), db=_RunDb(recipe)))
+    assert retry["status"] == "started" and len(launched) == 1
+
+
+def test_a_refusal_is_still_said_when_its_mark_cannot_be_taken_back(launched, fake_redis, monkeypatch, caplog):
+    def _gone(_key):
+        raise ConnectionError("redis down")
+
+    fake_redis.delete = _gone
+    monkeypatch.setattr("services.concurrency_guard.check_concurrency", AsyncMock(return_value=SimpleNamespace(
+        allowed=False, reason="3 of 3 runs are going", refusal="3 of 3 runs are going", limits={})))
+    headers = {"content-type": "application/json", "webhook-id": "evt_11"}
+
+    with caplog.at_level(logging.ERROR), pytest.raises(HTTPException) as refusal:
+        _run(recipes_api.recipe_webhook(webhook_id="wh1", request=_make_request(headers),
+                                        db=_RecipeDb(_fake_recipe(steps=[{"step_id": "s1"}]))))
+    assert refusal.value.status_code == 429
+    assert any("could not be taken back" in record.getMessage() for record in caplog.records)
 
 
 def test_recipe_webhook_stale_timestamp_rejected(monkeypatch, fake_redis):

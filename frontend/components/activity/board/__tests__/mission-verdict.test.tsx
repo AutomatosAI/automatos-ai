@@ -52,6 +52,13 @@ describe('MissionVerdict', () => {
     expect(onDecided).toHaveBeenCalled()
   })
 
+  it('does not approve a plan whose result has not loaded', () => {
+    show(card({ has_result: true }))
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    expect(approve).toBeDisabled()
+    expect(approve).toHaveAccessibleDescription(/You can approve it once the result has loaded\.$/)
+  })
+
   it("sends the owner's note with the approval, for every step (F291)", () => {
     show(card())
     fireEvent.change(screen.getByRole('textbox', { name: /A note for every step/ }),

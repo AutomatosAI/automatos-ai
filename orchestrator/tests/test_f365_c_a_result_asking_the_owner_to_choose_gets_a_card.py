@@ -47,6 +47,17 @@ RESULT_2144 = ("All five letter renders, today's and A to D, have the same file 
     (RESULT_2145, ["A", "B", "C", "D"]),
     ("Four palettes are in the review. Reply A–D and I'll propose that one.", ["A", "B", "C", "D"]),
     ("Three subject lines are below.\n\nPick 1, 2 or 3 and I'll send it.", ["1", "2", "3"]),
+    ("Two subject lines are below. Please choose 1 or 2.", ["1", "2"]),
+    ("Three subject lines are filed. The owner replies 1, 2 or 3.", ["1", "2", "3"]),
+    ("Review both drafts and reply 1 or 2.", ["1", "2"]),
+    ("Read the three drafts. Then reply with 1, 2 or 3 and I'll send it.", ["1", "2", "3"]),
+    ("Compare the two layouts, then **pick 1 or 2**.", ["1", "2"]),
+    ("To go ahead reply 1 or 2.", ["1", "2"]),
+    ("Compare the two and pick 1 or 2 before Friday.", ["1", "2"]),
+    ("Read both, then choose 1 or 2 by noon.", ["1", "2"]),
+    ("Look at the two layouts and pick 1 or 2 for the launch.", ["1", "2"]),
+    ("Review both drafts and reply 1 or 2 to choose.", ["1", "2"]),
+    ("Confirm by replying 1, 2 or 3.", ["1", "2", "3"]),
 ])
 def test_a_result_that_asks_the_owner_to_choose_asks_with_the_options(text, options):
     assert owner_question(text, {}, BRIEF_2145) == {"question": text, "options": options}
@@ -59,6 +70,19 @@ def test_a_result_that_asks_the_owner_to_choose_asks_with_the_options(text, opti
 ])
 def test_named_options_a_draft_or_a_message_to_someone_else_ask_nothing(text, brief):
     assert owner_question(text, {}, brief) is None
+
+
+@pytest.mark.parametrize("text", [
+    "The survey is in. Most customers choose 1 or 2 bags a week.",
+    "Suppliers usually reply 2 to 5 days after the order.",
+    "At the peak, staff pick 3-4 orders an hour.",
+    "Most customers browse the shelf and pick 1 or 2 bags.",
+    "Regulars taste first, then choose 1 or 2.5 kg.",
+    "Most customers look around and pick 1 or 2 treats for the road.",
+    "Suppliers confirm by replying 2 to 5 days later.",
+])
+def test_a_report_that_counts_asks_the_owner_nothing(text):
+    assert owner_question(text, {}, "Report on last week's orders") is None
 
 
 # ── a mission step (F163's ladder, on the real schema) ──────────────────────

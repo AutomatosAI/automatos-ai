@@ -13,6 +13,7 @@ and the output file. A failure raises; the zip is closed and the caller deletes 
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, BinaryIO, Dict, List, Mapping, Optional, Tuple
@@ -25,9 +26,9 @@ from core import editions
 from services.workspace_move.auto_part import auto_document, workspace_document
 from services.workspace_move.bundles import AGENT_TYPE, external_id, write_bundles
 from services.workspace_move.crypto import new_file_key
-from services.workspace_move.files import write_files
+from services.workspace_move.files import FILES_INDEX, write_files
 from services.workspace_move.manifest import (
-    AUTO_PART, WORKSPACE_PART, Contents, Source, build_manifest, sql_part, summary,
+    AUTO_PART, ROW_LIMIT_SETTING, SQL_PREFIX, WORKSPACE_PART, Contents, Source, build_manifest, sql_part, summary,
 )
 from services.workspace_move.memory import write_memory
 from services.workspace_move.refs import write_refs
@@ -36,6 +37,8 @@ from services.workspace_move.rules import AGENTS, CATEGORIES, DELIVERABLES, KNOW
 from services.workspace_move.schema import SchemaView, alembic_head, read_schema, unclassified_tables
 from services.workspace_move.table_map import TABLE_RULES
 from services.workspace_move.writer import MoveFileWriter
+
+logger = logging.getLogger(__name__)
 
 MEGABYTE = 1024 * 1024
 UNCLASSIFIED = "no rule classifies it"
@@ -86,6 +89,20 @@ def _write_auto(db: Session, writer: MoveFileWriter, workspace_id: UUID | str) -
     return workspace
 
 
+def _over_row_limit(parts: Mapping[str, Mapping[str, Any]], workspace_id: UUID | str) -> Tuple[Dict[str, Any], ...]:
+    """The parts with more rows than an import takes with this install's setting. The file is still whole,
+    and an install that raises the setting can import it, so the export says so instead of failing."""
+    limit = int(config.WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE)
+    over = tuple(
+        {"part": name, "rows": int(record["rows"]), "limit": limit} for name, record in sorted(parts.items())
+        if (name.startswith(SQL_PREFIX) or name == FILES_INDEX) and int(record["rows"]) > limit
+    )
+    if over:
+        logger.warning("[workspace-move] the export of ws=%s has parts over an import's row limit; raise %s where it is "
+                       "imported: %s", workspace_id, ROW_LIMIT_SETTING, over)
+    return over
+
+
 def _write_parts(db: Session, writer: MoveFileWriter, workspace_id: UUID | str, categories: Tuple[str, ...],
                  encryption: Optional[Mapping[str, Any]]) -> Tuple[Dict[str, Any], Contents]:
     """Every part but the manifest; (the workspace document, what was written)."""
@@ -103,7 +120,7 @@ def _write_parts(db: Session, writer: MoveFileWriter, workspace_id: UUID | str, 
     contents = Contents(
         categories=categories, plans=plans, parts=writer.parts, skipped_tables=tuple(skipped_tables),
         skipped_files=tuple(skipped_files), unbundled=tuple(unbundled), memory=memory, files=files,
-        encryption=encryption,
+        encryption=encryption, over_row_limit=_over_row_limit(writer.parts, workspace_id),
     )
     return workspace, contents
 

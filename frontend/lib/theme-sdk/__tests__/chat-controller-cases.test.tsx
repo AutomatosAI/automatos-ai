@@ -29,13 +29,14 @@ const chat = vi.hoisted(() => ({
 }))
 const api = vi.hoisted(() => ({ getChat: vi.fn(), getChatMessages: vi.fn(), getChatHistory: vi.fn(), putChatSession: vi.fn() }))
 const toastError = vi.hoisted(() => vi.fn())
+const toastDismiss = vi.hoisted(() => vi.fn())
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/chat',
   useSearchParams: () => new URLSearchParams(nav.search),
   useRouter: () => nav,
 }))
-vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn(), info: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: toastError, dismiss: toastDismiss, success: vi.fn(), info: vi.fn() } }))
 vi.mock('@/lib/chat/api', () => api)
 vi.mock('@/lib/page-context', () => ({ usePageContext: () => ({ page: 'chat', route: '/chat' }) }))
 // The session hydration is real: the identity is a stand-in, the local edition's shapes (lib/auth-hooks.ts).
@@ -79,7 +80,7 @@ vi.mock('@/lib/chat/use-chat-with-receipts', async () => {
   }
 })
 
-import { CONVERSATION_GONE } from '@/lib/chat-controller/view-model'
+import { CONVERSATION_GONE, CONVERSATION_NOT_READ } from '@/lib/chat-controller/view-model'
 import { CHAT_HREF } from '@/lib/ticket-links'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import { useMissionStore } from '@/stores/mission-store'
@@ -178,15 +179,43 @@ describe('the conversation on screen', () => {
     expect(api.getChat).toHaveBeenCalledTimes(2)
   })
 
-  it("closes a conversation that can't be loaded, with a toast, and shows a new chat", async () => {
+  it.each([403, 404])('closes a conversation that is gone (%i), with a toast, and shows a new chat', async (status) => {
     setSession(on('c1'))
-    api.getChat.mockRejectedValue(new Error('404'))
+    api.getChat.mockRejectedValue(Object.assign(new Error('Not here'), { status }))
     api.getChatMessages.mockResolvedValue(STORED)
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     renderPage()
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(CONVERSATION_GONE))
     await shownChat(null)
     expect(sessionNow().openChatIds).toEqual([])
+    quiet.mockRestore()
+  })
+
+  it.each([
+    ['the network is down', new Error('Failed to fetch')],
+    ['the API is restarting', Object.assign(new Error('Bad gateway'), { status: 502 })],
+  ])('keeps the tab of a conversation that could not be read (%s), and its toast reads it again', async (_, failure) => {
+    setSession(on('c1'))
+    api.getChat.mockRejectedValue(failure)
+    api.getChatMessages.mockResolvedValue(STORED)
+    toastError.mockReturnValueOnce('words-1').mockReturnValueOnce('words-2')
+    const tryAgain = (time: number) => act(() => toastError.mock.calls[time][1].action.onClick())
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    renderPage()
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(CONVERSATION_NOT_READ, expect.anything()))
+    expect(sessionNow()).toMatchObject({ activeChatId: 'c1', openChatIds: ['c1'] })
+    expect(screen.getByText(OPENING)).toBeInTheDocument()
+
+    // Still no answer: the words come back as a toast of their own. Under the id of the one leaving they would go with it.
+    tryAgain(0)
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2))
+    expect(toastDismiss).toHaveBeenLastCalledWith('words-1')
+    expect(toastError.mock.calls.map(([, options]) => options.id)).toEqual([undefined, undefined])
+
+    serve('c1', 'Laptop for uni', STORED)
+    tryAgain(1)
+    await shownChat('c1')
+    expect(toastDismiss).toHaveBeenLastCalledWith('words-2')
     quiet.mockRestore()
   })
 

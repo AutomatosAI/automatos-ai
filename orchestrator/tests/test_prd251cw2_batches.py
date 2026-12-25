@@ -315,3 +315,14 @@ def test_the_plan_says_when_its_next_batch_is_made(bank):  # noqa: F811
     daily = _create_plan(bank, name="Every day", make={"rhythm": "daily"}, **future)
     assert daily["next_batch_at"] is None
 
+
+def test_a_plan_with_no_topics_never_holds_another_plans_posts_back(week, monkeypatch):
+    monkeypatch.setattr(config, "SOCIALS_PLAN_MAX_SLOTS_PER_TICK", 1)
+    early = {key: value for key, value in {**DAILY_ROW, "time": "08:00"}.items() if key != "id"}
+    dry = _create_plan(week, name="Dry", timezone="UTC", starts_on="2026-10-12", ends_on="2026-11-08",
+                       cadence=[early], make=WEEKLY)
+    plan = _weekly_plan(week)
+    due = maker_mod.collect_due(SUNDAY_EVENING)
+    assert [key for plan_id, key in due if plan_id == uuid.UUID(dry["id"])] == ["r1|2026-10-19|08:00"]  # told once
+    _tick()
+    assert [post.slot_key for post in _posts(week, plan)] == ["r1|2026-10-19|09:00"] and _posts(week, dry) == []

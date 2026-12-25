@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 _URL_RE = re.compile(r'https?://[^\s\'"<>]+')
 # KEY: value pattern (e.g. "Branch: fix/PILOT-15")
 _KV_RE = re.compile(r'^([A-Z][A-Za-z_ ]{1,30}):\s+(.+)$', re.MULTILINE)
+# The field a step's saved keys are under.
+_EXPORTS_FIELD = re.compile(r"^step_(\d+):exports$")
 
 
 def answer_for_next_step(answer: str) -> str:
@@ -125,7 +127,6 @@ class PlaybookScratchpad:
         step_order: int,
         tool_calls: List[Dict[str, Any]],
         agent_output: str,
-        agent_exports: Optional[Dict[str, str]] = None,
     ) -> None:
         """
         Auto-extract key data from a completed step and store in scratchpad.
@@ -143,10 +144,6 @@ class PlaybookScratchpad:
         # 2. The agent's whole answer: it is cut, if at all, when a later step reads it
         if agent_output:
             self._hset(f"{prefix}:output", agent_output)
-
-        # 3. Exports from scratchpad_write tool calls
-        if agent_exports:
-            self._hset(f"{prefix}:exports", json.dumps(agent_exports))
 
     def write_export(self, step_order: int, key: str, value: str) -> None:
         """
@@ -167,12 +164,12 @@ class PlaybookScratchpad:
         self._hset(field, json.dumps(existing))
 
     def step_exports(self, step_order: int) -> Dict[str, str]:
-        """The keys step ``step_order`` saved with scratchpad_write (PRD-251 US-117).
+        """The keys step ``step_order`` saved with scratchpad_write (PRD-251 US-117)."""
+        return self._saved_keys(self._hget(f"step_{step_order}:exports"))
 
-        Read it before :meth:`write_step_results`, which replaces the step's
-        field with every export so far.
-        """
-        raw = self._hget(f"step_{step_order}:exports")
+    @staticmethod
+    def _saved_keys(raw: Optional[str]) -> Dict[str, str]:
+        """A step's saved keys, read from the text of its field; none when it is missing or cannot be read."""
         try:
             exports = json.loads(raw) if raw else {}
         except (json.JSONDecodeError, TypeError):
@@ -180,16 +177,10 @@ class PlaybookScratchpad:
         return exports if isinstance(exports, dict) else {}
 
     def get_exports(self) -> Dict[str, str]:
-        """Return all exports across all steps (flat dict)."""
-        all_data = self._hgetall()
-        exports: Dict[str, str] = {}
-        for field, value in all_data.items():
-            if field.endswith(":exports"):
-                try:
-                    exports.update(json.loads(value))
-                except (json.JSONDecodeError, TypeError):
-                    pass
-        return exports
+        """Every step's saved keys in one dict. Of two steps that saved the same key, the later step's value is given."""
+        fields = ((_EXPORTS_FIELD.match(name), raw) for name, raw in self._hgetall().items())
+        by_step = {int(field.group(1)): self._saved_keys(raw) for field, raw in fields if field}
+        return {key: value for step_order in sorted(by_step) for key, value in by_step[step_order].items()}
 
     def format_context_for_step(self, target_step_order: int) -> Optional[str]:
         """

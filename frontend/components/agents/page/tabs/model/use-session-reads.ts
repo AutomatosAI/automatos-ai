@@ -11,8 +11,8 @@
  * Neither throws: a failed read is logged and shown as "could not check", or the tool line is left out.
  *
  * PRD-291 §4.9a: `useSessionToolReads` holds the session tool section's two reads in the Model tab, which
- * hands them to the section, so the tab knows whether its side has anything to draw. Moved, not copied: each
- * read is made once, by this hook, as the section made it before.
+ * hands them to the section, so the tab knows whether its side has anything to draw. The saved agent's is the
+ * agent page's own read, not a second one.
  */
 import { useEffect, useState } from 'react'
 
@@ -114,7 +114,7 @@ export interface SessionToolReads {
 /**
  * PRD-291 §4.9a — the two reads behind a session agent's tools (the saved agent's groups and gaps, and the
  * tools a session may call), held by the Model tab and handed to the section, so the tab can tell loading,
- * failed, something to draw and nothing to draw. Each is made once, only while `enabled`.
+ * failed, something to draw and nothing to draw. Both answer only while `enabled`.
  */
 export function useSessionToolReads(agentId: number, draftGroups: string[] | undefined, enabled: boolean): SessionToolReads {
   const preview = useSessionToolPreview(agentId, draftGroups, enabled)

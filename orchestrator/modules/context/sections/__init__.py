@@ -16,7 +16,6 @@ from modules.context.sections.field_memory import FieldMemorySection
 from modules.context.sections.graph_context import GraphSection
 from modules.context.sections.identity import IdentitySection
 from modules.context.sections.memory import MemorySection, StandingRulesSection
-from modules.context.sections.mission_context import MissionContextSection
 from modules.context.sections.onboarding import OnboardingSection
 from modules.context.sections.planning_history import PlanningHistorySection
 from modules.context.sections.planning_knowledge import PlanningKnowledgeSection
@@ -38,7 +37,6 @@ SECTION_REGISTRY: dict[str, type[BaseSection]] = {
     "platform_actions": PlatformActionsSection,
     "memory": MemorySection,
     "standing_rules": StandingRulesSection,   # PRD-256 FX-015
-    "mission_context": MissionContextSection,
     "onboarding": OnboardingSection,
     "planning_knowledge": PlanningKnowledgeSection,
     "planning_history": PlanningHistorySection,
@@ -64,7 +62,6 @@ __all__ = [
     "GraphSection",
     "IdentitySection",
     "MemorySection",
-    "MissionContextSection",
     "OnboardingSection",
     "PlanningHistorySection",
     "PlanningKnowledgeSection",

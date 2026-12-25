@@ -255,9 +255,11 @@ Sources: `[orchestrator/api/composio.py:111-116]()`, `[orchestrator/api/workflow
 
 ### Webhook Handling
 
-The `WebhookPayload` model defines the structure of incoming webhook data from Composio, including `trigger_name`, `entity_id`, `app_name`, and `event_data`. [orchestrator/api/composio.py:119-124]()
+The `POST /api/composio/webhook` endpoint takes the delivery as plain JSON, with no request model. It checks the signature first, in either of Composio's forms: `webhook-signature` (V3) or the earlier `X-Composio-Signature`. [orchestrator/api/composio.py:354-377](), [orchestrator/api/composio_webhook_signature.py:62-79]()
 
-The `/api/composio/webhook` endpoint is designed to receive these payloads. It performs signature verification using `X-Composio-Signature` to ensure the authenticity of the webhook. [orchestrator/api/composio.py:700-700]()
+`read_trigger_event` then reads the trigger name, the Composio entity ID and the event's data from either form of body: [orchestrator/api/composio_trigger_events.py:71-108]()
+- V3: `type`, `data` and `metadata`. The trigger name is `metadata.trigger_slug`, and `metadata.connected_account_id` says whose event it is.
+- The earlier form: `trigger_name` (or `triggerSlug`), `entity_id` (or `entityId`) and `event_data` (or `payload`).
 
 Upon receiving a valid webhook, the system:
 1. Resolves the workspace ID from the `entity_id`. [orchestrator/api/composio.py:715-715]()
@@ -282,6 +284,6 @@ graph TD
     B --> K[webhook_dedup service];
 ```
 
-Sources: `[orchestrator/api/composio.py:119-124]()`, `[orchestrator/api/composio.py:700-750]()`, `[orchestrator/api/webhooks.py:6-10]()`, `[orchestrator/api/webhooks.py:50-73]()`
+Sources: `[orchestrator/api/composio_trigger_events.py:71-108]()`, `[orchestrator/api/composio.py:700-750]()`, `[orchestrator/api/webhooks.py:6-10]()`, `[orchestrator/api/webhooks.py:50-73]()`
 
 ---

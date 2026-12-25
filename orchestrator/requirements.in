@@ -35,7 +35,6 @@ PyMySQL[rsa]==1.2.4  # NL2SQL over a MySQL source (modules/nl2sql/connection.py)
 asyncpg==0.29.0
 # pgvector is the Postgres extension only: the code casts to `vector` in SQL and never
 # imports the Python package, so it is not installed (PRD-262 US-015).
-sqlparse>=0.5.4
 sqlglot>=25.5.1  # PRD-160 S2: AST-based NL2SQL SQL validation (SELECT-only, table allowlist, cross-schema)
 greenlet>=3.0.0
 
@@ -55,7 +54,7 @@ email-validator>=2.1.0
 python-multipart>=0.0.18
 
 # File processing
-pypdf>=4.0.0,<7.0.0
+pypdf>=7.2.0,<8.0.0
 python-docx==1.1.0
 markdown==3.8.2
 bleach>=6.0
@@ -124,9 +123,8 @@ anthropic>=0.40.0,<1.0.0
 google-genai>=2.31.0  # Google Gemini native API (google-generativeai is retired, #1169)
 
 # Data & ML (actively used in multi-agent optimization + RAG). scikit-learn and nltk
-# were never imported (PRD-262 US-015), and pandas left with US-025: create_xlsx reads
-# CSV and JSON with the standard library and writes with xlsxwriter. Railway's build
-# lost the last of both with graspologic (PRD-262 US-027).
+# were never imported (PRD-262 US-015), and pandas left with US-025. Railway's build lost
+# the last of both with graspologic (PRD-262 US-027).
 numpy>=1.26.2,<3.0.0
 # Exactly 3.4.2: the lowest patch of the lowest minor graphifyy 0.9.70 (below) needs,
 # so the bump for GHSA-pcc4-rvhr-2pr8 moves this as little as possible.

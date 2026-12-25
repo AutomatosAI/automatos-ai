@@ -25,7 +25,6 @@ from typing import Dict, List, Optional, Any
 
 from .smart_orchestrator import SmartChatOrchestrator, OrchestratedRequest
 from .smart_memory import get_smart_memory_manager
-from .intent_classifier import get_intent_classifier
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +77,7 @@ class SmartChatIntegration:
         driving_user_id: Optional[int] = None,
         is_super_admin: bool = False,
         llm_manager: Any = None,
+        latest_text: Optional[str] = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request using smart orchestration.
@@ -101,6 +101,8 @@ class SmartChatIntegration:
             is_super_admin: PRD-312 US-312-01 — True only when driving principal is super_admin
             llm_manager: PRD-285 §5.5 — the turn's manager; the prompt is sized to
                 its model's window, output budget and tools
+            latest_text: The person's own words this turn, without the page they are
+                on: what is recalled and ranked by. The latest message when not given
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -116,6 +118,7 @@ class SmartChatIntegration:
             driving_user_id=driving_user_id,
             is_super_admin=is_super_admin,
             llm_manager=llm_manager,
+            latest_text=latest_text,
         )
 
     async def store(
@@ -155,16 +158,6 @@ class SmartChatIntegration:
         """Get the user's name if known from memory."""
         return self.orchestrator.get_user_name()
 
-    def should_skip_tools(self, query: str) -> bool:
-        """
-        Quick check: should we skip tools for this message?
-
-        Use this before loading tools to save time.
-        """
-        classifier = get_intent_classifier()
-        result = classifier.classify(query)
-        return not result.requires_tools
-
 
 def apply_orchestration_to_messages(
     orchestrated: OrchestratedRequest
@@ -183,16 +176,3 @@ def apply_orchestration_to_messages(
     final_messages = [system_message]
     final_messages.extend(orchestrated.messages)
     return final_messages
-
-
-def get_tool_choice_for_llm(orchestrated: OrchestratedRequest) -> Optional[str]:
-    """
-    Get the tool_choice parameter for the LLM call.
-
-    Returns None if no tools should be used.
-    """
-    if orchestrated.tool_choice == "none" or not orchestrated.tools:
-        return None
-    return orchestrated.tool_choice
-
-

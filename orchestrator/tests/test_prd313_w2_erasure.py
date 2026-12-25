@@ -329,7 +329,7 @@ def test_a_reset_keeps_the_trail(db, world):
 
 def test_an_export_holds_the_log_and_its_receipts(db, world):
     _row(db, world, by=world.person)
-    tables = gdpr_service._export_sql_tables(db, world.workspace)
+    tables, _ = gdpr_service._export_sql_tables(db, world.workspace)
     assert [row["action"] for row in tables["audit_logs"]] == ["agent:updated"] and "audit_receipts" in tables
 
 

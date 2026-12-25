@@ -9,10 +9,10 @@ export const playbookKeys = {
   list: (params?: any) => [...playbookKeys.lists(), params] as const,
   details: () => [...playbookKeys.all, 'detail'] as const,
   detail: (id: string) => [...playbookKeys.details(), id] as const,
-  featured: () => [...playbookKeys.all, 'featured'] as const,
-  categories: () => [...playbookKeys.all, 'categories'] as const,
   suggestions: (id: string) => [...playbookKeys.all, 'suggestions', id] as const,
-  executions: (id: string, params?: any) => [...playbookKeys.all, 'executions', id, params] as const,
+  /** Every Playbook's runs: a run is listed under the template id or the number, whichever the list was asked with. */
+  allExecutions: () => [...playbookKeys.all, 'executions'] as const,
+  executions: (id: string, params?: any) => [...playbookKeys.allExecutions(), id, params] as const,
   execution: (playbookId: string, executionId: string) => [...playbookKeys.all, 'execution', playbookId, executionId] as const,
 }
 
@@ -43,24 +43,6 @@ export function useWorkflowPlaybook(playbookId: string | undefined) {
   })
 }
 
-// Get featured playbooks
-export function useFeaturedPlaybooks(limit?: number) {
-  return useQuery({
-    queryKey: playbookKeys.featured(),
-    queryFn: () => apiClient.getFeaturedRecipes(limit),
-    staleTime: 10 * 60 * 1000, // 10 minutes
-  })
-}
-
-// Get playbook categories
-export function usePlaybookCategories() {
-  return useQuery({
-    queryKey: playbookKeys.categories(),
-    queryFn: () => apiClient.getRecipeCategories(),
-    staleTime: 30 * 60 * 1000, // 30 minutes
-  })
-}
-
 // Create playbook mutation
 export function useCreatePlaybook() {
   const queryClient = useQueryClient()
@@ -70,7 +52,6 @@ export function useCreatePlaybook() {
     onSuccess: () => {
       // Invalidate all playbook lists
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
-      queryClient.invalidateQueries({ queryKey: playbookKeys.featured() })
     },
   })
 }
@@ -86,7 +67,6 @@ export function useUpdatePlaybook() {
       // Invalidate the specific playbook and all lists
       queryClient.invalidateQueries({ queryKey: playbookKeys.detail(variables.playbookId) })
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
-      queryClient.invalidateQueries({ queryKey: playbookKeys.featured() })
     },
   })
 }
@@ -100,7 +80,6 @@ export function useDeletePlaybook() {
     onSuccess: () => {
       // Invalidate all playbook lists
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
-      queryClient.invalidateQueries({ queryKey: playbookKeys.featured() })
     },
   })
 }
@@ -115,6 +94,7 @@ export function useExecutePlaybook() {
       apiClient.executeRecipe(playbookId, inputData, waitForMe),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: playbookKeys.allExecutions() })
     },
   })
 }
@@ -136,6 +116,7 @@ export function useRerunPlaybook() {
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: playbookKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: playbookKeys.allExecutions() })
     },
   })
 }
@@ -204,22 +185,5 @@ export function usePlaybookExecutions(playbookId: string | undefined, params?: {
     queryFn: () => apiClient.getRecipeExecutions(playbookId!, params),
     enabled: !!playbookId,
     staleTime: 1 * 60 * 1000, // 1 minute
-  })
-}
-
-// Get single playbook execution detail with polling while running
-export function usePlaybookExecution(playbookId: string | undefined, executionId: string | undefined) {
-  return useQuery({
-    queryKey: playbookKeys.execution(playbookId || '', executionId || ''),
-    queryFn: () => apiClient.getRecipeExecution(playbookId!, executionId!),
-    enabled: !!playbookId && !!executionId,
-    refetchInterval: (data: any) => {
-      // Poll every 3s while execution is running or pending
-      const status = data?.status
-      if (status === 'running' || status === 'pending') {
-        return 3000
-      }
-      return false // Stop polling when completed/failed
-    },
   })
 }

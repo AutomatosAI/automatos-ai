@@ -2,7 +2,7 @@
  * PRD-239 S4 — the error frames a turn can end with, parsed into one shape.
  */
 import { describe, it, expect } from 'vitest'
-import { errorFromDataPayload, parseErrorFrame, FALLBACK_TURN_ERROR } from '../errors'
+import { parseErrorFrame, FALLBACK_TURN_ERROR } from '../errors'
 
 describe('parseErrorFrame', () => {
   it('reads the {message, code} shape the backend emits', () => {
@@ -21,16 +21,5 @@ describe('parseErrorFrame', () => {
     expect(parseErrorFrame('')).toEqual({ message: FALLBACK_TURN_ERROR, code: null })
     expect(parseErrorFrame('{}')).toEqual({ message: FALLBACK_TURN_ERROR, code: null })
     expect(parseErrorFrame('{"message":"","code":"x"}').message).toBe(FALLBACK_TURN_ERROR)
-  })
-})
-
-describe('errorFromDataPayload', () => {
-  it('prefers error over message and accepts error_code', () => {
-    expect(errorFromDataPayload({ type: 'error', error: 'spent', error_code: 'credits_exhausted' })).toEqual({
-      message: 'spent',
-      code: 'credits_exhausted',
-    })
-    expect(errorFromDataPayload({ type: 'error', message: 'm' })).toEqual({ message: 'm', code: null })
-    expect(errorFromDataPayload(null)).toEqual({ message: FALLBACK_TURN_ERROR, code: null })
   })
 })

@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from modules.rag.ingestion.manager import DocumentManager
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 # Configure detailed logging
 logging.basicConfig(
@@ -40,8 +40,8 @@ async def test_document_upload():
         'host': parsed.hostname,
         'port': parsed.port or 5432,
         'database': parsed.path.lstrip('/'),
-        'user': parsed.username,
-        'password': parsed.password
+        'user': unquote(parsed.username) if parsed.username else None,
+        'password': unquote(parsed.password) if parsed.password else None
     }
 
     # Check S3 Vectors config

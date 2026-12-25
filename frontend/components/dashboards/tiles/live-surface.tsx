@@ -6,6 +6,9 @@
  * measured on its outer box; the app each tool feed reads). A message the library refuses draws one sentence and
  * nothing else; the sentence belongs to those messages, so a new version that draws clears it.
  *
+ * A screen draws again for reasons of its own (each key typed in the "Tell Auto" bar, while a dashboard is edited).
+ * A new array of the same messages is the same page: the facts keep their identity, so no tile or chart is drawn again.
+ *
  * Imported only through ./dashboard-surface.tsx, which loads it in the browser.
  */
 import { useCallback, useMemo, useRef, useState } from 'react'
@@ -48,7 +51,16 @@ interface Problem {
   readonly sentence: string
 }
 
-export function LiveSurface({ messages, data, tile, onProblem }: DashboardSurfaceProps) {
+/** `messages`, as the same array for as long as it holds the same messages. */
+function useSteady(messages: readonly PageMessage[]): readonly PageMessage[] {
+  const kept = useRef(messages)
+  const same = kept.current.length === messages.length && messages.every((message, at) => message === kept.current[at])
+  if (!same) kept.current = messages
+  return kept.current
+}
+
+export function LiveSurface({ messages: given, data, tile, onProblem }: DashboardSurfaceProps) {
+  const messages = useSteady(given)
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const content = useMemo(() => JSON.stringify(messages), [messages])

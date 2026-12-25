@@ -17,6 +17,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .call_pool import model_call_pool
+
 logger = logging.getLogger(__name__)
 
 
@@ -180,8 +182,8 @@ _T = TypeVar("_T")
 
 
 def start_blocking(fn: Callable[..., _T], *args: Any, executor: Optional[Executor] = None) -> "asyncio.Future[_T]":
-    """Start a provider's blocking SDK call on ``executor`` (the default one when
-    None), in a copy of the caller's context, and return its future.
+    """Start a provider's blocking SDK call on ``executor`` (the model calls' own
+    pool when None, ``call_pool``), in a copy of the caller's context, and return its future.
 
     The one place a provider hops to a thread. ``run_blocking`` awaits it; a
     caller that needs the future itself, to time a call from the moment a thread
@@ -194,12 +196,12 @@ def start_blocking(fn: Callable[..., _T], *args: Any, executor: Optional[Executo
     (req/ws/agent) was empty on the same lines.
     """
     loop = asyncio.get_running_loop()
-    return loop.run_in_executor(executor, functools.partial(contextvars.copy_context().run, fn, *args))
+    return loop.run_in_executor(executor or model_call_pool(), functools.partial(contextvars.copy_context().run, fn, *args))
 
 
 async def run_blocking(fn: Callable[..., _T], *args: Any) -> _T:
-    """Run a provider's blocking SDK call on the default executor, in a copy of
-    the caller's context (``start_blocking``)."""
+    """Run a provider's blocking SDK call on the model calls' own pool, in a copy
+    of the caller's context (``start_blocking``)."""
     return await start_blocking(fn, *args)
 
 

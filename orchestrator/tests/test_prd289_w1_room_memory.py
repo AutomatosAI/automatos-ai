@@ -29,6 +29,7 @@ from tests.test_afp_product_turn_holds import WS, _checkpoint_seams, _every_writ
 ASKER, OTHER_PERSON = 9, 12
 ROOM = RoomTurn(room_id="5d1c2f9e-0000-4000-8000-000000000001", workspace_id=WS, asker_id=ASKER, agent_id=42)
 PERSON = LeanRequest()
+PLAN = {"id": "note-1", "memory": "Week 1", "metadata": {"memory_path": "/memories/plan.md"}}
 
 
 def _private(owner: int, words: str) -> dict:
@@ -64,7 +65,7 @@ def test_every_write_a_turn_can_make_reaches_no_store_in_a_room(monkeypatch, in_
 async def test_everything_after_a_rooms_reply_writes_no_memory():
     _store, service, written = _memory_plane()
     with room_turn(ROOM):
-        assert await _post_response(service, PERSONS_LEAN_REQUEST) == []
+        await _post_response(service, PERSONS_LEAN_REQUEST)
     await _settled()
     assert written == []
 
@@ -73,8 +74,7 @@ async def test_everything_after_a_rooms_reply_writes_no_memory():
 async def test_a_rooms_turn_distils_nothing_after_its_reply():
     store = AsyncMock(return_value=True)
     with room_turn(ROOM):
-        frames = [c async for c in _turn_service(store)._remember_the_turn(ASKED, SAID, ROOM.room_id, ASKER)]
-    assert frames == []
+        await _turn_service(store)._remember_the_turn(ASKED, SAID, ROOM.room_id, ASKER)
     store.assert_not_awaited()
 
 
@@ -82,14 +82,14 @@ def test_the_memory_tool_saves_nothing_in_a_room_and_says_so(monkeypatch):
     from modules.memory.memory_tool import DurableMemoryStoreBackend, MemoryNotKept, MemoryToolBackend
 
     plane = _Plane(monkeypatch)
-    plane.service.delete_long_term = AsyncMock()
+    plane.service.delete_memories_scoped = AsyncMock()
     tool = MemoryToolBackend(DurableMemoryStoreBackend(plane.service), workspace_id=WS)
     with room_turn(ROOM):
         said = asyncio.run(tool.handle({"command": "create", "path": "/memories/plan.md", "file_text": "Week 1"}))
         with pytest.raises(MemoryNotKept, match=IN_A_ROOM):
             asyncio.run(DurableMemoryStoreBackend(plane.service).put_text(WS, "/memories/plan.md", "Week 1"))
     assert said.startswith("Error: memory is not kept on this turn")
-    assert plane.written == [] and plane.service.delete_long_term.await_count == 0
+    assert plane.written == [] and plane.service.delete_memories_scoped.await_count == 0
 
 
 def test_a_rooms_turn_captures_no_tool_outcome():
@@ -188,13 +188,13 @@ def test_the_memory_tool_reads_lists_and_deletes_nothing_in_a_room(monkeypatch, 
     from modules.memory.memory_tool import DurableMemoryStoreBackend, MemoryToolBackend
 
     plane = _Plane(monkeypatch)
-    plane.service.search_long_term = AsyncMock(return_value=[{"memory": "Week 1", "metadata": {"path": "/memories/plan.md"}}])
-    plane.service.delete_long_term = AsyncMock()
+    plane.store.get_where_any = AsyncMock(return_value=[PLAN])
+    plane.service.delete_memories_scoped = AsyncMock()
     tool = MemoryToolBackend(DurableMemoryStoreBackend(plane.service), workspace_id=WS)
     with room_turn(ROOM):
         said = asyncio.run(tool.handle(command))
     assert said.startswith("Error:")
-    assert plane.service.search_long_term.await_count == 0 and plane.service.delete_long_term.await_count == 0
+    assert plane.store.get_where_any.await_count == 0 and plane.service.delete_memories_scoped.await_count == 0
 
 
 @pytest.mark.parametrize("call", ["get_text", "list_paths", "delete"])
@@ -202,14 +202,14 @@ def test_the_memory_store_refuses_a_rooms_read_list_or_delete_and_serves_any_oth
     from modules.memory.memory_tool import NOT_READ_IN_A_ROOM, DurableMemoryStoreBackend, MemoryNotKept
 
     plane = _Plane(monkeypatch)
-    plane.service.search_long_term = AsyncMock(return_value=[])
-    plane.service.delete_long_term = AsyncMock()
+    plane.store.get_where_any = AsyncMock(return_value=[PLAN])
+    plane.service.delete_memories_scoped = AsyncMock(return_value=True)
     store = DurableMemoryStoreBackend(plane.service)
     with room_turn(ROOM), pytest.raises(MemoryNotKept, match=NOT_READ_IN_A_ROOM):
         asyncio.run(getattr(store, call)(WS, "/memories/plan.md"))
-    assert plane.service.search_long_term.await_count == 0 and plane.service.delete_long_term.await_count == 0
+    assert plane.store.get_where_any.await_count == 0 and plane.service.delete_memories_scoped.await_count == 0
     asyncio.run(getattr(store, call)(WS, "/memories/plan.md"))
-    assert plane.service.search_long_term.await_count == 1
+    assert plane.store.get_where_any.await_count == 1
 
 
 NOTES = [{"memory": "Ed's pay review notes", "metadata": {"scope": "workspace", "memory_path": "/memories/pay.md"}},
@@ -238,7 +238,6 @@ def test_the_memory_tool_and_the_search_read_one_rule_for_the_notes(monkeypatch,
 
     monkeypatch.setattr(memory_tool, "notes_kept_from_this_turn", lambda: kept_from_the_turn)
     plane = _Plane(monkeypatch)
-    plane.service.search_long_term = AsyncMock(return_value=[])
     with room_turn(ROOM):
         found = seen_in_a_room(NOTES)
         if kept_from_the_turn:

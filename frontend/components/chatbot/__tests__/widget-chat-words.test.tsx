@@ -6,7 +6,7 @@
  */
 import React from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/deliverables',
@@ -48,6 +48,11 @@ import { AutoWidget } from '@/components/chatbot/chat-widget'
 
 /** The words the widget used for the same thing before. */
 const OTHER_WORDS = /\b(thread|conversation)s?\b/i
+
+// The panel is fetched apart from the button: fetched here first, so no test waits for the file.
+beforeAll(async () => {
+  await import('@/components/chatbot/chat-widget-panel')
+})
 
 afterEach(cleanup)
 

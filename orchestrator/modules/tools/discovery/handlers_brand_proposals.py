@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 PROPOSAL_PARAM, WHY_PARAM = "brand_kit", "why"
 DESIGNER = "the Brand designer"   # the card's asker when the calling agent has no name
-TERMINAL_STATUSES = ("done", "failed", "cancelled")
+TERMINAL_STATUSES = ("done", "failed", "cancelled", "closed")
 
 NEEDS_A_TICKET = ("{tool} works the ticket you are on (a session's, or a board card you are running), and this "
                   "call has none. Nothing was {done}.")

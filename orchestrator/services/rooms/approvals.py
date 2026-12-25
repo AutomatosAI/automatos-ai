@@ -20,6 +20,9 @@ for, ``driving_user_id``, the asker). When that chat is a room, the card is the 
 * **Its resume** runs as the turn it was raised in did (``runs_in_its_room``): under the room's mark, for
   the asker, so its reads follow the room and it writes no memory. The line that says what the asker's
   click ran is posted under the same mark (``in_its_room``), so the room's door takes it, as the agent's.
+* **What it was raised for** (``request_behind_the_click``): the card keeps the id of the message its turn answered
+  (``ROOM_MESSAGE_KEY``), so the turn that follows the click can ask other agents as part of that same request
+  (``services.rooms.ask_store.chain_from``).
 """
 from __future__ import annotations
 
@@ -32,15 +35,18 @@ from fastapi import Depends, HTTPException, status
 
 from core.auth.workspace_admin import require_grant_answerer, require_workspace_admin
 from core.database.database import get_db
-from core.models.core import Chat
+from core.models.core import Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM
 from core.security.room_turn import RoomTurn, room_turn
+from services.click_results import ORIGIN
 from services.rooms.access import caller_person_id
 from services.rooms.roster import asker_may_post, room_roster
 
 ONLY_THE_ASKER = "Only the person whose mention raised this card can answer it."
 # What a Needs-you row of a room's card says to anyone but its asker: that one waits, and none of its words.
 ROOM_CARD_TITLE = "An approval is waiting in a room"
+# In a card's ``details``: the message the room turn that raised it answered.
+ROOM_MESSAGE_KEY = "room_message_id"
 
 
 def _context(grant: Any) -> dict:
@@ -95,6 +101,30 @@ def asker_of(grant: Any) -> Optional[int]:
     """The person the card's call was made for (the asker), or None."""
     value = str(_context(grant).get("driving_user_id") or "").strip()
     return int(value) if value.isdigit() else None
+
+
+def _uuid(value: Any) -> Optional[uuid.UUID]:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+def request_behind_the_click(db: Any, room_id: Any, message_id: Any, asker_id: int) -> Optional[uuid.UUID]:
+    """The message ``asker_id``'s card was raised for, ``message_id`` being the room's line that says what the card's
+    click ran. None for any other message, another person's or another room's card, and a card that names none."""
+    from core.models.approval_grants import ApprovalGrant
+
+    said = db.query(Message.source, Chat.workspace_id).join(Chat, Chat.id == Message.chat_id).filter(
+        Message.id == _uuid(message_id), Message.chat_id == _uuid(room_id)).first()
+    source = said.source if said is not None and isinstance(said.source, dict) else {}
+    if source.get("origin") != ORIGIN or not isinstance(source.get("grant_id"), int):
+        return None
+    grant = db.query(ApprovalGrant).filter(ApprovalGrant.id == source["grant_id"],
+                                           ApprovalGrant.workspace_id == said.workspace_id).first()
+    if grant is None or asker_of(grant) != int(asker_id) or _chat_id_of(grant) != _uuid(room_id):
+        return None
+    return _uuid(grant.details.get(ROOM_MESSAGE_KEY))
 
 
 def may_answer(db: Any, grant: Any, person_id: Optional[int]) -> bool:
@@ -204,6 +234,7 @@ def runs_in_its_room(resume: Callable[..., Awaitable[None]]) -> Callable[..., Aw
     return wrapped
 
 
-__all__ = ["ONLY_THE_ASKER", "ROOM_CARD_TITLE", "SHOWN_TO_OTHERS", "answered_by_its_asker", "as_the_caller_sees_them",
-           "asker_of", "in_its_room", "kept_from_the_caller", "may_answer", "open_outside_rooms", "revoked_by_its_asker",
-           "room_of", "rooms_of", "runs_in_its_room", "seen_in_full"]
+__all__ = ["ONLY_THE_ASKER", "ROOM_CARD_TITLE", "ROOM_MESSAGE_KEY", "SHOWN_TO_OTHERS", "answered_by_its_asker",
+           "as_the_caller_sees_them", "asker_of", "in_its_room", "kept_from_the_caller", "may_answer",
+           "open_outside_rooms", "request_behind_the_click", "revoked_by_its_asker", "room_of", "rooms_of",
+           "runs_in_its_room", "seen_in_full"]

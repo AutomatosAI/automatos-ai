@@ -264,3 +264,57 @@ def test_scope_result_does_not_leak_across_turns():
     first, second = asyncio.run(_two_turns())
     assert first == 1
     assert second == 2, "a new turn's scope reused the previous turn's memo"
+
+
+# ---------------------------------------------------------------------------
+# A scope inside a scope — the tool load's own scope joins the turn's
+# ---------------------------------------------------------------------------
+
+def test_a_scope_opened_inside_another_shares_its_ranking():
+    idx = _make_index()
+    count = _spy_compute(idx)
+
+    async def _turn():
+        with rank_actions_scope():
+            with rank_actions_scope():  # the tool load
+                await idx.rank_actions(QUERY, workspace_id=WS)
+            await idx.rank_actions(QUERY, workspace_id=WS)  # the prompt build, after it
+        await idx.rank_actions(QUERY, workspace_id=WS)  # a later turn
+        return count["n"]
+
+    assert asyncio.run(_turn()) == 2, "one ranking for the turn, and none kept after it"
+
+
+def test_the_tool_load_narrows_and_writes_its_shadow_line_from_one_ranking(monkeypatch, caplog):
+    import logging
+
+    from config import config
+    from modules.tools import tool_router as tr
+    from modules.tools.discovery import action_semantic_index as asi
+
+    idx = _make_index()
+    count = _spy_compute(idx)
+    monkeypatch.setattr(asi, "get_action_semantic_index", lambda: idx)
+    monkeypatch.setattr(config, "SEMANTIC_TOOL_ROUTING", True, raising=False)
+    monkeypatch.setattr(config, "TOOL_SURFACE_SHADOW", True, raising=False)
+    monkeypatch.setattr(tr, "_prepare_async_surface_inputs", lambda *_a: (None, False, (), WS))
+    monkeypatch.setattr(tr, "_apply_onboarding_prior", lambda narrowing, *_a: narrowing)
+
+    async def _as_ranked(_query, allowed, *_a):
+        return allowed
+
+    monkeypatch.setattr(tr, "_apply_decision_rerank", _as_ranked)
+    narrowed = []
+
+    def _core(*, narrowing, **_kw):
+        narrowed.extend(narrowing[0])
+        return [{"type": "function", "function": {"name": "platform_execute"}}]
+
+    monkeypatch.setattr(tr, "_get_tools_for_agent_core", _core)
+    with caplog.at_level(logging.INFO, logger=tr.logger.name):
+        tools = asyncio.run(tr.get_tools_for_agent_async(agent_id=1, db_session=object(), query=QUERY))
+
+    assert [t["function"]["name"] for t in tools] == ["platform_execute"]
+    assert "platform_update_task_status" in narrowed
+    assert any("[tool-shadow" in r.getMessage() for r in caplog.records)
+    assert count["n"] == 1

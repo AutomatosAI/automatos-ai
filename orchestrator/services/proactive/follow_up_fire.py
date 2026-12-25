@@ -10,7 +10,7 @@ refuses, with that row and no model call, when:
 * the person no longer belongs to the workspace (``skipped_off``, ``no_addressee``);
 * the workspace's mode is not live (``skipped_off``: ``switched_off``, or ``not_live`` in shadow);
 * W1's ``gates.start_refusal`` refuses for the person: their pause, ``background_allowed``,
-  the spend ceiling, the workspace's model-run cap (``follow_up=True``: no check-in interval).
+  the spend ceiling, the spending limit, the workspace's model-run cap (``follow_up=True``: no check-in interval).
 
 Otherwise one turn of W1's loop runs in the CHECK_IN lane as Auto (``runner.AUTO``,
 ``runner.heartbeat_llm``, the ``check_in`` purpose: one ask, never paid from the trial). Its
@@ -22,7 +22,8 @@ follow-up schedules another (§12-Q9).
 
 How it ends (K11):
 
-* a suggestion recorded: ``suggested``; W2's ``deliver_run`` delivers it once the run row commits;
+* a suggestion recorded: ``suggested``; W2's ``deliver_run`` delivers it once the run row commits, and
+  one recorded before the turn failed too (nothing delivers it later);
 * ``FOLLOW_UP_SILENT``, or no text: ``silent``, nothing posted;
 * any other text: ``posted``, ONE message through ``deliver_background_message``: in the origin
   chat while it is the person's (the messenger's owner check, given the person), else their Auto
@@ -83,6 +84,8 @@ ORIGIN = "follow_up"
 # What refused or failed a follow-up, as its run's error_class.
 NOT_LIVE = "not_live"
 NOT_POSTED = "not_posted"
+# A turn that ends so may have recorded a suggestion, which the person is owed.
+MAY_HAVE_SUGGESTED = frozenset({RUN_SUGGESTED, RUN_ERROR})
 FIRED_ACTION = "proactive:follow_up_fired"
 OUTCOME_ACTION = "proactive:follow_up_outcome"
 AUDIT_RESOURCE = "follow_up"
@@ -290,8 +293,8 @@ async def fire_follow_up(db: Session, task: Any, task_id: int) -> CheckInResult:
                        outcome=RUN_SILENT, agent_id=follow_up.agent_id)
     await asyncio.to_thread(_audit, db, follow_up, FIRED_ACTION, {"run_id": str(record.run_id)})
     result = await _run(db, follow_up, record, _now())
-    if result.outcome == RUN_SUGGESTED:
-        await deliver_run(db, result.run_id)
+    if result.outcome in MAY_HAVE_SUGGESTED:
+        await deliver_run(db, result.run_id)  # nothing to deliver delivers nothing
     await asyncio.to_thread(_audit, db, follow_up, OUTCOME_ACTION, {
         "run_id": str(result.run_id), "outcome": result.outcome, "error_class": result.error_class})
     return result

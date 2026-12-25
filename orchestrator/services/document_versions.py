@@ -62,6 +62,7 @@ def record_replacement(document: Any, *, file_path: str, file_size: int, content
         "replaced_by": replaced_by,
     })
     meta.pop("kept_pct", None)              # measured again when the new text is ingested
+    meta.pop("processing_since", None)      # the start of an earlier ingestion; this one notes its own
     document.doc_metadata = {**meta, "versions": versions}
     document.file_path = file_path
     document.file_size = file_size
@@ -77,8 +78,9 @@ def record_replacement(document: Any, *, file_path: str, file_size: int, content
 async def replace_document(db: Session, document: Any, *, workspace_id: Any, file_path: str, file_size: int,
                            content_hash: str, file_type: str, replaced_by: Optional[str] = None,
                            tags: Optional[Sequence[str]] = None, description: Optional[str] = None) -> int:
-    """Re-ingest ``document`` from its new source under the same id: what the old
-    text stored is cleared first, so retrieval sees only the new one. Tags and a
+    """Re-ingest ``document`` from its new source under the same id. The ingestion puts
+    the new text in the old one's place once it is ready, so a replacement that fails
+    leaves the old text searchable. Tags and a
     description sent with the upload replace the old ones; left out, they stay.
     Returns the new version number; ``document.status`` says how ingestion went."""
     from api.documents import get_document_manager, processing_type
@@ -89,14 +91,14 @@ async def replace_document(db: Session, document: Any, *, workspace_id: Any, fil
         document.tags = list(tags)
     if description:
         document.description = description
+    document_id = document.id  # read before the commit, so no connection is held during the ingestion
     db.commit()
     try:
         manager = get_document_manager(str(workspace_id))
-        manager.clear_chunks(document.id)
-        await manager._process_document(document.id, file_path, processing_type(file_type))
+        await manager._process_document(document_id, file_path, processing_type(file_type))
         db.refresh(document)
     except Exception as exc:
-        logger.error("F087: replacing document %s failed: %s", document.id, exc, exc_info=True)
+        logger.error("F087: replacing document %s failed: %s", document_id, exc, exc_info=True)
         document.status = "failed"
         db.commit()
     return version

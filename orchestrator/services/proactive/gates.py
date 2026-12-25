@@ -8,7 +8,9 @@
    refuses too: a check-in is never worth paying for from the trial.
 3. **``refuse_new_work``** (``services.daily_spend_guard``): the day's spend ceiling, else
    ``skipped_cap``. The ceiling is off (0) by default and fails open, as for every other
-   start of autonomous work.
+   start of autonomous work. Then the workspace's own spending limit
+   (``services.budgets.holds``), also ``skipped_cap``: the model's gate would stop the first
+   call. A limit that cannot be read lets the check-in go ahead, to that gate.
 4. **The caps** (``services.proactive.limits``): the workspace's own over the §6.9 defaults
    in config. Caps that cannot be read, or that are wrong, refuse (``skipped_cap``,
    ``caps_unreadable``). Then each refusal is ``skipped_cap``, named by its cap: the
@@ -57,6 +59,7 @@ __all__ = [
     "CREDITS_UNREADABLE",
     "NO_ADDRESSEE",
     "PAUSED",
+    "SPENDING_LIMIT",
     "SPEND_CEILING",
     "SWITCHED_OFF",
     "TRIAL_ONLY",
@@ -71,6 +74,7 @@ PAUSED = "paused"
 TRIAL_ONLY = "trial_only"
 CREDITS_UNREADABLE = "credits_unreadable"
 SPEND_CEILING = "spend_ceiling"
+SPENDING_LIMIT = "spending_limit"
 CAPS_UNREADABLE = "caps_unreadable"
 
 
@@ -108,6 +112,18 @@ def _spend_refusal(db: Session, workspace_id: UUID, what: str) -> Optional[Refus
     from services.daily_spend_guard import refuse_new_work
 
     return Refusal(RUN_SKIPPED_CAP, SPEND_CEILING) if refuse_new_work(db, workspace_id, what) else None
+
+
+def _limit_refusal(db: Session, workspace_id: UUID, what: str) -> Optional[Refusal]:
+    from services.budgets.holds import limit_reached
+
+    try:
+        with db.begin_nested():
+            reached = limit_reached(db, workspace_id)
+    except Exception:  # noqa: BLE001 — logged; the gate still stands in front of every model call
+        logger.exception("[proactive] the spending limit of %s could not be read before %s", workspace_id, what)
+        return None
+    return Refusal(RUN_SKIPPED_CAP, SPENDING_LIMIT) if reached else None
 
 
 def _read_caps(db: Session, workspace_id: UUID) -> Optional[Caps]:
@@ -166,6 +182,7 @@ def start_refusal(db: Session, workspace_id: UUID, owner_id: Optional[int], now:
         lambda: _switch_refusal(db, workspace_id, owner_id),
         lambda: _credits_refusal(db, workspace_id),
         lambda: _spend_refusal(db, workspace_id, what),
+        lambda: _limit_refusal(db, workspace_id, what),
         lambda: _cap_refusal(db, workspace_id, agent_id, now, follow_up),
     )
     for check in checks:

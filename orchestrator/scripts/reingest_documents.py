@@ -11,10 +11,11 @@ For each document it finds the SOURCE — the uploaded file on disk, or the copy
 object storage keeps for agent reports and cloud or Auto uploads — extracts its
 text exactly as ingestion does, and measures how much of it the stored chunks
 hold. Dry run (the default) prints that list. ``--apply`` re-ingests every
-document under the threshold under the SAME id: its chunks, vectors and table
-and formula rows are cleared and it runs through ingestion again, which records
-the new kept share. The knowledge graph is left as it is — it is built from the
-source, not the chunks — so no extraction is paid for twice.
+document under the threshold under the SAME id: its chunks and vectors are
+cleared and it runs through ingestion again, which replaces its table and
+formula rows and records the new kept share. The knowledge graph is left as it
+is — it is built from the source, not the chunks — so no extraction is paid for
+twice.
 
 ``--move-uploads`` moves every uploaded file that sits outside
 DOCUMENT_UPLOAD_DIR into it and points ``documents.file_path`` there, so the
@@ -109,7 +110,7 @@ def plan(rows: Sequence[tuple], *, below: int, measure: Callable[[str, Optional[
 
 
 async def reingest(candidate: Candidate, manager, local_path: str) -> None:
-    """Clear what ingestion stored for the document and run it again, same id."""
+    """Clear the document's chunks and vectors and ingest it again, same id."""
     from api.documents import processing_type
 
     manager.clear_chunks(candidate.id)

@@ -43,6 +43,7 @@ export const STATE_WORDS: Readonly<Record<ChannelState, string>> = {
 export const CONNECT_A_CHANNEL = 'Connect a channel'
 export const CONNECT = 'Connect'
 export const CONNECTING = 'Connecting…'
+export const START = 'Start'
 export const TEST = 'Test'
 export const DISCONNECT = 'Disconnect'
 export const REMOVE = 'Remove'
@@ -58,11 +59,13 @@ export function removeTitle(name: string): string {
 }
 export const REMOVE_BODY = 'Its stored settings are deleted. This cannot be undone.'
 
-// ===== What connect and Test say (toasts) =====
+// ===== What connect, Start and Test say (toasts) =====
 export const VERIFY_FAILED = 'verify failed'
 export function connectedToast(name: string, who: string | null): string {
   return who ? `${name} connected — ${who}` : `${name} connected`
 }
+export const STARTED = 'Channel started'
+export const START_FAILED = 'The channel could not be started'
 export const TEST_OK = 'Connection successful'
 export const TEST_FAILED_FALLBACK = 'Test failed'
 export const UNKNOWN_ERROR = 'Unknown error'

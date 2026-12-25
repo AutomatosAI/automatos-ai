@@ -144,7 +144,7 @@ export function WorkspaceSkillsTab() {
       <SkillsToolbar search={filters.search} onSearch={filters.setSearch} viewMode={viewMode} onViewMode={setViewMode} onNew={openNew} />
       <SkillsFilters skills={skills} marketplaceTotal={marketplaceTotal} filters={filters} />
       {body()}
-      <SkillEditorModal open={editor.open} mode={editor.mode} skillId={editor.skillId} onClose={closeEditor} />
+      <SkillEditorModal open={editor.open} mode={editor.mode} skillId={editor.skillId} onClose={closeEditor} onAssigned={() => void reload()} />
       <RemoveSkillDialog skill={removing} onClose={() => setRemoving(null)} onRemove={remove} />
     </div>
   )

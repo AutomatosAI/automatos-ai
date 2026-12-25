@@ -85,8 +85,8 @@ or raw-DDL extra — `CREATE`s.
 
 ## Tests — CI is the gate
 
-The `test` workflow (`.github/workflows/test.yml`) runs on every push and pull
-request:
+The `test` workflow (`.github/workflows/test.yml`) runs on every pull request
+and every push to `main`:
 
 | Job | What it runs |
 |---|---|
@@ -94,7 +94,7 @@ request:
 | `orchestrator-module-tests` | The `modules/**/tests` and `integrations/**/tests` trees (some need live services). |
 | `alembic-from-zero` | Exactly one Alembic head; `init_fresh_db` then `upgrade heads` from an empty database. |
 | `schema-drift` | The four-writer drift check. |
-| eval lanes | NL2SQL, retrieval-recall, memory-recall and graph-uplift harness self-tests (informational). |
+| eval numbers | The NL2SQL, retrieval-recall, memory-recall, graph-uplift and Graphiti-gate self-tests run in the `orchestrator-tests` shards; on a full run, shard 0 also prints the numbers of the last four (informational). |
 
 Alongside it: `smoke-fresh-clone` (a real `make build` from an empty checkout,
 the production stages built from source, must reach a green `/health` and

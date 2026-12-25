@@ -139,6 +139,30 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def _refuse_past_the_quota(db: Session, ws_uuid: UUID) -> None:
+    """Take the workspace's sandbox lock and count what it runs now; ``SandboxPolicyError`` when it is full.
+
+    Call it inside a savepoint. The lock belongs to the savepoint, so a refusal, which rolls the savepoint back,
+    lets it go at once and leaves the caller's own writes as they were. Kept instead, it would be held until the
+    caller's next commit, and the next create for this workspace would wait for it on the event loop."""
+    bind = getattr(db, "bind", None)
+    if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"sandbox:{ws_uuid}"})
+    max_conc = max(1, int(getattr(config, "SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", 3)))
+    active_count = (
+        db.query(SandboxSession)
+        .filter(
+            SandboxSession.workspace_id == ws_uuid,
+            SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING)),
+        )
+        .count()
+    )
+    if active_count >= max_conc:
+        raise SandboxPolicyError(
+            f"Workspace reached the maximum of {max_conc} concurrent active coding sandboxes."
+        )
+
+
 def _reserve_session_slot(
     db: Session,
     *,
@@ -157,29 +181,15 @@ def _reserve_session_slot(
     user_id: Optional[str],
 ) -> SandboxSession:
     """Reserve a workspace quota slot atomically BEFORE provisioning the container/pod."""
-    bind = getattr(db, "bind", None)
-    if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"sandbox:{ws_uuid}"})
-    max_conc = max(1, int(getattr(config, "SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", 3)))
-    active_count = (
-        db.query(SandboxSession)
-        .filter(
-            SandboxSession.workspace_id == ws_uuid,
-            SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING)),
-        )
-        .count()
-    )
-    if active_count >= max_conc:
-        raise SandboxPolicyError(
-            f"Workspace reached the maximum of {max_conc} concurrent active coding sandboxes."
-        )
     row = SandboxSession(
         id=session_uuid, workspace_id=ws_uuid, task_id=task_id, agent_id=agent_id, user_id=user_id,
         driver=driver_name, external_ref=None, status=STATUS_PROVISIONING, git_grant_id=None,
         credential_id=credential_id, allow_write=bool(allow_write), repo=repo, branch_prefix=prefix,
         image_ref=image_ref, egress_mode=egress_mode, source_ip=None, expires_at=expires_at,
     )
-    db.add(row)
+    with db.begin_nested():
+        _refuse_past_the_quota(db, ws_uuid)
+        db.add(row)
     db.commit()
     return row
 

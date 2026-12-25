@@ -7,7 +7,7 @@
 import { Loader2, Play } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { RUN_FAILED, RUN_NOW, RUN_USES_SAVED, RUNNING } from './heartbeat-copy'
+import { RUN_NOW, RUN_USES_SAVED, RUNNING } from './heartbeat-copy'
 import type { RunHeartbeat } from './use-run-heartbeat'
 
 export function RunNow({ runner, unsaved }: { runner: RunHeartbeat; unsaved: boolean }) {
@@ -18,7 +18,7 @@ export function RunNow({ runner, unsaved }: { runner: RunHeartbeat; unsaved: boo
         {runner.running ? RUNNING : RUN_NOW}
       </Button>
       {unsaved && <p className="text-xs text-muted-foreground">{RUN_USES_SAVED}</p>}
-      {runner.failed && <p role="alert" className="text-xs text-destructive">{RUN_FAILED}</p>}
+      {runner.problem && <p role="alert" className="text-xs text-destructive">{runner.problem}</p>}
     </section>
   )
 }

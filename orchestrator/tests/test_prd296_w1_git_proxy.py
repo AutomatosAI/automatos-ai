@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import gzip
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -210,8 +211,21 @@ def test_git_proxy_api_endpoints_enforce_branch_guard_headers_and_audit(monkeypa
             return git_proxy_svc.UpstreamResult(200, "application/x-git-receive-pack-advertisement", adv)
         return git_proxy_svc.UpstreamResult(200, "application/x-git-receive-pack-result", b"0000")
 
+    async def _fake_open(method, url, *, token, headers, body=None, **_kw):
+        upstream_calls.append({"method": method, "url": url, "token": token, "headers": dict(headers), "body": body})
+
+        async def _pack():
+            yield b"0000"
+
+        async def _closed():
+            return None
+
+        return SimpleNamespace(response=SimpleNamespace(status_code=200, aiter_bytes=_pack), aclose=_closed,
+                               content_type="application/x-git-upload-pack-result")
+
     monkeypatch.setattr(git_proxy_svc, "_mint_upstream_auth", _fake_mint)
     monkeypatch.setattr(git_proxy_svc, "_forward_upstream", _fake_forward)
+    monkeypatch.setattr(git_proxy_svc, "_open_upstream", _fake_open)
     monkeypatch.setattr(git_proxy_svc, "_audit_proxy_event", lambda _db, _g, **kw: audits.append(kw))
 
     app = FastAPI()
@@ -279,8 +293,9 @@ def test_git_proxy_api_endpoints_enforce_branch_guard_headers_and_audit(monkeypa
         headers={**auth_hdr, "Content-Encoding": "gzip"},
         content=gzip.compress(upload_payload),
     )
-    assert r6.status_code == 200
+    assert r6.status_code == 200 and r6.content == b"0000"
     assert upstream_calls[-1]["body"] == upload_payload
+    assert audits[-1]["action"] == "git_proxy_fetch" and audits[-1]["success"] is True
 
 
 def test_workspace_git_bridge_rewrites_clone_to_proxy_and_respects_host(monkeypatch):

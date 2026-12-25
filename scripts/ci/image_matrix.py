@@ -6,8 +6,11 @@ line, and appends this script's output to ``$GITHUB_OUTPUT``:
 * ``matrix``: ``{"include": [...]}``, one entry per image and architecture. A pull
   request builds only the images whose ``inputs`` it touches, on both arches; a
   change to a ``--shared-inputs`` path (the workflow, the budgets, the scan policy,
-  these scripts) builds every image. ``--every`` (a push, a schedule, a manual run,
-  or a file list the API could not give) builds every image.
+  these scripts) builds every image. A push to main (``--published``) builds every
+  published image, and an image that is never published only when the files given
+  touch it, so a publish does not wait for a build whose answer cannot have changed;
+  the weekly run still rebuilds and scans every image. ``--every`` (a tag, a schedule,
+  a manual run, or a file list the API could not give) builds every image.
 * ``any``: ``true`` when the matrix has an entry; the build job is skipped otherwise.
 
 An entry pushes to GHCR only when the run publishes (main or a ``v*`` tag) and the
@@ -55,7 +58,8 @@ Patterns follow GitHub's path filters: ``*`` stops at ``/``, ``**`` does not.
 
     image_matrix.py --images JSON --shared-inputs JSON --runners JSON \\
         --owner OWNER --publish true|false --local-registry IMAGE \\
-        [--no-cache true|false] [--created ISO-8601] [--version VERSION] [--every] < files
+        [--no-cache true|false] [--created ISO-8601] [--version VERSION] \\
+        [--every | --published] < files
 """
 from __future__ import annotations
 
@@ -117,11 +121,16 @@ def touches(files: Sequence[str], patterns: Iterable[str]) -> bool:
     return any(regex.match(path) for path in files for regex in regexes)
 
 
-def selected(images: List[dict], shared_inputs: List[str], files: Sequence[str], every: bool) -> List[str]:
-    """The names of the images this change builds, in ``images`` order."""
+def selected(images: List[dict], shared_inputs: List[str], files: Sequence[str], every: bool,
+             published: bool = False) -> List[str]:
+    """The names of the images this change builds, in ``images`` order.
+
+    ``published`` adds every image that is published to the ones ``files`` touch.
+    """
     if every or touches(files, shared_inputs):
         return [image["name"] for image in images]
-    return [image["name"] for image in images if touches(files, image["inputs"])]
+    return [image["name"] for image in images
+            if (published and image["publish"]) or touches(files, image["inputs"])]
 
 
 def cache_refs(image: dict, arch: str, publish_run: bool, published: str) -> Tuple[str, str]:
@@ -207,11 +216,14 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--created", help="a schedule run's created_at: adds weekly_tag")
     parser.add_argument("--version", default="",
                         help="what an image with version_arg reports: the tag's version, or the commit id")
-    parser.add_argument("--every", action="store_true", help="build every image")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--every", action="store_true", help="build every image")
+    which.add_argument("--published", action="store_true",
+                       help="build every published image, and the others only when a file touches them")
     args = parser.parse_args(argv)
     images = json.loads(args.images)
     files = [line.strip() for line in sys.stdin if line.strip()]
-    names = selected(images, json.loads(args.shared_inputs), files, args.every)
+    names = selected(images, json.loads(args.shared_inputs), files, args.every, args.published)
     built = matrix(images, names, json.loads(args.runners), args.publish == "true",
                    args.owner, args.local_registry, args.no_cache == "true", args.version)
     print(f"matrix={json.dumps(built, separators=(',', ':'))}")

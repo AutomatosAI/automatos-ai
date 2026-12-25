@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Set
 from sqlalchemy import text
 
 from core.read_only_call import only_reading
+from modules.rag.owner_leg import candidate_doc_id
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +28,14 @@ _STAMP = text("""
 
 
 def retrieved_document_ids(chunks: List[Dict[str, Any]]) -> Set[str]:
-    """The ids of the documents ``chunks`` came from, as strings."""
-    ids = set()
-    for chunk in chunks:
-        meta = chunk.get("metadata") or {}
-        doc_id = meta.get("document_id") or meta.get("doc_id")
-        if doc_id:
-            ids.add(str(doc_id))
-    return ids
+    """The ids of the documents ``chunks`` came from, as strings.
+
+    Read wherever a search backend put the id: on the chunk itself, or in its metadata
+    (S3 Vectors calls it ``external_file_id``). An id that is not a number names no row
+    of ``documents`` and is left out.
+    """
+    named = {candidate_doc_id(chunk) or (chunk.get("metadata") or {}).get("doc_id") for chunk in chunks}
+    return {str(doc_id) for doc_id in named if doc_id and str(doc_id).isdecimal()}
 
 
 def track_document_access(chunks: List[Dict[str, Any]], workspace_id: str) -> None:

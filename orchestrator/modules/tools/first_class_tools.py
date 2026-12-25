@@ -10,11 +10,12 @@ dispatcher's enum leaves them out.
 The full path attaches them in ``tool_router`` (``_first_class_names`` and
 ``ActionRegistry.to_first_class_schemas``). Two lanes ship the dispatcher alone: Auto's short
 ATOM lane (``consumers/chatbot/service.py``) and the heartbeat orchestrator's dispatcher-only
-load (``modules/context/sections/tools.py``). Their dispatcher leaves promoted actions out of its
-enum, so without this a promoted write would reach neither. Both call ``with_first_class``, which
-attaches the same schemas through the same two functions, held to the same gates: never an
-admin-only or super-admin action, never a category the workspace is not shown (the turn's
-hidden scope), only what can run here, inside the plan tier's families.
+load (``modules/context/sections/tools.py``). Their dispatcher leaves the pinned actions out of its
+enum and keeps every other promoted action in it, so without this a pinned write would reach
+neither. Both call ``with_first_class``, which attaches the same schemas through the same two
+functions, held to the same gates: never an admin-only or super-admin action, never a category the
+workspace is not shown (the turn's hidden scope), only what can run here, inside the plan tier's
+families.
 """
 from __future__ import annotations
 

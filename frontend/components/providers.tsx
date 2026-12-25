@@ -16,7 +16,7 @@ import type { UiStyle } from '@/lib/ui-style'
 import type { ThemeTone } from '@/lib/theme-host/boot'
 import type { ThemeEntry } from '@/lib/theme-host/registry-types'
 import { Toaster } from './ui/sonner'
-import { GlobalSearch } from './shared/global-search'
+import { GlobalSearchHost } from './global-search-host'
 import { ChooseInstallProvider } from './settings/themes/choose-install'
 import { ThemeHostProvider } from './theme-host/theme-host-provider'
 import { ThemeLookRuntime } from './theme-host/theme-look-runtime'
@@ -189,7 +189,7 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
                     <StudioLookMotion>{children}</StudioLookMotion>
                   </ThemeLookRuntime>
                 </ThemeHostProvider>
-                <GlobalSearch />
+                <GlobalSearchHost />
               </ChooseInstallProvider>
               {/* PRD-268 US-W02: the day's brief, opened once per local date when a signed-in workspace loads. */}
               <BriefOnOpen />

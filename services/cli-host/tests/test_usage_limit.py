@@ -55,6 +55,41 @@ def test_the_persona_runners_limit_wordings_are_recognised():
         assert not usage_limit.is_usage_limit(said), said
 
 
+@pytest.mark.parametrize("shown", [
+    "You've hit your limit · resets 3pm (Europe/Dublin)",
+    "\x1b[38;2;255;107;128mYou've\x1b[1Chit\x1b[1Cyour\x1b[1Cweekly\x1b[1Climit · resets 9am",
+    "You've hit your usage limit. Upgrade your plan or try again in 3 hours.",
+    "Claude usage limit reached. Your limit will reset at 15:00.",
+    "5-hour limit reached · resets 3pm",
+    'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}',
+    "Error: You've run out of your AI credits for this month.",
+    "You have used your included AI credits for the month.",
+    "You've been rate limited on the current model. Would you like to switch to auto mode to continue?",
+    "You've reached your weekly rate limit.",
+    "Your session rate limit was reached.",
+    "You have exhausted your quota on this model.",
+    "MODEL_QUOTA_EXHAUSTED",
+    LIMIT_MENU,
+])
+def test_the_clis_own_notice_on_the_terminal_is_a_limit(shown):
+    assert usage_limit.is_limit_notice(shown)
+    assert usage_limit.limit_words(failure=None, screen=shown, parked=False) == shown
+
+
+@pytest.mark.parametrize("shown", [
+    "Added a rate limit to the login route; past it the usage limit check answers 429.",
+    "GitHub answered 403: API rate limit exceeded · resets 3pm",
+    "Error: 429 Too Many Requests from the test server",
+    'The banner now says "You\'ve hit your limit" when the quota is gone.',
+    "Approaching usage limit · resets at 9am",
+    "",
+])
+def test_work_about_a_limit_on_the_terminal_is_not_one(shown):
+    """A session's terminal shows what the model wrote and what its tools printed."""
+    assert not usage_limit.is_limit_notice(shown)
+    assert usage_limit.limit_words(failure=None, screen=shown, parked=False) is None
+
+
 def test_the_reset_time_is_read_when_the_cli_gives_one():
     assert usage_limit.resets_at("try again in 2 hours", NOW) == NOW + timedelta(hours=2)
     assert usage_limit.resets_at("Please try again in 30 minutes.", NOW) == NOW + timedelta(minutes=30)
@@ -267,6 +302,19 @@ def test_an_api_error_is_judged_by_its_own_words_not_the_output_before_it(
     _, out = _run(short_tmp, _ticket(workdir))
     assert (out.status, out.exit_reason) == ("error", "api_error"), out.error
     assert "ECONNREFUSED" in out.error and "server_error" in out.error and out.resets_at is None
+
+
+def test_a_session_that_worked_on_a_rate_limit_and_exits_early_fails_and_is_not_requeued(
+        short_tmp, fake_home, env_clean, monkeypatch):
+    """Read as a pause, it went back to the queue with its attempt refunded and ran again,
+    without end, and the host stopped claiming for the CLI in between."""
+    workdir = short_tmp / "ws" / "repo"
+    workdir.mkdir(parents=True)
+    monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "usage-limit")        # prints the text, then exits 1 mid-turn
+    monkeypatch.setenv("FAKE_CLAUDE_LIMIT_TEXT", "Added a rate limit to the login route and its usage limit check.")
+    _, out = _run(short_tmp, _ticket(workdir))
+    assert (out.status, out.exit_reason) == ("error", "exited_before_stop"), out.error
+    assert "code 1" in out.error and out.resets_at is None
 
 
 def test_a_normal_non_zero_exit_still_errors(short_tmp, fake_home, env_clean, monkeypatch):

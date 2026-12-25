@@ -118,8 +118,8 @@ def route(monkeypatch):
         async def acquire(self, key):
             yield
 
-    async def _lane(db, ctx, request, message_text, history_length, before=""):
-        return NS(agent_id=request.agentId, assessment=None, dashboards_model=None, session_agent=False, suggest_mission=False)
+    def _lane(db, ctx, request, said):
+        return NS(awaits_verdict=False, agent_id=request.agentId, assessment=None, dashboards_model=None, session_agent=False, suggest_mission=False)
 
     async def _no_apps(*args, **kwargs):
         return True

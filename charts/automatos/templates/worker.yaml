@@ -33,6 +33,9 @@ spec:
     spec:
       serviceAccountName: {{ include "automatos.serviceAccountName" (dict "ctx" $ "component" "worker") }}
       automountServiceAccountToken: false
+      # A stopping worker finishes the tasks and requests it runs, a clone among them, then exits.
+      # Kubernetes' own limit is 30 s; past this one it kills the worker with whatever still runs.
+      terminationGracePeriodSeconds: 60
       # PRD-280 US-201: the worker starts as itself, uid 1000, as the image does. The
       # storage hands the volume over to the pod's group (fsGroup), as it must for the API's
       # volume, and the entrypoint re-owns nothing: it checks it can write the volume, and

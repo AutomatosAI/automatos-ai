@@ -138,7 +138,11 @@ function StandInTile({ id, label, tile }: { id: string; label: string; tile: Til
 }
 
 /** Tiles' surface, as a page mounts it: what it was handed, and two tiles with their real menus inside the page's context. */
+/** What each drawing of the stand-in was handed, newest last: the same messages mean the real surface draws no tile again. */
+export const handedMessages: (readonly PageMessage[])[] = []
+
 export function StandInSurface({ messages, tile }: { messages: readonly PageMessage[]; tile: TileContextValue }) {
+  handedMessages.push(messages)
   const parts = messages[0]?.createSurface.components.map((part) => part.id) ?? []
   return (
     <TileProvider value={tile}>

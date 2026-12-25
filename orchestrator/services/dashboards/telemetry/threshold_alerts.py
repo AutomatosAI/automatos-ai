@@ -177,7 +177,7 @@ def _infinities(marks: Any) -> List[float]:
 
 
 def _worst_of_values(values: Any, infinite: List[float], op: Optional[str]) -> Optional[float]:
-    """The worst value of a ``value`` shape's every series (``adapters.VALUES_KEY``, and its infinite ones), or None."""
+    """The worst value of an answer's every series (``adapters.VALUES_KEY``, and its infinite ones), or None."""
     if not isinstance(values, list):
         return None
     return _worst([v for v in (_finite_float(item) for item in values) if v is not None] + infinite, op)
@@ -193,7 +193,8 @@ def _series_newest(entry: Any) -> Optional[float]:
 
 def extract_observed_value(data: Optional[Mapping[str, Any]], *, op: Optional[str] = None) -> Optional[float]:
     """Extract scalar numeric observation; aggregates multi-series by worst-case direction for ``op``: a ``value``
-    whose query answered several series (``adapters.VALUES_KEY``) and a ``series`` shape alike. +Inf and -Inf
+    whose query answered several series (``adapters.VALUES_KEY``) and a ``series`` shape alike, one whose query answered
+    more series than its chart is given included (``adapters.VALUES_KEY`` again). +Inf and -Inf
     (``adapters.INFINITE_KEY``) are values; None when the data holds no usable number."""
     if not isinstance(data, Mapping):
         return None

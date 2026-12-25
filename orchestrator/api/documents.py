@@ -6,9 +6,8 @@ Document Management API Routes
 Enhanced REST API endpoints for document upload, processing, and management.
 """
 
+import asyncio
 import os
-import hashlib
-import tempfile
 import json
 from typing import List, Optional, Dict, Any
 from pathlib import Path
@@ -20,8 +19,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, text
 
 from core.database.database import database_tls, end_open_transaction, get_db
+from core.database.read_release import release_if_read_only
 from core.models import Document, DocumentUploadResponse, DocumentResponse
 from modules.rag import DocumentManager, DocumentStatus, DocumentType
+from modules.rag.ingestion.document_status import release_stuck_ingest
 import logging
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 # Initialize credential resolver
 from config import config
 from core.credentials.resolver import get_credential_resolver
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
@@ -45,23 +46,26 @@ from api.document_counts import (
 from api.document_search import (
     SEARCH_MAX_LIMIT, aggregated_results, grouped_hits, in_team_scope, search_ask, track_search,
 )
-from api.document_upload_steps import checked_upload, new_upload, replace_upload, stored_upload, upload_tags
+from api.document_sources import local_source
+from api.document_upload_steps import (
+    already_stored, checked_upload, content_digest, new_upload, replace_upload, stored_upload, upload_tags,
+)
 from services.document_downloads import media_type_for, stored_object_link, workspace_file
 # PRD-274 §5.2: a product's server key uploads, lists, gets, searches and deletes its own
 # workspace's documents, and reaches only those no team or person limits.
 from services.document_key_access import (
-    KEY_TEAM_ACCESS_REFUSED, UPLOAD_CLASH, clashes_with_unreachable, reachable_by, reachable_hits, refuses_teams,
+    KEY_TEAM_ACCESS_REFUSED, reachable_by, reachable_hits, refuses_teams,
 )
 
 def parse_database_url(url: str) -> dict:
-    """Parse DATABASE_URL into psycopg2 connection dict format"""
+    """Parse DATABASE_URL into psycopg2 connection dict format, its user and password decoded"""
     parsed = urlparse(url)
     return {
         'host': parsed.hostname,
         'port': parsed.port or 5432,
         'database': parsed.path.lstrip('/'),
-        'user': parsed.username,
-        'password': parsed.password
+        'user': unquote(parsed.username) if parsed.username else parsed.username,
+        'password': unquote(parsed.password) if parsed.password else parsed.password
     }
 
 # Try DATABASE_URL first (Railway, Heroku, etc.)
@@ -188,11 +192,15 @@ async def handle_request(
         content, file_extension = await checked_upload(file, ALLOWED_MIME_TYPES, MAX_UPLOAD_BYTES)
 
         # Generate file hash
-        content_hash = hashlib.sha256(content).hexdigest()
+        content_hash = await asyncio.to_thread(content_digest, content)
 
-        # Check for duplicate, among the documents the caller may read
-        existing = reachable_by(db.query(Document).filter(
-            Document.content_hash == content_hash, Document.workspace_id == ctx.workspace_id), ctx).first()
+        # The file type category, from the extension
+        file_type = UPLOAD_FILE_TYPES.get(file_extension, "unknown")
+        upload = await asyncio.to_thread(
+            stored_upload, file.filename, content, file_extension, file_type, content_hash)
+
+        # Check for duplicate. Nothing is awaited from here until the document's row is committed.
+        existing = already_stored(db, ctx, upload)
         if existing:
             return DocumentUploadResponse(
                 document_id=existing.id,
@@ -200,12 +208,6 @@ async def handle_request(
                 status="duplicate",
                 message="Document already exists"
             )
-
-        # The file type category, from the extension
-        file_type = UPLOAD_FILE_TYPES.get(file_extension, "unknown")
-        if clashes_with_unreachable(db, ctx, file.filename, file_type):
-            raise HTTPException(status_code=409, detail=UPLOAD_CLASH)
-        upload = stored_upload(file.filename, content, file_extension, file_type, content_hash)
 
         # F087: a file uploaded again under the same name replaces that document —
         # same id, the new text, the old source kept in its history.
@@ -627,8 +629,8 @@ def get_document(
             chunk_count=document.chunk_count,
             tags=document.tags or [],
             description=document.description,
-            upload_date=document.upload_date,
-            processed_date=document.processed_date,
+            team_access=document.team_access or [],
+            upload_date=document.upload_date, processed_date=document.processed_date,
             created_by=document.created_by,
             source_type=document.source_type,
             **_coverage_fields(document),
@@ -725,14 +727,16 @@ async def _reembed_document_from_chunks(db: Session, document, workspace_id: str
     """Regenerate embeddings in place from the chunk text already in Postgres.
 
     Returns the number of chunks embedded (0 when the document has none, which
-    leaves the caller to report the missing source file).
+    leaves the caller to report the missing source file). No connection is held
+    while the chunks are embedded: the new embeddings are written together after.
     """
+    document_id = document.id
     rows = db.execute(text("""
         SELECT id, content
         FROM document_chunks
         WHERE document_id = :document_id AND CAST(workspace_id AS text) = :workspace_id
         ORDER BY chunk_index
-    """), {"document_id": document.id, "workspace_id": workspace_id}).fetchall()
+    """), {"document_id": document_id, "workspace_id": workspace_id}).fetchall()
 
     chunks = [(row.id, row.content) for row in rows if (row.content or "").strip()]
     if not chunks:
@@ -740,10 +744,10 @@ async def _reembed_document_from_chunks(db: Session, document, workspace_id: str
 
     from core.llm.embedding_manager import create_embedding_manager
     embedding_manager = create_embedding_manager()
+    release_if_read_only(db)
+    vectors = [(chunk_id, await embedding_manager.generate_embedding(content)) for chunk_id, content in chunks]
 
-    embedded = 0
-    for chunk_id, content in chunks:
-        vector = await embedding_manager.generate_embedding(content)
+    for chunk_id, vector in vectors:
         values = vector.tolist() if hasattr(vector, "tolist") else list(vector)
         literal = "[" + ",".join(f"{float(x):.8f}" for x in values) + "]"
         # document_chunks.embedding is TEXT on the local stack and vector on a
@@ -754,11 +758,10 @@ async def _reembed_document_from_chunks(db: Session, document, workspace_id: str
             SET embedding = {"CAST(:emb AS vector)" if _embedding_is_vector(db) else ":emb"}
             WHERE id = :chunk_id
         """), {"emb": literal, "chunk_id": chunk_id})
-        embedded += 1
 
     db.commit()
-    logger.info(f"Re-embedded {embedded} chunks for document {document.id} from stored chunk text")
-    return embedded
+    logger.info(f"Re-embedded {len(vectors)} chunks for document {document_id} from stored chunk text")
+    return len(vectors)
 
 
 @router.post("/{document_id}/reprocess", dependencies=[Depends(require_workspace_permission("documents:update"))])
@@ -768,11 +771,8 @@ async def reprocess_document(
     db: Session = Depends(get_db)
 ):
     """
-    Reprocess a document - regenerate chunks and embeddings
-    
-    Note: This endpoint requires the original document file to still exist.
-    For test documents with fake file paths, this will return an appropriate error.
-    """
+    Reprocess a document: its chunks and embeddings again from its stored source, or its embeddings from its stored
+    chunks where the source is gone. A rebuild that fails leaves the document failed, so it can be asked for again."""
     try:
         document = db.query(Document).filter(Document.id == document_id, Document.workspace_id == ctx.workspace_id).first()
         if not document:
@@ -784,22 +784,27 @@ async def reprocess_document(
             )
 
         from modules.tools.discovery.document_key_writes import BEING_PROCESSED, claimed
+        if document.status == "processing":  # by a worker that was stopped half way, if long ago
+            release_stuck_ingest(db, ctx.workspace_id, document.id)
         previous_status = document.status
         if not claimed(db, ctx.workspace_id, document.id):  # never two rebuilds of one document's chunks at once
             raise HTTPException(status_code=409, detail=BEING_PROCESSED.format(id=document.id))
         try:
             # #835: rebuild THIS document's chunks from its stored source (local or s3://), the way
             # reprocess-all does — upload_document() would have made a second document, and never accepted file_type.
-            rebuilt = await _reprocess_from_source(
-                get_document_manager(str(ctx.workspace_id)), document.id, document.file_path, document.filename
-            )
+            source = (document.id, document.file_path, document.filename)
+            release_if_read_only(db)  # no connection is held while the document is read and embedded
+            rebuilt = await _reprocess_from_source(get_document_manager(str(ctx.workspace_id)), *source)
+            if not rebuilt:
+                return await _reembed_or_refuse(db, document, str(ctx.workspace_id), previous_status)
+        except HTTPException:  # refused: the document has its earlier status back
+            raise
         except Exception:
             logger.exception(f"Error reprocessing document {document_id}")
+            db.rollback()  # a write of the new embeddings may have failed half way
             document.status = "failed"
             db.commit()
             raise HTTPException(status_code=500, detail="Internal server error")
-        if not rebuilt:
-            return await _reembed_or_refuse(db, document, str(ctx.workspace_id), previous_status)
 
         db.refresh(document)  # the pipeline wrote status and chunk_count to the row itself
         return {
@@ -815,27 +820,6 @@ async def reprocess_document(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _local_source(file_path: str, filename: Optional[str]) -> tuple[str, Optional[str]]:
-    """A document's stored source as a local path. An ``s3://`` source is
-    downloaded to a temp file, returned second for the caller to delete; a
-    source that cannot be fetched comes back as an empty path."""
-    if not file_path.startswith("s3://"):
-        return file_path, None
-    from core.storage import get_s3_client
-
-    bucket, _, key = file_path[len("s3://"):].partition("/")
-    suffix = os.path.splitext(filename)[1] if filename else ""
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    tmp.close()
-    try:
-        get_s3_client().download_file(bucket, key, tmp.name)
-    except Exception:
-        logger.exception(f"Could not fetch {file_path} to reprocess it")
-        os.unlink(tmp.name)
-        return "", None
-    return tmp.name, tmp.name
-
-
 async def _reprocess_from_source(doc_manager, doc_id: int, file_path: Optional[str], filename: Optional[str]) -> bool:
     """Rebuild one document's chunks from its stored source, on the SAME
     document row: run the ingestion pipeline, which puts the new chunks in the
@@ -844,11 +828,12 @@ async def _reprocess_from_source(doc_manager, doc_id: int, file_path: Optional[s
     there is no source to rebuild from. Shared by the single and the batch reprocess."""
     if not file_path:
         return False
-    local_path, tmp_path = _local_source(file_path, filename)
+    local_path, tmp_path = await asyncio.to_thread(local_source, file_path, filename)
     try:
         if not local_path or not os.path.exists(local_path):
             return False
-        await doc_manager._process_document(doc_id, local_path, doc_manager.processor.detect_file_type(local_path))
+        source_type = await asyncio.to_thread(doc_manager.processor.detect_file_type, local_path)
+        await doc_manager._process_document(doc_id, local_path, source_type)
         return True
     finally:
         if tmp_path and os.path.exists(tmp_path):
@@ -978,25 +963,18 @@ class SemanticSearchRequest(BaseModel):
 async def _retrieval_hits(query: str, max_chunks: int, workspace_id: str, team: Optional[str],
                           *, floor: Optional[float] = None) -> List[Dict[str, Any]]:
     """The retrieval funnel's chunks as search hits: score, file name, text,
-    chunk index and document id. A chunk's own ``similarity`` is the
-    post-optimisation value; its document's retrieval score lives in
-    ``sources_map`` (the same reading as platform_search_documents)."""
+    chunk index and document id. A hit's score is its passage's own search score
+    (``similarity``), as platform_search_documents reads it."""
     from modules.rag.service import RAGService
 
     result = await RAGService().retrieve(
         query=query, max_chunks=max_chunks, context_type="agent", workspace_id=workspace_id, team=team,
     )
-    scores = {
-        str(entry.get("document_id")): entry.get("score")
-        for entry in (result.sources_map or [])
-        if entry.get("document_id") is not None
-    }
     hits: List[Dict[str, Any]] = []
     for chunk in result.chunks or []:
         metadata = chunk.get("metadata") or {}
         document_id = chunk.get("document_id") or metadata.get("document_id")
-        score = scores.get(str(document_id))
-        score = float(score if score is not None else (chunk.get("similarity") or 0.0))
+        score = float(chunk.get("similarity") or 0.0)
         if floor is not None and score < floor:
             continue
         hits.append({
@@ -1442,7 +1420,7 @@ def _track_usage_event_save(db, event_type, document_id, query, results_count, m
 
 
 class UsageEventRequest(BaseModel):
-    """A usage event as the web app sends it (``useTrackSearchQuery``): a JSON body."""
+    """A usage event, sent as a JSON body."""
     event_type: str = Field(..., description="Event type (document_viewed, document_searched, chunk_retrieved, rag_query)")
     document_id: Optional[int] = Field(None, description="Document ID (if applicable)")
     query: Optional[str] = Field(None, description="Search query (if applicable)")
@@ -1467,7 +1445,8 @@ def track_usage_event(
     """
     try:
         return _track_usage_event_save(db, event.event_type, event.document_id, event.query,
-                                       event.results_count, event.metadata)
+                                       event.results_count,
+                                       {**(event.metadata or {}), "workspace_id": str(ctx.workspace_id)})
     except Exception as e:
         logger.error(f"Error tracking usage event: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -1544,14 +1523,14 @@ def _get_usage_analytics_events(db, ctx, start_time):
         # Popular search terms
         search_terms_query = text("""
             SELECT
-                metadata->>'query' as query,
+                query,
                 COUNT(*) as count
             FROM document_usage
             WHERE event_type IN ('document_searched', 'rag_query')
                 AND timestamp >= :start_time
                 AND metadata->>'workspace_id' = :workspace_id
-                AND metadata->>'query' IS NOT NULL
-            GROUP BY metadata->>'query'
+                AND query IS NOT NULL
+            GROUP BY query
             ORDER BY count DESC
             LIMIT 10
         """)

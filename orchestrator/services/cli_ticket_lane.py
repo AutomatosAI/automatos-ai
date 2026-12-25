@@ -23,6 +23,7 @@ from core.cli_runtime import (
     CONFIG_MODEL_KEY, CONFIG_PROVIDER_KEY, CONFIG_WORKING_DIRECTORY_KEY, PROVIDER_CLAUDE, RUNTIME_CLI,
     runtime_kind_of, session_cli,
 )
+from core.database.read_release import release_if_read_only
 from core.models.core import Agent, BoardTask
 from services.cli_ticket_filing import new_lane_ticket, stage_lane_consent
 from services.ticket_numbers import ticket_label  # PRD-252 R4
@@ -686,7 +687,8 @@ async def _wait_for_ticket(
     db: Session, task_id: int, label: str, *, timeout_s: Optional[float], hard_timeout_s: Optional[float],
     poll_s: float, on_poll: Optional[Callable[[Any], None]],
 ) -> dict:
-    """``run_cli_ticket_and_wait``'s wait, ticket ``task_id`` named ``label`` (PRD-252 R4)."""
+    """``run_cli_ticket_and_wait``'s wait, ticket ``task_id`` named ``label`` (PRD-252 R4). Between two looks
+    ``db`` holds no transaction and no connection: a session can work for an hour."""
     import asyncio
     import time
 
@@ -714,6 +716,7 @@ async def _wait_for_ticket(
                 "alive, waiting up to %ss rather than re-queuing it",
                 task_id, current.status, int(timeout_s), int(_ceiling(timeout_s, hard_timeout_s)),
             )
+        release_if_read_only(db)  # what the caller wrote and did not commit is kept: the session may be its own
         await asyncio.sleep(poll_s)
 
 

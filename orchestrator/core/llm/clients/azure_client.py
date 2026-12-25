@@ -23,6 +23,7 @@ from .azure_v1 import QUIRKS, DeploymentKey, quirks_after_refusal, quirks_after_
 from .base import BaseLLMProvider, LLMResponse, run_blocking
 from .openai_chat_request import chat_kwargs, level_off_kwargs, tool_calls_from
 from .openai_client import usage_from_openai
+from .openai_shared import openai_client
 
 try:
     from openai import OpenAI
@@ -33,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 PROVIDER = "azure"
 DEFAULT_TIMEOUT_SECONDS = 180.0
+# The name a shared client signed with the install's Entra identity is kept under (``openai_shared``).
+_WORKLOAD_IDENTITY = "entra-workload-identity"
 NOT_CONFIGURED = (
     "Azure OpenAI credentials not configured. Cannot generate response. "
     "Please configure Azure credential or set AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT env vars."
@@ -81,7 +84,8 @@ class AzureProvider(BaseLLMProvider):
 
         pinned = pinned_kwargs(self.config.endpoint_from_key, timeout)
         auth_credential = foundry_token_provider() if use_wi else api_key
-        self.client = OpenAI(api_key=auth_credential, base_url=self.base_url, timeout=timeout, **pinned)
+        self.client = openai_client(OpenAI, credential=_WORKLOAD_IDENTITY if use_wi else None,
+                                    api_key=auth_credential, base_url=self.base_url, timeout=timeout, **pinned)
         auth_mode = "Entra Workload Identity" if use_wi else "API key"
         logger.info("Initialized Azure OpenAI v1 client at %s (%s) for deployment: %s", self.base_url, auth_mode, self.config.model)
 

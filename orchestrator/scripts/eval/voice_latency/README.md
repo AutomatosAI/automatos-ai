@@ -148,7 +148,7 @@ ask had the measure.
 
 | measure | from | is |
 |---|---|---|
-| `headers` | chat send → response headers | auth, the save, routing |
+| `headers` | chat send → response headers | auth and the save; Auto's routing comes after them |
 | `first_text` | chat send → first text frame | on a spoken turn, the first whole speech unit |
 | `first_sentence` | chat send → first complete sentence | when a phone could first ask for audio |
 | `tts_first_byte` | speech send → first body byte | the speech route's wait plus synthesis of the start |
@@ -166,7 +166,8 @@ the network from the phone, the file write and the player's start.
 Beside a database (no `--token-file`), the run then reads each reply's
 `context_trace["timing"]` (by workspace and chat, then by `turnRef`) and adds
 the server's own split, each name led by `srv_`: the marks `authorised`,
-`routed`, `locked`, `agent`, `model_start`, `first_response`, `first_text`,
+`locked`, `routed`, `agent`, `model_start`, `first_response`, `first_text`
+(in the order a turn takes them: it is routed once it holds the chat's queue),
 the stages `agent_context`, `tools`, `context`, `composio`, `knowledge`,
 `model`, and the count `model_calls`. The stored trace is a snapshot taken
 when the reply was saved, so a one-unit reply can lack `srv_first_text`: the

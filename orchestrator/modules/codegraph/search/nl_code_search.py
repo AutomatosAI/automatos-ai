@@ -16,7 +16,65 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 LIKE_ESCAPE = "\\"
-QUESTION_MATCH_CHARS = 100  # the longest part of a question the symbol search matches
+MAX_SEARCH_WORDS = 10  # the most words of a question the symbol search looks for
+MAX_WORD_CHARS = 100
+MIN_WORD_CHARS = 2
+
+# The words a question is built with, which say nothing about the code it asks for.
+_QUESTION_WORDS = frozenset("""
+    a all an and any are as at be by can code codebase could describe do does each every explain find for from get
+    give has have how i in is it its list look me my of on or please repo repository show tell that the their
+    there these this those to used using was we were what when where which who why will with work works you your
+    class classes function functions method methods
+""".split())
+
+# Those of them that also name things in code: they count when the question has no other word.
+_NAMING_WORDS = frozenset("""
+    code codebase describe explain find get give list look repo repository show tell use used using work works
+    class classes function functions method methods
+""".split())
+
+# "what depends on X", "everything that depends on X": the question names what is depended on, and asks who does.
+_DEPENDS_ON_X = re.compile(r'\bdepends?\s+on\s+(?:the\s+)?[`"\']?\w', re.IGNORECASE)
+# "what does X depend on": the question names who depends, and asks on what. A "that" or "which" after the first
+# word starts a clause of its own: "what do all classes that depend on X" asks who depends on X.
+_X_DEPENDS = re.compile(
+    r'\bwhat\s+(?:does|do)\s+([`"\']?\w+[`"\']?\s+(?:(?!(?:that|which|who)\b)[`"\']?\w+[`"\']?\s+){0,2})depend\b',
+    re.IGNORECASE)
+# The words beside a name in "the function parse_file" and "my Cart class".
+_BESIDE_A_NAME = frozenset("""
+    a an the my our this that these those
+    class classes component components file files function functions method methods module modules
+""".split())
+_ASKS_WHO_USES = ('what uses', 'who uses', 'used by', 'dependents of', 'dependent of')
+
+
+def _asks_for_dependents(question: str) -> bool:
+    """Whether a question about dependencies asks what depends on the symbol, not what the symbol depends on."""
+    if any(phrase in question.lower() for phrase in _ASKS_WHO_USES):
+        return True
+    return bool(_DEPENDS_ON_X.search(question)) and not _X_DEPENDS.search(question)
+
+
+def _who_depends(question: str) -> Optional[str]:
+    """X in "what does X depend on": of the words there, the one written as code is (a capital or an underscore),
+    or else the first that is not beside the name. None for any other question."""
+    asked = _X_DEPENDS.search(question)
+    if not asked:
+        return None
+    words = re.findall(r"\w+", asked.group(1))
+    names = [word for word in words if word.lower() not in _BESIDE_A_NAME] or words[-1:]
+    return next((name for name in names if re.search(r"[A-Z_]", name)), names[0])
+
+
+def _search_words(question: str) -> List[str]:
+    """The words of a question to look for in the code, each once and without a plural's "s"."""
+    asked = [word for word in re.findall(r"\w+", question.lower()) if len(word) >= MIN_WORD_CHARS]
+    words = asked if len(asked) == 1 else (
+        [word for word in asked if word not in _QUESTION_WORDS] or [word for word in asked if word in _NAMING_WORDS])
+    singular = [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+                for word in words]
+    return [word[:MAX_WORD_CHARS] for word in dict.fromkeys(singular)][:MAX_SEARCH_WORDS]
 
 
 def _contains(words: str) -> str:
@@ -138,6 +196,10 @@ class NLCodeSearch:
         """Extract the target symbol name from a question."""
         q = question.strip()
 
+        depends = _who_depends(q)
+        if depends:
+            return depends
+
         # Common patterns: "What calls X?", "dependencies of X", etc.
         patterns = [
             r'(?:calls?|invokes?)\s+(?:the\s+)?[`"\']?(\w+)[`"\']?',
@@ -156,7 +218,8 @@ class NLCodeSearch:
                 return match.group(1)
 
         # Fallback: find PascalCase or snake_case words that look like symbol names
-        symbol_matches = re.findall(r'\b([A-Z][a-zA-Z0-9]+(?:[A-Z][a-z][a-zA-Z0-9]*)*)\b', q)
+        symbol_matches = [word for word in re.findall(r'\b([A-Z][a-zA-Z0-9]+)\b', q)
+                          if word.lower() not in _QUESTION_WORDS]
         if symbol_matches:
             return symbol_matches[0]
 
@@ -239,8 +302,7 @@ class NLCodeSearch:
             return await self._semantic_search(question, project_id, workspace_id)
 
         # Check if the query is about what uses the symbol or what the symbol uses
-        q = question.lower()
-        is_reverse = any(p in q for p in ['what uses', 'who uses', 'used by', 'dependents of'])
+        is_reverse = _asks_for_dependents(question)
 
         results = []
         target_rows = self.db.execute(
@@ -349,18 +411,24 @@ class NLCodeSearch:
     async def _semantic_search(
         self, question: str, project_id: int, workspace_id: Optional[str],
     ) -> List[Dict[str, Any]]:
-        """Fall back to semantic/fuzzy symbol search."""
-        # Simple name-based search using ILIKE
+        """The symbols that hold the question's words in their name, path or description, the most words first."""
+        words = _search_words(question)
+        if not words:
+            return []
         rows = self.db.execute(
             text("""
                 SELECT name, qualified_name, file_path, symbol_type, signature, docstring
                 FROM codegraph_symbols
-                WHERE project_id = :pid AND workspace_id = :wid
-                AND (name ILIKE :q ESCAPE '\\' OR qualified_name ILIKE :q ESCAPE '\\'
-                     OR docstring ILIKE :q ESCAPE '\\')
+                CROSS JOIN LATERAL (
+                    SELECT COUNT(*) AS words FROM unnest(CAST(:patterns AS text[])) AS word(pattern)
+                    WHERE name ILIKE pattern ESCAPE '\\' OR qualified_name ILIKE pattern ESCAPE '\\'
+                       OR docstring ILIKE pattern ESCAPE '\\'
+                ) found
+                WHERE project_id = :pid AND workspace_id = :wid AND found.words > 0
+                ORDER BY found.words DESC, name, id
                 LIMIT 15
             """),
-            {"pid": project_id, "wid": workspace_id, "q": _contains(question[:QUESTION_MATCH_CHARS])}
+            {"pid": project_id, "wid": workspace_id, "patterns": [_contains(word) for word in words]}
         ).fetchall()
 
         return [

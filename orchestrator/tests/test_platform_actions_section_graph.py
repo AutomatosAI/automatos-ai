@@ -148,7 +148,7 @@ class _FakeGraphRouter:
         # thread the tenant's workspace so the per-tenant graph is read.
         self.calls.append({
             "query": query, "workspace_id": workspace_id,
-            "agent_id": agent_id, "top_k": top_k,
+            "agent_id": agent_id, "top_k": top_k, "exclude_promoted": exclude_promoted,
         })
         if self.exception:
             raise self.exception
@@ -217,7 +217,9 @@ _restore(_PRE_IMPORT_SNAPSHOT)
 # ---------------------------------------------------------------------------
 
 
-def _make_action(name: str, *, category: str = "agents", description: str = "") -> ActionDefinition:
+def _make_action(
+    name: str, *, category: str = "agents", description: str = "", promoted: bool = False,
+) -> ActionDefinition:
     return ActionDefinition(
         name=name,
         description=description or f"{name} description",
@@ -225,7 +227,7 @@ def _make_action(name: str, *, category: str = "agents", description: str = "") 
         parameters={"type": "object", "properties": {}, "required": []},
         permission_level="read",
         admin_only=False,
-        promoted=False,
+        promoted=promoted,
     )
 
 
@@ -321,6 +323,19 @@ def test_graph_path_called_when_flag_on_and_chains_populated():
 
     # Semantic index was NOT called (graph handled it)
     assert _asi_module._fake_singleton.calls == []
+
+
+def test_graph_path_describes_a_promoted_action_that_is_not_attached():
+    """No pin is configured here, so the promoted action has no schema of its own."""
+    _install_registry([_make_action("workspace_read_file", category="workspace", promoted=True)])
+    _set_flags(semantic=True, graph=True)
+    _fake_graph_router.next_result = [("workspace_read_file", 0.9, ["workspace_read_file"])]
+
+    out = _run(PlatformActionsSection().render(_ctx(query="read the brief")))
+
+    assert _fake_graph_router.calls[0]["exclude_promoted"] is False
+    assert "- `workspace_read_file`" in out
+    assert "Do NOT wrap them" not in out
 
 
 def test_graph_path_passes_agent_id_from_context():

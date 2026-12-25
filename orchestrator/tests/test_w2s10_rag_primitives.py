@@ -3,14 +3,12 @@
 The full RAG round-trip (embed → vector store → retrieve) can only be proven
 honestly against real infrastructure, and faking the embedder + vector store
 would just test the fakes. So instead of mock-theater, this pins the *real,
-deterministic* building blocks of ingest and retrieval — pure functions that
+deterministic* building blocks of retrieval — pure functions that
 need no embeddings, no vector DB, and no network:
 
-* ``_basic_chunk`` — the fallback ingest-chunking primitive (fixed-size windows,
-  drops slivers).
 * ``_calculate_content_quality`` — the per-chunk quality score that down-weights
   ASCII-art / boilerplate before the budgeter picks a context budget.
-* ``_format_context`` — assembles selected chunks into the numbered-citation
+* ``assemble_with_citations`` — assembles selected chunks into the numbered-citation
   prompt context block (PRD-157 S3).
 
 PRD-157 S3/S4 replaced the pure-Python knapsack DP with the whole-chunk token
@@ -32,6 +30,7 @@ os.environ.setdefault("POSTGRES_PORT", "5432")
 
 import pytest  # noqa: E402
 
+from modules.rag.budget import assemble_with_citations  # noqa: E402
 from modules.rag.service import RAGService  # noqa: E402
 
 
@@ -40,29 +39,6 @@ def _svc() -> RAGService:
     reads system_settings from the DB). The methods under test are pure and
     never touch instance state."""
     return RAGService.__new__(RAGService)
-
-
-# =========================================================== _basic_chunk
-# Fixed-size ingest chunking; slivers (≤50 stripped chars) are dropped.
-
-
-def test_basic_chunk_splits_into_fixed_windows():
-    chunks = _svc()._basic_chunk("x" * 1200)  # default chunk_size=500
-    assert len(chunks) == 3
-    assert chunks[0]["content"] == "x" * 500
-    assert chunks[-1]["content"] == "x" * 200
-    assert all(c["metadata"] == {} for c in chunks)
-
-
-def test_basic_chunk_drops_short_sliver_tail():
-    # 540 chars → [0:500] kept, [500:540] is a 40-char sliver (≤50) → dropped.
-    assert len(_svc()._basic_chunk("x" * 540)) == 1
-    # 560 chars → tail is 60 chars (>50) → kept.
-    assert len(_svc()._basic_chunk("x" * 560)) == 2
-
-
-def test_basic_chunk_drops_entirely_short_input():
-    assert _svc()._basic_chunk("x" * 30) == []
 
 
 # ============================================= _calculate_content_quality
@@ -96,17 +72,17 @@ def test_content_quality_penalises_ascii_art_heavily():
 # tests/test_context_budget.py. The knapsack primitive no longer exists.
 
 
-# ============================================================= _format_context
+# ==================================================== assemble_with_citations
 
 
-def test_format_context_empty_is_explicit_sentinel():
-    assert _svc()._format_context([], "anything") == "No relevant context found."
+def test_assembled_context_empty_is_explicit_sentinel():
+    assert assemble_with_citations([], "anything") == ("No relevant context found.", [])
 
 
-def test_format_context_renders_numbered_citations():
+def test_assembled_context_renders_numbered_citations():
     # PRD-157 S3: numbered citations [1]..[n] + a source map replace the old
     # "### Source i: file (relevance: NN%)" headers.
-    out = _svc()._format_context(
+    out, _sources = assemble_with_citations(
         [{"source_file": "guide.md", "similarity": 0.9, "content": "the answer", "document_id": 7}],
         "my query",
     )

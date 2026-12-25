@@ -111,6 +111,9 @@
     "DELETE /api/knowledge/graph": [
       "knowledge_graph:deleted"
     ],
+    "DELETE /api/knowledge/items/{item_id}": [
+      "knowledge_item:deleted"
+    ],
     "DELETE /api/knowledge/sources/database/{source_id}": [
       "database_source:deleted"
     ],

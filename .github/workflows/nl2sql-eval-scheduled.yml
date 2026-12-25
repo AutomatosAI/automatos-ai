@@ -1,6 +1,6 @@
 # PRD-199 S3 — run the NL2SQL generation eval FOR REAL, on a schedule.
 #
-# The PR-lane nl2sql-eval job (test.yml) runs only the always-on identity
+# The backend test shards (test.yml) run only the always-on identity
 # checks; the generation-accuracy eval was opt-in (RUN_NL2SQL_EVAL=1) and
 # nothing ever set it, so baseline.json sat at its 0.0 placeholder since
 # 2026-06-12. This lane sets it, weekly and on demand, against the platform

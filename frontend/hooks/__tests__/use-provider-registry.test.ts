@@ -15,13 +15,11 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { get: getMock } }))
 import {
   type ProviderRegistry,
   STATIC_PROVIDER_FALLBACK,
-  chatProviders,
   endpointInputType,
   endpointIsOptional,
   endpointLabel,
   endpointNote,
   endpointPlaceholder,
-  hostsVendorModels,
   keyIsOptional,
   keyPlaceholder,
   loadProviderRegistry,
@@ -91,13 +89,6 @@ describe('helpers', () => {
     expect(providersForByok(registryFromBackend).map((p) => p.slug)).toContain('nvidia')
   })
 
-  it('knows which providers host vendor-prefixed models', () => {
-    expect(hostsVendorModels(registryFromBackend, 'openrouter')).toBe(true)
-    expect(hostsVendorModels(registryFromBackend, 'nvidia')).toBe(true)
-    expect(hostsVendorModels(registryFromBackend, 'openai')).toBe(false)
-    expect(hostsVendorModels(STATIC_PROVIDER_FALLBACK, 'openrouter')).toBe(true)
-  })
-
   it('surfaces the trial and rate-limit notes and the key placeholder', () => {
     expect(providerNotes(registryFromBackend, 'nvidia')).toHaveLength(2)
     expect(providerNotes(registryFromBackend, 'openai')).toEqual([])
@@ -113,10 +104,6 @@ describe('helpers', () => {
     }
     expect(registry.providers[0].slug).toBe('azure')
     expect(providerNotes(registry, 'azure')).toEqual([setup])
-  })
-
-  it('chat providers exclude key-only ones', () => {
-    expect(chatProviders(STATIC_PROVIDER_FALLBACK).map((p) => p.slug)).not.toContain('cohere')
   })
 })
 

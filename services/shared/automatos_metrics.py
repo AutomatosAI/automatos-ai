@@ -3,14 +3,9 @@ Automatos Shared Metrics — Prometheus Exporter for All Services
 ===============================================================
 
 Exposes a /metrics endpoint compatible with Prometheus scraping.
-Works with FastAPI and with plain Starlette.
+Works with Starlette.
 
-FastAPI usage:
-    from automatos_metrics import add_fastapi_metrics
-    app = FastAPI()
-    add_fastapi_metrics(app, service="my-service")
-
-Starlette usage (the workspace worker, PRD-262: it left aiohttp for the Starlette
+Usage (the workspace worker, PRD-262: it left aiohttp for the Starlette
 and uvicorn its image already carries):
     from automatos_metrics import add_starlette_metrics
     app = Starlette(routes=[...])
@@ -56,17 +51,6 @@ KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 def _method_label(method: str) -> str:
     """The request method, or OTHER: the client chooses it, so it must not mint series."""
     return method if method in KNOWN_METHODS else OTHER_METHOD
-
-
-def _fastapi_route_label(scope) -> str:
-    """The template of the route the router matched, or "unmatched".
-
-    The router stores the matched route in the ASGI scope; the label never reads
-    request.url, which a forged Host header can rewrite.
-    """
-    route = scope.get("route")
-    path = getattr(route, "path", None)
-    return path if isinstance(path, str) and path else UNMATCHED
 
 
 def _starlette_route_label(scope) -> str:
@@ -117,64 +101,6 @@ def _create_metrics(service: str, registry=None):
             registry=reg,
         ),
     }
-
-
-# ---------------------------------------------------------------------------
-# FastAPI integration
-# ---------------------------------------------------------------------------
-
-def add_fastapi_metrics(app, service: str = "unknown"):
-    """Add Prometheus /metrics endpoint + request middleware to a FastAPI app.
-
-    Args:
-        app: FastAPI application instance
-        service: Service name for metric prefixes
-    """
-    if not HAS_PROMETHEUS:
-        import logging
-        logging.getLogger(__name__).warning(
-            "prometheus_client not installed — metrics disabled"
-        )
-        return
-
-    from fastapi import Request, Response
-    from starlette.middleware.base import BaseHTTPMiddleware
-
-    metrics = _create_metrics(service)
-    metrics["info"].info({"service": service})
-
-    class PrometheusMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            if request.scope.get("path") == METRICS_PATH:
-                return await call_next(request)
-
-            method = _method_label(request.method)
-
-            metrics["in_progress"].inc()
-            start = time.monotonic()
-            try:
-                response = await call_next(request)
-                status = str(response.status_code)
-                return response
-            except Exception:
-                status = "500"
-                raise
-            finally:
-                duration = time.monotonic() - start
-                # Read after call_next: the router has stored the matched route by now.
-                endpoint = _fastapi_route_label(request.scope)
-                metrics["in_progress"].dec()
-                metrics["requests_total"].labels(method, endpoint, status).inc()
-                metrics["request_duration"].labels(method, endpoint).observe(duration)
-
-    app.add_middleware(PrometheusMiddleware)
-
-    @app.get(METRICS_PATH, include_in_schema=False)
-    async def metrics_endpoint():
-        return Response(
-            content=generate_latest(REGISTRY),
-            media_type=CONTENT_TYPE_LATEST,
-        )
 
 
 # ---------------------------------------------------------------------------

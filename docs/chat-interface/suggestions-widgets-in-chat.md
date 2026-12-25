@@ -30,9 +30,9 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes chat suggestions and in-chat widgets: `ToolSuggestionBar` and `SuggestionChip`, tool-result routing, and the `CodingCanvasWidget`, `FileWidget`, and `ToolApprovalWidget`. It also documents the public widget-chat API and the security context that applies to widget turns. [frontend/components/chatbot/chat-widget.tsx:44](), [frontend/components/layout/main-layout.tsx:12](), [frontend/components/widgets/router.ts:1-171](), [orchestrator/api/widgets/chat.py:1-15](), [orchestrator/core/security/surface.py:1-19]()
+This page describes chat suggestions and in-chat widgets: `ToolSuggestionBar` and `SuggestionChip`, the widgets built from tool results, and the `CodingCanvasWidget`, `FileWidget`, and `ToolApprovalWidget`. It also documents the public widget-chat API and the security context that applies to widget turns. [frontend/components/chatbot/chat-widget.tsx:44](), [frontend/components/layout/main-layout.tsx:12](), [frontend/lib/chat/tool-widgets.ts](), [orchestrator/api/widgets/chat.py:1-15](), [orchestrator/core/security/surface.py:1-19]()
 
-Sources: [frontend/components/chatbot/chat-widget.tsx:44](), [frontend/components/layout/main-layout.tsx:12](), [frontend/components/widgets/router.ts:1-171](), [orchestrator/api/widgets/chat.py:1-15](), [orchestrator/core/security/surface.py:1-19]()
+Sources: [frontend/components/chatbot/chat-widget.tsx:44](), [frontend/components/layout/main-layout.tsx:12](), [frontend/lib/chat/tool-widgets.ts](), [orchestrator/api/widgets/chat.py:1-15](), [orchestrator/core/security/surface.py:1-19]()
 
 ---
 
@@ -72,25 +72,24 @@ Sources: [frontend/components/chatbot/chat-widget.tsx:44](), [frontend/component
 
 ---
 
-## In-Chat Widget Router (`routeToolToWidget`)
+## Tool Results on the Canvas (`widgetsFromToolData`)
 
-The widget router maps tool results to frontend widget types. `routeToolToWidget` first checks `TOOL_WIDGET_MAP` by tool name; if no explicit mapping exists, it inspects the result object for known structures, such as `database_results`, `documents`, `code_snippets`, or `images`. If neither mapping nor inference succeeds, it logs a warning and returns `null` rather than silently choosing a default. [frontend/components/widgets/router.ts:35-48](), [frontend/components/widgets/router.ts:99-118](), [frontend/components/widgets/router.ts:126-171]()
+A chat turn sends what its tools returned on a `tool-data` frame. The `Chat` component passes the frame to `widgetsFromToolData`, which builds the widgets for each part it knows, and adds them to the workspace store. A part the frame does not carry builds nothing. [frontend/components/chatbot/chat.tsx](), [frontend/lib/chat/tool-widgets.ts]()
 
-The router module also exports `transformToolResultToWidget` and `createWidgetFromToolResult`. Its widget ID helper uses `crypto.randomUUID()` when available and falls back to generated random bytes. The common `Widget<TData>` structure carries the widget’s type, title, data, metadata, state, and optional layout fields. [frontend/components/widgets/index.ts:24-32](), [frontend/components/widgets/router.ts:174-192](), [frontend/components/widgets/types.ts:155-170]()
+`addWidget` in the workspace store gives the widget its ID (`crypto.randomUUID()` when available, generated random bytes otherwise), its position and its size. The common `Widget<TData>` structure carries the widget’s type, title, data, metadata, state, and optional layout fields. [frontend/stores/workspace-store.ts](), [frontend/components/widgets/types.ts:155-170]()
 
-### Routing Mapping Table
+### Frame Parts and Their Widgets
 
-| Tool name or result pattern | Target widget type | Evidence |
-|---|---|---|
-| `search_knowledge`, `semantic_search`, `search_documents` | `document` | [frontend/components/widgets/router.ts:35-43]() |
-| `smart_query_database`, `query_database`, `execute_sql`, `nl2sql` | `data` | [frontend/components/widgets/router.ts:44-48]() |
-| `search_codebase`, `get_code_context`, `analyze_code` | `code` | [frontend/components/widgets/router.ts:50-56]() |
-| `GMAIL_*`, `OUTLOOK_*`, `send_email`, `list_emails` | `email` | [frontend/components/widgets/router.ts:64-75]() |
-| `read_file`, `write_file`, `list_files` | `file` | [frontend/components/widgets/router.ts:99-106]() |
-| `workspace_file_read`, `workspace_file_write`, `workspace_bash` | `coding_canvas` | [frontend/components/widgets/router.ts:108-118]() |
-| Nonempty `database_results` or `sql`/`columns` result fields | `data` | [frontend/components/widgets/router.ts:135-145](), [frontend/components/widgets/router.ts:156-159]() |
-| Nonempty `documents`, or content accompanied by `chunks`/`similarity` | `document` | [frontend/components/widgets/router.ts:146-148](), [frontend/components/widgets/router.ts:157-159]() |
-| Nonempty `code_snippets`, or `code`/`language` result fields | `code` | [frontend/components/widgets/router.ts:149-150](), [frontend/components/widgets/router.ts:158-159]() |
+| Part of the `tool-data` frame | Widget type |
+|---|---|
+| `mission_approval` | `mission_approval` |
+| `tool_approval` | `tool_approval` |
+| `database_results` | `data`, one for each result |
+| `documents` | `document`, one for each document |
+| `code_snippets` | `code`, one for each snippet |
+| `emails` | `email`, one list |
+| `generated_document` | `document` |
+| `terminal_output` | `terminal` |
 
 **Diagram: Tool results mapped from user-visible intent to widget code entities**
 
@@ -102,35 +101,32 @@ graph LR
     end
 
     subgraph "Code Entity Space"
-        Route["routeToolToWidget"]
-        Map["TOOL_WIDGET_MAP"]
-        Types["WidgetType"]
-        Transform["transformToolResultToWidget"]
+        Frame["tool-data frame"]
+        Build["widgetsFromToolData"]
+        Store["useWorkspaceStore.addWidget"]
         Object["Widget<TData>"]
-        Registry["registerWidget"]
-        Renderer["WidgetRenderer"]
+        Registry["getWidget"]
+        Renderer["WidgetWrapper"]
     end
 
-    ToolResult -->|"tool name or payload"| Route
-    Route -->|"explicit lookup"| Map
-    Route -->|"returns widget type"| Types
-    ToolResult -->|"result data"| Transform
-    Types -->|"selects transform"| Transform
-    Transform -->|"builds"| Object
-    Object -->|"resolved by"| Registry
-    Registry -->|"renders through"| Renderer
+    ToolResult -->|"sent on"| Frame
+    Frame -->|"each known part"| Build
+    Build -->|"widgets without IDs"| Store
+    Store -->|"adds ID, position and size"| Object
+    Object -->|"looked up by type"| Registry
+    Registry -->|"gives the component to"| Renderer
     Renderer -->|"shows"| UserView
 ```
 
-Sources: [frontend/components/widgets/router.ts:35-48](), [frontend/components/widgets/router.ts:126-171](), [frontend/components/widgets/index.ts:11-36](), [frontend/components/widgets/types.ts:15-35](), [frontend/components/widgets/types.ts:155-170]()
+Sources: [frontend/components/chatbot/chat.tsx](), [frontend/lib/chat/tool-widgets.ts](), [frontend/stores/workspace-store.ts](), [frontend/components/widgets/WidgetWrapper.tsx](), [frontend/components/widgets/types.ts:155-170]()
 
 ### Widget contracts and registration
 
 `WidgetType` enumerates supported widget identifiers, including `file`, `coding_canvas`, and `tool_approval`. The shared `Widget` and `WidgetBaseProps` contracts define widget identity, data, metadata, state, optional layout, and callbacks. `WidgetDefinition` associates a type with its component, capabilities, sizing, and optional data validation. [frontend/components/widgets/types.ts:15-35](), [frontend/components/widgets/types.ts:155-202](), [frontend/components/widgets/types.ts:205-232]()
 
-The widgets entry point re-exports router functions, registry functions, shared components, and widget implementations. Importing widget components is documented as registering default widgets; the entry point exports `FileWidget`, `ToolApprovalWidget`, and `CodingCanvasWidget` among them. [frontend/components/widgets/index.ts:11-22](), [frontend/components/widgets/index.ts:24-58]()
+Each widget registers itself when its module is imported, and the workspace components’ entry point imports them all, `FileWidget`, `ToolApprovalWidget`, and `CodingCanvasWidget` among them. [frontend/components/workspace/index.ts](), [frontend/components/widgets/registry.ts]()
 
-Sources: [frontend/components/widgets/types.ts:15-35](), [frontend/components/widgets/types.ts:155-232](), [frontend/components/widgets/index.ts:11-58]()
+Sources: [frontend/components/widgets/types.ts:15-35](), [frontend/components/widgets/types.ts:155-232](), [frontend/components/workspace/index.ts]()
 
 ---
 
@@ -224,15 +220,15 @@ Sources: [orchestrator/core/security/surface.py:27-42](), [orchestrator/core/sec
 
 ## Specialized In-Chat Widgets
 
-The widget system includes specialized components for workspace code, file viewing, and gated tool approvals. These use the shared widget types and are exported through the widget entry point. [frontend/components/widgets/index.ts:44-58](), [frontend/components/widgets/types.ts:15-35]()
+The widget system includes specialized components for workspace code, file viewing, and gated tool approvals. These use the shared widget types, and each registers itself when the workspace components’ entry point imports it. [frontend/components/workspace/index.ts](), [frontend/components/widgets/types.ts:15-35]()
 
 ### 1. Coding Canvas Widget (`CodingCanvasWidget`)
 
-`CodingCanvasWidget` is a workspace-file browser and editor with a right-side session or terminal area. It reads `workspaceId` and optional `rootPath` from `CodingCanvasWidgetData`, defaulting the root to `WORKSPACE_ROOT`, and initializes `useWorkspaceFiles` and `useCanvasSession`. Its `RootPicker` changes the widget’s stored `rootPath` and title. [frontend/components/widgets/CodeWidget/index.tsx:1]()
+`CodingCanvasWidget` is a workspace-file browser and editor with a right-side session or terminal area. It reads `workspaceId` and optional `rootPath` from `CodingCanvasWidgetData`, defaulting the root to `WORKSPACE_ROOT`, and initializes `useCanvasSession`. The file tree and its `useWorkspaceFiles` hook belong to `WorkspaceExplorer`. Its `RootPicker` changes the widget’s stored `rootPath` and title. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
 The main layout embeds `WorkspaceExplorer` beside the session/terminal panel. On phones the split is vertical; otherwise it is horizontal. The widget can expose the SDK session view when applicable, and it chooses an initial right-side tab based on session and SDK availability. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
-Session file edits are bridged to `WorkspaceExplorer` as a `lastEvent` with type `file_write` and a changing timestamp. `WorkspaceExplorer` watches that event, opens or reloads the changed file, invalidates its cache, and fetches the root directory again. [frontend/components/widgets/CodeWidget/index.tsx:1]()
+The files a session has written reach `WorkspaceExplorer` as `writtenFiles`, and a `file_write` event in the widget’s own data as `lastEvent`. For either one `WorkspaceExplorer` opens the file, or loads its new version when it is already open. A file with unsaved edits keeps them, and a notice offers Reload. It then reads the root and the folders loaded so far again, without collapsing them. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
 `WorkspaceExplorer` maintains open editor tabs and fetches file content when a file is selected. `CodeEditor` loads Monaco dynamically without SSR, handles content changes, and registers Ctrl/Cmd+S to call its save callback with the active file path and editor contents. [frontend/components/widgets/CodeWidget/index.tsx:1]()
 
@@ -248,16 +244,16 @@ flowchart LR
     subgraph "Code Entity Space"
         Canvas["CodingCanvasWidget"]
         Session["useCanvasSession"]
-        Event["lastEvent file_write"]
+        Event["writtenFiles"]
         Explorer["WorkspaceExplorer"]
         Files["useWorkspaceFiles"]
         Editor["CodeEditor"]
     end
 
     AgentEdit -->|"session file_edit turn"| Session
-    Session -->|"treeRefreshTick and turn path"| Canvas
-    Canvas -->|"normalizes refresh event"| Event
-    Event -->|"lastEvent prop"| Explorer
+    Session -->|"files the session has written"| Canvas
+    Canvas -->|"passes them on"| Event
+    Event -->|"writtenFiles prop"| Explorer
     Explorer -->|"fetches file content and directory"| Files
     Explorer -->|"renders selected file"| Editor
     Editor -->|"updated file view"| FileView
@@ -311,25 +307,25 @@ Sources: [frontend/components/widgets/FileWidget/index.tsx:27-39](), [frontend/c
 
 `ToolApprovalWidgetData` defines the data contract for a confirmation-gated tool call awaiting approval. It includes `grant_id`, `action`, optional message and `question_md`, permission level, a human-readable `params` record, and oversight fields such as `risk_tier`, `risk_class`, `oversight_rationale`, and `requires_approval`. The type comment distinguishes this approval-grant behavior from the mission approval card, despite their shared presentation. [frontend/components/widgets/types.ts:66-85]()
 
-`tool_approval` is a supported `WidgetType`, and `ToolApprovalWidget` is exported from the widget entry point. The available files establish its data contract and export, but do not show the component’s action handlers or approval API calls. [frontend/components/widgets/types.ts:31-35](), [frontend/components/widgets/index.ts:51-56]()
+`tool_approval` is a supported `WidgetType`, and `ToolApprovalWidget` registers itself for it. The available files establish its data contract and registration, but do not show the component’s action handlers or approval API calls. [frontend/components/widgets/types.ts:31-35](), [frontend/components/workspace/index.ts]()
 
 The backend API for approval grants is handled by `orchestrator/api/approval_grants.py`. This API allows listing grants, granting them, denying them, answering questions, and revoking grants. The `ApprovalGrant` model [orchestrator/core/models/approval_grants.py:30]() defines the structure of an approval grant, including its status (`PENDING`, `GRANTED`, `DENIED`, `REVOKED`, `EXPIRED`), subject type, subject ID, and risk tier. The `create_grant` function in `orchestrator/core/services/approval_grants.py` stages a new pending grant. [orchestrator/api/approval_grants.py:1-806](), [orchestrator/core/models/approval_grants.py:30](), [orchestrator/core/services/approval_grants.py:43-99]()
 
-Sources: [frontend/components/widgets/types.ts:31-35](), [frontend/components/widgets/types.ts:66-85](), [frontend/components/widgets/index.ts:51-56](), [orchestrator/api/approval_grants.py:1-806](), [orchestrator/core/models/approval_grants.py:30](), [orchestrator/core/services/approval_grants.py:43-99]()
+Sources: [frontend/components/widgets/types.ts:31-35](), [frontend/components/widgets/types.ts:66-85](), [frontend/components/workspace/index.ts](), [orchestrator/api/approval_grants.py:1-806](), [orchestrator/core/models/approval_grants.py:30](), [orchestrator/core/services/approval_grants.py:43-99]()
 
 ### 4. Mission Approval Widget (`MissionApprovalWidget`)
 
-`MissionApprovalWidgetData` describes an in-chat mission plan approval card, including mission ID, goal, task count and tasks, optional cost estimate and ceiling, deadline, and risk/oversight fields. The widget type is `mission_approval`; the widget entry point exports `MissionApprovalWidget` and its definition. [frontend/components/widgets/types.ts:31-35](), [frontend/components/widgets/types.ts:37-64](), [frontend/components/widgets/index.ts:51-52]()
+`MissionApprovalWidgetData` describes an in-chat mission plan approval card, including mission ID, goal, task count and tasks, optional cost estimate and ceiling, deadline, and risk/oversight fields. The widget type is `mission_approval`; `MissionApprovalWidget` registers itself for it. [frontend/components/widgets/types.ts:31-35](), [frontend/components/widgets/types.ts:37-64](), [frontend/components/workspace/index.ts]()
 
 Mission creation can return an honest status indicating that the mission is `awaiting_approval`, with instructions to review and approve the plan. For a public widget turn, `auto_approve` is explicitly held because a public-widget call does not constitute owner approval. [orchestrator/modules/tools/discovery/handlers_missions.py:102-121](), [orchestrator/modules/tools/discovery/handlers_missions.py:124-138]()
 
-Sources: [frontend/components/widgets/types.ts:31-64](), [frontend/components/widgets/index.ts:51-52](), [orchestrator/modules/tools/discovery/handlers_missions.py:102-138]()
+Sources: [frontend/components/widgets/types.ts:31-64](), [frontend/components/workspace/index.ts](), [orchestrator/modules/tools/discovery/handlers_missions.py:102-138]()
 
 ---
 
 ## Widget Data Flow Summary
 
-Tool names and result shapes determine a widget type; the router transforms the result into widget-compatible data, and the widget registry exposes components to the rendering layer. The widget contract carries origin metadata—including source type/name, provider, conversation ID, tool-call ID, and workspace ID—alongside its type-specific data. [frontend/components/widgets/router.ts:35-48](), [frontend/components/widgets/router.ts:126-171](), [frontend/components/widgets/types.ts:109-130](), [frontend/components/widgets/types.ts:155-170](), [frontend/components/widgets/index.ts:11-36]()
+The parts of a `tool-data` frame determine which widgets are built; the workspace store holds them, and the widget registry gives the rendering layer the component for each type. The widget contract carries origin metadata—including source type/name, provider, conversation ID, tool-call ID, and workspace ID—alongside its type-specific data. [frontend/lib/chat/tool-widgets.ts](), [frontend/stores/workspace-store.ts](), [frontend/components/widgets/registry.ts](), [frontend/components/widgets/types.ts:109-130](), [frontend/components/widgets/types.ts:155-170]()
 
 **Diagram: Natural language tool outcome to registered widget component**
 
@@ -337,21 +333,20 @@ Tool names and result shapes determine a widget type; the router transforms the 
 sequenceDiagram
     participant User as "User in chat"
     participant Tool as "Tool result"
-    participant Router as "routeToolToWidget"
-    participant Transform as "transformToolResultToWidget"
+    participant Build as "widgetsFromToolData"
+    participant Store as "Workspace store"
     participant Registry as "Widget registry"
     participant Component as "Widget component"
 
     User->>Tool: "Requests work that yields a result"
-    Tool->>Router: "toolName and result payload"
-    Router->>Router: "Check TOOL_WIDGET_MAP or infer payload"
-    Router-->>Transform: "WidgetType"
-    Tool->>Transform: "Result data and metadata"
-    Transform-->>Registry: "Widget<TData> with generated ID"
+    Tool->>Build: "tool-data frame"
+    Build->>Store: "Widgets for each known part"
+    Store->>Store: "Give it an ID, a position and a size"
+    Store-->>Registry: "Widget<TData>"
     Registry-->>Component: "Resolve registered component"
     Component-->>User: "Render interactive chat widget"
 ```
 
-Sources: [frontend/components/widgets/router.ts:35-48](), [frontend/components/widgets/router.ts:126-171](), [frontend/components/widgets/router.ts:174-192](), [frontend/components/widgets/types.ts:155-170](), [frontend/components/widgets/index.ts:11-36]()
+Sources: [frontend/lib/chat/tool-widgets.ts](), [frontend/stores/workspace-store.ts](), [frontend/components/widgets/registry.ts](), [frontend/components/widgets/WidgetWrapper.tsx](), [frontend/components/widgets/types.ts:155-170]()
 
 ---

@@ -25,16 +25,28 @@ import logging
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from core.context_guard import count_tokens, truncate_to_token_budget
 from core.llm.embedding_status import MEMORY_OFF, store_cannot_embed
 from core.security.end_user_turn import reads_no_other_conversation  # PRD-274 §5.5, PRD-289 §5.6
 from modules.context.earlier_conversations import labels_the_bundle  # P256-FIX-N13-5 (F412)
-from modules.context.remembered_figures import labels_what_is_remembered  # F316 (night 9b)
+from modules.context.remembered_figures import (PAST_CONTEXT_HEADING, REMEMBERED_RULE,
+                                                labels_what_is_remembered)  # F316 (night 9b)
 from modules.context.sections.base import BaseSection, SectionContext
 from services.contested_facts import RULES_OUTRANK_DOCUMENTS  # P256-FIX-N13-3 (F410)
 
 logger = logging.getLogger(__name__)
 
 MEMORY_OFF_HEADING = "## Memory Is Off"
+_MEMORY_OFF_BLOCK = f"{MEMORY_OFF_HEADING}\n{MEMORY_OFF}"
+_JOINS_TOKENS = 8  # the blank lines between what is remembered and what is put around it
+
+
+def _whole_section_max_tokens(remembered: int) -> int:
+    """The cap of the whole block when what is remembered may take ``remembered`` tokens: that and
+    the platform's own words around it, the rule and the memory-off note. 0 stays "no cap"."""
+    if remembered <= 0:
+        return remembered
+    return remembered + count_tokens(REMEMBERED_RULE) + count_tokens(_MEMORY_OFF_BLOCK) + _JOINS_TOKENS
 
 
 async def memory_off_note() -> str:
@@ -49,7 +61,7 @@ async def memory_off_note() -> str:
     except Exception:  # noqa: BLE001 — logged; the turn goes on without the note
         logger.exception("MemorySection: the memory service did not start; no memory-off note")
         return ""
-    return f"{MEMORY_OFF_HEADING}\n{MEMORY_OFF}" if await store_cannot_embed(store) else ""
+    return _MEMORY_OFF_BLOCK if await store_cannot_embed(store) else ""
 
 
 class MemorySection(BaseSection):
@@ -75,7 +87,11 @@ class MemorySection(BaseSection):
     def __init__(self) -> None:
         super().__init__()
         from config import config
-        self.max_tokens = config.MEMORY_SECTION_MAX_TOKENS
+        # MEMORY_SECTION_MAX_TOKENS bounds what is remembered. The rule and the note are put
+        # around it afterwards, so the whole section may be that much longer: held to the
+        # setting alone, a full block had its last lines cut off to make room for them.
+        self.remembered_max_tokens = config.MEMORY_SECTION_MAX_TOKENS
+        self.max_tokens = _whole_section_max_tokens(self.remembered_max_tokens)
 
     async def render(self, ctx: SectionContext) -> str:
         """Return the formatted memory + daily-log block for the system prompt, then, on a chat
@@ -163,8 +179,8 @@ class MemorySection(BaseSection):
         if content:
             ctx.kwargs["_memory_context"] = content
 
-        if self.max_tokens and content:
-            content = self.truncate(content, self.max_tokens)
+        if content:
+            content = self.truncate(content, self.remembered_max_tokens)
 
         return content
 
@@ -285,7 +301,7 @@ class MemorySection(BaseSection):
                     temporal_lines.append(f"- {text}")
             if temporal_lines:
                 parts.append("")
-                parts.append("## Relevant Past Context")
+                parts.append(PAST_CONTEXT_HEADING)
                 parts.append("")
                 parts.append("\n".join(temporal_lines))
 
@@ -489,8 +505,6 @@ STANDING_RULES_LEAD = ("What the person you are talking to asked you to remember
 
 def render_standing_rules(rules: list[str], max_tokens: int) -> str:
     """The block, newest rules first, at most ``max_tokens``; '' when there is no rule."""
-    from core.context_guard import count_tokens, truncate_to_token_budget
-
     if not rules:
         return ""
     lines = [STANDING_RULES_HEADING, STANDING_RULES_LEAD]

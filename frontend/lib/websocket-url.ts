@@ -3,8 +3,7 @@
  *
  *   1. NEXT_PUBLIC_WS_URL set: that address, as before.
  *   2. Else an absolute API address (NEXT_PUBLIC_API_URL): that address with `ws` for its scheme
- *      and `/ws` after it, as before (`https://api` gives `ws://api/ws`, exactly what
- *      lib/api-config.ts gave).
+ *      and `/ws` after it, as before (`https://api` gives `ws://api/ws`).
  *   3. Else, in the enterprise edition, the page's own host and scheme: `wss://<host>/ws` on an
  *      https page, `ws://<host>/ws` on an http one. The web app and the API share one host there
  *      (PRD-277 §5.3), and the enterprise build carries neither address (enterprise-build.js).

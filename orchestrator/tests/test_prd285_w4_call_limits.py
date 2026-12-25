@@ -28,6 +28,7 @@ import pytest
 import api.user_api_keys as uak
 from config import config
 from core.llm import own_server_errors, own_server_limits
+from core.llm.clients import live_read
 from core.llm.clients import openai_compatible_client as oc
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.clients.openai_compatible_client import OpenAICompatibleProvider
@@ -356,6 +357,7 @@ def test_a_workspaces_own_server_call_runs_on_its_pool_and_any_other_on_the_defa
         raise _Stop()
 
     monkeypatch.setattr(oc, "start_blocking", _start)
+    monkeypatch.setattr(live_read, "start_blocking", _start)
     address = {"base_url": ADDRESS, "endpoint_from_key": True} if workspace_server else {}
     llm_config = LLMConfig(provider=LLMProvider.OWN_SERVER, model=MODEL, api_key=WORKSPACE_KEY, **address)
     _built(monkeypatch, oc, OpenAICompatibleProvider, llm_config)

@@ -10,7 +10,8 @@
  * release of the theme: PRD-287 D12's key cards (one for each provider the reply asked a key for, after the connect
  * cards) are the first; PRD-300's dashboard tile (the one tile Auto drew, after the key cards, with its figures and "Add
  * to a dashboard"; the reply's time says when its figures are read) is the second; PRD-306's interview card is the third:
- * its answers go through `onReply`, so without it, or on a read-only chat, only an answered one draws; PRD-320's workflow card, before the interview, is the fourth. No
+ * its answers go through `onReply`, so without it only an answered one draws; PRD-320's workflow card, before the
+ * interview, is the fourth. No
  * `ReplyExtraKind` names any of them yet, so a theme cannot skip them.
  *
  * It reads the real message, never the theme's copy: the core message the SDK kept beside the copy it handed out
@@ -21,8 +22,6 @@
  *   which message is newest from Studio's own message list (newest-message.ts), which a theme's page never fills. A
  *   tap hands the chip's text to `onReply` once; a false answer (nothing was sent) gives the chips back. The
  *   calibration card's Something's off goes through `onReply` too, and is disabled without it.
- * - On a read-only chat there are no connect cards and no chips, as in Studio; a themed chat is never read-only today
- *   (internal/chat-view.ts).
  * - Studio lines each piece up with the message's bubble (the avatar's offset); here each piece takes the width the
  *   theme gives it, with plain spacing and the theme's `className` on its wrapper.
  * - With nothing to draw (every kind skipped, or the reply carries none) it renders nothing at all.
@@ -81,23 +80,22 @@ interface ReplyExtrasPlan {
   readonly chips: readonly string[]
 }
 
-/** The reply's extras as Studio reads them, under Studio's read-only rules; chips only with a way to send one. */
-function planOf(source: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, canReply: boolean): ReplyExtrasPlan | null {
-  const { message, readOnly } = source
+/** The reply's extras as Studio reads them; chips only with a way to send one. */
+function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, canReply: boolean): ReplyExtrasPlan | null {
   if (message.role !== 'assistant') return null
   const thread = threadPartsOf(message)
   const shows = (kind: ReplyExtraKind) => !skipped.has(kind)
   return {
     brief: shows('brief') ? thread.brief : null,
     suggestionIds: shows('suggestion') ? thread.suggestionIds : NONE,
-    connectApps: shows('connect_app') && !readOnly ? connectAppsOfMessage(message) : NONE,
-    modelKeys: readOnly ? NONE : modelKeysOfMessage(message),
-    dashboardCard: readOnly ? null : (dashboardCardOfMessage(message) ?? null),
-    workflow: readOnly ? null : (workflowCardOfMessage(message) ?? null),
+    connectApps: shows('connect_app') ? connectAppsOfMessage(message) : NONE,
+    modelKeys: modelKeysOfMessage(message),
+    dashboardCard: dashboardCardOfMessage(message) ?? null,
+    workflow: workflowCardOfMessage(message) ?? null,
     grillMe: grillMeCardOfMessage(message) ?? null,
     calibration: shows('calibration') ? (thread.calibration ?? null) : null,
     followUps: shows('follow_up') ? followUpsOfMessage(message) : NONE,
-    chips: shows('reply_chips') && !readOnly && canReply ? (replyChipsOfMessage(message) ?? NONE) : NONE,
+    chips: shows('reply_chips') && canReply ? (replyChipsOfMessage(message) ?? NONE) : NONE,
   }
 }
 
@@ -147,7 +145,7 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
         <ThreadGrillMe
           card={plan.grillMe}
           chatId={source.chatId}
-          isReadonly={source.readOnly || reply === undefined}
+          isReadonly={reply === undefined}
           send={reply}
           className={cards}
         />
@@ -156,7 +154,7 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
         <ThreadCalibration
           chatId={source.chatId}
           calibration={plan.calibration}
-          isReadonly={source.readOnly || reply === undefined}
+          isReadonly={reply === undefined}
           send={reply}
           className={cards}
         />

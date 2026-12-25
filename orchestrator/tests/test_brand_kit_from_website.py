@@ -388,3 +388,22 @@ def test_the_designer_reads_the_site_with_brand_true():
     persona = next(spec for spec in SOCIALS_AGENTS if spec["slug"] == BRAND_DESIGNER)["custom_persona_prompt"]
     assert "platform_web_fetch with brand: true" in persona
     assert "Derive everything from the logo" in persona  # the logo still leads
+
+
+def test_a_number_too_large_to_be_a_colour_is_not_one():
+    assert colours_in("rgb(1e999, 0, 0)") == [] and colours_in("hsl(0, 1e999%, 50%)") == []
+    assert colours_in("linear-gradient(rgb(1e999, 0, 0), #abc)") == [(170, 187, 204)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("charset", ["utf8mb4", "base64"])
+async def test_a_charset_python_cannot_read_is_read_as_utf8(monkeypatch, web_on, charset):
+    def handler(req: httpx.Request):
+        kind, text = ("text/css", CSS) if req.url.path == "/assets/site.css" else ("text/html", PAGE)
+        return httpx.Response(200, headers={"content-type": f"{kind}; charset={charset}"}, content=text.encode("utf-8"))
+
+    _stub_http(monkeypatch, handler)
+    out = await hw.web_fetch(MagicMock(), WS, {"url": SITE + "/", "brand": True})
+
+    assert out["success"] is True and "Coffee roasted by the sea" in out["data"]["content"]
+    assert out["data"]["brand"]["stylesheets_read"] == [SITE + "/assets/site.css"]

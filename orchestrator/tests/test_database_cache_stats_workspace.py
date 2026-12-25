@@ -1,8 +1,8 @@
 """The database cache statistics are the caller's own workspace's (api/database_knowledge.py,
 GET /api/knowledge/sources/database/cache/stats).
 
-The schema cache counts its hits and misses under the workspace's id; the statistics route reads
-them under the same key, and a tenant named in the query is not read. The cache service is a
+The counters are kept under the workspace's id; the statistics route reads them under that key,
+and a tenant named in the query is not read. The cache service is a
 stand-in that records the key it was asked for, so no Redis is needed.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """
-AgentRosterSection — Available agents with capabilities for the coordinator.
+AgentRosterSection — Available agents with capabilities for the planners.
 
-Priority 3 (high, but can be trimmed before mission_context).
+Priority 3 (high, but can be trimmed).
 Renders workspace agents: id, name, skills, assigned tools, configured model.
 
 Source: PRD-82A Section 12 Phase 3, PRD-102 Section 7.2

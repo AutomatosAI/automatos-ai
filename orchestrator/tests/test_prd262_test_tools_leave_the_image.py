@@ -13,8 +13,9 @@ since US-027), and the dev file into requirements-dev.lock. This suite checks:
   and its production stage compiles the stdlib once, as root, excluding site-packages,
   before the app code is copied in; the only other compiles are pybuild's, of
   site-packages, and the compile stage's, of the app's boot modules (PRD-262 US-032);
-- every CI install of the API's lock installs the dev lock in the same pip command, hashes
+- every CI install of the API's lock installs the dev lock in the same command, hashes
   required, and every pip cache key on the lock lists the dev lock too, each path a file;
+  test.yml's three installs run the uv the Dockerfile pins;
 - the image workflows watch the dev file and its lock;
 - CI checks the built image: `import pytest` fails in it (test.yml's prod-image-parity),
   and the stdlib compile's layer holds stdlib .pyc and nothing under site-packages
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -178,11 +180,23 @@ def test_every_ci_install_of_the_lock_installs_the_dev_lock_in_the_same_command(
     installs = _ci_installs()
     where = {name for name, _, _ in installs}
     assert {"test.yml", "nl2sql-eval-scheduled.yml", ".oss-scanner/Dockerfile"} <= where, where
-    assert sum(name == "test.yml" for name, _, _ in installs) >= 4
+    assert sum(name == "test.yml" for name, _, _ in installs) == 3, "the shards, the module tests, alembic"
     for name, prefix, command in installs:
         files = re.findall(r"-r (\S+)", command)
         assert files == [f"{prefix}requirements.lock", f"{prefix}{DEV_LOCK}"], f"{name}: {command}"
         assert "--require-hashes" in command.split(), f"{name}: {command}"
+
+
+def test_the_test_workflow_installs_the_locks_with_the_uv_the_dockerfile_pins():
+    runs = [step["run"] for name, step in _steps() if name == "test.yml" and _INSTALL.search(step.get("run", ""))]
+    assert len(runs) == 3
+    for run in runs:
+        pin, install = run.strip().splitlines()
+        read = re.search(r'pip install "uv==\$\((sed .+ Dockerfile)\)"$', pin).group(1)
+        version = subprocess.run(["bash", "-c", read], cwd=ORCH, capture_output=True, text=True, check=True).stdout.strip()
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
+        assert f"FROM ghcr.io/astral-sh/uv:{version}@sha256:" in DOCKERFILE
+        assert install.startswith("uv pip install --system --compile-bytecode --require-hashes ")
 
 
 def test_the_oss_scanner_needs_no_separate_pytest_timeout():
@@ -200,7 +214,8 @@ def test_every_pip_cache_key_on_the_lock_lists_the_dev_lock():
         if "orchestrator/requirements.lock" in paths:
             keyed.append(name)
             assert f"orchestrator/{DEV_LOCK}" in paths, f"{name}: {paths!r}"
-    assert keyed.count("test.yml") == 4 and "nl2sql-eval-scheduled.yml" in keyed, keyed
+    assert "nl2sql-eval-scheduled.yml" in keyed, keyed
+    assert "test.yml" not in keyed, "its installs run uv, which never reads pip's cache"
 
 
 # --------------------------------------------------------------------------- the image workflows

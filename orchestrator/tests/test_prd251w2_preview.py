@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -189,3 +190,32 @@ def test_the_preview_is_outside_the_content_hash():
     before = service.compute_content_hash(post)
     post.preview = {"status": "done", "files": [{"name": "preview-video-9x16.mp4"}]}
     assert service.compute_content_hash(post) == before
+
+
+def _started(previews, post_id, ago):
+    """The post's preview, started ``ago`` in a process that has gone."""
+    row = _post(previews, post_id)
+    row.preview = {**row.preview, "at": (datetime.now(timezone.utc) - ago).isoformat()}
+    previews.session.commit()
+
+
+def test_a_preview_lost_in_a_restart_does_not_stop_a_new_one(previews):
+    post = _renderable(previews)
+    assert _preview(previews, post["id"]).status_code == 202
+    _started(previews, post["id"], timedelta(hours=2))
+    assert _preview(previews, post["id"]).status_code == 202 and len(previews.previews) == 2
+
+
+def test_the_reconcile_pass_ends_a_lost_preview_and_leaves_a_running_one(previews):
+    lost, running = _renderable(previews), _renderable(previews)
+    for post in (lost, running):
+        assert _preview(previews, post["id"]).status_code == 202
+    _started(previews, lost["id"], timedelta(hours=2))
+
+    with previews.factory() as db:
+        assert preview.end_lost(db, datetime.now(timezone.utc)) == 1
+        assert preview.end_lost(db, datetime.now(timezone.utc)) == 0
+
+    ended = _post(previews, lost["id"])
+    assert ended.preview["status"] == "failed" and ended.preview["error"] == preview.LOST and ended.status == "draft"
+    assert _post(previews, running["id"]).preview["status"] == "rendering"

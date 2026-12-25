@@ -219,14 +219,14 @@ class LLMUsage(Base):
 
     created_at = Column(DateTime, default=func.now())
 
-    # F153: the mission budget sums a run's rows by execution_id on every
-    # dispatch check (migration llm_usage_execution_index builds it CONCURRENTLY).
+    # F153: the mission budget sums a run's rows by execution_id on every dispatch check.
     __table_args__ = (
         Index("idx_llm_usage_workspace_execution", "workspace_id", "execution_id"),
         # PRD-265 (migration prd265_credit_ledger builds both CONCURRENTLY, partial):
         # an ask's calls, and the calls waiting for the meter (a metered call leaves it).
         Index("ix_llm_usage_ask_id", "ask_id", postgresql_where=text("ask_id IS NOT NULL")),
         Index("ix_llm_usage_to_meter", "id", postgresql_where=text("charge_class = 'customer'")),
+        Index("ix_llm_usage_execution", "execution_id", postgresql_where=text("execution_id IS NOT NULL")),  # what one run cost
         {"extend_existing": True},
     )
 
@@ -742,11 +742,6 @@ class AgentType(str, Enum):
     DATA_ANALYST = "data_analyst"
     INFRASTRUCTURE_MANAGER = "infrastructure_manager"
 
-class SkillType(str, Enum):
-    COGNITIVE = "cognitive"
-    TECHNICAL = "technical"
-    COMMUNICATION = "communication"
-
 class SkillCategory(str, Enum):
     DEVELOPMENT = "development"
     SECURITY = "security"
@@ -831,28 +826,13 @@ class AgentResponse(BaseModel):
     slug: Optional[str] = None
     required_role: Optional[str] = None
     marketplace_category: Optional[str] = None  # UI category for icon mapping
-    # PRD-245 S1.5: for a ``runtime: cli`` agent, the platform tools each of its
-    # skills tells it to call that a ticket session cannot — and what to call
-    # instead where the session has an equivalent. Absent for API agents, whose
-    # skills' tools all work. The agent form says this so the operator learns it
-    # from the form, not from a report that came back thin.
+    # PRD-245 S1.5: the platform tools each of the agent's skills tells it to call that its ticket sessions
+    # cannot, and what to call instead where a session has an equivalent. The agent form says this, so the
+    # operator learns it there and not from a report that came back thin. Null in the agents list, which does
+    # not work it out.
     session_tool_gaps: Optional[List[Dict[str, Any]]] = None
     # F244: why the agent can't run now (the AI credit ran out, no CLI host online); None when it can.
     unavailable: Optional[str] = None
-
-class SkillCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    skill_type: SkillType
-    implementation: Optional[str] = None
-    parameters: Optional[Dict[str, Any]] = None
-
-class SkillUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    implementation: Optional[str] = None
-    parameters: Optional[Dict[str, Any]] = None
-    is_active: Optional[bool] = None
 
 class SkillResponse(BaseModel):
     id: int
@@ -866,61 +846,6 @@ class SkillResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     created_by: Optional[str] = ""
-
-class WorkflowCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    goal: Optional[str] = Field(None, description="High-level objective of the workflow (overrides description if provided)")
-    context: Optional[Dict[str, Any]] = Field(None, description="Additional context for workflow execution (e.g., codegraph_project, pr_number, git_url)")
-    workflow_definition: Dict[str, Any] = Field(default_factory=dict)
-    agent_ids: Optional[List[int]] = []
-    owner: Optional[str] = None
-    tags: Optional[List[str]] = []
-    default_policy_id: Optional[str] = None
-
-class WorkflowUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    workflow_definition: Optional[Dict[str, Any]] = None
-    status: Optional[WorkflowStatus] = None
-    agent_ids: Optional[List[int]] = None
-    owner: Optional[str] = None
-    tags: Optional[List[str]] = None
-    default_policy_id: Optional[str] = None
-
-class WorkflowResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str]
-    goal: Optional[str] = None
-    context: Optional[Dict[str, Any]] = None
-    workflow_definition: Dict[str, Any]
-    status: str
-    owner: Optional[str]
-    tags: Optional[List[str]]
-    default_policy_id: Optional[str]
-    created_at: datetime
-    updated_at: datetime
-    created_by: Optional[str] = None
-    agents: List[Dict[str, Any]] = []
-    last_execution: Optional[Dict[str, Any]] = None  # Latest execution summary
-
-class WorkflowExecutionCreate(BaseModel):
-    workflow_id: int
-    agent_id: int
-    input_data: Optional[Dict[str, Any]] = None
-
-class WorkflowExecutionResponse(BaseModel):
-    id: int
-    workflow_id: int
-    agent_id: int
-    status: str
-    input_data: Optional[Dict[str, Any]]
-    output_data: Optional[Dict[str, Any]]
-    execution_log: Optional[str]
-    started_at: datetime
-    completed_at: Optional[datetime]
-    error_message: Optional[str]
 
 class DocumentUploadResponse(BaseModel):
     document_id: int
@@ -1119,69 +1044,6 @@ class User(UserSystemRoleColumns, Base):  # PRD-277 US-203: users.system_role
     
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
-
-# Enhanced Pydantic Models for new functionality
-
-class TaskCreate(BaseModel):
-    title: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    owner_id: int
-    importance: Optional[float] = 0.5
-
-class TaskUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
-    importance: Optional[float] = None
-    
-class TaskResponse(BaseModel):
-    id: int
-    title: str
-    description: Optional[str]
-    status: str
-    owner_id: int
-    importance: float
-    tools: Optional[List[str]]
-    reasoning: Optional[Dict[str, Any]]
-    created_at: datetime
-    updated_at: datetime
-
-class MemoryItemCreate(BaseModel):
-    session_id: str
-    content: Dict[str, Any]
-    memory_type: str = "working_data"
-    importance: Optional[float] = 0.5
-    tags: Optional[List[str]] = []
-
-class MemoryItemResponse(BaseModel):
-    id: str
-    session_id: str
-    content: Dict[str, Any]
-    memory_type: str
-    memory_level: str
-    importance: float
-    access_count: int
-    tags: Optional[List[str]]
-    created_at: datetime
-    last_access: datetime
-
-class ExternalKnowledgeCreate(BaseModel):
-    content: Dict[str, Any]
-    source: str = "external"
-    knowledge_metadata: Optional[Dict[str, Any]] = None
-
-class ExternalKnowledgeResponse(BaseModel):
-    id: int
-    content: Dict[str, Any]
-    source: str
-    knowledge_metadata: Optional[Dict[str, Any]]
-    access_count: int
-    created_at: datetime
-
-class WebSocketMessage(BaseModel):
-    type: str
-    data: Dict[str, Any]
-    timestamp: datetime = Field(default_factory=datetime.now)
 
 # PRD-142 Wave 5 (WS-AA): the evaluation/benchmark/component-metrics/
 # integration-analysis models were verified dead and removed; their tables
@@ -1627,6 +1489,7 @@ class RecipeExecution(Base):
 
     def to_dict(self):
         """Convert execution to dictionary for API responses"""
+        from core.utils.timestamps import utc_iso  # here: core.utils loads the settings and the logging
         return {
             'id': self.id,
             'execution_id': self.execution_id,
@@ -1639,8 +1502,8 @@ class RecipeExecution(Base):
             'current_stage': self.current_stage,
             'current_step': self.current_step,
             'error_message': self.error_message,
-            'started_at': self.started_at.isoformat() if self.started_at else None,
-            'completed_at': self.completed_at.isoformat() if self.completed_at else None,
+            'started_at': utc_iso(self.started_at),
+            'completed_at': utc_iso(self.completed_at),
             'triggered_by': self.triggered_by,
             'execution_metadata': self.execution_metadata,
             'attempt_count': self.attempt_count,
@@ -1721,16 +1584,15 @@ class BoardTask(Base):
         Index('uq_board_tasks_api_idempotency', 'workspace_id', 'source_id', unique=True,
               postgresql_where=text("source_type = 'api' AND source_id IS NOT NULL")),
         # PRD-308 W3: at most one open investigation task per workspace + alert fingerprint.
-        Index(
-            'uq_board_tasks_open_alert_fingerprint',
-            'workspace_id',
-            'source_id',
-            unique=True,
-            postgresql_where=text(
-                "source_type = 'alert' AND source_id IS NOT NULL "
-                "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')"
-            ),
-        ),
+        Index('uq_board_tasks_open_alert_fingerprint', 'workspace_id', 'source_id', unique=True,
+              postgresql_where=text("source_type = 'alert' AND source_id IS NOT NULL "
+                                    "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')")),
+        # The dispatch tick's reads across every workspace (services/board_dispatcher.py): tickets
+        # to run, running or held, and late ones nobody was told about. The conditions are the queries' own.
+        Index('ix_board_tasks_live', 'status', 'lease_until',
+              postgresql_where=text("status IN ('assigned', 'in_progress', 'blocked')")),
+        Index('ix_board_tasks_sla_due', 'sla_deadline', postgresql_where=text(
+            "sla_deadline IS NOT NULL AND sla_breach_notified = false AND status NOT IN ('done', 'failed')")),
         {'extend_existing': True},
     )
 

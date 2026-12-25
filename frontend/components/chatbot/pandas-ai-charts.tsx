@@ -1,6 +1,6 @@
 'use client'
 
-/** The charts PandasAI drew for a text artifact, each with Download and Copy. */
+/** The charts PandasAI drew for a text or sheet artifact, each with Download and Copy. */
 import { toast } from 'sonner'
 
 import type { PandasAIChart } from '@/types/chat'
@@ -38,7 +38,7 @@ export function PandasAICharts({ charts }: { charts: PandasAIChart[] }) {
   return (
     <div className="space-y-4">
       <h4 className="text-sm font-semibold text-foreground/90 uppercase tracking-wide">
-        PandasAI Charts
+        Charts
       </h4>
       <div className="grid gap-4 md:grid-cols-2">
         {charts.map((chart, idx) => (

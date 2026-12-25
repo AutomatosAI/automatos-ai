@@ -70,6 +70,21 @@ def test_another_workspace_s_runs_never_show(world):
     assert _names(world) == []
 
 
+def test_a_runs_time_says_it_is_utc(world):
+    """Sent without its offset, a browser reads it as local time."""
+    _routine(world.db, world.w, "agent", world.scout.id, 0.1)
+    answer = get_heartbeat_analytics(ctx=NS(workspace_id=world.w), db=world.db)
+
+    assert [event["created_at"][-6:] for event in answer["recent_events"]] == ["+00:00"]
+
+
+def test_a_primitives_health_row_is_no_heartbeat(world):
+    _routine(world.db, world.w, "primitive", world.w, 0)
+    answer = get_heartbeat_analytics(ctx=NS(workspace_id=world.w), db=world.db)
+
+    assert answer["recent_events"] == [] and answer["today"]["total_heartbeats"] == 0
+
+
 def test_a_read_that_fails_is_an_error_and_never_zero_heartbeats():
     db = MagicMock()
     db.execute.side_effect = RuntimeError("no such table")

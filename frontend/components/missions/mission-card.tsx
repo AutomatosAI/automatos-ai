@@ -27,6 +27,9 @@ interface MissionCardProps {
   index: number
 }
 
+/** The cards come in one after another up to this one; those after it come in with it. */
+const LAST_STAGGERED_CARD = 12
+
 export function MissionCard({ mission, index }: MissionCardProps) {
   const router = useRouter()
   const prefersReducedMotion = useReducedMotion()
@@ -64,7 +67,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
     <motion.div
       initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, delay: index * 0.05 }}
+      transition={{ duration: 0.3, delay: Math.min(index, LAST_STAGGERED_CARD) * 0.05 }}
       className={cn(
         'glass-card card-glow rounded-xl p-4 flex flex-col gap-3 cursor-pointer',
         'hover:border-primary/20 transition-colors',

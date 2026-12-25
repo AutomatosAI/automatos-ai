@@ -17,6 +17,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 from sqlalchemy.orm import Session
 
+from core.database.read_release import release_if_read_only
 from core.models.core import Agent
 
 logger = logging.getLogger(__name__)
@@ -157,11 +158,13 @@ def compute_text_hash(text: str) -> str:
 # Embedding
 # ------------------------------------------------------------------
 
-def _stale_semantic_text(agent: Agent, db: Session, force: bool) -> Optional[Tuple[str, str]]:
-    """The agent's semantic text and its hash, or None when its stored embedding is current.
+def _stale_semantic_text(agent: Agent, db: Session, force: bool) -> Optional[Tuple[int, str, str]]:
+    """The agent's id, its semantic text and the text's hash, or None when its stored embedding is current.
 
     Synchronous database work (the agent's persona, skills, apps and plugins), so the
-    async callers run it in a worker thread.
+    async callers run it in a worker thread. When there is something to embed, the read
+    transaction ends here: no connection is held while the embedding is made. That expires
+    the agent, so its caller uses the id returned, not the agent's own.
     """
     text = build_agent_semantic_text(agent, db)
     text_hash = compute_text_hash(text)  # Includes model ID — auto-invalidates on provider change
@@ -169,17 +172,20 @@ def _stale_semantic_text(agent: Agent, db: Session, force: bool) -> Optional[Tup
     if not force and agent.semantic_text_hash == text_hash and agent.semantic_embedding:
         logger.debug("[semantic] Agent %d text unchanged, skipping embed", agent.id)
         return None
-    return text, text_hash
+    agent_id = agent.id
+    release_if_read_only(db)
+    return agent_id, text, text_hash
 
 
 def _store_embedding(agent: Agent, db: Session, vector: List[float], text_hash: str) -> None:
     """Write the agent's new embedding (synchronous: a commit, so in a worker thread)."""
+    agent_id, name = agent.id, agent.name  # read before the commit, which expires them
     agent.semantic_embedding = vector
     agent.semantic_text_hash = text_hash
     db.add(agent)
     db.commit()
 
-    logger.info("[semantic] Embedded agent %d (%s) — %d dims", agent.id, agent.name, len(vector))
+    logger.info("[semantic] Embedded agent %d (%s) — %d dims", agent_id, name, len(vector))
 
 
 async def embed_agent(agent: Agent, db: Session, *, force: bool = False) -> bool:
@@ -197,12 +203,12 @@ async def embed_agent(agent: Agent, db: Session, *, force: bool = False) -> bool
     stale = await asyncio.to_thread(_stale_semantic_text, agent, db, force)
     if stale is None:
         return False
-    text, text_hash = stale
+    agent_id, text, text_hash = stale
 
     try:
         vector = await embedding_mgr.generate_embedding(text)
     except Exception:
-        logger.exception("[semantic] Failed to embed agent %d", agent.id)
+        logger.exception("[semantic] Failed to embed agent %d", agent_id)
         return False
 
     await asyncio.to_thread(_store_embedding, agent, db, vector, text_hash)
@@ -226,14 +232,16 @@ async def embed_workspace_agents(
     database work in :func:`embed_agent`.
     """
     agents = await asyncio.to_thread(_active_agents, workspace_id, db)
+    # Embedding one agent expires them all: the ids are read now, while no query is needed for them.
+    ids = [agent.id for agent in agents]
 
     count = 0
-    for agent in agents:
+    for agent_id, agent in zip(ids, agents):
         try:
             if await embed_agent(agent, db, force=force):
                 count += 1
         except Exception:
-            logger.exception("[semantic] Error embedding agent %d", agent.id)
+            logger.exception("[semantic] Error embedding agent %d", agent_id)
 
     logger.info(
         "[semantic] Workspace %s: embedded %d/%d agents (force=%s)",

@@ -1,20 +1,15 @@
 """
-RAG Service - Uses EXISTING ContextOptimizer and SemanticChunker
-================================================================
+RAG Service
+===========
 
-This service wraps the existing mathematical optimization components:
-- modules/search/optimization/context_optimizer.py (Knapsack, MMR, Entropy)
-- modules/rag/chunking/semantic_chunker.py (5 strategies)
-
-NO DUPLICATE IMPLEMENTATIONS - uses what's already built.
+Document retrieval: the workspace's vector search fused with the keyword leg, reranked,
+then whole passages chosen under a token budget with numbered citations.
 """
 
 import asyncio
 import contextvars
 import functools
 import logging
-import json
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional, Tuple
@@ -23,6 +18,7 @@ from dataclasses import dataclass, field
 # Token counting: the platform's one counter, whose tokenizer loads on first use and
 # never at import (PRD-262 US-033). gpt-4's encoding is the same cl100k_base.
 from core.context_guard import count_tokens as _count_tokens
+from core.llm.embed_once import embeds_once_per_run
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +45,20 @@ from core.observability.substrate_metrics import (
 # the owner's passages kept and first, and a short owner's document handed over whole.
 from modules.rag.owner_leg import owners_documents_searched
 from modules.rag.owner_passages import owners_passages_kept
+from modules.rag.stored_hits import hits_still_stored
 from modules.rag.whole_documents import short_documents_whole
 from modules.rag.room_documents import keeps_a_rooms_documents
 from modules.rag.chunk_hydration import expansion_plans, fetch_chunk_texts
 from modules.rag.document_figures import documents_by_file_type, documents_per_hour, recent_query_rows
 from modules.rag.config import CONTEXT_TOKEN_BUDGET, RAG_SETTINGS_CATEGORY
+
+
+# Each further passage of a source counts this much less than the one before it, so the
+# passages handed over come from several documents.
+SAME_SOURCE_FACTOR = 0.7
+# The place at which a passage ordered by the fusion of searches counts half as much as the
+# first: a factor of 0.7 then moves a passage about four places down.
+FUSED_HALF_PLACE = 10
 
 
 @dataclass
@@ -71,20 +76,23 @@ class RAGResult:
 
 
 # PRD-157 S4: RAGConfig used to open up to 7 SessionLocal()s per instantiation
-# (one per setting). Load them once, in a single session, and memoize — so the
-# per-request RAGService construction costs zero DB round-trips after warm-up.
+# (one per setting). One read, in a single session, serves this process for
+# RAG_SETTINGS_SECONDS; a setting changed through any worker reaches retrieval after it.
+RAG_SETTINGS_SECONDS = 60.0
 _RAG_SETTINGS_CACHE: Optional[Dict[str, str]] = None
+_rag_settings_read_at = 0.0
 
 
 def _load_rag_settings(force: bool = False) -> Dict[str, str]:
     """Load the RAG settings, the ``embeddings`` category's rows (``RAG_SETTINGS_CATEGORY``), in ONE
-    session (memoized), keyed by key.
+    session, kept for ``RAG_SETTINGS_SECONDS``, keyed by key.
 
-    Only a successful read is cached, so a transient DB error falls back to
-    defaults without poisoning the cache.
+    Only a successful read is kept, so a transient DB error falls back to the
+    settings last read (the defaults when there are none) and is tried again next time.
     """
-    global _RAG_SETTINGS_CACHE
-    if _RAG_SETTINGS_CACHE is not None and not force:
+    global _RAG_SETTINGS_CACHE, _rag_settings_read_at
+    fresh = _time.monotonic() - _rag_settings_read_at < RAG_SETTINGS_SECONDS
+    if _RAG_SETTINGS_CACHE is not None and fresh and not force:
         return _RAG_SETTINGS_CACHE
     try:
         from core.database.database import SessionLocal
@@ -98,15 +106,15 @@ def _load_rag_settings(force: bool = False) -> Dict[str, str]:
             settings = {k: v for k, v in rows if v is not None}
         finally:
             db.close()
-        _RAG_SETTINGS_CACHE = settings  # cache only on success
+        _RAG_SETTINGS_CACHE, _rag_settings_read_at = settings, _time.monotonic()  # only on success
         return settings
-    except Exception:
-        logger.error("Failed to load RAG settings, using defaults", exc_info=True)
-        return {}
+    except Exception:  # noqa: BLE001 — logged; retrieval goes on with what was last read
+        logger.exception("Failed to load RAG settings, using the last read or the defaults")
+        return _RAG_SETTINGS_CACHE or {}
 
 
 def reset_rag_settings_cache() -> None:
-    """Drop the memoized RAG settings (call after changing them at runtime)."""
+    """Drop the kept RAG settings, so the next read is from the database (tests)."""
     global _RAG_SETTINGS_CACHE
     _RAG_SETTINGS_CACHE = None
 
@@ -167,8 +175,6 @@ def _get_rag_setting_float(key: str, default: float) -> float:
 class RAGConfig:
     """Configuration for RAG service - reads from system_settings"""
     chunk_size: int = None
-    min_chunk_size: int = None
-    max_chunk_size: int = None
     max_tokens: int = None
     diversity: float = None
     min_similarity: float = None
@@ -205,10 +211,6 @@ class RAGConfig:
         """Load from system_settings if not provided"""
         if self.chunk_size is None:
             self.chunk_size = _get_rag_setting_int("chunk_size", 500)
-        if self.min_chunk_size is None:
-            self.min_chunk_size = _get_rag_setting_int("min_chunk_size", 100)
-        if self.max_chunk_size is None:
-            self.max_chunk_size = _get_rag_setting_int("max_chunk_size", 1500)
         if self.max_tokens is None:
             self.max_tokens = _get_rag_setting_int("max_tokens", CONTEXT_TOKEN_BUDGET)
         if self.diversity is None:
@@ -236,18 +238,12 @@ class RAGConfig:
                     app_config.RAG_QUERY_ENHANCEMENT_ENABLED
                 )
 
-        logger.info(f"RAGConfig loaded: max_tokens={self.max_tokens}, diversity={self.diversity}, min_similarity={self.min_similarity}, reranking={self.enable_reranking}")
+        logger.debug(f"RAGConfig loaded: max_tokens={self.max_tokens}, diversity={self.diversity}, min_similarity={self.min_similarity}, reranking={self.enable_reranking}")
 
 
 class RAGService:
-    """
-    RAG Service that uses EXISTING ContextOptimizer.
-    
-    Wraps:
-    - modules.search.optimization.ContextOptimizer
-    - modules.rag.chunking.SemanticChunker
-    """
-    
+    """Document retrieval for one caller: search, fuse, rerank, choose passages."""
+
     def __init__(
         self,
         config: RAGConfig = None,
@@ -255,13 +251,6 @@ class RAGService:
     ):
         self.config = config or RAGConfig()
         self._workspace_id = workspace_id
-        # PRD-157 S4: one initialized document backend per workspace, reused
-        # across queries instead of rebuilt+reinitialized on every
-        # _get_candidates call. PRD-197 S5: which backend (S3 Vectors on SaaS,
-        # pgvector-local on the OSS edition) is decided by config at build.
-        self._doc_backends: Dict[str, Any] = {}
-        self._context_optimizer = None
-        self._semantic_chunker = None
         self._embedding_manager = None
         self._query_enhancer = None
         self._initialized = False
@@ -271,47 +260,25 @@ class RAGService:
         if self._initialized:
             return
 
-        # Try to use existing ContextOptimizer from modules/search
-        try:
-            from modules.search import ContextOptimizer, ContextItem
-            self._context_optimizer = ContextOptimizer()
-            self._ContextItem = ContextItem
-            logger.info("✅ Using modules.search.ContextOptimizer (Knapsack, MMR, Entropy)")
-        except Exception as e:
-            logger.warning(f"ContextOptimizer not available: {e}")
-
         # Lazy initialization of embedding manager
         try:
             from core.llm import create_embedding_manager
             self._embedding_manager = create_embedding_manager()
-            logger.info(f"✅ Using {self._embedding_manager.get_provider_info()['provider']} embeddings")
+            logger.debug(f"Using {self._embedding_manager.get_provider_info()['provider']} embeddings")
         except Exception as e:
             logger.error(f"Failed to initialize embedding manager: {e}")
             
-        try:
-            from modules.rag.chunking import SemanticChunker, ChunkingStrategy
-            self._semantic_chunker = SemanticChunker(
-                strategy=ChunkingStrategy.ADAPTIVE,
-                target_chunk_size=self.config.chunk_size,
-                min_chunk_size=self.config.min_chunk_size,
-                max_chunk_size=self.config.max_chunk_size
-            )
-            logger.info("✅ Using modules.rag.SemanticChunker (5 strategies)")
-        except ImportError as e:
-            logger.warning(f"SemanticChunker not available: {e}")
-            self._semantic_chunker = None
-            
         # Query enhancer for HyDE and decomposition
-        try:
-            from modules.rag.query_enhancer import create_query_enhancer
-            self._query_enhancer = create_query_enhancer()
-            logger.info("✅ Using QueryEnhancer (HyDE, decomposition, concept extraction)")
-        except ImportError as e:
-            logger.warning(f"QueryEnhancer not available: {e}")
-            self._query_enhancer = None
-            
+        if self.config.enable_query_enhancement:
+            try:
+                from modules.rag.query_enhancer import create_query_enhancer
+                self._query_enhancer = create_query_enhancer()
+            except ImportError as e:
+                logger.warning(f"QueryEnhancer not available: {e}")
+
         self._initialized = True
         
+    @embeds_once_per_run  # TURN_EMBED_ONCE: one embedding per text for the search's legs
     async def retrieve(
         self,
         query: str,
@@ -367,14 +334,13 @@ class RAGService:
         team: str = None,
     ) -> RAGResult:
         """
-        Retrieve optimized RAG context using existing ContextOptimizer.
-        
+        Retrieve the passages that answer ``query``, under the token budget.
+
         Uses:
         - Query Enhancement (HyDE, decomposition) for better recall
         - Reciprocal Rank Fusion for hybrid search
-        - Knapsack optimization for token budget
-        - MMR for diversity
-        - Information theory for quality
+        - Reranking, feedback and the owner's-document priors for the order
+        - Content quality and source diversity for the final choice
         """
         self._ensure_initialized()
         
@@ -397,7 +363,7 @@ class RAGService:
                     use_expansion=True
                 )
                 queries_to_search = enhanced.get_all_queries()
-                logger.info(f"Enhanced query into {len(queries_to_search)} variations")
+                logger.debug(f"Enhanced query into {len(queries_to_search)} variations")
             except Exception as e:
                 logger.warning(f"Query enhancement failed, using original: {e}")
         
@@ -488,14 +454,9 @@ class RAGService:
             candidates, self.config.expansion_window, workspace_id=workspace_id
         )
 
-        # Use existing ContextOptimizer if available
-        if self._context_optimizer:
-            result = await self._optimize_with_context_optimizer(
-                query, candidates, max_chunks, max_tokens, diversity
-            )
-        else:
-            # Fallback to basic retrieval
-            result = self._basic_retrieval(query, candidates, max_chunks, max_tokens)
+        result = await self._optimize_with_context_optimizer(
+            query, candidates, max_chunks, max_tokens, diversity
+        )
 
         # Track document access for analytics (PRD-157 S4: fire-and-forget, run
         # off the event loop so it never blocks the retrieval response).
@@ -625,10 +586,7 @@ class RAGService:
                 adjusted.append(c)
 
         if demoted:
-            adjusted.sort(
-                key=lambda x: x.get("score", x.get("similarity", 0.0) or 0.0),
-                reverse=True,
-            )
+            adjusted.sort(key=self._order_score, reverse=True)
             logger.info(
                 "[RAG] Feedback penalty de-ranked %d/%d candidates (ws=%s)",
                 demoted, len(candidates), workspace_id,
@@ -646,6 +604,22 @@ class RAGService:
             if isinstance(c.get(key), (int, float)):
                 return float(c[key])
         return 0.0
+
+    @classmethod
+    def _relevances(cls, candidates: List[Dict[str, Any]]) -> List[float]:
+        """Each candidate's score from the last stage that ordered them, as a share of the best.
+
+        The stages score on scales of their own (a cosine, a reciprocal rank of about
+        0.01, Cohere's 0 to 1). One stage scores a whole list, so its best is the measure.
+        Fused scores barely differ from one place to the next, so there a passage also
+        counts for no more than its place is worth.
+        """
+        scores = [cls._order_score(c) for c in candidates]
+        best = max(scores, default=0.0)
+        shares = [score / best if best > 0 else 0.0 for score in scores]
+        if not any("rrf_score" in c and "rerank_score" not in c for c in candidates):
+            return shares
+        return [min(share, FUSED_HALF_PLACE / (FUSED_HALF_PLACE + place)) for place, share in enumerate(shares)]
 
     @classmethod
     def _document_ranking_facts(cls, doc_ids: List[Optional[str]]) -> Dict[str, Tuple[bool, Any]]:
@@ -776,7 +750,7 @@ class RAGService:
             return [c for c in candidates if self._candidate_is_public(c)]
 
         filtered = [c for c in candidates if self._candidate_doc_id(c) in allowed_ids]
-        logger.info(
+        logger.debug(
             f"team filter: {len(candidates)} → {len(filtered)} candidates (team={filters.team})"
         )
         return filtered
@@ -824,7 +798,7 @@ class RAGService:
         from modules.rag.fusion import reciprocal_rank_fuse
 
         rrf_scored = reciprocal_rank_fuse(per_query_results, k=self.config.rrf_k)
-        logger.info(f"RRF fusion: {len(rrf_scored)} unique docs from {len(queries)} queries")
+        logger.debug(f"RRF fusion: {len(rrf_scored)} unique docs from {len(queries)} queries")
         return rrf_scored
 
     async def _fuse_with_sparse_leg(
@@ -861,7 +835,7 @@ class RAGService:
             k=self.config.rrf_k,
             weights=[self.config.hybrid_vector_weight, self.config.hybrid_keyword_weight],
         )
-        logger.info(
+        logger.debug(
             f"hybrid fusion: dense {len(dense_candidates)} + sparse {len(sparse)} → {len(fused)}"
         )
         return fused
@@ -875,7 +849,9 @@ class RAGService:
         """
         Re-rank candidates using Cohere Rerank API for higher precision.
 
-        Falls back to original order if Cohere API key is not configured.
+        Falls back to the order given when no Cohere API key is configured or the call
+        fails. The candidates then carry no ``rerank_score``, so the scores that ordered
+        them still choose the passages.
         """
         try:
             from core.llm.rerank_manager import get_rerank_manager
@@ -889,6 +865,9 @@ class RAGService:
             capped = candidates[:20]
             documents = [c.get("content", "")[:4096] for c in capped]
             results = await manager.rerank(query, documents, top_n=top_k)
+            # A call that failed answers the order given with every score 0.
+            if not any(result.relevance_score > 0 for result in results):
+                return candidates
 
             # Apply rerank scores and re-sort
             reranked = []
@@ -898,7 +877,7 @@ class RAGService:
                     candidate["rerank_score"] = result.relevance_score
                     reranked.append(candidate)
 
-            return reranked if reranked else candidates[:top_k]
+            return reranked or candidates
 
         except Exception as e:
             logger.warning(f"Re-ranking failed: {e}")
@@ -911,7 +890,6 @@ class RAGService:
         top_k: int = 8,
         max_chunks: int = None,
         max_tokens: int = 2000,
-        min_similarity: float = 0.5,
         workspace_id: str = None,
         team: str = None,
     ) -> RAGResult:
@@ -936,76 +914,19 @@ class RAGService:
         max_tokens: int,
         diversity: float
     ) -> RAGResult:
-        """Score candidates (content quality + source diversity), then select whole
-        chunks under the token budget (PRD-157 S3 budgeter) and assemble numbered
-        citations. Replaces the former pure-Python knapsack DP."""
-        
-        logger.info(f"🔍 Starting optimization: {len(candidates)} candidates, max_chunks={max_chunks}, max_tokens={max_tokens}")
-        
-        # Convert to ContextItems with accurate token counting
-        context_items = []
-        source_counts = {}
-        
-        for i, c in enumerate(candidates):
-            # Prefer the hydrated full chunk text; fall back to the 500-char preview.
-            content = c.get("expanded_content") or c.get("content", "")
-            source = c.get("source_file", c.get("filename", "unknown"))
-            
-            # Calculate content quality
-            quality_score = self._calculate_content_quality(content)
-            
-            # Track source distribution
-            source_counts[source] = source_counts.get(source, 0) + 1
-            
-            # Apply source diversity penalty (prefer diverse sources)
-            source_penalty = 1.0
-            if source_counts[source] > 1:
-                source_penalty = 0.7 ** (source_counts[source] - 1)  # Exponential penalty
-            
-            # Combine relevance, quality, and diversity
-            base_relevance = c.get("similarity", 0.5)
-            adjusted_score = base_relevance * quality_score * source_penalty
-            
-            item = self._ContextItem(
-                content=content,
-                source=source,
-                context_type="documentation",
-                relevance_score=adjusted_score,  # Use quality-adjusted score
-                token_count=_count_tokens(content),
-                metadata={
-                    "document_id": c.get("document_id"),
-                    "original_metadata": c.get("metadata", {}),
-                }
-            )
-            context_items.append(item)
-            
-            # Log first 3 candidates for debugging
-            if i < 3:
-                preview = content[:100].replace('\n', ' ')
-                logger.info(f"  Candidate {i+1}: base={base_relevance:.3f}, quality={quality_score:.2f}, source_penalty={source_penalty:.2f}, final={adjusted_score:.3f}, tokens={item.token_count}, source={source}, preview='{preview}...'")
-        
-        # PRD-157 S3/S4: token-budgeted whole-chunk selection replaces the
-        # pure-Python knapsack DP. context_items already carry the
-        # quality-adjusted relevance score and per-chunk token count computed
-        # above; the budgeter accumulates whole chunks highest-score-first under
-        # the token budget, then assembles numbered [1]..[n] citations.
+        """Score candidates (the last stage's order, content quality, source diversity),
+        then select whole chunks under the token budget (PRD-157 S3 budgeter) and assemble
+        numbered citations. A passage's ``similarity`` stays its own search score: callers
+        show it and hold it to a floor; ``selection_score`` is what it was chosen by."""
         from modules.rag.budget import select_within_budget, assemble_with_citations
 
-        scored_chunks = [
-            {
-                "content": item.content,
-                "source_file": item.source,
-                "similarity": item.relevance_score,
-                "tokens": item.token_count,
-                "document_id": item.metadata.get("document_id") if item.metadata else None,
-                "metadata": item.metadata.get("original_metadata", {}) if item.metadata else {},
-            }
-            for item in context_items
-        ]
-
-        selection = select_within_budget(
-            scored_chunks, max_tokens, max_chunks=max_chunks, score_key="similarity"
+        # Equal scores fall to the document, then the text, never to the order they arrived
+        # in, so the same question is handed the same passages.
+        scored_chunks = sorted(
+            self._scored_passages(candidates),
+            key=lambda c: (-c["selection_score"], str(c["document_id"] or ""), c["content"] or ""),
         )
+        selection = select_within_budget(scored_chunks, max_tokens, max_chunks=max_chunks, presorted=True)
         chunks = selection.chunks
         total_tokens = selection.total_tokens
 
@@ -1022,9 +943,8 @@ class RAGService:
         # Numbered, citation-grade context assembly [1]..[n] + source map.
         formatted_context, sources_map = assemble_with_citations(chunks, query)
 
-        all_values = [item.relevance_score for item in context_items]
         info_gain = (
-            sum(c["similarity"] for c in chunks) / len(all_values) if all_values else 0.0
+            sum(c["selection_score"] for c in chunks) / len(scored_chunks) if scored_chunks else 0.0
         )
 
         return RAGResult(
@@ -1038,6 +958,29 @@ class RAGService:
             sources_map=sources_map,
         )
     
+    def _scored_passages(self, candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Each candidate, best first as given, as a passage with the score it is chosen by."""
+        passages: List[Dict[str, Any]] = []
+        from_source: Dict[str, int] = {}
+        for c, relevance in zip(candidates, self._relevances(candidates)):
+            # Prefer the hydrated full chunk text; fall back to the 500-char preview.
+            content = c.get("expanded_content") or c.get("content", "")
+            source = c.get("source_file", c.get("filename", "unknown"))
+            earlier = from_source.get(source, 0)
+            from_source[source] = earlier + 1
+            passages.append({
+                "content": content,
+                "source_file": source,
+                "similarity": c.get("similarity", 0.5),
+                "selection_score": (
+                    relevance * self._calculate_content_quality(content) * SAME_SOURCE_FACTOR ** earlier
+                ),
+                "tokens": _count_tokens(content),
+                "document_id": c.get("document_id"),
+                "metadata": c.get("metadata", {}),
+            })
+        return passages
+
     def _calculate_content_quality(self, text: str) -> float:
         """
         Calculate content quality score (0.0 - 1.0).
@@ -1073,83 +1016,33 @@ class RAGService:
             return 1.0
     
     
-    def _basic_retrieval(
-        self,
-        query: str,
-        candidates: List[Dict],
-        max_chunks: int,
-        max_tokens: int
-    ) -> RAGResult:
-        """Fallback when ContextOptimizer not available"""
-        
-        # Sort by similarity and take top chunks
-        sorted_candidates = sorted(
-            candidates, 
-            key=lambda x: x.get("similarity", 0), 
-            reverse=True
-        )[:max_chunks]
-        
-        chunks = []
-        total_tokens = 0
-        
-        for c in sorted_candidates:
-            # Prefer the hydrated full chunk text; fall back to the 500-char preview.
-            content = c.get("expanded_content") or c.get("content", "")
-            chunk_tokens = _count_tokens(content)  # Use tiktoken for accuracy
-            if total_tokens + chunk_tokens > max_tokens:
-                break
-            chunks.append({
-                "content": content,
-                "source_file": c.get("source_file", c.get("filename", "unknown")),
-                "similarity": c.get("similarity", 0),
-                "tokens": chunk_tokens,
-                "document_id": c.get("document_id"),
-                "metadata": c.get("metadata", {}),
-            })
-            total_tokens += chunk_tokens
-        
-        formatted_context = self._format_context(chunks, query)
-        
-        return RAGResult(
-            chunks=chunks,
-            formatted_context=formatted_context,
-            total_tokens=total_tokens,
-            sources=list(set(c["source_file"] for c in chunks)),
-            query=query
-        )
-    
     async def _get_doc_backend(self, workspace_id: str):
-        """PRD-157 S4: reuse one initialized document backend per workspace.
-
-        The backend is workspace-scoped, so caching by workspace_id is safe and
-        removes the client + bucket/index checks from every query (the RRF
-        path calls _get_candidates up to 5x per retrieve()).
+        """The workspace's document backend, ready to search.
 
         PRD-197 S5: S3 Vectors is the SaaS document plane; with
         S3_VECTORS_ENABLED=false (the open-core/local default — S3 Vectors is
         AWS-only) the pgvector-local backend serves the same contract from
         document_chunks.embedding, which "legacy pgvector mode" ingestion
-        already populates. Previously the local edition constructed the S3
-        backend unconditionally, failed on the unset bucket, and every
-        retrieval came back empty.
+        already populates.
+
+        Built per search and never kept here, so a changed setting applies at once:
+        the S3 backend keeps its own client and what it knows of the index. The first
+        build in a process loads the AWS client, so it runs off the event loop.
         """
-        key = str(workspace_id)
-        backend = self._doc_backends.get(key)
-        if backend is None:
-            from config import config as app_config
+        from config import config as app_config
 
-            if app_config.S3_VECTORS_ENABLED:
-                from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
+        if not app_config.S3_VECTORS_ENABLED:
+            from modules.search.vector_store.backends.pgvector_local_backend import PgVectorLocalBackend
 
-                backend = S3VectorsBackend(workspace_id=key)
-            else:
-                from modules.search.vector_store.backends.pgvector_local_backend import PgVectorLocalBackend
+            return PgVectorLocalBackend(workspace_id=str(workspace_id))
 
-                backend = PgVectorLocalBackend(workspace_id=key)
-            await backend.initialize()
-            self._doc_backends[key] = backend
+        from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
+
+        backend = await asyncio.to_thread(S3VectorsBackend, workspace_id=str(workspace_id))
+        await backend.initialize()
         return backend
 
+    @hits_still_stored  # a vector left behind without its text is no hit
     @owners_documents_searched  # F311: the owner's documents searched on their own beside reports
     async def _get_candidates(self, query: str, limit: int = 20, min_similarity: float = 0.5, workspace_id: str = None) -> List[Dict]:
         """
@@ -1174,11 +1067,10 @@ class RAGService:
             # Generate query embedding
             query_embedding = await self._embedding_manager.generate_embedding(query)
 
-            # PRD-157 S4: reuse the per-workspace document backend
-            # (built+initialized once; S3 on SaaS, pgvector-local on OSS).
+            # The workspace's document backend (S3 on SaaS, pgvector-local on OSS).
             vector_store = await self._get_doc_backend(effective_workspace_id)
 
-            logger.info(
+            logger.debug(
                 f"🔎 Document-vector search ({type(vector_store).__name__}): "
                 f"workspace={effective_workspace_id}, min_similarity={min_similarity}, limit={limit}"
             )
@@ -1226,9 +1118,9 @@ class RAGService:
                     "headers": {}
                 })
 
-            logger.info(f"📁 Candidate sources: {source_file_counts}")
+            logger.debug(f"📁 Candidate sources: {source_file_counts}")
             if similarity_scores:
-                logger.info(f"📈 Similarity range: {min(similarity_scores):.3f} - {max(similarity_scores):.3f}")
+                logger.debug(f"📈 Similarity range: {min(similarity_scores):.3f} - {max(similarity_scores):.3f}")
             # Name the backend that actually served it — this line said
             # "S3 Vectors" on every local retrieval, which is the opposite of
             # what a local-edition log should tell you (2026-09-19).
@@ -1317,91 +1209,6 @@ class RAGService:
 
         return candidates
 
-    def _format_context(self, chunks: List[Dict], query: str) -> str:
-        """Format chunks into a numbered-citation context string (PRD-157 S3).
-
-        Delegates to the shared budget assembler so every retrieval path renders
-        sources as ``[1]..[n]`` consistently.
-        """
-        from modules.rag.budget import assemble_with_citations
-
-        formatted_context, _ = assemble_with_citations(chunks, query)
-        return formatted_context
-    
-    async def enhance_prompt_with_context(
-        self,
-        original_prompt: str,
-        max_context_tokens: int = 2000
-    ) -> Tuple[str, Dict]:
-        """
-        Enhance a prompt with RAG context.
-        Used by context_engineering_integrator.py
-        """
-        result = await self.retrieve(
-            query=original_prompt,
-            max_tokens=max_context_tokens
-        )
-        
-        enhanced_prompt = f"""## Relevant Context
-{result.formatted_context}
-
-## Original Task
-{original_prompt}
-"""
-        
-        metadata = {
-            "sources": result.sources,
-            "total_context_tokens": result.total_tokens,
-            "enhanced": len(result.chunks) > 0,
-            "documents_used": len(result.sources),
-            "diversity_score": result.diversity_score,
-            "information_gain": result.information_gain
-        }
-        
-        return enhanced_prompt, metadata
-    
-    def chunk_document(self, content: str, metadata: Dict = None) -> List[Dict]:
-        """
-        Chunk a document using existing SemanticChunker.
-        
-        Uses modules/rag/chunking/semantic_chunker.py
-        NOT a duplicate implementation!
-        """
-        self._ensure_initialized()
-        
-        if self._semantic_chunker:
-            # Use existing SemanticChunker with mathematical foundations
-            chunks = self._semantic_chunker.chunk_text(
-                content, 
-                document_id=metadata.get("document_id") if metadata else None
-            )
-            
-            return [
-                {
-                    "content": chunk.content,
-                    "metadata": {
-                        "entropy": chunk.metadata.entropy,
-                        "topic_coherence": chunk.metadata.topic_coherence,
-                        "semantic_density": chunk.metadata.semantic_density,
-                        "importance_score": chunk.metadata.importance_score,
-                        **chunk.metadata.__dict__
-                    }
-                }
-                for chunk in chunks
-            ]
-        else:
-            # Basic fallback
-            return self._basic_chunk(content)
-    
-    def _basic_chunk(self, content: str, chunk_size: int = 500) -> List[Dict]:
-        """Basic chunking fallback"""
-        chunks = []
-        for i in range(0, len(content), chunk_size):
-            chunk_content = content[i:i + chunk_size]
-            if len(chunk_content.strip()) > 50:
-                chunks.append({"content": chunk_content, "metadata": {}})
-        return chunks
-    
     # =========================================================================
     # Stats & Analytics Methods (for api/context.py)
     # =========================================================================
@@ -1446,8 +1253,9 @@ class RAGService:
                         MAX(timestamp) as last_query
                     FROM document_usage
                     WHERE event_type IN ('document_searched', 'rag_query')
-                        AND metadata->>'workspace_id' = :workspace_id
-                """), {"workspace_id": self._workspace_id}).fetchone()
+                        AND (CAST(:workspace_id AS text) IS NULL
+                             OR metadata->>'workspace_id' = :workspace_id)
+                """), {"workspace_id": ws}).fetchone()
                 if usage_result:
                     avg_response_time = round(usage_result.avg_time or 0, 1)
                     last_query_time = usage_result.last_query.isoformat() if usage_result.last_query else None
@@ -1562,15 +1370,18 @@ class RAGService:
         return self._embedding_manager is not None
 
 
-# Singleton
+# The shared service holds the settings it was built with, so it is built again as often
+# as they are read again.
 _rag_service: Optional[RAGService] = None
+_rag_service_built_at = 0.0
 
 
 def get_rag_service() -> RAGService:
-    """Get singleton RAG service"""
-    global _rag_service
-    if _rag_service is None:
-        _rag_service = RAGService()
+    """The shared RAG service, never older than ``RAG_SETTINGS_SECONDS``."""
+    global _rag_service, _rag_service_built_at
+    now = _time.monotonic()
+    if _rag_service is None or now - _rag_service_built_at >= RAG_SETTINGS_SECONDS:
+        _rag_service, _rag_service_built_at = RAGService(), now
     return _rag_service
 
 

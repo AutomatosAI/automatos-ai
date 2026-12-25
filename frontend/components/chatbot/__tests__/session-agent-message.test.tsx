@@ -18,7 +18,6 @@ const base = {
   chatId: 'c1',
   setMessages: vi.fn() as any,
   regenerate: vi.fn(),
-  isReadonly: true,
 }
 
 afterEach(cleanup)

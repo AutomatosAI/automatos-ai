@@ -7,8 +7,8 @@
  *   3. With neither, the enterprise edition uses the page's own host and scheme (`wss` on an https
  *      page); local and saas answer '' exactly as before. With no page (the server), '' everywhere.
  *
- * The address is worked out when WEBSOCKET_CONFIG.URL is read, not when lib/api-config.ts loads:
- * this file runs on Node, where there is no window, and the module loads without one.
+ * currentWebSocketUrl() works the address out when it is called, not when its module loads: this file
+ * runs on Node, where there is no window, and the module loads without one.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -65,37 +65,38 @@ describe('the third case: neither set', () => {
   })
 })
 
-describe('WEBSOCKET_CONFIG.URL is worked out when read', () => {
-  async function config(edition: string) {
+describe('currentWebSocketUrl() works the address out when it is called', () => {
+  async function addressReader(edition: string) {
     vi.resetModules()
     vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
     vi.stubEnv('NEXT_PUBLIC_WS_URL', '')
     vi.stubEnv('NEXT_PUBLIC_API_URL', '')
-    return (await import('@/lib/api-config')).WEBSOCKET_CONFIG
+    return (await import('@/lib/websocket-url')).currentWebSocketUrl
   }
 
   it("loads on the server with no page and answers '' there", async () => {
-    expect((await config('enterprise')).URL).toBe('')
+    const address = await addressReader('enterprise')
+    expect(address()).toBe('')
   })
 
   it('answers from the page once there is one, in enterprise', async () => {
-    const websocket = await config('enterprise')
+    const address = await addressReader('enterprise')
     vi.stubGlobal('window', { location: HTTPS_PAGE })
-    expect(websocket.URL).toBe('wss://automatos.example.test/ws')
+    expect(address()).toBe('wss://automatos.example.test/ws')
   })
 
   it("still answers '' on a page in local and saas with nothing set", async () => {
     for (const edition of ['local', 'saas']) {
-      const websocket = await config(edition)
+      const address = await addressReader(edition)
       vi.stubGlobal('window', { location: HTTPS_PAGE })
-      expect(websocket.URL, edition).toBe('')
+      expect(address(), edition).toBe('')
       vi.unstubAllGlobals()
     }
   })
 
   it('answers the set address in local, as before', async () => {
-    const websocket = await config('local')
+    const address = await addressReader('local')
     vi.stubEnv('NEXT_PUBLIC_WS_URL', 'ws://localhost:8000/ws')
-    expect(websocket.URL).toBe('ws://localhost:8000/ws')
+    expect(address()).toBe('ws://localhost:8000/ws')
   })
 })

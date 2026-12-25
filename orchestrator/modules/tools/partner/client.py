@@ -24,8 +24,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import zlib
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
@@ -39,6 +40,7 @@ TOTAL_SECONDS = 30.0    # the whole call
 MAX_RESPONSE_BYTES = 1_000_000
 USER_AGENT = "AutomatosPartnerTools/1.0"
 FIRST_REDIRECT, AFTER_REDIRECTS = 300, 400
+FIRST_SERVER_ERROR = 500
 _IDENTITY_ENCODINGS = ("", "identity")
 _GZIP_ENCODINGS = ("gzip", "x-gzip")
 _DEFLATE_ENCODING = "deflate"
@@ -201,6 +203,30 @@ def _sent_headers(target: OutboundTarget, headers: Mapping[str, str]) -> Dict[st
     return {**own, **host, **headers}
 
 
+@asynccontextmanager
+async def _refusing(host: str, deadline: float, status: Optional[int] = None) -> AsyncIterator[None]:
+    """Stop at ``deadline``, and turn a failed exchange into a refusal. ``status`` is the partner's
+    answer once it is known: a write it accepted stays accepted when the body then breaks off. A
+    server error that breaks off does not say whether the write was done, so its refusal names the
+    status in words only and carries none, which the caller reads as an end nobody knows."""
+    settled = status if status is not None and status < FIRST_SERVER_ERROR else None
+    try:
+        async with asyncio.timeout_at(deadline):
+            yield
+    except (TimeoutError, httpx.TimeoutException):
+        said = ("The partner did not answer in time." if status is None else
+                f"The partner answered HTTP {status}, but the rest of its answer did not arrive in time.")
+        raise PartnerRefusal(TIMED_OUT, said, settled) from None
+    except httpx.DecodingError:
+        raise PartnerRefusal(UNREADABLE, "The partner sent a compressed answer that could not be decoded.",
+                             settled) from None
+    except httpx.HTTPError as failed:
+        logger.warning("[partner-tools] request to %s failed: %s", host, type(failed).__name__)
+        said = ("The partner could not be reached." if status is None else
+                f"The partner answered HTTP {status}, but the connection broke off before the rest arrived.")
+        raise PartnerRefusal(UNREACHABLE, said, settled) from None
+
+
 async def _send(
     method: str,
     url: str,
@@ -211,14 +237,17 @@ async def _send(
     req_kwargs: Dict[str, Any] = {"headers": dict(headers)}
     if json_body is not None:
         req_kwargs["json"] = dict(json_body)
+    deadline = asyncio.get_running_loop().time() + TOTAL_SECONDS
     async with _async_client(follow_redirects=False, verify=True, trust_env=False,
                              timeout=httpx.Timeout(TIMEOUT_SECONDS)) as client:
-        response = await client.send(build_pinned_request(client, method, url, target, **req_kwargs),
-                                     stream=True)
-        try:
-            return await _answer(response)
-        finally:
-            await response.aclose()
+        async with _refusing(target.host, deadline):
+            response = await client.send(build_pinned_request(client, method, url, target, **req_kwargs),
+                                         stream=True)
+        async with _refusing(target.host, deadline, response.status_code):
+            try:
+                return await _answer(response)
+            finally:
+                await response.aclose()
 
 
 async def request(
@@ -233,16 +262,7 @@ async def request(
     if not target.ok or target.scheme != REQUIRED_SCHEME:
         logger.warning("[partner-tools] address refused: %s", target.reason if not target.ok else "not https")
         raise PartnerRefusal(HOST_REFUSED, "The partner's address was refused: it must be a public https host.")
-    try:
-        async with asyncio.timeout(TOTAL_SECONDS):
-            return await _send(method, url, target, _sent_headers(target, headers), json_body=json_body)
-    except (TimeoutError, httpx.TimeoutException):
-        raise PartnerRefusal(TIMED_OUT, "The partner did not answer in time.") from None
-    except httpx.DecodingError:
-        raise PartnerRefusal(UNREADABLE, "The partner sent a compressed answer that could not be decoded.") from None
-    except httpx.HTTPError as failed:
-        logger.warning("[partner-tools] request to %s failed: %s", target.host, type(failed).__name__)
-        raise PartnerRefusal(UNREACHABLE, "The partner could not be reached.") from None
+    return await _send(method, url, target, _sent_headers(target, headers), json_body=json_body)
 
 
 async def get(url: str, headers: Mapping[str, str]) -> Answer:

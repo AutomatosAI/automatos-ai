@@ -4,12 +4,16 @@ The three EXTERNAL webhook lanes (Composio ``/webhook``, workspace
 ``/ws/{key}``, playbook ``/recipe/{id}``) execute real agent/playbook work
 from an inbound POST. Providers redeliver on slow responses, and until this
 guard existed a redelivered event simply ran again — burning tokens and
-re-firing side-effects. This module gives those lanes two checks:
+re-firing side-effects. This module gives those lanes two checks, and a way
+to take the first one's mark back:
 
 - :func:`seen_before` — event dedup on the provider's event id
   (``webhook-id`` / ``event_id`` / ``update_id``), backed by Redis
   ``SET NX EX`` (atomic first-writer-wins, self-expiring). A redelivered
   event becomes a fast no-op ack at the ingest point.
+- :func:`forget` — takes that mark back when the event was refused and
+  nothing came of it, so the provider's next delivery is worked like a first
+  one.
 - :func:`timestamp_is_stale` — replay defence where a provider timestamp
   exists: outside the skew window ⇒ reject.
 
@@ -105,6 +109,29 @@ async def seen_before(lane: str, event_id: Optional[str]) -> bool:
     if not event_id:
         return False
     return await asyncio.to_thread(_seen_before_sync, lane, str(event_id))
+
+
+def _forget_sync(lane: str, event_id: str) -> None:
+    """Delete the mark of ``(lane, event_id)``. A failure is logged, not raised: the
+    sender must still be told why the event was refused, and the mark expires by itself."""
+    redis = _get_redis()
+    if redis is None:
+        return  # no store, so no mark
+    try:
+        redis.delete(f"{_KEY_PREFIX}:{lane}:{event_id}")
+    except Exception:
+        logger.exception(
+            "[webhook-dedup] The mark of a refused event could not be taken back: its "
+            "retry is answered as a duplicate until the mark expires (lane=%s)",
+            lane,
+        )
+
+
+async def forget(lane: str, event_id: Optional[str]) -> None:
+    """Take back the mark :func:`seen_before` left. Only for an event that
+    started nothing and was not kept: its next delivery is processed."""
+    if event_id:
+        await asyncio.to_thread(_forget_sync, lane, str(event_id))
 
 
 def timestamp_is_stale(ts_raw: Optional[str]) -> bool:

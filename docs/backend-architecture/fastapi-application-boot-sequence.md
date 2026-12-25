@@ -155,29 +155,31 @@ The application has migrated away from standard WebSockets for chat, favoring th
 
 ### Real-Time Update Architecture
 
+Canvas session events reach the browser through Redis Pub/Sub: they are published on the workspace's channel and the canvas events route streams them as SSE.
+
 ```mermaid
 graph TD
-    subgraph "Backend Process"
-        Client["RedisClient<br/>[core/redis/client.py]"]
-        Pub["publish_workflow_event()"]
+    subgraph "Publishers"
+        Worker["Workspace worker<br/>[services/workspace-worker/worker_routes_canvas.py]"]
+        CliHost["CLI host service<br/>[services/cli_host_service.py]"]
     end
 
     subgraph "Transport Layer"
-        Redis["Redis Pub/Sub<br/>Channel: workflow:ID:execution:ID"]
+        Redis["Redis Pub/Sub<br/>Channel: workspace:ws:ID:canvas:events"]
     end
 
     subgraph "Consumer (SSE)"
-        Sub["Chat Router<br/>[api/chat.py]"]
-        Stream["AI SDK Data Stream"]
+        Sub["Canvas events route<br/>[api/workspace_files.py]"]
+        Stream["Browser"]
     end
 
-    Client --> Pub
-    Pub --> Redis
+    Worker --> Redis
+    CliHost --> Redis
     Redis --> Sub
     Sub --> Stream
 ```
 
-Sources: [orchestrator/main.py:107-110](), [orchestrator/core/redis/client.py:14-31](), [orchestrator/core/redis/client.py:91-119]()
+Sources: [orchestrator/api/workspace_files.py](), [orchestrator/services/cli_host_service.py](), [services/workspace-worker/worker_routes_canvas.py]()
 
 ---
 

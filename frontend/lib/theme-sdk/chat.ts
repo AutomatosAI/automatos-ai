@@ -44,6 +44,7 @@
  */
 import { useMemo, useRef } from 'react'
 
+import { useChatMission } from '@/components/chatbot/use-chat-mission'
 import { useConversationList as useCoreConversationList } from '@/hooks/use-conversation-list'
 import { useRecentChats as useCoreRecentChats } from '@/hooks/use-recent-chats'
 import { useStartChat as useCoreStartChat } from '@/hooks/use-start-chat'
@@ -407,6 +408,7 @@ const NO_LINES: readonly string[] = Object.freeze([])
 function useConversationOnScreen(options: HostChatOnScreenOptions | undefined): HostChatOnScreen {
   const freshDrafts = useFreshDraftStore((s) => s.freshDrafts)
   const { view, adopt, draft, takeDraft } = useChatConversation({ freshDrafts, draftLink: options?.draftLink })
+  useChatMission(view)
   const conversation = useMemo(() => (view ? hostConversation(view, adopt) : null), [view, adopt])
   return useMemo(() => Object.freeze({ conversation, draft, takeDraft }), [conversation, draft, takeDraft])
 }

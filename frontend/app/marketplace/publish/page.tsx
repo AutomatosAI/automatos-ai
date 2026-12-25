@@ -1,20 +1,21 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import {
   Package,
   Check,
   ChevronLeft,
-  ChevronRight,
   Plus,
   X,
   Loader2,
   Image as ImageIcon,
-  Send,
-  Save,
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
+import { EmptyState } from '@/components/shared/empty-state'
+import { ErrorState } from '@/components/shared/error-state'
 import { PageHeader } from '@/components/shared/page-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,12 +32,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { apiClient } from '@/lib/api-client'
+import { EMPTY_WIDGET_FORM, whyNotEditable, widgetForm, type StoredWidget, type WidgetForm } from './widget-form'
+import { WizardActions } from './wizard-actions'
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
+const WIDGETS_PATH = '/api/widget-marketplace/widgets'
+/** The version a new widget starts at: the server refuses one without a version when it is submitted for review. */
+const FIRST_VERSION = '1.0.0'
 
 const STEPS = [
   { num: 1, label: 'Basic Info' },
@@ -96,20 +102,10 @@ function isValidUrl(s: string): boolean {
   }
 }
 
-async function apiFetch<T>(
-  path: string,
-  opts: RequestInit = {},
-): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...opts.headers },
-    credentials: 'include',
-    ...opts,
-  })
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    throw new Error(`API ${res.status}: ${body || res.statusText}`)
-  }
-  return res.json()
+/** Says why a call failed, in a toast; the detail goes to the console. */
+function sayFailed(title: string, err: unknown) {
+  console.error(`${title}:`, err)
+  toast.error(title, { description: err instanceof Error ? err.message : 'Try again in a moment.' })
 }
 
 function formatPrice(cents: number, currency: string): string {
@@ -187,50 +183,46 @@ function ProgressIndicator({
 // Page Component
 // ---------------------------------------------------------------------------
 
-interface FormState {
-  name: string
-  display_name: string
-  description: string
-  categories: string[]
-  bundle_url: string
-  permissions: string[]
-  min_plan: string
-  icon_url: string
-  screenshots: string[]
-  readme: string
-  pricing_type: string
-  price_cents: number
-  currency: string
+export default function PublishPage() {
+  const editedId = useSearchParams()?.get('edit') || null
+  return editedId ? <EditWidget key={editedId} id={editedId} /> : <PublishWizardPage key="new" />
 }
 
-export default function PublishWizardPage() {
+/** The wizard over the widget `?edit=` names. It opens once the widget is read, so nothing typed is overwritten. */
+function EditWidget({ id }: { id: string }) {
+  const { data, error, refetch } = useQuery(
+    ['widget-marketplace', 'edited-widget', id],
+    () => apiClient.get<StoredWidget>(`${WIDGETS_PATH}/${encodeURIComponent(id)}`),
+    { cacheTime: 0, staleTime: Infinity },
+  )
+  const closed = data ? whyNotEditable(data) : null
+  if (data && !closed) return <PublishWizardPage widget={data} />
+  return (
+    <MainLayout>
+      {closed && <EmptyState icon={Package} title="This widget cannot be edited now" description={closed} />}
+      {!data && (error
+        ? <ErrorState title="The widget could not be loaded" error={error} onRetry={() => void refetch()} />
+        : <Loader2 role="status" aria-label="Loading the widget" className="mx-auto mt-24 h-6 w-6 animate-spin" />)}
+    </MainLayout>
+  )
+}
+
+function PublishWizardPage({ widget }: { widget?: StoredWidget }) {
   const router = useRouter()
   const [step, setStep] = useState(1)
-  const [widgetId, setWidgetId] = useState<string | null>(null)
-  const [form, setForm] = useState<FormState>({
-    name: '',
-    display_name: '',
-    description: '',
-    categories: [],
-    bundle_url: '',
-    permissions: [],
-    min_plan: '',
-    icon_url: '',
-    screenshots: [],
-    readme: '',
-    pricing_type: 'free',
-    price_cents: 0,
-    currency: 'USD',
-  })
+  const [widgetId, setWidgetId] = useState<string | null>(widget?.id ?? null)
+  const [form, setForm] = useState<WidgetForm>(() => (widget ? widgetForm(widget) : EMPTY_WIDGET_FORM))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitSuccess, setSubmitSuccess] = useState(false)
+  // Every save of a published widget changes it for everyone at once, so it is saved one time: at the end, when asked.
+  const live = widget?.status === 'published'
 
   // --- field helpers -------------------------------------------------------
 
   const updateField = useCallback(
-    <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    <K extends keyof WidgetForm>(key: K, value: WidgetForm[K]) => {
       setForm((prev) => ({ ...prev, [key]: value }))
       setErrors((prev) => {
         const next = { ...prev }
@@ -320,47 +312,39 @@ export default function PublishWizardPage() {
 
   // --- API persistence -----------------------------------------------------
 
-  const saveDraft = useCallback(async () => {
+  /** Creates the draft, or updates the one there is. False when it was not saved, which a toast has then said. */
+  const saveDraft = useCallback(async (): Promise<boolean> => {
     setSaving(true)
     try {
-      if (!widgetId) {
-        // Create draft
-        const data = await apiFetch<{ id: string }>(
-          '/api/widget-marketplace/widgets',
-          { method: 'POST', body: JSON.stringify(form) },
-        )
-        setWidgetId(data.id)
+      if (widgetId) {
+        await apiClient.put(`${WIDGETS_PATH}/${widgetId}`, form)
       } else {
-        // Update draft
-        await apiFetch(
-          `/api/widget-marketplace/widgets/${widgetId}`,
-          { method: 'PUT', body: JSON.stringify(form) },
-        )
+        const created = await apiClient.post<{ id: string }>(WIDGETS_PATH, { ...form, version: FIRST_VERSION })
+        setWidgetId(created.id)
       }
+      return true
     } catch (err) {
-      console.error('Failed to save draft:', err)
+      sayFailed(live ? 'The changes were not saved' : 'The draft was not saved', err)
+      return false
     } finally {
       setSaving(false)
     }
-  }, [form, widgetId])
+  }, [form, widgetId, live])
+
+  const saveLive = useCallback(async () => {
+    if (await saveDraft()) setSubmitSuccess(true)
+  }, [saveDraft])
 
   const submitForReview = useCallback(async () => {
     if (!widgetId) return
     setSubmitting(true)
     try {
       // Final save first
-      await apiFetch(
-        `/api/widget-marketplace/widgets/${widgetId}`,
-        { method: 'PUT', body: JSON.stringify(form) },
-      )
-      // Submit for review
-      await apiFetch(
-        `/api/widget-marketplace/widgets/${widgetId}/submit`,
-        { method: 'POST' },
-      )
+      await apiClient.put(`${WIDGETS_PATH}/${widgetId}`, form)
+      await apiClient.post(`${WIDGETS_PATH}/${widgetId}/submit`)
       setSubmitSuccess(true)
     } catch (err) {
-      console.error('Failed to submit for review:', err)
+      sayFailed('The widget was not submitted for review', err)
     } finally {
       setSubmitting(false)
     }
@@ -371,36 +355,12 @@ export default function PublishWizardPage() {
   const goNext = useCallback(async () => {
     if (!validateStep(step)) return
 
-    // Auto-save: Create draft after step 1, update on subsequent steps
-    if (step === 1 && !widgetId) {
-      setSaving(true)
-      try {
-        const data = await apiFetch<{ id: string }>(
-          '/api/widget-marketplace/widgets',
-          { method: 'POST', body: JSON.stringify(form) },
-        )
-        setWidgetId(data.id)
-      } catch (err) {
-        console.error('Failed to create draft:', err)
-        setSaving(false)
-        return
-      }
-      setSaving(false)
-    } else if (widgetId) {
-      setSaving(true)
-      try {
-        await apiFetch(
-          `/api/widget-marketplace/widgets/${widgetId}`,
-          { method: 'PUT', body: JSON.stringify(form) },
-        )
-      } catch (err) {
-        console.error('Failed to update draft:', err)
-      }
-      setSaving(false)
-    }
+    // Next saves first: the draft is created after step 1 and updated on the later steps. The step stays when it was
+    // not saved, so nothing typed is left behind.
+    if (!live && (step === 1 || widgetId) && !(await saveDraft())) return
 
     setStep((s) => Math.min(5, s + 1))
-  }, [step, form, widgetId, validateStep])
+  }, [step, widgetId, live, validateStep, saveDraft])
 
   const goBack = useCallback(() => {
     setStep((s) => Math.max(1, s - 1))
@@ -424,10 +384,12 @@ export default function PublishWizardPage() {
             <Check className="w-10 h-10 text-primary" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-2xl font-bold">Widget Submitted for Review</h2>
+            <h2 className="text-2xl font-bold">{live ? 'Changes saved' : 'Widget Submitted for Review'}</h2>
             <p className="text-muted-foreground max-w-md">
               Your widget <span className="font-semibold text-foreground">{form.display_name}</span> has
-              been submitted. Our team will review it and you&apos;ll be notified once it&apos;s approved.
+              been {live
+                ? 'updated in the marketplace.'
+                : <>submitted. Our team will review it and you&apos;ll be notified once it&apos;s approved.</>}
             </p>
           </div>
           <div className="flex gap-3">
@@ -456,11 +418,12 @@ export default function PublishWizardPage() {
           id="name"
           placeholder="my-awesome-widget"
           value={form.name}
+          disabled={widgetId !== null}
           onChange={(e) => updateField('name', e.target.value.toLowerCase().replace(/\s/g, '-'))}
           className={errors.name ? 'border-destructive' : ''}
         />
         <p className="text-xs text-muted-foreground">
-          Lowercase slug format. Letters, numbers, and hyphens only.
+          Lowercase slug format. Letters, numbers, and hyphens only. It cannot be changed once the draft is saved.
         </p>
         {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
       </div>
@@ -924,7 +887,9 @@ export default function PublishWizardPage() {
     return (
       <div className="space-y-6">
         <p className="text-sm text-muted-foreground">
-          Review your widget details before submitting for review.
+          {live
+            ? 'This widget is published: Save changes updates it for everyone at once.'
+            : 'Review your widget details before submitting for review.'}
         </p>
 
         {sections.map((section) => (
@@ -965,7 +930,9 @@ export default function PublishWizardPage() {
           title="Publish"
           titleAccent="Widget"
           eyebrow="Marketplace · ship a widget"
-          lede="Five steps. Basic info, technical, media, pricing, review. We'll run a security scan before listing; you'll see the verdict before the widget goes public."
+          lede={live
+            ? 'This widget is published. Nothing changes in the marketplace until you save at the last step.'
+            : "Five steps. Basic info, technical, media, pricing, review. We'll run a security scan before listing; you'll see the verdict before the widget goes public."}
         />
 
         <ProgressIndicator currentStep={step} onStepClick={handleStepClick} />
@@ -998,65 +965,16 @@ export default function PublishWizardPage() {
             Back
           </Button>
 
-          <div className="flex items-center gap-3">
-            {/* Save Draft */}
-            {widgetId && step < 5 && (
-              <Button
-                variant="ghost"
-                onClick={saveDraft}
-                disabled={saving}
-                className="gap-1.5 text-muted-foreground"
-              >
-                {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
-                )}
-                Save Draft
-              </Button>
-            )}
-
-            {step < 5 ? (
-              <Button onClick={goNext} disabled={saving} className="gap-1.5">
-                {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    Next
-                    <ChevronRight className="w-4 h-4" />
-                  </>
-                )}
-              </Button>
-            ) : (
-              <div className="flex gap-3">
-                <Button
-                  variant="outline"
-                  onClick={saveDraft}
-                  disabled={saving || submitting}
-                  className="gap-1.5"
-                >
-                  {saving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  Save Draft
-                </Button>
-                <Button
-                  onClick={submitForReview}
-                  disabled={saving || submitting}
-                  className="gap-1.5"
-                >
-                  {submitting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  Submit for Review
-                </Button>
-              </div>
-            )}
-          </div>
+          <WizardActions
+            last={step === STEPS.length}
+            live={live}
+            hasDraft={widgetId !== null}
+            saving={saving}
+            submitting={submitting}
+            onNext={goNext}
+            onSaveDraft={saveDraft}
+            onFinish={live ? saveLive : submitForReview}
+          />
         </div>
       </div>
     </MainLayout>

@@ -20,12 +20,6 @@ docker cp migrations/001_add_9_stage_workflow_columns.sql automatos_postgres:/tm
 docker exec automatos_postgres psql -U postgres -d orchestrator_db -f /tmp/001_add_9_stage_workflow_columns.sql
 ```
 
-### Option 3: Via Python Script
-```bash
-cd orchestrator
-python scripts/run_migration.py --file migrations/001_add_9_stage_workflow_columns.sql
-```
-
 ## Available Migrations
 
 ### `001_add_9_stage_workflow_columns.sql`

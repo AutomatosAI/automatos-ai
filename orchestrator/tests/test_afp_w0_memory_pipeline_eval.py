@@ -95,6 +95,19 @@ def test_the_eval_writes_no_substrate_metric(monkeypatch):
     assert _report(mp.offline_service()).mean_recall_at_5 > 0
 
 
+def test_a_question_about_a_time_reads_no_database(monkeypatch):
+    from modules.memory.context_router import ContextRouter
+    from modules.memory.unified_memory_service import UnifiedMemoryService
+
+    read = []
+    monkeypatch.setattr(UnifiedMemoryService, "_get_short_term_by_time_sync",
+                        staticmethod(lambda *args, **_: read.append(args) or []))
+    router = ContextRouter(service=mp.offline_service())
+    asyncio.run(router.retrieve_context(workspace_id="6b1c7e0a-0000-4000-8000-000000000001", agent_id=mp.AGENT_ID,
+                                        query="What did we decide yesterday?"))
+    assert read == []
+
+
 # ── look-alikes ───────────────────────────────────────────────────────────────────
 
 

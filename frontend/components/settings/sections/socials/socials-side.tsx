@@ -7,12 +7,13 @@
  */
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
+import { rowsReset } from '@/components/settings/parts/rows-reset'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import {
   RESET_ACTION, RESET_CONFIRM, RESET_CONFIRM_TITLE, RESET_NOTE, RESET_TICK, RESET_TITLE, WHO_DECIDES_OPERATOR,
   WHO_DECIDES_TITLE, WHO_DECIDES_WORKSPACE, resetIntro, resetLine,
 } from './copy'
-import { installRowLabel, rowsReset } from './install-rows'
+import { installRowLabel } from './install-rows'
 import type { InstallSocials } from './use-install-socials'
 
 function resetWords(changes: readonly string[]): ConfirmWords {

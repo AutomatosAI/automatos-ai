@@ -5,13 +5,14 @@
  */
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import { isDeadlineItem } from './calendar-actions'
+import { cronRuns, inActiveHours } from './calendar-recurrence'
 import { isSocialItem, socialChipLabel } from './calendar-social'
 
 export type ViewMode = 'day' | 'week' | 'month'
 
 export const HOUR_PX = 44
 export const START_HR = 0
-export const END_HR = 22
+export const END_HR = 23
 export const HOURS = Array.from({ length: END_HR - START_HR + 1 }, (_, i) => i + START_HR)
 /** Smallest rendered event box: the time line plus the title line (28px
  *  clipped the title). The overlap layout uses the same floor, so two short
@@ -73,7 +74,7 @@ export interface WindowSpan {
 
 /**
  * Parse "Every 30m", "Every 8h", "Every 1d" → minutes. Returns null on
- * raw cron expressions (those get handled by getRecurringDays).
+ * raw cron expressions (calendar-recurrence.ts reads those).
  */
 export function parseIntervalMinutes(frequency: string | null | undefined): number | null {
   if (!frequency) return null
@@ -85,38 +86,6 @@ export function parseIntervalMinutes(frequency: string | null | undefined): numb
   if (u.startsWith('h')) return v * 60
   if (u.startsWith('d')) return v * 1440
   return null
-}
-
-/**
- * Cron field → day-of-week indices (0 = Sun ... 6 = Sat).
- * Returns null when the cron expression doesn't have a parseable DOW field.
- */
-export function cronDaysOfWeek(frequency: string | null | undefined): number[] | null {
-  if (!frequency) return null
-  const m = frequency.match(
-    /^[\d,/*-]+\s+[\d,/*-]+\s+[\d,/*-]+\s+[\d,/*-]+\s+([\d,/*-]+)$/,
-  )
-  if (!m) return null
-  const f = m[1]
-  if (f === '*') return [0, 1, 2, 3, 4, 5, 6]
-  const range = f.match(/^(\d)-(\d)$/)
-  if (range) {
-    const out: number[] = []
-    for (let i = parseInt(range[1], 10); i <= parseInt(range[2], 10); i++) out.push(i)
-    return out
-  }
-  if (/^[\d,]+$/.test(f)) return f.split(',').map(Number)
-  return null
-}
-
-/**
- * Cron's hour + minute fields → hour-of-day. Returns null when not parseable.
- */
-export function cronHourMin(frequency: string | null | undefined): { h: number; m: number } | null {
-  if (!frequency) return null
-  const m = frequency.match(/^(\d+)\s+(\d+)\s+/)
-  if (!m) return null
-  return { m: parseInt(m[1], 10), h: parseInt(m[2], 10) }
 }
 
 export function startOfWeek(d: Date): Date {
@@ -159,6 +128,28 @@ export function buildWeek(anchor: Date): DayCell[] {
 export function buildMonthGrid(anchor: Date): DayCell[] {
   const start = startOfMonthGrid(anchor)
   return Array.from({ length: 42 }, (_, i) => toDayCell(addDays(start, i)))
+}
+
+const DAY_MS = 24 * 60 * 60_000
+
+/**
+ * The shortest range of the feed that reaches `end`, the last moment on screen. The feed starts at now and offers 7,
+ * 14 or 30 days; `daysUntil` reaches a period further away.
+ */
+export function rangeUntil(end: Date, now: Date = new Date()): '7d' | '14d' | '30d' {
+  const days = (end.getTime() - now.getTime()) / DAY_MS
+  if (days <= 7) return '7d'
+  return days <= 14 ? '14d' : '30d'
+}
+
+const LONGEST_RANGE_DAYS = 30
+/** The furthest ahead the feed looks (orchestrator/api/activity.py). */
+const FURTHEST_DAYS = 366
+
+/** The whole days from now to `end` when they are more than the longest range holds, else undefined. */
+export function daysUntil(end: Date, now: Date = new Date()): number | undefined {
+  const days = Math.ceil((end.getTime() - now.getTime()) / DAY_MS)
+  return days > LONGEST_RANGE_DAYS ? Math.min(days, FURTHEST_DAYS) : undefined
 }
 
 /** Relative "in 12m / in 3h / in 2d" label for the Next Up list. */
@@ -237,7 +228,7 @@ export function expandItem(item: ScheduleItem, span: WindowSpan): CalEvent[] {
     const interval = item.recurrence?.interval_minutes ?? null
     if (interval === null || interval <= BAND_MAX_INTERVAL_MIN || !item.next_run_at) return []
     const dur = Math.min(Math.max(interval, ROUTINE_MIN_DUR_MIN), ROUTINE_MAX_DUR_MIN)
-    return expandInterval(item, new Date(item.next_run_at), interval, span, dur)
+    return expandInterval(item, new Date(item.next_run_at), interval, span, dur).filter((evt) => inActiveHours(evt.date, item.recurrence))
   }
 
   const interval = parseIntervalMinutes(item.frequency)
@@ -246,23 +237,11 @@ export function expandItem(item: ScheduleItem, span: WindowSpan): CalEvent[] {
     return expandInterval(item, anchorDate, interval, span, RECURRING_DUR_MIN)
   }
 
-  // Cron with day-of-week + hour fields (e.g. "0 9 * * 1-5") — an event on
-  // every matching day in the window.
-  const dow = cronDaysOfWeek(item.frequency)
-  const cronHm = cronHourMin(item.frequency)
-  if (dow && cronHm) {
-    const out: CalEvent[] = []
-    for (let i = 0; i < 42; i++) {
-      const d = addDays(span.start, i)
-      if (d > span.end) break
-      if (!dow.includes(d.getDay())) continue
-      d.setHours(cronHm.h, cronHm.m, 0, 0)
-      out.push(occurrence(item, new Date(d), RECURRING_DUR_MIN, true))
-    }
-    return out
-  }
+  // A cron schedule (a Playbook's, a recurring task's): every run in the window, in the schedule's own timezone.
+  const runs = cronRuns(item.recurrence?.cron_expression ?? item.frequency, item.recurrence?.timezone, span)
+  if (runs) return runs.map((at) => occurrence(item, at, RECURRING_DUR_MIN, true))
 
-  // Single occurrence at next_run_at (one-shot tasks, SLA deadlines).
+  // Single occurrence at next_run_at (one-shot tasks, SLA deadlines, a schedule that runs all day long).
   if (item.next_run_at) {
     const d = new Date(item.next_run_at)
     if (d >= span.start && d <= span.end) return [occurrence(item, d, SINGLE_DUR_MIN, false)]

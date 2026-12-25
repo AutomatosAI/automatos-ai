@@ -110,6 +110,20 @@ def test_recurrence_counter_climbs():
     assert record_recurrence(h) == 3
 
 
+def test_an_outcome_that_could_not_be_stored_is_written_by_the_next_run():
+    """A failed write is not a memory: counting it suppressed the outcome until a restart."""
+    svc, unified = _make_service()
+    unified.store_long_term_messages.side_effect = [{"success": False, "error": "store down"}, {"success": True}]
+
+    lost = asyncio.run(_write(svc, _failed_run("exec-day1"), "exec-day1"))
+    kept = asyncio.run(_write(svc, _failed_run("exec-day2"), "exec-day2"))
+    repeat = asyncio.run(_write(svc, _failed_run("exec-day3"), "exec-day3"))
+
+    assert (lost["stored_memories"], len(lost["errors"])) == (0, 1)
+    assert (kept["stored_memories"], kept["suppressed"]) == (1, [])
+    assert (repeat["stored_memories"], repeat["suppressed"][0]["recurrence"]) == (0, 2)
+
+
 # ---------------------------------------------------------------------------
 # 2. First-time / notable success still records
 # ---------------------------------------------------------------------------

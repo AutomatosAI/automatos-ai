@@ -19,15 +19,16 @@ Two kinds on the durable queue (``core.jobs``), each step keyed so it is queued 
 
 * ``room_ask.expire`` (key ``expire:<ask id>``; queued with the ask, to run ``AGENT_ASK_EXPIRES_SECONDS`` later): a
   still-waiting ask ``timed_out`` (``no_reply``), so an ask whose turn died never stays waiting; the room's event for
-  the ask's message says so. A kind of its own with slots of its own (``EXPIRE_SLOTS``): an expiry never waits
-  behind turns that sit on a busy room.
+  the ask's message says so. An expiry that fails is raised, and the queue runs it again. A kind of its own with
+  slots of its own (``EXPIRE_SLOTS``): an expiry never waits behind turns that sit on a busy room.
 
 **An asked turn inside its asker's wait.** An asker that waits holds the room's lock for its own turn while it
-waits, so the asked turn takes no lock only when all three hold: the ask waits; the room is answering in THIS
-process (``services.rooms.in_flight.room_in_flight``: the room's lock lives in one process); and the ask is
-younger than ``AGENT_ASK_MAX_WAIT_SECONDS`` plus ``WAIT_GRACE_SECONDS`` (``inside_the_askers_wait``). That turn
-runs for at most what is left of the asker's wait plus the grace and is cancelled when it passes; it sets and
-clears no marker of the room's (they are the asker's). Its reply is saved only while the ask still waits
+waits, so the asked turn takes no lock only when all three hold: the ask waits; a turn has the room, in this
+process (``services.rooms.in_flight.room_in_flight``) or in another worker
+(``services.rooms.room_lock.held_by_any_worker``), as the asker's does while it waits; and the ask is younger than
+``AGENT_ASK_MAX_WAIT_SECONDS`` plus ``WAIT_GRACE_SECONDS`` (``inside_the_askers_wait``). That turn runs for at most
+what is left of the asker's wait plus the grace and is cancelled when it passes; it sets and clears no marker of
+the room's (they are the asker's). Its reply is saved only while the ask still waits
 (``services.rooms.turns.RoomReplies``). Every other turn takes the room's lock like a mention's turn; one that
 cannot have it in time raises ``RoomStillBusy``: the queue retries the job by its backoff.
 
@@ -58,6 +59,7 @@ from core.models.agent_asks import ASK_ANSWERED, ASK_TIMED_OUT, ASK_WAITING, REA
 from services.rooms import turns as room_turns
 from services.rooms.ask_turns import one_asked_turn
 from services.rooms.in_flight import room_in_flight
+from services.rooms.room_lock import held_by_any_worker
 from services.rooms.roster import UNNAMED_AGENT, names_of
 from services.rooms.turn_input import ANSWERED, ASKED
 
@@ -152,14 +154,14 @@ def plan_for(seen: AskSeen, *, answering_agent_id: int, message_id: str, role: s
         ask_id=seen.id if asked else None, ask_role=role, ask_waits=asked and seen.waits)
 
 
-def inside_the_askers_wait(seen: AskSeen) -> Optional[float]:
+async def inside_the_askers_wait(seen: AskSeen) -> Optional[float]:
     """The seconds an asked turn may run with no lock of its own, inside its waiting asker's turn: what is left of
     the asker's longest wait plus ``WAIT_GRACE_SECONDS``. None when the turn takes the room's lock: the ask does
-    not wait, the room is not answering in this process, or the ask is older than that wait and its grace."""
-    if not seen.waits or not room_in_flight(seen.room_id):
-        return None
+    not wait, the ask is older than that wait and its grace, or no turn has the room, in this worker or another."""
     left = float(config.AGENT_ASK_MAX_WAIT_SECONDS) + WAIT_GRACE_SECONDS - float(seen.age_seconds)
-    return left if left > 0 else None
+    if not seen.waits or left <= 0:
+        return None
+    return left if room_in_flight(seen.room_id) or await held_by_any_worker(seen.room_id) else None
 
 
 async def run_turn(plan: room_turns.RoomTurnPlan, *, held: bool, ready: Callable[[], Awaitable[bool]]) -> None:
@@ -204,7 +206,7 @@ async def deliver(ask_id: str) -> None:
     async def ready() -> bool:
         return await asyncio.to_thread(claimed_and_checked, seen)
 
-    seconds = inside_the_askers_wait(seen)
+    seconds = await inside_the_askers_wait(seen)
     if seconds is None:
         await run_turn(plan, held=True, ready=ready)
     else:
@@ -230,10 +232,11 @@ async def follow_up(ask_id: str) -> None:
 
 
 async def expire(ask_id: str) -> None:
-    """The expiry: a still-waiting ask times out (whether rooms are on or off)."""
-    from services.rooms.ask_states import end_ask_now
+    """The expiry: a still-waiting ask times out (whether rooms are on or off). A failure is raised, so the queue
+    runs the job again: no other job ends the ask."""
+    from services.rooms.ask_states import end_ask_or_raise
 
-    await asyncio.to_thread(end_ask_now, ask_id, state=ASK_TIMED_OUT, reason=REASON_NO_REPLY)
+    await asyncio.to_thread(end_ask_or_raise, ask_id, state=ASK_TIMED_OUT, reason=REASON_NO_REPLY)
 
 
 _STEPS: Dict[str, Callable[[str], Awaitable[None]]] = {STEP_ASK: deliver, STEP_ANSWER: follow_up}

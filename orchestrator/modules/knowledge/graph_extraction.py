@@ -4,9 +4,10 @@ Knowledge Graph Extraction
 
 Extracts structured knowledge graphs from documents, reports, and platform
 metadata using LLM-based extraction (documents/reports) and deterministic
-mappers (agents, blueprints, schemas, connected apps).
+mappers (agents, Shopify catalog and orders).
 
-Every function returns ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``.
+Every function returns ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``;
+the LLM-based ones return None when the model could not read the text.
 """
 
 import asyncio
@@ -285,7 +286,8 @@ def _parse_jsonl_extraction(raw: str) -> tuple[dict[str, list] | None, int]:
     costs the last entity and everything above it survives.
 
     ``lines_lost`` counts lines that did not parse — the truncated tail, and any
-    stray prose. Zero parsed objects returns ``None`` so the caller can retry.
+    stray prose. Zero parsed objects returns ``None`` so the caller can retry; a
+    ``{"kind": "none"}`` line is the model saying there is nothing to extract.
     """
     graph = _empty_graph()
     parsed_any = False
@@ -303,6 +305,9 @@ def _parse_jsonl_extraction(raw: str) -> tuple[dict[str, list] | None, int]:
             lost += 1
             continue
         kind = str(item.pop("kind", "") or "").lower()
+        if kind == "none":
+            parsed_any = True
+            continue
         bucket = {"node": "nodes", "edge": "edges", "hyperedge": "hyperedges"}.get(kind)
         if bucket is None:
             # Tolerate a missing 'kind' by inferring from the object's shape,
@@ -319,18 +324,6 @@ def _parse_jsonl_extraction(raw: str) -> tuple[dict[str, list] | None, int]:
         graph[bucket].append(item)
         parsed_any = True
     return (graph if parsed_any else None), lost
-
-
-def _parse_llm_json(raw: str) -> dict[str, list] | None:
-    """Strip optional code fences and parse JSON. Returns None on failure."""
-    cleaned = _CODE_FENCE_RE.sub("", raw).strip().rstrip("`").strip()
-    try:
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return parsed
-    except (json.JSONDecodeError, ValueError) as exc:
-        logger.error("Failed to parse LLM extraction JSON: %s — raw[:200]: %s", exc, raw[:200])
-    return None
 
 
 def _normalise_edges(raw_edges: list[dict], source_file: str) -> list[dict[str, Any]]:
@@ -443,7 +436,8 @@ def _output_budget() -> str:
         "BUDGET: return at most {nodes} nodes, {edges} edges and {hyperedges} hyperedge(s). The answer "
         "has a hard length limit and this is what fits: choose the entities and the relationships that "
         "matter most, rather than listing everything you can find. One object per line, no indentation, "
-        "no commentary, and never split an object across lines."
+        "no commentary, and never split an object across lines. When there is nothing to extract, "
+        'answer with this one line: {{"kind": "none"}}'
     ).format(
         nodes=int(getattr(app_config, "GRAPH_EXTRACTION_MAX_NODES", 14) or 14),
         edges=int(getattr(app_config, "GRAPH_EXTRACTION_MAX_EDGES", 16) or 16),
@@ -457,7 +451,7 @@ async def extract_from_document(
     workspace_id: str,
     team_access: list[str] | None = None,
     llm: Optional[Any] = None,
-) -> dict[str, list]:
+) -> dict[str, list] | None:
     """Extract knowledge graph from a business document via LLM.
 
     Args:
@@ -469,7 +463,9 @@ async def extract_from_document(
         llm: Optional pre-created LLM manager to reuse across documents.
 
     Returns:
-        ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``
+        ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``, all empty when the
+        model says the text holds nothing to extract; None when its call failed or no
+        line of its answer parsed, so the caller keeps what it knew from the text.
     """
     if not doc_text or not doc_text.strip():
         logger.warning("extract_from_document called with empty text for %s", doc_path)
@@ -487,7 +483,7 @@ async def extract_from_document(
         doc_path,
     )
     if parsed is None:
-        return _empty_graph()
+        return None
 
     return _normalise_extraction(parsed, source_file=doc_path, team_access=team_access)
 
@@ -497,7 +493,7 @@ async def extract_from_report(
     report_path: str,
     agent_name: str,
     llm: Optional[Any] = None,
-) -> dict[str, list]:
+) -> dict[str, list] | None:
     """Extract knowledge graph from an agent report via LLM.
 
     Args:
@@ -507,7 +503,9 @@ async def extract_from_report(
         llm: Optional pre-created LLM manager to reuse.
 
     Returns:
-        ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``
+        ``{"nodes": [...], "edges": [...], "hyperedges": [...]}``, all empty when the
+        model says the text holds nothing to extract; None when its call failed or no
+        line of its answer parsed, so the caller keeps what it knew from the text.
     """
     if not report_text or not report_text.strip():
         logger.warning("extract_from_report called with empty text for %s", report_path)
@@ -528,7 +526,7 @@ async def extract_from_report(
         report_path,
     )
     if parsed is None:
-        return _empty_graph()
+        return None
 
     return _normalise_extraction(parsed, source_file=report_path)
 
@@ -538,9 +536,6 @@ async def extract_from_report(
 # ---------------------------------------------------------------------------
 
 _ROSTER_SOURCE = "platform://agent_roster"
-_BLUEPRINT_SOURCE = "platform://blueprints"
-_SCHEMA_SOURCE = "platform://db_schemas"
-_APPS_SOURCE = "platform://connected_apps"
 
 
 def map_agent_roster(agents: list[dict]) -> dict[str, list]:
@@ -567,78 +562,6 @@ def map_agent_roster(agents: list[dict]) -> dict[str, list]:
                 relation="reports_to",
                 source_file=_ROSTER_SOURCE,
             ))
-    return result
-
-
-def map_blueprints(blueprints: list[dict]) -> dict[str, list]:
-    """Map blueprint/rule definitions into graph nodes and ``constrained_by`` edges.
-
-    Each dict should have ``id``/``name`` and optionally ``agents`` (list of
-    agent ids/names the rule constrains).
-    """
-    result = _empty_graph()
-    for bp in blueprints:
-        rid = _make_id("rule", str(bp.get("id", bp.get("name", "unknown"))))
-        result["nodes"].append(_node(
-            node_id=rid,
-            label=bp.get("name", rid),
-            file_type="rule",
-            source_file=_BLUEPRINT_SOURCE,
-        ))
-        for agent_ref in bp.get("agents", []):
-            agent_id = _make_id("agent", str(agent_ref))
-            result["edges"].append(_edge(
-                source=agent_id,
-                target=rid,
-                relation="constrained_by",
-                source_file=_BLUEPRINT_SOURCE,
-            ))
-    return result
-
-
-def map_db_schemas(schemas: list[dict]) -> dict[str, list]:
-    """Map database table schemas into graph nodes and FK ``depends_on`` edges.
-
-    Each dict should have ``table_name`` and optionally ``foreign_keys``
-    (list of dicts with ``target_table``).
-    """
-    result = _empty_graph()
-    for schema in schemas:
-        table_name = schema.get("table_name", "unknown")
-        tid = _make_id("table", table_name)
-        result["nodes"].append(_node(
-            node_id=tid,
-            label=table_name,
-            file_type="table",
-            source_file=_SCHEMA_SOURCE,
-        ))
-        for fk in schema.get("foreign_keys", []):
-            target_table = fk.get("target_table", "")
-            if target_table:
-                target_id = _make_id("table", target_table)
-                result["edges"].append(_edge(
-                    source=tid,
-                    target=target_id,
-                    relation="depends_on",
-                    source_file=_SCHEMA_SOURCE,
-                ))
-    return result
-
-
-def map_connected_apps(apps: list[dict]) -> dict[str, list]:
-    """Map connected app/integration entries into graph nodes.
-
-    Each dict should have ``id``/``name`` and optionally ``app_type``.
-    """
-    result = _empty_graph()
-    for app in apps:
-        app_id = _make_id("integration", str(app.get("id", app.get("name", "unknown"))))
-        result["nodes"].append(_node(
-            node_id=app_id,
-            label=app.get("name", app_id),
-            file_type="integration",
-            source_file=_APPS_SOURCE,
-        ))
     return result
 
 

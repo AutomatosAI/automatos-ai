@@ -19,7 +19,7 @@ from core.composio.workspace_apps import active_app_names, agent_assigned_apps
 from services.new_agent_start import new_agent_model_within_limit  # PRD-287 D23, US-401, US-404
 from core.models import (
     AgentCreate, AgentUpdate, AgentResponse,
-    SkillCreate, SkillUpdate, SkillResponse,
+    SkillResponse,
     AgentStatus, AgentType
 )
 # Import hybrid auth (supports both Clerk JWT and API key)
@@ -27,6 +27,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.workspaces.audit_capture import changes_to
+from api.agent_list_reads import AgentApps, read_agent_apps, roster_row, tools_and_mode
 from api.agent_session_tools import AgentDetailResponse, agent_detail, reject_unknown_tool_groups, requested_groups, skill_gaps
 from services.dashboards.telemetry.agent_datasources import canonicalize_telemetry_datasources_configuration
 
@@ -281,58 +282,9 @@ def completed_task_counts(db: Session, agent_ids: List[int]) -> Dict[int, int]:
     return {int(row.agent_id): int(row.completed) for row in rows}
 
 
-def _build_agent_tools_and_mode(
-    agent: Agent, db: Session, connected: AbstractSet[str]
-) -> tuple[List[Dict[str, Any]], str]:
-    """Active tool assignments (agent_app_assignments) plus PRD-318 US-302.4 ``app_access_mode``
-    from a single query on ``agent_app_assignments`` (no extra round-trip per agent).
-
-    Active rows are enriched from the Composio app cache and marked ``connected`` when the
-    CALLER's workspace has the app connected (PRD-286 §4.2). Any EXTERNAL row (active or
-    inactive) means the agent was explicitly configured (``'selected'``); no EXTERNAL rows
-    means it inherits every connected app (``'all'``).
-    """
-    all_rows = (
-        db.query(AgentAppAssignment)
-        .filter(AgentAppAssignment.agent_id == agent.id)
-        .all()
-    )
-    has_external = any(
-        getattr(a, "app_type", "EXTERNAL") == "EXTERNAL" and str(getattr(a, "app_name", "") or "").strip()
-        for a in all_rows
-    )
-    mode = "selected" if has_external else "all"
-    assignments = [a for a in all_rows if getattr(a, "is_active", True)]
-    if not assignments:
-        return [], mode
-    app_names = [a.app_name.upper() for a in assignments if a.app_name]
-    cache = {
-        a.app_name: a
-        for a in db.query(ComposioAppCache).filter(ComposioAppCache.app_name.in_(app_names)).all()
-    }
-    tools = []
-    for assignment in assignments:
-        app_name = (assignment.app_name or "").upper()
-        cached = cache.get(app_name)
-        tools.append({
-            "id": cached.id if cached else None,
-            "assignment_id": assignment.id,
-            "name": app_name,
-            "description": (cached.description if cached else "") or "",
-            "provider": "Composio" if cached else None,
-            "category": ((cached.categories or [None])[0] if cached else None),
-            "icon": cached.logo_url if cached else None,
-            "permissions": {},
-            "configuration": assignment.config or {},
-            "assigned_at": assignment.assigned_at,
-            "connected": app_name in connected,
-        })
-    return tools, mode
-
-
 def _build_agent_tools_list(agent: Agent, db: Session, connected: AbstractSet[str]) -> List[Dict[str, Any]]:
-    """Back-compat helper returning only the active tools list."""
-    tools, _ = _build_agent_tools_and_mode(agent, db, connected)
+    """The agent's active tools (``connected``: the apps the caller's workspace has connected)."""
+    tools, _ = tools_and_mode(agent.id, read_agent_apps(db, [agent.id]), connected)
     return tools
 
 
@@ -375,12 +327,17 @@ def _configuration_without_tags(agent: Agent) -> Dict[str, Any]:
 
 
 def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[str],
-                          tasks_completed: Optional[int] = None) -> AgentResponse:
-    """Build agent response with skills, tools, and plugins (``connected``: see ``_build_agent_tools_list``)"""
+                          tasks_completed: Optional[int] = None, apps: Optional[AgentApps] = None,
+                          with_session_gaps: bool = True) -> AgentResponse:
+    """Build agent response with skills, tools, and plugins (``connected``: see ``_build_agent_tools_list``).
+
+    ``apps``: the listed agents' apps when the caller has read them for all of them; read here otherwise.
+    ``with_session_gaps=False`` leaves ``session_tool_gaps`` null, for a caller that did not load the skills'
+    instructions or works the gaps out itself."""
     # PRD-15: Debug logging for model_config
     logger.debug(f"Agent {agent.id} model_config: {getattr(agent, 'model_config', None)}")
 
-    tools, mode = _build_agent_tools_and_mode(agent, db, connected)
+    tools, mode = tools_and_mode(agent.id, apps or read_agent_apps(db, [agent.id]), connected)
     plugins = _build_agent_plugins_list(agent, db)
 
     configuration = _configuration_without_tags(agent)
@@ -425,7 +382,7 @@ def _build_agent_response(agent: Agent, db: Session, *, connected: AbstractSet[s
         # PRD-67: System agent fields
         is_system_agent=getattr(agent, 'is_system_agent', False) or False,
         slug=getattr(agent, 'slug', None),
-        session_tool_gaps=_session_tool_gaps(agent),
+        session_tool_gaps=_session_tool_gaps(agent) if with_session_gaps else None,
         required_role=getattr(agent, 'required_role', None),
         marketplace_category=getattr(agent, 'marketplace_category', None),
 )
@@ -810,7 +767,7 @@ def list_agents(
 
         query = (
             db.query(Agent)
-            .options(joinedload(Agent.skills), subqueryload(Agent.assigned_plugins))
+            .options(*roster_row())
             .filter(scope_filter)
             .filter(Agent.agent_type != "ephemeral")  # defensive: keep any legacy ephemeral clone rows out of the roster (their creator was retired, no new ones are made)
         )
@@ -826,15 +783,18 @@ def list_agents(
 
         query = _list_agents_filtered(query, status, agent_type, search)
 
-        # Deduplicate by id (system agents with workspace_id=NULL won't overlap,
-        # but guard against edge cases) and apply pagination
-        query = query.distinct(Agent.id)
-        agents = query.offset(skip).limit(limit).all()
+        # Oldest first, so the pages never overlap
+        agents = query.order_by(Agent.id).offset(skip).limit(limit).all()
 
-        completed = completed_task_counts(db, [a.id for a in agents])
-        connected = active_app_names(db, ctx.workspace_id)  # once per list (PRD-286), never per agent
+        # Each of these is read once for the whole list, never per agent.
+        agent_ids = [a.id for a in agents]
+        completed = completed_task_counts(db, agent_ids)
+        connected = active_app_names(db, ctx.workspace_id)
+        apps = read_agent_apps(db, agent_ids)
+        # session_tool_gaps is the single agent read's to answer: it takes every skill's full text.
         return [
-            _build_agent_response(agent, db, tasks_completed=completed.get(agent.id, 0), connected=connected)
+            _build_agent_response(agent, db, tasks_completed=completed.get(agent.id, 0), connected=connected,
+                                  apps=apps, with_session_gaps=False)
             for agent in agents
         ]
         
@@ -899,7 +859,8 @@ async def get_agent(agent_id: int, groups: Optional[str] = Query(None), ctx: Req
         )
         if not agent:
             raise HTTPException(status_code=404, detail="Agent not found")
-        built = _build_agent_response(agent, db, connected=active_app_names(db, ctx.workspace_id))
+        built = _build_agent_response(agent, db, connected=active_app_names(db, ctx.workspace_id),
+                                      with_session_gaps=False)  # agent_detail adds them, for the previewed groups
         return await agent_detail(built, agent, db, preview, _session_tool_gaps(agent, preview))
     except HTTPException:
         raise

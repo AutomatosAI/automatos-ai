@@ -12,19 +12,62 @@ NO web search - keep it within platform knowledge bases.
 Uses ToolResultFormatter for consistent result formatting across all tools.
 """
 
+import asyncio
 import functools
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from modules.rag import RAGService
 from modules.codegraph import CodeGraphService
 from config import config
+from services.contested_facts import PLACE_KEY
 from services.past_work_schemas import chat_search_takes_a_scope  # F305 (night 9)
 from services.deliverable_tag_schemas import chat_document_takes_tags  # 7 Oct
 
 logger = logging.getLogger(__name__)
+
+# The two names of the document search.
+_DOCUMENT_SEARCH_TOOLS = ("search_knowledge", "semantic_search")
+
+_DOCUMENT_NAMES_SQL = text(
+    "SELECT id, filename, file_path, source_type FROM documents "
+    "WHERE id = ANY(:ids) AND workspace_id = CAST(:workspace_id AS uuid)"
+)
+# Only the relationships between the symbols found: ranking uses no other.
+_RELATIONSHIPS_BETWEEN_SQL = text("""
+    SELECT from_symbol_id, to_symbol_id, relationship_type
+    FROM codegraph_relationships
+    WHERE project_id = :pid AND relationship_type != 'external_reference'
+      AND from_symbol_id = ANY(:ids) AND to_symbol_id = ANY(:ids)
+""")
+
+
+def _document_id(chunk: Dict[str, Any]) -> Optional[int]:
+    """The id of the ``documents`` row a passage came from (S3 Vectors calls it
+    ``external_file_id``), or None when it names none."""
+    metadata = chunk.get("metadata") or {}
+    doc_id = chunk.get("document_id") or metadata.get("external_file_id") or metadata.get("document_id")
+    try:
+        return int(doc_id) if doc_id else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _as_result(place: int, chunk: Dict[str, Any], documents: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
+    """A passage as ``ToolResultFormatter.format_documents`` reads it, under its document's real
+    name: S3 Vectors stores the temporary one the file was read from. Its metadata says its
+    place in the search's order, which ``similarity`` does not show once passages are reranked."""
+    doc_id = _document_id(chunk)
+    return {
+        "content": chunk.get("content", ""),
+        "source": documents.get(doc_id, {}).get("filename") or chunk.get("source_file", "knowledge-base"),
+        "document_id": doc_id,
+        "similarity": float(chunk.get("similarity", 0.0)),
+        "metadata": {**(chunk.get("metadata") or {}), PLACE_KEY: place},
+    }
 
 
 def _routes_generate_document(execute_tool: Callable[..., Awaitable[Dict[str, Any]]]):
@@ -55,27 +98,101 @@ class AgentPlatformTools:
     
     def __init__(self, db_session: Session):
         self.db = db_session
-        self.rag_service = RAGService()  # auto-detects S3 vs pgvector from config
-        # RAG config (min_similarity etc.) from modules.rag (DB-backed)
-        try:
-            from modules.rag.config import RAGModuleConfig
-            self.rag_config = RAGModuleConfig()
-        except Exception:
-            self.rag_config = None
-        # CodeGraphService uses centralized embedding manager
-        self.code_graph = CodeGraphService(db_session)
         self.logger = logger
-    
-    def _resolve_workspace_id(self, agent_id: int) -> Optional[str]:
-        """Resolve workspace_id from an agent ID."""
+
+    @functools.cached_property
+    def rag_service(self) -> RAGService:
+        """Built on the first document search: most turns that hold these tools make none."""
+        return RAGService()
+
+    @functools.cached_property
+    def code_graph(self) -> CodeGraphService:
+        """Built on the first question about code."""
+        return CodeGraphService(self.db)
+
+    def _agent_scope(self, agent_id: int) -> Tuple[Optional[str], Optional[str]]:
+        """The agent's workspace and team. (None, None) when they cannot be read: a search
+        without a workspace finds nothing."""
+        from core.models import Agent as AgentModel
+
         try:
-            from core.models import Agent as AgentModel
-            agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
-            if agent_row and getattr(agent_row, "workspace_id", None):
-                return str(agent_row.workspace_id)
-        except Exception:
-            pass
-        return None
+            agent = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
+        except Exception:  # noqa: BLE001 — logged; the search then finds nothing
+            self.logger.exception("The workspace of agent %s could not be read", agent_id)
+            return None, None
+        workspace_id = getattr(agent, "workspace_id", None)
+        return (str(workspace_id) if workspace_id else None), getattr(agent, "team", None)
+
+    def _document_names(self, chunks: List[Dict[str, Any]], workspace_id: Optional[str]) -> Dict[int, Dict[str, Any]]:
+        """``{document id: its filename and source type}`` for the documents the passages came from."""
+        ids = sorted({doc_id for doc_id in map(_document_id, chunks) if doc_id is not None})
+        if not ids:
+            return {}
+        try:
+            rows = self.db.execute(_DOCUMENT_NAMES_SQL, {"ids": ids, "workspace_id": workspace_id}).fetchall()
+        except Exception:  # noqa: BLE001 — logged; the passages keep the names they carry
+            self.logger.exception("The names of the documents found could not be read")
+            return {}
+        return {row[0]: {"filename": row[1], "source_type": row[3]} for row in rows}
+
+    async def _note_payoff(self, workspace_id: Optional[str], documents: Dict[int, Dict[str, Any]]) -> None:
+        """F188 (night 6): the owner's own documents answering is onboarding's payoff; a
+        workspace at boom moves on (its own session, off the loop)."""
+        from core.security.surface import widget_turn
+
+        if not workspace_id or widget_turn():
+            return
+        if any(document["source_type"] != "agent_output" for document in documents.values()):
+            from services.onboarding_state import note_payoff
+
+            await asyncio.to_thread(note_payoff, workspace_id, "its own documents answered a question")
+
+    async def _search_documents(self, tool_name: str, parameters: Dict[str, Any], agent_id: int) -> Dict[str, Any]:
+        """search_knowledge and semantic_search: the passages the agent's workspace and team may read."""
+        from core.team_access import retrieval_team
+        from modules.tools.formatting.result_formatter import ToolResultFormatter
+
+        limit = parameters.get("limit", 5)
+        workspace_id, agent_team = self._agent_scope(agent_id)
+        found = await self.rag_service.retrieve_context(
+            query=parameters.get("query", ""),
+            top_k=limit,
+            workspace_id=workspace_id,
+            team=retrieval_team(agent_team),  # F155: a widget key's lock wins
+        )
+        documents = self._document_names(found.chunks, workspace_id)
+        if tool_name == "search_knowledge":
+            await self._note_payoff(workspace_id, documents)
+        formatted = ToolResultFormatter.format_documents(
+            [_as_result(place, chunk, documents) for place, chunk in enumerate(found.chunks[:limit])])
+        self.logger.debug("%s returned %d results", tool_name, len(formatted))
+        # Nothing found is still a success.
+        return ToolResultFormatter.standardize_result({"success": True, "results": formatted}, tool_name)
+
+    def _by_importance(self, results: List[Dict[str, Any]], project_name: str,
+                       workspace_id: Optional[str]) -> List[Dict[str, Any]]:
+        """PRD-62: the symbols found, the structurally important ones first (PageRank over the
+        relationships between them). As they were found when the ranking fails."""
+        try:
+            from modules.codegraph.ranking import PageRankRanker
+
+            project = self.db.execute(
+                text("SELECT id FROM codegraph_projects WHERE name = :n AND workspace_id = :w"),
+                {"n": project_name, "w": workspace_id},
+            ).fetchone()
+            if not project:
+                return results
+            ids = [symbol["id"] for symbol in results if symbol.get("id") is not None]
+            rows = self.db.execute(_RELATIONSHIPS_BETWEEN_SQL, {"pid": project.id, "ids": ids}).fetchall() if ids else []
+            relationships = [
+                {"from_symbol_id": row.from_symbol_id, "to_symbol_id": row.to_symbol_id,
+                 "relationship_type": row.relationship_type}
+                for row in rows
+            ]
+            return PageRankRanker().rank_symbols(results, relationships, token_budget=2048)
+        except Exception:  # noqa: BLE001 — logged; the search's own order stands
+            self.logger.exception("Ranking the symbols found by importance failed; their order stands")
+            return results
 
     @chat_search_takes_a_scope  # F305: search_knowledge's scope 'past_work'
     @chat_document_takes_tags  # 7 Oct: generate_document's tags for its Deliverable
@@ -292,228 +409,12 @@ class AgentPlatformTools:
         from modules.tools.formatting.result_formatter import ToolResultFormatter
 
         self.logger.info(f"🔧 Agent {agent_id} calling tool: {tool_name}")
-        self.logger.info(f"  Parameters: {parameters}")
+        self.logger.debug(f"  Parameters: {parameters}")
         
         try:
-            from core.team_access import retrieval_team
+            if tool_name in _DOCUMENT_SEARCH_TOOLS:
+                return await self._search_documents(tool_name, parameters, agent_id)
 
-            if tool_name == "search_knowledge":
-                query = parameters.get("query", "")
-                limit = parameters.get("limit", 5)
-
-                self.logger.info(f"  🔍 Searching knowledge base: '{query}' (limit: {limit})")
-
-                # Resolve workspace_id and team for multi-tenant isolation
-                workspace_id = None
-                agent_team = None
-                try:
-                    from core.models import Agent as AgentModel
-                    agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
-                    if agent_row:
-                        if getattr(agent_row, "workspace_id", None):
-                            workspace_id = str(agent_row.workspace_id)
-                        # PRD-124: Resolve agent team for document scoping
-                        agent_team = getattr(agent_row, "team", None)
-                except Exception:
-                    workspace_id = None
-
-                # Call RAG service retrieve_context method
-                min_similarity = 0.65
-                try:
-                    if self.rag_config is not None:
-                        min_similarity = float(self.rag_config.retrieval.min_similarity)
-                except Exception:
-                    pass
-
-                rag_result = await self.rag_service.retrieve_context(
-                    query=query,
-                    top_k=limit,
-                    min_similarity=min_similarity,
-                    workspace_id=workspace_id,
-                    team=retrieval_team(agent_team),  # F155: a widget key's lock wins
-                )
-                
-                # RAGResult has .chunks (list of dicts with content, source_file, similarity)
-                chunks = rag_result.chunks if hasattr(rag_result, 'chunks') else []
-                self.logger.info(f"  📊 RAG returned {len(chunks)} results")
-
-                # Look up real document names from PostgreSQL using document_ids
-                # S3 Vectors stores temp filenames — the real names are in the documents table
-                # external_file_id in S3 Vectors = PostgreSQL documents.id
-                doc_name_cache = {}
-                doc_ids = set()
-                for chunk in chunks:
-                    doc_id = (
-                        chunk.get("document_id")
-                        or chunk.get("metadata", {}).get("external_file_id")
-                        or chunk.get("metadata", {}).get("document_id")
-                    )
-                    if doc_id:
-                        try:
-                            doc_ids.add(int(doc_id))
-                        except (ValueError, TypeError):
-                            pass
-
-                self.logger.info(f"  📋 Document IDs from chunks: {doc_ids}")
-                if doc_ids:
-                    try:
-                        from sqlalchemy import text as _text
-                        rows = self.db.execute(
-                            _text("SELECT id, filename, file_path, source_type FROM documents WHERE id = ANY(:ids)"),
-                            {"ids": list(doc_ids)},
-                        ).fetchall()
-                        for row in rows:
-                            doc_name_cache[row[0]] = {"filename": row[1], "file_path": row[2], "source_type": row[3]}
-                    except Exception as e:
-                        self.logger.warning(f"  ⚠️ Failed to look up document names: {e}")
-
-                # F188 (night 6): the owner's own documents answering is onboarding's
-                # payoff; a workspace at boom moves on (its own session, off the loop).
-                from core.security.surface import widget_turn
-
-                if workspace_id and not widget_turn() and any(
-                        info.get("source_type") != "agent_output" for info in doc_name_cache.values()):
-                    import asyncio
-
-                    from services.onboarding_state import note_payoff
-
-                    await asyncio.to_thread(note_payoff, workspace_id, "its own documents answered a question")
-
-                # Convert chunks to raw dicts — include document_id and real filename
-                raw_results = []
-                for chunk in chunks[:limit]:
-                    doc_id = (
-                        chunk.get("document_id")
-                        or chunk.get("metadata", {}).get("external_file_id")
-                        or chunk.get("metadata", {}).get("document_id")
-                    )
-                    try:
-                        doc_id = int(doc_id) if doc_id else None
-                    except (ValueError, TypeError):
-                        doc_id = None
-                    doc_info = doc_name_cache.get(doc_id, {})
-                    real_filename = doc_info.get("filename") or chunk.get("source_file", "knowledge-base")
-
-                    raw_results.append({
-                        "content": chunk.get("content", ""),
-                        "source": real_filename,
-                        "document_id": doc_id,
-                        "similarity": float(chunk.get("similarity", 0.0)),
-                        "metadata": chunk.get("metadata", {}),
-                    })
-
-                # Use unified formatter
-                formatted = ToolResultFormatter.format_documents(raw_results)
-
-                self.logger.info(f"  ✅ Returning {len(formatted)} formatted results")
-                if formatted:
-                    self.logger.info(f"  📄 Sample: {formatted[0].get('excerpt', '')[:100]}...")
-
-                # Return standardized format (empty results are still success)
-                return ToolResultFormatter.standardize_result(
-                    {"success": True, "results": formatted},
-                    tool_name
-                )
-            
-            elif tool_name == "semantic_search":
-                # Use RAG service for semantic search as well
-                query = parameters.get("query", "")
-                limit = parameters.get("limit", 5)
-
-                self.logger.info(f"  🔍 Semantic search via RAG: '{query}'")
-
-                # Resolve workspace_id and team for multi-tenant isolation
-                workspace_id = None
-                agent_team = None
-                try:
-                    from core.models import Agent as AgentModel
-                    agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
-                    if agent_row:
-                        if getattr(agent_row, "workspace_id", None):
-                            workspace_id = str(agent_row.workspace_id)
-                        # PRD-124: Resolve agent team for document scoping
-                        agent_team = getattr(agent_row, "team", None)
-                except Exception:
-                    workspace_id = None
-
-                min_similarity = 0.65
-                try:
-                    if self.rag_config is not None:
-                        min_similarity = float(self.rag_config.retrieval.min_similarity)
-                except Exception:
-                    pass
-
-                rag_result = await self.rag_service.retrieve_context(
-                    query=query,
-                    top_k=limit,
-                    min_similarity=min_similarity,
-                    workspace_id=workspace_id,
-                    team=retrieval_team(agent_team),  # F155: a widget key's lock wins
-                )
-                
-                # RAGResult has .chunks (list of dicts with content, source_file, similarity)
-                chunks = rag_result.chunks if hasattr(rag_result, 'chunks') else []
-
-                # Look up real document names (same pattern as search_knowledge)
-                doc_name_cache = {}
-                doc_ids = set()
-                for chunk in chunks:
-                    doc_id = (
-                        chunk.get("document_id")
-                        or chunk.get("metadata", {}).get("external_file_id")
-                        or chunk.get("metadata", {}).get("document_id")
-                    )
-                    if doc_id:
-                        try:
-                            doc_ids.add(int(doc_id))
-                        except (ValueError, TypeError):
-                            pass
-
-                self.logger.info(f"  📋 Document IDs from chunks: {doc_ids}")
-                if doc_ids:
-                    try:
-                        from sqlalchemy import text as _text
-                        rows = self.db.execute(
-                            _text("SELECT id, filename, file_path FROM documents WHERE id = ANY(:ids)"),
-                            {"ids": list(doc_ids)},
-                        ).fetchall()
-                        for row in rows:
-                            doc_name_cache[row[0]] = {"filename": row[1], "file_path": row[2]}
-                    except Exception as e:
-                        self.logger.warning(f"  ⚠️ Failed to look up document names: {e}")
-
-                # Convert to raw format — include document_id and real filename
-                raw_results = []
-                for chunk in chunks[:limit]:
-                    doc_id = (
-                        chunk.get("document_id")
-                        or chunk.get("metadata", {}).get("external_file_id")
-                        or chunk.get("metadata", {}).get("document_id")
-                    )
-                    try:
-                        doc_id = int(doc_id) if doc_id else None
-                    except (ValueError, TypeError):
-                        doc_id = None
-                    doc_info = doc_name_cache.get(doc_id, {})
-                    real_filename = doc_info.get("filename") or chunk.get("source_file", "knowledge-base")
-
-                    raw_results.append({
-                        "content": chunk.get("content", ""),
-                        "source": real_filename,
-                        "document_id": doc_id,
-                        "similarity": float(chunk.get("similarity", 0.0)),
-                        "metadata": chunk.get("metadata", {}),
-                    })
-                
-                # Use unified formatter
-                formatted = ToolResultFormatter.format_documents(raw_results)
-                
-                self.logger.info(f"  ✅ Found {len(formatted)} semantic results")
-                return ToolResultFormatter.standardize_result(
-                    {"success": True, "results": formatted},
-                    tool_name
-                )
-            
             elif tool_name == "search_codebase":
                 query = parameters.get("query", "")
                 file_type = parameters.get("file_type")
@@ -527,22 +428,14 @@ class AgentPlatformTools:
                 fetch_limit = max(limit, 20)
 
                 # Resolve workspace_id from agent (CodeGraph projects are workspace-scoped)
-                workspace_id = None
-                try:
-                    from core.models import Agent as AgentModel
-                    agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
-                    if agent_row and getattr(agent_row, "workspace_id", None):
-                        workspace_id = str(agent_row.workspace_id)
-                except Exception:
-                    workspace_id = None
+                workspace_id, _team = self._agent_scope(agent_id)
 
                 # If project_name not provided, pick the most recently indexed project, an active one first: one
                 # being indexed again, or whose last run failed, still has its map
                 if not project_name and workspace_id:
                     try:
-                        from sqlalchemy import text as _text
                         row = self.db.execute(
-                            _text(
+                            text(
                                 """
                                 SELECT name
                                 FROM codegraph_projects
@@ -620,36 +513,7 @@ class AgentPlatformTools:
                         tool_name
                     )
                 
-                # PRD-62: Apply PageRank ranking for structurally important results
-                try:
-                    from modules.codegraph.ranking import PageRankRanker
-                    from sqlalchemy import text as sa_text
-
-                    # Fetch relationships for the project to build the graph
-                    proj_row = self.db.execute(
-                        sa_text("SELECT id FROM codegraph_projects WHERE name = :n AND workspace_id = :w"),
-                        {"n": project_name, "w": workspace_id}
-                    ).fetchone()
-
-                    if proj_row:
-                        rels = self.db.execute(
-                            sa_text("""
-                                SELECT from_symbol_id, to_symbol_id, relationship_type
-                                FROM codegraph_relationships
-                                WHERE project_id = :pid AND relationship_type != 'external_reference'
-                            """),
-                            {"pid": proj_row.id}
-                        ).fetchall()
-                        rel_dicts = [
-                            {"from_symbol_id": r.from_symbol_id, "to_symbol_id": r.to_symbol_id,
-                             "relationship_type": r.relationship_type}
-                            for r in rels
-                        ]
-                        ranker = PageRankRanker()
-                        results = ranker.rank_symbols(results, rel_dicts, token_budget=2048)
-                        self.logger.info(f"  PageRank ranked {len(results)} results")
-                except Exception as e:
-                    self.logger.debug(f"  PageRank ranking skipped: {e}")
+                results = self._by_importance(results, project_name, workspace_id)
 
                 # Convert to raw format for formatter. No content-length filter:
                 # the old <50-char gate hid short symbols (one-liners, signatures)
@@ -685,7 +549,7 @@ class AgentPlatformTools:
                 depth = min(parameters.get("depth", 2), 5)
                 direction = parameters.get("direction", "both")
 
-                workspace_id = self._resolve_workspace_id(agent_id)
+                workspace_id, _team = self._agent_scope(agent_id)
                 self.logger.info(f"  Getting call graph for '{symbol}' in '{project_name}'")
                 try:
                     result = await self.code_graph.get_call_graph(
@@ -707,11 +571,10 @@ class AgentPlatformTools:
                 project_name = parameters.get("project_name", "")
                 focus_path = parameters.get("focus_path")
 
-                workspace_id = self._resolve_workspace_id(agent_id)
+                workspace_id, _team = self._agent_scope(agent_id)
                 self.logger.info(f"  Analyzing architecture of '{project_name}'")
                 try:
                     # Look up project ID from name
-                    from sqlalchemy import text
                     row = self.db.execute(
                         text("SELECT id FROM codegraph_projects WHERE name = :n AND workspace_id = :w"),
                         {"n": project_name, "w": workspace_id}
@@ -738,10 +601,9 @@ class AgentPlatformTools:
                 project_name = parameters.get("project_name", "")
                 direction = parameters.get("direction", "both")
 
-                workspace_id = self._resolve_workspace_id(agent_id)
+                workspace_id, _team = self._agent_scope(agent_id)
                 self.logger.info(f"  Finding dependencies for '{symbol}' in '{project_name}'")
                 try:
-                    from sqlalchemy import text
                     row = self.db.execute(
                         text("SELECT id FROM codegraph_projects WHERE name = :n AND workspace_id = :w"),
                         {"n": project_name, "w": workspace_id}
@@ -777,113 +639,3 @@ class AgentPlatformTools:
                 {"success": False, "error": str(e)},
                 tool_name
             )
-    
-    def format_tool_results_for_prompt(
-        self,
-        tool_results: List[Dict[str, Any]]
-    ) -> str:
-        """
-        Format tool results into a context section for agent prompt.
-        Uses ToolResultFormatter for consistent formatting.
-        
-        Args:
-            tool_results: Results from tool executions
-            
-        Returns:
-            Formatted context string
-        """
-        if not tool_results:
-            return ""
-
-        # Lazy import to avoid circular dependency at module import time
-        from modules.tools.formatting.result_formatter import ToolResultFormatter
-        
-        context_parts = ["## Research Results from Your Tool Calls:", ""]
-        
-        for idx, result in enumerate(tool_results, 1):
-            tool_name = result.get("metadata", {}).get("tool") or result.get("tool", "Unknown")
-            
-            if not result.get("success"):
-                context_parts.append(f"### Tool Call {idx}: {tool_name} - FAILED")
-                context_parts.append(f"Error: {result.get('error', 'Unknown error')}")
-                context_parts.append("")
-                continue
-            
-            # Use unified formatter for LLM context
-            llm_context = ToolResultFormatter.format_for_llm(result, tool_name, max_chars=1500)
-            context_parts.append(f"### Tool Call {idx}:")
-            context_parts.append(llm_context)
-            context_parts.append("")
-        
-        context_parts.append("---")
-        context_parts.append("")
-        
-        return "\n".join(context_parts)
-    
-    def create_tool_enabled_prompt(
-        self,
-        base_task: str,
-        initial_context: Optional[str] = None
-    ) -> str:
-        """
-        Create a prompt that enables tool use for research.
-        
-        Args:
-            base_task: The task description
-            initial_context: Optional initial context from RAG
-            
-        Returns:
-            Tool-enabled prompt
-        """
-        
-        tools = self.get_available_tools()
-        
-        prompt_parts = [
-            f"# Task: {base_task}",
-            "",
-            "## Available Research Tools:",
-            "",
-            "You have access to these platform tools to help you research:",
-            ""
-        ]
-        
-        for tool in tools:
-            prompt_parts.append(f"### `{tool['name']}`")
-            prompt_parts.append(f"{tool['description']}")
-            prompt_parts.append(f"Parameters: {', '.join(tool['parameters']['properties'].keys())}")
-            prompt_parts.append("")
-        
-        prompt_parts.extend([
-            "## How to Use Tools:",
-            "",
-            "Call tools using this JSON format:",
-            '```',
-            '{"action": "search_knowledge", "params": {"query": "your search query"}}',
-            '```',
-            "",
-            "You can call multiple tools to gather comprehensive information.",
-            ""
-        ])
-        
-        if initial_context:
-            prompt_parts.extend([
-                "## Initial Context Provided:",
-                "",
-                initial_context,
-                "",
-                "Use the tools above to find additional information if needed.",
-                ""
-            ])
-        
-        prompt_parts.extend([
-            "## Instructions:",
-            "1. If you need more information, call the research tools",
-            "2. Use the results to provide accurate, detailed responses",
-            "3. Cite your sources (which tool and what you found)",
-            "4. Do NOT say 'I don't have information' - use the tools to find it!",
-            "",
-            "Begin working on the task now."
-        ])
-        
-        return "\n".join(prompt_parts)
-

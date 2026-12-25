@@ -12,8 +12,10 @@ uvicorn 0.24 awaits the lifespan's start-up before it listens, so ``/health`` an
 * board dispatch keeps its place: after Phase 2, before READY;
 * only the boot leader (the worker whose core phase returned seeds) embeds the agents;
 * a shutdown during the background boot cancels it;
-* the shutdown stops board dispatch, whose loop re-raises the cancel, and still stops
-  what comes after it (the dashboard services).
+* the shutdown stops the job worker once the background boot, which starts it, has ended,
+  and board dispatch before it, so no ticket is claimed while running jobs are waited for;
+* the shutdown stops board dispatch, whose loop re-raises the cancel, and still does
+  what comes after it: the tool signals still queued are written, within a bound.
 
 The starters pass itself (``main._run_starters``) is held in test_prd262_seed_stages.py.
 
@@ -33,6 +35,7 @@ from core.seeds.leader_stage import LeaderSeeds
 
 CORE_STAGES = ["database_init", "semantic_embeddings", "trust_gate"]
 BACKGROUND_STAGES = ["seed_system_data", "tool_sync", "scheduler_init", "ready"]
+SHUTDOWN = [("job worker stopped", True), "watchdog stopped", "tool signals written"]
 SEEDS = LeaderSeeds(fingerprint="f" * 64, ran=True, clean=True)
 WAIT_S = 5
 
@@ -62,7 +65,9 @@ class _Boot:
         monkeypatch.setattr(main, "_run_starters", self._starters)
         monkeypatch.setattr(main, "_bootstrap_composio_catalog", self._catalog)
         monkeypatch.setattr(main, "_boot_phase_2_extensions", self._phase_2)
-        monkeypatch.setattr(main, "shutdown_dashboard", self._shutdown_dashboard)
+        monkeypatch.setattr(main, "stop_job_worker", self._stop_job_worker)
+        monkeypatch.setattr("modules.tools.discovery.signal_recorder.get_tool_signal_recorder",
+                            lambda: SimpleNamespace(stop=self._write_signals))
         # PRD-278 US-502: the embedding size check reads settings; stubbed, as every step is.
         monkeypatch.setattr("core.llm.embedding_sizes.verify_embedding_sizes", self._sizes)
         # PRD-282 US-201: /health/ready also needs the database check, answered here.
@@ -116,8 +121,14 @@ class _Boot:
             raise self._dispatch_error
         await stop_event.wait()
 
-    async def _shutdown_dashboard(self, app):
-        self.calls.append("dashboard shut down")
+    async def _stop_job_worker(self, app):
+        """Records whether the background boot, which starts the worker, had ended by then."""
+        self.calls.append(("job worker stopped", app.state.background_boot.done()))
+        dispatch = getattr(app.state, "board_dispatch_task", None)
+        self.claiming_while_jobs_end = dispatch is not None and not dispatch.done()
+
+    async def _write_signals(self):
+        self.calls.append("tool signals written")
 
     async def ready_probe(self):
         """``/health/ready`` through its handler: the status code and body."""
@@ -158,7 +169,7 @@ def test_the_lifespan_yields_after_the_core_and_ready_waits_for_the_background_b
     assert report.ready_at is not None and report.failed_stages == []
     assert boot.calls[:3] == ["core", ("semantic", True), "trust gate"]
     assert boot.calls[3:6] == [("starters", SEEDS), "catalog", "phase 2"]
-    assert boot.calls[-2:] == ["watchdog stopped", "dashboard shut down"]
+    assert boot.calls[-3:] == SHUTDOWN
 
 
 def test_a_failed_background_stage_still_ends_in_ready_and_shows_in_the_report(monkeypatch):
@@ -236,7 +247,8 @@ def test_the_shutdown_stops_board_dispatch_and_then_the_rest(monkeypatch):
     task = asyncio.run(scenario())
 
     assert task.cancelled()
-    assert boot.calls[-2:] == ["watchdog stopped", "dashboard shut down"]
+    assert boot.claiming_while_jobs_end is False  # no ticket is claimed while the running jobs are waited for
+    assert boot.calls[-3:] == SHUTDOWN
 
 
 def test_a_dispatch_loop_that_had_failed_is_logged_and_the_shutdown_goes_on(monkeypatch, caplog):
@@ -254,7 +266,7 @@ def test_a_dispatch_loop_that_had_failed_is_logged_and_the_shutdown_goes_on(monk
 
     failed = [record for record in caplog.records if "Board dispatch loop had failed" in record.getMessage()]
     assert failed and "lease table gone" in str(failed[0].exc_info[1])
-    assert boot.calls[-1] == "dashboard shut down"
+    assert boot.calls[-1] == "tool signals written"
 
 
 def test_a_worker_that_did_not_lead_neither_embeds_the_agents_nor_runs_the_starters(monkeypatch):
@@ -286,10 +298,81 @@ def test_a_shutdown_during_the_background_boot_cancels_it(monkeypatch):
 
     assert task.cancelled() and ready is False
     assert "phase 2" not in boot.calls
-    assert boot.calls[-2:] == ["watchdog stopped", "dashboard shut down"]
+    assert boot.calls[-3:] == SHUTDOWN
 
 
 # --------------------------------------------------------------------------- the pieces
+
+
+def test_the_shutdown_writes_the_tool_signals_still_queued(monkeypatch):
+    import main
+    from modules.tools.discovery import signal_recorder
+
+    recorder, written = signal_recorder.ToolSignalRecorder(), []
+
+    async def flush(batch):
+        written.extend(batch)
+
+    monkeypatch.setattr(recorder, "_enabled", lambda: True)
+    monkeypatch.setattr(recorder, "_flush", flush)
+    monkeypatch.setattr(signal_recorder, "get_tool_signal_recorder", lambda: recorder)
+    signal = signal_recorder.ToolSignal(action_name="platform_create_task", success=True)
+
+    async def scenario():
+        recorder.record(signal)
+        await main._stop_tool_signal_recorder()
+
+    asyncio.run(scenario())
+
+    assert written == [signal]
+
+
+@pytest.mark.parametrize("ending, logged", [("hangs", "did not stop in time"), ("fails", "did not stop cleanly")])
+def test_a_tool_signal_recorder_that_hangs_or_fails_does_not_hold_the_shutdown(monkeypatch, caplog, ending, logged):
+    import main
+
+    async def stop():
+        if ending == "fails":
+            raise RuntimeError("the write broke")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main, "TOOL_SIGNAL_STOP_SECONDS", 0.05)
+    monkeypatch.setattr("modules.tools.discovery.signal_recorder.get_tool_signal_recorder",
+                        lambda: SimpleNamespace(stop=stop))
+
+    with caplog.at_level("WARNING", logger="main"):
+        asyncio.run(asyncio.wait_for(main._stop_tool_signal_recorder(), WAIT_S))
+
+    assert any(logged in record.getMessage() for record in caplog.records)
+
+
+def test_phase_2_leaves_the_extensions_healthy_once_channels_are_connected(monkeypatch):
+    """/health reads "extensions" from these flags, dashboard_initialized among them."""
+    from dataclasses import replace
+
+    import main
+
+    async def leadership():
+        return None
+
+    monkeypatch.setattr("services.scheduler_boot.start_scheduler_leadership", leadership)
+    monkeypatch.setattr("services.dashboards.telemetry.ticker.get_dashboard_telemetry_scheduler",
+                        lambda: SimpleNamespace(start=lambda: None))
+
+    result = asyncio.run(main._boot_phase_2_extensions(FastAPI()))
+
+    assert result.as_dict()["dashboard_initialized"] is True
+    assert replace(result, channels_connected=True).all_healthy
+
+
+def test_the_analytics_overview_is_registered_once():
+    from fastapi.routing import iter_route_contexts
+
+    import main
+
+    served = [route.path for route in iter_route_contexts(main.app.routes)]
+
+    assert served.count("/api/analytics/dashboard/overview") == 1
 
 
 @pytest.mark.parametrize("leader,embedded", [(True, True), (False, False)])

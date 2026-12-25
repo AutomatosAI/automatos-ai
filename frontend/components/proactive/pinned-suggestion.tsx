@@ -37,13 +37,7 @@ function NewestSuggestion({ owner }: { readonly owner: string }) {
   const newest = newestFor(withKept(data ?? NO_SUGGESTIONS, kept), owner)
   const pinnedId = newest?.id ?? null
   useEffect(() => (pinnedId === null ? undefined : markSuggestionPinned(pinnedId)), [pinnedId])
-  if (newest === null) return null
-  const opened = openedId === newest.id
-
-  const open = () => {
-    setOpenedId(newest.id)
-    holder.current?.focus()
-  }
+  const opened = newest !== null && openedId === newest.id
   useEffect(() => {
     const el = holder.current
     if (!el || !opened) return
@@ -55,6 +49,12 @@ function NewestSuggestion({ owner }: { readonly owner: string }) {
     el.addEventListener('keydown', onKeyDown)
     return () => el.removeEventListener('keydown', onKeyDown)
   }, [opened])
+  if (newest === null) return null
+
+  const open = () => {
+    setOpenedId(newest.id)
+    holder.current?.focus()
+  }
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (opened && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpenedId(null)
   }

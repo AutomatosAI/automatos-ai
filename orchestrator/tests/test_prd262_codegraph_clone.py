@@ -9,7 +9,8 @@ need no network:
 
 - the code graph: ``CodeGraphService._clone_github_repo`` (GitPython, then the git CLI),
   one commit deep on a branch, and a failed clone that leaves no directory behind;
-- the skill loader: ``SkillLoader._git_clone`` and ``_git_pull`` (the git CLI).
+- the skill loader: ``SkillLoader._git_clone`` and ``_git_pull`` (the git CLI), also after a
+  rollback, which leaves the checkout on a commit and on no branch.
 
 CI runs them in the backend shards and, inside the API image, in the throwaway test
 image (scripts/ci/image_test_image.py, test.yml's prod-image-parity), with the app's
@@ -30,7 +31,7 @@ from typing import Iterator, List
 import pytest
 
 import modules.codegraph.codegraph_service as codegraph_service
-from modules.agents.services.skill_loader import SkillLoader
+from modules.agents.services.skill_loader import SkillLoader, SkillLoaderConfig, checkout_folder
 from modules.codegraph.codegraph_service import CodeGraphService
 
 BRANCH = "main"
@@ -125,7 +126,40 @@ def test_the_skill_loader_clones_and_pulls(source, tmp_path):
     assert (local / FIRST[0]).read_text() == FIRST[1]
 
     commit(source, *THIRD)
-    pulled = loader._git_pull(str(local))
+    pulled = loader._git_pull(str(local), BRANCH)
     assert pulled["success"], pulled
     assert pulled["commit_sha"] == git(source, "rev-parse", "HEAD")
     assert (local / THIRD[0]).read_text() == THIRD[1]
+
+
+def test_a_rolled_back_skill_source_is_updated_again(source, tmp_path):
+    loader = SkillLoader.__new__(SkillLoader)
+    local = tmp_path / "skills"
+    assert loader._git_clone(source.as_uri(), str(local), BRANCH)["success"]
+    assert loader._git_checkout(str(local), git(source, "rev-parse", "HEAD~1"))["success"]
+    assert not (local / SECOND[0]).exists()
+
+    commit(source, *THIRD)
+    pulled = loader._git_pull(str(local), BRANCH)
+    assert pulled["success"], pulled
+    assert pulled["commit_sha"] == git(source, "rev-parse", "HEAD")
+    assert git(local, "rev-parse", "--abbrev-ref", "HEAD") == BRANCH
+
+
+@pytest.mark.parametrize("branch", ["--upload-pack=x", "main; true"])
+def test_a_branch_that_is_no_branch_name_reaches_no_git_command(tmp_path, monkeypatch, branch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("git was run"))
+    pulled = SkillLoader.__new__(SkillLoader)._git_pull(str(tmp_path), branch)
+    assert pulled["success"] is False and "Invalid branch" in pulled["error"]
+
+
+def test_a_sources_folder_is_one_of_its_own_inside_the_skills_folder(tmp_path, monkeypatch):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "elsewhere").symlink_to(tmp_path)
+    monkeypatch.setattr(SkillLoaderConfig, "SKILLS_BASE_DIR", str(skills))
+
+    assert checkout_folder("team-skills") == str(skills.resolve() / "team-skills")
+    for name in ("", ".", "..", "../other", "/etc", "elsewhere"):
+        with pytest.raises(ValueError):
+            checkout_folder(name)

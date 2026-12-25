@@ -9,7 +9,7 @@ Pure unit tests — no DB, no AWS network calls. Covers:
 - refusal of Bedrock embedding IDs inside ENTERPRISE_ALLOWED_MODELS;
 - explicit ENTERPRISE_DEFAULT_MODEL requirement when >1 chat model is listed;
 - embedding model + EMBEDDING_PROVIDER / dimension env agreement;
-- config.LLM_PROVIDER / config.LLM_MODEL fallback to active install policy.
+- config.LLM_MODEL falls back to the active install policy.
 """
 from __future__ import annotations
 
@@ -275,7 +275,7 @@ class TestPolicyHelpersAndConfigIntegration:
         assert check_install_embedding_model("bedrock", "amazon.titan-embed-text-v2:0", policy=pol)[0] is True
         assert check_install_embedding_model("openrouter", "qwen/qwen3-embedding-8b", policy=pol)[0] is False
 
-    def test_config_llm_provider_and_model_fallback_to_active_policy(self, monkeypatch):
+    def test_config_llm_model_falls_back_to_active_policy(self, monkeypatch):
         from config import config
 
         monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "bedrock")
@@ -288,7 +288,6 @@ class TestPolicyHelpersAndConfigIntegration:
             lambda _cat, _key, default=None: default,
         )
         assert current_install_policy() is not None
-        assert config.LLM_PROVIDER == "bedrock"
         assert config.LLM_MODEL == "amazon.nova-lite-v1:0"
 
     def test_check_start_up_wires_install_model_validation(self):

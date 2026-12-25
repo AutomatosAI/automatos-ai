@@ -2,8 +2,8 @@
 
 Every change reads the ask's row under a row lock, changes it only from the states it may change from, writes
 an audit row (ids only) and sends the room's event for the ask's message (``room_changed``, so its line in the
-room changes state). Each is written in the caller's transaction and the caller commits, except ``end_ask_now``,
-which runs on a session of its own.
+room changes state). Each is written in the caller's transaction and the caller commits, except
+``end_ask_or_raise`` and ``end_ask_now``, which run on a session of their own.
 
 * ``end_ask``: a still-``waiting`` ask ``refused`` (at delivery) or ``timed_out`` (the asker's wait ran out,
   its turn stopped, or its expiry came), with its reason code; the server is the actor.
@@ -86,18 +86,27 @@ def end_ask(db: Any, ask_id: Any, *, state: str, reason: str,
     return ask
 
 
-def end_ask_now(ask_id: Any, *, state: str, reason: str) -> None:
-    """``end_ask`` on a session of its own, committed: for the asker's wait and the expiry job. A failure is
-    logged with its trace and rolled back; the ask's expiry ends it later."""
+def end_ask_or_raise(ask_id: Any, *, state: str, reason: str) -> None:
+    """``end_ask`` on a session of its own, committed. A failure is rolled back and raised: for the expiry job,
+    which the queue then runs again, as nothing after it would end the ask."""
     db = SessionLocal()
     try:
         end_ask(db, ask_id, state=state, reason=reason)
         db.commit()
-    except Exception:  # noqa: BLE001 — logged; never raised into the turn that waited or the job
-        logger.exception("[rooms] ask %s could not be ended as %s", ask_id, state)
+    except Exception:
         db.rollback()
+        raise
     finally:
         db.close()
+
+
+def end_ask_now(ask_id: Any, *, state: str, reason: str) -> None:
+    """``end_ask_or_raise`` for the asker's wait: a failure is logged with its trace and never raised into the
+    turn that waited; the ask's expiry ends it later."""
+    try:
+        end_ask_or_raise(ask_id, state=state, reason=reason)
+    except Exception:  # noqa: BLE001 — logged; never raised into the turn that waited
+        logger.exception("[rooms] ask %s could not be ended as %s", ask_id, state)
 
 
 def mark_answered(db: Any, ask: AgentAsk, reply: Any) -> None:
@@ -126,5 +135,5 @@ def settle_from_the_turn(db: Any, ask_id: Any, saved: Any) -> None:
         changed(db, ask, action=ROOM_ASK_REFUSED, actor_type=ACTOR_SYSTEM)
 
 
-__all__ = ["ANSWERABLE", "changed", "end_ask", "end_ask_now", "locked_ask", "mark_answered", "settle_from_the_turn",
-           "still_waited_for"]
+__all__ = ["ANSWERABLE", "changed", "end_ask", "end_ask_now", "end_ask_or_raise", "locked_ask", "mark_answered",
+           "settle_from_the_turn", "still_waited_for"]

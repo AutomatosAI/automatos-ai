@@ -139,7 +139,7 @@ def _set_where_served(db: Session, workspace_id: UUID, key: str, sent: Dict[str,
     updated = {**stored, key: value}
     try:
         validate_settings(updated)
-        check_callback_settings({key: sent}, db=db, workspace_id=workspace_id)  # the Sites route's check
+        check_callback_settings({key: sent}, stored=stored, db=db, workspace_id=workspace_id)  # the Sites route's check
     except (AIDisclosureRejected, CallbackDestinationsRefused) as exc:
         return {"success": False, "error": str(exc)}  # the rule's own sentence, for the person who set it
     if site is not None:

@@ -145,7 +145,7 @@ The main engine's address comes from `get_database_url()` in `core/database/data
 | `DATABASE_SSLMODE` | libpq's `sslmode` for every connection to the application's database: `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`. `verify-full` checks the server's certificate against the CA and its host name. Set, it wins over an `sslmode` in the address. `verify-ca` and `verify-full` also set libpq's `gssencmode=disable`, over any in the address (see below). Any other value stops start-up. |
 | `DATABASE_SSLROOTCERT` | The CA file that check uses: a readable file holding at least one PEM certificate. Only with `verify-ca` or `verify-full`; otherwise start-up stops. |
 | `main_engine_url()` | With `DATABASE_SSLMODE` unset and `ENVIRONMENT=production`, adds `sslmode=require` to the main engine's address when it names no `sslmode`; otherwise the address is used as given. [orchestrator/core/database/tls.py]() |
-| `create_app_engine()`, `database_tls()` | Give each driver the two settings in the form it takes: libpq's `sslmode`/`sslrootcert` keywords (SQLAlchemy and psycopg2), an `ssl` argument for asyncpg, and `PGSSLMODE`/`PGSSLROOTCERT` (with `PGGSSENCMODE=disable` for `verify-ca` and `verify-full`) for the entrypoint's `pg_isready` and `psql`. [orchestrator/core/database/tls.py]() |
+| `create_app_engine()`, `database_tls()` | Give libpq the two settings in the form it takes: the `sslmode`/`sslrootcert` keywords (SQLAlchemy and psycopg2), and `PGSSLMODE`/`PGSSLROOTCERT` (with `PGGSSENCMODE=disable` for `verify-ca` and `verify-full`) for the entrypoint's `pg_isready` and `psql`. [orchestrator/core/database/tls.py]() |
 
 With neither setting, no connection gains a keyword, and each connects as it did before the settings existed. The workspace worker reads the same two settings in `services/workspace-worker/worker_config.py`. On Kubernetes, the chart's `database.*` values set them and mount the CA (see `charts/automatos/README.md`).
 
@@ -249,8 +249,9 @@ Sources: [orchestrator/reports/config-surface.json:1-3](), [orchestrator/reports
 | Variable | Default | Purpose described in configuration |
 |---|---:|---|
 | `MEMORY_SESSION_TTL_SECONDS` | `86400` | TTL for active sessions. [orchestrator/config.py:96-101]() |
-| `MEMORY_SESSION_CONSOLIDATION_TTL_SECONDS` | `3600` | TTL after `end_session()` for the consolidation window. [orchestrator/config.py:99-103]() |
 | `MEMORY_CACHE_TTL_SECONDS` | `300` | TTL for durable-store search-result caching in Redis. [orchestrator/config.py:102-104]() |
+| `EMBEDDING_CACHE_TTL_SECONDS` | `604800` | How long an embedding stays in Redis, in seconds (7 days). A text met again later is embedded again. [orchestrator/config.py:2102-2104]() |
+| `EMBEDDING_BATCH_SIZE` | `32` | Texts sent in one request to an OpenAI-style embedding server. [orchestrator/config.py:2105-2107]() |
 | `CONTEXT_BUDGET_SESSION` | `500` | Session-source fallback budget in tokens. [orchestrator/config.py:104-109]() |
 | `CONTEXT_BUDGET_LONG_TERM` | `800` | Long-term-source fallback budget in tokens. [orchestrator/config.py:104-110]() |
 | `CONTEXT_BUDGET_TEMPORAL` | `600` | Temporal-source fallback budget in tokens. [orchestrator/config.py:104-111]() |

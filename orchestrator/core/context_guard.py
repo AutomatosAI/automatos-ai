@@ -12,7 +12,9 @@ Strategy:
    turns; small windows compact earlier and keep fewer
 3. If below the threshold → pass through unchanged; above → compact: summarize
    older turns, keep recent context
-4. Flush key facts to durable memory before discarding messages
+
+Compaction shortens the request, not the record: a chat's turns are stored in memory as they
+happen (the chat's own turn end), so nothing is written from here.
 
 This prevents context_length_exceeded errors and keeps conversations going
 indefinitely without manual truncation.
@@ -53,11 +55,13 @@ logger = logging.getLogger(__name__)
 # fetch too: tests/test_prd262_offline_boot.py holds the two lists together.
 TOKENIZER_ENCODING = "cl100k_base"
 
-# F105: how many tool sets' token counts are kept (count_tool_tokens). A turn's tool list
-# is nearly the same every turn, so a handful of sets covers a worker's traffic.
-TOOL_TOKEN_CACHE_SIZE = 64
-_tool_token_counts: "OrderedDict[str, int]" = OrderedDict()
-_tool_token_lock = threading.Lock()
+# F105: how many texts' token counts are kept (count_tokens), and from what length: under it, encoding costs
+# about as little as the lookup. A chat turn counts its tool list, its prompt's sections and its messages several
+# times, and the next turn counts most of them again. Kept by the text's hash, never the text.
+TOKEN_COUNT_CACHE_SIZE = 4096
+TOKEN_COUNT_CACHE_MIN_CHARS = 200
+_token_counts: "OrderedDict[bytes, int]" = OrderedDict()
+_token_counts_lock = threading.Lock()
 
 
 @functools.lru_cache(maxsize=1)
@@ -80,15 +84,55 @@ def get_tokenizer() -> Optional["Encoding"]:
         return None
 
 
+def _encoded(encoding: "Encoding", text: str) -> List[int]:
+    """``text``'s tokens. A control token's name in it (``<|endoftext|>``) is text like any other: tiktoken
+    refuses it by default, and one message or document that quotes it would stop every count it is part of."""
+    return encoding.encode(text, disallowed_special=())
+
+
+def _count_key(text: str) -> Optional[bytes]:
+    """What ``text``'s count is kept under; None for one too short to keep."""
+    if len(text) < TOKEN_COUNT_CACHE_MIN_CHARS:
+        return None
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
+def _kept_count(key: Optional[bytes]) -> Optional[int]:
+    """The count kept under ``key``, now the most recently used; None when there is none."""
+    if key is None:
+        return None
+    with _token_counts_lock:
+        counted = _token_counts.get(key)
+        if counted is not None:
+            _token_counts.move_to_end(key)
+        return counted
+
+
+def _keep_count(key: Optional[bytes], counted: int) -> None:
+    """Keep a text's count, dropping the least recently used past the cache's size."""
+    if key is None:
+        return
+    with _token_counts_lock:
+        _token_counts[key] = counted
+        _token_counts.move_to_end(key)
+        while len(_token_counts) > TOKEN_COUNT_CACHE_SIZE:
+            _token_counts.popitem(last=False)
+
+
 def count_tokens(text: str) -> int:
-    """Count tokens in a text string."""
+    """Count tokens in a text string. A long text is encoded once while its count is kept (a bounded LRU
+    shared by every thread)."""
     if not text:
         return 0
     encoding = get_tokenizer()
-    if encoding:
-        return len(encoding.encode(text))
-    # Rough fallback: ~4 chars per token
-    return max(1, len(text) // 4)
+    if encoding is None:
+        return max(1, len(text) // 4)  # rough fallback: ~4 chars per token
+    key = _count_key(text)
+    counted = _kept_count(key)
+    if counted is None:
+        counted = len(_encoded(encoding, text))
+        _keep_count(key, counted)
+    return counted
 
 
 def truncate_to_token_budget(
@@ -114,7 +158,12 @@ def truncate_to_token_budget(
     if encoding is None:
         limit = max_tokens * 4
         return text if len(text) <= limit else text[:limit] + suffix
-    tokens = encoding.encode(text)
+    key = _count_key(text)
+    counted = _kept_count(key)
+    if counted is not None and counted <= max_tokens:
+        return text
+    tokens = _encoded(encoding, text)
+    _keep_count(key, len(tokens))
     if len(tokens) <= max_tokens:
         return text
     return encoding.decode(tokens[:max_tokens]) + suffix
@@ -149,31 +198,10 @@ def count_tool_tokens(tools: Optional[List[Dict[str, Any]]]) -> int:
     """Estimate tokens consumed by the tools/functions parameter.
 
     F105: encoding the serialized tool list took up to 3.6 s on every chat turn, and the
-    list is nearly the same every turn. The count is kept per tool set (the SHA-256 of
-    the serialized list, a bounded LRU shared by every thread), so a repeat costs the
-    serialization and the hash, never the encoding.
+    list is nearly the same every turn. Its count is kept like any long text's
+    (``count_tokens``), so a repeat costs the serialization and the hash, never the encoding.
     """
-    if not tools:
-        return 0
-    serialized = json.dumps(tools)
-    key = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-    with _tool_token_lock:
-        cached = _tool_token_counts.get(key)
-        if cached is not None:
-            _tool_token_counts.move_to_end(key)
-            return cached
-    counted = count_tokens(serialized)
-    _remember_tool_tokens(key, counted)
-    return counted
-
-
-def _remember_tool_tokens(key: str, counted: int) -> None:
-    """Keep a tool set's count, dropping the least recently used past the cache's size."""
-    with _tool_token_lock:
-        _tool_token_counts[key] = counted
-        _tool_token_counts.move_to_end(key)
-        while len(_tool_token_counts) > TOOL_TOKEN_CACHE_SIZE:
-            _tool_token_counts.popitem(last=False)
+    return count_tokens(json.dumps(tools)) if tools else 0
 
 
 def _count_payload(
@@ -441,6 +469,17 @@ def _thresholds_for_model(context_window: int) -> Tuple[float, int]:
     return 0.70, 3
 
 
+def _split_before_a_turn(conversation: List[Dict[str, Any]], keep: int) -> int:
+    """Where the kept tail of ``conversation`` begins: its last ``keep`` messages, or more when that
+    cut falls among a tool round's results. A provider refuses a result whose call is not in the
+    request, so the assistant message that made the calls is kept with all of them. 0 or less:
+    nothing comes before the tail."""
+    split = len(conversation) - keep
+    while split > 0 and conversation[split].get("role") == "tool":
+        split -= 1
+    return split
+
+
 def _guard_sizes(model_name: Any, db_session: Any, llm_manager: Any) -> Tuple[int, int, int]:
     """(context window, compaction threshold in tokens, recent turns kept) for the manager's call.
 
@@ -467,15 +506,6 @@ def _route_sizes(model_name: Any, db_session: Any, route: Any) -> Tuple[int, int
     if checks_the_fit(context_window, route):
         threshold = fitted_threshold(context_window, threshold, route)
     return context_window, threshold, keep_recent_turns
-
-
-# PRD-123 Pattern #7: Proactive compaction thresholds
-PROACTIVE_COMPACT_AFTER_TURNS = int(
-    __import__("os").getenv("PROACTIVE_COMPACT_AFTER_TURNS", "8")
-)
-PROACTIVE_COMPACT_KEEP_RECENT = int(
-    __import__("os").getenv("PROACTIVE_COMPACT_KEEP_RECENT", "4")
-)
 
 
 class ContextGuard:
@@ -509,8 +539,8 @@ class ContextGuard:
             model_name: Current model name for context window lookup
             llm_manager: LLMManager instance for summarization calls; its provider, workspace,
                 server and output budget size the call (PRD-285 §5.5). None sizes it as before.
-            workspace_id: For memory flush
-            agent_id: For memory flush
+            workspace_id: The workspace the call is made for
+            agent_id: The agent the call is made for
             db_session: Optional DB session for model registry lookup
             tools: Optional list of tool schemas (counted toward context budget)
 
@@ -591,35 +621,23 @@ class ContextGuard:
         Strategy:
         1. Split messages into: system_msgs | old_turns | recent_turns
         2. Summarize old_turns into a single context message
-        3. Flush key facts from old_turns to durable memory
-        4. Return: system_msgs + [summary] + recent_turns
+        3. Return: system_msgs + [summary] + recent_turns
         """
         # Separate system messages (always keep) from conversation turns
-        system_msgs = []
-        conversation = []
-        for msg in messages:
-            if msg.get("role") == "system":
-                system_msgs.append(msg)
-            else:
-                conversation.append(msg)
+        system_msgs = [msg for msg in messages if msg.get("role") == "system"]
+        conversation = [msg for msg in messages if msg.get("role") != "system"]
 
-        # If conversation is short enough, keep everything
-        if len(conversation) <= keep_recent_turns:
+        split = _split_before_a_turn(conversation, keep_recent_turns)
+        # A conversation short enough, or one tool round from its start, is kept whole
+        if split <= 0:
             return messages
 
         # Split: old turns (to summarize) | recent turns (to keep)
-        old_turns = conversation[:-keep_recent_turns]
-        recent_turns = conversation[-keep_recent_turns:]
-
-        # Build text from old turns for summarization
-        old_text = self._turns_to_text(old_turns)
+        old_turns = conversation[:split]
+        recent_turns = conversation[split:]
 
         # Summarize old turns
-        summary = await self._summarize(old_text, llm_manager)
-
-        # Flush key facts to memory (fire-and-forget)
-        if workspace_id:
-            await self._flush_to_memory(old_text, workspace_id, agent_id)
+        summary = await self._summarize(self._turns_to_text(old_turns), llm_manager)
 
         # Construct compacted message list with tombstone boundary
         # Tombstone preserves the compacted range for audit/replay
@@ -674,110 +692,3 @@ class ContextGuard:
             # Fallback: extract last few lines
             lines = text.strip().split("\n")
             return "Key points from earlier conversation:\n" + "\n".join(lines[-8:])
-
-    async def _flush_to_memory(
-        self,
-        text: str,
-        workspace_id: str,
-        agent_id: Optional[int] = None,
-    ):
-        """Flush key facts from compacted turns to durable memory for long-term retention."""
-        try:
-            from consumers.chatbot.smart_memory import get_smart_memory_manager
-
-            memory_mgr = get_smart_memory_manager()
-            # Extract a compact summary for memory storage
-            key_facts = text[:2000]  # First 2000 chars contain most relevant context
-            await memory_mgr.store_conversation(
-                workspace_id=workspace_id,
-                agent_id=agent_id,
-                user_message="[Context compaction — key facts from earlier conversation]",
-                assistant_response=key_facts,
-            )
-            logger.info("[ContextGuard] Flushed key facts to durable memory")
-        except Exception as exc:
-            logger.warning("[ContextGuard] Memory flush failed (non-fatal): %s", exc)
-
-
-# ---------------------------------------------------------------------------
-# PRD-123 Pattern #7: Proactive Transcript Compaction
-# TODO: Wire into SmartChatOrchestrator.prepare_request() or post-response hook
-#       to call every N turns. Needs turn_count tracking in ConversationState.
-# ---------------------------------------------------------------------------
-
-
-async def maybe_compact_session(
-    messages: List[Dict[str, Any]],
-    turn_count: int,
-    llm_manager: Any,
-    workspace_id: Optional[str] = None,
-    agent_id: Optional[int] = None,
-) -> Tuple[List[Dict[str, Any]], bool]:
-    """
-    Proactively compact conversation every N turns to prevent context bloat.
-
-    Unlike ContextGuard (reactive, triggers at 80% capacity), this function
-    compacts based on turn count — ensuring long conversations stay lean
-    even when individual messages are small.
-
-    Args:
-        messages: Full message list (system + conversation).
-        turn_count: Number of user turns in this session so far.
-        llm_manager: LLMManager for summarization.
-        workspace_id: For memory flush.
-        agent_id: For memory flush.
-
-    Returns:
-        (messages, was_compacted) — compacted messages if threshold met.
-    """
-    if turn_count < PROACTIVE_COMPACT_AFTER_TURNS:
-        return messages, False
-
-    # Only compact on exact multiples to avoid compacting every turn
-    if turn_count % PROACTIVE_COMPACT_AFTER_TURNS != 0:
-        return messages, False
-
-    # Separate system messages from conversation
-    system_msgs = []
-    conversation = []
-    for msg in messages:
-        if msg.get("role") == "system":
-            system_msgs.append(msg)
-        else:
-            conversation.append(msg)
-
-    keep = PROACTIVE_COMPACT_KEEP_RECENT * 2  # user + assistant pairs
-    if len(conversation) <= keep:
-        return messages, False
-
-    old_turns = conversation[:-keep]
-    recent_turns = conversation[-keep:]
-
-    # Build text and summarize
-    guard = ContextGuard()
-    old_text = guard._turns_to_text(old_turns)
-    summary = await guard._summarize(old_text, llm_manager)
-
-    # Flush to memory
-    if workspace_id:
-        await guard._flush_to_memory(old_text, workspace_id, agent_id)
-
-    summary_msg = {
-        "role": "system",
-        "content": (
-            "## Earlier Conversation Summary\n"
-            "The following is a summary of the earlier part of this conversation. "
-            "Use it for context but prioritize the recent messages below.\n\n"
-            f"{summary}"
-        ),
-    }
-
-    compacted = system_msgs + [summary_msg] + recent_turns
-    old_tokens = count_message_tokens(messages)
-    new_tokens = count_message_tokens(compacted)
-    logger.info(
-        "[ProactiveCompact] Turn %d: compacted %d → %d tokens (saved %d)",
-        turn_count, old_tokens, new_tokens, old_tokens - new_tokens,
-    )
-
-    return compacted, True

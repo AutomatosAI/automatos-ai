@@ -17,6 +17,8 @@ vi.mock('@/lib/api-client', () => ({
   },
 }))
 
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
+
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
 

@@ -168,9 +168,9 @@ def test_a_stop_pressed_while_the_message_is_being_routed_ends_its_turn(route, m
     registry, routed = _worker(_Redis()), chat._turn_lane
     monkeypatch.setattr(chat_turns, "get_turn_registry", lambda: registry)
 
-    async def _stopped_while_routed(*args, **kwargs):
-        await registry.request_cancel(CHAT_ID)
-        return await routed(*args, **kwargs)
+    def _stopped_while_routed(*args, **kwargs):
+        asyncio.run(registry.request_cancel(CHAT_ID))  # the route's work runs in a thread, which has no loop
+        return routed(*args, **kwargs)
 
     async def _slow(*_args):
         async for chunk in _an_answer():
@@ -263,7 +263,7 @@ def _in_a_chat(monkeypatch, work, frames):
     monkeypatch.setattr(chat, "turn_history", lambda *args, **kwargs: [])
     monkeypatch.setattr(chat, "_turn_chunks", lambda *_args: frames())
     return lambda: chat._produce_turn(NS(workspace_id=WS, chat_id=CHAT, message=None, page_context=None,
-                                         message_id=None, spoken_mode=False))
+                                         message_id=None, spoken_mode=False, lane=NS(awaits_verdict=False)))
 
 
 def _in_a_room(monkeypatch, work, frames):

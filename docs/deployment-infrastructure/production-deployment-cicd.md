@@ -150,16 +150,16 @@ Sources: [orchestrator/Dockerfile:132-140](), [docker-compose.yml:38, 64]()
 Redis serves as the central nervous system for real-time updates and task orchestration.
 
 ### Pub/Sub Implementation
-The `RedisClient` manages connections for real-time workflow updates.
-- **Async Pub/Sub**: Used by WebSocket/SSE endpoints for non-blocking message delivery [orchestrator/core/redis/client.py:48-64]().
-- **Workflow Events**: Specialized methods like `publish_workflow_event` route execution updates to specific channels formatted as `workflow:{id}:execution:{id}` [orchestrator/core/redis/client.py:91-119]().
+The `RedisClient` manages connections for real-time updates.
+- **Async Pub/Sub**: Used by the canvas SSE route for non-blocking message delivery [orchestrator/core/redis/client.py](), [orchestrator/api/workspace_files.py]().
+- **Canvas Events**: Canvas session events are published on a per-workspace channel, `workspace:ws:{workspace_id}:canvas:events` [orchestrator/api/workspace_files.py]().
 
 ### Security Hardening
 In production environments, dangerous Redis commands are renamed or disabled to prevent accidental data loss if the instance is exposed:
 - `FLUSHDB`, `FLUSHALL`, and `DEBUG` are renamed to empty strings [docker-compose.yml:66-68]().
 - Password authentication is strictly required via the `REDIS_PASSWORD` environment variable [docker-compose.yml:63]().
 
-Sources: [orchestrator/core/redis/client.py:14-119](), [docker-compose.yml:55-73]()
+Sources: [orchestrator/core/redis/client.py](), [docker-compose.yml:55-73]()
 
 ---
 
@@ -190,7 +190,7 @@ graph TD
         B --> C1[test.yml: Orchestrator Tests]
         C1 --> C1a[Run Pytest Suite]
         C1a --> C1b[Coverage Ratchet]
-        C1 --> C1c[NL2SQL Eval]
+        C1a --> C1c[NL2SQL golden-SQL checks]
     end
 
     subgraph "Code Quality"
@@ -226,7 +226,7 @@ This workflow runs the `pytest` suite for the `orchestrator` service.
     - Initialize a test database schema using `scripts/init_test_db.py` [.github/workflows/test.yml:110]().
     - Run `pytest` with coverage reporting (`pytest-cov`) and a per-test timeout to prevent hangs [.github/workflows/test.yml:123-133]().
     - **Coverage Ratchet**: A `python scripts/check_coverage_baseline.py` script enforces a minimum code coverage. The baseline is stored in `orchestrator/.coverage-baseline`. If the measured coverage drops below this baseline, the build fails [.github/workflows/test.yml:135-144]().
-- **NL2SQL Evaluation**: A separate, non-required job runs NL2SQL regression evaluations against an in-memory SQLite database [.github/workflows/test.yml:150-153]().
+- **NL2SQL Evaluation**: The golden-SQL checks (`orchestrator/tests/nl2sql_eval/test_eval.py`, against an in-memory SQLite database) run in the backend test shards with every other test. The generation-accuracy evaluation runs weekly and on demand from `.github/workflows/nl2sql-eval-scheduled.yml`.
 
 Sources: [.github/workflows/test.yml:1-166](), [orchestrator/requirements.in:63-64]()
 

@@ -44,7 +44,6 @@ from core.models.orchestration import (
 from core.models.orchestration_enums import (
     ActorType,
     EventType,
-    FailureReasonCode,
     RunState,
     StopReason,
     TaskState,
@@ -59,6 +58,7 @@ from modules.coordination.dispatcher import MissionDispatcher
 from modules.coordination.limit_pause import (  # PRD-307: at the workspace's spending limit
     completion_waits_for_the_limit, pauses_at_the_spending_limit, plan_or_wait, replan_stopped, resume_after_limit,
     waits_to_be_planned)
+from modules.coordination import consistency_record
 from modules.coordination.mission_ends import says_what_it_completed
 from modules.coordination.mission_retry import replaces_what_the_failure_skipped, retries_a_failed_mission
 from modules.coordination.step_inputs import (  # F286 (night 8): a summary's inputs
@@ -66,11 +66,15 @@ from modules.coordination.step_inputs import (  # F286 (night 8): a summary's in
 )
 from modules.coordination.planner import (
     DecompositionResult,
+    MAX_TITLE_CHARS,
     MissionPlanner,
     PlanValidationError,
 )
 from modules.coordination.primitive_heartbeat import _emit_missions_primitive
+from modules.coordination.criteria import as_criteria
+from modules.coordination.revision_prompt import revision_parts
 from modules.coordination.step_inputs import builds_on_whole_results
+from modules.coordination.step_saves import save_on_run, save_result, save_what_waits
 from modules.coordination.owner_note import a_steps_prompt_carries_the_owners_note
 from modules.coordination.reconciler import MissionReconciler
 from modules.coordination.session_step_origin import a_session_step_carries_its_origin
@@ -83,7 +87,6 @@ from services.coordinator_db_steps import (
     load_field_workspace_ids,
     load_pending_output_runs,
     load_planning_runs,
-    load_referenced_field_ids,
     load_run_tasks,
     load_terminal_runs_with_fields,
     save_compaction_cursor_and_commit,
@@ -93,10 +96,16 @@ from services.orchestration_board_bridge import (
     create_task_board_task,
     sync_board_status,
 )
-from services.agent_output_scope import ingests_only_when_opted_in  # F305 (night 9)
+from services.agent_output_scope import ingests_only_when_opted_in, mission_markdown  # F305 (night 9)
 from services.budgets.errors import SpendingStop
+from services.mission_budget_raise import raised_ceiling
 from services.mission_cost import planning_booked_to
+from services.mission_cost_summary import log_mission_cost_summary
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
+from services.mission_step_acted import says_if_it_acted
+from services.mission_step_runs import (
+    as_a_result, on_its_session, saves_after_each_tool, with_own_session, without_the_row,
+)
 from modules.tools.discovery.workflow_step_tools import a_step_of  # PRD-320
 from services.workflow_engine.doors import only_its_workflow
 from services.workflow_engine.marks import is_workflow_run
@@ -109,8 +118,12 @@ from services.orchestration_state import (
     transition_run,
     transition_task,
 )
+from services.orphan_fields import sweep_orphan_fields
 
 logger = logging.getLogger(__name__)
+
+HOURLY = 3600.0  # the tick's upkeep that reads a whole collection, or archives
+TIDY_EVERY_SECONDS = 60.0  # the rest of its upkeep, while no Mission runs (``_tidy``)
 
 # ---------------------------------------------------------------------------
 # Mission Power Modes — per-mode caps for the LLM tier and tool iterations.
@@ -672,21 +685,6 @@ def _narrate_mission(
                 link_type="mission",
                 link_id=str(run.id), author_agent_id=cfg.get(ORIGIN_AGENT_KEY) if isinstance(cfg, dict) else None,
             )
-            # PRD-227 P227-RVW-5: flush the trailing chat_changed pg_notify so the
-            # open launching chat lights up at SSE latency. save_message hard-commits
-            # the message row, but post_background_message's notify_chat_event issues
-            # its pg_notify on THIS autocommit=False session (SessionLocal,
-            # database.py:94) without committing — closing the session would roll
-            # that back (reset_on_return='rollback') and Postgres never delivers the
-            # NOTIFY (a NOTIFY fires only when its issuing tx commits), so the
-            # 'Auto · mission' line would persist yet never reach the open thread
-            # until the next manual refetch. Committing THIS independent session
-            # flushes it — still NEVER the coordinator's shared db (the RVW-1
-            # invariant). deliver_background_message is fail-soft (rolls back its own
-            # session on failure), so on the failure path this commits an empty tx;
-            # a raising commit is caught by the outer handler and the session is
-            # still closed in finally.
-            narration_db.commit()
         finally:
             narration_db.close()
     except Exception:  # noqa: BLE001 — narration is best-effort, never fatal
@@ -756,76 +754,6 @@ async def notify_mission_budget_paused(db: Session, run: OrchestrationRun) -> No
             getattr(run, "id", "?"),
             exc_info=True,
         )
-
-
-# ---------------------------------------------------------------------------
-# Mission cost audit
-# ---------------------------------------------------------------------------
-
-_cost_logger = logging.getLogger("llm.cost_audit")
-
-
-def _log_mission_cost_summary(db: Session, run) -> float:
-    """Query llm_usage for this mission run and log a cost summary.
-
-    Returns estimated total cost in USD (0.0 if no data).
-    """
-    try:
-        from sqlalchemy import func as sa_func
-        from core.models.core import LLMUsage
-
-        rows = (
-            db.query(
-                LLMUsage.model_id,
-                sa_func.count().label("calls"),
-                sa_func.sum(LLMUsage.input_tokens).label("input_tokens"),
-                sa_func.sum(LLMUsage.output_tokens).label("output_tokens"),
-                sa_func.sum(LLMUsage.total_cost).label("total_cost"),
-            )
-            .filter(LLMUsage.execution_id == str(run.id))
-            .group_by(LLMUsage.model_id)
-            .all()
-        )
-
-        total_cost = 0.0
-        total_tokens = 0
-        lines = []
-        for row in rows:
-            cost = float(row.total_cost or 0)
-            tokens = int(row.input_tokens or 0) + int(row.output_tokens or 0)
-            total_cost += cost
-            total_tokens += tokens
-            lines.append(
-                f"  {row.model_id}: {row.calls} calls, "
-                f"{row.input_tokens}in/{row.output_tokens}out tokens, "
-                f"${cost:.4f}"
-            )
-
-        summary = "\n".join(lines) if lines else "  (no usage data recorded)"
-        _cost_logger.info(
-            "MISSION_COST_SUMMARY run_id=%s total_cost_usd=%.4f "
-            "total_tokens=%d\n%s",
-            run.id, total_cost, total_tokens, summary,
-        )
-
-        # Budget alert
-        try:
-            from core.llm.manager import get_system_setting
-            budget = float(get_system_setting("llm_cost_audit", "mission_budget_alert_usd", "2.00"))
-        except Exception:
-            budget = 2.00
-
-        if total_cost > budget:
-            _cost_logger.warning(
-                "MISSION_BUDGET_EXCEEDED run_id=%s cost=%.4f budget=%.2f — "
-                "review model selection in Settings > Coordination",
-                run.id, total_cost, budget,
-            )
-
-        return total_cost
-    except Exception:
-        logger.debug("Mission cost summary failed", exc_info=True)
-        return 0.0
 
 
 async def _store_mission_memory_safe(
@@ -931,6 +859,8 @@ class CoordinatorService:
         self._owns_scheduler: bool = False
         self._last_archive_at: Optional[datetime] = None
         self._last_field_compaction_at: Optional[datetime] = None  # PRD-166 S1
+        self._last_orphan_sweep_at: Optional[datetime] = None
+        self._last_tidy_at: Optional[datetime] = None
         self._field = None  # Lazy-init via factory
 
     @staticmethod
@@ -1218,17 +1148,12 @@ class CoordinatorService:
                 .all()
             )
             if not tasks:
+                # Marked, or the sweep would pick this run again every time it looks.
+                run.config = {**(run.config or {}), "output_ingest": "skipped_no_output"}
+                db.flush()
                 return None
 
-            # Assemble markdown output
-            parts = [f"# Mission: {run.goal}\n"]
-            for t in tasks:
-                parts.append(f"## {t.sequence_number}. {t.title}\n")
-                if t.output:
-                    parts.append(str(t.output))
-                parts.append("")
-            content = "\n".join(parts)
-
+            content = mission_markdown(run, tasks)
             slug = re.sub(r"[^a-z0-9]+", "-", run.goal[:60].lower()).strip("-")
 
             document_id = await ingest_agent_output(
@@ -1270,6 +1195,10 @@ class CoordinatorService:
                     run.config = {**(run.config or {}), "app_bundle_document_id": zip_doc_id}
                     db.flush()
 
+            if document_id is None:
+                # The ingest logged why. Each new try would store the document again.
+                run.config = {**(run.config or {}), "output_ingest_failed": datetime.now(timezone.utc).isoformat()}
+                db.flush()
             return document_id
         except Exception as e:
             logger.warning("[Mission] Failed to save output document for %s: %s", run.id, e, exc_info=True)
@@ -1536,86 +1465,10 @@ class CoordinatorService:
             await asyncio.to_thread(db.flush)
 
     async def _cleanup_orphan_field_data(self, db: Session) -> None:
-        """Delete field memory points whose ``field_id`` has no OrchestrationRun.
-
-        Fields now live in a single shared Qdrant collection (``field_memory``)
-        with ``field_id`` as a payload filter. Orphans appear when a run row
-        is purged before its field was destroyed. One delete-by-filter call
-        per orphan id is atomic and cheap.
-
-        Also sweeps any leftover legacy per-mission ``field_<uuid>``
-        collections from the pre-refactor layout. Safe to call repeatedly;
-        becomes a no-op once they're all gone.
-        """
+        """Hourly: delete the field memory no Mission owns any more (``services.orphan_fields``)."""
         field = self._get_field()
-        if not field:
-            return
-
-        # Resolve the inner adapter through the instrumentation wrapper.
-        inner = getattr(field, "_inner", field)
-        client = getattr(inner, "_client", None)
-        if client is None:
-            return
-
-        try:
-            from modules.context.adapters.vector_field import (
-                SHARED_COLLECTION,
-                VectorFieldSharedContext,
-            )
-        except Exception:
-            return
-
-        if not isinstance(inner, VectorFieldSharedContext):
-            return
-
-        referenced_ids = await asyncio.to_thread(load_referenced_field_ids, db)
-
-        # --- Pass 1: orphan points in the shared collection ---
-        try:
-            scrolled, _ = await client.scroll(
-                collection_name=SHARED_COLLECTION,
-                limit=10000,
-                with_payload=["field_id"],
-                with_vectors=False,
-            )
-            present_ids = {
-                p.payload.get("field_id") for p in scrolled
-                if p.payload and p.payload.get("field_id")
-            }
-            orphan_ids = present_ids - referenced_ids
-            for fid in orphan_ids:
-                try:
-                    await inner.destroy_context(fid)
-                except Exception:
-                    logger.warning(
-                        "[Coordinator] Failed to destroy orphan field %s",
-                        fid, exc_info=True,
-                    )
-            if orphan_ids:
-                logger.info(
-                    "[Coordinator] Orphan cleanup: removed points for %d field_ids",
-                    len(orphan_ids),
-                )
-        except Exception:
-            logger.debug("[Coordinator] orphan-point sweep skipped", exc_info=True)
-
-        # --- Pass 2: legacy per-mission collections (pre-refactor) ---
-        try:
-            collections_resp = await client.get_collections()
-            legacy = [
-                c.name for c in collections_resp.collections
-                if c.name.startswith("field_") and c.name != SHARED_COLLECTION
-            ]
-            for name in legacy[:20]:  # throttle: 20 per tick
-                try:
-                    await client.delete_collection(name)
-                    logger.info("[Coordinator] Dropped legacy field collection %s", name)
-                except Exception:
-                    logger.warning(
-                        "[Coordinator] Failed to drop legacy %s", name, exc_info=True,
-                    )
-        except Exception:
-            logger.debug("[Coordinator] legacy-collection sweep skipped", exc_info=True)
+        if field and self._due("_last_orphan_sweep_at", HOURLY):
+            await sweep_orphan_fields(field, db)
 
     async def _save_pending_output_documents(self, db: Session) -> None:
         """Route completed missions that have not been ingested through the
@@ -1728,10 +1581,10 @@ class CoordinatorService:
                         summary["runs_processed"] += 1
                         await asyncio.to_thread(db.commit)
                     except Exception:
+                        await asyncio.to_thread(db.rollback)  # first: until then the run cannot be read
                         logger.error(
                             "Error processing run %s", run.id, exc_info=True,
                         )
-                        await asyncio.to_thread(db.rollback)
                         summary["errors"].append(str(run.id))
 
                 await resume_after_limit(db)  # PRD-307: what a spending limit paused, once it allows work again
@@ -1755,38 +1608,22 @@ class CoordinatorService:
                     logger.warning("[Coordinator] approval countdown sweep failed", exc_info=True)
                     await asyncio.to_thread(db.rollback)
 
-                # --- PRD-200 S3: re-notify (and optionally expire) parked approvals ---
-                try:
-                    r = await self.check_approval_renotify(db)
-                    if r:
-                        await asyncio.to_thread(db.commit)
-                        summary["approval_renotified"] = r
-                except Exception:
-                    logger.warning("[Coordinator] approval re-notify sweep failed", exc_info=True)
-                    await asyncio.to_thread(db.rollback)
-
-                # --- PRD-108: Clean up fields for terminal runs ---
-                await self._cleanup_terminal_fields(db)
-                await asyncio.to_thread(db.commit)  # Persist field_id removal to stop destroy loop
-
-                # --- PRD-108: Drop orphan field data (no mission row) ---
-                # Atomic delete-by-filter inside the shared field_memory
-                # collection; also sweeps any leftover legacy per-mission
-                # collections from the pre-refactor layout.
-                try:
-                    await self._cleanup_orphan_field_data(db)
-                except Exception:
-                    logger.warning("[Coordinator] Orphan field cleanup failed", exc_info=True)
-
-                # --- Save output docs for completed missions ---
-                await self._save_pending_output_documents(db)
-                await asyncio.to_thread(db.commit)
+                # A Mission ends in the tick that advances it, so its field and output are
+                # kept right away; with none running, a look a minute is enough.
+                if self._due("_last_tidy_at", TIDY_EVERY_SECONDS) or active_runs:
+                    await self._tidy(db, summary)
 
                 # --- PRD-166 S1 / PRD-178 S3: field compaction (throttled hourly) ---
                 await self._maybe_compact_fields(db, summary)
 
                 # --- Archive phase (throttled to once per hour) ---
                 await self._maybe_archive(summary)
+
+                # --- PRD-108: Drop orphan field data (hourly, after the archive removed rows) ---
+                try:
+                    await self._cleanup_orphan_field_data(db)
+                except Exception:
+                    logger.warning("[Coordinator] Orphan field cleanup failed", exc_info=True)
 
             finally:
                 await asyncio.to_thread(db.close)
@@ -1799,6 +1636,30 @@ class CoordinatorService:
 
         return summary
 
+    def _due(self, last: str, every_seconds: float) -> bool:
+        """Whether the work whose last start is the attribute ``last`` is due again; if so, it starts now."""
+        now, before = datetime.now(timezone.utc), getattr(self, last)
+        if before is not None and (now - before).total_seconds() < every_seconds:
+            return False
+        setattr(self, last, now)
+        return True
+
+    async def _tidy(self, db: Session, summary: Dict[str, Any]) -> None:
+        """Missions that wait or have ended: remind about parked plans (PRD-200 S3), archive the
+        fields of ended Missions (PRD-108) and save the output of completed ones."""
+        try:
+            r = await self.check_approval_renotify(db)
+            if r:
+                await asyncio.to_thread(db.commit)
+                summary["approval_renotified"] = r
+        except Exception:
+            logger.warning("[Coordinator] approval re-notify sweep failed", exc_info=True)
+            await asyncio.to_thread(db.rollback)
+        await self._cleanup_terminal_fields(db)
+        await asyncio.to_thread(db.commit)  # Persist field_id removal to stop destroy loop
+        await self._save_pending_output_documents(db)
+        await asyncio.to_thread(db.commit)
+
     @pauses_at_the_spending_limit
     async def _process_run(
         self,
@@ -1807,7 +1668,12 @@ class CoordinatorService:
     ) -> None:
         """
         Process a single active mission run: dispatch phase + reconcile phase.
+
+        The tick lists its runs once, and an earlier one may take minutes: a run
+        that was paused or cancelled meanwhile starts nothing more.
         """
+        if run.state != RunState.RUNNING.value:
+            return
         workspace_id = run.workspace_id
         workflow = is_workflow_run(run)  # PRD-320: the workflow engine gives each step its facts, and ends the run
 
@@ -1913,7 +1779,7 @@ class CoordinatorService:
                         await asyncio.to_thread(db.flush)
                         needs_field = True
                 except Exception:
-                    logger.debug("[PRD-108] field exists-check raised for mission %s", run.id, exc_info=True)
+                    logger.warning("[PRD-108] field of mission %s not checked, it is kept", run.id, exc_info=True)
 
         if needs_field:
             field_id = await self._create_mission_field(db, run)
@@ -1936,60 +1802,55 @@ class CoordinatorService:
         """Run the tasks the dispatcher assigned this tick: prepare them serially on
         the shared session, run their agents concurrently, record each result.
         """
-        # Collect successfully dispatched tasks for concurrent execution
         dispatched = [r for r in dispatch_results if r.dispatched]
+        if not dispatched:
+            return
+        prepared = await self._prepare_dispatched(db, run, dispatched)
 
-        if dispatched:
-            # Load tasks and perform all DB state changes SERIALLY on the
-            # shared session before launching concurrent agent I/O.
-            tasks_to_execute = await asyncio.to_thread(
-                load_dispatched_tasks, db, dispatched,
-            )
+        # Everything the runs need from this session is read before the commit below, which
+        # expires it: a later read would open a transaction and hold it for the whole gather.
+        links = links_of(run.config)  # PRD-256 O4
+        steps = [without_the_row(p) for p in prepared]
+        # No connection stays idle-in-transaction during the agents' LLM calls (PRD-135 / W1-S9).
+        await asyncio.to_thread(end_open_transaction, db)
+        if not steps:
+            return
 
-            # --- Phase 1: DB prep (serial on shared session) ---
-            # Transition tasks to RUNNING, load upstream deps, build prompts,
-            # activate agents. All DB I/O must complete before parallel phase.
-            prepared = []
-            for task, agent_id in tasks_to_execute:
-                try:
-                    prep = await self._prepare_task(db, run, task, agent_id)
-                    if prep is not None:
-                        prepared.append(prep)
-                except Exception as exc:
-                    logger.error(
-                        "Task %s preparation failed: %s",
-                        task.id,
-                        exc,
-                        exc_info=True,
-                    )
+        results = await asyncio.gather(*[run_linked(self._task_io(p), links) for p in steps], return_exceptions=True)
 
-            # Commit Phase-1 prep before the parallel phase so the connection
-            # is not idle-in-transaction for the whole asyncio.gather of agent
-            # LLM calls (PRD-135 / W1-S9). RUNNING transitions and agent
-            # activations become durable here — if the process dies mid-gather,
-            # the durable-execution reaper (WS-C) recovers them rather than a
-            # silent end-of-tick rollback.
-            await asyncio.to_thread(end_open_transaction, db)
+        # Record completions (serial on the shared session), each saved by itself: one that
+        # cannot be recorded never costs the others their finished work.
+        await asyncio.to_thread(db.refresh, run)
+        for prep, step, result in zip(prepared, steps, results):
+            task_id = step["task"].id
+            try:
+                await self._record_task_result(db, run, prep["task"], prep["agent_id"], as_a_result(task_id, result))
+            except Exception:
+                logger.exception("The result of task %s could not be recorded", task_id)
+                await asyncio.to_thread(db.rollback)
 
-            # --- Phase 2: Agent I/O (parallel via asyncio.gather) ---
-            if prepared:
-                agent_coros = [run_linked(self._task_io(p), links_of(run.config)) for p in prepared]  # PRD-256 O4
-                results = await asyncio.gather(*agent_coros, return_exceptions=True)
-
-                # --- Phase 3: Record completions (serial on shared session) ---
-                for prep, result in zip(prepared, results):
-                    task = prep["task"]
-                    agent_id = prep["agent_id"]
-                    if isinstance(result, Exception):
-                        logger.error(
-                            "Task %s agent I/O failed: %s",
-                            task.id,
-                            result,
-                            exc_info=result,
-                        )
-                        result = {"status": "error", "error": str(result),
-                                  "error_code": getattr(result, "error_code", None)}
-                    await self._record_task_result(db, run, task, agent_id, result)
+    async def _prepare_dispatched(
+        self, db: Session, run: OrchestrationRun, dispatched: List[Any],
+    ) -> List[Dict[str, Any]]:
+        """Prepare the dispatched tasks one after another on the shared session: to RUNNING,
+        upstream results loaded, prompts built, agents activated. Each is committed by itself,
+        so one that fails takes nothing from the others. A process that dies from here on
+        leaves RUNNING steps, which the stall check recovers."""
+        prepared = []
+        tasks_to_execute = await asyncio.to_thread(load_dispatched_tasks, db, dispatched)
+        # What the dispatcher assigned is kept too: undone, a step that cannot be prepared
+        # would be dispatched afresh every tick instead of spending its attempts.
+        await asyncio.to_thread(end_open_transaction, db)
+        for task, agent_id in tasks_to_execute:
+            try:
+                prep = await self._prepare_task(db, run, task, agent_id)
+                await asyncio.to_thread(end_open_transaction, db)
+                if prep is not None:
+                    prepared.append(prep)
+            except Exception:
+                await asyncio.to_thread(db.rollback)
+                logger.exception("Task %s preparation failed", task.id)
+        return prepared
 
     # ------------------------------------------------------------------
     # Joiner checkpoint — bounded replanning (PRD-164 S4)
@@ -2382,40 +2243,15 @@ class CoordinatorService:
 
         # Build the prompt — synthesis tasks use a specialised prompt
         # (is_synthesis resolved above, before the dispatch-digest step).
-        ctx = task.input_context or {}
-        previous_output = ctx.get("previous_output")
-        verification_feedback = ctx.get("verification_feedback")
-        is_revision = bool(previous_output and verification_feedback)
-
         if is_synthesis:
             synthesis_upstream = await asyncio.to_thread(
                 self._collect_upstream_outputs, db, task,
             )
 
-            if is_revision:
-                failures = verification_feedback.get("failures", [])
-                reasoning = verification_feedback.get("reasoning", "Unknown")
-                attempt = verification_feedback.get("attempt", "?")
-
-                prompt_parts = [
-                    f"# Revision Request: {task.title}",
-                    f"\nYour previous synthesis (attempt {attempt}) needs revision. "
-                    f"Do NOT rewrite from scratch — revise the content below to "
-                    f"address the feedback while preserving everything that was good.",
-                    f"\n## Issues to Fix\n{reasoning}",
-                ]
-                if failures:
-                    prompt_parts.append(
-                        "Failed checks: " + ", ".join(failures)
-                    )
-                prompt_parts.append(
-                    f"\n## Your Previous Output (revise this)\n\n{previous_output}"
-                )
-                prompt = "\n".join(prompt_parts)
-                logger.info(
-                    "Built revision prompt for synthesis task %s (attempt %s)",
-                    task.id, attempt,
-                )
+            revision = revision_parts(task, what="synthesis", keep=" while preserving everything that was good")
+            if revision:
+                prompt = "\n".join(revision)
+                logger.info("Built revision prompt for synthesis task %s", task.id)
             else:
                 prompt = self._build_synthesis_prompt(task, synthesis_upstream)
 
@@ -2447,8 +2283,6 @@ class CoordinatorService:
             **({"field_id": field_id} if field_id else {}),
         }
 
-        # Activate agent with power-mode overrides
-        factory = AgentFactory(db_session=db)
         run_config = run.config or {}
         # An explicit run_config mode wins; otherwise inherit the workspace default
         # (workspace.settings['power_mode'], set via platform_set_power_mode / a
@@ -2486,7 +2320,6 @@ class CoordinatorService:
                 "agent_id": agent_id,
                 "agent_runtime": None,
                 "prompt": f"{prompt}\n\n{files_block}" if files_block else prompt,
-                "factory": factory,
                 "attachment_ids": task_attachment_ids,
                 "mode_caps": mode_caps,
                 "field_context": field_context,
@@ -2495,21 +2328,24 @@ class CoordinatorService:
                 "run_id": run.id,
             }
 
+        # Activate the agent with power-mode overrides, on a session of its own: it runs beside
+        # the mission's other steps. What this one holds is saved first, so that the two
+        # sessions never wait for each other's rows.
         force_tier = mode_caps.get("force_llm_tier")
-        if force_tier:
-            factory.active_agents.pop(agent_id, None)
-            agent_runtime = await factory.activate_agent(
+        origin = dict(run_config)
+
+        async def _activate(session: Session) -> Dict[str, Any]:
+            factory = AgentFactory(db_session=session)
+            runtime = await factory.activate_agent(
                 agent_id, workspace_dir="/tmp/automatos_workspace",
-                force_llm_tier=force_tier,
+                **({"force_llm_tier": force_tier} if force_tier else {}),
             )
-            logger.info(
-                "Task %s: power_mode=%s, force_llm_tier=%s for agent %d",
-                task.id, power_mode, force_tier, agent_id,
-            )
-        else:
-            agent_runtime = factory.active_agents.get(agent_id)
-            if not agent_runtime:
-                agent_runtime = await factory.activate_agent(agent_id, workspace_dir="/tmp/automatos_workspace")
+            saves_after_each_tool(runtime, session)
+            return {"factory": factory, "agent_runtime": runtime}
+
+        logger.info("Task %s: power_mode=%s, force_llm_tier=%s for agent %s", task.id, power_mode, force_tier, agent_id)
+        await asyncio.to_thread(end_open_transaction, db)
+        activated = await with_own_session(_activate)
 
         # The agent's max_tokens budget is resolved by AgentFactory from the
         # agent's own Max Output Tokens setting (then the model's registry
@@ -2529,16 +2365,15 @@ class CoordinatorService:
         return {
             "task": task,
             "agent_id": agent_id,
-            "agent_runtime": agent_runtime,
             "prompt": prompt,
-            "factory": factory,
+            **activated,
             "attachment_ids": task_attachment_ids,
             # Caps resolved here (serial DB path) so the concurrent I/O phase
             # never touches the DB — see _get_power_mode_caps / _run_agent_io.
             "mode_caps": mode_caps,
             "field_context": field_context,
             # F155: where the mission was started, for the I/O phase.
-            "origin": dict(run.config or {}),
+            "origin": origin,
         }
 
     def _task_io(self, p: Dict[str, Any]) -> Any:
@@ -2560,11 +2395,12 @@ class CoordinatorService:
                 Config.MISSION_CLI_TICKET_TIMEOUT_SECONDS,
             )
         else:
-            work = self._run_agent_io(p["factory"], p["agent_id"], p["prompt"], p["task"], p["attachment_ids"],
-                                      mode_caps=p["mode_caps"], agent_runtime=p.get("agent_runtime"),
-                                      field_context=p.get("field_context"), origin=p.get("origin"))
+            work = says_if_it_acted(self._run_agent_io(
+                p["factory"], p["agent_id"], p["prompt"], p["task"], p["attachment_ids"],
+                mode_caps=p["mode_caps"], agent_runtime=p.get("agent_runtime"),
+                field_context=p.get("field_context"), origin=p.get("origin")))
         # F245: a step stops when its mission is cancelled, from whichever worker.
-        return until_mission_cancelled(work, getattr(p["task"], "run_id", None))
+        return on_its_session(until_mission_cancelled(work, getattr(p["task"], "run_id", None)), p.get("session"))
 
     async def _run_agent_io(
         self,
@@ -2580,7 +2416,8 @@ class CoordinatorService:
     ) -> Dict[str, Any]:
         """Execute agent I/O — safe to run concurrently via asyncio.gather().
 
-        No DB access here — only the LLM + tool loop. ``mode_caps`` is resolved
+        No access to the shared session here — only the LLM + tool loop, whose tools
+        write on the step's own session. ``mode_caps`` is resolved
         upstream in _prepare_task (the serial DB phase) and passed in, so this
         concurrent path never reads system_settings. (A session agent's task
         never comes here — the tick routes it to ``_run_cli_ticket``.)
@@ -2683,7 +2520,7 @@ class CoordinatorService:
         agent_id: int,
         result: Dict[str, Any],
     ) -> None:
-        """Record task completion/failure, serially on the shared session. F245: a step whose
+        """Record task completion/failure, serially on the shared session, and commit it. F245: a step whose
         mission was cancelled while it ran is not recorded. F297: one that wrote no answer failed."""
         from modules.coordination.mission_cancel import cancelled_while_it_ran
         from services.result_substance import as_step_failure
@@ -2692,12 +2529,12 @@ class CoordinatorService:
             logger.info("Task %s finished after mission %s was cancelled: not recorded", task.id, run.id)
             return
         await _park_if_the_step_asked(db, run, task, agent_id, result)
+        await asyncio.to_thread(save_what_waits, db)
         await asyncio.to_thread(
-            MissionDispatcher.record_task_completion, db, task, as_step_failure(result),
-        )
+            save_result, MissionDispatcher.record_task_completion, db, task, as_step_failure(result))
+        await asyncio.to_thread(save_on_run, db, run, lambda: self._count_task_tokens(db, run, result))
         await self._remember_task_failure(db, run, task)
         await self._announce_task_result(db, run, task, agent_id, result)
-        await asyncio.to_thread(self._count_task_tokens, db, run, result)
 
     async def _remember_task_failure(self, db: Session, run: OrchestrationRun, task: OrchestrationTask) -> None:
         """PRD-131d Phase 2: a step that failed for good goes into mission memory."""
@@ -3133,11 +2970,10 @@ class CoordinatorService:
         explicit approve/reject moves the run out of awaiting_approval, so it is
         no longer a candidate here.
         """
-        from datetime import datetime, timezone
-
         now = datetime.now(timezone.utc)
         q = db.query(OrchestrationRun).filter(
             OrchestrationRun.state == RunState.AWAITING_APPROVAL.value,
+            OrchestrationRun.config["approval_deadline_at"].astext.isnot(None),
         )
         if workspace_id is not None:
             q = q.filter(OrchestrationRun.workspace_id == workspace_id)
@@ -3499,12 +3335,12 @@ class CoordinatorService:
             temp_id = str(t.get("temp_id") or t.get("id") or f"t{idx + 1}")
             planned_tasks.append(PlannedTask(
                 temp_id=temp_id,
-                title=str(t.get("title") or f"Task {idx + 1}"),
+                title=str(t.get("title") or f"Task {idx + 1}")[:MAX_TITLE_CHARS],
                 description=str(t.get("description") or ""),
                 agent_role=str(t.get("agent_role") or "generalist"),
                 sequence_number=int(t.get("sequence_number", idx + 1)),
                 task_type=str(t.get("task_type") or "execution"),
-                verification_criteria=t.get("verification_criteria") or [],
+                verification_criteria=as_criteria(t.get("verification_criteria")),
                 required_tools=t.get("required_tools") or [],
                 dependencies=[str(d) for d in (t.get("dependencies") or [])],
                 complexity=str(t.get("complexity") or "moderate"),
@@ -3786,6 +3622,7 @@ class CoordinatorService:
         db: Session,
         run_id: UUID,
         actor_id: str,
+        added_usd: float = 0.0,
     ) -> OrchestrationRun:
         """Resume a paused mission.
 
@@ -3793,7 +3630,9 @@ class CoordinatorService:
         resumes with the ceiling raised to twice what it has spent, in the dollars
         the dispatcher pauses on (MissionDispatcher._cost_used_usd), so it does not
         pause again at once. F285 (night 8): the plan's token estimate is no
-        budget, so a mission without a ceiling resumes with none.
+        budget, so a mission without a ceiling resumes with none. With ``added_usd``
+        the ceiling is raised by just that much, or RaiseTooSmall when that would
+        pause it again at once.
         """
         run = self._get_run(db, run_id)
         refuse_resume_while_waiting(db, run)  # F242: a step waiting for the owner's check is let go by its Approve
@@ -3802,9 +3641,10 @@ class CoordinatorService:
         used = run.tokens_used or 0
         spent = MissionDispatcher._cost_used_usd(run, db)
         ceiling = MissionDispatcher._budget_ceiling_usd(run)
-        extended = ceiling > 0 and spent >= ceiling * 0.8
+        raised = raised_ceiling(ceiling, spent, added_usd)
+        extended = raised is not None
         if extended:
-            run.config = {**(run.config or {}), "cost_ceiling": round(2.0 * spent, 2)}
+            run.config = {**(run.config or {}), "cost_ceiling": raised}
             logger.info(
                 "Mission %s: budget $%.2f → $%.2f on resume ($%.2f spent)",
                 run_id, ceiling, MissionDispatcher._budget_ceiling_usd(run), spent,
@@ -4380,54 +4220,6 @@ class CoordinatorService:
             )
         return queued
 
-    @staticmethod
-    def _requeue_task_with_feedback(
-        db: Session,
-        task: OrchestrationTask,
-        feedback: str,
-        actor_id: str,
-    ) -> None:
-        """
-        Re-queue a verified/failed task with human feedback for retry.
-
-        Injects feedback into task.input_context so the agent sees it
-        on the next execution.
-        """
-        # Inject feedback — immutable replace for JSONB dirty detection
-        task.input_context = {
-            **(task.input_context or {}),
-            "retry_feedback": feedback,
-        }
-
-        task.failure_reason_code = FailureReasonCode.VERIFICATION_REJECT.value
-        task.attempt_number = (task.attempt_number or 0) + 1
-
-        # Transition verified/failed → retrying → assigned pipeline
-        try:
-            transition_task(
-                db=db,
-                task=task,
-                new_state=TaskState.RETRYING,
-                actor_type=ActorType.HUMAN,
-                actor_id=actor_id,
-                reason=f"Human rejected with feedback: {feedback[:200]}",
-            )
-            transition_task(
-                db=db,
-                task=task,
-                new_state=TaskState.ASSIGNED,
-                actor_type=ActorType.COORDINATOR,
-                actor_id="coordinator",
-                reason="Re-dispatching with human feedback",
-            )
-            sync_board_status(db, task)
-        except (ConflictError, InvalidTransitionError):
-            logger.warning(
-                "Could not requeue task %s with feedback",
-                task.id,
-                exc_info=True,
-            )
-
     # ------------------------------------------------------------------
     # Archival (PRD-82B US-009)
     # ------------------------------------------------------------------
@@ -4445,13 +4237,8 @@ class CoordinatorService:
         the next run continues where this one stopped instead of re-scanning
         compacted entries. ``next_offset=None`` from a completed pass clears the
         cursor so the following run starts fresh."""
-        now = datetime.now(timezone.utc)
-        if (
-            self._last_field_compaction_at is not None
-            and (now - self._last_field_compaction_at).total_seconds() < 3600
-        ):
+        if not self._due("_last_field_compaction_at", HOURLY):
             return
-        self._last_field_compaction_at = now
 
         field = self._get_field()
         inner = getattr(field, "_inner", field) if field else None
@@ -4502,21 +4289,10 @@ class CoordinatorService:
             archive_db.close()
 
     async def _maybe_archive(self, summary: Dict[str, Any]) -> None:
-        """
-        Run archive_old_runs() on a worker thread if at least 1 hour since last
-        archive attempt, using a dedicated short-lived SessionLocal.
-
-        Throttled to avoid running every 5s tick. Errors are logged and
-        do not affect the rest of the tick.
-        """
-        now = datetime.now(timezone.utc)
-        if (
-            self._last_archive_at is not None
-            and (now - self._last_archive_at).total_seconds() < 3600
-        ):
+        """Run archive_old_runs() on a worker thread, hourly, on a short-lived session of its
+        own. Errors are logged and do not affect the rest of the tick."""
+        if not self._due("_last_archive_at", HOURLY):
             return
-
-        self._last_archive_at = now
 
         try:
             archived = await asyncio.to_thread(self._run_archive_batch)
@@ -4718,19 +4494,8 @@ class CoordinatorService:
             # Informational only — does NOT gate completion
             consistency_result = await self._run_consistency_check(db, run)
             if consistency_result is not None:
-                summary["consistency"] = {
-                    "passed": consistency_result.passed,
-                    "score": consistency_result.score,
-                    "reasoning": consistency_result.reasoning,
-                    "issues": [
-                        {
-                            "task_ids": issue.task_ids,
-                            "description": issue.description,
-                            "severity": issue.severity,
-                        }
-                        for issue in consistency_result.issues
-                    ],
-                }
+                # A new dict: the check's event has written the first, and a change inside that one is not saved.
+                summary = {**summary, "consistency": consistency_record.for_the_summary(consistency_result)}
                 run.output_summary = summary
 
                 # Track token usage from consistency check
@@ -4766,7 +4531,7 @@ class CoordinatorService:
 
             # PRD-128: dispatch mission_complete on terminal transition
             # --- Mission cost summary (audit log) ---
-            mission_cost = await asyncio.to_thread(_log_mission_cost_summary, db, run)
+            mission_cost = await asyncio.to_thread(log_mission_cost_summary, db, run)
 
             await _dispatch_mission_event(
                 db=db,
@@ -4789,7 +4554,7 @@ class CoordinatorService:
                 run.id,
                 summary["tasks_completed"],
                 summary["total_duration_seconds"],
-                "pass" if (consistency_result and consistency_result.passed) else "issues",
+                consistency_record.in_a_word(consistency_result),
             )
 
             # PRD-131d Phase 1: persist mission summary to memory (success)

@@ -45,7 +45,6 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Scheduling & Triggers](workflows-recipes/scheduling-triggers.md)
   - [Recipe Memory & Learning](workflows-recipes/recipe-memory-learning.md)
   - [Recipe Scratchpad](workflows-recipes/recipe-scratchpad.md)
-  - [Workflow Pipeline Architecture](workflows-recipes/workflow-pipeline-architecture.md)
   - [Workflow API Reference](workflows-recipes/workflow-api-reference.md)
   - [Step Outcomes, Redo & Lessons](workflows-recipes/step-outcomes-redo-lessons.md)
 - [Knowledge Base & RAG](knowledge-base-rag/_index.md)

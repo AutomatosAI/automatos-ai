@@ -37,7 +37,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.models.themes import ThemeInstallation, ThemePackage
+from core.models.themes import ThemeInstallation, ThemePackage, ThemeRevocation
 from services.themes.choices import (
     CONFLICT,
     FALLBACK_CHOICE,
@@ -80,8 +80,10 @@ def _base_of(package: ThemePackage) -> str:
 
 def theme_payload(
     db: Session, workspace_id: UUID, user_pk: Optional[int], install: ThemeInstallation, package: ThemePackage,
+    revocation: Optional[ThemeRevocation],
 ) -> Dict[str, Any]:
-    """The ``theme`` object of the active answer for one install and its current package."""
+    """The ``theme`` object of the active answer for one install and its current package, whose live
+    revocation is ``revocation``."""
     manifest = package.manifest or {}
     return {
         "installId": str(install.id),
@@ -93,7 +95,7 @@ def theme_payload(
         "defaultLook": package_default_look(package),
         "reviewed": bool(package.reviewed),
         "optIn": opt_in_state(db, workspace_id, user_pk, package),
-        "revoked": revocation_body(revocation_of(db, package)),
+        "revoked": revocation_body(revocation),
         "needsUpdate": needs_update(manifest),
         "integrity": module_integrity(package),
     }
@@ -146,7 +148,8 @@ def resolve_active(db: Session, workspace_id: UUID, user_pk: Optional[int]) -> D
     if disables(revocation):
         revoked = {"installId": str(install.id), **revocation_body(revocation)}
         return {"choice": _base_of(package), "source": source, "theme": None, "revoked": revoked}
-    return {"choice": picked, "source": source, "theme": theme_payload(db, workspace_id, user_pk, install, package)}
+    theme = theme_payload(db, workspace_id, user_pk, install, package, revocation)
+    return {"choice": picked, "source": source, "theme": theme}
 
 
 def _clear_default(db: Session, workspace_id: UUID) -> None:

@@ -18,7 +18,8 @@
  */
 
 import { useCallback, useEffect, useReducer, useState } from 'react'
-import { apiClient } from '@/lib/api-client'
+import { toast } from 'sonner'
+import { apiClient, type ApiHttpError } from '@/lib/api-client'
 import { parseSSEFrames } from '@/hooks/use-board-event-stream'
 import {
   parseCanvasEvent,
@@ -30,6 +31,7 @@ import {
   reduceCanvasEvent,
   resolvePermission,
   appendUserPrompt,
+  removeUserPrompt,
   initialCanvasSessionState,
   type CanvasSessionUiState,
 } from './canvasSessionState'
@@ -37,6 +39,7 @@ import {
   addEditCard,
   addPermissionCard,
   decide as decideCard,
+  removeCard,
   setAutoAccept as setAutoAcceptState,
   initialDiffApprovalState,
   type DiffApprovalState,
@@ -49,8 +52,10 @@ const RECONNECT_MAX_MS = 30000
 type SessionAction =
   | { kind: 'event'; ev: CanvasEventEnvelope }
   | { kind: 'resolve'; requestId: string; decision: ApprovalDecision }
+  | { kind: 'questionGone'; requestId: string }
   | { kind: 'autoAccept'; enabled: boolean }
   | { kind: 'sent'; prompt: string }
+  | { kind: 'notSent'; prompt: string }
 
 interface CombinedState {
   ui: CanvasSessionUiState
@@ -78,6 +83,13 @@ function sessionReducer(state: CombinedState, action: SessionAction): CombinedSt
     }
   }
 
+  if (action.kind === 'questionGone') {
+    return {
+      ui: resolvePermission(state.ui, action.requestId),
+      approvals: removeCard(state.approvals, action.requestId),
+    }
+  }
+
   if (action.kind === 'autoAccept') {
     return {
       ui: state.ui,
@@ -89,6 +101,10 @@ function sessionReducer(state: CombinedState, action: SessionAction): CombinedSt
     // Optimistically echo the user's prompt as a turn; the agent's streamed
     // reply follows via the SSE 'event' fold.
     return { ui: appendUserPrompt(state.ui, action.prompt), approvals: state.approvals }
+  }
+
+  if (action.kind === 'notSent') {
+    return { ui: removeUserPrompt(state.ui, action.prompt), approvals: state.approvals }
   }
 
   const ev = action.ev
@@ -115,6 +131,19 @@ function sessionReducer(state: CombinedState, action: SessionAction): CombinedSt
   return { ui, approvals: state.approvals }
 }
 
+/** Answer a permission question: on the ticket for a ticket's session, else on the worker's session. */
+function postDecision(workspaceId: string, taskId: string | number | null | undefined, requestId: string, approved: boolean) {
+  const path =
+    taskId != null && taskId !== ''
+      ? `/api/v1/tasks/${taskId}/session-decision`
+      : `/api/workspaces/${workspaceId}/canvas/decision`
+  return apiClient.post(path, { request_id: requestId, approved })
+}
+
+function tellFailure(title: string, err: unknown) {
+  toast.error(title, { description: err instanceof Error ? err.message : undefined })
+}
+
 export interface CanvasSessionController {
   /** PRD-235 W2 S3: true when this Canvas follows a ticket's Claude Code session (no SDK start/stop). */
   external: boolean
@@ -127,7 +156,8 @@ export interface CanvasSessionController {
   treeRefreshTick: number
   start: () => Promise<void>
   stop: () => Promise<void>
-  send: (prompt: string) => Promise<void>
+  /** False when the prompt did not reach the session. */
+  send: (prompt: string) => Promise<boolean>
   decide: (requestId: string, decision: ApprovalDecision) => Promise<void>
   setAutoAccept: (enabled: boolean) => Promise<void>
 }
@@ -168,45 +198,40 @@ export function useCanvasSession(
 
   const send = useCallback(
     async (prompt: string) => {
-      if (!workspaceId) return
       const trimmed = prompt.trim()
-      if (!trimmed) return
-      // Optimistically echo the prompt; the streamed reply arrives over SSE.
+      if (!workspaceId || !trimmed) return false
+      // Echo the prompt at once; the streamed reply arrives over SSE.
       dispatch({ kind: 'sent', prompt: trimmed })
       try {
-        await apiClient.post(`/api/workspaces/${workspaceId}/canvas/message`, {
-          prompt: trimmed,
-        })
-      } catch {
-        // Best-effort — the SSE stream / session status reflects any failure;
-        // the user can retry from the composer.
+        await apiClient.post(`/api/workspaces/${workspaceId}/canvas/message`, { prompt: trimmed })
+        return true
+      } catch (err) {
+        dispatch({ kind: 'notSent', prompt: trimmed })
+        tellFailure("Your message wasn't sent", err)
+        return false
       }
     },
     [workspaceId]
   )
 
+  const { taskId } = options
   const decide = useCallback(
     async (requestId: string, decision: ApprovalDecision) => {
       if (!workspaceId) return
-      // Optimistically resolve the card so the UI reacts immediately; the server
-      // decision is what actually applies/reverts in the session.
-      dispatch({ kind: 'resolve', requestId, decision })
+      // The card goes only once the session has the answer: until then it is still waiting for one.
       try {
-        // PRD-235 W2 S3: a ticket's Claude Code session is answered on the ticket, not the worker.
-        if (options.taskId != null && options.taskId !== '') {
-          await apiClient.post(`/api/v1/tasks/${options.taskId}/session-decision`, { request_id: requestId, approved: decision === 'approve' })
-        } else {
-          await apiClient.post(`/api/workspaces/${workspaceId}/canvas/decision`, {
-            request_id: requestId,
-            approved: decision === 'approve',
-          })
+        await postDecision(workspaceId, taskId, requestId, decision === 'approve')
+        dispatch({ kind: 'resolve', requestId, decision })
+      } catch (err) {
+        if ((err as ApiHttpError).status === 404) {
+          dispatch({ kind: 'questionGone', requestId })
+          toast.error('This request is no longer waiting for an answer')
+          return
         }
-      } catch {
-        // A failed decision leaves the session paused; the pending card returning
-        // (on reconnect the server re-emits) lets the user retry.
+        tellFailure("Your answer wasn't sent", err)
       }
     },
-    [workspaceId]
+    [workspaceId, taskId]
   )
 
   const setAutoAccept = useCallback(

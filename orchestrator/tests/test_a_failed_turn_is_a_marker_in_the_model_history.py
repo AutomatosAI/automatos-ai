@@ -166,6 +166,8 @@ def test_the_voice_turn_reads_the_marker(monkeypatch):
     asked = {}
 
     class _Streams:
+        _before_model_call = tool_router = None  # the bridge holds both; this reply calls neither
+
         def __init__(self, db, workspace_id=None):
             pass
 
@@ -179,7 +181,7 @@ def test_the_voice_turn_reads_the_marker(monkeypatch):
     monkeypatch.setattr(voice.config, "VOICE_LIVE_TURN_HISTORY_MESSAGES", len(chat.rows))
     binding = NS(chat_id=CHAT_ID, workspace_id=WS, user_id=7, is_super_admin=False)
 
-    voice._start_spoken_turn(MagicMock(), NS(user_text=NEWEST, agent_id=None), binding)
+    voice._start_spoken_turn(MagicMock(), NS(user_text=NEWEST, agent_id=None), binding, voice._TurnWork())
 
     model = _model_reads(asked["messages"])
     assert _no_warning_reaches_the_model(model)

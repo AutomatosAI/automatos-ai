@@ -27,15 +27,16 @@ def _source(pack_name: str, tool_name: str, operation: Optional[Operation]) -> D
     return {"pack": pack_name, "tool": tool_name, "operation": operation.name if operation else None}
 
 
-def succeeded(pack_name: str, tool_name: str, operation: Operation, status_code: int, kept: Shaped) -> Dict[str, Any]:
-    """The result of a call the partner answered."""
+def succeeded(pack_name: str, tool_name: str, operation: Operation, status_code: int, kept: Shaped,
+              *, note: Optional[str] = None) -> Dict[str, Any]:
+    """The result of a call the partner answered. ``note`` tells the model why there is no data."""
     counts = {} if kept.items is None else {"items": kept.items, "total_items": kept.total_items}
     return {
         "success": True,
         PARTNER_KEY: _source(pack_name, tool_name, operation),
         "data": kept.data,
         "metadata": {"source": f"{operation.method} {operation.path}", "status_code": status_code,
-                     "truncated": kept.truncated, **counts},
+                     "truncated": kept.truncated, **counts, **({"note": note} if note else {})},
     }
 
 

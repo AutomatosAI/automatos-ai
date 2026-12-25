@@ -16,7 +16,6 @@ export const marketplaceQueryKeys = {
   items: (filters?: any) => ['marketplace', 'items', filters] as const,
   count: (filters: { type: string; search?: string }) => ['marketplace', 'items', 'count', filters] as const,
   featured: ['marketplace', 'featured'] as const,
-  updates: ['marketplace', 'updates'] as const,
 }
 
 // Marketplace item interface
@@ -204,17 +203,5 @@ export function useToggleFeatured() {
         description: error?.message || 'An error occurred.'
       })
     }
-  })
-}
-
-/**
- * Hook to check for marketplace updates
- */
-export function useMarketplaceUpdates() {
-  return useQuery({
-    queryKey: marketplaceQueryKeys.updates,
-    queryFn: () => apiClient.checkMarketplaceUpdates(),
-    staleTime: 1000 * 60 * 15, // 15 minutes
-    refetchOnWindowFocus: false,
   })
 }

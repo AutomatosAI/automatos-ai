@@ -69,7 +69,7 @@ async function expectShellDraws(page: Page, core: CoreStyle): Promise<void> {
   // Registered before the navigation so the response cannot be missed. The method check skips
   // the CORS preflight (OPTIONS), which the browser sends first because :3000 calls :8000.
   const workspaceResponse = page.waitForResponse(
-    (response) => response.url().endsWith(WORKSPACE_PATH) && response.request().method() === 'GET',
+    (response) => new URL(response.url()).pathname === WORKSPACE_PATH && response.request().method() === 'GET',
   )
   await page.goto(SMOKE_PATH)
 

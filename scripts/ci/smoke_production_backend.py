@@ -19,7 +19,7 @@ published and pull-request images), one command per step:
   never ends by itself), the command after ``--`` (``docker compose … stop backend``)
   finishes in under ``--max-seconds``. uvicorn gives up on open connections after
   UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN (envs/api.defaults, PRD-262 US-029) instead of
-  holding the stop until Docker's 10 s kill.
+  holding the stop until Docker kills it.
 
 Each command writes its JSON record to ``--out`` and one line to ``--summary``. The
 standard library only, like the other smoke tools. Exit 0 = the check holds, 1 = not.

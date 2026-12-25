@@ -12,8 +12,10 @@ All endpoints require workspace auth via ``get_request_context_hybrid``.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from email.utils import getaddresses
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -43,10 +45,20 @@ from core.composio.gmail_attachments import (
 )
 from core.database.database import get_db
 from core.workspaces.audit_route import records
+from modules.tools.formatting.email_attachments import extract_attachments
+from modules.tools.formatting.schema_detector import GenericDataExtractor
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/emails", tags=["Widget Emails"])
+
+REPLY_ACTION = "GMAIL_REPLY_TO_THREAD"
+READ_MESSAGE_ACTION = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"
+HEADERS_ONLY = "metadata"  # that action's format without the email's text
+WHOLE_EMAIL = "full"  # and the one with its text and files
+EMAIL_LIST_KEYS = ("messages", "emails", "data", "value")  # where a provider's answer puts its list of emails
+EMAIL_UNREAD = "The reply was not sent: the email it answers could not be read ({reason})."
+REPLY_TARGET_UNKNOWN = "The reply was not sent: the email it answers doesn't say its thread or its sender."
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +75,7 @@ class EmailAttachment(BaseModel):
     filename: str
     mime_type: Optional[str] = None
     size: Optional[int] = None
-    url: Optional[str] = None
+    url: Optional[str] = Field(None, description="The provider's link, or this API's own path for a Gmail attachment")
 
 
 class EmailSummary(BaseModel):
@@ -123,6 +135,8 @@ class SendEmailResponse(BaseModel):
 
 class ReplyEmailRequest(BaseModel):
     body: str = Field(..., min_length=1)
+    thread_id: Optional[str] = Field(None, description="The email's thread; read from the email when left out")
+    recipient_email: Optional[str] = Field(None, description="Who to answer; the email's sender when left out")
     cc: List[str] = Field(default_factory=list)
     bcc: List[str] = Field(default_factory=list)
     is_html: bool = False
@@ -182,6 +196,60 @@ async def _told_if_an_agent_asked(request: Request, db: Session, ctx: RequestCon
     return await run_in_threadpool(told_if_an_agent_asked, request.headers, db, ctx.workspace_id, action, params)
 
 
+class ReplyNotSent(Exception):
+    """Why a reply was not sent, in the words the person sees."""
+
+
+def _provider_fields(result: Dict[str, Any]) -> Dict[str, Any]:
+    """What the mail provider answered, out of the envelopes Composio puts around it; {} when there is none."""
+    data = result.get("data")
+    while isinstance(data, dict) and isinstance(data.get("data"), dict):
+        data = data["data"]
+    return data if isinstance(data, dict) else {}
+
+
+def _payload_header(email: Dict[str, Any], name: str) -> Optional[str]:
+    """One header of Gmail's raw message, by its lower-case name."""
+    payload = email.get("payload")
+    headers = (payload.get("headers") if isinstance(payload, dict) else None) or []
+    return next((h.get("value") for h in headers if isinstance(h, dict) and str(h.get("name")).lower() == name), None)
+
+
+def _sender_address(email: Dict[str, Any]) -> Optional[str]:
+    """The bare address a Gmail message came from ("Ana <ana@example.com>" is written with or without a name)."""
+    sender = str(email.get("sender") or email.get("from") or _payload_header(email, "from") or "")
+    address = sender[sender.rfind("<") + 1:].strip().rstrip(">")
+    return address if "@" in address and not re.search(r"\s", address) else None
+
+
+async def _reply_target(ctx: RequestContext, email_id: str, payload: ReplyEmailRequest) -> Tuple[str, str]:
+    """The thread the reply goes in and who it goes to: what the caller said, else what the email says."""
+    if payload.thread_id and payload.recipient_email:
+        return payload.thread_id, payload.recipient_email
+    result = await _execute_email_action(
+        ctx, READ_MESSAGE_ACTION, {"message_id": email_id, "format": HEADERS_ONLY})
+    if not result.get("success"):
+        raise ReplyNotSent(EMAIL_UNREAD.format(reason=result.get("error") or "the mail provider gave no reason"))
+    email = _provider_fields(result)
+    thread_id = payload.thread_id or email.get("threadId")
+    recipient = payload.recipient_email or _sender_address(email)
+    if not (thread_id and recipient):
+        raise ReplyNotSent(REPLY_TARGET_UNKNOWN)
+    return str(thread_id), recipient
+
+
+def _reply_params(payload: ReplyEmailRequest, thread_id: str, recipient: str) -> Dict[str, Any]:
+    """The reply action's parameters."""
+    return {
+        "thread_id": thread_id,
+        "recipient_email": recipient,
+        "message_body": payload.body,
+        **({"cc": payload.cc} if payload.cc else {}),
+        **({"bcc": payload.bcc} if payload.bcc else {}),
+        **({"is_html": True} if payload.is_html else {}),
+    }
+
+
 def _get_entity_id(db: Session, workspace_id: UUID) -> str:
     """Resolve the Composio entity_id for a workspace, or raise 404."""
     manager = EntityManager(db)
@@ -194,124 +262,91 @@ def _get_entity_id(db: Session, workspace_id: UUID) -> str:
     return entity["composio_entity_id"]
 
 
-def _parse_email_summary(raw: Dict[str, Any]) -> EmailSummary:
-    """Best-effort parse of a Composio Gmail/Outlook list item into our model."""
-    # Gmail typically returns: id, threadId, snippet, payload.headers, labelIds
-    # Outlook returns: id, subject, bodyPreview, from, toRecipients, receivedDateTime
+def _written_addresses(line: str) -> List[EmailAddress]:
+    """The people on one line of a mail header ("Ana <ana@example.com>, bo@example.com"); the line itself when it
+    holds no address."""
+    people = [EmailAddress(email=address, name=name or None) for name, address in getaddresses([line]) if "@" in address]
+    return people or [EmailAddress(email=line)]
 
-    from_addr = None
-    from_raw = raw.get("from") or raw.get("sender")
-    if isinstance(from_raw, dict):
-        email_addr = from_raw.get("emailAddress", from_raw)
-        from_addr = EmailAddress(
-            email=email_addr.get("address", email_addr.get("email", "")),
-            name=email_addr.get("name"),
-        )
-    elif isinstance(from_raw, str):
-        from_addr = EmailAddress(email=from_raw)
 
-    to_addrs: List[EmailAddress] = []
-    for recip in raw.get("toRecipients", raw.get("to", [])) or []:
-        if isinstance(recip, dict):
-            ea = recip.get("emailAddress", recip)
-            to_addrs.append(EmailAddress(
-                email=ea.get("address", ea.get("email", "")),
-                name=ea.get("name"),
+def _addresses(said: Any) -> List[EmailAddress]:
+    """Who an address field names: Gmail's line of them, Outlook's objects, or a list of either."""
+    people: List[EmailAddress] = []
+    for entry in said if isinstance(said, list) else [said]:
+        if isinstance(entry, dict):
+            address = entry.get("emailAddress", entry)
+            people.append(EmailAddress(
+                email=address.get("address", address.get("email", "")),
+                name=address.get("name"),
             ))
-        elif isinstance(recip, str):
-            to_addrs.append(EmailAddress(email=recip))
+        elif isinstance(entry, str) and entry.strip():
+            people.extend(_written_addresses(entry))
+    return people
 
-    labels: List[str] = []
+
+def _parse_email_summary(raw: Dict[str, Any]) -> EmailSummary:
+    """Best-effort parse of a Composio Gmail/Outlook email into our model."""
+    # Gmail returns: messageId, threadId, sender, to, subject, messageTimestamp, labelIds, attachmentList, or its
+    # raw message: id, threadId, snippet, payload.headers, labelIds
+    # Outlook returns: id, subject, bodyPreview, from, toRecipients, receivedDateTime
+    senders = _addresses(raw.get("from") or raw.get("sender") or _payload_header(raw, "from"))
     raw_labels = raw.get("labelIds") or raw.get("categories") or []
-    if isinstance(raw_labels, list):
-        labels = [str(lbl) for lbl in raw_labels]
+    labels = [str(lbl) for lbl in raw_labels] if isinstance(raw_labels, list) else []
 
     return EmailSummary(
-        id=str(raw.get("id", "")),
+        id=str(raw.get("id") or raw.get("messageId") or ""),
         thread_id=raw.get("threadId") or raw.get("conversationId"),
-        subject=raw.get("subject"),
+        subject=raw.get("subject") or _payload_header(raw, "subject"),
         snippet=raw.get("snippet") or raw.get("bodyPreview"),
-        from_address=from_addr,
-        to_addresses=to_addrs,
-        date=raw.get("date") or raw.get("receivedDateTime") or raw.get("internalDate"),
+        from_address=senders[0] if senders else None,
+        to_addresses=_addresses(raw.get("toRecipients") or raw.get("to") or _payload_header(raw, "to")),
+        date=raw.get("date") or raw.get("receivedDateTime") or raw.get("messageTimestamp") or raw.get("internalDate"),
         is_read=raw.get("isRead", not ("UNREAD" in labels)),
-        has_attachments=bool(raw.get("hasAttachments", False)),
+        has_attachments=bool(raw.get("hasAttachments") or raw.get("attachmentList")),
         labels=labels,
     )
+
+
+def _listed_emails(result: Dict[str, Any]) -> Tuple[List[EmailSummary], Optional[str]]:
+    """The emails a provider's answer lists, and the token of its next page when there is one."""
+    data = result.get("data")
+    fields = _provider_fields(result)
+    listed = data if isinstance(data, list) else next((fields[key] for key in EMAIL_LIST_KEYS if fields.get(key)), [])
+    emails = [_parse_email_summary(raw) for raw in listed if isinstance(raw, dict)]
+    return emails, fields.get("nextPageToken") or fields.get("next_page_token")
+
+
+def _bodies(raw: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    """The email's text or its HTML, whichever it was written in, told apart as for the chat's email widget."""
+    body = raw.get("messageText") or raw.get("body")
+    read = next(iter(GenericDataExtractor.extract_emails({"messages": [{**raw, "body": body}]})), {})
+    html = read.get("bodyHtml")
+    return (None, html) if html else (read.get("body"), None)
 
 
 def _parse_email_detail(raw: Dict[str, Any]) -> EmailDetail:
     """Parse a full email response into our detail model."""
     summary = _parse_email_summary(raw)
-
-    cc_addrs: List[EmailAddress] = []
-    for recip in raw.get("ccRecipients", raw.get("cc", [])) or []:
-        if isinstance(recip, dict):
-            ea = recip.get("emailAddress", recip)
-            cc_addrs.append(EmailAddress(
-                email=ea.get("address", ea.get("email", "")),
-                name=ea.get("name"),
-            ))
-        elif isinstance(recip, str):
-            cc_addrs.append(EmailAddress(email=recip))
-
-    bcc_addrs: List[EmailAddress] = []
-    for recip in raw.get("bccRecipients", raw.get("bcc", [])) or []:
-        if isinstance(recip, dict):
-            ea = recip.get("emailAddress", recip)
-            bcc_addrs.append(EmailAddress(
-                email=ea.get("address", ea.get("email", "")),
-                name=ea.get("name"),
-            ))
-        elif isinstance(recip, str):
-            bcc_addrs.append(EmailAddress(email=recip))
-
-    attachments: List[EmailAttachment] = []
-    for att in raw.get("attachments", []) or []:
-        if isinstance(att, dict):
-            attachments.append(EmailAttachment(
-                filename=att.get("filename") or att.get("name", "unknown"),
-                mime_type=att.get("mimeType") or att.get("contentType"),
-                size=att.get("size"),
-                url=att.get("url") or att.get("contentUrl"),
-            ))
-
-    body = raw.get("body", {})
-    body_text: Optional[str] = None
-    body_html: Optional[str] = None
-    if isinstance(body, dict):
-        content_type = body.get("contentType", "text")
-        content = body.get("content", "")
-        if "html" in content_type.lower():
-            body_html = content
-        else:
-            body_text = content
-    elif isinstance(body, str):
-        body_text = body
-
-    # Gmail sometimes puts body in payload.parts
-    if not body_text and not body_html:
-        body_text = raw.get("bodyText") or raw.get("body_text")
-        body_html = raw.get("bodyHtml") or raw.get("body_html")
-
+    body_text, body_html = _bodies(raw)
+    attachments = [
+        EmailAttachment(
+            filename=att["filename"],
+            mime_type=att["mimeType"],
+            size=att["size"],
+            url=att["downloadUrl"] or att.get("downloadPath"),
+        )
+        for att in extract_attachments(raw) or []
+    ]
     return EmailDetail(
-        id=summary.id,
-        thread_id=summary.thread_id,
-        subject=summary.subject,
-        snippet=summary.snippet,
-        from_address=summary.from_address,
-        to_addresses=summary.to_addresses,
-        date=summary.date,
-        is_read=summary.is_read,
-        has_attachments=summary.has_attachments,
-        labels=summary.labels,
+        **summary.model_dump(exclude={"has_attachments"}),
+        has_attachments=summary.has_attachments or bool(attachments),
         body_text=body_text,
         body_html=body_html,
-        cc_addresses=cc_addrs,
-        bcc_addresses=bcc_addrs,
+        cc_addresses=_addresses(raw.get("ccRecipients") or raw.get("cc") or _payload_header(raw, "cc")),
+        bcc_addresses=_addresses(raw.get("bccRecipients") or raw.get("bcc") or _payload_header(raw, "bcc")),
         attachments=attachments,
-        in_reply_to=raw.get("inReplyTo") or raw.get("in_reply_to"),
-        references=raw.get("references"),
+        in_reply_to=raw.get("inReplyTo") or raw.get("in_reply_to") or _payload_header(raw, "in-reply-to"),
+        references=raw.get("references") or _payload_header(raw, "references"),
     )
 
 
@@ -352,27 +387,7 @@ async def list_emails(
         logger.warning("list_emails failed: %s", error_msg)
         raise HTTPException(status_code=502, detail=error_msg)
 
-    data = result.get("data") or {}
-
-    # Composio may return the list under various keys
-    raw_emails: List[Dict[str, Any]] = []
-    if isinstance(data, list):
-        raw_emails = data
-    elif isinstance(data, dict):
-        raw_emails = (
-            data.get("messages")
-            or data.get("emails")
-            or data.get("data")
-            or data.get("value")
-            or []
-        )
-
-    emails = [_parse_email_summary(e) for e in raw_emails if isinstance(e, dict)]
-
-    next_token: Optional[str] = None
-    if isinstance(data, dict):
-        next_token = data.get("nextPageToken") or data.get("next_page_token")
-
+    emails, next_token = _listed_emails(result)
     return EmailListResponse(
         emails=emails,
         total=len(emails),
@@ -431,22 +446,17 @@ async def get_email(
 
     try:
         result = await _execute_email_action(
-            ctx, "GMAIL_GET_EMAIL", {"message_id": email_id}
-        )
+            ctx, READ_MESSAGE_ACTION, {"message_id": email_id, "format": WHOLE_EMAIL})
     except Exception as exc:
-        logger.error("Composio GMAIL_GET_EMAIL failed: %s", exc)
-        raise HTTPException(status_code=502, detail=f"Email provider error: {exc}")
+        logger.exception("Composio %s failed", READ_MESSAGE_ACTION)
+        raise HTTPException(status_code=502, detail=f"Email provider error: {exc}") from exc
 
     if not result.get("success"):
-        error_msg = result.get("error", "Unknown error fetching email")
+        error_msg = result.get("error") or "Unknown error fetching email"
         logger.warning("get_email(%s) failed: %s", email_id, error_msg)
         raise HTTPException(status_code=502, detail=error_msg)
 
-    data = result.get("data") or {}
-    if isinstance(data, dict) and "data" in data:
-        data = data["data"]
-
-    email = _parse_email_detail(data if isinstance(data, dict) else {})
+    email = _parse_email_detail(_provider_fields(result))
     if not email.id:
         email.id = email_id
 
@@ -493,15 +503,12 @@ async def send_email(
             error=result.get("error", "Failed to send email"),
         )
 
-    data = result.get("data") or {}
-    if isinstance(data, dict):
-        return SendEmailResponse(
-            success=True,
-            message_id=data.get("id") or data.get("messageId") or data.get("message_id"),
-            thread_id=data.get("threadId") or data.get("thread_id"),
-        )
-
-    return SendEmailResponse(success=True)
+    data = _provider_fields(result)
+    return SendEmailResponse(
+        success=True,
+        message_id=data.get("id") or data.get("messageId") or data.get("message_id"),
+        thread_id=data.get("threadId") or data.get("thread_id"),
+    )
 
 
 @router.post("/{email_id}/reply", response_model=ReplyEmailResponse, dependencies=[Depends(require_workspace_permission("agents:execute"))])
@@ -513,43 +520,35 @@ async def reply_to_email(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> ReplyEmailResponse:
-    """Reply to an existing email thread.
+    """Reply to an existing email thread. The caller names the thread and who to answer; what it leaves out
+    is read from the email itself, and a reply whose thread or recipient stays unknown is not sent.
 
     PRD-192 S5: an external side-effect on the spine — human-direct rule
     applies (the click is the approval); budget + audit still fire.
     """
     _get_entity_id(db, ctx.workspace_id)  # 404 early when email isn't connected
 
-    params: Dict[str, Any] = {
-        "message_id": email_id,
-        "body": payload.body,
-    }
-    if payload.cc:
-        params["cc"] = payload.cc
-    if payload.bcc:
-        params["bcc"] = payload.bcc
-    if payload.is_html:
-        params["is_html"] = True
-    params = await _told_if_an_agent_asked(request, db, ctx, "GMAIL_REPLY_TO_EMAIL", params)  # PRD-264 EUAI-07
-
     try:
-        result = await _execute_email_action(ctx, "GMAIL_REPLY_TO_EMAIL", params)
-    except Exception as exc:
-        logger.error("Composio GMAIL_REPLY_TO_EMAIL failed: %s", exc)
+        thread_id, recipient = await _reply_target(ctx, email_id, payload)
+        params = await _told_if_an_agent_asked(  # PRD-264 EUAI-07
+            request, db, ctx, REPLY_ACTION, _reply_params(payload, thread_id, recipient))
+        result = await _execute_email_action(ctx, REPLY_ACTION, params)
+    except ReplyNotSent as unsent:
+        logger.warning("A reply was not sent: %s", unsent)
+        return ReplyEmailResponse(success=False, error=str(unsent))
+    except Exception as exc:  # noqa: BLE001 — logged; the person is told the reply did not go
+        logger.exception("Composio %s failed", REPLY_ACTION)
         return ReplyEmailResponse(success=False, error=str(exc))
 
     if not result.get("success"):
         return ReplyEmailResponse(
             success=False,
-            error=result.get("error", "Failed to reply to email"),
+            error=result.get("error") or "Failed to reply to email",
         )
 
-    data = result.get("data") or {}
-    if isinstance(data, dict):
-        return ReplyEmailResponse(
-            success=True,
-            message_id=data.get("id") or data.get("messageId") or data.get("message_id"),
-            thread_id=data.get("threadId") or data.get("thread_id"),
-        )
-
-    return ReplyEmailResponse(success=True)
+    data = _provider_fields(result)
+    return ReplyEmailResponse(
+        success=True,
+        message_id=data.get("id") or data.get("messageId") or data.get("message_id"),
+        thread_id=data.get("threadId") or data.get("thread_id"),
+    )

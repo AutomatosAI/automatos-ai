@@ -68,7 +68,7 @@ function CreateMissionFooter({ isSubmitting, submitDisabled, attachmentCount, on
 }
 
 export function CreateMissionModal({ open, onOpenChange, initialGoal, initialDescription }: CreateMissionModalProps) {
-  const form = useMissionFormFields(initialGoal, initialDescription)
+  const form = useMissionFormFields(open, initialGoal, initialDescription)
   const businessPlan = useBusinessPlanFields()
   const uploads = useMissionAttachments()
   const orchestratorModel = useOrchestratorModel(open)

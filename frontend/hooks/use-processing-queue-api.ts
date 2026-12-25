@@ -79,15 +79,3 @@ export function useProcessingQueue(options?: {
     refetchOnMount: false, // Don't refetch on every mount
   })
 }
-
-/**
- * Hook to start processing a document
- */
-export function useStartProcessing() {
-  return async (documentId: number) => {
-    // This would trigger document reprocessing
-    // For now, return success
-    console.log('Starting processing for document:', documentId)
-    return { success: true, document_id: documentId }
-  }
-}

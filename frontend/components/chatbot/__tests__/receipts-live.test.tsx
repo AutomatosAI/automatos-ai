@@ -88,7 +88,7 @@ describe('the live receipts', () => {
 
 describe('MessageWithReceipts', () => {
   it('draws the receipts and the lines above, directly above the reply', () => {
-    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} isReadonly
+    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()}
       message={{ ...reply, receipts: [MOVED], receiptsAbove: [TRIED] }} />)
     const block = screen.getByTestId('receipts-block')
     expect(block).toHaveTextContent('#0422: moved to Done')
@@ -99,13 +99,13 @@ describe('MessageWithReceipts', () => {
 
   it('reads a reloaded reply from its saved part', () => {
     const saved = { ...reply, parts: [{ type: 'receipts', receipts: [MOVED] }] } as unknown as ChatMessage
-    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} isReadonly message={saved} />)
+    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} message={saved} />)
     expect(screen.getByTestId('receipts-block')).toHaveTextContent('#0422: moved to Done')
   })
 
   it('leaves a message from before receipts, and a user message, as Message draws them', () => {
-    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} isReadonly message={reply} />)
-    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} isReadonly
+    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} message={reply} />)
+    render(<MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()}
       message={{ ...user, receipts: [MOVED] }} />)
     expect(screen.queryByTestId('receipts-block')).toBeNull()
     expect(screen.queryByTestId('message-with-receipts')).toBeNull()

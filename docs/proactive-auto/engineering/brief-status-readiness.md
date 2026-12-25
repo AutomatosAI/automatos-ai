@@ -153,5 +153,11 @@ never claims them.
 - The last check is held per workspace (per worker) for the `readiness_check` window; `GET` answers it while held.
   `POST /api/readiness/check` is limited to 3 per workspace per minute (`core/security/rate_limiter.py`), counted in
   Redis; over it is 429 `checked_recently` with `Retry-After`.
+- Saving a workspace's settings, model keys or channels drops its held check, and saving the install's settings, stored
+  keys or push answer drops every workspace's (`forget`), in the process that saved it: the next read there checks
+  again. Another process sees the change when its own held check lapses, within the window, and so does this one for
+  a change that does not call `forget`.
+- `GET /api/settings/attention` renews a held check past half its window after it has answered (`renew`), so a person
+  who keeps opening Settings rarely waits for one.
 - `fix.href` is always an app path (`/settings/<section>`, from `core/settings_links.py`). On the local edition `detail` adds the host and latency; the
   hosted edition never does.

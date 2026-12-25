@@ -173,7 +173,7 @@ Sources: [orchestrator/modules/coordination/dispatcher.py:8-12,172-180]() [orche
 
 ### Verification and reconciliation order
 
-`reconcile()` first invokes `_verify_completed_tasks()`, then `_detect_and_recover_stalls()`, and then escalates detected stalls. Its documented final checks determine whether tasks are terminal and whether the run should advance or fail. The method returns a `ReconcileResult` containing stall counts, task verification/failure counts, and run advancement information. [orchestrator/modules/coordination/reconciler.py:100-112,128-160]()
+`reconcile()` first invokes `_verify_completed_tasks()`, and then `_detect_and_recover_stalls()`. Its documented final checks determine whether tasks are terminal and whether the run should advance or fail. The method returns a `ReconcileResult` containing stall counts, task verification/failure counts, and run advancement information. [orchestrator/modules/coordination/reconciler.py:100-112,128-160]()
 
 Verification is advisory: `VerificationService` performs deterministic checks and a cross-model LLM review, and its documented policy is not to reject or retry tasks based on verification scores. Feedback is retained for downstream consumers. [orchestrator/modules/coordination/verification.py:5-12]()
 
@@ -184,7 +184,7 @@ The reconciler documents two stall thresholds:
 - **`ASSIGNED`:** a task stuck for more than 60 seconds is considered stalled.
 - **`RUNNING`:** a task stuck for more than 300 seconds is considered stalled.
 
-Stalled tasks are subject to recovery and can be escalated. During reconciliation, detected stalls lead to a query for tasks in `STALLED` state and calls to `escalate_stalled_task()` for those tasks. The event enum includes `STALL_DETECTED` and `TASK_STALLED` for stall-related event reporting. [orchestrator/modules/coordination/reconciler.py:5-9,158-184]() [orchestrator/core/models/orchestration_enums.py:115-125]()
+A stalled task is queued again, or fails once its attempts are spent. The event enum includes `STALL_DETECTED` and `TASK_STALLED` for stall-related event reporting. [orchestrator/modules/coordination/reconciler.py:5-9,158-184]() [orchestrator/core/models/orchestration_enums.py:115-125]()
 
 **Table: Reconciliation checks**
 
@@ -193,7 +193,7 @@ Stalled tasks are subject to recovery and can be escalated. During reconciliatio
 | Completed-task verification | Processes completed task outputs through the verification phase. [orchestrator/modules/coordination/reconciler.py:133-155]() |
 | Assigned-task stall | Detects `ASSIGNED` tasks beyond the 60-second threshold. [orchestrator/modules/coordination/reconciler.py:5-9]() |
 | Running-task stall | Detects `RUNNING` tasks beyond the 300-second threshold. [orchestrator/modules/coordination/reconciler.py:5-9]() |
-| Stall escalation | Queries stalled tasks and invokes `escalate_stalled_task()`. [orchestrator/modules/coordination/reconciler.py:163-184]() |
+| Stall recovery | Queues a stalled task again, or fails it once its attempts are spent. [orchestrator/modules/coordination/reconciler.py]() |
 | Run advancement or failure | Checks whether the run can advance or must fail after task reconciliation. [orchestrator/modules/coordination/reconciler.py:5-9,133-144]() |
 
 ### Reconciliation flow
@@ -207,7 +207,7 @@ flowchart TD
     Verify["MissionReconciler._verify_completed_tasks"]
     Service["VerificationService"]
     StallCheck["MissionReconciler._detect_and_recover_stalls"]
-    Escalate["escalate_stalled_task"]
+    Recover["Queued again, or failed when its attempts are spent"]
     Advance["Run advancement or failure check"]
     Result["ReconcileResult"]
 
@@ -215,7 +215,7 @@ flowchart TD
     Reconcile --> Verify
     Verify --> Service
     Reconcile --> StallCheck
-    StallCheck --> Escalate
+    StallCheck --> Recover
     Verify --> Advance
     StallCheck --> Advance
     Advance --> Result

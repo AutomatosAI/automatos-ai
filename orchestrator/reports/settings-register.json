@@ -432,8 +432,7 @@
       "key": "chunk_size",
       "label": "Embeddings: Chunk size",
       "readers": [
-        "orchestrator/modules/rag/service.py",
-        "orchestrator/modules/rag/config.py"
+        "orchestrator/modules/rag/service.py"
       ],
       "secret": false,
       "section": "models"
@@ -449,9 +448,7 @@
       "label": "Embeddings: Vector size",
       "readers": [
         "orchestrator/core/llm/embedding_manager.py",
-        "orchestrator/core/llm/clients/base.py",
-        "orchestrator/modules/rag/config.py",
-        "orchestrator/modules/search/optimization/context_optimizer.py"
+        "orchestrator/core/llm/clients/base.py"
       ],
       "secret": false,
       "section": "models"
@@ -587,7 +584,7 @@
       "key": "mission_budget_alert_usd",
       "label": "Warn when one Mission spends more than",
       "readers": [
-        "orchestrator/services/coordinator_service.py"
+        "orchestrator/services/mission_cost_summary.py"
       ],
       "secret": false,
       "section": "limits"
@@ -817,7 +814,6 @@
       "key": "provider",
       "label": "Auto's default: Provider",
       "readers": [
-        "orchestrator/config.py",
         "orchestrator/core/llm/manager.py",
         "orchestrator/modules/agents/factory/agent_factory.py",
         "orchestrator/core/llm/auto_model_sync.py",
@@ -1016,7 +1012,6 @@
       "key": "max_tokens",
       "label": "System model: Longest reply",
       "readers": [
-        "orchestrator/config.py",
         "orchestrator/core/llm/manager.py"
       ],
       "secret": false,

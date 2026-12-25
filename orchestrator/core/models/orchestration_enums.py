@@ -309,7 +309,8 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.FAILED: frozenset({TaskState.SKIPPED, TaskState.PENDING}),
     # F268: a retried mission's step skipped for a failed one waits to run again
     TaskState.SKIPPED: frozenset({TaskState.PENDING}),
-    TaskState.STALLED: frozenset({TaskState.QUEUED, TaskState.ASSIGNED, TaskState.SKIPPED}),
+    # FAILED: a step that stalled with its attempts spent
+    TaskState.STALLED: frozenset({TaskState.QUEUED, TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.FAILED}),
     TaskState.RETRYING: frozenset({TaskState.ASSIGNED, TaskState.SKIPPED, TaskState.PENDING, TaskState.FAILED}),  # as QUEUED
 }
 

@@ -132,6 +132,21 @@ def test_value_sampling_populates_low_cardinality_only():
     assert len(probes) == 1 and "status" in probes[0]
 
 
+def test_value_sampling_reads_a_table_from_the_schema_it_is_in():
+    svc = _bare_service()
+    schema = {"tables": [
+        {"name": "users", "schema": "crm", "columns": [{"name": "status", "type": "varchar"}]},
+        {"name": "plans", "schema": "public", "columns": [{"name": "tier", "type": "varchar"}]},
+    ]}
+    conn = _FakeConn(distinct={"status": ["active", "churned"], "tier": ["free", "pro"]})
+    source = SimpleNamespace(dialect="postgresql")
+    with patch(f"{SERVICE}.create_engine", return_value=_FakeEngine(conn)):
+        svc._augment_schema_with_samples(source, _CREDS, schema)
+
+    probes = [s for s in conn.executed if s.startswith("SELECT DISTINCT")]
+    assert ['FROM "crm"."users" ' in probes[0], 'FROM "plans" ' in probes[1]] == [True, True]
+
+
 def test_value_sampling_skips_high_cardinality():
     svc = _bare_service()
     schema = {"tables": [{"name": "users", "columns": [

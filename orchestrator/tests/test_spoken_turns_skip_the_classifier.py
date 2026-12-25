@@ -6,25 +6,23 @@ the response headers: its last tier is a model call. With ``SPOKEN_MODE_SKIP_CLA
 
 * A spoken turn no tier matched asks no model and no decision engine, and carries no assessment
   (the shape Auto Live and ``agentId`` turns run).
-* The tiers that cost nothing still decide: the hand-off table, the onboarding pin, a cached
-  verdict, a greeting, a platform phrase.
-* The unclassified verdict is never cached; a real one still is.
+* The tiers that cost nothing still decide: the hand-off table, the onboarding pin, a greeting,
+  a platform phrase.
 * The lane's rewrites of an unclassified verdict are kept, with memory left to the turn's
   intent: a named teammate's ticket (ASSIGN) and "answer it here".
 * Given up on purpose and pinned here: a hand-off by role ("get the accountant to ...") is
   Auto's own answer.
 * With the switch off, or on a typed turn, ``AutoBrain`` is built and Tier 3 is asked.
-* ``_turn_lane`` reads ``spokenMode`` with ``getattr``; a spoken turn with ``agentId`` builds no
-  brain at all.
+* The turn tells the lane whether it is spoken; a spoken turn with ``agentId`` builds no brain at
+  all.
 
-DB-free: no database, model, decision engine, cache server or socket. The brains under test are
-the real classes with their roster, onboarding flag and cache given by the test.
+DB-free: no database, model, decision engine or socket. The brains under test are the real
+classes with their roster and onboarding flag given by the test.
 """
 from __future__ import annotations
 
 import asyncio
 import dataclasses
-import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,7 +30,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from api import chat, chat_dispatch
+from api import chat, chat_dispatch, chat_turn_verdict
 from api.chat_models import ChatRequest
 from config import config
 from consumers.chatbot import auto as auto_mod
@@ -115,28 +113,14 @@ def switch_on(monkeypatch):
 # --------------------------------------------------------------------------- the brains
 
 
-class _Redis:
-    """Tier 1's store: ``held`` answers every lookup; every write is kept in ``stored``."""
-
-    def __init__(self, held=None):
-        self.held, self.stored = held, []
-
-    def get(self, key):
-        return self.held
-
-    def setex(self, key, ttl, value):
-        self.stored.append(json.loads(value))
-
-
 class _NoDatabase:
-    """What a brain reads from the database and Redis, given by the test instead."""
+    """What a brain reads from the database, given by the test instead."""
 
     roster = ROSTER
     onboarding = False
-    redis = None
 
     def __init__(self, db, workspace_id):
-        self._db, self._workspace_id, self._redis = db, workspace_id, type(self).redis
+        self._db, self._workspace_id = db, workspace_id
 
     def _active_agents(self):
         return list(type(self).roster)
@@ -311,19 +295,6 @@ def test_a_spoken_platform_phrase_keeps_its_platform_hint(monkeypatch, switch_on
     assert model.asked == []
 
 
-def test_a_verdict_cached_from_a_typed_turn_is_used(monkeypatch, switch_on, model):
-    typed = ComplexityAssessment(complexity=Complexity.CELL, action=Action.RESPOND, reasoning="typed",
-                                 confidence=0.9, needs_memory=True, tool_hints=["email"])
-    redis = _Redis(held=json.dumps(typed.to_dict()))
-    _spoken_brain(monkeypatch, redis=redis)
-
-    lane = _lane(GENERAL)
-
-    assert (lane.assessment.complexity, lane.assessment.reasoning) == (Complexity.CELL, "typed (cached)")
-    assert (lane.assessment.needs_memory, lane.assessment.tool_hints) == (True, ["email"])
-    assert redis.stored == [] and model.asked == []
-
-
 def test_mid_onboarding_is_still_the_onboarding_pin(monkeypatch, switch_on, model):
     _spoken_brain(monkeypatch, onboarding=True)
 
@@ -347,40 +318,6 @@ def test_a_brand_ask_is_still_the_designers_ticket(monkeypatch, switch_on, model
     assert (lane.assessment.action, lane.assessment.target_agent_id) == (Action.ASSIGN, DESIGNER)
     assert not is_unclassified(lane.assessment)
     assert model.asked == []
-
-
-# --------------------------------------------------------------------------- the cache
-
-
-def test_the_unclassified_verdict_is_never_cached(monkeypatch, switch_on):
-    redis = _Redis()
-    _spoken_brain(monkeypatch, redis=redis)
-
-    _lane(GENERAL)
-    _lane(NAMED_HAND_OFF)
-    _lane(ASKED_HERE)
-
-    assert redis.stored == [], "it would answer typed turns from Tier 1 for a day"
-
-
-def test_a_tier_two_verdict_is_still_cached(monkeypatch, switch_on):
-    redis = _Redis()
-    _spoken_brain(monkeypatch, redis=redis)
-
-    _lane(GREETING)
-
-    assert [stored["complexity"] for stored in redis.stored] == ["atom"]
-
-
-def test_the_typed_brain_caches_what_its_model_said(monkeypatch):
-    """The contrast: the full AutoBrain keeps its Tier 3 verdict, as before."""
-    redis = _Redis()
-    brain = _typed_brain(monkeypatch, _tier_three())
-    brain.redis = redis
-
-    _lane(GENERAL, spoken=False)
-
-    assert [stored["reasoning"] for stored in redis.stored] == ["tier three"]
 
 
 # --------------------------------------------------------------------------- the lane's rewrites
@@ -472,26 +409,25 @@ def test_auto_live_reads_neither_the_module_nor_the_setting():
     assert "SPOKEN_MODE_SKIP_CLASSIFIER" not in source
 
 
-@pytest.mark.parametrize("request_,spoken", [
-    (NS(agentId=None), False),  # a caller's request object with no spokenMode at all
-    (NS(agentId=None, spokenMode=None), False),
-    (NS(agentId=None, spokenMode=False), False),
-    (NS(agentId=None, spokenMode=True), True),
-])
-def test_the_route_tells_the_lane_whether_the_turn_is_spoken(monkeypatch, request_, spoken):
+@pytest.mark.parametrize("spoken", [False, True])
+def test_the_turn_tells_the_lane_whether_it_is_spoken(monkeypatch, spoken):
     asked = []
 
     async def _auto_lane(db, workspace_id, **kwargs):
         asked.append(kwargs)
-        return "the lane"
+        return chat_dispatch.TurnLane(agent_id=AUTO)
 
-    monkeypatch.setattr(chat, "auto_lane", _auto_lane)
-    monkeypatch.setattr(chat, "get_default_agent_id", lambda db, workspace_id: AUTO)
+    monkeypatch.setattr(chat_turn_verdict, "auto_lane", _auto_lane)
+    turn = chat._Turn(
+        workspace_id=WS, chat_id=CHAT_ID, user_id=USER_PK, message=None, message_id=None,
+        lane=chat_dispatch.TurnLane(agent_id=AUTO, awaits_verdict=True), message_text=GENERAL, mission_mode=False,
+        plan_mode=False, is_super_admin=False, page_context=None, spoken_mode=spoken,
+    )
+    said = [{"role": "user", "parts": [{"type": "text", "text": GENERAL}]}]
 
-    lane = asyncio.run(chat._turn_lane(None, NS(workspace_id=WS), request_, GENERAL, 1))
+    asyncio.run(chat_turn_verdict.with_autos_verdict(NS(), turn, said, lambda: NS(close=lambda: None)))
 
     (kwargs,) = asked
-    assert lane == "the lane"
     assert kwargs["spoken"] is spoken
     assert (kwargs["auto_agent_id"], kwargs["message_text"], kwargs["history_length"]) == (AUTO, GENERAL, 1)
 

@@ -5,8 +5,8 @@ row when it holds a value, else the default written beside the read. No seed wro
 US-413; each is now seeded with that same default, so search runs as it did. The environment is
 read only when the database cannot be, so none names an environment twin.
 
-``rag.min_similarity`` and ``rag.top_k`` have readers in ``config.py`` that nothing calls, and the
-reranking keys belong to the one reranking place (D14): none of those is here.
+``config.py`` does not read ``rag.min_similarity`` or ``rag.top_k``, and the reranking keys belong
+to the one reranking place (D14): none of those is here.
 """
 from __future__ import annotations
 

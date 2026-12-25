@@ -102,6 +102,7 @@ def test_autos_run_tool_passes_the_words_on(monkeypatch):
     db = NS(query=lambda *entities: _Rows(first=NS(id=83, name="Friday café payment chase", steps=[{"order": 1}])))
     reply = asyncio.run(handlers_playbooks.execute_playbook(db, WS, {"playbook_id": 83}))
     assert reply["error"] == REFUSAL
+    assert reply["success"] is False  # so the owner's single-use yes is given back and no receipt says it ran
 
 
 async def _refused():
@@ -111,10 +112,11 @@ async def _refused():
 
 
 def test_every_429_the_routes_raise_carries_the_words():
-    # The run's and the webhook's raises are in the routes' file; the rerun's moved with its start (PRD-299 W4).
+    # The run's raise is in the routes' file; the rerun's moved with its start (PRD-299 W4), and the webhook's
+    # with what decides whether its event starts a run.
     api = Path(__file__).resolve().parents[1] / "api"
-    sources = [(api / name).read_text() for name in ("workflow_recipes.py", "playbook_run_start.py")]
-    assert [source.count('"detail": concurrency.refusal') for source in sources] == [2, 1]
+    sources = [(api / name).read_text() for name in ("workflow_recipes.py", "playbook_run_start.py", "playbook_webhook_event.py")]
+    assert [source.count('"detail": concurrency.refusal') for source in sources] == [1, 1, 1]
     assert not any('"detail": concurrency.reason' in source for source in sources)
 
 

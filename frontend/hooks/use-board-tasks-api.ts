@@ -3,7 +3,7 @@
  * Wraps /api/v1/tasks endpoints with React Query v4.
  */
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import { boardQueryKeys } from './use-board-tasks'
 
@@ -50,24 +50,7 @@ export interface RefineResponse {
   suggested_tags: string[]
 }
 
-export interface BoardTaskResponse {
-  tasks: any[]
-  total: number
-}
-
 // ============= CRUD HOOKS =============
-
-export function useBoardTasksList(filters?: Record<string, string>) {
-  const params = new URLSearchParams(filters)
-  const endpoint = `/api/v1/tasks?${params.toString()}`
-
-  return useQuery<BoardTaskResponse>({
-    queryKey: boardQueryKeys.tasks(filters),
-    queryFn: () => apiClient.request<BoardTaskResponse>(endpoint),
-    staleTime: 30000,
-    refetchInterval: 60000,
-  })
-}
 
 export function useCreateTask() {
   const queryClient = useQueryClient()

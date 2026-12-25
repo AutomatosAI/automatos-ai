@@ -4,8 +4,8 @@
  * spans (each request, server render and Node-runtime route handler) into it, and they
  * go over OTLP/HTTP to the same collector as the API's. Node's `fetch` (undici) is
  * instrumented so a request to the API carries `traceparent` and joins the API's
- * trace: Next's own fetch span doesn't send it. The chat and workflow-stream proxies
- * (`/api/chat`, `/api/workflows/stream`) run on the Node runtime and are traced (#1094).
+ * trace: Next's own fetch span doesn't send it. The chat proxy (`/api/chat`) runs
+ * on the Node runtime and is traced (#1094).
  *
  * Upstream OpenTelemetry packages only (vendor-neutral, decided on #847). The OTLP
  * exporter reads OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS itself;

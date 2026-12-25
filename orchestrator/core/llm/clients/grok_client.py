@@ -6,11 +6,13 @@ xAI Grok models provider using OpenAI-compatible API.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, List
 
 from config import config
 from .base import BaseLLMProvider, LLMResponse, request_max_tokens, run_blocking, without_reasoning_blocks
+from .openai_shared import openai_client
 from core.llm.no_key import no_key_sentence
+from core.llm.prompt_cache import strip_cache_hints
 
 try:
     from openai import OpenAI
@@ -41,7 +43,8 @@ class GrokProvider(BaseLLMProvider):
             )
             self.client = None
         else:
-            self.client = OpenAI(
+            self.client = openai_client(
+                OpenAI,
                 api_key=api_key,
                 base_url=self.API_BASE_URL,
                 timeout=float(self.config.timeout) if self.config.timeout else 180.0,
@@ -58,7 +61,7 @@ class GrokProvider(BaseLLMProvider):
             def _call():
                 kwargs = {
                     "model": self.config.model,
-                    "messages": without_reasoning_blocks(messages),
+                    "messages": strip_cache_hints(without_reasoning_blocks(messages)),
                     "temperature": self.config.temperature,
                     "max_tokens": request_max_tokens(self.config),
                 }
@@ -123,7 +126,7 @@ class GrokProvider(BaseLLMProvider):
         try:
             sync_kwargs = {
                 "model": self.config.model,
-                "messages": without_reasoning_blocks(messages),
+                "messages": strip_cache_hints(without_reasoning_blocks(messages)),
                 "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }

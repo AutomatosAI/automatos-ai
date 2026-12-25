@@ -24,7 +24,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/rag/config.py](orchestrator/modules/rag/config.py)
 - [orchestrator/modules/rag/ingestion/manager.py](orchestrator/modules/rag/ingestion/manager.py)
 - [orchestrator/modules/rag/service.py](orchestrator/modules/rag/service.py)
-- [orchestrator/modules/search/optimization/context_optimizer.py](orchestrator/modules/search/optimization/context_optimizer.py)
 - [orchestrator/modules/search/services/entity_extractor.py](orchestrator/modules/search/services/entity_extractor.py)
 - [orchestrator/modules/search/vector_store/backends/s3_vectors_mock.py](orchestrator/modules/search/vector_store/backends/s3_vectors_mock.py)
 - [orchestrator/modules/tools/discovery/actions_codegraph.py](orchestrator/modules/tools/discovery/actions_codegraph.py)
@@ -53,7 +52,7 @@ The following files were used as context for generating this wiki page:
 
 Section 7.4 documents how Automatos AI retrieves knowledge-base material for agent and platform use. The visible implementation identifies `RAGService` as the retrieval service, exposes retrieval configuration for query enhancement, RRF fusion, and reranking, and provides document-search tools with workspace/team scoping. The service also returns a structured `RAGResult` with chunks, formatted context, token count, sources, and optional citation metadata. [orchestrator/modules/rag/service.py:55-67](), [orchestrator/modules/rag/service.py:159-180](), [orchestrator/modules/agents/services/agent_platform_tools.py:90-127]()
 
-This page covers the retrieval service boundary, search execution, configuration, filters exposed by document tools, result shape, and the available evaluation and observability surfaces. The supplied source excerpts do not show the full candidate-search implementation or the implementation details of the referenced filters, fusion, reranking, and optimizer components; those internals are therefore not inferred here. [orchestrator/modules/rag/service.py:1-10](), [orchestrator/modules/rag/service.py:107-135](), [orchestrator/modules/rag/service.py:159-180]()
+This page covers the retrieval service boundary, search execution, configuration, filters exposed by document tools, result shape, and the available evaluation and observability surfaces. The supplied source excerpts do not show the full candidate-search implementation or the implementation details of the referenced filters, fusion, and reranking components; those internals are therefore not inferred here. [orchestrator/modules/rag/service.py:1-10](), [orchestrator/modules/rag/service.py:107-135](), [orchestrator/modules/rag/service.py:159-180]()
 
 Sources: [orchestrator/modules/rag/service.py:1-10](), [orchestrator/modules/rag/service.py:55-67](), [orchestrator/modules/rag/service.py:107-135](), [orchestrator/modules/rag/service.py:159-180](), [orchestrator/modules/agents/services/agent_platform_tools.py:90-127]()
 
@@ -63,7 +62,7 @@ Sources: [orchestrator/modules/rag/service.py:1-10](), [orchestrator/modules/rag
 
 `RAGService` is the retrieval orchestration boundary. The shown service code defines `RAGResult`, loads RAG-related settings, and provides `search_off_loop()` to run a synchronous document backend’s `search()` on a dedicated thread pool while preserving the caller’s `contextvars`. The thread-pool size comes from `DOCUMENT_SEARCH_THREADS`. [orchestrator/modules/rag/service.py:55-67](), [orchestrator/modules/rag/service.py:107-135]()
 
-The service imports the existing context optimizer and semantic chunker as components rather than introducing duplicate implementations. The provided excerpt establishes this architectural intent, but does not expose the retrieval method’s complete call graph or the detailed behavior of those components. [orchestrator/modules/rag/service.py:1-10]()
+The service searches the workspace's vectors, fuses the result with a keyword search, reranks it, and then chooses whole passages under a token budget, with numbered citations. [orchestrator/modules/rag/service.py:1-10]()
 
 **Diagram: Retrieval Service and Code Entities**
 
@@ -124,7 +123,7 @@ Sources: [orchestrator/modules/agents/services/agent_platform_tools.py:1-12](), 
 
 | Component | Role established by the provided source |
 |---|---|
-| `RAGService` | Retrieval service module; its header states it uses the existing optimizer and chunker components. [orchestrator/modules/rag/service.py:1-10]() |
+| `RAGService` | Document retrieval for one caller: search, fuse, rerank, choose passages. [orchestrator/modules/rag/service.py:1-10]() |
 | `RAGResult` | Carries chunks, formatted context, token and source data, query, and optional scoring/citation fields. [orchestrator/modules/rag/service.py:55-67]() |
 | `_load_rag_settings()` | Loads `SystemSetting` key/value pairs in one session and memoizes a successful read. [orchestrator/modules/rag/service.py:69-99]() |
 | `search_off_loop()` | Runs `backend.search(**kwargs)` in the dedicated document-search executor, carrying the caller’s context. [orchestrator/modules/rag/service.py:107-135]() |
@@ -145,7 +144,7 @@ RAG settings are loaded from `SystemSetting` records in a single database sessio
 
 | Configuration field | Meaning shown by the source |
 |---|---|
-| `chunk_size`, `min_chunk_size`, `max_chunk_size` | Chunk-size configuration fields. [orchestrator/modules/rag/service.py:159-168]() |
+| `chunk_size` | Chunk-size configuration field; ingestion uses its own splitter sizes. [orchestrator/modules/rag/service.py:159-168]() |
 | `max_tokens` | Token-limit configuration field. [orchestrator/modules/rag/service.py:159-168]() |
 | `diversity`, `min_similarity` | Diversity and similarity configuration fields. [orchestrator/modules/rag/service.py:159-168]() |
 | `enable_query_enhancement` | Optional feature switch; unset is resolved in `__post_init__`. [orchestrator/modules/rag/service.py:169-176]() |
@@ -187,7 +186,7 @@ Sources: [orchestrator/modules/rag/service.py:107-135]()
 
 The visible `RAGConfig` declares switches for RRF fusion and reranking, plus `rrf_k`. This establishes that the service supports configuration for these retrieval stages; the provided source excerpt does not show dense/sparse candidate generation, the RRF scoring algorithm, or the reranker call site. Accordingly, the settings should not be taken as evidence of a particular sparse-search backend or scoring formula. [orchestrator/modules/rag/service.py:169-180]()
 
-The service header says it reuses existing optimization and semantic chunking components rather than duplicating them. The excerpts do not provide enough implementation to describe how candidates are combined, how ranks are fused, or how reranking affects ordering. [orchestrator/modules/rag/service.py:1-10]()
+The last stage that ran decides the order: the reranker's scores when it ran, else the fused rank, else the similarity score. Passages are chosen from that order, as described under Result Formatting and Passage Selection. When documents disagree about a fact and their dates do not settle it, that same order stands. [orchestrator/modules/rag/service.py](), [orchestrator/services/contested_facts.py]()
 
 Sources: [orchestrator/modules/rag/service.py:1-10](), [orchestrator/modules/rag/service.py:169-180]()
 
@@ -203,11 +202,13 @@ Sources: [orchestrator/modules/agents/services/agent_platform_tools.py:80-80](),
 
 ---
 
-## Result Formatting and Context Optimization
+## Result Formatting and Passage Selection
 
 `RAGResult` provides the service-level structure for retrieved content and source attribution, including `formatted_context`, token count, source names, and `sources_map`. The service imports the platform token counter as `_count_tokens`, but the shown excerpt does not include its use in a retrieval method. [orchestrator/modules/rag/service.py:23-26](), [orchestrator/modules/rag/service.py:55-67]()
 
-The service module’s header states that it uses the existing `ContextOptimizer` for knapsack, MMR, and entropy optimization. The supplied source excerpt does not show the optimizer invocation or its exact selection behavior. [orchestrator/modules/rag/service.py:1-10]()
+`RAGService` chooses the passages itself. Each candidate's score is its share of the best score from the last stage that ordered them, lowered for thin or garbled text and for every earlier passage of the same document. The best-scoring passages are taken whole until the token budget is spent. [orchestrator/modules/rag/service.py](), [orchestrator/modules/rag/budget.py]()
+
+In an installation that keeps its vectors in S3 Vectors, a vector can outlive its text, for example when a document was processed again. Such a hit is dropped before anything ranks it, so a passage always comes from text the document still holds. [orchestrator/modules/rag/stored_hits.py]()
 
 `ToolResultFormatter` supports document-result formatting. Its shown helper methods clean hash-prefixed filenames, truncate excerpts at sentence or paragraph boundaries, retrieve text files from S3, and fetch full document content from S3 when possible, falling back to reassembling content from `document_chunks`. [orchestrator/modules/tools/formatting/result_formatter.py:21-68](), [orchestrator/modules/tools/formatting/result_formatter.py:70-95](), [orchestrator/modules/tools/formatting/result_formatter.py:112-168]()
 

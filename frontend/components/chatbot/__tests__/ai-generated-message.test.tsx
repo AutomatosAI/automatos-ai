@@ -25,7 +25,7 @@ const reply = { id: 'a1', role: 'assistant', content: 'Done.', parts: [] } as un
 
 function draw(message: ChatMessage) {
   return render(
-    <MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} isReadonly message={message} />,
+    <MessageWithReceipts chatId="c1" setMessages={vi.fn() as any} regenerate={vi.fn()} message={message} />,
   )
 }
 

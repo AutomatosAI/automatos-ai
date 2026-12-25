@@ -127,16 +127,18 @@ def _rate_from_static_map(model_id: str) -> Optional[Tuple[float, float]]:
 
 
 def _rate_from_openrouter_cache(db, model_id: str) -> Optional[Tuple[float, float]]:
-    """The OpenRouter catalogue cache prices per TOKEN; per 1k here."""
+    """The OpenRouter catalogue cache prices per TOKEN; per 1k here. None when the model is not listed, or
+    is listed with no price of its own: OpenRouter's router models, whose price is empty, or -1 in a row an
+    older sync wrote."""
     try:
         from core.models.openrouter_cache import OpenRouterModelCache
 
         row = _cache_row(db, OpenRouterModelCache, model_id)
     except Exception:
         return None
-    if row is None:
+    if row is None or any(price is None or price < 0 for price in (row.prompt_cost, row.completion_cost)):
         return None
-    return float(row.prompt_cost or 0) * 1000.0, float(row.completion_cost or 0) * 1000.0
+    return float(row.prompt_cost) * 1000.0, float(row.completion_cost) * 1000.0
 
 
 def _has_price(row: Any) -> bool:
@@ -305,14 +307,21 @@ def _non_negative(value: Any, what: str, provider: str) -> float:
 
 
 def bump_agent_usage_stats(db, agent_id: Optional[int], *, total_tokens: int, total_cost: float) -> None:
-    """``Agent.model_usage_stats`` — the cumulative counters the agent cards read."""
+    """``Agent.model_usage_stats`` — the cumulative counters the agent cards read.
+
+    The row is locked while its counters are read and written, so two calls of one agent that end
+    together both count. The lock is the one an UPDATE of these columns takes anyway: it does not
+    hold up a row that points at the agent. Only the counters are read, not the whole agent, and
+    ``updated_at`` is written back as it was: a model call edits nothing about the agent."""
     if not agent_id:
         return
     try:
         from core.models.core import Agent
+        from sqlalchemy.orm import load_only
         from sqlalchemy.orm.attributes import flag_modified
 
-        agent = db.query(Agent).filter(Agent.id == agent_id).first()
+        agent = (db.query(Agent).options(load_only(Agent.id, Agent.model_usage_stats, Agent.updated_at))
+                 .filter(Agent.id == agent_id).with_for_update(key_share=True).first())
         if not agent:
             return
         stats = dict(agent.model_usage_stats or {})
@@ -324,7 +333,7 @@ def bump_agent_usage_stats(db, agent_id: Optional[int], *, total_tokens: int, to
         )
         stats["last_used_at"] = datetime.utcnow().isoformat()
         agent.model_usage_stats = stats
-        flag_modified(agent, "model_usage_stats")
+        flag_modified(agent, "updated_at")  # sent as it stands, or the column's onupdate stamps it
     except Exception as agent_err:  # noqa: BLE001 — stats are a cache, never the record
         logger.debug(f"Agent stats update skipped: {agent_err}")
 

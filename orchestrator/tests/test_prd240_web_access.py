@@ -187,14 +187,13 @@ def test_malformed_port_and_failed_dns_are_refusals_not_exceptions(monkeypatch, 
     assert not ok and "DNS" in reason
 
 
-def test_webhook_validator_shares_the_fix():
-    from core.security.url_validator import blocked_network_for, validate_webhook_url
+def test_the_blocked_range_of_an_address_is_named():
+    from core.security.url_validator import blocked_network_for
 
     assert blocked_network_for("10.2.3.4") == "10.0.0.0/8"
     assert blocked_network_for("169.254.169.254") == "169.254.0.0/16"
     assert blocked_network_for(PUBLIC_IP) is None
     assert blocked_network_for("not-an-ip") == "invalid"
-    assert validate_webhook_url("http://example.com:abc/hook") == (False, "Malformed port in URL")
 
 
 # ---------------------------------------------------------------------------
@@ -585,8 +584,14 @@ def test_request_kwargs_attach_the_server_tool_on_every_tool_turn(monkeypatch, w
 
 
 def test_retry_paths_judge_the_outgoing_tools_not_the_callers():
+    from core.llm.clients.openai_compatible_client import _refuses_tools
+
+    refusal = ValueError("No endpoints found that support tool use")
+    assert _refuses_tools(refusal, {"tools": [{"type": "openrouter:web_search"}]})  # the caller gave none
+    assert not _refuses_tools(refusal, {"messages": []})
+    assert not _refuses_tools(ValueError("overloaded"), {"tools": [{"type": "openrouter:web_search"}]})
     src = (_ORCH / "core/llm/clients/openai_compatible_client.py").read_text(encoding="utf-8")
-    assert 'if kwargs.get("tools") and ("not support tool use"' in src
+    assert src.count("if _refuses_tools(exc, kwargs):") == 2  # the whole call and the streamed one
     assert "if tools and (" not in src
 
 

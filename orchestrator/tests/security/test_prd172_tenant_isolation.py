@@ -331,7 +331,7 @@ class TestF005VectorIsolation:
         from config import config as app_config
         import modules.search.vector_store.backends.s3_vectors_backend as s3mod
         monkeypatch.setattr(app_config, "S3_VECTORS_BUCKET", "one-shared-bucket", raising=False)
-        monkeypatch.setattr(s3mod.boto3, "client", lambda *a, **k: MagicMock())
+        monkeypatch.setattr(s3mod, "_kept_client", lambda region, credentials: MagicMock())
         cls = self._backend_cls()
         b = cls(workspace_id=str(WS_A))  # must NOT raise
         assert b.bucket_name == "one-shared-bucket"

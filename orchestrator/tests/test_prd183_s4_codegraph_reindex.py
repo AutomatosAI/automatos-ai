@@ -28,6 +28,8 @@ os.environ.setdefault("POSTGRES_DB", "test")
 
 import asyncio  # noqa: E402
 
+import pytest  # noqa: E402
+
 import tests.conftest as _conftest  # noqa: E402
 _conftest._restore_real_app_modules()
 
@@ -106,6 +108,15 @@ def test_codegraph_index_tool(monkeypatch):
     assert svc.indexed == [("myrepo", "https://github.com/x/y", "dev", "ws-1")]
 
 
+@pytest.mark.parametrize("named", [{}, {"branch": None}, {"branch": " "}])
+def test_codegraph_index_leaves_a_branch_it_was_not_given_to_the_service(monkeypatch, named):
+    svc = _FakeService()
+    _patch(monkeypatch, svc)
+    res = _run(handlers_codegraph.codegraph_index(
+        None, "ws-1", {"project": "repo", "github_url": "https://github.com/x/y", **named}))
+    assert res["success"] is True and svc.indexed[0][2] is None
+
+
 def test_codegraph_index_requires_args():
     res = _run(handlers_codegraph.codegraph_index(None, "ws-1", {"project": "only-name"}))
     assert not res["success"] and "required" in res["error"].lower()
@@ -146,6 +157,33 @@ def test_auto_reindex_setter_tool(monkeypatch):
     assert res["success"] is True
     # Resolved project id 7, workspace-scoped.
     assert svc.auto_set == [(7, True, "ws-1")]
+
+
+@pytest.mark.parametrize("sent, stored", [("false", False), ("False ", False), ("true", True), (False, False)])
+def test_auto_reindex_reads_a_yes_or_no_sent_as_text(monkeypatch, sent, stored):
+    svc = _FakeService()
+    _patch(monkeypatch, svc)
+    res = _run(handlers_codegraph.codegraph_set_auto_reindex(None, "ws-1", {"project": "repo", "enabled": sent}))
+    assert res["auto_reindex"] is stored and svc.auto_set == [(7, stored, "ws-1")]
+
+
+@pytest.mark.parametrize("sent", [None, "", "maybe", 1, ["true"]])
+def test_auto_reindex_refuses_what_is_neither(monkeypatch, sent):
+    svc = _FakeService()
+    _patch(monkeypatch, svc)
+    res = _run(handlers_codegraph.codegraph_set_auto_reindex(None, "ws-1", {"project": "repo", "enabled": sent}))
+    assert not res["success"] and "true or false" in res["error"]
+    assert svc.auto_set == []
+
+
+@pytest.mark.parametrize("excludes", ["docs", [1]])
+def test_index_refuses_exclude_patterns_that_are_not_a_list_of_texts(monkeypatch, excludes):
+    svc = _FakeService()
+    _patch(monkeypatch, svc)
+    res = _run(handlers_codegraph.codegraph_index(
+        None, "ws-1", {"project": "myrepo", "github_url": "https://github.com/x/y", "exclude_patterns": excludes}))
+    assert not res["success"] and "list of texts" in res["error"]
+    assert svc.indexed == []
 
 
 def test_auto_reindex_setter_service_issues_scoped_update():

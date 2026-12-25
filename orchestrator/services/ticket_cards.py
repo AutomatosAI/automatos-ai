@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 from services.ticket_numbers import number_of, ticket_label
 
 #: PRD-238 S4: statuses at which a ticket has nothing more to wait for.
-WAIT_TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled", "review", "blocked"})
+WAIT_TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled", "closed", "review", "blocked"})
 
 
 def task_card(task: Any, agent_name: Optional[str] = None) -> Dict[str, Any]:

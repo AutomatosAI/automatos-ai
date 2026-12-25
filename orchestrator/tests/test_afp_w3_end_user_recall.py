@@ -95,23 +95,18 @@ def test_the_turns_subject_is_theirs_not_the_keys_service_user():
 
         service._smart_chat = SimpleNamespace(store=store)
 
-        async def drain():
-            return [chunk async for chunk in service._remember_the_turn("I work nights now", "Noted.", "c1", 9)]
-
-        asyncio.run(drain())
+        asyncio.run(service._remember_the_turn("I work nights now", "Noted.", "c1", 9))
     assert stored["subject_id"] == "end_user:player-7"
 
 
-def test_the_caches_key_on_the_end_user():
-    from consumers.chatbot.smart_memory import SmartMemoryManager
+def test_the_cache_keys_on_the_end_user():
     from modules.memory.unified_memory_service import MemoryNamespace
 
-    manager = object.__new__(SmartMemoryManager)
     keys = []
     for turn in (None, PLAYER, OTHER):
         with end_user_turn(turn):
-            keys.append((MemoryNamespace(WS).cache_key(None, "q"), manager._get_cache_key(WS, 42, "q", "s")))
-    assert len({k[0] for k in keys}) == 3 and len({k[1] for k in keys}) == 3
+            keys.append(MemoryNamespace(WS).cache_key(None, "q"))
+    assert len(set(keys)) == 3
 
 
 def test_the_memory_section_reads_no_other_conversation_on_their_turn():

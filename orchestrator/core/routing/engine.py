@@ -5,9 +5,9 @@ Core routing engine that resolves a RequestEnvelope to a RoutingDecision
 using a tiered strategy:
 
   Tier 0   — User override (agent_id or workflow_id explicitly set)
-  Tier 1   — Cache lookup (RoutingCache hit)
   Tier 2a  — routing_rules table (workspace + explicit source pattern)
   Tier 2b  — TriggerSubscription (for jira_trigger source)
+  Tier 1   — Cache lookup (RoutingCache hit: an earlier Tier 2.5 or Tier 3 answer)
   Tier 2.5 — Semantic similarity (PRD-64: cosine sim on agent embeddings)
   Tier 2c  — IntentClassifier keyword matching against routing rules
   Tier 3   — LLM classification (fallback, uses semantic candidates if available)
@@ -29,10 +29,10 @@ from config import config
 
 from sqlalchemy.orm import Session
 
+from core.composio.app_triggers import subscription_row
 from core.llm.manager import create_llm_manager
-from core.models.composio import ComposioEntity, TriggerSubscription
+from core.models.composio import ComposioEntity
 from core.models.composio_cache import AgentAppAssignment
-from core.cli_runtime import is_cli_agent
 from core.models.core import Agent
 from core.models.routing import (
     ChannelSource,
@@ -109,102 +109,55 @@ class UniversalRouter:
         Returns a ``RoutingDecision`` if a match is found at any tier,
         or ``None`` when no tier can resolve the request (the caller
         should fall back to LLM classification or default agent).
-
-        F071: every decision leaves through ``_chat_never_routes_to_a_session``,
-        so no tier — the cache included — can hand a chat turn to a session
-        agent, which can never be activated in chat. F141: then through
-        ``_chat_never_routes_to_a_refused_model``, likewise for an agent whose
-        model its provider refused.
         """
-        decision = await self._route_through_tiers(envelope)
-        decision = self._chat_never_routes_to_a_session(envelope, decision)
-        return self._chat_never_routes_to_a_refused_model(envelope, decision)
-
-    def _chat_never_routes_to_a_refused_model(
-        self, envelope: RequestEnvelope, decision: Optional[RoutingDecision],
-    ) -> Optional[RoutingDecision]:
-        """A chat turn routed to an agent whose model is not available becomes
-        ``orchestrate``: its provider refused the agent's model for good, or the
-        route the agent names is deprecated (core.llm.model_refusals).
-
-        Refresh-3 retest (F141): chat 9c44148f was routed to BEANCOUNTER, whose
-        model OpenRouter does not offer, and got "⚠️ … Pick another model", as
-        every turn routed there would. Scoped to CHAT, as F071 is.
-        """
-        if decision is None or decision.route_type != "agent" or decision.agent_id is None:
-            return decision
-        if envelope.source != ChannelSource.CHATBOT:
-            return decision
-        try:
-            from core.llm.model_refusals import unavailable_reason
-
-            agent = (
-                self._db.query(Agent.name, Agent.configuration, Agent.model_config)
-                .filter(Agent.id == decision.agent_id)
-                .first()
-            )
-            reason = unavailable_reason(self._db, agent) if agent is not None else None
-        except Exception:  # noqa: BLE001 — never let the guard break routing
-            logger.warning("[router] model check failed for agent %s", decision.agent_id, exc_info=True)
-            return decision
-        if not reason:
-            return decision
-        logger.info("[router] F141: %s — handing the chat turn to Auto", reason)
-        return RoutingDecision(
-            route_type="orchestrate",
-            agent_id=None,
-            confidence=decision.confidence,
-            reasoning=f"{reason}, so Auto takes the turn (was: {decision.reasoning})"[:500],
-            intent_category=decision.intent_category,
-        )
-
-    def _chat_never_routes_to_a_session(
-        self, envelope: RequestEnvelope, decision: Optional[RoutingDecision],
-    ) -> Optional[RoutingDecision]:
-        """A chat turn routed to a ``runtime: cli`` agent becomes ``orchestrate``.
-
-        Night 3 (F071): 15 of 34 Auto replies (44 %) failed this way. A session
-        agent is deliberately never activated in the LLM runtime (PRD-234 S1a —
-        its work is a board ticket its CLI host claims), so routing a chat turn
-        to one ended in "Failed to activate agent N" and advice to check a
-        provider key that was fine. ``orchestrate`` hands the turn to Auto,
-        which can answer it or file the ticket for that agent itself.
-
-        Scoped to CHAT on purpose: webhooks, triggers and channels share this
-        router, and their consumers may file a ticket for a session agent
-        legitimately. Any tier's decision — a cached one included — passes
-        through here, so an old cached route to a session agent (or an agent
-        switched to cli after it was cached) cannot replay into the failure.
-        """
-        if decision is None or decision.route_type != "agent" or decision.agent_id is None:
-            return decision
-        if envelope.source != ChannelSource.CHATBOT:
-            return decision
-        try:
-            row = (
-                self._db.query(Agent.configuration, Agent.name)
-                .filter(Agent.id == decision.agent_id)
-                .first()
-            )
-        except Exception:  # noqa: BLE001 — never let the guard break routing
-            logger.warning("[router] runtime check failed for agent %s", decision.agent_id, exc_info=True)
-            return decision
-        if row is None or not is_cli_agent(row[0]):
-            return decision
+        env_hash = _envelope_hash(envelope)
         logger.info(
-            "[router] F071: chat turn routed to session agent %s (%s) — handing it to Auto instead",
-            decision.agent_id, row[1],
+            "[router] Routing request %s source=%s workspace=%s",
+            env_hash,
+            envelope.source.value,
+            envelope.workspace_id,
         )
-        return RoutingDecision(
-            route_type="orchestrate",
-            agent_id=None,
-            confidence=decision.confidence,
-            reasoning=(
-                f"'{row[1]}' is a session agent — it works through board tickets, never "
-                f"in chat — so Auto takes the turn (was: {decision.reasoning})"
-            )[:500],
-            intent_category=decision.intent_category,
-        )
+
+        # What a person set up comes before the cache, so a source rule or trigger they add or change
+        # decides the very next message it matches; a cache hit skips the semantic, keyword and LLM tiers.
+        for tier, find in (
+            ("Tier 0 (override)", self._tier0_override),
+            ("Tier 2a (rule)", self._tier2a_rules),
+            ("Tier 2b (trigger)", self._tier2b_trigger_subscription),
+            ("Tier 1 (cache)", self._tier1_cache),
+        ):
+            decision = self._within_workspace(envelope, find(envelope))
+            if decision is not None:
+                return self._decided(envelope, decision, env_hash, tier)
+
+        # Tier 2.5 — Semantic similarity (PRD-64)
+        # Runs BEFORE Tier 2c (intent keywords) because semantic matching
+        # understands agent capabilities, while keyword matching is coarse
+        # and easily hijacked by overly broad rules.
+        # Returns (decision, candidates) — candidates are request-local to
+        # avoid race conditions under concurrent async requests.
+        decision, semantic_candidates = await self._tier2_5_semantic(envelope)
+        decision = self._within_workspace(envelope, decision)
+        if decision is not None:
+            return self._decided(envelope, decision, env_hash, "Tier 2.5 (semantic)")
+
+        # Tier 2c — IntentClassifier keyword matching against routing rules
+        # Skip if Tier 2.5 already found semantic candidates — those go
+        # straight to Tier 3 (LLM) which is smarter than keyword matching.
+        if not semantic_candidates:
+            decision = self._within_workspace(envelope, self._tier2c_intent_classifier(envelope))
+            if decision is not None:
+                return self._decided(envelope, decision, env_hash, "Tier 2c (intent)")
+
+        # Tier 3 — LLM classification (fallback)
+        decision = self._within_workspace(envelope, await self._classify_with_llm(envelope, semantic_candidates))
+        if decision is not None:
+            return self._decided(envelope, decision, env_hash, "Tier 3 (LLM)")
+
+        # All tiers exhausted — store as unrouted event
+        logger.info("[router] No route found for request %s — storing unrouted event", env_hash)
+        self._store_unrouted_event(envelope, reason="All routing tiers exhausted (including LLM)")
+        return None
 
     def _within_workspace(
         self, envelope: RequestEnvelope, decision: Optional[RoutingDecision],
@@ -228,87 +181,16 @@ class UniversalRouter:
                 return None
         return decision
 
-    async def _route_through_tiers(self, envelope: RequestEnvelope) -> Optional[RoutingDecision]:
-        """The tier chain itself. Callers use ``route``, which vets the result."""
-
-        env_hash = _envelope_hash(envelope)
+    def _decided(
+        self, envelope: RequestEnvelope, decision: RoutingDecision, env_hash: str, tier: str,
+    ) -> RoutingDecision:
+        """Log and record the decision ``tier`` made; returns it."""
         logger.info(
-            "[router] Routing request %s source=%s workspace=%s",
-            env_hash,
-            envelope.source.value,
-            envelope.workspace_id,
+            "[router] %s hit: route_type=%s agent_id=%s confidence=%.2f %s",
+            tier, decision.route_type, decision.agent_id, decision.confidence, decision.reasoning,
         )
-
-        # Tier 0 — explicit user overrides
-        decision = self._within_workspace(envelope, self._tier0_override(envelope))
-        if decision is not None:
-            logger.info("[router] Tier 0 hit (override): %s", decision.reasoning)
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # Tier 1 — cache lookup
-        decision = self._within_workspace(envelope, self._tier1_cache(envelope))
-        if decision is not None:
-            logger.info("[router] Tier 1 hit (cache): agent_id=%s", decision.agent_id)
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # Tier 2a — routing rules (source pattern match)
-        decision = self._within_workspace(envelope, self._tier2a_rules(envelope))
-        if decision is not None:
-            logger.info("[router] Tier 2a hit (rule): %s", decision.reasoning)
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # Tier 2b — TriggerSubscription (jira_trigger)
-        decision = self._within_workspace(envelope, self._tier2b_trigger_subscription(envelope))
-        if decision is not None:
-            logger.info("[router] Tier 2b hit (trigger): %s", decision.reasoning)
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # Tier 2.5 — Semantic similarity (PRD-64)
-        # Runs BEFORE Tier 2c (intent keywords) because semantic matching
-        # understands agent capabilities, while keyword matching is coarse
-        # and easily hijacked by overly broad rules.
-        # Returns (decision, candidates) — candidates are request-local to
-        # avoid race conditions under concurrent async requests.
-        decision, semantic_candidates = await self._tier2_5_semantic(envelope)
-        decision = self._within_workspace(envelope, decision)
-        if decision is not None:
-            logger.info(
-                "[router] Tier 2.5 hit (semantic): agent_id=%s confidence=%.2f",
-                decision.agent_id, decision.confidence,
-            )
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # Tier 2c — IntentClassifier keyword matching against routing rules
-        # Skip if Tier 2.5 already found semantic candidates — those go
-        # straight to Tier 3 (LLM) which is smarter than keyword matching.
-        if not semantic_candidates:
-            decision = self._within_workspace(envelope, self._tier2c_intent_classifier(envelope))
-            if decision is not None:
-                logger.info("[router] Tier 2c hit (intent): %s", decision.reasoning)
-                self._log_decision(envelope, decision, env_hash)
-                return decision
-
-        # Tier 3 — LLM classification (fallback)
-        decision = self._within_workspace(envelope, await self._classify_with_llm(envelope, semantic_candidates))
-        if decision is not None:
-            logger.info(
-                "[router] Tier 3 hit (LLM): route_type=%s agent_id=%s confidence=%.2f",
-                decision.route_type,
-                decision.agent_id,
-                decision.confidence,
-            )
-            self._log_decision(envelope, decision, env_hash)
-            return decision
-
-        # All tiers exhausted — store as unrouted event
-        logger.info("[router] No route found for request %s — storing unrouted event", env_hash)
-        self._store_unrouted_event(envelope, reason="All routing tiers exhausted (including LLM)")
-        return None
+        self._log_decision(envelope, decision, env_hash)
+        return decision
 
     # ------------------------------------------------------------------
     # Tier 0 — User overrides
@@ -336,11 +218,20 @@ class UniversalRouter:
     # ------------------------------------------------------------------
 
     def _tier1_cache(self, envelope: RequestEnvelope) -> Optional[RoutingDecision]:
+        """An earlier answer for the same words, unless its agent has been switched off since:
+        the tiers that fill the cache only ever pick an active agent."""
         if self._cache is None:
             return None
-        return self._cache.get(
+        decision = self._cache.get(
             envelope.workspace_id, envelope.content, envelope.source
         )
+        if decision is None or decision.route_type != "agent" or decision.agent_id is None:
+            return decision
+        status = self._db.query(Agent.status).filter(Agent.id == decision.agent_id).scalar()
+        if status != "active":
+            logger.info("[router] Cached route to agent %s dropped (status=%s)", decision.agent_id, status)
+            return None
+        return decision
 
     # ------------------------------------------------------------------
     # Tier 2a — Routing rules (source pattern)
@@ -411,33 +302,11 @@ class UniversalRouter:
         if entity is None:
             return None
 
-        # Find active trigger subscription for this entity
-        trigger_name = envelope.metadata.get("trigger_name", "")
-        subscription = (
-            self._db.query(TriggerSubscription)
-            .filter(
-                TriggerSubscription.entity_id == entity.id,
-                TriggerSubscription.is_active.is_(True),
-            )
-            .first()
-        )
-        if subscription is None:
+        # Only the subscription of this very trigger: another trigger's agent or Playbook
+        # was never set up for this event.
+        subscription = subscription_row(self._db, entity.id, envelope.metadata.get("trigger_name", ""))
+        if subscription is None or not subscription.is_active:
             return None
-
-        # Optionally narrow to matching trigger_name if available
-        if trigger_name and subscription.trigger_name != trigger_name:
-            # Try finding an exact trigger_name match
-            specific = (
-                self._db.query(TriggerSubscription)
-                .filter(
-                    TriggerSubscription.entity_id == entity.id,
-                    TriggerSubscription.trigger_name == trigger_name,
-                    TriggerSubscription.is_active.is_(True),
-                )
-                .first()
-            )
-            if specific is not None:
-                subscription = specific
 
         if subscription.agent_id is not None:
             return RoutingDecision(
@@ -629,17 +498,6 @@ class UniversalRouter:
                 )
                 .all()
             )
-            if envelope.source == ChannelSource.CHATBOT:
-                # F071: a session agent cannot take a chat turn, so the LLM is
-                # never offered one — a pick it cannot use is a wasted call
-                # AND a cached route that would replay the failure.
-                offered = [a for a in agents if not is_cli_agent(a.configuration)]
-                if len(offered) != len(agents):
-                    logger.info(
-                        "[router] Tier 3: %d session agent(s) withheld from a chat turn",
-                        len(agents) - len(offered),
-                    )
-                agents = offered
 
             if semantic_candidates:
                 logger.info(
@@ -660,7 +518,7 @@ class UniversalRouter:
             # Log what the LLM will see
             for desc in agent_descriptions:
                 apps_str = ", ".join(desc["apps"]) if desc["apps"] else "none"
-                logger.info(
+                logger.debug(
                     "[router] Tier 3 agent: id=%s name='%s' apps=[%s] desc='%s'",
                     desc["agent_id"], desc["name"], apps_str,
                     (desc["description"] or "")[:100],

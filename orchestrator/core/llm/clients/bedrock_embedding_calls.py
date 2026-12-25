@@ -154,15 +154,7 @@ async def in_pool(fn: Callable[..., _T], *args: Any, timeout: float) -> _T:
     return await asyncio.wait_for(future, timeout=timeout)
 
 
-async def cancel_all(tasks: list) -> None:
-    """Cancel ``tasks`` and wait for them to finish; their results and errors are dropped."""
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-
-
 __all__ = [
     "CALLS_IN_FLIGHT", "HEALTH", "REFUSAL_HOLD_S", "VALIDATION", "WILL_NOT_GET_BETTER", "BedrockEmbeddingError",
-    "BedrockEmbeddingHealth", "BedrockEmbeddingUnavailable", "cancel_all", "error_code", "in_pool", "refusal",
-    "will_not_get_better",
+    "BedrockEmbeddingHealth", "BedrockEmbeddingUnavailable", "error_code", "in_pool", "refusal", "will_not_get_better",
 ]

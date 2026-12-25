@@ -4,7 +4,8 @@ foreign-key and JSON-reference rewriting, person remapping, and slug collision m
 Security invariants:
 * Untrusted storage-path columns (``documents.file_path``, ``deliverables.file_path``,
   ``blog_posts.file_path``, ``skills.filesystem_path``) are unconditionally stripped on row import
-  so only ``restore_files`` can write target-workspace-owned paths.
+  (``import_kept``) so only ``restore_files`` can write target-workspace-owned paths; a row that is already
+  in the target workspace keeps the path it has.
 * Install-level ``ref_maps`` lookup is allowed ONLY for the explicit ``(table, column)`` pairs
   declared in ``services.workspace_move.refs.REFERENCES``.
 * ``_exec_update`` and ``_pk_exists_in_db`` always filter by ``workspace_id = target_ws`` on
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from core.models.watch_enums import WatchTargetType
 from core.models.workspace_move import WorkspaceImportSource
+from services.workspace_move.import_kept import strip_untrusted_storage, update_values
 from services.workspace_move.import_schema import (
     ColMeta, TableMeta, TargetSchema, build_ref_maps, coerce_value, read_target_schema,
     rewrite_json_refs, topo_sort_tables,
@@ -39,19 +41,14 @@ PERSON_COLUMNS = frozenset({
     "user_id", "owner_id", "created_by", "created_by_user_id", "updated_by",
     "assigned_by", "added_by", "added_by_user_id", "reviewed_by_user_id",
     "approved_by", "uploaded_by", "author_id", "requester_id", "original_creator_id",
+    "for_user_id",
 })
-_STRIPPED_STORAGE_COLUMNS: Mapping[str, frozenset[str]] = {
-    "documents": frozenset({"file_path"}),
-    "deliverables": frozenset({"file_path"}),
-    "blog_posts": frozenset({"file_path"}),
-    "document_templates": frozenset({"template_file_path"}),
-    "skills": frozenset({"filesystem_path"}),
-}
 _REF_ALLOWED_COLUMNS: frozenset[Tuple[str, str]] = frozenset((r.source, r.column) for r in REFERENCES)
 _LOGICAL_FKS: Mapping[str, Mapping[str, str]] = {
     "routing_rules": {"target_agent_id": "agents", "target_workflow_id": "workflows"},
     "proactive_calibrations": {"chat_id": "chats", "message_id": "messages"},
     "watches": {"origin_chat_id": "chats"},
+    "agent_scheduled_tasks": {"origin_chat_id": "chats"},
     "deliverables": {"agent_id": "agents"},
 }
 _WATCH_TARGET_TABLES: Mapping[str, str] = {
@@ -96,13 +93,6 @@ _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
     "skills": (("workspace_id", "name"),),
     "social_posts": (("campaign_id", "slot_key"),),
     "teams": (("workspace_id", "normalized_name"),),
-}
-_PRESERVE_ON_UPDATE_COLS: Mapping[str, Tuple[str, ...]] = {
-    "board_tasks": ("workspace_seq",),
-    "blog_posts": ("slug",),
-    "document_templates": ("name",),
-    "workflow_definitions": ("name",),
-    "workflow_recipes": ("template_id",),
 }
 # Rows that are written once and never changed (PRD-320): one that is already here stays as it is.
 _NEVER_CHANGED = frozenset({"workflow_versions"})
@@ -492,25 +482,6 @@ def _resolve_fk_value(
     return True, coerce_value(mapped, col)
 
 
-def _strip_untrusted_storage(meta: TableMeta, prepared: Dict[str, Any]) -> None:
-    for col_name in _STRIPPED_STORAGE_COLUMNS.get(meta.name, ()):
-        if col_name in meta.columns:
-            col = meta.columns[col_name]
-            prepared[col_name] = None if col.nullable else f"import-pending/{uuid.uuid4()}"
-    if meta.name == "documents":
-        if "status" in meta.columns:
-            prepared["status"] = "pending"
-        if "chunk_count" in meta.columns:
-            prepared["chunk_count"] = 0
-        doc_meta = prepared.get("doc_metadata")
-        if isinstance(doc_meta, dict) and isinstance(doc_meta.get("versions"), list):
-            sanitized_versions = [
-                {k: v for k, v in entry.items() if k != "file_path"} if isinstance(entry, dict) else entry
-                for entry in doc_meta["versions"]
-            ]
-            prepared["doc_metadata"] = {**doc_meta, "versions": sanitized_versions}
-
-
 def _dynamic_ref_table(meta: TableMeta, col_name: str, raw_row: Mapping[str, Any]) -> Optional[str]:
     if col_name in meta.fks:
         return meta.fks[col_name][0]
@@ -571,7 +542,7 @@ def _prepare_row(
         prepared["workspace_id"] = coerce_value(state.target_workspace_id, meta.columns["workspace_id"])
     if "workspace_id" not in meta.columns and rule.parent is not None and prepared.get(rule.parent[1]) is None:
         return None, {}, {}
-    _strip_untrusted_storage(meta, prepared)
+    strip_untrusted_storage(meta, prepared)
     rewrite_json_refs(meta.name, prepared, state)
     return prepared, deferred, cross_deferred
 
@@ -705,12 +676,10 @@ def _upsert_single_pk_row(
         if meta.name == "agents" and state.target_auto_agent_id is not None and str(existing_id) == str(state.target_auto_agent_id):
             return "skipped"
         target_pk = coerce_value(existing_id, pk_meta)
-        prepared.pop("public_id", None)
-        for keep_col in _PRESERVE_ON_UPDATE_COLS.get(meta.name, ()):
-            prepared.pop(keep_col, None)
-        _disambiguate_global_uniques(db, meta, prepared, state)
-        _keep_the_latest_version(db, meta, target_pk, prepared)
-        _exec_update(db, meta, pk_col, target_pk, prepared, state)
+        values = update_values(db, meta, target_pk, prepared, state.target_workspace_id)
+        _disambiguate_global_uniques(db, meta, values, state)
+        _keep_the_latest_version(db, meta, target_pk, values)
+        _exec_update(db, meta, pk_col, target_pk, values, state)
         _record_mapping_and_fks(db, meta, src_pk_str, target_pk, self_fks, cross_fks, state, deferred_updates)
         return "updated"
 

@@ -115,7 +115,6 @@ function StreamingThreadHarness({
           isLoading={isLoading && index === messages.length - 1}
           setMessages={setMessages}
           regenerate={reload}
-          isReadonly={false}
         />
       ))}
     </div>
@@ -196,7 +195,6 @@ describe('chat message streaming memoization & turnPartsOf optimization', () => 
         message={msg}
         setMessages={setMessages}
         regenerate={regenerate}
-        isReadonly={false}
       />,
     )
 
@@ -209,7 +207,6 @@ describe('chat message streaming memoization & turnPartsOf optimization', () => 
         message={msg}
         setMessages={setMessages}
         regenerate={regenerate}
-        isReadonly={false}
       />,
     )
     expect(turnPartsSpy).toHaveBeenCalledTimes(1)
@@ -248,7 +245,12 @@ describe('chat message streaming memoization & turnPartsOf optimization', () => 
       reloadRefs[0]()
     })
     expect(useChatMockState.sendMessage).toHaveBeenCalledTimes(1)
-    expect(useChatMockState.sendMessage).toHaveBeenCalledWith('Second prompt')
+    expect(useChatMockState.sendMessage).toHaveBeenCalledWith({
+      role: 'user',
+      content: 'Second prompt',
+      parts: [{ type: 'text', text: 'Second prompt' }],
+      askedAgain: 1,
+    })
   })
 
   it('memoizes Message directly so unchanged props skip re-render', () => {
@@ -260,10 +262,10 @@ describe('chat message streaming memoization & turnPartsOf optimization', () => 
     expect((MessageWithReceipts as any).$$typeof).toBe(Symbol.for('react.memo'))
 
     const { rerender } = render(
-      <Message chatId="c1" message={msg} setMessages={setMessages} regenerate={regenerate} isReadonly={false} />,
+      <Message chatId="c1" message={msg} setMessages={setMessages} regenerate={regenerate} />,
     )
     rerender(
-      <Message chatId="c1" message={msg} setMessages={setMessages} regenerate={regenerate} isReadonly={false} />,
+      <Message chatId="c1" message={msg} setMessages={setMessages} regenerate={regenerate} />,
     )
   })
 })

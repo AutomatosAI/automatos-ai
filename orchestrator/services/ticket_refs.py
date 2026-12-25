@@ -209,5 +209,7 @@ def _numbers(db: Session, workspace_id: Any, ids: Set[int]) -> Dict[int, Optiona
     from core.models.core import BoardTask
     from services.ticket_numbers import ticket_numbers
 
-    tickets = db.query(BoardTask).filter(BoardTask.id.in_(ids), BoardTask.workspace_id == workspace_id).all()
+    tickets = db.query(  # what ``ticket_numbers`` reads, and not each ticket's prompt and result
+        BoardTask.id, BoardTask.source_type, BoardTask.parent_task_id, BoardTask.workspace_seq,
+    ).filter(BoardTask.id.in_(ids), BoardTask.workspace_id == workspace_id).all()
     return ticket_numbers(db, workspace_id, tickets)

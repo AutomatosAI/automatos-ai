@@ -15,6 +15,7 @@ const world = vi.hoisted(() => ({
   configFails: false,
   last: null as unknown,
   runFails: false,
+  runAnswer: undefined as unknown,
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
 }))
 
@@ -45,6 +46,8 @@ vi.mock('@/components/ui/help-tooltip', () => ({ InlineHelp: () => null }))
 vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({ agentId: 12, canEdit: world.canEdit }),
 }))
+
+import { toast } from 'sonner'
 
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import { AgentDraftProvider } from '../../../agent-draft'
@@ -81,8 +84,10 @@ beforeEach(() => {
   world.canEdit = true
   world.config = STORED
   world.configFails = false
-  world.last = { status: 'success', created_at: '2026-12-01T10:00:00Z', summary: 'All quiet' }
+  world.last = { status: 'success', created_at: '2026-12-01T10:00:00Z', findings: [{ check: 'llm_analysis', detail: 'All quiet' }] }
   world.runFails = false
+  world.runAnswer = { agent_id: 12, status: 'success', findings: [{ check: 'llm_analysis', detail: 'Ran now' }], actions_taken: 0, tokens_used: 9 }
+  vi.mocked(toast.success).mockClear()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   world.api.get.mockImplementation(async (path: string) => {
     if (path.endsWith('/config')) {
@@ -95,7 +100,7 @@ beforeEach(() => {
   world.api.put.mockResolvedValue({})
   world.api.post.mockImplementation(async () => {
     if (world.runFails) throw new Error('boom')
-    return { status: 'success', created_at: '2026-12-02T10:00:00Z', summary: 'Ran now' }
+    return world.runAnswer
   })
 })
 
@@ -213,9 +218,37 @@ describe('Run now', () => {
   it('posts to the run route and shows the new result', async () => {
     renderTab()
     await screen.findByText('Run Now')
+    await screen.findByText('All quiet')
+    world.last = { status: 'success', created_at: '2026-12-02T10:00:00Z', findings: [{ check: 'llm_analysis', detail: 'Ran now' }] }
     await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
     expect(world.api.post).toHaveBeenCalledWith('/api/heartbeat/agents/12/run')
     expect(await screen.findByText('Ran now')).toBeInTheDocument()
+    expect(screen.queryByText('Unknown time')).toBeNull()
+    expect(toast.success).toHaveBeenCalledWith('Heartbeat executed')
+  })
+
+  it.each([
+    ['is already running', { status: 'skipped', reason: 'already_running' }, 'The heartbeat did not run. It is already running.'],
+    ['may not run at all', null, 'The heartbeat did not run.'],
+  ])('says a heartbeat that %s did not run, and keeps the last result', async (_case, answer, said) => {
+    world.runAnswer = answer
+    renderTab()
+    await screen.findByText('All quiet')
+    await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
+    expect(await screen.findByRole('alert')).toHaveTextContent(said)
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(screen.getByText('All quiet')).toBeInTheDocument()
+  })
+
+  it('says a run that ended in an error did, and shows its stored result', async () => {
+    world.runAnswer = { status: 'error', findings: [{ check: 'exec_error', detail: 'The model did not answer' }] }
+    renderTab()
+    await screen.findByText('All quiet')
+    world.last = { status: 'error', created_at: '2026-12-02T10:00:00Z', findings: [{ check: 'exec_error', detail: 'The model did not answer' }] }
+    await act(async () => { fireEvent.click(screen.getByText('Run Now')) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('ended in an error')
+    expect(await screen.findByText('The model did not answer')).toBeInTheDocument()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('says it did not run when the call fails, and says it uses saved settings while unsaved', async () => {

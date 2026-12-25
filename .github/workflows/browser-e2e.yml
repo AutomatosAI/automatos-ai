@@ -511,10 +511,10 @@ jobs:
             frontend/package-lock.json
             e2e/browser/package-lock.json
 
-      # The same install as test.yml's frontend-ci (the lockfile is reconciled, not enforced).
+      # The same install as test.yml's frontend-ci and every image build: the lockfile, exactly.
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       # The React the App Router renders with (Next's vendored copy) and the Next version,
       # for the specs that compare the live page against this install.

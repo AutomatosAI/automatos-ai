@@ -8,14 +8,13 @@ All services use this - NO MORE DUPLICATION.
 
 import json
 import logging
-import os
-from pathlib import Path
 from typing import Dict, List, Any, Optional
 
 from modules.tools.formatting import board_page, document_brand_note, generated_document_summary, tickets_by_number
 from modules.tools.formatting.approval_view import carries_the_approval_view
 from modules.tools.formatting.card_digest import carries_the_question, params_digest
 from modules.tools.formatting.dashboard_draft import hands_over_the_dashboard_draft, keeps_the_draft_from_the_model
+from modules.tools.formatting.document_text import DOCUMENT_SEARCH_TOOLS
 from modules.tools.partner.answer import reads_a_partner_answer_whole  # PRD-275
 from modules.tools.telemetry.answer import reads_a_telemetry_answer_whole  # PRD-311 W3
 from modules.tools.untrusted_output import fences_external_tool_output  # PRD-295 S0.3
@@ -71,241 +70,6 @@ class ToolResultFormatter:
             excerpt += '...'
         
         return excerpt
-    
-    @staticmethod
-    def _download_text_from_s3(s3_uri: str) -> str:
-        """Download a text file from S3 given an s3:// URI."""
-        try:
-            parts = s3_uri.replace("s3://", "").split("/", 1)
-            bucket = parts[0]
-            key = parts[1] if len(parts) > 1 else ""
-            if not key:
-                return ""
-
-            from core.storage import get_s3_client
-            s3_client = get_s3_client()
-            response = s3_client.get_object(Bucket=bucket, Key=key)
-            content = response['Body'].read().decode('utf-8')
-            logger.info(f"[FullContent] ✅ Downloaded original from S3 ({len(content)} chars): {key}")
-            return content
-        except Exception as e:
-            logger.warning(f"[FullContent] S3 download failed for {s3_uri}: {e}")
-            return ""
-
-    # File types that can be read as plain text from S3
-    _TEXT_EXTENSIONS = frozenset({
-        '.md', '.txt', '.json', '.csv', '.yaml', '.yml',
-        '.xml', '.html', '.htm', '.py', '.js', '.ts', '.tsx',
-        '.jsx', '.go', '.rs', '.java', '.rb', '.sh', '.toml',
-    })
-
-    _db_engine = None  # cached SQLAlchemy engine
-
-    @staticmethod
-    def _get_db_engine():
-        """Return a cached SQLAlchemy engine (created once, reused)."""
-        if ToolResultFormatter._db_engine is None:
-            from config import config as app_config
-            from core.database.tls import create_app_engine
-            db_url = app_config.DATABASE_URL
-            if not db_url:
-                logger.warning("[FullContent] No DATABASE_URL — cannot fetch document content")
-                return None
-            ToolResultFormatter._db_engine = create_app_engine(db_url)
-        return ToolResultFormatter._db_engine
-
-    @staticmethod
-    def _fetch_document_content_from_db(document_id: int) -> str:
-        """
-        Fetch full document content:
-        1. Try downloading the original file from S3 (perfect formatting)
-        2. Fall back to reassembling chunks from document_chunks table
-        """
-        logger.info(f"[FullContent] Fetching full document for document_id={document_id}")
-        try:
-            from sqlalchemy import text
-            engine = ToolResultFormatter._get_db_engine()
-            if engine is None:
-                return ""
-
-            # Step 1: Try to get original file from S3
-            with engine.connect() as conn:
-                doc_row = conn.execute(
-                    text("SELECT file_path, filename FROM documents WHERE id = :doc_id"),
-                    {"doc_id": document_id},
-                ).fetchone()
-
-            if doc_row and doc_row[0] and str(doc_row[0]).startswith("s3://"):
-                file_path = str(doc_row[0])
-                filename = str(doc_row[1] or "").lower()
-
-                # Only download text-based files (not PDFs, DOCX, etc.)
-                ext = Path(filename).suffix.lower() if filename else ""
-                if ext in ToolResultFormatter._TEXT_EXTENSIONS:
-                    s3_content = ToolResultFormatter._download_text_from_s3(file_path)
-                    if s3_content:
-                        return s3_content
-                    logger.info(f"[FullContent] S3 download failed, falling back to chunk reassembly")
-                else:
-                    logger.info(f"[FullContent] Non-text file ({ext}), using chunk reassembly")
-
-            # Step 2: Fall back to chunk reassembly
-            with engine.connect() as conn:
-                rows = conn.execute(
-                    text("""
-                        SELECT content FROM document_chunks
-                        WHERE document_id = :doc_id
-                        ORDER BY (metadata->>'chunk_index')::int NULLS LAST, id
-                    """),
-                    {"doc_id": document_id},
-                ).fetchall()
-
-            if rows:
-                full_content = "\n\n".join(row[0] for row in rows if row[0])
-                logger.info(f"[FullContent] ✅ Assembled {len(rows)} chunks ({len(full_content)} chars) for doc {document_id}")
-                return full_content
-            logger.warning(f"[FullContent] No content found for document_id={document_id}")
-            return ""
-        except Exception as e:
-            logger.warning(f"[FullContent] Failed for doc {document_id}: {e}", exc_info=True)
-            return ""
-
-    @staticmethod
-    def _fetch_document_content(file_path: str, max_size_kb: int = 500) -> str:
-        """
-        Fetch full document content from file system (legacy fallback).
-        
-        Args:
-            file_path: Full path to document file
-            max_size_kb: Maximum file size to read (default 500KB)
-            
-        Returns:
-            Full document content or empty string if error
-        """
-        try:
-            requested_path = ToolResultFormatter._resolve_document_path(file_path)
-            if not requested_path:
-                return ""
-            
-            # Check file exists and size
-            if not os.path.exists(requested_path):
-                logger.warning(f"Document not found: {requested_path}")
-                return ""
-            
-            file_size_kb = os.path.getsize(requested_path) / 1024
-            if file_size_kb > max_size_kb:
-                logger.warning(f"Document too large ({file_size_kb:.1f}KB): {requested_path}")
-                return f"[Document too large to display: {file_size_kb:.1f}KB. Use download link instead.]"
-            
-            # Read file content
-            with open(requested_path, 'r', encoding='utf-8') as f:
-                return f.read()
-                
-        except Exception as e:
-            logger.error(f"Error reading document {file_path}: {e}")
-            return ""
-
-    @staticmethod
-    def _document_roots() -> List[Path]:
-        """
-        Allowed document roots for artifact rendering.
-
-        We keep the original `/var/automatos/documents` default, but also support
-        local-repo docs for dev (e.g. `automatos-ai/docs/**`) without hardcoding an
-        absolute machine-specific path.
-        """
-        roots: List[Path] = []
-
-        from config import config as app_config
-        env_roots = app_config.AUTOMATOS_DOCUMENTS_DIRS
-        if env_roots:
-            for raw in env_roots.split(","):
-                p = raw.strip()
-                if not p:
-                    continue
-                try:
-                    roots.append(Path(p).expanduser().resolve())
-                except Exception:
-                    continue
-
-        # Default prod path
-        try:
-            roots.append(Path("/var/automatos/documents").resolve())
-        except Exception:
-            pass
-
-        # Dev-friendly repo-relative fallbacks
-        # result_formatter.py -> formatting -> tools -> modules -> orchestrator -> automatos-ai
-        try:
-            automatos_ai_root = Path(__file__).resolve().parents[4]
-            docs_root = (automatos_ai_root / "docs").resolve()
-            roots.append(docs_root)
-            roots.append((docs_root / "PRDS").resolve())
-        except Exception:
-            pass
-
-        # De-dupe while preserving order
-        seen = set()
-        out: List[Path] = []
-        for r in roots:
-            if str(r) in seen:
-                continue
-            seen.add(str(r))
-            out.append(r)
-        return out
-
-    @staticmethod
-    def _is_under_allowed_root(path: Path) -> bool:
-        try:
-            resolved = path.resolve()
-        except Exception:
-            return False
-        for root in ToolResultFormatter._document_roots():
-            try:
-                resolved.relative_to(root)
-                return True
-            except ValueError:
-                continue
-        return False
-
-    @staticmethod
-    def _resolve_document_path(file_path_or_name: str) -> Optional[Path]:
-        """
-        Resolve a document path safely.
-
-        Accepts:
-        - absolute paths (must be under allowed roots)
-        - bare filenames (resolved under allowed roots)
-        """
-        if not file_path_or_name:
-            return None
-
-        raw = str(file_path_or_name).strip()
-        if not raw:
-            return None
-
-        candidate = Path(raw).expanduser()
-        if candidate.is_absolute():
-            if ToolResultFormatter._is_under_allowed_root(candidate):
-                return candidate.resolve()
-            logger.warning(f"Access denied: {raw} not under allowed document roots")
-            return None
-
-        # Treat as filename under allowed roots
-        filename = candidate.name
-        for root in ToolResultFormatter._document_roots():
-            p = (root / filename)
-            if p.exists() and p.is_file():
-                return p.resolve()
-
-        # Also allow one-level relative paths under docs roots (e.g. PRDS/foo.md)
-        for root in ToolResultFormatter._document_roots():
-            p = (root / candidate)
-            if p.exists() and p.is_file():
-                return p.resolve()
-
-        # Not found
-        return None
     
     @staticmethod
     def _detect_content_type(filename: str) -> str:
@@ -513,7 +277,7 @@ class ToolResultFormatter:
         # Format based on tool type
         formatted_results = raw_results
         if raw_results:
-            if tool_name in ['search_knowledge', 'search_documents', 'semantic_search']:
+            if tool_name in DOCUMENT_SEARCH_TOOLS:
                 formatted_results = ToolResultFormatter.format_documents(raw_results)
             elif tool_name in ['search_codebase', 'search_code']:
                 formatted_results = ToolResultFormatter.format_code(raw_results)
@@ -575,7 +339,7 @@ class ToolResultFormatter:
         
         frontend_data = {}
         
-        if tool_name in ['search_knowledge', 'search_documents', 'semantic_search']:
+        if tool_name in DOCUMENT_SEARCH_TOOLS:
             # Group chunks by document_id (not filename — filenames from S3 Vectors can be temp names)
             docs_by_id = {}
             for doc in standardized['results']:
@@ -584,7 +348,6 @@ class ToolResultFormatter:
                 excerpt = doc.get('excerpt', '')
                 similarity = doc.get('similarity', 0.0)
                 document_id = doc.get('document_id')
-                logger.info(f"[FrontendData] Chunk: source={source}, document_id={document_id}")
 
                 # Group by document_id when available, fall back to filename
                 group_key = document_id if document_id else source
@@ -615,19 +378,12 @@ class ToolResultFormatter:
                 reverse=True
             )
 
-            # Fetch full document content from document_chunks table (not local filesystem)
+            # The matched passages stand in for the whole text, which with_whole_text adds
+            # once the documents out of the reader's scope are gone.
             frontend_data['documents'] = []
             for doc in grouped_docs:
                 document_id = doc.get('document_id')
-                full_content = ""
-
-                # Reconstruct full document from all chunks in DB
-                if document_id:
-                    full_content = ToolResultFormatter._fetch_document_content_from_db(document_id)
-
-                # Fall back to concatenating matched chunks if DB fetch fails
-                if not full_content:
-                    full_content = "\n\n".join(c['content'] for c in doc['chunks'])
+                full_content = "\n\n".join(c['content'] for c in doc['chunks'])
 
                 frontend_data['documents'].append({
                     'filename': doc['source'],

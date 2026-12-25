@@ -61,7 +61,7 @@ def test_the_revision_chains_onto_the_servers_and_is_the_one_head_the_pins_name(
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    assert REVISION in single_head and 'EXPECTED_HEAD = "prd320_w4_starts_20261225"' in single_head
+    assert REVISION in single_head and 'EXPECTED_HEAD = "hot_reads_indexes_20261224"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")

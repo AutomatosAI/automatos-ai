@@ -102,8 +102,8 @@ def route(monkeypatch):
         async def acquire(self, key):
             yield
 
-    async def _auto_answers(*args, **kwargs):
-        return NS(agent_id=AUTO, assessment=None, dashboards_model=None, session_agent=None, suggest_mission=False,
+    def _auto_answers(*args, **kwargs):
+        return NS(awaits_verdict=False, agent_id=AUTO, assessment=None, dashboards_model=None, session_agent=None, suggest_mission=False,
                   skip_composio=False)
 
     async def _inline(*, chat_id, produce, on_complete=None):

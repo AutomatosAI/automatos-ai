@@ -81,6 +81,7 @@ The planner step receives the GitHub event, repository, PR number, and a backend
 | `backend_mode`, `backend_keywords` | Outputs for backend test selection. |
 | `backend_shards`, `backend_shard_count` | Outputs for backend shard planning. |
 | `prod_images`, `frontend`, `cli_host`, `sim`, `references` | Outputs controlling path-gated lanes. |
+| `parity_frontend`, `parity_backend`, `parity_worker` | Which of the three `prod-image-parity` images a run builds: on a pull request, only those whose files it changes (a change to `test.yml` builds all three); on `main` and manual runs, all three. |
 
 [.github/workflows/test.yml:62-72](), [.github/workflows/test.yml:82-88]()
 
@@ -112,6 +113,8 @@ Sources: [.github/workflows/test.yml:43-61]()
 ### 1.2 Container image workflow
 
 The `images` workflow builds platform images for `linux/amd64` and `linux/arm64`. Its documented publication policy distinguishes publishing runs from measurement runs: `main` and `v*` tags publish to GHCR, while pull requests and manual runs on other branches build and push by digest to a temporary `registry:2` service inside the job. Builds read the cache; only publishing runs write the general build cache. [.github/workflows/images.yml:1-10]()
+
+Which images a run builds depends on what started it. A pull request builds the images whose inputs it changes. A push to `main` builds every published image, and the two that are never published (`media-render` and `voice-tts`) only when they changed since the last push whose run succeeded. A `v*` tag, the weekly schedule and a manual run build every image. A change to a shared input (the workflow itself, the image budgets, the scan policy, the build scripts), or a file list that cannot be read, builds every image too. [.github/workflows/images.yml](), [scripts/ci/image_matrix.py]()
 
 For publishing, a `main` push receives a `sha-<short>` tag, while a version tag receives both `X.Y.Z` and `X.Y`. The workflow also documents content-tree tags (`tree-<12>`) for image build contexts. The workflow does not move `edge`; a separate smoke workflow is described as booting main publishes before promoting `edge`. [.github/workflows/images.yml:11-21]()
 

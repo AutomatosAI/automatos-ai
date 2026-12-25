@@ -47,39 +47,6 @@ class CreateRuleRequest(BaseModel):
     priority: int = 0
 
 
-class RuleResponse(BaseModel):
-    id: int
-    workspace_id: UUID
-    source_pattern: Optional[str]
-    intent_keywords: List[str]
-    target_agent_id: Optional[int]
-    target_workflow_id: Optional[int]
-    priority: int
-    is_active: bool
-    created_at: str
-
-    class Config:
-        from_attributes = True
-
-
-class DecisionResponse(BaseModel):
-    id: int
-    request_id: UUID
-    envelope_hash: str
-    source: str
-    route_type: str
-    agent_id: Optional[int]
-    workflow_id: Optional[int]
-    confidence: float
-    cached: bool
-    was_corrected: bool
-    corrected_agent_id: Optional[int]
-    created_at: str
-
-    class Config:
-        from_attributes = True
-
-
 class CorrectionRequest(BaseModel):
     request_id: UUID
     correct_agent_id: int
@@ -199,6 +166,9 @@ def create_rule(
         )
         db.add(rule)
         db.commit()
+        # A cached answer is read before the keyword rules: forget them, so none stands in the new rule's way.
+        # A keyword rule still applies only when semantic matching finds no candidate.
+        get_routing_cache().clear(ctx.workspace_id)
         db.refresh(rule)
 
         return {
@@ -268,6 +238,7 @@ def delete_rule(
 
         rule.is_active = False
         db.commit()
+        get_routing_cache().clear(ctx.workspace_id)  # nothing cached while the rule stood is answered again
 
         return {"status": "deleted", "rule_id": rule_id}
     except HTTPException:
@@ -354,10 +325,13 @@ def record_correction(
 
 
 @router.get("/cache/stats")
-async def get_cache_stats(
+def get_cache_stats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return the workspace's routing cache statistics: size, hits, misses, hit rate, top routes."""
+    """Return the workspace's routing cache statistics: size, hits, misses, hit rate, top routes.
+
+    A plain ``def``: the cache is a synchronous Redis client, so the scan runs in the threadpool.
+    """
     try:
         return get_routing_cache().stats(ctx.workspace_id)
     except Exception as e:

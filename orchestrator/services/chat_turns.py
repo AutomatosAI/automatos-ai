@@ -15,8 +15,7 @@ and DB session; the HTTP response is only a **consumer** reading from a queue.
   several uvicorn workers, also sets a short-lived Redis marker that a watcher
   task beside the producer polls. The marker holds when Stop was asked, and ends
   only a turn whose request came before that. Redis is optional — without it, cancel is
-  process-local (the same scope the existing per-process session queue already
-  has) — and every marker op is bounded, so Redis never delays a chunk.
+  process-local — and every marker op is bounded, so Redis never delays a chunk.
 * ``TurnRegistry.is_in_flight`` answers ``GET /api/chat/{id}``'s ``turnInFlight``
   so a reloaded page can show "Auto is still replying" honestly.
 
@@ -304,10 +303,10 @@ async def _run_producer(
             watcher = asyncio.create_task(
                 _watch_cancel(chat_id, registry, task, asked_at), name=f"chat-turn-cancel-watch:{chat_id}"
             )
-    await registry.mark_inflight(chat_id)
-    turn_clock.mark(turn_clock.MARK_PRODUCER)
     outcome = {"completed": False, "cancelled": True}
     try:
+        await registry.mark_inflight(chat_id)  # inside the try: a Stop that lands here still ends the client's stream
+        turn_clock.mark(turn_clock.MARK_PRODUCER)
         outcome = await _produce_into(queue, chat_id=chat_id, produce=produce, registry=registry)
     finally:
         turn_clock.finish(chat_id, _ended_as(outcome))  # the turn's one timing line, whatever its ending

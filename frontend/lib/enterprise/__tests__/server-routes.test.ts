@@ -3,8 +3,7 @@
  * PRD-277 US-503 — the web app's own server code calls the API with the browser's session cookie
  * in enterprise, and with nothing else that identifies anyone:
  *
- *   - the chat route (POST, PATCH) and the workflow stream route (POST, GET): the session cookie
- *     alone, the workspace, and for an unsafe call the cross-site header and Origin; no
+ *   - the chat route: the session cookie alone, the workspace, the cross-site header and Origin; no
  *     Authorization and no API key, even when the server holds one. A 401 hands back the API's
  *     own body, so the chat can say the session ended.
  *   - the theme files route: the session cookie, never a bearer; no cookie → 401 from the handler.
@@ -18,7 +17,6 @@ const COOKIE_NAME = '__Host-automatos_session'
 const SESSION = 'session' + '-' + 'w'.repeat(32)
 const ORIGIN = 'https://automatos.example.test'
 const WORKSPACE = '00000000-0000-0000-0000-0000000277f5'
-const EXECUTION = '42'  // execution ids are integers (#1664)
 const DIGEST = 'b'.repeat(64)
 
 type BackendFetch = Mock<(url: string, init?: RequestInit) => Promise<Response>>
@@ -106,30 +104,11 @@ describe('the chat route', () => {
     const ended = JSON.stringify({ detail: { code: 'session_ended', reason: 'expired', message: 'Sign in again.' } })
     stubBackend(() => new Response(ended, { status: 401 }))
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { PATCH } = await import('@/app/api/chat/route')
-    const answer = await PATCH(browser(`${ORIGIN}/api/chat`, 'PATCH', '{}') as never)
+    const { POST } = await import('@/app/api/chat/route')
+    const answer = await POST(browser(`${ORIGIN}/api/chat`, 'POST', '{}') as never)
 
     expect(answer.status).toBe(401)
     expect(await answer.json()).toEqual(JSON.parse(ended))
-  })
-})
-
-describe('the workflow stream route', () => {
-  it.each(['POST', 'GET'])('%s streams with the session cookie and the workspace, and no key or bearer', async (method) => {
-    asEnterprise()
-    const backend = stubBackend(() => new Response('0:"x"\n', { status: 200 }))
-    const { GET, POST } = await import('@/app/api/workflows/stream/route')
-    const request =
-      method === 'POST'
-        ? browser(`${ORIGIN}/api/workflows/stream`, 'POST', JSON.stringify({ executionId: EXECUTION }))
-        : browser(`${ORIGIN}/api/workflows/stream?executionId=${EXECUTION}`, 'GET')
-    await (method === 'POST' ? POST : GET)(request as never)
-
-    const headers = lower(sent(backend))
-    expect(headers.cookie).toBe(`${COOKIE_NAME}=${SESSION}`)
-    expect(headers['x-workspace-id']).toBe(WORKSPACE)
-    expect(headers).not.toHaveProperty('authorization')
-    expect(headers).not.toHaveProperty('x-api-key')
   })
 })
 

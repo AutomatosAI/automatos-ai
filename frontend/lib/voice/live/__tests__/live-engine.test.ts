@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ request: vi.fn() }))
 const retell = vi.hoisted(() => {
   type Handler = (...args: unknown[]) => void
   const clients: FakeRetellClient[] = []
+  const hooks: { onNew: ((client: FakeRetellClient) => void) | null } = { onNew: null }
   class FakeRetellClient {
     readonly handlers = new Map<string, Handler[]>()
     readonly startCall = vi.fn(async () => undefined)
@@ -16,6 +17,7 @@ const retell = vi.hoisted(() => {
     readonly stopCall = vi.fn(() => this.emit('call_ended'))
     constructor() {
       clients.push(this)
+      hooks.onNew?.(this)
     }
     on(event: string, handler: Handler) {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler])
@@ -25,7 +27,7 @@ const retell = vi.hoisted(() => {
       ;(this.handlers.get(event) ?? []).forEach((handler) => handler(...args))
     }
   }
-  return { clients, FakeRetellClient }
+  return { clients, hooks, FakeRetellClient }
 })
 
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: api.request } }))
@@ -58,6 +60,25 @@ function engineFor(agentId: number | null = null) {
   return new LiveEngine({ agentId: () => agentId })
 }
 
+/** The next client connects only on `connect()` and, as the real SDK does, ignores a stop until then. */
+function connectingClient() {
+  let open = false
+  let connect: () => void = () => undefined
+  retell.hooks.onNew = (client) => {
+    client.startCall.mockImplementation(() => new Promise((resolve) => {
+      connect = () => {
+        open = true
+        client.emit('call_started')
+        resolve(undefined)
+      }
+    }))
+    client.stopCall.mockImplementation(() => {
+      open = false
+    })
+  }
+  return { connect: () => connect(), isOpen: () => open }
+}
+
 async function connected(engine: LiveEngine, chatId: string | null = 'chat-1') {
   await engine.start({ chatId })
   const client = retell.clients[retell.clients.length - 1]
@@ -67,6 +88,7 @@ async function connected(engine: LiveEngine, chatId: string | null = 'chat-1') {
 
 beforeEach(() => {
   retell.clients.length = 0
+  retell.hooks.onNew = null
   api.request.mockReset()
   api.request.mockResolvedValue(MINTED)
   stubMedia()
@@ -148,6 +170,18 @@ describe('the Live engine — a call from the mint to its end', () => {
     await pending
     expect(retell.clients).toHaveLength(0)
     expect(engine.snapshot().phase).toBe('idle')
+  })
+
+  it('a stop while the call is connecting ends it once it has connected', async () => {
+    const engine = engineFor()
+    const { connect, isOpen } = connectingClient()
+    const pending = engine.start({ chatId: 'chat-1' })
+    await vi.waitFor(() => expect(retell.clients[0]?.startCall).toHaveBeenCalled())
+    engine.stop()
+    connect()
+    await pending
+    expect(isOpen()).toBe(false)
+    expect(engine.snapshot()).toMatchObject({ mode: null, phase: 'idle', micOpen: false })
   })
 
   it('mutes and unmutes the call: the mic is open only while unmuted', async () => {

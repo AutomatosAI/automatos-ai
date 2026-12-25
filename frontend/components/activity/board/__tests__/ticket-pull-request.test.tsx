@@ -43,6 +43,7 @@ vi.mock('../ticket-actions-menu', () => ({ TicketActionsMenu: () => null }))
 vi.mock('@/components/activity/board/board-task-viewer', () => ({ BoardTaskViewer: () => null }))
 const requestMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: (...args: unknown[]) => requestMock(...args) } }))
+vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: undefined }) }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { toast } from 'sonner'

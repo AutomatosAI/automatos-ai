@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import { screen, waitFor, fireEvent, within } from '@testing-library/react'
 
 import { CustomConnectorsSection, buildGitHubAppManifest } from '../custom-connectors-section'
 import { useCustomConnectors } from '../use-custom-connectors'
+import { drawWithQueries } from './draw-with-queries'
 import { OPEN } from './open-block'
 import { pack } from './tools-world'
 
@@ -23,6 +24,8 @@ vi.mock('@/lib/api-client', () => ({
     getAgents: () => getAgentsMock(),
   },
 }))
+
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
 
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
@@ -107,7 +110,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
       fenced_preview: '[BEGIN UNTRUSTED EXTERNAL DATA source=partner:githubpdlc]',
     })
 
-    render(<ConnectorsBlock />)
+    drawWithQueries(<ConnectorsBlock />)
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Custom connectors' })).toBeTruthy()
@@ -131,7 +134,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
   })
 
   it('makes zero /api/partner-packs calls when enabled={false} (#1816)', async () => {
-    const { container } = render(<ConnectorsBlock enabled={false} />)
+    const { container } = drawWithQueries(<ConnectorsBlock enabled={false} />)
     await waitFor(() => {
       expect(container.innerHTML).toBe('')
     })
@@ -139,7 +142,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
   })
 
   it('waits without calling /api/partner-packs while enabled={null} and stays idle when settled to false (#1816)', async () => {
-    const { container, rerender } = render(<ConnectorsBlock enabled={null} />)
+    const { container, rerender } = drawWithQueries(<ConnectorsBlock enabled={null} />)
     expect(getMock).not.toHaveBeenCalled()
     expect(container.innerHTML).toBe('')
 
@@ -157,7 +160,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
       return Promise.resolve({ starters: [] })
     })
 
-    render(<ConnectorsBlock enabled={true} />)
+    drawWithQueries(<ConnectorsBlock enabled={true} />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Custom connectors' })).toBeTruthy()
     })
@@ -168,7 +171,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
 
   it('stops after /api/partner-packs 404 without fanning out to /connections or /catalog (#1816)', async () => {
     getMock.mockRejectedValueOnce(new Error('HTTP 404'))
-    const { container } = render(<ConnectorsBlock />)
+    const { container } = drawWithQueries(<ConnectorsBlock />)
     await waitFor(() => {
       expect(getMock).toHaveBeenCalledTimes(1)
     })
@@ -191,7 +194,7 @@ describe('Remove asks first (PRD-315 8.5)', () => {
   })
 
   async function askToRemove(): Promise<HTMLElement> {
-    render(<ConnectorsBlock enabled showAdd />)
+    drawWithQueries(<ConnectorsBlock enabled showAdd />)
     fireEvent.click(await screen.findByRole('button', { name: 'Remove orders' }))
     return screen.findByRole('alertdialog', { name: 'Remove the connector Orders?' })
   }
@@ -289,7 +292,7 @@ describe('PRD-318 US-102: edit, tick list, not reaching, missing connection, mod
       .mockResolvedValueOnce({ ...legacyPack, credential_id: 12, credential_name: 'Repo App', credential_missing: false })
     putMock.mockResolvedValue({ ...legacyPack, credential_id: 12, not_reaching_agents: [] })
 
-    render(<ConnectorsBlock enabled showAdd />)
+    drawWithQueries(<ConnectorsBlock enabled showAdd />)
 
     expect(await screen.findByTestId('not-reaching-acmeapi')).toHaveTextContent('Not reaching: Writer')
     expect(screen.getByText('No connection')).toBeTruthy()
@@ -319,10 +322,11 @@ describe('PRD-318 US-102: edit, tick list, not reaching, missing connection, mod
     await waitFor(() => expect(screen.queryByLabelText('Choose connection for acmeapi')).toBeNull())
 
     // Edit opens pre-filled with tick list, Save-will-grant notice, invalid-token block, and Cancel resets draft
+    expect(getAgentsMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Edit acmeapi' }))
     const editor = await screen.findByTestId('connector-pack-editor')
     expect(within(editor).getByTestId('connector-save-will-add')).toHaveTextContent('Save will grant this connector to: Writer.')
-    const opsBox = within(editor).getByRole('checkbox', { name: 'Ops (#2)' })
+    const opsBox = await within(editor).findByRole('checkbox', { name: 'Ops (#2)' })
     fireEvent.click(opsBox)
     expect(within(editor).getByTestId('connector-save-will-add')).toHaveTextContent('Save will grant this connector to: Writer, Ops.')
 

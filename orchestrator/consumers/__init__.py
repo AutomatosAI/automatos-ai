@@ -7,12 +7,10 @@ Business logic lives here, APIs are thin wrappers.
 
 Components:
 - chatbot/    - Chat interface (uses shared.llm, modules.memory, modules.tools)
-- workflows/  - Workflow execution (uses modules.agents, modules.tools)
 - external/   - Third-party API (exposes modules)
 
 Usage:
     from consumers.chatbot import ChatService, StreamingChatService
-    from consumers.workflows import WorkflowIntegrator
 """
 
 # Export chatbot consumer

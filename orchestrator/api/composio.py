@@ -12,12 +12,12 @@ API routes for Composio integration:
 import asyncio
 import logging
 from typing import Optional, List, Dict, Any
-from uuid import UUID
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Header
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from core.database.database import get_db, get_db_session
 from core.auth.hybrid import get_request_context_hybrid
@@ -26,6 +26,9 @@ from core.auth.dependencies import RequestContext
 from api.composio_account_events import account_event_answer
 from api.composio_connect import connect_workspace_app, disconnect_workspace_app
 from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
+from api.composio_trigger_events import (
+    NO_WORKSPACE, TriggerEvent, Unrouted, keep_unrouted, read_trigger_event, request_for,
+)
 from api.composio_webhook_signature import require_composio_signature
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
@@ -33,12 +36,11 @@ from core.composio.pending_connections import CONNECTED, PENDING
 from core.composio.app_triggers import (
     TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger,
 )
-from core.models.composio import ComposioConnection, ComposioEntity, TriggerSubscription
+from core.models.composio import TriggerSubscription
 from core.models.core import WorkflowTemplate as WorkflowRecipe, RecipeExecution
-from core.models.routing import UnroutedEvent
+from core.models.routing import RequestEnvelope
 from core.routing.cache import get_routing_cache
 from core.routing.engine import UniversalRouter
-from core.routing.ingestors.jira_trigger import JiraTriggerIngestor
 from services import webhook_dedup
 from config import config
 
@@ -54,6 +56,8 @@ def _require_composio_route() -> None:
 
 router = APIRouter(prefix="/api/composio", tags=["Composio"], dependencies=[Depends(_require_composio_route)])
 SUBSCRIPTION_NOT_FOUND = "Subscription not found"
+ROUTING_FAILED = "The event could not be routed"
+DEDUP_LANE = "composio"
 
 
 # =============================================================================
@@ -116,14 +120,6 @@ class TriggerSubscriptionRequest(BaseModel):
     agent_id: Optional[int] = None
     workflow_id: Optional[int] = None
     trigger_config: Optional[Dict[str, Any]] = None
-
-
-class WebhookPayload(BaseModel):
-    """Incoming webhook data."""
-    trigger_name: str
-    entity_id: str
-    app_name: str
-    event_data: dict = {}
 
 
 # =============================================================================
@@ -262,7 +258,7 @@ async def test_linkedin_upload_init(ctx: RequestContext = Depends(get_request_co
     import httpx as _httpx
     from core.composio.deny_list import composio_action_denial_async
     from core.composio.linkedin_image_workaround import (
-        IMAGE_POST_ACTION, _get_access_token, _initialize_image_upload, _load_linkedin_credentials,
+        IMAGE_POST_ACTION, _get_access_token, _load_linkedin_credentials, _start_image_upload,
     )
 
     # PRD-251 S0.6 (D16): a deny-listed LinkedIn image post is refused here too,
@@ -276,7 +272,9 @@ async def test_linkedin_upload_init(ctx: RequestContext = Depends(get_request_co
         org_urn = creds.get("organization_urn", "")
         async with _httpx.AsyncClient(timeout=15) as http:
             token = await _get_access_token(http, ctx.workspace_id)
-            upload_url, image_urn = await _initialize_image_upload(http, token, org_urn)
+            # An expired token is refreshed, as for a real image post.
+            _, upload_url, image_urn = await _start_image_upload(
+                http, ctx.workspace_id, token, org_urn, may_refresh=True)
             return {
                 "ok": bool(upload_url and image_urn),
                 "upload_url": (upload_url or "")[:80] + "..." if upload_url else None,
@@ -348,6 +346,11 @@ def disconnect_app(
 # Webhook Handler
 # =============================================================================
 
+def _unrouted_answer(event: TriggerEvent, reason: str) -> Dict[str, Any]:
+    """The answer for an event nothing ran for."""
+    return {"status": "unrouted", "trigger_name": event.trigger_name, "entity_id": event.entity_id, "reason": reason}
+
+
 @router.post("/webhook")
 async def handle_webhook(
     request: Request,
@@ -379,7 +382,7 @@ async def handle_webhook(
         logger.warning("Webhook rejected: stale webhook-timestamp (replay guard)")
         raise HTTPException(status_code=401, detail="Stale webhook timestamp")
     dedup_event_id = request.headers.get("webhook-id")
-    if await webhook_dedup.seen_before("composio", dedup_event_id):
+    if await webhook_dedup.seen_before(DEDUP_LANE, dedup_event_id):
         logger.info("Duplicate Composio webhook %s — no-op ack", dedup_event_id)
         return {"status": "duplicate", "webhook_id": dedup_event_id}
 
@@ -393,124 +396,45 @@ async def handle_webhook(
         return expired
     logger.info("Webhook received — raw keys: %s", list(payload.keys()))
 
-    # Normalise V3 payload format.
-    # Real V3 structure: {id, timestamp, type: "composio.trigger.message",
-    #   metadata: {log_id, trigger_slug, trigger_id, connected_account_id, auth_config_id, user_id},
-    #   data: {actual event fields like issue_key, summary, etc.}}
-    if "type" in payload and "data" in payload:
-        event_type = payload.get("type", "")
-        inner = payload.get("data", {})
-        meta = payload.get("metadata", {})
-
-        logger.info("V3 webhook: event_type=%s metadata_keys=%s data_keys=%s connected_account=%s trigger_slug=%s",
-                     event_type, list(meta.keys()) if isinstance(meta, dict) else "N/A",
-                     list(inner.keys()) if isinstance(inner, dict) else "N/A",
-                     meta.get("connected_account_id", "N/A") if isinstance(meta, dict) else "N/A",
-                     meta.get("trigger_slug", "N/A") if isinstance(meta, dict) else "N/A")
-
-        # Trigger name: check metadata.trigger_slug (real V3), then camelCase variants, then data, then event_type
-        trigger_name = (
-            (meta.get("trigger_slug") if isinstance(meta, dict) else None)
-            or (meta.get("triggerName") if isinstance(meta, dict) else None)
-            or (inner.get("trigger_name") if isinstance(inner, dict) else None)
-            or (inner.get("triggerName") if isinstance(inner, dict) else None)
-            or (inner.get("triggerSlug") if isinstance(inner, dict) else None)
-            or event_type
-        )
-
-        # Entity ID: real V3 doesn't include entityId directly.
-        # Try explicit entity fields first, then resolve via connected_account_id.
-        entity_id = (
-            (meta.get("entityId") if isinstance(meta, dict) else None)
-            or (meta.get("entity_id") if isinstance(meta, dict) else None)
-            or (inner.get("entity_id") if isinstance(inner, dict) else None)
-            or (inner.get("entityId") if isinstance(inner, dict) else None)
-            or payload.get("entity_id", "")
-            or ""
-        )
-
-        # V3 fallback: resolve entity_id from connected_account_id via DB
-        if not entity_id and isinstance(meta, dict):
-            connected_account_id = meta.get("connected_account_id") or meta.get("connectionId")
-            if connected_account_id:
-                conn_row = (
-                    db.query(ComposioConnection)
-                    .filter(ComposioConnection.connection_id == connected_account_id)
-                    .first()
-                )
-                if conn_row:
-                    entity_row = db.query(ComposioEntity).filter(ComposioEntity.id == conn_row.entity_id).first()
-                    if entity_row:
-                        entity_id = entity_row.composio_entity_id
-                        logger.info("V3: resolved entity_id=%s from connected_account_id=%s",
-                                    entity_id, connected_account_id)
-                    else:
-                        logger.warning("V3: ComposioConnection found (id=%s) but no ComposioEntity for entity_id=%s",
-                                       conn_row.id, conn_row.entity_id)
-                else:
-                    logger.warning("V3: No ComposioConnection found for connected_account_id=%s", connected_account_id)
-
-        # Event data: the actual trigger payload is in "data"
-        event_data = inner if isinstance(inner, dict) else {}
-
-    else:
-        # V2 / legacy format
-        trigger_name = payload.get("trigger_name") or payload.get("triggerSlug", "")
-        entity_id = payload.get("entity_id") or payload.get("entityId", "")
-        event_data = payload.get("event_data") or payload.get("payload", {})
-
-    if not trigger_name:
-        logger.warning("Webhook missing trigger_name — full payload: %s", str(payload)[:500])
-        raise HTTPException(status_code=400, detail="Missing trigger_name")
-    logger.info(f"Received webhook: {trigger_name} for entity {entity_id}")
-
-    # Determine ingestor by trigger_name prefix and build RequestEnvelope
-    if trigger_name.startswith("JIRA_"):
-        ingestor = JiraTriggerIngestor()
-        envelope = ingestor.ingest(
-            trigger_name=trigger_name,
-            entity_id=entity_id,
-            event_data=event_data,
-            db=db,
-        )
-    else:
-        # Unsupported trigger type — store as unrouted and return
-        logger.warning(f"No ingestor for trigger prefix: {trigger_name}")
-        try:
-            unrouted = UnroutedEvent(
-                workspace_id=UUID(int=0),
-                source=trigger_name,
-                content=str(event_data)[:2000],
-                raw_payload=payload,
-                reason=f"No ingestor for trigger: {trigger_name}",
-            )
-            db.add(unrouted)
-            db.commit()
-        except Exception:
-            logger.exception("Failed to store unrouted webhook event")
-            db.rollback()
-        return {
-            "status": "unrouted",
-            "trigger_name": trigger_name,
-            "reason": f"No ingestor for trigger: {trigger_name}",
-        }
-
-    # Route the envelope through the universal router
-    universal_router = UniversalRouter(db, cache=get_routing_cache())
     try:
-        decision = await universal_router.route(envelope)
-    except Exception:
-        logger.exception("Router failed for webhook event")
-        decision = None
+        event = read_trigger_event(payload, db, event_id=dedup_event_id)
+    except SQLAlchemyError as exc:
+        logger.exception("Could not read whose connection an event came from")
+        raise await _send_it_again(dedup_event_id) from exc
+    if not event.trigger_name:
+        logger.warning("Webhook missing trigger_name — payload keys: %s", list(payload.keys()))
+        raise HTTPException(status_code=400, detail="Missing trigger_name")
+    logger.info(f"Received webhook: {event.trigger_name} for entity {event.entity_id}")
+    return await _route_and_run(event, db)
 
+
+async def _send_it_again(event_id: Optional[str]) -> HTTPException:
+    """The 503 for an event that was neither run nor kept. Its replay mark is taken back first,
+    or Composio's next delivery of it would be dropped as a duplicate."""
+    await webhook_dedup.forget(DEDUP_LANE, event_id)
+    return HTTPException(status_code=503, detail=ROUTING_FAILED)
+
+
+async def _route_and_run(event: TriggerEvent, db: Session) -> Dict[str, Any]:
+    """Start what the event is routed to, in the background, and say so. When routing itself
+    fails, the event is kept with that reason, or answered 503 when it can't be kept."""
+    workspace_id = NO_WORKSPACE
+    try:
+        envelope = request_for(event, db)
+        workspace_id = envelope.workspace_id
+        if isinstance(envelope, Unrouted):
+            keep_unrouted(db, event, envelope)
+            return _unrouted_answer(event, envelope.reason)
+        # The router keeps an event it finds no route for among the unrouted ones itself.
+        decision = await UniversalRouter(db, cache=get_routing_cache()).route(envelope)
+    except Exception as exc:
+        logger.exception("Could not route a %s event", event.trigger_name)
+        db.rollback()
+        if not keep_unrouted(db, event, Unrouted(workspace_id, ROUTING_FAILED)):
+            raise await _send_it_again(event.event_id) from exc
+        return _unrouted_answer(event, ROUTING_FAILED)
     if decision is None:
-        # No route found — already stored as unrouted by router
-        return {
-            "status": "unrouted",
-            "trigger_name": trigger_name,
-            "entity_id": entity_id,
-            "reason": "No route found",
-        }
+        return _unrouted_answer(event, "No route found")
 
     # Dispatch based on routing decision (async background task)
     if decision.route_type == "agent" and decision.agent_id is not None:
@@ -532,8 +456,8 @@ async def handle_webhook(
 
     return {
         "status": "dispatched",
-        "trigger_name": trigger_name,
-        "entity_id": entity_id,
+        "trigger_name": event.trigger_name,
+        "entity_id": event.entity_id,
         "route_type": decision.route_type,
         "agent_id": decision.agent_id,
         "workflow_id": decision.workflow_id,
@@ -599,7 +523,7 @@ async def _dispatch_agent(
 
 async def _dispatch_workflow(
     workflow_id: int,
-    envelope: "RequestEnvelope",
+    envelope: RequestEnvelope,
 ) -> None:
     """Execute a workflow in the background for a webhook-triggered request.
 

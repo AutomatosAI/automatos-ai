@@ -19,7 +19,6 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/verify/provenance-check.tsx](frontend/components/verify/provenance-check.tsx)
 - [frontend/components/workflows/json-schema-editor.tsx](frontend/components/workflows/json-schema-editor.tsx)
 - [frontend/components/workflows/playbook-step-progress.tsx](frontend/components/workflows/playbook-step-progress.tsx)
-- [frontend/components/workflows/theater/theater-step-execution.tsx](frontend/components/workflows/theater/theater-step-execution.tsx)
 - [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
 - [frontend/lib/voice/live/settings-read.ts](frontend/lib/voice/live/settings-read.ts)
 - [frontend/lib/__tests__/provenance.test.ts](frontend/lib/__tests__/provenance.test.ts)

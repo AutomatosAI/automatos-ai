@@ -26,7 +26,7 @@ DEFAULT_MAX_RETRIES = 3
 
 
 def mission_dict(run: OrchestrationRun, locale: str = DEFAULT_LOCALE) -> Dict[str, Any]:
-    """A run as a dict matching MissionResponse, with its ``display_state``, ``next_step``
+    """A run as the dict the API answers with, and its ``display_state``, ``next_step``
     (in ``locale``) and ``retry``."""
     return {**_run_columns(run), **_plan_shape(run), **mission_status(run.state, locale, source=WORKFLOW if is_workflow_run(run) else MISSION)}
 

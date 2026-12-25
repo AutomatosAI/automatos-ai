@@ -239,15 +239,50 @@ def test_the_listener_is_registered_when_the_service_starts(monkeypatch):
     assert any(callback == service._on_job_missed for callback, _mask in scheduler._listeners)
 
 
-def test_a_fire_skipped_at_the_run_limit_rings_the_owner(monkeypatch):
-    import services.concurrency_guard as guard
+class _RowsDb(_Db):
+    """``_Db`` that keeps the rows added to it."""
+
+    def __init__(self, playbooks):
+        super().__init__(playbooks)
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+
+@pytest.fixture
+def firing(monkeypatch):
+    """The database a due timer's fire reads and writes, its breaker closed."""
     import services.playbook_breaker as breaker
     import core.database.database as dbmod
 
-    playbook = _playbook(_cron())
-    db = _Db([playbook])
+    db = _RowsDb([_playbook(_cron())])
     monkeypatch.setattr(dbmod, "SessionLocal", lambda: db)
     monkeypatch.setattr(breaker, "breaker_is_open", lambda _db, _pid: False)
+    return db
+
+
+def test_a_fire_does_not_count_its_own_run_against_the_run_limit(monkeypatch, firing):
+    """Its pending row was written first and counted, so a workspace with room for one run never ran a timer."""
+    import services.concurrency_guard as guard
+    import services.playbook_engine as playbook_engine
+
+    async def _room_for_one(_workspace_id, db):
+        return SimpleNamespace(allowed=not db.added, reason="0 running and 1 waiting fill this workspace's 1 places")
+
+    launched = []
+    monkeypatch.setattr(guard, "check_concurrency", _room_for_one)
+    monkeypatch.setattr(playbook_engine, "get_playbook_engine",
+                        lambda: SimpleNamespace(launch=lambda **run: launched.append(run["recipe_execution_id"])))
+
+    asyncio.run(sched_mod.PlaybookSchedulerService()._fire_playbook(86, str(WS)))
+
+    assert len(launched) == 1 and [row.execution_id for row in firing.added] == launched
+
+
+def test_a_fire_skipped_at_the_run_limit_rings_the_owner(monkeypatch, firing):
+    import services.concurrency_guard as guard
+
     monkeypatch.setattr(guard, "check_concurrency",
                         AsyncMock(return_value=SimpleNamespace(allowed=False, reason="3 of 3 runs going")))
     service = sched_mod.PlaybookSchedulerService()
@@ -259,7 +294,7 @@ def test_a_fire_skipped_at_the_run_limit_rings_the_owner(monkeypatch):
     monkeypatch.setattr(service, "_notify_schedule_skipped", _ring, raising=False)
     asyncio.run(service._fire_playbook(86, str(WS)))
     assert rung == [(86, "the workspace was at its run limit (3 of 3 runs going)")]
-    assert len(db.deleted) == 1                                     # the pending row is rolled back, as before
+    assert firing.added == [] and firing.deleted == []              # no run's row is made for a run that never starts
 
 
 def test_boot_names_the_schedules_that_now_fire_in_their_saved_zone(monkeypatch, caplog, leader):

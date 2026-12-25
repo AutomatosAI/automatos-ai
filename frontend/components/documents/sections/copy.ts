@@ -8,6 +8,9 @@ export const ADD_DATABASE = 'Add database'
 export const INDEX_REPO = 'Index repo'
 export const IMPORT_GRAPH = 'Import graph'
 
+/** Shown when Import graph is done, before how large the graph is now. */
+export const GRAPH_IMPORTED = 'Graph imported'
+
 /** Shown when Import graph fails and the server gave no reason. */
 export const GRAPH_IMPORT_FAILED = 'Could not import the graph. Check the file and try again.'
 

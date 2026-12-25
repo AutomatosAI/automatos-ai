@@ -1,6 +1,6 @@
 /**
  * Reports API hooks (PRD-76)
- * React Query integration for agent reports: list, get, grade, stats.
+ * React Query integration for agent reports: get one, list an agent's, grade.
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -52,16 +52,6 @@ export interface ReportDetailResponse {
   report: AgentReport
 }
 
-export interface ReportStats {
-  success: boolean
-  total: number
-  ungraded_count: number
-  avg_grade: number | null
-  by_type: Record<string, number>
-  by_status: Record<string, number>
-  period: string
-}
-
 export interface ReportFilters {
   agent_id?: number
   report_type?: string
@@ -76,36 +66,11 @@ export interface ReportFilters {
 
 export const reportQueryKeys = {
   all: ['reports'] as const,
-  list: (filters: ReportFilters) => ['reports', 'list', filters] as const,
   detail: (id: string) => ['reports', 'detail', id] as const,
-  stats: (period: string) => ['reports', 'stats', period] as const,
   agent: (agentId: number, filters?: ReportFilters) => ['reports', 'agent', agentId, filters] as const,
 }
 
 // ============= QUERY HOOKS =============
-
-/**
- * Fetch reports list with filters.
- */
-export function useReports(filters: ReportFilters = {}) {
-  const params = new URLSearchParams()
-  if (filters.agent_id) params.set('agent_id', String(filters.agent_id))
-  if (filters.report_type) params.set('report_type', filters.report_type)
-  if (filters.status) params.set('status', filters.status)
-  if (filters.graded !== undefined) params.set('graded', String(filters.graded))
-  if (filters.period) params.set('period', filters.period)
-  if (filters.limit) params.set('limit', String(filters.limit))
-  if (filters.offset) params.set('offset', String(filters.offset))
-
-  const qs = params.toString()
-
-  return useQuery<ReportListResponse>({
-    queryKey: reportQueryKeys.list(filters),
-    queryFn: () => apiClient.request<ReportListResponse>(`/api/reports${qs ? `?${qs}` : ''}`),
-    staleTime: 15000,
-    refetchInterval: 30000,
-  })
-}
 
 /**
  * Fetch a single report with content.
@@ -116,18 +81,6 @@ export function useReport(reportId: string | null, options?: { enabled?: boolean
     queryFn: () => apiClient.request<ReportDetailResponse>(`/api/reports/${reportId}`),
     enabled: !!reportId && (options?.enabled !== false),
     staleTime: 30000,
-  })
-}
-
-/**
- * Fetch report stats for the workspace.
- */
-export function useReportStats(period: string = '7d') {
-  return useQuery<ReportStats>({
-    queryKey: reportQueryKeys.stats(period),
-    queryFn: () => apiClient.request<ReportStats>(`/api/reports/stats?period=${period}`),
-    staleTime: 30000,
-    refetchInterval: 60000,
   })
 }
 

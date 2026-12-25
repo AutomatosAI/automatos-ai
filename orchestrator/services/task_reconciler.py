@@ -9,11 +9,15 @@ Each tick:
 2. Detects pending executions stuck longer than TASK_PENDING_TIMEOUT_SECONDS
 3. Marks stalled executions as failed
 4. Retries eligible executions with exponential backoff
+
+A run's task stamps it (execution_metadata.last_progress_at) for as long as it lives, while it
+waits for its turn too (api/recipe_run_state): only a run whose worker is gone stops being
+stamped, and only such a run is failed and started again.
 """
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -36,6 +40,23 @@ ORPHANED_BOARD_SQL = """
                 AND re.status IN ('completed', 'failed', 'cancelled')
           ))
       )
+"""
+
+
+# The run is failed only as it was found: still in that status, and still without a sign of life.
+# One that moved on in the meantime (started, stamped, cancelled, finished) is left alone.
+FAIL_STALLED_SQL = """
+    UPDATE recipe_executions
+    SET status = 'failed',
+        error_message = :error,
+        completed_at = :now,
+        execution_metadata = CAST(:meta AS jsonb)
+    WHERE execution_id = :eid
+      AND status = :found_as
+      AND GREATEST(
+            started_at,
+            COALESCE((execution_metadata->>'last_progress_at')::timestamp, started_at)
+          ) < :cutoff
 """
 
 
@@ -101,7 +122,7 @@ class TaskReconciler:
                     FROM recipe_executions
                     WHERE status = 'running'
                       -- PRD-239 S3b: a run that keeps marking progress is not stalled —
-                      -- a session agent's step legitimately runs for many minutes and
+                      -- a step legitimately runs for many minutes, and the run's task
                       -- stamps execution_metadata.last_progress_at while it waits.
                       AND GREATEST(
                             started_at,
@@ -127,7 +148,12 @@ class TaskReconciler:
                            execution_metadata, started_at
                     FROM recipe_executions
                     WHERE status = 'pending'
-                      AND started_at < :cutoff
+                      -- A run that waits for its turn keeps stamping, and a retry is
+                      -- stamped with the time it is due: neither is stuck.
+                      AND GREATEST(
+                            started_at,
+                            COALESCE((execution_metadata->>'last_progress_at')::timestamp, started_at)
+                          ) < :cutoff
                 """),
                 {"cutoff": now - _timedelta_seconds(app_config.TASK_PENDING_TIMEOUT_SECONDS)},
             ).fetchall()
@@ -157,9 +183,11 @@ class TaskReconciler:
 
             for row in stalled_running:
                 await self._handle_stalled(row, db, reason="running", timeout=app_config.TASK_STALL_TIMEOUT_SECONDS)
+                db.commit()  # each on its own: no run's row stays locked while the next things are awaited
 
             for row in stuck_pending:
                 await self._handle_stalled(row, db, reason="pending", timeout=app_config.TASK_PENDING_TIMEOUT_SECONDS)
+                db.commit()
 
             # F175 (night 6): an orphan used to close 'done', so #1094 read as delivered
             # with no result. It is a failed run: the one completion writer closes it
@@ -209,7 +237,8 @@ class TaskReconciler:
     # ------------------------------------------------------------------
 
     async def _handle_stalled(self, row, db, *, reason: str, timeout: int):
-        """Mark execution as failed and optionally schedule a retry."""
+        """Mark execution as failed and optionally schedule a retry. A run that is no longer
+        as it was found is left alone, and never retried: its own task is working it."""
         from config import config as app_config
 
         execution_id = row.execution_id
@@ -224,7 +253,8 @@ class TaskReconciler:
         error_msg = _stalled_error(timeout, reason, step_tickets)
         if step_tickets:
             metadata = {**metadata, "step_tickets": step_tickets}
-        _mark_failed(db, execution_id, error_msg, metadata)
+        if not _mark_failed(db, execution_id, error_msg, metadata, found_as=reason, timeout=timeout):
+            return
 
         # Check retry eligibility
         if step_tickets:
@@ -245,6 +275,8 @@ class TaskReconciler:
         """Insert the retry's execution record and fire it after its backoff."""
         from sqlalchemy import text
 
+        from api.recipe_run_state import progress_time
+
         execution_id, recipe_id, workspace_id = row.execution_id, row.recipe_id, row.workspace_id
         input_data = row.input_data or {}
         backoff_ms = self._calculate_backoff_ms(next_attempt)
@@ -256,6 +288,8 @@ class TaskReconciler:
             "retry_of": execution_id,
             "backoff_ms": backoff_ms,
             "attempt": next_attempt,
+            # Not stuck before it is due: a long backoff outlasts TASK_PENDING_TIMEOUT_SECONDS.
+            "last_progress_at": progress_time(after_seconds=backoff_seconds),
         }
 
         # Insert new execution record
@@ -357,22 +391,20 @@ def _stalled_error(timeout: int, reason: str, step_tickets: List[Dict[str, Any]]
             + "; their results are on the board.")
 
 
-def _mark_failed(db, execution_id: str, error_msg: str, metadata: dict) -> None:
-    """Fail the stalled run, and its board ticket with it so it never stays in_progress."""
+def _mark_failed(db, execution_id: str, error_msg: str, metadata: dict, *, found_as: str, timeout: int) -> bool:
+    """Fail the stalled run, and its board ticket with it so it never stays in_progress. False,
+    with nothing changed, when the run moved on since it was found."""
     from sqlalchemy import text
 
-    db.execute(
-        text("""
-            UPDATE recipe_executions
-            SET status = 'failed',
-                error_message = :error,
-                completed_at = :now,
-                execution_metadata = CAST(:meta AS jsonb)
-            WHERE execution_id = :eid
-        """),
-        {"error": error_msg, "now": datetime.now(timezone.utc), "eid": execution_id,
-         "meta": _json_dumps(metadata)},
+    now = datetime.now(timezone.utc)
+    marked = db.execute(
+        text(FAIL_STALLED_SQL),
+        {"error": error_msg, "now": now, "eid": execution_id, "meta": _json_dumps(metadata),
+         "found_as": found_as, "cutoff": now - _timedelta_seconds(timeout)},
     )
+    if marked.rowcount == 0:
+        logger.info("[TaskReconciler] Execution %s moved on since it was found: left alone", execution_id)
+        return False
     logger.warning(
         "[TaskReconciler] Marked execution %s as failed — %s", execution_id, error_msg,
     )
@@ -381,6 +413,7 @@ def _mark_failed(db, execution_id: str, error_msg: str, metadata: dict) -> None:
         complete_recipe_board_task(db, execution_id, success=False, error_message=error_msg)
     except Exception as bt_err:  # noqa: BLE001 — the run is failed either way
         logger.warning("[TaskReconciler] Board task sync failed for %s: %s", execution_id, bt_err)
+    return True
 
 
 def _step_tickets(db, execution_id: str) -> List[Dict[str, Any]]:
@@ -409,7 +442,6 @@ def _step_tickets(db, execution_id: str) -> List[Dict[str, Any]]:
 
 def _timedelta_seconds(seconds: int):
     """Return a timedelta for the given seconds."""
-    from datetime import timedelta
     return timedelta(seconds=seconds)
 
 

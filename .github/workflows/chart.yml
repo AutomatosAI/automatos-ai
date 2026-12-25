@@ -103,9 +103,17 @@ jobs:
         with:
           version: ${{ env.HELM_VERSION }}
 
+      # The schemas kubeconform downloads from GitHub's file host, kept between runs: a
+      # schema already here is not asked for again, so the host cannot refuse it.
+      - name: Keep the Kubernetes schemas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/kubeconform-schemas
+          key: kubeconform-${{ env.KUBECONFORM_VERSION }}-schemas-${{ env.KUBERNETES_OLDEST }}-${{ env.KUBERNETES_NEWEST }}
+
       - name: Install kubeconform and helm-unittest
         run: |
-          curl -sSfL -o kubeconform.tar.gz \
+          curl -sSfL --retry 5 --retry-all-errors -o kubeconform.tar.gz \
             "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
           echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
           tar -xzf kubeconform.tar.gz kubeconform
@@ -118,6 +126,9 @@ jobs:
       - name: kubeconform (every optional part switched on, oldest and newest Kubernetes)
         run: |
           set -o pipefail
+          # One folder for the four runs; kubeconform needs it to exist.
+          schemas="$HOME/kubeconform-schemas"
+          mkdir -p "$schemas"
           for version in "$KUBERNETES_OLDEST" "$KUBERNETES_NEWEST"; do
             echo "Kubernetes ${version}"
             helm template ci charts/automatos --kube-version "$version" \
@@ -127,11 +138,11 @@ jobs:
               --set workspaces.api.existingClaim=ci-workspaces-api \
               --set workspaces.worker.existingClaim=ci-workspaces-worker \
               --set qdrant.enabled=true \
-              | kubeconform -strict -summary -kubernetes-version "$version"
+              | kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$version"
             echo "Kubernetes ${version}, the enterprise edition with the install lane's values"
             helm template ci charts/automatos --kube-version "$version" \
               -f deploy/kind/strict-values.yaml -f deploy/kind/strict-enterprise-values.yaml \
-              | kubeconform -strict -summary -kubernetes-version "$version"
+              | kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$version"
           done
 
       - name: helm-unittest
@@ -163,9 +174,9 @@ jobs:
 
       - name: Install kind and kubectl
         run: |
-          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          curl -sSfL --retry 5 --retry-all-errors -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
           echo "${KIND_SHA256}  kind" | sha256sum -c -
-          curl -sSfL -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          curl -sSfL --retry 5 --retry-all-errors -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
           echo "${KUBECTL_SHA256}  kubectl" | sha256sum -c -
           sudo install -m 0755 kind kubectl /usr/local/bin/
           rm kind kubectl

@@ -7,8 +7,8 @@
  * itself. So nothing else is decided here.
  *
  * Never redirected: the public routes (the sign-in page among them), and `/api/…` — the web app's
- * own route handlers (chat, workflow stream, theme files) forward the cookie and answer 401 for
- * themselves, which a fetch or a module import can read; a redirect would not be.
+ * own route handlers (chat, theme files) forward the cookie and answer 401 for themselves,
+ * which a fetch or a module import can read; a redirect would not be.
  *
  * PRD-279 US-402: every answer it gives, passed through or redirected, carries the
  * Content-Security-Policy with the media origins the running server was given

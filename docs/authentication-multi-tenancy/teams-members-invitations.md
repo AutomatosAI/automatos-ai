@@ -28,7 +28,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/modules/tools/discovery/actions_members.py](orchestrator/modules/tools/discovery/actions_members.py)
 - [orchestrator/modules/tools/discovery/handlers_api_keys.py](orchestrator/modules/tools/discovery/handlers_api_keys.py)
 - [orchestrator/modules/tools/discovery/handlers_members.py](orchestrator/modules/tools/discovery/handlers_members.py)
-- [orchestrator/scripts/fix_alembic_version.py](orchestrator/scripts/fix_alembic_version.py)
 - [orchestrator/tests/test_p2w2_workspace_permission_gate.py](orchestrator/tests/test_p2w2_workspace_permission_gate.py)
 - [orchestrator/tests/test_prd154_s12.py](orchestrator/tests/test_prd154_s12.py)
 

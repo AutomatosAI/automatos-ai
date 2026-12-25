@@ -2,32 +2,22 @@
 Action Classifier
 =================
 
-Heuristic-first classifier for Composio actions.
-Uses pattern matching for 90% of actions, falls back to LLM for ambiguous cases.
+Classifies Composio actions by pattern matching on their name and description.
 
-Design Principles (per GPT-5.2 recommendation):
-- Heuristics first: Cheaper, faster, more predictable
-- LLM fallback: Only for ambiguous cases
+Design Principles:
+- No model call: cheap, fast and predictable
 - Deterministic: Same input = same output
 - Maintainable: Easy to add new patterns
 """
 
 import re
-import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Tuple
-from datetime import datetime
-
-from config import config
 
 from .taxonomy import (
-    CAPABILITY_TAXONOMY,
-    DESTRUCTIVE_CAPABILITIES,
     REQUIRES_CONFIRMATION,
     get_risk_level,
 )
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -52,20 +42,17 @@ class ActionClassification:
     short_description: Optional[str] = None
 
     # Classification info
-    method: str = "heuristic"  # heuristic or llm
+    method: str = "heuristic"
     confidence: float = 1.0
     model: Optional[str] = None
 
 
 class ActionClassifier:
     """
-    Classifies Composio actions using heuristics first, LLM only for ambiguous cases.
+    Classifies Composio actions with the patterns below.
 
-    This approach:
-    - Reduces LLM API costs
-    - Provides faster classification
-    - Ensures deterministic results for most actions
-    - Allows manual override for edge cases
+    A row marked ``manually_overridden`` keeps its values when the catalogue is
+    synced, unless the sync is forced.
     """
 
     # =========================================================================
@@ -565,14 +552,7 @@ class ActionClassifier:
         r"revoke", r"terminate", r"disable", r"archive", r"close"
     ]
 
-    def __init__(self, llm_client=None):
-        """
-        Initialize the classifier.
-
-        Args:
-            llm_client: Optional LLM client for fallback classification
-        """
-        self.llm_client = llm_client
+    def __init__(self):
         self._compiled_patterns: Dict[str, Dict[str, Any]] = {}
         self._compile_patterns()
 
@@ -594,7 +574,6 @@ class ActionClassifier:
         action_id: str,
         description: Optional[str] = None,
         parameters: Optional[Dict[str, Any]] = None,
-        force_llm: bool = False
     ) -> ActionClassification:
         """
         Classify a Composio action.
@@ -603,56 +582,15 @@ class ActionClassifier:
             action_id: The action identifier (e.g., "SLACK_SENDS_A_MESSAGE")
             description: Action description from Composio
             parameters: Action parameters schema
-            force_llm: Force LLM classification even if heuristics match
 
         Returns:
-            ActionClassification with capabilities and safety info
+            ActionClassification with capabilities and safety info; a low ``confidence``
+            says that no pattern was a sure match
         """
-        if not force_llm:
-            heuristic_result = self._classify_by_heuristics(
-                action_id, description, parameters
-            )
-            if heuristic_result.confidence >= 0.85:
-                return heuristic_result
-
-        # Fall back to LLM if available and heuristics are uncertain
-        if self.llm_client:
-            return self._classify_by_llm(action_id, description, parameters)
-
-        # Return heuristic result even with lower confidence if no LLM
-        return self._classify_by_heuristics(action_id, description, parameters)
-
-    def _classify_by_heuristics(
-        self,
-        action_id: str,
-        description: Optional[str],
-        parameters: Optional[Dict[str, Any]]
-    ) -> ActionClassification:
-        """Classify using pattern matching heuristics."""
-
         action_lower = action_id.lower()
         desc_lower = (description or "").lower()
 
-        matched_capabilities: List[Tuple[str, float]] = []
-
-        # Match against capability patterns
-        for capability, patterns in self._compiled_patterns.items():
-            name_match = any(p.search(action_lower) for p in patterns["name"])
-            desc_match = any(p.search(desc_lower) for p in patterns["desc"])
-
-            if name_match or desc_match:
-                # Higher confidence for name matches
-                confidence = patterns["confidence"]
-                if name_match and desc_match:
-                    confidence = min(1.0, confidence + 0.05)
-                elif desc_match and not name_match:
-                    confidence = confidence - 0.1
-
-                matched_capabilities.append((capability, confidence))
-
-        # Sort by confidence and take top matches
-        matched_capabilities.sort(key=lambda x: x[1], reverse=True)
-
+        matched_capabilities = self._matched_capabilities(action_lower, desc_lower)
         capabilities = [cap for cap, _ in matched_capabilities[:3]]
         max_confidence = matched_capabilities[0][1] if matched_capabilities else 0.5
 
@@ -702,65 +640,27 @@ class ActionClassifier:
             confidence=max_confidence,
         )
 
-    def _classify_by_llm(
-        self,
-        action_id: str,
-        description: Optional[str],
-        parameters: Optional[Dict[str, Any]]
-    ) -> ActionClassification:
-        """Classify using LLM for ambiguous cases."""
+    def _matched_capabilities(self, action_lower: str, desc_lower: str) -> List[Tuple[str, float]]:
+        """Every capability whose patterns match, with its confidence, the surest first."""
+        matched: List[Tuple[str, float]] = []
 
-        # Build taxonomy string for prompt
-        taxonomy_str = "\n".join(
-            f"- {cap}: {desc}" for cap, desc in CAPABILITY_TAXONOMY.items()
-        )
+        # Match against capability patterns
+        for capability, patterns in self._compiled_patterns.items():
+            name_match = any(p.search(action_lower) for p in patterns["name"])
+            desc_match = any(p.search(desc_lower) for p in patterns["desc"])
 
-        prompt = f"""Classify this API action for a tool routing system.
+            if name_match or desc_match:
+                # Higher confidence for name matches
+                confidence = patterns["confidence"]
+                if name_match and desc_match:
+                    confidence = min(1.0, confidence + 0.05)
+                elif desc_match and not name_match:
+                    confidence = confidence - 0.1
 
-ACTION: {action_id}
-DESCRIPTION: {description or 'No description provided'}
-PARAMETERS: {parameters or 'No parameters'}
+                matched.append((capability, confidence))
 
-CAPABILITY TAXONOMY:
-{taxonomy_str}
-
-Respond in JSON only:
-{{
-    "capabilities": ["capability.name", ...],  // 1-3 most relevant from taxonomy
-    "intent_keywords": ["keyword", ...],       // 3-5 words users might say
-    "destructive": boolean,                    // Does it delete/remove/revoke?
-    "risk_level": "safe|cautious|dangerous",
-    "short_description": "..."                 // <100 chars, action-oriented
-}}"""
-
-        try:
-            # This is a placeholder - actual implementation depends on LLM client
-            response = self.llm_client.complete(
-                prompt=prompt,
-                model=config.LLM_MODEL,  # Use configured model for classification
-                response_format={"type": "json_object"}
-            )
-
-            import json
-            result = json.loads(response)
-
-            return ActionClassification(
-                capabilities=result.get("capabilities", ["data.query"]),
-                intent_keywords=result.get("intent_keywords", []),
-                risk_level=result.get("risk_level", "safe"),
-                destructive=result.get("destructive", False),
-                requires_confirmation=result.get("destructive", False),
-                normalized_name=self._normalize_action_name(action_id),
-                short_description=result.get("short_description"),
-                method="llm",
-                confidence=0.9,
-                model=config.LLM_MODEL,
-            )
-
-        except Exception as e:
-            logger.warning(f"LLM classification failed for {action_id}: {e}")
-            # Fall back to heuristics
-            return self._classify_by_heuristics(action_id, description, parameters)
+        matched.sort(key=lambda x: x[1], reverse=True)
+        return matched
 
     def _infer_generic_capability(
         self,

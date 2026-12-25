@@ -10,7 +10,7 @@ Covers:
   blank, and HTTP 400 on invalid values.
 - ``providers.workload_identity_region`` keeps a Bedrock key's own region even when
   ``AWS_USE_WORKLOAD_IDENTITY`` is False.
-- ``AgentFactory._create_llm_manager`` and ``_activation_llm_manager`` target
+- An activated agent (``AgentFactory._activation_llm_manager``) targets
   ``bedrock-runtime.<region>.amazonaws.com`` with bearer auth and ``secret_key=None``
   (never attaching the server's ``AWS_SECRET_ACCESS_KEY``).
 - ``key_resolver.byok_endpoint("aws_bedrock", ws)`` finds a key saved under ``"bedrock"``.
@@ -112,6 +112,13 @@ def _factory(monkeypatch, resolved: ResolvedKey) -> AgentFactory:
     return factory
 
 
+def _activated(factory: AgentFactory) -> tuple:
+    """The manager and provider of a Bedrock agent activated for the workspace."""
+    manager, _, provider = asyncio.run(factory._activation_llm_manager(
+        {"provider": "aws_bedrock", "model": NOVA}, SimpleNamespace(name="agent"), 1, WORKSPACE))
+    return manager, provider
+
+
 # --------------------------------------------------------------------------- #
 # registry & validation
 # --------------------------------------------------------------------------- #
@@ -206,12 +213,12 @@ def test_byok_endpoint_finds_bedrock_key_saved_under_canonical_slug(monkeypatch)
 
 
 # --------------------------------------------------------------------------- #
-# agent creation & activation: region targeting and secret isolation
+# the agent factory: region targeting and secret isolation
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize("wi_on", [False, True])
-def test_create_and_activate_with_bedrock_byok_region_uses_bearer_and_no_server_secret(
+def test_an_agent_with_bedrock_byok_region_uses_bearer_and_no_server_secret(
     monkeypatch, isolated_bedrock_env, wi_on,
 ):
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", wi_on)
@@ -220,22 +227,18 @@ def test_create_and_activate_with_bedrock_byok_region_uses_bearer_and_no_server_
     )
     factory = _factory(monkeypatch, resolved)
 
-    created, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("aws_bedrock", NOVA), "agent", WORKSPACE))
-    activated, _, provider = asyncio.run(
-        factory._activation_llm_manager({"provider": "aws_bedrock", "model": NOVA}, SimpleNamespace(name="a"), 1, WORKSPACE)
-    )
+    activated, provider = _activated(factory)
 
     assert provider == "aws_bedrock"
-    for mgr in (created, activated):
-        assert mgr.config.provider is LLMProvider.AWS_BEDROCK
-        assert mgr.config.base_url == SAVED_REGION
-        assert mgr.config.secret_key is None
-        request = _sent(mgr.config)
-        assert urlsplit(request.url).hostname == f"bedrock-runtime.{SAVED_REGION}.amazonaws.com"
-        assert request.headers["Authorization"].decode() == f"Bearer {WORKSPACE_API_KEY}"
+    assert activated.config.provider is LLMProvider.AWS_BEDROCK
+    assert activated.config.base_url == SAVED_REGION
+    assert activated.config.secret_key is None
+    request = _sent(activated.config)
+    assert urlsplit(request.url).hostname == f"bedrock-runtime.{SAVED_REGION}.amazonaws.com"
+    assert request.headers["Authorization"].decode() == f"Bearer {WORKSPACE_API_KEY}"
 
 
-def test_create_with_bedrock_byok_iam_key_never_attaches_server_secret(monkeypatch, isolated_bedrock_env):
+def test_an_agent_with_bedrock_byok_iam_key_never_attaches_server_secret(monkeypatch, isolated_bedrock_env):
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", False)
     monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", True)
     resolved = ResolvedKey(
@@ -243,11 +246,12 @@ def test_create_with_bedrock_byok_iam_key_never_attaches_server_secret(monkeypat
     )
     factory = _factory(monkeypatch, resolved)
 
-    created, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent", WORKSPACE))
-    assert created.config.secret_key is None
-    assert created.config.base_url == SAVED_REGION
+    activated, provider = _activated(factory)
+    assert provider == "aws_bedrock"
+    assert activated.config.secret_key is None
+    assert activated.config.base_url == SAVED_REGION
     with pytest.raises(ValueError, match="without its secret"):
-        _sent(created.config)
+        _sent(activated.config)
 
 
 def test_bare_iam_key_without_secret_never_falls_through_to_server_chain(monkeypatch, isolated_bedrock_env):
@@ -269,6 +273,7 @@ def test_create_with_bedrock_byok_without_region_defaults_to_server_region(monke
     factory = _factory(monkeypatch, resolved)
 
     created, _ = asyncio.run(factory._create_llm_manager(ModelConfiguration("bedrock", NOVA), "agent", WORKSPACE))
+    assert (created.config.provider, created.config.api_key) == (LLMProvider.AWS_BEDROCK, WORKSPACE_API_KEY)
     assert created.config.secret_key is None
     assert created.config.base_url == SERVER_REGION
 

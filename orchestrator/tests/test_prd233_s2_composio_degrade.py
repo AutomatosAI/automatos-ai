@@ -213,28 +213,6 @@ def test_exclusion_logs_once_at_info_with_the_reason(composio_off, monkeypatch, 
     assert "3 Composio tool(s)" in info[0].getMessage()
 
 
-@pytest.mark.asyncio
-async def test_filtered_composio_actions_empty_with_reason(composio_off):
-    result = await tr.get_filtered_composio_actions("send a message", ["SLACK"], db_session=MagicMock())
-    assert result["success"] is False
-    assert result["actions"] == []
-    assert result["error_code"] == tr.INTEGRATIONS_UNAVAILABLE
-    assert result["error"] == cc.COMPOSIO_UNAVAILABLE_NO_KEY
-
-
-@pytest.mark.asyncio
-async def test_filtered_composio_actions_unchanged_when_available(composio_on, monkeypatch):
-    # Today's first branch (filter module absent) — byte-for-byte the old shape.
-    monkeypatch.setattr(tr, "CAPABILITY_FILTER_AVAILABLE", False)
-    result = await tr.get_filtered_composio_actions("send a message", ["SLACK"], db_session=MagicMock())
-    assert result == {
-        "success": False,
-        "error": "Capability filter not available",
-        "actions": [],
-        "capabilities": [],
-    }
-
-
 # ---------------------------------------------------------------------------
 # 3. Execution seam
 # ---------------------------------------------------------------------------

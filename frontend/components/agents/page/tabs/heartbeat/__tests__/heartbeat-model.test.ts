@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  DEFAULT_HEARTBEAT, INTERVAL_OPTIONS, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, heartbeatConfigOf,
-  intervalOptionsFor, reportChoiceOf, sameHeartbeat, withHeartbeatField,
+  DEFAULT_HEARTBEAT, INTERVAL_OPTIONS, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, findingsText,
+  heartbeatConfigOf, intervalOptionsFor, reportChoiceOf, runProblemOf, sameHeartbeat, withHeartbeatField,
 } from '../heartbeat-model'
 
 describe('the interval choices', () => {
@@ -57,5 +57,38 @@ describe('reportChoiceOf', () => {
     for (const stored of ['orchestrator', 'slack', 'telegram', '', 'old-value']) {
       expect(reportChoiceOf(stored)).toBe('orchestrator')
     }
+  })
+})
+
+describe('findingsText', () => {
+  it('reads the detail of each finding, one paragraph each, and leaves out the empty ones', () => {
+    expect(findingsText([{ check: 'llm_analysis', detail: 'All quiet' }, { check: 'x' }, { check: 'y', detail: 'Two emails' }]))
+      .toBe('All quiet\n\nTwo emails')
+  })
+
+  it('reads findings stored as text, and says nothing for none', () => {
+    expect(findingsText('raw text')).toBe('raw text')
+    for (const none of [[], null, undefined, {}]) expect(findingsText(none)).toBe('')
+  })
+})
+
+describe('runProblemOf', () => {
+  it('finds no problem in a run that worked', () => {
+    expect(runProblemOf({ status: 'success', findings: [] })).toBeNull()
+  })
+
+  it("gives the route's own sentence first, then the reason's words, then what it found", () => {
+    expect(runProblemOf({ status: 'skipped', reason: 'spending_limit', detail: 'The monthly limit is reached.' }))
+      .toBe('The heartbeat did not run. The monthly limit is reached.')
+    expect(runProblemOf({ status: 'skipped', reason: 'outside_active_hours' }))
+      .toBe('The heartbeat did not run. It is outside its active hours.')
+    expect(runProblemOf({ status: 'skipped', findings: [{ check: 'paused', detail: 'The agent is paused.' }] }))
+      .toBe('The heartbeat did not run. The agent is paused.')
+  })
+
+  it('says it did not run for an unknown reason and for an empty answer, and tells an error apart', () => {
+    expect(runProblemOf({ status: 'skipped', reason: 'something_new' })).toBe('The heartbeat did not run.')
+    expect(runProblemOf(null)).toBe('The heartbeat did not run.')
+    expect(runProblemOf({ status: 'error' })).toContain('ended in an error')
   })
 })
