@@ -16,6 +16,7 @@ import {
   type PdlcPendingCard,
   type PdlcRiskTier,
 } from '@/lib/api/pdlc'
+import { BuildAndMergeCards, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
 
 const RISK_STYLE: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
   sensitive: { label: 'Sensitive risk', status: 'error' },
@@ -392,6 +393,13 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
       )}
 
       <RiskBannerCard proof={proof} />
+      {proof.workflow_kind === 'ticket_to_merge' && (
+        <>
+          <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
+          <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
+          <BuildAndMergeCards proof={proof} />
+        </>
+      )}
       <TestProofCard proof={proof} />
       <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
       <AuditTrailCard proof={proof} />

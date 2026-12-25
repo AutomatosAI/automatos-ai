@@ -37,6 +37,11 @@ interface EditorState {
   sensitivePathsText: string
   allowForks: boolean
   allowPublicRegistries: boolean
+  mergeEnabled: boolean
+  containerBuildEnabled: boolean
+  dockerfilePath: string
+  containerBuildContext: string
+  containerBuildCommand: string
 }
 
 function initialState(app?: PdlcApp | null): EditorState {
@@ -54,6 +59,11 @@ function initialState(app?: PdlcApp | null): EditorState {
     sensitivePathsText: (app?.sensitive_paths ?? []).join('\n'),
     allowForks: app?.allow_forks ?? false,
     allowPublicRegistries: app?.allow_public_registries ?? false,
+    mergeEnabled: app?.merge_enabled ?? false,
+    containerBuildEnabled: app?.container_build_enabled ?? false,
+    dockerfilePath: app?.dockerfile_path ?? '',
+    containerBuildContext: app?.container_build_context ?? '',
+    containerBuildCommand: app?.container_build_command ?? '',
   }
 }
 
@@ -102,6 +112,28 @@ function buildCreatePayload(form: EditorState, canManage: boolean): PdlcAppCreat
     sensitive_paths: parseSensitivePaths(form.sensitivePathsText),
     allow_forks: form.allowForks,
     allow_public_registries: form.allowPublicRegistries,
+    merge_enabled: form.mergeEnabled,
+    container_build_enabled: form.containerBuildEnabled,
+    dockerfile_path: form.dockerfilePath.trim() || null,
+    container_build_context: form.containerBuildContext.trim() || null,
+    container_build_command: form.containerBuildCommand.trim() || null,
+  }
+}
+
+function addBuildAndMergeDiffs(payload: PdlcAppUpdate, form: EditorState, existing: PdlcApp): void {
+  const dockerfile = form.dockerfilePath.trim() || null
+  const buildContext = form.containerBuildContext.trim() || null
+  const buildCommand = form.containerBuildCommand.trim() || null
+  if (form.mergeEnabled !== Boolean(existing.merge_enabled)) payload.merge_enabled = form.mergeEnabled
+  if (form.containerBuildEnabled !== Boolean(existing.container_build_enabled)) {
+    payload.container_build_enabled = form.containerBuildEnabled
+  }
+  if (dockerfile !== (existing.dockerfile_path ?? null)) payload.dockerfile_path = dockerfile
+  if (buildContext !== (existing.container_build_context ?? null)) {
+    payload.container_build_context = buildContext
+  }
+  if (buildCommand !== (existing.container_build_command ?? null)) {
+    payload.container_build_command = buildCommand
   }
 }
 
@@ -122,6 +154,7 @@ function addAdminDiffs(payload: PdlcAppUpdate, form: EditorState, existing: Pdlc
   if (form.allowPublicRegistries !== existing.allow_public_registries) {
     payload.allow_public_registries = form.allowPublicRegistries
   }
+  addBuildAndMergeDiffs(payload, form, existing)
 }
 
 function buildUpdatePayload(form: EditorState, existing: PdlcApp, canManage: boolean): PdlcAppUpdate {
@@ -155,8 +188,79 @@ function mergeDetectedIntoForm(
     junitReportPath: found.junit_report_path ?? prev.junitReportPath,
     sandboxImage: found.sandbox_image ?? prev.sandboxImage,
     timeoutSeconds: detectedTimeout,
+    dockerfilePath: found.dockerfile_path ?? prev.dockerfilePath,
+    containerBuildContext: found.container_build_context ?? prev.containerBuildContext,
+    containerBuildCommand: found.container_build_command ?? prev.containerBuildCommand,
     sensitivePathsText: detectedPaths !== null ? detectedPaths.join('\n') : prev.sensitivePathsText,
   }
+}
+
+function BuildAndMergeFields({
+  form,
+  canManage,
+  patch,
+}: {
+  form: EditorState
+  canManage: boolean
+  patch: <K extends keyof EditorState>(key: K, value: EditorState[K]) => void
+}) {
+  return (
+    <div className="space-y-3 border-t border-border pt-3">
+      <p className="text-xs font-semibold text-foreground">Rootless container build (D5) &amp; workflow merge (D6)</p>
+      <div className="flex flex-wrap gap-4 text-sm text-foreground">
+        <label className="inline-flex items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={!canManage}
+            checked={form.containerBuildEnabled}
+            onChange={(e) => patch('containerBuildEnabled', e.target.checked)}
+          />
+          <span>Enable rootless container image build (unsigned OCI digest)</span>
+        </label>
+        <label className="inline-flex items-center gap-2">
+          <input
+            type="checkbox"
+            disabled={!canManage}
+            checked={form.mergeEnabled}
+            onChange={(e) => patch('mergeEnabled', e.target.checked)}
+          />
+          <span>Allow workflow PR merge after approval (requires repo allowlist)</span>
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-dockerfile">Dockerfile path</Label>
+          <Input
+            id="pdlc-app-dockerfile"
+            disabled={!canManage}
+            placeholder="Dockerfile"
+            value={form.dockerfilePath}
+            onChange={(e) => patch('dockerfilePath', e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-build-context">Build context</Label>
+          <Input
+            id="pdlc-app-build-context"
+            disabled={!canManage}
+            placeholder="."
+            value={form.containerBuildContext}
+            onChange={(e) => patch('containerBuildContext', e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-build-cmd">Container build command (optional)</Label>
+          <Input
+            id="pdlc-app-build-cmd"
+            disabled={!canManage}
+            placeholder="buildctl-daemonless.sh ..."
+            value={form.containerBuildCommand}
+            onChange={(e) => patch('containerBuildCommand', e.target.value)}
+          />
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function AppEditorFields({
@@ -236,9 +340,11 @@ function AppEditorFields({
           <span>Allow read-only public PyPI/npm registries (non-Enterprise)</span>
         </label>
       </div>
+      <BuildAndMergeFields form={form} canManage={canManage} patch={patch} />
+
       {!canManage && (
         <p className="text-xs text-muted-foreground">
-          Commands, sandbox image, timeout, mirror, forks, and sensitive paths require workspace admin permission.
+          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, and sensitive paths require workspace admin permission.
         </p>
       )}
     </>

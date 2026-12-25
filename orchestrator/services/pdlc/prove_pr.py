@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 PROVE_PR_WORKFLOW_NAME = "prove-pull-request"
 PROVE_PR_WORKFLOW_TITLE = "Prove a pull request"
+TICKET_TO_MERGE_WORKFLOW_NAME = "take-ticket-to-merge"
 PDLC_MODULE_ID = "automatos.pdlc"
 PROVE_PR_SOURCE = "pdlc_prove_pr"
 LIST_PR_COMMITS_ACTION = "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST"
@@ -151,20 +152,28 @@ class PullRequestMetadata:
     title: str = ""
 
 
-def _prove_pr_definition(db: Session, workspace_id: UUID) -> Optional[WorkflowDefinition]:
+def _named_workflow_definition(
+    db: Session, workspace_id: UUID, name: str,
+) -> Optional[WorkflowDefinition]:
     return (
         db.query(WorkflowDefinition)
         .filter(
             WorkflowDefinition.workspace_id == workspace_id,
-            WorkflowDefinition.name == PROVE_PR_WORKFLOW_NAME,
+            WorkflowDefinition.name == name,
             WorkflowDefinition.archived_at.is_(None),
         )
         .first()
     )
 
 
-def _workflow_summary(db: Session, workspace_id: UUID) -> Dict[str, Any]:
-    found = _prove_pr_definition(db, workspace_id)
+def _prove_pr_definition(db: Session, workspace_id: UUID) -> Optional[WorkflowDefinition]:
+    return _named_workflow_definition(db, workspace_id, PROVE_PR_WORKFLOW_NAME)
+
+
+def _workflow_summary(
+    db: Session, workspace_id: UUID, name: str = PROVE_PR_WORKFLOW_NAME,
+) -> Dict[str, Any]:
+    found = _named_workflow_definition(db, workspace_id, name)
     if found is None:
         return {
             "installed": False,
@@ -230,7 +239,8 @@ def pdlc_module_status(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         "reason": reason,
         "sandboxes_enabled": bool(caps.allows_coding_sandboxes),
         "webhook_triggers_allowed": bool(caps.allows_autonomous_webhook_triggers),
-        "workflow": _workflow_summary(db, workspace_id),
+        "workflow": _workflow_summary(db, workspace_id, PROVE_PR_WORKFLOW_NAME),
+        "ticket_workflow": _workflow_summary(db, workspace_id, TICKET_TO_MERGE_WORKFLOW_NAME),
     }
 
 

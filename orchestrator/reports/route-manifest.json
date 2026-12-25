@@ -1,5 +1,5 @@
 {
-  "route_count": 1277,
+  "route_count": 1278,
   "routes": [
     {
       "method": "GET",
@@ -3956,6 +3956,10 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/changes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/changes/from-ticket"
     },
     {
       "method": "POST",

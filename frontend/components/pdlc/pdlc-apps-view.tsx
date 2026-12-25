@@ -26,6 +26,7 @@ import {
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
 import { PdlcSettingsPanel } from './pdlc-settings-panel'
+import { PdlcTicketBar } from './pdlc-ticket-bar'
 
 const LEVEL_BADGE: Record<PdlcAppLevel, { label: string; status: StatusVariant }> = {
   connected: { label: 'Connected', status: 'neutral' },
@@ -117,6 +118,8 @@ function AppCard({
                 {protection.protected ? 'Protected' : 'Not protected'}
               </StatusBadge>
             )}
+            {app.container_build_enabled && <StatusBadge status="info">Container build</StatusBadge>}
+            {app.merge_enabled && <StatusBadge status="primary">Merge enabled</StatusBadge>}
           </div>
           <p className="text-xs font-mono text-muted-foreground">
             {app.repository} · folder {app.folder} · branch {app.default_branch}
@@ -304,7 +307,10 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         </div>
       )}
 
-      <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
+        <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
+      </div>
 
       {editing && (
         <PdlcAppEditor
