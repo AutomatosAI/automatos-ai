@@ -8,8 +8,7 @@
 - That transaction is the write's own: a run cancelled meanwhile leaves the whole old map or the whole
   new one. Writes of one project take turns, and hold up nothing else that updates its row.
 - A run of the changed files keeps the links that unchanged files have into them, and leaves out what the
-  project was added without. A push re-indexes the projects of its own branch, the last one indexed. An index
-  with other settings waits for a write of the map, and the event loop goes on.
+  project was added without. A push re-indexes the projects of its own branch.
 - An embedding model with another vector size: every project can be indexed again, and until then it
   keeps its symbols and says that it needs it.
 - The git bridge reads the workspace's GitHub App as the real lookup returns it.
@@ -489,7 +488,8 @@ def test_a_run_that_changed_nothing_does_not_hide_that_another_run_cleared_its_v
 
     map_store.write_map(map_store.MapChange(
         project_id=theirs, files=[], symbols=[], vectors=[], vector_size=len(OLD_VECTOR), relationships=[],
-        gone_paths=[], total_files=1, started_at=0.0, replace_all=False))
+        gone_paths=[], total_files=1, started_at=0.0, replace_all=False,
+        settings=map_store.ProjectSettings(REPO, "main", [])))
     assert _map(new_session, theirs).status == "pending" and _without_vector(new_session, theirs) == 2
 
 
@@ -673,52 +673,6 @@ def test_a_call_on_another_object_never_becomes_a_link_to_the_projects_own_metho
         asyncio.run(DOORS["agent re-index"](new_session, spaces.other, pid))
         assert set(_links(new_session, pid)) == {
             ("run", "external_reference", None), ("run", "calls", "load"), ("get", "calls", "load")}
-
-
-def test_a_push_follows_the_branch_an_agent_indexed_last(new_session, spaces, repository, monkeypatch):
-    monkeypatch.setattr(codegraph_api, "require_github_signature", lambda *_a: None)
-    repository(APP, None)
-    _project(new_session, spaces.other)
-    asyncio.run(handlers_codegraph.codegraph_index(
-        new_session(), uuid.UUID(spaces.other), {"project": "shop", "github_url": REPO, "branch": "dev"}))
-    assert "shop" not in asyncio.run(_push("main"))
-    assert "shop" in asyncio.run(_push("dev"))
-
-
-def test_an_index_with_other_settings_waits_for_a_write_and_the_event_loop_goes_on(
-        new_session, spaces, repository, monkeypatch):
-    monkeypatch.setattr("modules.codegraph.codegraph_service.WRITE_POLL_SECONDS", 0.05)
-    repository(APP, None)
-    pid = _project(new_session, spaces.other)
-    writing, go_on = threading.Event(), threading.Event()
-
-    def another_runs_write():  # its lock, and the one its new rows keep on the project's row
-        s = new_session()
-        assert map_store.hold_off_writes(s, pid)
-        s.execute(text("SELECT id FROM codegraph_projects WHERE id = :p FOR KEY SHARE"), {"p": pid})
-        writing.set()
-        told_to_go_on = go_on.wait(20)
-        s.commit()
-        return told_to_go_on
-
-    async def index_meanwhile():
-        write = asyncio.create_task(asyncio.to_thread(another_runs_write))
-        assert await asyncio.to_thread(writing.wait, 20)
-        call = asyncio.create_task(handlers_codegraph.codegraph_index(
-            new_session(), uuid.UUID(spaces.other),
-            {"project": "shop", "github_url": REPO, "exclude_patterns": ["docs"]}))
-        await asyncio.sleep(0.5)
-        waited = not call.done()
-        go_on.set()
-        assert await write, "the event loop stood still while the other run wrote"
-        await call
-        return waited
-
-    assert asyncio.run(index_meanwhile())
-    s = new_session()
-    stored = s.execute(text("SELECT exclude_patterns FROM codegraph_projects WHERE id = :p"), {"p": pid}).scalar()
-    s.close()
-    assert stored == ["docs"]
 
 
 def test_a_push_to_another_branch_re_indexes_nothing(new_session, spaces, repository, monkeypatch):

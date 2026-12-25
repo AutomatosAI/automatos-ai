@@ -118,7 +118,8 @@ export interface ScheduleItem {
   /** task only: the user paused it (PRD-266 D27). A paused task stays in the feed at
    *  the slot it would run, greyed, with Resume in place of Pause; Next up skips it. */
   paused?: boolean
-  /** recipe only: its timer's state (PRD-319 US-105); a held or unpaid one is greyed. */
+  /** recipe: its timer's state (PRD-319 US-105); a held or unpaid one is greyed. task: 'skipped' for a one-off that
+   *  did not run when it was due, greyed, with why in the note. */
   schedule_state?: string | null
   schedule_note?: string | null
   task_type?: 'one_shot' | 'recurring'

@@ -45,7 +45,7 @@ import {
 import { useWatches as useCoreWatches } from '@/hooks/use-watches-api'
 import type { ApprovalGrant, ApprovalGrantsResponse, WatchRow, WatchesResponse } from '@/lib/api-client'
 
-import { useQueryView } from '../internal/query-view'
+import { frozenCopy, useQueryView } from '../internal/query-view'
 
 export type ActivityFeed = ActivityFeedResponse
 export type ActivityFeedItem = CoreActivityFeedItem
@@ -139,9 +139,17 @@ export function useActivityStats(period?: ActivityPeriod): CommandCenterQuery<Ac
   return useQueryView<ActivityStats>(useCoreActivityStats(known(ACTIVITY_PERIODS, period) ?? DEFAULT_STATS_PERIOD))
 }
 
+/** Without a one-off task that was skipped when it was due: it will not run, and a theme's item has no word for that. */
+function stillToRun(raw: unknown): ActivitySchedule {
+  const schedule = raw as ActivitySchedule
+  const scheduled = (schedule.scheduled ?? []).filter((item) => item.type !== 'task' || item.schedule_state !== 'skipped')
+  return frozenCopy({ ...schedule, scheduled })
+}
+
 /** What is scheduled to run next (7d when unset or unknown); a refetch keeps the last answer on screen. */
 export function useActivitySchedule(range?: ScheduleRange): CommandCenterQuery<ActivitySchedule> {
-  return useQueryView<ActivitySchedule>(useCoreActivitySchedule(known(SCHEDULE_RANGES, range) ?? DEFAULT_SCHEDULE_RANGE))
+  const query = useCoreActivitySchedule(known(SCHEDULE_RANGES, range) ?? DEFAULT_SCHEDULE_RANGE)
+  return useQueryView<ActivitySchedule>(query, null, stillToRun)
 }
 
 /** The open questions waiting for an answer, newest first. */

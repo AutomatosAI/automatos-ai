@@ -265,7 +265,7 @@ async def codegraph_index(
     if not project or not github_url:
         return {"success": False, "error": "project and github_url are required"}
 
-    branch = (params.get("branch") or "main").strip() or "main"
+    branch = (params.get("branch") or "").strip() or None  # None: the stored one, or a new project's default
     from modules.codegraph.project_checks import repository_refusal
 
     refusal = repository_refusal(github_url, branch)

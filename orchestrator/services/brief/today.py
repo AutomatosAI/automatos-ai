@@ -15,6 +15,7 @@ from typing import Any, List, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from services.activity_scheduled_task_items import SKIPPED
 from services.activity_service import ActivityService
 from services.brief.model import BriefOpens, BriefRow
 from services.brief.rows import iso, opens, title_of
@@ -35,8 +36,9 @@ _WHY: Mapping[str, str] = MappingProxyType({
     "social": "today_social",
 })
 _OTHER = "today_other"
-# A Playbook timer the Calendar lists but that will not fire (PRD-319 US-105) is no work of the day.
-_WILL_NOT_RUN = frozenset({HELD, UNPAID})
+# What the Calendar lists but will not run is no work of the day: a held or unpaid Playbook timer (PRD-319 US-105),
+# a one-off task that was skipped.
+_WILL_NOT_RUN = frozenset({HELD, UNPAID, SKIPPED})
 
 
 def today_rows(

@@ -55,6 +55,9 @@ class _Db:
     def close(self):
         self.pending = []
 
+    def fetchone(self):
+        return (1,)  # the catalog row with the document's number is its own
+
     def params(self, start):
         return [params for sql, params in self.committed if sql.startswith(start)]
 

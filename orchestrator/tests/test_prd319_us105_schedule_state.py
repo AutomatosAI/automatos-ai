@@ -218,7 +218,7 @@ def test_the_notice_says_schedule_held(paid, monkeypatch):
     assert (sent[0]["title"], sent[0]["message"]) == ("Schedule held: Digest", HELD_NOTE)
 
 
-def test_the_daily_brief_leaves_out_held_and_unpaid_playbooks(monkeypatch):
+def test_the_daily_brief_leaves_out_held_and_unpaid_playbooks_and_skipped_tasks(monkeypatch):
     from datetime import timezone
 
     from services.activity_service import ActivityService
@@ -227,6 +227,8 @@ def test_the_daily_brief_leaves_out_held_and_unpaid_playbooks(monkeypatch):
     items = [{"id": f"recipe-{state}", "type": "recipe", "name": str(state), "schedule_state": state,
               "next_run_at": "2026-12-24T09:00:00+00:00"} for state in ("on", "held", "unpaid")]
     items.append({"id": "task-1", "type": "task", "name": "Call", "next_run_at": "2026-12-24T10:00:00+00:00"})
+    items.append({"id": "task-2", "type": "task", "name": "Skipped call", "schedule_state": "skipped",
+                  "next_run_at": "2026-12-24T08:00:00+00:00"})
     monkeypatch.setattr(ActivityService, "get_schedule", lambda self, **_kwargs: {"scheduled": items})
 
     count, rows = today_rows(None, uuid.uuid4(), datetime(2026, 12, 24).date(), timezone.utc, "en")

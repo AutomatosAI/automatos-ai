@@ -13,7 +13,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 
 import { toneFor } from './agent-tones'
-import { buildEventActions, isPausedItem, stoppedWord, type EventActionDeps } from './calendar-actions'
+import { buildEventActions, isPausedItem, skippedNote, stoppedWord, type EventActionDeps } from './calendar-actions'
 import { EventMenu } from './calendar-event-menu'
 import { KIND_META, collapseCrowded, kindTone, layoutLanes, type Placed } from './calendar-kinds'
 import {
@@ -117,6 +117,7 @@ function GroupCard({ members, start, end, next, actionDeps }: GroupCardProps) {
   const groups = members.map((m) => ({
     label: [`${hhmm(m)} ${m.name}`, stoppedWord(m.item)].filter(Boolean).join(' · '),
     actions: buildEventActions(m.item, actionDeps),
+    note: skippedNote(m.item),
   }))
   return (
     <EventMenu groups={groups}>
@@ -179,7 +180,7 @@ function GridEvent({ evt, lane, lanes, actionDeps, social }: GridEventProps) {
   const paused = isPausedItem(evt.item)
   const kind = KIND_META[evt.item.type]?.label ?? evt.item.type
   return (
-    <EventMenu actions={buildEventActions(evt.item, actionDeps)}>
+    <EventMenu actions={buildEventActions(evt.item, actionDeps)} note={skippedNote(evt.item)}>
       <button
         type="button"
         {...social?.dragProps(evt.item)}

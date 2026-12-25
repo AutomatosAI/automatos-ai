@@ -176,7 +176,7 @@ def register_codegraph_actions(registry: ActionRegistry) -> None:
             "properties": {
                 "project": {"type": "string", "description": "Name to give the indexed project."},
                 "github_url": {"type": "string", "description": "Repository URL, e.g. https://github.com/org/repo."},
-                "branch": {"type": "string", "description": "Branch to index (default 'main')."},
+                "branch": {"type": "string", "description": "Branch to index (default: the one the project was indexed from, or 'main' for a new project)."},
                 "exclude_patterns": {"type": "array", "items": {"type": "string"}, "description": (
                     "Optional folders and files to leave out, now and at every later re-index: a whole folder or file "
                     "name ('tests'), a file ending that starts with a dot ('.min.js'), a path of several parts "

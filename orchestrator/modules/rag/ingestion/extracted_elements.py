@@ -4,6 +4,10 @@ They are extras beside the document's text: a step that fails is logged and take
 statements, and the document is ingested without it. A document processed again replaces the rows it
 had; a step that fails leaves them.
 
+They belong to the document's row in the knowledge catalog, which has the document's own number. Items
+that did not come from a document are numbered apart, so that number may be another item's: its tables
+and formulas are left alone, and the document's are not stored.
+
 ``store_elements`` runs in a thread, on a connection of its own opened once the parsing is done.
 """
 from __future__ import annotations
@@ -26,6 +30,11 @@ _ADD_CATALOG_ROW = """
     SELECT %s, (SELECT id FROM kb_types WHERE type_name = 'document' LIMIT 1), %s, %s, %s, 0.8, %s
     WHERE NOT EXISTS (SELECT 1 FROM knowledge_items WHERE id = %s)
 """
+_OWN_CATALOG_ROW = """
+    SELECT 1 FROM knowledge_items
+    WHERE id = %s AND metadata->>'source' = %s AND (workspace_id = %s OR workspace_id IS NULL)
+"""
+CATALOG_SOURCE = "document_upload"  # what the catalog row of an ingested document says it came from
 # Rows with no workspace are this document's too: tables were stored without one before.
 _DROP_TABLES = "DELETE FROM kb_tables WHERE knowledge_item_id = %s AND (workspace_id = %s OR workspace_id IS NULL)"
 _ADD_TABLE = """
@@ -50,6 +59,10 @@ def store_elements(db_config: Dict[str, Any], source: IngestSource, text: str) -
         formulas = _found("Formula", source, lambda: _formula_rows(FormulaProcessor, text))
         with own_connection(db_config) as conn:
             _add_catalog_row(conn, source, text)
+            if not _has_its_catalog_row(conn, source):
+                logger.warning("Document %s: its number in the knowledge catalog is another item's; its tables and "
+                               "formulas were not stored", source.document_id)
+                return
             _replace_rows(conn, source, "table", (_DROP_TABLES, _ADD_TABLE), tables)
             _replace_rows(conn, source, "formula", (_DROP_FORMULAS, _ADD_FORMULA), formulas)
     except Exception:  # noqa: BLE001 -- extras: the document is ingested without them
@@ -86,10 +99,17 @@ def _add_catalog_row(conn: Any, source: IngestSource, text: str) -> None:
     """The document's row in the knowledge catalog, which its tables and formulas belong to."""
     conn.cursor().execute(_ADD_CATALOG_ROW, (
         source.document_id, source.filename, text[:PREVIEW_CHARS],
-        json.dumps({'source': 'document_upload', 'file_type': str(source.file_type)}),
+        json.dumps({'source': CATALOG_SOURCE, 'file_type': str(source.file_type)}),
         source.workspace_id, source.document_id,
     ))
     conn.commit()
+
+
+def _has_its_catalog_row(conn: Any, source: IngestSource) -> bool:
+    """Whether the catalog row with the document's number is the document's own."""
+    cursor = conn.cursor()
+    cursor.execute(_OWN_CATALOG_ROW, (source.document_id, CATALOG_SOURCE, source.workspace_id))
+    return cursor.fetchone() is not None
 
 
 def _replace_rows(conn: Any, source: IngestSource, kind: str, statements: Tuple[str, str],

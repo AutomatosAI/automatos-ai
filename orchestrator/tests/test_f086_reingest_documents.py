@@ -62,7 +62,7 @@ def test_reingest_clears_then_processes_the_same_id_without_a_second_graph_pass(
                      ("process", 900, "/tmp/copy.md", "md", "workspaces/ws/documents/900_report.md", "report.md", False)]
 
 
-def test_clear_chunks_keeps_the_document_and_drops_what_ingestion_stored(monkeypatch):
+def test_clear_chunks_keeps_the_document_and_leaves_the_tables_and_formulas_to_the_ingestion(monkeypatch):
     from modules.rag.ingestion import manager as mgr
 
     log = []
@@ -72,9 +72,6 @@ def test_clear_chunks_keeps_the_document_and_drops_what_ingestion_stored(monkeyp
 
         def execute(self, sql, params=None):
             log.append((" ".join(sql.split()), params))
-
-        def fetchone(self):
-            return (True, True)
 
         def close(self):
             pass
@@ -95,8 +92,7 @@ def test_clear_chunks_keeps_the_document_and_drops_what_ingestion_stored(monkeyp
     assert manager.clear_chunks(720) == 4
     statements = [sql for sql, _ in log]
     assert "DELETE FROM document_chunks WHERE document_id = %s" in statements
-    assert "DELETE FROM kb_tables WHERE knowledge_item_id = %s" in statements
-    assert "DELETE FROM kb_formulas WHERE knowledge_item_id = %s" in statements
+    assert not any("kb_" in sql for sql in statements)  # the row with that number may be another item's
     assert not any(sql.startswith("DELETE FROM documents") for sql in statements)
     assert statements[-1] == "COMMIT"
 

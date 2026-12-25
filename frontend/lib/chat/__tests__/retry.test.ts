@@ -30,7 +30,7 @@ const stored = (id: string, role: 'user' | 'assistant', text: string, source: un
 describe('lastTurn', () => {
   it("is the owner's last message and what stays before it", () => {
     const messages = [message('1', 'user', 'Hello'), message('2', 'assistant', 'Hi.'), message('3', 'user', ASK), message('4', 'assistant', '')]
-    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts })
+    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts, askedAgain: 1 })
     expect(messages).toHaveLength(4)
   })
 
@@ -42,7 +42,7 @@ describe('lastTurn', () => {
   it('reads a message loaded from the server, which has its words in parts and no content (M30)', () => {
     expect(lastTurn([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] } as unknown as ChatMessage])?.content).toBe('hello')
     const messages = [stored('1', 'user', 'Hello'), stored('2', 'assistant', 'Hi.'), stored('3', 'user', ASK), stored('4', 'assistant', '⚠️ It failed.')]
-    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts })
+    expect(lastTurn(messages)).toEqual({ kept: messages.slice(0, 2), content: ASK, parts: messages[2].parts, askedAgain: 1 })
   })
 })
 

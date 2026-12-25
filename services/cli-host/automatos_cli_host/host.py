@@ -186,8 +186,8 @@ class Host:
             # PRD-239 S7: where the Canvas terminal listens (loopback only).
             caps["terminal_port"] = self.terminal.port if self.terminal is not None else None
             caps["max_terminals"] = MAX_TERMINALS if self.terminal is not None else 0
-            if self.allow_roots:    # what prepare() enforces: folders saved by earlier runs and the default root too
-                caps["allow_dirs"] = list(self.allow_roots)
+            if self.allow_roots:
+                caps["allow_dirs"] = self._announced_dirs(caps["allow_dirs"])
             self._capabilities = caps
             self._capabilities_at = now
         if not paused:
@@ -201,6 +201,16 @@ class Host:
         return {**caps, "clis": clis,
                 "providers": [p for p in caps.get("providers", []) if p not in paused],
                 "paused": {cli: reason for cli, (_, reason, _) in paused.items()}}
+
+    def _announced_dirs(self, given: List[str]) -> List[str]:
+        """What ``prepare`` enforces (folders saved by earlier runs and the default root too), and beside it this
+        run's folders by the absolute names they were ``given``: the backend compares absolute paths as text, and a
+        person writes a folder under a symlink by the name it has there. A name that does not lead to an enforced
+        folder (a ``..`` after a symlink, taken out of the text) is left out."""
+        root = [str(self.cfg.default_root)] if self.cfg.default_root else []
+        named = [os.path.abspath(folder) for folder in (*given, *root)]
+        led_to = [name for name in named if os.path.realpath(name) in self.allow_roots]
+        return list(dict.fromkeys([*led_to, *self.allow_roots]))
 
     # ── F083: usage limits ───────────────────────────────────────────────────
     def _pause_cli(self, cli: str, until_iso: Optional[str], reason: str, stated: bool = True) -> None:

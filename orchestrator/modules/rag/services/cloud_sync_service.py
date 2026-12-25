@@ -26,6 +26,7 @@ from core.models import Document
 from core.models.cloud_sync import CloudDocument, CloudSyncConfig, CloudSyncJob
 from core.models.composio import ComposioConnection
 from modules.rag.ingestion.manager import DocumentManager
+from modules.rag.pinned_context import move_pins
 from modules.rag.services.cloud_file_downloader import CloudContentError, CloudDownloadError
 from modules.rag.services.cloud_listing import CloudListing, CloudListingError
 from modules.search.vector_store.backends.s3_vectors_backend import S3VectorsBackend
@@ -362,8 +363,8 @@ class CloudSyncService:
                 return await self._ingest(run, cf, existing, tmp_path, modified_at)
             except Exception as e:
                 logger.exception(f"Sync failed for {file_name}")
-                unused = self._record_sync_error(run, cf, existing, _sync_error_text(e), tmp_path)
-                await self._remove_unused_copy(run, unused)
+                unused, held = self._record_sync_error(run, cf, existing, _sync_error_text(e), tmp_path)
+                await self._remove_unused_copy(run, unused, held)
                 return _FileResult("error")
             finally:
                 if tmp_path and os.path.exists(tmp_path):
@@ -402,7 +403,7 @@ class CloudSyncService:
             sync_status="synced",
             sync_error=None,
         )
-        await self._remove_unused_copy(run, replaced)
+        await self._remove_unused_copy(run, replaced, document_id)
         return _FileResult("synced", chunks=chunk_count)
 
     def _point_at(
@@ -455,12 +456,15 @@ class CloudSyncService:
             chunk_count=0,
         )
 
-    async def _remove_unused_copy(self, run: _SyncRun, document_id: Optional[int]) -> None:
+    async def _remove_unused_copy(
+        self, run: _SyncRun, document_id: Optional[int], replacement: Optional[int],
+    ) -> None:
         """Remove a document this drive's sync stored and no synced file uses any more, as
         the Documents page does: its row, chunks and vectors, its stored source and its
-        facts in the Knowledge Graph. A document somebody uploaded is never removed, even
+        facts in the Knowledge Graph. The chats that pinned it then pin ``replacement``, the
+        document its file holds now. A document somebody uploaded is never removed, even
         when a synced file with the same bytes was pointed at it."""
-        if document_id is None:
+        if document_id is None or replacement is None:
             return
         try:
             unused = self.db.query(Document.id, Document.file_path).filter(
@@ -469,6 +473,8 @@ class CloudSyncService:
                 Document.created_by == run.created_by,
             ).first()
             in_use = self.db.query(CloudDocument.id).filter(CloudDocument.document_id == document_id).first()
+            if unused and not in_use:
+                move_pins(self.db, document_id=document_id, new_document_id=replacement, workspace_id=run.workspace_id)
             self.db.commit()  # no transaction stays open while the removal runs on its own connection
             if unused and not in_use:
                 # A threadpool thread, not asyncio's own: from there the graph's clean-up reaches this loop
@@ -497,7 +503,7 @@ class CloudSyncService:
     def _record_sync_error(
         self, run: _SyncRun, cf: Dict[str, Any], existing: Optional[CloudDocument], error: str,
         tmp_path: Optional[str],
-    ) -> Optional[int]:
+    ) -> Tuple[Optional[int], Optional[int]]:
         """Record a file's failed sync on its cloud_documents row — creating
         the row for a file never synced before (F072: a new file's failure was
         dropped, so the sync looked clean). Only "synced" rows are skipped, so
@@ -506,7 +512,8 @@ class CloudSyncService:
         A row that holds a good copy keeps it: the last version that worked goes
         on answering. Otherwise the row takes the attempt that failed. Returns the
         document left over, for the caller to remove, so that a file which fails
-        on every sync leaves one failed document and not one for each sync."""
+        on every sync leaves one failed document and not one for each sync; and
+        the document the row holds now."""
         try:
             # A failed commit earlier in this file's run leaves the session
             # unusable until rolled back; every other file commits before it
@@ -525,12 +532,13 @@ class CloudSyncService:
                     row.document_id = attempt
             row.sync_status = "error"
             row.sync_error = error
+            held = row.document_id  # read before the commit, which would have it queried again
             self.db.commit()
-            return left_over
+            return left_over, held
         except Exception:  # noqa: BLE001 — the sync itself must go on
             logger.exception(f"Could not record the sync failure for {cf.get('name')}")
             self.db.rollback()
-            return None
+            return None, None
 
     def _failed_attempt(self, run: _SyncRun, cf: Dict[str, Any], tmp_path: Optional[str]) -> Optional[int]:
         """The failed document this attempt left behind: the ingestion raises without

@@ -12,6 +12,9 @@ export interface ReadFailure {
   readonly read_failed?: boolean
 }
 
+/** Said where Approve is, while nobody can have read what they would approve. */
+export const APPROVE_WAITS = 'You can approve it once the result has loaded.'
+
 /** Whether the ticket has a result that is not here (yet). */
 export function awaitsResult(task: BoardTask): boolean {
   return hasResult(task) && !task.result

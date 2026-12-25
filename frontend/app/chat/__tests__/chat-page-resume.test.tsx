@@ -105,6 +105,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/chat/api', () => api)
 
 import ChatPage from '@/app/chat/page'
+import { resetNonQueryWorkspaceStores } from '@/lib/auth/client-session-cleanup'
 import { EMPTY_CHAT_SESSION, chatSessionKey, saveChatSession, withChatOpened, withDraft } from '@/lib/chat/chat-session'
 import { autoThreadQueryKey } from '@/components/proactive/use-auto-thread'
 import { useChatSessionStore } from '@/stores/chat-session-store'
@@ -140,7 +141,7 @@ beforeEach(() => {
   nav.search = ''
   nav.isMobile = false
   nav.isStudio = false
-  useMissionStore.setState({ activePlanningMissionId: null })
+  useMissionStore.setState({ activePlanningMissionId: null, chatMissions: {} })
   useChatSessionStore.setState({ key: null, hydrated: false, session: EMPTY_CHAT_SESSION })
   api.getChatSession.mockResolvedValue({ activeChatId: null, draftOpen: false, openChatIds: [], lastReadAt: {}, updatedAt: null })
   api.putChatSession.mockResolvedValue(undefined)
@@ -308,16 +309,53 @@ describe('a chat that cannot be read', () => {
 })
 
 describe('what belongs to one chat', () => {
-  it('the card of a Mission made in a chat goes when another chat is opened', async () => {
+  const makeMission = (id: string) => act(() => useMissionStore.getState().setActivePlanningMissionId(id))
+  const missionShown = () => useMissionStore.getState().activePlanningMissionId
+  async function goTo(chatId: string) {
+    act(() => useChatSessionStore.getState().openChat(chatId))
+    await waitFor(() => expect(screen.getByTestId('chat')).toHaveAttribute('data-id', chatId))
+  }
+
+  it('the card of a Mission made in a chat goes with that chat, and comes back with it', async () => {
     saveChatSession(KEY, withChatOpened(withChatOpened(EMPTY_CHAT_SESSION, 'c1', 1), 'c2', 2))
     renderPage()
     await screen.findByTestId('chat')
-    act(() => useMissionStore.getState().setActivePlanningMissionId('m-1'))
-    expect(useMissionStore.getState().activePlanningMissionId).toBe('m-1')
+    makeMission('m-2')
 
-    act(() => useChatSessionStore.getState().openChat('c1'))
-    await waitFor(() => expect(screen.getByTestId('chat')).toHaveAttribute('data-id', 'c1'))
-    expect(useMissionStore.getState().activePlanningMissionId).toBeNull()
+    await goTo('c1')
+    expect(missionShown()).toBeNull()
+    makeMission('m-1')
+
+    await goTo('c2')
+    expect(missionShown()).toBe('m-2')
+    await goTo('c1')
+    expect(missionShown()).toBe('m-1')
+  })
+
+  it('of a Mission made in a new chat stays with it: through a change of style, and once the chat has its name', async () => {
+    saveChatSession(KEY, withDraft(withChatOpened(EMPTY_CHAT_SESSION, 'c1', 1), 2))
+    const { redraw } = renderPage()
+    const before = await screen.findByTestId('chat')
+    makeMission('m-1')
+    nav.isStudio = true
+    redraw()
+    await waitFor(() => expect(screen.getByTestId('chat')).not.toBe(before))
+    expect(missionShown()).toBe('m-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'The reply names the chat' }))
+    await goTo('c1')
+    expect(missionShown()).toBeNull()
+    act(() => useChatSessionStore.getState().newDraft())
+    await waitFor(() => expect(screen.getByTestId('chat')).toHaveAttribute('data-id', ''))
+    expect(missionShown()).toBeNull()
+    await goTo('named')
+    expect(missionShown()).toBe('m-1')
+  })
+
+  it('is forgotten when the person signs out or changes workspace', () => {
+    useMissionStore.getState().keepChatMission('', 'm-1')
+    resetNonQueryWorkspaceStores()
+    expect(useMissionStore.getState().chatMissions).toEqual({})
   })
 
   it.each([
@@ -376,12 +414,23 @@ describe('what opening a chat reads', () => {
     expect(queryClient.getQueryData(autoThreadQueryKey('c1'))).toMatchObject({ id: 'c1', kind: 'auto', userId: 'u-1' })
   })
 
-  it('leaves the history alone when every other tab has its title', async () => {
+  it('reads the history once for the other tabs, so one renamed elsewhere has its new name', async () => {
     const opened = withChatOpened(withChatOpened(EMPTY_CHAT_SESSION, 'c1', 1), 'c2', 2)
     saveChatSession(KEY, { ...opened, titles: { c1: 'The launch' } })
+    api.getChatHistory.mockResolvedValue([row('c1', { title: 'The launch in May' })])
     renderPage()
-    await screen.findByTestId('chat')
+    expect(await screen.findByRole('tab', { name: /The launch in May/ })).toBeInTheDocument()
     expect(await screen.findByRole('tab', { name: /Chat c2/ })).toBeInTheDocument()
+    act(() => useChatSessionStore.getState().openChat('c1'))
+    await waitFor(() => expect(screen.getByTestId('chat')).toHaveAttribute('data-id', 'c1'))
+    expect(api.getChatHistory).toHaveBeenCalledTimes(1)
+    expect(api.getChat.mock.calls.flat()).toEqual(['c2', 'c1'])
+  })
+
+  it('leaves the history alone when the chat on screen is the only tab', async () => {
+    saveChatSession(KEY, withChatOpened(EMPTY_CHAT_SESSION, 'c1', 1))
+    renderPage()
+    expect(await screen.findByRole('tab', { name: /Chat c1/ })).toBeInTheDocument()
     expect(api.getChatHistory).not.toHaveBeenCalled()
   })
 

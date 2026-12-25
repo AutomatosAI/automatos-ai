@@ -905,22 +905,15 @@ class DocumentManager:
             return [await self._generate_embedding(t) for t in texts]
     
     def clear_chunks(self, document_id: int) -> int:
-        """F086 re-ingest: drop what ingestion stored for a document — its chunks,
-        its table and formula rows, its S3 vectors — and keep the document row,
-        so ``_process_document`` can run again under the same id. Returns the
+        """F086 re-ingest: drop a document's chunks and S3 vectors and keep the
+        document row, so ``_process_document`` can run again under the same id
+        (it replaces the document's table and formula rows itself). Returns the
         number of chunks removed."""
         conn = psycopg2.connect(**self.db_config)
         try:
             cursor = conn.cursor()
             cursor.execute("DELETE FROM document_chunks WHERE document_id = %s", (document_id,))
             removed = cursor.rowcount
-            cursor.execute("SELECT to_regclass('public.kb_tables') IS NOT NULL, "
-                           "to_regclass('public.kb_formulas') IS NOT NULL")
-            has_tables, has_formulas = cursor.fetchone()
-            if has_tables:
-                cursor.execute("DELETE FROM kb_tables WHERE knowledge_item_id = %s", (document_id,))
-            if has_formulas:
-                cursor.execute("DELETE FROM kb_formulas WHERE knowledge_item_id = %s", (document_id,))
             conn.commit()
             cursor.close()
         finally:

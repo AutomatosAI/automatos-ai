@@ -2,7 +2,8 @@
 
 * A changed file's new version takes the place of the copy the sync made before, and that
   copy goes only once the new one is stored: its row, its stored source and what the
-  Knowledge Graph learned from it. The new one keeps the teams the old one was limited to.
+  Knowledge Graph learned from it. The new one keeps the teams the old one was limited to,
+  and the chats that pinned the old one.
 * A document somebody uploaded, or one another synced file still uses, is never removed.
 * An unchanged file is not fetched again.
 * A file that fails to process keeps its last good copy, and leaves one failed document at most.
@@ -27,6 +28,7 @@ from core.models import Document
 from core.models.cloud_sync import CloudDocument, CloudSyncConfig
 from core.models.composio import ComposioConnection, ComposioEntity
 from core.utils.background_tasks import on_the_event_loop
+from modules.rag.pinned_context import list_pinned, pin_document
 from modules.rag.services import cloud_file_downloader as downloader_mod
 from modules.rag.services import cloud_sync_service as sync_mod
 
@@ -234,6 +236,81 @@ def test_the_drives_own_teams_come_before_those_of_the_old_copy(world):
     world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
     _sync(world)
     assert _teams(world, "f1") == ["sales"]
+
+
+@pytest.fixture
+def chat(world):
+    """A chat of the workspace."""
+    user_id = world.db.execute(text("INSERT INTO users (email, username) VALUES (:e, :u) RETURNING id"),
+                               {"e": f"{uuid.uuid4()}@t.test", "u": f"sync-{uuid.uuid4().hex[:12]}"}).scalar()
+    chat_id = uuid.uuid4()
+    world.db.execute(
+        text("INSERT INTO chats (id, user_id, workspace_id, title, visibility) "
+             "VALUES (CAST(:id AS uuid), :user, CAST(:ws AS uuid), 'pins', 'private')"),
+        {"id": str(chat_id), "user": user_id, "ws": str(world.workspace_id)})
+    world.db.commit()
+    return chat_id
+
+
+def _pin(world, chat, document_id):
+    pinned = pin_document(world.db, chat_id=chat, document_id=document_id, workspace_id=world.workspace_id)
+    assert pinned["success"] is True
+
+
+def _pinned(world, chat):
+    return [pin["document_id"] for pin in list_pinned(world.db, chat_id=chat, workspace_id=world.workspace_id)]
+
+
+def test_a_chat_that_pinned_a_changed_file_pins_its_new_copy(world, chat):
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    old = _tracked(world, "f1").document_id
+    _pin(world, chat, old)
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    new = _tracked(world, "f1").document_id
+    assert new != old and old not in _held(world) and _pinned(world, chat) == [new]
+
+
+def test_a_chat_that_already_pins_the_new_copy_has_it_once(world, chat):
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    uploaded = _document(world.db, world.workspace_id, "prices.md", b"new price", "user_1").id
+    _pin(world, chat, _tracked(world, "f1").document_id)
+    _pin(world, chat, uploaded)
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _tracked(world, "f1").document_id == uploaded  # the same bytes: the document already held
+    assert _held(world) == {uploaded: "completed"} and _pinned(world, chat) == [uploaded]
+
+
+def test_a_pin_follows_a_failed_file_through_a_retry_to_the_copy_that_works(world, chat):
+    world.documents.unreadable.add(b"broken")
+    world.files["f1"] = ("notes.md", b"broken", "2026-03-01T10:00:00Z")
+    _sync(world)
+    first = _tracked(world, "f1").document_id
+    _pin(world, chat, first)
+    _sync(world)
+    second = _tracked(world, "f1").document_id
+    assert second != first and _pinned(world, chat) == [second]
+
+    world.files["f1"] = ("notes.md", b"mended", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _held(world) == {_tracked(world, "f1").document_id: "completed"}
+    assert _pinned(world, chat) == [_tracked(world, "f1").document_id]
+
+
+def test_a_pinned_document_that_stays_keeps_its_pin(world, chat):
+    uploaded = _document(world.db, world.workspace_id, "prices.md", b"old price", "user_1").id
+    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
+    _sync(world)
+    _pin(world, chat, uploaded)
+
+    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
+    _sync(world)
+    assert _tracked(world, "f1").document_id != uploaded and _pinned(world, chat) == [uploaded]
 
 
 def test_a_document_somebody_uploaded_is_never_removed(world):

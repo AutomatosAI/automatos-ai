@@ -53,6 +53,11 @@ RESULT_2144 = ("All five letter renders, today's and A to D, have the same file 
     ("Read the three drafts. Then reply with 1, 2 or 3 and I'll send it.", ["1", "2", "3"]),
     ("Compare the two layouts, then **pick 1 or 2**.", ["1", "2"]),
     ("To go ahead reply 1 or 2.", ["1", "2"]),
+    ("Compare the two and pick 1 or 2 before Friday.", ["1", "2"]),
+    ("Read both, then choose 1 or 2 by noon.", ["1", "2"]),
+    ("Look at the two layouts and pick 1 or 2 for the launch.", ["1", "2"]),
+    ("Review both drafts and reply 1 or 2 to choose.", ["1", "2"]),
+    ("Confirm by replying 1, 2 or 3.", ["1", "2", "3"]),
 ])
 def test_a_result_that_asks_the_owner_to_choose_asks_with_the_options(text, options):
     assert owner_question(text, {}, BRIEF_2145) == {"question": text, "options": options}
@@ -73,6 +78,8 @@ def test_named_options_a_draft_or_a_message_to_someone_else_ask_nothing(text, br
     "At the peak, staff pick 3-4 orders an hour.",
     "Most customers browse the shelf and pick 1 or 2 bags.",
     "Regulars taste first, then choose 1 or 2.5 kg.",
+    "Most customers look around and pick 1 or 2 treats for the road.",
+    "Suppliers confirm by replying 2 to 5 days later.",
 ])
 def test_a_report_that_counts_asks_the_owner_nothing(text):
     assert owner_question(text, {}, "Report on last week's orders") is None

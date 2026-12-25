@@ -108,6 +108,15 @@ def test_codegraph_index_tool(monkeypatch):
     assert svc.indexed == [("myrepo", "https://github.com/x/y", "dev", "ws-1")]
 
 
+@pytest.mark.parametrize("named", [{}, {"branch": None}, {"branch": " "}])
+def test_codegraph_index_leaves_a_branch_it_was_not_given_to_the_service(monkeypatch, named):
+    svc = _FakeService()
+    _patch(monkeypatch, svc)
+    res = _run(handlers_codegraph.codegraph_index(
+        None, "ws-1", {"project": "repo", "github_url": "https://github.com/x/y", **named}))
+    assert res["success"] is True and svc.indexed[0][2] is None
+
+
 def test_codegraph_index_requires_args():
     res = _run(handlers_codegraph.codegraph_index(None, "ws-1", {"project": "only-name"}))
     assert not res["success"] and "required" in res["error"].lower()

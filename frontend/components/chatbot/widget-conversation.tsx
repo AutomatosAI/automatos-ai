@@ -10,6 +10,7 @@ import { WidgetAiLabelFrame } from '@/components/ai-label/widget-ai-label' // PR
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useSystemRole } from '@/contexts/role-context'
+import { useRefreshAgentsOnTurnEnd } from '@/hooks/use-refresh-history-on-turn-end'
 import { useChat } from '@/lib/chat/hooks'
 import { getPageEntry } from '@/lib/generated/page-manifest'
 import { usePageContext } from '@/lib/page-context'
@@ -49,7 +50,7 @@ export function WidgetConversation({
     (qp) => !qp.admin_only || isAdmin,
   )
 
-  const { messages, isLoading, sendMessage, stop } = useChat({
+  const { messages, isLoading, status, sendMessage, stop } = useChat({
     // Empty id → the backend creates the chat and streams its id back.
     id: chatId ?? '',
     initialMessages,
@@ -58,6 +59,7 @@ export function WidgetConversation({
     pageContext,
     onChatIdUpdate: onChatIdAssigned,
   })
+  useRefreshAgentsOnTurnEnd(status)
 
   // Auto-scroll on new messages
   useEffect(() => {

@@ -178,6 +178,40 @@ def test_the_host_announces_every_folder_it_allows_and_its_terminal_opens_in_the
         backend.close()
 
 
+def test_a_folder_under_a_symlink_is_announced_as_typed_and_as_resolved(short_tmp, fake_home, env_clean):
+    """The backend compares paths as text, with the folder as its settings and the person write it: announced only
+    as resolved, a folder under a symlink read as one this host does not allow."""
+    base = short_tmp.resolve()
+    (base / "disk" / "repo").mkdir(parents=True)
+    (base / "disk" / "out").mkdir()
+    (base / "dev").symlink_to(base / "disk")
+    host = Host(_cfg(short_tmp, "http://127.0.0.1:9", allow_dirs=[base / "dev" / "repo"],
+                     default_root=base / "dev" / "out"))
+    host.allow_roots = [str(base / "disk" / "repo"), str(base / "disk" / "out")]   # as prepare() keeps them
+    assert host.capabilities()["allow_dirs"] == [
+        str(base / "dev" / "repo"), str(base / "dev" / "out"), str(base / "disk" / "repo"), str(base / "disk" / "out")]
+
+
+def test_folders_given_by_a_relative_path_are_announced_by_their_absolute_names(
+        short_tmp, fake_home, env_clean, monkeypatch):
+    """A working directory is absolute, so "." or "../repo" announced as typed could never hold one. The symlinked
+    name is kept, and a name that no longer leads to the folder once its ".." is taken out is not announced."""
+    base = short_tmp.resolve()
+    (base / "disk" / "repo").mkdir(parents=True)
+    (base / "dev").symlink_to(base / "disk")
+    (base / "links").mkdir()
+    (base / "links" / "disk").symlink_to(base / "disk")
+    monkeypatch.chdir(base / "disk")
+    through_a_link = base / "links" / "disk" / ".." / "disk" / "repo"   # base/disk/repo; as text base/links/disk/repo
+    elsewhere = base / "links" / "disk" / ".." / "dev" / "repo"   # base/disk/repo; as text base/links/dev/repo
+    host = Host(_cfg(short_tmp, "http://127.0.0.1:9", default_root=Path("."),
+                     allow_dirs=[Path("repo"), Path("../dev/repo"), through_a_link, elsewhere]))
+    host.allow_roots = [str(base / "disk" / "repo"), str(base / "disk")]   # as prepare() keeps them
+    assert host.capabilities()["allow_dirs"] == [
+        str(base / "disk" / "repo"), str(base / "dev" / "repo"), str(base / "links" / "disk" / "repo"),
+        str(base / "disk")]
+
+
 def test_a_cluster_backend_gets_the_sessions_files_before_the_result(short_tmp, fake_home, env_clean, monkeypatch):
     """#848: the backend shares no folder with this host (a cluster), so the claim asks
     for uploads. What the session left in the ticket's deliverables folder is sent
