@@ -249,6 +249,7 @@ describe('chat message streaming memoization & turnPartsOf optimization', () => 
       role: 'user',
       content: 'Second prompt',
       parts: [{ type: 'text', text: 'Second prompt' }],
+      askedAgain: 1,
     })
   })
 
