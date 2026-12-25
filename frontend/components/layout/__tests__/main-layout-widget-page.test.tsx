@@ -52,6 +52,10 @@ vi.mock('@/lib/chat/api', () => ({
   getChatMessages: vi.fn(),
 }))
 vi.mock('@/hooks/use-chat-session', () => ({ useChatSessionHydration: () => ({ key: 'k', hydrated: true }) }))
+vi.mock('@/hooks/use-refresh-history-on-turn-end', async (original) => ({
+  ...(await original<typeof import('@/hooks/use-refresh-history-on-turn-end')>()),
+  useRefreshAgentsOnTurnEnd: vi.fn(),
+}))
 vi.mock('@/stores/chat-session-store', async () => {
   const { EMPTY_CHAT_SESSION } = await import('@/lib/chat/chat-session')
   // Stable actions: the widget's effects depend on them.
