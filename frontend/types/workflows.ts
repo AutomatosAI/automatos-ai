@@ -168,6 +168,16 @@ export interface Value {
 
 export type StepState = 'waiting' | 'working' | 'done' | 'off' | 'failed' | 'stopped'
 
+export interface TicketSaid {
+  says: string
+  /** Why it is no yes. Null when it says yes. */
+  short_of: string | null
+  at: string | null
+  /** The accounts that set its status, by their names in the other system. */
+  set_by: string
+  found: Value[]
+}
+
 export interface RunStep {
   /** Absent: the step has not begun. */
   state?: StepState
@@ -179,6 +189,8 @@ export interface RunStep {
   error?: string
   by: string | null
   found: Value[]
+  /** Each ticket that an approval waits for, as it was read last. */
+  tickets: TicketSaid[]
   approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean; taken_back: { by: string; at: string } | null }>
 }
 

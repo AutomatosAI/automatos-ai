@@ -21,7 +21,8 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from modules.coordination.limit_pause import pause_at_limit
 from services.budgets.holds import limit_reached
-from services.workflow_engine import agents, approvals, ends, journal, notices, outside, store, tell, words, work
+from services.workflow_engine import agents, approvals, ends, journal, notices, outside, reads, store, tell, words, work
+from services.workflow_engine.calls import Outcome
 from services.workflow_engine.format import BadWorkflow, kinds, rules
 from services.workflow_engine.format.spec import Body, Step, kind_of
 from services.workflow_engine.format.values import look_up, seconds
@@ -62,10 +63,11 @@ def advance(db: Session, run_id: UUID, *, now: Optional[datetime] = None) -> Mov
     return _save(moving)
 
 
-def record_call(db: Session, claim: Claim, outcome: outside.Outcome, *, now: Optional[datetime] = None) -> Moved:
+def record_call(db: Session, claim: Claim, outcome: Outcome, *, now: Optional[datetime] = None) -> Moved:
     """Save what an outside call did, and commit. Then move on, unless the run was paused or stopped meanwhile."""
     moving = hold(db, claim.run_id, now)
-    if moving is None or not outside.record(moving, claim, outcome):
+    record = outside.record if claim.read is None else reads.record
+    if moving is None or not record(moving, claim, outcome):
         db.rollback()
         return Moved()
     if moving.run.state in OPEN_STATES and _follow_the_mission(moving):

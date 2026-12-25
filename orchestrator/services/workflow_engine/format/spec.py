@@ -30,7 +30,9 @@ GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", 
 FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
 # What one line of an approval can be, and what goes with each.
-SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("requester_may_approve",)}
+SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("requester_may_approve",),
+           "ticket": ("with", "approved_when", "refused_when")}
+MAX_TICKETS = 10  # that one approval asks
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
 BY_HAND = "hand"

@@ -203,7 +203,7 @@ def _missing(two: Two, one: str, twin: str, ran: FrozenSet[str], ran_before: Fro
         return
     now, was = _resting(two.new, one, ran), _resting(two.old, twin, ran_before)
     matched = strict.match(was, now)
-    yield from _fewer(matched, was)
+    yield from _fewer(matched, was, two.say_old)
     yield from _count_longer(two, matched)
     still = {other for other in two.new.graph.before(one) if other in ran}
     for gate in two.old.graph.order:
@@ -231,10 +231,11 @@ def _is_the_same(two: Two, one: str) -> bool:
     return kind_of(was) == kind_of(now) and was.get("check") == now.get("check")
 
 
-def _fewer(matched: Match, was: Dict[str, Needs]) -> Iterator[str]:
+def _fewer(matched: Match, was: Dict[str, Needs], say: Say) -> Iterator[str]:
     for yes in dict.fromkeys(matched.lost):
         lost, all_of_them = matched.lost.count(yes), sum(needs.count(yes) for needs in was.values())
-        yield _less_of(yes, lost, all_of_them)
+        ticket = strict.ticket_in(yes)
+        yield _less_of(yes, lost, all_of_them) if ticket is None else f"{{}} no longer waits for this ticket to say yes: {_plain(say.ticket(*ticket))}"
 
 
 def _less_of(yes: Yes, lost: int, all_of_them: int) -> str:
@@ -282,7 +283,7 @@ def _of_the_other_approvals(two: Two, twins: Set[str], most: int) -> Iterator[st
 def _lost(two: Two, old: List[str], new: List[str], ran: FrozenSet[str], ran_before: FrozenSet[str]) -> Iterator[str]:
     was = _approvals(two.old, [one for one in old if one in ran_before])
     matched = strict.match(was, _approvals(two.new, [one for one in new if one in ran]))
-    yield from _fewer(matched, was)
+    yield from _fewer(matched, was, two.say_old)
     yield from _count_longer(two, matched)
 
 

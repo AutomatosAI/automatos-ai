@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from services.workflow_engine import answers, cards, changed, outside, views
+from services.workflow_engine import calls, answers, cards, changed, views
 from services.workflow_engine.checks.base import CannotTell, CheckFailed, NoAnswer
 from services.workflow_engine.clock import runs_to_look_at
 from tests.test_prd320_w1_approvals import MERGE, PATH, approve
@@ -250,4 +250,4 @@ def test_an_outside_call_only_asks_when_it_is_told_to(world):
     world.outside.there = False
     world.later = timedelta(minutes=2)
     claim, = world.look(run).claims
-    assert claim.only_ask and asyncio.run(outside.make(claim)).how == outside.NOT_THERE
+    assert claim.only_ask and asyncio.run(calls.make(claim)).how == calls.NOT_THERE

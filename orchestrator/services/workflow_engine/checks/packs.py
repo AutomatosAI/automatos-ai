@@ -109,7 +109,7 @@ class _Offered:
             raise CheckFailed("It does not say which account this workspace signs in with, so nobody can tell whether the status is its own")
         says = [str(value) for path in self.check.ticket.says for value in values_at(record, path) if value is not None]
         return Ticket(self._parts(record, {name: part.path for name, part in self.check.gives.items()}),
-                      "\n".join([*says, *(str(value) for value in call.inputs.values())]), set_by=by, ours=own[0])
+                      "\n".join([*says, *(str(call.inputs[name]) for name in self.check.matches)]), set_by=by, ours=own[0])
 
     async def _accounts(self, who: Who, call: Call, record: Any) -> List[str]:
         """Whom ``who`` means, each once. Empty when that cannot be told."""

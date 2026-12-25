@@ -15,6 +15,7 @@ import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
 import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime } from './say'
+import { Tickets } from './tickets'
 import { Values } from './values'
 
 function Approvals({ step, run }: { step: RunStep; run: string }) {
@@ -44,6 +45,7 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
       {step.error && <p className="break-words text-foreground">Its last error: {step.error}</p>}
       {step.by && step.state === 'done' && <p className="text-muted-foreground">Done by {step.by}{step.ended && `, ${sayTime(step.ended)}`}</p>}
       <Values values={step.found} />
+      <Tickets tickets={step.tickets} />
       <Approvals step={step} run={run} />
     </div>
   )
@@ -98,7 +100,7 @@ export function RunView({ id }: { id: string }) {
       <BackToWorkflows />
       <Head run={run} />
       <p role="status" className="sr-only">{saved}</p>
-      {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} title={titles[card.step]} people={run.people} onSaved={setSaved} />)}
+      {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} tickets={run.steps[card.step]?.tickets} title={titles[card.step]} people={run.people} onSaved={setSaved} />)}
       <WorkflowMap picture={run.picture} look={(card) => STATES[run.steps[card.id]?.state ?? 'ahead']} under={(card) => <StepFoot step={run.steps[card.id]} run={id} />} />
     </div>
   )

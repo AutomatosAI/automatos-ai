@@ -18,7 +18,8 @@ from config import config
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import RunState, TaskState
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
-from services.workflow_engine import move, notices, outside
+from services.workflow_engine import move, notices
+from services.workflow_engine.calls import make
 from services.workflow_engine.moving import Claim
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ class WorkflowClock:
 
     async def _call(self, claim: Claim) -> None:
         """Holds no place among the runs: a check that never answers holds up only its own step."""
-        outcome = await outside.make(claim)
+        outcome = await make(claim)
         await self._then(claim.run_id, lambda db: move.record_call(db, claim, outcome))
 
     async def _then(self, run_id: UUID, work: Callable[[Session], move.Moved]) -> None:

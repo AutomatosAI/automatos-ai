@@ -10,7 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from services.workflow_engine.checks.base import Call, CannotTell, Check, CheckFailed
+from services.workflow_engine.checks.base import Call, CannotTell, Check, CheckFailed, Ticket
 from services.workflow_engine.checks.catalogue import CATALOGUE
 from services.workflow_engine.checks.packs import offered
 from services.workflow_engine.format import kinds
@@ -36,8 +36,11 @@ def gone(name: str) -> Check:
     async def cannot_tell(_call: Call) -> Optional[Mapping[str, Any]]:
         raise CannotTell(GONE.format(name=name))
 
+    async def no_ticket(_call: Call) -> Ticket:
+        raise CheckFailed(GONE.format(name=name))
+
     return Check(CheckSpec(takes={}, gives=_Anything(), changes=True), f"{name}, which is gone", f"Use {name}, which is not here any more",
-                 fail, cannot_tell, permission="workspace:manage", gone=True)
+                 fail, cannot_tell, permission="workspace:manage", gone=True, ticket=no_ticket)
 
 
 class _Here(Mapping[str, Check]):

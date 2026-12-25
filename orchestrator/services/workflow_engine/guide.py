@@ -29,7 +29,7 @@ def _checks(db: Session, workspace_id: UUID) -> str:
     def parts(kinds) -> str:
         return ", ".join(f"{name} ({said(kind)})" for name, kind in kinds.items())
     return "\n".join(f"- `{name}`: {check.title}. Takes {parts(check.takes)}. Gives {parts(check.gives)}."
-                     + (" It changes something outside." if check.changes else "") for name, check in checks_here(db, workspace_id).items())
+                     + (" It changes something outside." if check.changes else "") + (" An approval can be read from it." if check.ticket else "") for name, check in checks_here(db, workspace_id).items())
 
 
 def _agents(db: Session, workspace_id: UUID) -> str:

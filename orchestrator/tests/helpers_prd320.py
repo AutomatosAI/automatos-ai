@@ -22,9 +22,9 @@ from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState
 from core.models.workflow_definitions import WorkflowRun
 from core.models.workspaces import Workspace
-from services.workflow_engine import answers, cards, confirm, control, move, outside, start, store
+from services.workflow_engine import answers, calls, cards, confirm, control, move, start, store
 from services.workflow_engine.checks import catalogue, checks_here
-from services.workflow_engine.checks.base import Call, Check, NoAnswer
+from services.workflow_engine.checks.base import Call, Check, NoAnswer, Ticket
 from services.workflow_engine.format.spec import CheckSpec
 
 PEOPLE = {"owner": "owner", "admin": "admin", "admin2": "admin", "editor": "editor", "editor2": "editor", "viewer": "viewer"}
@@ -48,6 +48,7 @@ class Outside:
     answers: List[Any] = field(default_factory=list)
     loses_the_answer: bool = False
     cannot_say: Optional[Exception] = None
+    ticket: Any = None
 
     async def read(self, call: Call) -> Mapping[str, Any]:
         self.calls.append(call)
@@ -58,6 +59,15 @@ class Outside:
         if callable(answer):
             return await answer()
         return answer
+
+    async def read_ticket(self, call: Call) -> Ticket:
+        self.asked.append("ticket")
+        if isinstance(self.ticket, Exception):
+            raise self.ticket
+        return self.ticket
+
+    async def ticket_parts(self, call: Call) -> Mapping[str, Any]:
+        return (await self.read_ticket(call)).gave
 
     async def already(self, call: Call) -> Optional[Mapping[str, Any]]:
         self.asked.append("already")
@@ -148,7 +158,7 @@ class World:
             return move.advance(db, run_id, now=self.now)
 
     def make(self, claim: Any) -> move.Moved:
-        outcome = asyncio.run(outside.make(claim))
+        outcome = asyncio.run(calls.make(claim))
         with self.sessions() as db:
             return move.record_call(db, claim, outcome, now=self.now)
 
@@ -244,11 +254,14 @@ class World:
 READ = CheckSpec(takes={"repo": "text", "number": "number"}, gives={"tests": {"one_of": ["running", "passed", "failed"]}, "commit": "text"})
 MERGE = CheckSpec(takes={"repo": "text", "number": "number"}, gives={"commit": "text"}, changes=True)
 UNDO = CheckSpec(takes={"repo": "text", "number": "number"}, gives={"commit": "text"}, changes=True, reverses=("test.merge",))
+TICKET = CheckSpec(takes={"change": "text"}, gives={"approval": "text", "kind": "text", "opens": "time", "closes": "time"}, ticket=True)
 PASSED = {"tests": "passed", "commit": "abc"}
 
 
 def checks(there: Outside) -> Dict[str, Check]:
     return {
+        "test.ticket": Check(TICKET, "Read a change", "Read change {change}", there.ticket_parts, timeout_seconds=1, looks=True,
+                             ticket=there.read_ticket),
         "test.read": Check(READ, "Look at a pull request", "Look at pull request {number} in {repo}", there.read, timeout_seconds=1),
         "test.merge": Check(MERGE, "Merge a pull request", "Merge pull request {number} in {repo}", there.change, there.already,
                             MANAGE, timeout_seconds=1),

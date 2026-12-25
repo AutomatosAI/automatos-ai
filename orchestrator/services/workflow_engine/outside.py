@@ -1,4 +1,4 @@
-"""An outside call: claimed and saved, then made with no database transaction open, then recorded.
+"""An outside call: claimed and saved, then made with no database transaction open (``calls``), then recorded.
 
 A read is tried again a few times. For a change, the other system is always asked first whether the change is already there, so
 a run that was killed after it, or before its answer was saved, finds it and does not repeat it (rule 8). A change that was sent
@@ -6,9 +6,7 @@ and never answered for is looked for before anything else is asked: a window tha
 the end of the run change nothing about what has already happened."""
 from __future__ import annotations
 
-import asyncio
 import logging
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable, Mapping, Optional
 from uuid import uuid4
@@ -17,32 +15,21 @@ from config import config
 from core.models.approval_grants import GrantStatus
 from core.models.workflow_definitions import OPEN_STATES
 from services.workflow_engine import approvals, cards, changed, journal, words
-from services.workflow_engine.checks.base import Call, CannotTell, Check, CheckFailed, NoAnswer
+from services.workflow_engine.calls import ANSWERED, CANNOT_TELL, FAILED, NO_ANSWER, NOT_THERE, Outcome
+from services.workflow_engine.checks.base import Call, Check
 from services.workflow_engine.checks.here import GONE
 from services.workflow_engine.format import rules
-from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import ROLES, Step
 from services.workflow_engine.format.values import look_up, seconds
-from services.workflow_engine.moving import Claim, Moving, StepFailed
+from services.workflow_engine.moving import LATE, Claim, Moving, StepFailed
 from services.workflow_engine.people import person_in
 
 logger = logging.getLogger(__name__)
 
-# How long after its time limit a call still counts as being made. After that, whoever made it is taken for dead.
-LATE = timedelta(seconds=30)
 ADMINS = [f"role:{ROLES[1]}"]
 ENDED_FIRST = "The run ended while this was being done"
 NOT_THERE_AFTER_ALL = "The run ended, and this was not made"
 STILL_NOT_KNOWN = "The run ended, and nobody knows whether this was made. Look there"
-ANSWERED, FAILED, NO_ANSWER, CANNOT_TELL, NOT_THERE = "answered", "failed", "no answer", "cannot tell", "not there"
-
-
-@dataclass(frozen=True)
-class Outcome:
-    how: str
-    gave: Optional[Mapping[str, Any]] = None
-    error: Optional[str] = None
-
 
 # --- before the call: the run's row is locked --------------------------------------------------------------------------
 
@@ -86,46 +73,6 @@ def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *
                                                   "inputs": dict(call.inputs)})
     moving.looks.append(until)
     moving.claims.append(Claim(moving.run.id, check, token, call, only_ask, bool(entry.get("did_not_happen"))))
-
-
-# --- the call: no lock, no transaction ----------------------------------------------------------------------------------
-
-async def make(claim: Claim) -> Outcome:
-    check = claim.check
-    try:
-        check.has_what_it_needs(claim.call.inputs)
-        async with asyncio.timeout(check.timeout_seconds):
-            gave = await _already(check, claim) if check.already is not None else None
-            if gave is None and claim.only_ask:
-                return Outcome(NOT_THERE)
-            if gave is None:
-                gave = await check.do(claim.call)
-        return Outcome(ANSWERED, _typed(check, gave))
-    except CheckFailed as problem:
-        # That it cannot even be asked says nothing about a change that was sent before.
-        return Outcome(CANNOT_TELL if claim.only_ask else FAILED, error=str(problem))
-    except CannotTell as problem:
-        return Outcome(CANNOT_TELL, error=str(problem))
-    except NoAnswer as problem:
-        return Outcome(NO_ANSWER, error=str(problem))
-    except TimeoutError:
-        return Outcome(NO_ANSWER, error=f"No answer in {check.timeout_seconds:g} seconds")
-    except Exception:  # noqa: BLE001 -- a fault in one check is that step's error, with its trace in the log
-        logger.exception("[workflows] %s broke in step %s of run %s", check.title, claim.call.step, claim.run_id)
-        return Outcome(NO_ANSWER, error=f"{check.title} broke. The server's log says why")
-
-
-async def _already(check: Check, claim: Claim) -> Optional[Mapping[str, Any]]:
-    try:
-        return await check.already(claim.call)
-    except (NoAnswer, CannotTell):
-        if claim.said_not:
-            return None
-        raise
-
-
-def _typed(check: Check, gave: Mapping[str, Any]) -> Mapping[str, Any]:
-    return {name: fit(gave[name], kind, name) for name, kind in check.spec.gives.items()}
 
 
 # --- after the call: the run's row is locked again ------------------------------------------------------------------------

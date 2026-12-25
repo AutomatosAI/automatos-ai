@@ -7,10 +7,11 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useAnswerCard } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
-import type { CardAnswer, RunCard } from '@/types/workflows'
+import type { CardAnswer, RunCard, TicketSaid } from '@/types/workflows'
 import { FactForm, isFilled, readAll, type Typed } from './fact-form'
 import { failureOf, sayLength } from './say'
 import { StandIn } from './stand-in'
+import { Tickets } from './tickets'
 import { Values } from './values'
 
 const ASKS: Record<RunCard['sort'], { title: string; good: [CardAnswer, string]; bad: [CardAnswer, string] }> = {
@@ -107,13 +108,15 @@ function Answering({ run, card, onSaved }: { run: string; card: RunCard; onSaved
 export interface RunCardPanelProps {
   run: string
   card: RunCard
+  /** The tickets that the same approval waits for. */
+  tickets?: TicketSaid[]
   title: string
   people: Array<{ id: number; name: string }>
   onSaved: (said: string) => void
 }
 
 /** One thing the run asks of people. Whoever may not answer it reads who can. */
-export function RunCardPanel({ run, card, title, people, onSaved }: RunCardPanelProps) {
+export function RunCardPanel({ run, card, tickets = [], title, people, onSaved }: RunCardPanelProps) {
   return (
     <section aria-label={title} className="space-y-3 rounded-xl border border-warning bg-card p-4">
       <header>
@@ -123,6 +126,12 @@ export function RunCardPanel({ run, card, title, people, onSaved }: RunCardPanel
         </p>
       </header>
       <Asked card={card} />
+      {card.sort === 'approval' && tickets.length > 0 && (
+        <div className="space-y-1.5 text-sm">
+          <p className="font-medium">It also needs {tickets.length === 1 ? 'this ticket' : 'these tickets'} to say yes:</p>
+          <Tickets tickets={tickets} />
+        </div>
+      )}
       <FoundBefore card={card} />
       {card.yours ? <Answering run={run} card={card} onSaved={onSaved} /> : <p className="text-sm text-muted-foreground">{card.why_not}</p>}
       {card.can_name_stand_in && <StandIn run={run} card={card.id} people={people} />}

@@ -43,11 +43,7 @@ def editable(body: Body) -> Dict[str, List[Dict[str, Any]]]:
 
 def _of(step: Step, path: Path) -> Iterator[Editable]:
     yield Editable((*path, "title"), "Title", TITLE, step["title"])
-    for number, source in enumerate(step.get("approval", [])):
-        here = (*path, "approval", number)
-        if "count" in source:
-            yield Editable((*here, "count"), "How many people", NUMBER, source["count"])
-        yield from (Editable((*here, sort, spot), "Who may say yes", WHO, who) for sort in ("from", "one_from_each") for spot, who in enumerate(source.get(sort, ())))
+    yield from _of_approval(step.get("approval", []), (*path, "approval"))
     for field, label in (("people", "Who may do it"), ("tell", "Who is told")):
         yield from (Editable((*path, field, spot), label, WHO, who) for spot, who in enumerate(step.get(field, [])))
     for field, label in (("valid_for", "How long a yes counts"), ("give_up_after", "Gives up after")):
@@ -59,6 +55,18 @@ def _of(step: Step, path: Path) -> Iterator[Editable]:
     for field in ("when", "until", "expect"):
         if field in step:
             yield from _of_rule(step[field], (*path, field))
+
+
+def _of_approval(approval: List[Dict[str, Any]], path: Path) -> Iterator[Editable]:
+    for number, source in enumerate(approval):
+        here = (*path, number)
+        if "count" in source:
+            yield Editable((*here, "count"), "How many people", NUMBER, source["count"])
+        yield from (Editable((*here, sort, spot), "Who may say yes", WHO, who)
+                    for sort in ("from", "one_from_each") for spot, who in enumerate(source.get(sort, ())))
+        for field in ("approved_when", "refused_when"):
+            if field in source:
+                yield from _of_rule(source[field], (*here, field))
 
 
 def _of_rule(rule: Any, path: Path) -> Iterator[Editable]:

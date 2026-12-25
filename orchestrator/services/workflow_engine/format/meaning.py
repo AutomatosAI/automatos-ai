@@ -1,9 +1,11 @@
 """Whether the fields make sense together: names that exist, values of the right kind, and an approval before a change."""
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Tuple
+from functools import partial
+from typing import Any, Dict, Iterator, List, Mapping, Tuple
 
 from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format.asks import TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
 from services.workflow_engine.format.graph import Graph, changes
 from services.workflow_engine.format.spec import REF, Body, Catalogue, Step
@@ -91,11 +93,13 @@ class _Step:
         if "when" in self.step:
             rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
         if "check" in self.step:
-            self._inputs()
+            self._inputs(self.step, self.path)
             self._own_answer()
             self._undoes()
         if "wait" in self.step:
             self._wait()
+        if "approval" in self.step:
+            self._tickets()
         self._approved_first()
 
     def _known(self, name: str, path: Path) -> None:
@@ -112,12 +116,28 @@ class _Step:
     def _kind_at(self, name: str, path: Path) -> Any:
         return kind_at(self.body, self.graph, self.catalogue, name, self.where, path)
 
-    def _inputs(self) -> None:
-        takes, given = self.catalogue[self.step["check"]].takes, self.step.get("with", {})
-        path = (*self.path, "with")
+    def _tickets(self) -> None:
+        for ask in tickets_of(self.step["approval"]):
+            path = (*self.path, "approval", int(ask.part))
+            check = self.catalogue.get(ask.check)
+            if check is None or not check.ticket:
+                why = "there is no check called" if check is None else "an approval cannot be read from"
+                raise Fault(f"{self.where}: {why} {ask.check}", (*path, TICKET))
+            self._inputs(self.step["approval"][int(ask.part)], path, TICKET)
+            for word, rule in (("approved_when", ask.approved_when), ("refused_when", ask.refused_when)):
+                if rule is not None:
+                    rules.check(rule, partial(self._part_of, check.gives), f"{self.where} {word}", (*path, word))
+
+    def _part_of(self, answer: Mapping[str, Any], name: str, path: Path) -> Any:
+        return kinds.part_of(answer, name.split("."), self.where, path)
+
+    def _inputs(self, asked: Mapping[str, Any], at: Path, named_in: str = "check") -> None:
+        """What a check is given, by a step or by a line of an approval."""
+        takes, given = self.catalogue[asked[named_in]].takes, asked.get("with", {})
+        path = (*at, "with")
         if set(given) != set(takes):
-            raise WrongType(f"{self.where}: {self.step['check']} takes {', '.join(takes) or 'nothing'}, and was given "
-                            f"{', '.join(given) or 'nothing'}", path if "with" in self.step else self.path)
+            raise WrongType(f"{self.where}: {asked[named_in]} takes {', '.join(takes) or 'nothing'}, and was given "
+                            f"{', '.join(given) or 'nothing'}", path if "with" in asked else at)
         for name, value in given.items():
             self._goes_in(value, takes[name], f"{self.where}: {name}", (*path, name))
 
@@ -129,8 +149,7 @@ class _Step:
             path = (*self.path, word)
             if check.changes:
                 raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot have {word}", path)
-            rules.check(self.step[word], lambda name, here: kinds.part_of(check.gives, name.split("."), self.where, here),
-                        f"{self.where} {word}", path)
+            rules.check(self.step[word], partial(self._part_of, check.gives), f"{self.where} {word}", path)
 
     def _undoes(self) -> None:
         """It is the reverse of a change made before it, on the same things. Nothing holds a reverse up, so a file cannot

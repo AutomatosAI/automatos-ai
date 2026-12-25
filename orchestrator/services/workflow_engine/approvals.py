@@ -6,14 +6,14 @@ asked for again on a new card."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
+from config import config
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
-from services.workflow_engine import cards, journal, people, words
-from services.workflow_engine.format import kinds
-from services.workflow_engine.format.asks import asks
+from services.workflow_engine import again, by_ticket, cards, journal, people, words
+from services.workflow_engine.format.asks import asks, tickets_of
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import REF, ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
@@ -44,8 +44,9 @@ def go(moving: Moving, step: Step) -> None:
         moving.done(step["id"], entry["gave"])
         return
     missing = _missing(moving, step)
-    if missing:
-        _wait_for(moving, step, missing)
+    tickets = [one for one in by_ticket.said(moving, step, covers(moving, step["id"])) if one.why is not None]
+    if missing or tickets:
+        _wait_for(moving, step, missing, tickets)
     else:
         _done(moving, step)
 
@@ -63,12 +64,14 @@ def _done(moving: Moving, step: Step) -> None:
         for card in _counted(moving, step)])
 
 
-def _wait_for(moving: Moving, step: Step, missing: List[ApprovalGrant]) -> None:
+def _wait_for(moving: Moving, step: Step, missing: Sequence[ApprovalGrant], tickets: Sequence[by_ticket.Said] = ()) -> None:
     said_yes = _said_yes(moving, step)
     stuck = not _enough([cards.who_may(cards.people_for(moving.members, card), card, said_yes) for card in missing])
     asked = [card.details["from"] for card in missing]
     each = list(dict.fromkeys(words.some(one, asked.count(one)) for one in asked))
-    moving.waits(step["id"], f"Waiting for a yes from {words.listed(each)}{TOO_FEW if stuck else ''}", stuck=stuck)
+    why = [f"Waiting for a yes from {words.listed(each)}{TOO_FEW if stuck else ''}"] if missing else []
+    why += [f"Waiting for a ticket. {one.says}: {one.why}" for one in tickets]
+    moving.waits(step["id"], ". ".join(why), stuck=stuck or any(moving.checks[one.ask.check].gone for one in tickets))
 
 
 def _enough(who_may: List[List[int]]) -> bool:
@@ -181,7 +184,12 @@ def cleared(moving: Moving, step: Step) -> bool:
     back is never held up."""
     if "undoes" in step:
         return True
-    _windows_open(moving, step["id"])
+    now = again.look(moving, step, _behind(moving, step["id"], "wait"), config.WORKFLOW_FRESH_SECONDS)
+    if now.late:
+        raise StepFailed(now.late)
+    if now.wait:
+        moving.waits(step["id"], now.wait, look=now.opens)
+        return False
     resting = _behind(moving, step["id"], "approval")
     if not resting and not step.get("without_approval"):  # its check only looked when the file was saved, and changes things now
         raise StepFailed("This changes something outside, and nobody has to approve it. Add an approval before it")
@@ -193,7 +201,21 @@ def cleared(moving: Moving, step: Step) -> bool:
             moving.waits(step["id"], f"Waiting for {approval['title']} again")
             return False
         _same_as_approved(moving, approval, step)
-    return not resting or _somebody_may(moving, resting[-1], step)
+    return _tickets_say_yes(moving, step, resting) and (not resting or _somebody_may(moving, resting[-1], step))
+
+
+def _tickets_say_yes(moving: Moving, step: Step, resting: List[str]) -> bool:
+    """Whether each ticket that this change rests on said yes a moment ago. All of them are read at the same time."""
+    found = [(moving.step(one), said) for one in resting
+             for said in by_ticket.said(moving, moving.step(one), covers(moving, one), seconds=config.WORKFLOW_FRESH_SECONDS)]
+    short = [(approval, said) for approval, said in found if said.why is not None and not said.pending]
+    for approval, _ in short:
+        _wait_for(moving, approval, (), [said for other, said in short if other is approval])
+    if short:
+        moving.waits(step["id"], f"Waiting for {short[0][0]['title']} again")
+    elif any(said.pending for _, said in found):
+        moving.waits(step["id"], f"Reading again what {words.listed([approval['title'] for approval, said in found if said.pending])} rests on")
+    return not short and not any(said.pending for _, said in found)
 
 
 def _same_as_approved(moving: Moving, approval: Step, step: Step) -> None:
@@ -209,23 +231,31 @@ def _which(change: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 
 
 def rests_on(moving: Moving, step: Step) -> List[Dict[str, Any]]:
-    """Each yes that this change is made on, for the record. It is written once, before the change, and stays as it is."""
+    """Each yes that this change is made on, and all that was read again for it. It is written once, before the change,
+    and stays as it is."""
     if "undoes" in step:
         return []
-    return [{"approval": one, "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat()}
-            for one in _behind(moving, step["id"], "approval") for card in _counted(moving, moving.step(one))]
+    resting = _behind(moving, step["id"], "approval")
+    return [*({"approval": one, "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat()}
+              for one in resting for card in _counted(moving, moving.step(one))),
+            *(ticket for one in resting for ticket in by_ticket.kept(moving, moving.step(one))),
+            *again.kept(moving, step, _behind(moving, step["id"], "wait"))]
 
 
 def lapsed(moving: Moving, step: Step) -> Optional[str]:
     """Why this change may not be made any more, or None. Unlike ``cleared``, it asks nobody for anything."""
-    try:
-        _windows_open(moving, step["id"])
-    except StepFailed as late:
-        return str(late)
+    seconds, windows = config.WORKFLOW_LOOK_AGAIN_SECONDS, _behind(moving, step["id"], "wait")
+    now = again.look(moving, step, windows, seconds)
+    if now.late is None:  # a system that does not answer now changes nothing about what it said last
+        now = again.by_the_last(moving, step, windows)
+    if now.late or now.wait:
+        return now.late or now.wait
     for one in _behind(moving, step["id"], "approval"):
         approval = moving.step(one)
-        if not _stands(moving, approval):
-            return f"{approval['title']} does not hold any more"
+        by_ticket.said(moving, approval, covers(moving, one), seconds=seconds)
+        gone = [said.why for said in by_ticket.last_said(moving, approval) if said.why and said.reading and not said.reading.says_nothing]
+        if gone or not _stands(moving, approval):
+            return ". ".join([f"{approval['title']} does not hold any more", *gone])
     return None
 
 
@@ -237,13 +267,6 @@ def _stands(moving: Moving, step: Step) -> bool:
             return False
         said_yes.add(by)
     return True
-
-
-def _windows_open(moving: Moving, step_id: str) -> None:
-    for one in _behind(moving, step_id, "wait"):
-        last = moving.step(one)["wait"].get("no_later_than")
-        if last is not None and moving.now > kinds.as_time(moving.filled(last)):
-            raise StepFailed(f"It is too late. {moving.step(one)['title']} ended at {words.moment(kinds.as_time(moving.filled(last)))}")
 
 
 def _behind(moving: Moving, step_id: str, kind: str) -> List[str]:
@@ -263,11 +286,14 @@ def acts_for(moving: Moving, step: Step) -> Optional[int]:
         return moving.entry(step["undoes"]).get("acts_for")
     may = people.People(moving.members, {})
     resting = _behind(moving, step["id"], "approval")
-    if not resting:
-        if moving.run.started_by is None or not may.may(moving.run.started_by, check.permission):
-            raise StepFailed(f"{people.name_of(moving.db, moving.run.started_by)} started this run, and may not do this")
-        return moving.run.started_by
     said_yes = [by for one in resting for by in sorted(_said_yes(moving, moving.step(one)))]
+    starter = moving.run.started_by
+    if not said_yes and any(tickets_of(moving.step(one)["approval"]) for one in resting):  # a ticket is nobody here
+        return starter if starter is not None and may.may(starter, check.permission) else None
+    if not resting:
+        if starter is None or not may.may(starter, check.permission):
+            raise StepFailed(f"{people.name_of(moving.db, starter)} started this run, and may not do this")
+        return starter
     return next((by for by in said_yes if may.may(by, check.permission)), None)
 
 

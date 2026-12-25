@@ -3,7 +3,7 @@ work on this."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any, List, Mapping, Optional
 from uuid import UUID
@@ -19,6 +19,10 @@ from services.workflow_engine.format.graph import Graph, changes
 from services.workflow_engine.format.spec import Body, Step
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.people import Members, members_of
+
+
+# How long after its time limit a call still counts as being made. After that, whoever made it is taken for dead.
+LATE = timedelta(seconds=30)
 
 
 class StepFailed(RuntimeError):
@@ -41,6 +45,10 @@ class Claim:
     only_ask: bool = False
     # A person looked, and said that the change did not happen. That stands unless the other system says that it did.
     said_not: bool = False
+    # It reads something again for the step (``reads``), under this name.
+    read: Optional[str] = None
+    # What a ticket has to name before it can approve anything, each by what it is called.
+    must_name: Optional[Mapping[str, Any]] = None
 
 
 @dataclass

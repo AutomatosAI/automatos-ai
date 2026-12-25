@@ -19,7 +19,8 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
     """End the run: its open steps, its cards and its Mission too. What a change that was sent has done is still found out later."""
     run = moving.run
     for claim in moving.claims:  # not made yet, and now they never will be
-        moving.write(claim.call.step, call=None, unsettled=claim.only_ask or None)
+        if claim.read is None:
+            moving.write(claim.call.step, call=None, unsettled=claim.only_ask or None)
     moving.claims.clear()
     for step_id in moving.graph.order:
         entry = moving.entry(step_id)

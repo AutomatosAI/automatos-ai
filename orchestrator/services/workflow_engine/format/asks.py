@@ -1,7 +1,9 @@
-"""Each yes that an approval asks people for. The engine, the picture and the comparison all read an approval through here."""
+"""Each yes that an approval asks for, of people and of tickets. The engine, the picture and the comparison all read an approval through here."""
 from __future__ import annotations
 
-from typing import Any, List, Mapping, NamedTuple, Sequence, Tuple
+from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+
+TICKET = "ticket"
 
 
 class Ask(NamedTuple):
@@ -11,6 +13,21 @@ class Ask(NamedTuple):
     who: Tuple[str, ...]
     count: int
     asker_may: bool
+
+
+class TicketAsk(NamedTuple):
+    """A ticket whose status has to say yes. ``given`` is what its check takes, and the two rules are over what it gives."""
+
+    part: str
+    check: str
+    given: Mapping[str, Any]
+    approved_when: Mapping[str, Any]
+    refused_when: Optional[Mapping[str, Any]]
+
+
+def tickets_of(approval: Sequence[Mapping[str, Any]]) -> List[TicketAsk]:
+    return [TicketAsk(str(number), source[TICKET], source.get("with", {}), source["approved_when"], source.get("refused_when"))
+            for number, source in enumerate(approval) if TICKET in source]
 
 
 def asks(approval: Sequence[Mapping[str, Any]]) -> List[Ask]:

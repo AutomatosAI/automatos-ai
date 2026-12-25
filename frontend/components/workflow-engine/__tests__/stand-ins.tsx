@@ -37,9 +37,9 @@ export const RUN: WorkflowRun = {
   ...ROW, latest_version: 1, mission_id: 'mission-1', started_by: 'Sam', picture: PICTURE,
   facts: [{ label: 'repo', value: 'acme/shop' }, { label: 'pull', value: 12 }],
   steps: {
-    review: { state: 'done', ended: '2026-12-25T01:04:00Z', by: 'Reviewer', found: [{ label: 'risk', value: 'low' }], approvals: [] },
-    approve: { state: 'waiting', why: 'Waiting for a yes from an owner or admin', since: '2026-12-25T01:05:00Z', by: null, found: [], approvals: [] },
-    merge: { by: null, found: [], approvals: [] },
+    review: { state: 'done', ended: '2026-12-25T01:04:00Z', by: 'Reviewer', found: [{ label: 'risk', value: 'low' }], approvals: [], tickets: [] },
+    approve: { state: 'waiting', why: 'Waiting for a yes from an owner or admin', since: '2026-12-25T01:05:00Z', by: null, found: [], approvals: [], tickets: [] },
+    merge: { by: null, found: [], approvals: [], tickets: [] },
   },
   cards: [CARD], changed: [], people: [], paused_because: null,
 }

@@ -1674,6 +1674,8 @@ class Config:
     # An outside call: how often an answer that is not there yet is asked for again, how many times one that failed is
     # tried, and when an `until` with no give_up_after gives up.
     WORKFLOW_ASK_AGAIN_SECONDS: int = int(os.getenv("WORKFLOW_ASK_AGAIN_SECONDS", "30"))
+    # How old what a change rests on in another system may be when the change is made. Older than this, it is read again first.
+    WORKFLOW_FRESH_SECONDS: int = int(os.getenv("WORKFLOW_FRESH_SECONDS", "60"))
     WORKFLOW_CALL_TRIES: int = int(os.getenv("WORKFLOW_CALL_TRIES", "5"))
     WORKFLOW_GIVE_UP_AFTER: str = os.getenv("WORKFLOW_GIVE_UP_AFTER", "1d")
     # The agent steps of one run that work side by side, and when people are reminded of a card.

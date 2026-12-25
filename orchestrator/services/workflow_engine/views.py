@@ -15,12 +15,12 @@ from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
-from services.workflow_engine import cards, changed, confirm, control, drafts, journal, people, store, words
+from services.workflow_engine import by_ticket, cards, changed, confirm, control, drafts, journal, people, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
 from services.workflow_engine.format.edit import editable
-from services.workflow_engine.format.spec import ROLES, Body, Catalogue
+from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
 from services.workflow_engine.format.values import in_text
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import People
@@ -189,7 +189,15 @@ class _Run:
     def _step(self, one: str) -> View:
         entry = self.moving.entry(one)
         return {**{name: entry[name] for name in _ENTRY if name in entry}, "by": self._by(one, entry), "found": self._found(one),
-                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])]}
+                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one))}
+
+    def _tickets(self, step: Step) -> List[View]:
+        """What each ticket of an approval said last, and what it is short of."""
+        return [{"says": said.says, "short_of": said.why, "at": said.reading.at if said.reading else None,
+                 "set_by": words.listed(said.reading.gave["set_by"]) if said.reading and said.reading.answered else "",
+                 "found": [{"label": words.plain(name), "value": said.reading.gave["gave"][name]} for name in self.moving.checks[said.ask.check].gives
+                           if name in said.reading.gave["gave"]] if said.reading and said.reading.answered else []}
+                for said in (by_ticket.last_said(self.moving, step) if "approval" in step else ())]
 
     def _by(self, one: str, entry: Mapping[str, Any]) -> Optional[str]:
         """Who or what did the step."""

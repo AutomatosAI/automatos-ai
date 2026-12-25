@@ -40,8 +40,8 @@ def test_a_run_killed_before_its_answer_was_saved_finds_the_change_there(world):
     run = approved(world)
     claim, = world.look(run).claims
     import asyncio
-    from services.workflow_engine import outside
-    asyncio.run(outside.make(claim))  # done, and the worker dies here
+    from services.workflow_engine import calls
+    asyncio.run(calls.make(claim))  # done, and the worker dies here
     assert world.look(run).claims == []  # it may still be under way
     world.later = timedelta(minutes=2)
     assert world.go(run).state == "finished"

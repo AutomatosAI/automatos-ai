@@ -40,6 +40,7 @@ steps:
 - `people` with `does`: one of these people does it and says so. `gives` is what they enter. `changes: true` if they change something outside.
 - `check` with `with`: a fixed call with no AI, from the list below. It may have `until` with `give_up_after: 4h`, `expect`, `may_fail: true` (then later steps can use only `<id>.failed` and `<id>.error`), and `undoes: <id>`.
 - `approval`: a list. Every line is needed, each from different people. `from` is who may, `count` how many, `requester_may_approve: true` lets whoever started the run be one. In place of `from`, `one_from_each: ["group:Release managers", "group:Security"]` wants one yes from each that it lists.
+  A line can be a ticket in another system, in place of people, from a check that says an approval can be read from it: `{ticket: servicenow.change, with: {number: "${ticket}"}, approved_when: {fact: approval, in: [approved]}, refused_when: {fact: approval, in: [rejected]}}`. The two rules are over what that check gives. The ticket has to name everything that will be changed, such as the repository and the pull request, so tell the person that.
 - `wait`: `{for: 4h}` or `{until: "${opens}", no_later_than: "${closes}"}`.
 - `tell` with `says`: a message to these people. The run does not wait.
 

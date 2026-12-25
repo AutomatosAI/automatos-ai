@@ -8,7 +8,7 @@ from config import config
 from services.workflow_engine import words
 from services.workflow_engine.approvals import VALID_FOR
 from services.workflow_engine.format import Graph, rules
-from services.workflow_engine.format.asks import asks
+from services.workflow_engine.format.asks import asks, tickets_of
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
 from services.workflow_engine.format.meaning import used_by
@@ -129,7 +129,10 @@ class Say:
 
     def rule(self, rule: Mapping[str, Any]) -> str:
         """A rule over a check's own answer."""
-        return _plain(self._rule(rule, lambda path: words.plain(self._label(path))))
+        return _plain(self._answers(rule))
+
+    def ticket(self, name: str, given: Mapping[str, Any], rule: Mapping[str, Any]) -> str:
+        return _plain(self._ticket(name, given, rule))
 
     def name(self, path: str) -> str:
         return _clean(self._fact(path))
@@ -187,20 +190,35 @@ class Say:
                 yield WITH, f"{words.plain(name).capitalize()}: {self._fill(value)}"
         if "until" in step:
             patience = self._length(step.get("give_up_after", config.WORKFLOW_GIVE_UP_AFTER))
-            yield RULE, f"Asks again until {self._rule(step['until'], lambda path: words.plain(self._label(path)))}. Gives up after {patience}"
+            yield RULE, f"Asks again until {self._answers(step['until'])}. Gives up after {patience}"
         if "expect" in step:
-            yield RULE, f"Fails unless {self._rule(step['expect'], lambda path: words.plain(self._label(path)))}"
+            yield RULE, f"Fails unless {self._answers(step['expect'])}"
         if step.get("may_fail"):
             yield RULE, "If it fails, the run goes on"
 
     def _approval(self, step: Step) -> Iterator[Tuple[str, str]]:
-        needed = asks(step["approval"])
+        needed, tickets = asks(step["approval"]), tickets_of(step["approval"])
         for ask in needed:
             yield YES, f"Needs a yes from {words.some(ask.who, ask.count)}"
             yield RULE, "Whoever started the run may be one of them" if ask.asker_may else "Whoever started the run does not count"
-        if len(needed) > 1:
-            yield RULE, "All of these are needed, each from a different person"
-        yield RULE, f"A yes counts for {self._length(step.get('valid_for', VALID_FOR))}"
+        for ask in tickets:
+            yield YES, f"Needs a ticket that says yes. {self._ticket(ask.check, ask.given, ask.approved_when)}"
+            if ask.refused_when is not None:
+                yield RULE, f"The run ends if {self._answers(ask.refused_when)}"
+        if tickets:
+            yield RULE, "A ticket has to name everything that will be changed. A status that Automatos set does not count"
+        if len(needed) + len(tickets) > 1:
+            yield RULE, "All of these are needed" + (", each from a different person" if len(needed) > 1 else "")
+        if needed:
+            yield RULE, f"A yes counts for {self._length(step.get('valid_for', VALID_FOR))}"
+
+    def _ticket(self, name: str, given: Mapping[str, Any], rule: Mapping[str, Any]) -> str:
+        does = self.catalogue[name].in_words({one: self._fill(value) for one, value in given.items()})
+        return f"{does}. It says yes when {self._answers(rule)}"
+
+    def _answers(self, rule: Mapping[str, Any]) -> str:
+        """A rule over what a check answers."""
+        return self._rule(rule, lambda path: words.plain(self._label(path)))
 
     def _wait(self, step: Step) -> Iterator[Tuple[str, str]]:
         wait = step["wait"]
