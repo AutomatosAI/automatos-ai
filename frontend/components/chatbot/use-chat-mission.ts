@@ -9,15 +9,20 @@ import { useLayoutEffect, useRef } from 'react'
 
 import { useMissionStore } from '@/stores/mission-store'
 
-import type { ShownConversation } from './use-shown-conversation'
+/** What a Mission's card needs to know of the conversation on screen: `key` stays the same for as long as it is on screen. */
+interface OnScreen {
+  readonly key: string
+  /** null: a new chat, which has no id yet. */
+  readonly chatId: string | null
+}
 
 /** The new chat among the chats that have a Mission. It has no id yet, and gives way to any chat that is opened. */
 const NEW_CHAT = ''
 
-/** Give it the conversation on screen; null while none is. */
-export function useChatMission(view: ShownConversation | null): void {
+/** Give it the conversation on screen, the core's or an installed theme's; null while none is. */
+export function useChatMission(view: OnScreen | null): void {
   const missionId = useMissionStore((s) => s.activePlanningMissionId)
-  const shown = useRef<ShownConversation | null>(null)
+  const shown = useRef<OnScreen | null>(null)
 
   useLayoutEffect(() => {
     const before = shown.current

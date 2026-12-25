@@ -18,6 +18,7 @@ import type { Chat, ChatMessage } from '@/types'
 
 export const CHAT_ID_PARAM = 'chatId'
 export const CONVERSATION_GONE = 'That chat is no longer available'
+export const CONVERSATION_NOT_READ = 'This chat could not be loaded'
 
 export interface ChatConversationView {
   /** The chat screen's key: it changes only when another conversation is shown. */

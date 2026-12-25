@@ -62,6 +62,11 @@ import { WorkingSurface } from './working-surface'
 
 function DraftTiles({ flow, figures, view }: { flow: NewDashboardState; figures: DraftFigures; view: BarView }) {
   const tile = useMemo<TileContextValue>(() => ({ ...DRAFT_TILE, marks: view.marks }), [view.marks])
+  const drawn = figures.answer?.messages ?? null
+  const { open } = flow.sentences
+  const { leaving } = view.openDiff
+  // The same messages from one key typed in the bar to the next: new ones would draw every tile again.
+  const messages = useMemo(() => (drawn === null ? null : drawnMessages(drawn, open, leaving, null)), [drawn, open, leaving])
   if (flow.held === null) {
     if (flow.sentences.turn.running) return <DraftingTiles />
     return (
@@ -72,8 +77,8 @@ function DraftTiles({ flow, figures, view }: { flow: NewDashboardState; figures:
     )
   }
   if (figures.refused !== null) return <Said alert>{figures.refused}</Said>
-  if (figures.answer === null) return <DraftingTiles />
-  return <DashboardSurface messages={drawnMessages(figures.answer.messages, flow.sentences.open, view.openDiff.leaving, null)} tile={tile} />
+  if (messages === null) return <DraftingTiles />
+  return <DashboardSurface messages={messages} tile={tile} />
 }
 
 /** The band shows once a draft is kept (or held from a starting point or an earlier visit), not under a first draft still open. */

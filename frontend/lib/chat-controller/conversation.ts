@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 
 import { useChatSessionHydration } from '@/hooks/use-chat-session'
 import { getChat, getChatHistory, getChatMessages } from '@/lib/chat/api'
+import { isChatGone } from '@/lib/chat/chat-gone'
 import { isNothingOpen } from '@/lib/chat/chat-session'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import type { Chat, ChatMessage } from '@/types'
@@ -19,6 +20,7 @@ import {
   type ChatDraftLink,
   chatUrlWithout,
   CONVERSATION_GONE,
+  CONVERSATION_NOT_READ,
   draftView,
   storedView,
 } from './view-model'
@@ -29,8 +31,9 @@ import {
  * app/chat/page.tsx loads it: a `?chatId=` deep link opens that conversation
  * (once per value, then leaves the URL); a cold start on this device lands on
  * the newest conversation, else a new chat; the active pointer's conversation
- * comes from getChat and getChatMessages, and one that can't be loaded is
- * closed with a toast. A theme's draft link (ChatDraftLink, a Deliverable's
+ * comes from getChat and getChatMessages. One that is gone is closed with a
+ * toast; one that could not be read keeps its tab, and its toast reads it
+ * again. A theme's draft link (ChatDraftLink, a Deliverable's
  * "Ask Auto about this") opens a new chat with its words waiting in the
  * message box, then leaves the URL.
  *
@@ -170,25 +173,44 @@ function useFreshDraft(freshDrafts: number, enabled: boolean, activeChatId: stri
   }, [freshDrafts, enabled, activeChatId, showDraft])
 }
 
-/** The stored conversation's load, on screen when it lands; one that can't be loaded is closed with a toast. */
+const NOT_READ_TOAST = 'chat-conversation-not-read'
+
+/** A conversation that could not be read says so until it is read again (`again`); the returned function takes the words away. */
+function tellNotRead(again: () => void): () => void {
+  toast.error(CONVERSATION_NOT_READ, { id: NOT_READ_TOAST, duration: Infinity, action: { label: 'Try again', onClick: again } })
+  return () => toast.dismiss(NOT_READ_TOAST)
+}
+
+/** The stored conversation's load, on screen when it lands. `attempt` moves when the person asks for it once more. */
 function useLoadInto(show: (next: ChatConversationView | null) => void) {
   const closeTab = useChatSessionStore((s) => s.closeTab)
   const setTitles = useChatSessionStore((s) => s.setTitles)
-  return useCallback(
-    (chatId: string) =>
-      loadConversation(chatId, {
-        loaded: (chat, messages) => {
-          show(storedView(chatId, chat, messages))
-          setTitles({ [chatId]: chat.title })
-        },
-        failed: (error) => {
-          console.error('[chat] the conversation could not be loaded:', error)
-          toast.error(CONVERSATION_GONE)
-          closeTab(chatId)
-        },
-      }),
-    [show, setTitles, closeTab],
-  )
+  const [attempt, setAttempt] = useState(0)
+
+  const loadInto = useCallback((chatId: string) => {
+    let takeWordsAway = () => {}
+    const cancel = loadConversation(chatId, {
+      loaded: (chat, messages) => {
+        show(storedView(chatId, chat, messages))
+        setTitles({ [chatId]: chat.title })
+      },
+      failed: (error) => {
+        console.error('[chat] the conversation could not be loaded:', error)
+        if (!isChatGone(error)) {
+          takeWordsAway = tellNotRead(() => setAttempt((count) => count + 1))
+          return
+        }
+        toast.error(CONVERSATION_GONE)
+        closeTab(chatId)
+      },
+    })
+    return () => {
+      cancel()
+      takeWordsAway()
+    }
+  }, [show, setTitles, closeTab])
+
+  return { loadInto, attempt }
 }
 
 /** The active pointer's conversation on screen: a new chat, an adopted one, or one loaded from the server. */
@@ -206,7 +228,7 @@ function useActiveView(enabled: boolean, activeChatId: string | null, freshDraft
   }, [])
   const showDraft = useCallback(() => show(draftView(++drafts.current)), [show])
   useFreshDraft(freshDrafts, enabled, activeChatId, showDraft)
-  const loadInto = useLoadInto(show)
+  const { loadInto, attempt } = useLoadInto(show)
 
   useEffect(() => {
     if (!enabled || activeChatId === shown.current) return
@@ -224,7 +246,7 @@ function useActiveView(enabled: boolean, activeChatId: string | null, freshDraft
     }
     show(null)
     return loadInto(chatId)
-  }, [enabled, activeChatId, show, showDraft, loadInto])
+  }, [enabled, activeChatId, attempt, show, showDraft, loadInto])
 
   // Only the new chat on screen is adopted: a stored conversation's later turns name it again.
   const adopt = useCallback((chatId: string) => {

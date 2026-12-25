@@ -51,6 +51,8 @@ vi.mock('@/stores/mission-store', () => ({
   useMissionStore: (select: (state: Record<string, unknown>) => unknown) =>
     select({ activePlanningMissionId: host.planning, isPlanMode: host.planMode, setPlanMode: host.setPlanMode }),
 }))
+// Which Mission goes with the conversation on screen: chat-controller-cards-cases.test.tsx, on the real store.
+vi.mock('@/components/chatbot/use-chat-mission', () => ({ useChatMission: () => undefined }))
 // SDK 1.5.0: chooseAgent reads the host's roster, the cache Studio's selector reads.
 vi.mock('@/hooks/use-agent-api', () => ({ useAgents: () => ({ data: host.roster }) }))
 vi.mock('@/stores/chat-session-store', () => ({

@@ -1,16 +1,21 @@
 /**
  * The publish wizard saves and submits through the shared API client, says when that failed, and stays on the step
- * whose save failed.
+ * whose save failed. Opened with `?edit=<id>`, it edits that widget and creates no second draft.
  */
 import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: '' }))
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(nav.search),
+}))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock('@/components/shared/page-header', () => ({ PageHeader: () => null }))
 
@@ -30,6 +35,8 @@ function start() {
 }
 
 beforeEach(() => {
+  nav.search = ''
+  api.get.mockReset()
   api.post.mockReset().mockResolvedValue({ id: 'w-1' })
   api.put.mockReset().mockResolvedValue({})
   toastError.mockReset()
@@ -86,5 +93,42 @@ describe('the publish wizard', () => {
     press('Submit for Review')
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('The widget was not submitted for review', { description: 'network' }))
     expect(screen.queryByText('Widget Submitted for Review')).toBeNull()
+  })
+})
+
+describe('the publish wizard opened with ?edit=<id>', () => {
+  const STORED = {
+    id: 'w-7', name: 'my-widget', display_name: 'My Widget', description: 'It helps.', categories: ['analytics'],
+    readme: 'How it works', min_plan: null, screenshots: null,
+  }
+
+  function open() {
+    nav.search = 'edit=w-7'
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><PublishWizardPage /></QueryClientProvider>)
+  }
+
+  it('fills the form with the widget, keeps its name, and saves to that widget', async () => {
+    api.get.mockResolvedValue(STORED)
+    open()
+    expect(await screen.findByLabelText(/Display Name/)).toHaveValue('My Widget')
+    expect(screen.getByLabelText(/Widget Name/)).toBeDisabled()
+    expect(api.get).toHaveBeenCalledWith(`${WIDGETS}/w-7`)
+    fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'My Better Widget' } })
+    press('Next')
+    await onStep('Technical')
+    expect(api.put).toHaveBeenCalledWith(`${WIDGETS}/w-7`, expect.objectContaining({
+      display_name: 'My Better Widget', readme: 'How it works', min_plan: '', screenshots: [],
+    }))
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('says a widget could not be loaded, and reads it again when asked', async () => {
+    api.get.mockRejectedValueOnce(new Error('Widget not found')).mockResolvedValue(STORED)
+    open()
+    expect(await screen.findByText('Widget not found')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Display Name/)).toBeNull()
+    press('Try again')
+    expect(await screen.findByLabelText(/Display Name/)).toHaveValue('My Widget')
   })
 })

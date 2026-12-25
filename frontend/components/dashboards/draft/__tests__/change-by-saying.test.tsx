@@ -108,6 +108,7 @@ import {
   TILE_ID,
   TILE_LABEL,
   draftAnswerOf,
+  handedMessages,
   holdTurn,
   savedChange,
   settled,
@@ -334,6 +335,19 @@ describe('the change that comes back, and the stack', () => {
     expect(sent.createSurface.components.map((part: { id: string }) => part.id)).not.toContain(TABLE_ID)
     fireEvent.click(screen.getByRole('button', { name: KEEP }))
     await waitFor(() => expect(screen.getByTestId('surface-parts')).not.toHaveTextContent(TABLE_ID))
+  })
+
+  it('hands the tiles the same messages again while the next sentence is typed, so none is drawn again', async () => {
+    const turn = holdTurn(describeTurn)
+    renderChanges()
+    await answered(turn, draftOf(removePart(WORKED_DOCUMENT, TABLE_ID).message), 'Take the table out')
+    await waitFor(() => expect(screen.getByTestId('surface-parts')).toHaveTextContent(TABLE_ID))
+    const drawnBefore = handedMessages.length
+    fireEvent.change(field(), { target: { value: 'And count' } })
+    fireEvent.change(field(), { target: { value: 'And count the refunds' } })
+    const since = handedMessages.slice(drawnBefore)
+    expect(since.length).toBeGreaterThan(0)
+    expect(new Set([handedMessages[drawnBefore - 1], ...since]).size).toBe(1)
   })
 })
 

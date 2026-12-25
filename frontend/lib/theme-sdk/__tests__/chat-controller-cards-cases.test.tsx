@@ -85,6 +85,7 @@ vi.mock('@/lib/chat/use-chat-with-receipts', () => ({
 
 import { MISSION_APPROVAL_TITLE, TOOL_APPROVAL_TITLE } from '@/lib/chat/approvals'
 import { useChatApprovalsStore } from '@/lib/chat-controller/approvals'
+import { useChatSessionStore } from '@/stores/chat-session-store'
 import { useMissionStore } from '@/stores/mission-store'
 
 import { movedSomethingOnTheBoard, receiptLine, receiptLink } from '../chat'
@@ -174,7 +175,7 @@ beforeEach(() => {
   api.getChatHistory.mockResolvedValue([])
   setSession(NEW_CHAT)
   useChatApprovalsStore.setState({ filed: [] })
-  useMissionStore.setState({ activePlanningMissionId: null })
+  useMissionStore.setState({ activePlanningMissionId: null, chatMissions: {} })
 })
 
 afterEach(() => {
@@ -354,6 +355,22 @@ describe('what a stored reply carries', () => {
     const context = [{ role: 'user', content: 'Shortlist three laptops?' }, { role: 'assistant', content: 'That is a big one.' }]
     expect(missions.create).toHaveBeenCalledWith({ goal, config: { source: 'chat', chat_id: 'c1', context_messages: context } }, expect.anything())
     act(() => useMissionStore.setState({ activePlanningMissionId: 'mission-1' }))
+    expect(seen.chat?.planningMissionId).toBe('mission-1')
+  })
+
+  it('the Mission goes with the conversation it was made in, and comes back with it', async () => {
+    await renderStored([message('q1', 'user', 'Shortlist three laptops?')])
+    act(() => useMissionStore.getState().setActivePlanningMissionId('mission-1'))
+    expect(seen.chat?.planningMissionId).toBe('mission-1')
+
+    serve('c2', 'Bake sale', [message('q2', 'user', 'Captions for the bake sale')])
+    act(() => useChatSessionStore.getState().openChat('c2'))
+    await shownChat('c2')
+    expect(seen.chat?.planningMissionId).toBeNull()
+
+    serve('c1', 'Shortlist', [message('q1', 'user', 'Shortlist three laptops?')])
+    act(() => useChatSessionStore.getState().openChat('c1'))
+    await shownChat('c1')
     expect(seen.chat?.planningMissionId).toBe('mission-1')
   })
 })

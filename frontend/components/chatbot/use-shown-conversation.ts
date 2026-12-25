@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 
 import { getChat, getChatMessages } from '@/lib/chat/api'
-import { refusalOf } from '@/lib/proactive/wire'
+import { isChatGone } from '@/lib/chat/chat-gone'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import type { Chat, ChatMessage } from '@/types'
 
@@ -60,13 +60,6 @@ export interface ShownConversationState {
 type ShownId = string | null | undefined
 
 const NEW_CHAT: Conversation = { chatId: null, chat: null, messages: [], awaitingReply: false }
-/** Not found, or not this person's or workspace's: asking again answers the same. */
-const GONE_STATUSES: ReadonlySet<number> = new Set([403, 404])
-
-function isGone(error: unknown): boolean {
-  const status = refusalOf(error)?.status ?? null
-  return status !== null && GONE_STATUSES.has(status)
-}
 
 function useScreen() {
   const [view, setView] = useState<ShownConversation | null>(null)
@@ -138,7 +131,7 @@ function useFollowActive({ hydrated, onLoaded, onGone, shownId, show }: FollowOp
       failed: (error) => {
         if (shownId.current === activeChatId) return
         console.error('Failed to load conversation:', error)
-        if (isGone(error)) {
+        if (isChatGone(error)) {
           onGone?.()
           closeTab(activeChatId)
           return

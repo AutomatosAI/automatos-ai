@@ -129,10 +129,14 @@ function SaveDock({ answer, tell, figures, kept }: { answer: DashboardAnswer; te
 }
 
 function HeldSurface({ figures, tell, answer, view, value }: { figures: DraftFigures; tell: TellAuto; answer: DashboardAnswer; view: BarView; value: TileContextValue }) {
-  const drawn = figures.answer
+  const drawn = figures.answer?.messages ?? null
+  const { open } = tell.sentences
+  const { leaving } = view.openDiff
+  const before = answer.messages[0] ?? null
+  // The same messages from one key typed in the bar to the next: new ones would draw every tile again.
+  const messages = useMemo(() => (drawn === null ? null : drawnMessages(drawn, open, leaving, before)), [drawn, open, leaving, before])
   if (figures.refused !== null) return <Said alert>{figures.refused}</Said>
-  if (drawn === null) return <DraftingTiles />
-  const messages = drawnMessages(drawn.messages, tell.sentences.open, view.openDiff.leaving, answer.messages[0] ?? null)
+  if (messages === null) return <DraftingTiles />
   return <DashboardSurface messages={messages} tile={value} />
 }
 

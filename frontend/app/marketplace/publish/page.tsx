@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   Package,
@@ -16,6 +17,7 @@ import {
   Save,
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
+import { ErrorState } from '@/components/shared/error-state'
 import { PageHeader } from '@/components/shared/page-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -33,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { apiClient } from '@/lib/api-client'
+import { EMPTY_WIDGET_FORM, widgetForm, type StoredWidget, type WidgetForm } from './widget-form'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -181,41 +184,33 @@ function ProgressIndicator({
 // Page Component
 // ---------------------------------------------------------------------------
 
-interface FormState {
-  name: string
-  display_name: string
-  description: string
-  categories: string[]
-  bundle_url: string
-  permissions: string[]
-  min_plan: string
-  icon_url: string
-  screenshots: string[]
-  readme: string
-  pricing_type: string
-  price_cents: number
-  currency: string
+export default function PublishWizardPage() {
+  const editedId = useSearchParams()?.get('edit') || null
+  return editedId ? <EditWidget key={editedId} id={editedId} /> : <PublishWizard key="new" />
 }
 
-export default function PublishWizardPage() {
+/** The wizard over the widget `?edit=` names. It opens once the widget is read, so nothing typed is overwritten. */
+function EditWidget({ id }: { id: string }) {
+  const { data, error, refetch } = useQuery(
+    ['widget-marketplace', 'edited-widget', id],
+    () => apiClient.get<StoredWidget>(`${WIDGETS_PATH}/${encodeURIComponent(id)}`),
+    { cacheTime: 0, staleTime: Infinity },
+  )
+  if (data) return <PublishWizard widget={data} />
+  return (
+    <MainLayout>
+      {error
+        ? <ErrorState title="The widget could not be loaded" error={error} onRetry={() => void refetch()} />
+        : <Loader2 role="status" aria-label="Loading the widget" className="mx-auto mt-24 h-6 w-6 animate-spin" />}
+    </MainLayout>
+  )
+}
+
+function PublishWizard({ widget }: { widget?: StoredWidget }) {
   const router = useRouter()
   const [step, setStep] = useState(1)
-  const [widgetId, setWidgetId] = useState<string | null>(null)
-  const [form, setForm] = useState<FormState>({
-    name: '',
-    display_name: '',
-    description: '',
-    categories: [],
-    bundle_url: '',
-    permissions: [],
-    min_plan: '',
-    icon_url: '',
-    screenshots: [],
-    readme: '',
-    pricing_type: 'free',
-    price_cents: 0,
-    currency: 'USD',
-  })
+  const [widgetId, setWidgetId] = useState<string | null>(widget?.id ?? null)
+  const [form, setForm] = useState<WidgetForm>(() => (widget ? widgetForm(widget) : EMPTY_WIDGET_FORM))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -224,7 +219,7 @@ export default function PublishWizardPage() {
   // --- field helpers -------------------------------------------------------
 
   const updateField = useCallback(
-    <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    <K extends keyof WidgetForm>(key: K, value: WidgetForm[K]) => {
       setForm((prev) => ({ ...prev, [key]: value }))
       setErrors((prev) => {
         const next = { ...prev }
@@ -414,11 +409,12 @@ export default function PublishWizardPage() {
           id="name"
           placeholder="my-awesome-widget"
           value={form.name}
+          disabled={widgetId !== null}
           onChange={(e) => updateField('name', e.target.value.toLowerCase().replace(/\s/g, '-'))}
           className={errors.name ? 'border-destructive' : ''}
         />
         <p className="text-xs text-muted-foreground">
-          Lowercase slug format. Letters, numbers, and hyphens only.
+          Lowercase slug format. Letters, numbers, and hyphens only. It cannot be changed once the draft is saved.
         </p>
         {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
       </div>
