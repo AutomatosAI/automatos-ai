@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 interface Row { id: string; goal: string; state: string; created_at: string; display_state: null }
 
-const server = vi.hoisted(() => ({ rows: [] as Row[], asked: [] as URLSearchParams[], refuses: (_asked: URLSearchParams) => false }))
+const server = vi.hoisted(() => ({ rows: [] as Row[], asked: [] as URLSearchParams[], refuses: (_asked: URLSearchParams): boolean => false }))
 
 vi.mock('@/lib/api-client', () => {
   const request = async (address: string) => {
