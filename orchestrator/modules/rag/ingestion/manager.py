@@ -21,7 +21,7 @@ import re
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 import magic
 # OpenAI embeddings handled by centralized manager
@@ -39,6 +39,7 @@ from modules.rag.ingestion.connection import own_connection
 from modules.rag.ingestion.document_status import mark_failed, start_ingest
 from modules.rag.ingestion.extracted_elements import store_elements
 from modules.rag.ingestion.extraction import document_text
+from modules.rag.ingestion.new_version import NewVersion, put_in_place, uploads_holding
 from modules.rag.ingestion.records import (
     DocumentChunk, DocumentMetadata, DocumentStatus, DocumentType, IngestSource,
 )
@@ -518,6 +519,22 @@ class DocumentManager:
         except Exception:
             logger.exception("Error uploading document %s", filename)
             raise
+
+    async def replace_upload(self, document_id: int, file_path: str, filename: str) -> None:
+        """Put a file's new version in the place of what a document holds, under the same id
+        (``modules.rag.ingestion.new_version``). Raises when it cannot be processed, with the
+        document as it was. The caller has checked that the document is this workspace's."""
+        file_type = await asyncio.to_thread(self.processor.detect_file_type, file_path)
+        await put_in_place(self, document_id, NewVersion(
+            local_path=file_path, filename=filename, file_type=file_type, file_size=os.path.getsize(file_path),
+            content_hash=await asyncio.to_thread(self._calculate_file_hash, file_path),
+        ))
+
+    async def holding(self, file_path: str) -> FrozenSet[int]:
+        """This workspace's processed uploads with exactly this file's bytes. When there is one,
+        ``upload_document`` processes nothing and answers with one of them."""
+        content_hash = await asyncio.to_thread(self._calculate_file_hash, file_path)
+        return await asyncio.to_thread(uploads_holding, self.db_config, self.workspace_id, content_hash)
 
     def _receive_upload(self, file_path: str, filename: str, tags: Optional[List[str]], description: str,
                         created_by: str, source_type: Optional[str]) -> Tuple[int, Optional[str], DocumentType]:

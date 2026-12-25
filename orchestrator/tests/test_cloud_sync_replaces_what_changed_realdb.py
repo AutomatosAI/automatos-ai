@@ -1,12 +1,14 @@
 """A cloud drive's sync against Postgres: what it fetches, replaces, keeps and records.
 
-* A changed file's new version takes the place of the copy the sync made before, and that
-  copy goes only once the new one is stored: its row, its stored source and what the
-  Knowledge Graph learned from it. The new one keeps the teams the old one was limited to,
-  and the chats that pinned the old one.
+* A changed file keeps its document: the new version is put in its place under the same id, so a
+  citation in an older chat still opens it, and its teams and pins stay.
+* When the workspace already has the new version's bytes, the file moves to the document that has
+  them, and the copy the sync made before goes: its row, its stored source and what the Knowledge
+  Graph learned from it. The chats that pinned it pin the other.
 * A document somebody uploaded, or one another synced file still uses, is never removed.
 * An unchanged file is not fetched again.
 * A file that fails to process keeps its last good copy, and leaves one failed document at most.
+* A file whose document is being processed by something else waits for the next sync.
 * A listing that failed records a failed job and touches nothing.
 
 The drive, the download and the ingestion are fakes; the rows are real. Each test runs in a
@@ -59,6 +61,7 @@ class _Documents:
     def __init__(self, db, workspace_id):
         self.db, self.workspace_id = db, workspace_id
         self.unreadable: set[bytes] = set()
+        self.replaced: list[int] = []
         self.removed: list[int] = []
         self.sources_removed: list[str] = []
         self.facts_forgotten: list[int] = []
@@ -75,6 +78,25 @@ class _Documents:
         if status == "failed":
             raise RuntimeError("the parser gave up")
         return document.id
+
+    async def holding(self, file_path):
+        rows = self.db.query(Document.id).filter(
+            Document.workspace_id == self.workspace_id, Document.status == "completed",
+            Document.content_hash == _digest(Path(file_path).read_bytes()))
+        return frozenset(row.id for row in rows)
+
+    async def replace_upload(self, document_id, *, file_path, filename):
+        body = Path(file_path).read_bytes()
+        document = self.db.get(Document, document_id)
+        assert document.status == "processing", "claimed before it is replaced"
+        if body in self.unreadable:
+            document.status = "completed" if document.chunk_count else "failed"
+            self.db.commit()
+            raise RuntimeError("the parser gave up")
+        document.filename, document.content_hash, document.status = filename, _digest(body), "completed"
+        document.chunk_count = 2
+        self.db.commit()
+        self.replaced.append(document_id)
 
     def delete_document(self, document_id):
         in_use = self.db.query(CloudDocument).filter(CloudDocument.document_id == document_id).count()
@@ -99,7 +121,7 @@ def _digest(body):
 def _document(db, workspace_id, filename, body, created_by, status="completed"):
     document = Document(
         workspace_id=workspace_id, filename=filename, content_hash=_digest(body), created_by=created_by,
-        status=status, chunk_count=2, team_access=[],
+        status=status, chunk_count=0 if status == "failed" else 2, team_access=[],
     )
     db.add(document)
     db.flush()
@@ -176,19 +198,75 @@ def _tracked(world, file_id):
         CloudDocument.connection_id == world.connection.id, CloudDocument.external_file_id == file_id).one()
 
 
-def test_a_changed_file_takes_the_place_of_its_old_copy(world):
-    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
-    _sync(world)
-    old = _tracked(world, "f1").document_id
+def _change(world, file_id, body, day, name="prices.md"):
+    """A person changes the file in the drive, and the drive is synced."""
+    world.files[file_id] = (name, body, f"2026-03-0{day}T10:00:00Z")
+    return _sync(world)
 
-    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
-    job = _sync(world)
-    new = _tracked(world, "f1").document_id
+
+def test_a_changed_file_keeps_its_document(world):
+    _change(world, "f1", b"old price", 1)
+    document_id = _tracked(world, "f1").document_id
+
+    job = _change(world, "f1", b"new price", 2)
     assert (job.status, job.files_synced) == ("completed", 1)
-    assert new != old and _held(world) == {new: "completed"}
-    assert world.documents.removed == [old]
+    assert _tracked(world, "f1").document_id == document_id and world.documents.replaced == [document_id]
+    assert _held(world) == {document_id: "completed"} and _hash(world, document_id) == _digest(b"new price")
+    assert world.documents.removed == [] and world.documents.facts_forgotten == []
+
+
+def _hash(world, document_id):
+    return world.db.query(Document.content_hash).filter(Document.id == document_id).scalar()
+
+
+def test_a_file_saved_again_without_a_change_is_not_processed_again(world):
+    _change(world, "f1", b"price", 1)
+    document_id = _tracked(world, "f1").document_id
+    later = _document(world.db, world.workspace_id, "prices.md", b"price", "user_1").id  # the same bytes, uploaded
+
+    assert _change(world, "f1", b"price", 2).files_synced == 1
+    assert _tracked(world, "f1").document_id == document_id and set(_held(world)) == {document_id, later}
+    assert world.documents.replaced == [] and world.documents.removed == []
+
+
+def test_a_file_whose_new_bytes_are_an_upload_moves_to_it(world):
+    _change(world, "f1", b"old price", 1)
+    old = _tracked(world, "f1").document_id
+    uploaded = _document(world.db, world.workspace_id, "prices.md", b"new price", "user_1").id
+
+    _change(world, "f1", b"new price", 2)
+    assert _tracked(world, "f1").document_id == uploaded and _held(world) == {uploaded: "completed"}
+    assert world.documents.removed == [old] and world.documents.replaced == []
     assert world.documents.sources_removed == [_source(world.workspace_id, old, "prices.md")]
     assert world.documents.facts_forgotten == [old]
+
+
+@pytest.mark.parametrize("copy_is_listed", ["after", "before"])
+def test_a_copy_of_a_file_made_before_it_changed_keeps_the_old_text(world, copy_is_listed):
+    """Saving a file under another name and then changing it: one sync sees both."""
+    _change(world, "f1", b"old price", 1)
+    now = {"f1": ("prices.md", b"new price", "2026-03-02T10:00:00Z"),
+           "f2": ("prices-old.md", b"old price", "2026-03-02T10:00:00Z")}
+    world.files = now if copy_is_listed == "after" else {key: now[key] for key in ("f2", "f1")}
+    assert _sync(world).files_synced == 2
+    assert _hash(world, _tracked(world, "f1").document_id) == _digest(b"new price")
+    assert _hash(world, _tracked(world, "f2").document_id) == _digest(b"old price")
+
+
+def test_a_document_that_is_being_processed_waits_for_the_next_sync(world):
+    _change(world, "f1", b"old price", 1)
+    document_id = _tracked(world, "f1").document_id
+    world.db.execute(text("UPDATE documents SET status = 'processing' WHERE id = :id"), {"id": document_id})
+    world.db.commit()
+
+    assert _change(world, "f1", b"new price", 2).files_errored == 1
+    row = _tracked(world, "f1")
+    assert (row.document_id, row.sync_status) == (document_id, "error") and "next sync" in row.sync_error
+    assert _held(world) == {document_id: "processing"} and world.documents.replaced == []
+
+    world.db.execute(text("UPDATE documents SET status = 'completed' WHERE id = :id"), {"id": document_id})
+    world.db.commit()
+    assert _sync(world).files_synced == 1 and _hash(world, document_id) == _digest(b"new price")
 
 
 def _limit(world, document_id, teams):
@@ -210,7 +288,7 @@ def test_a_changed_file_stays_with_the_teams_a_person_limited_it_to(world):
 
     world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
     _sync(world)
-    assert _tracked(world, "f1").document_id != old and _teams(world, "f1") == ["finance"]
+    assert _hash(world, old) == _digest(b"new price") and _teams(world, "f1") == ["finance"]
 
 
 def test_a_failed_file_stays_with_its_teams_through_every_retry(world):
@@ -261,16 +339,22 @@ def _pinned(world, chat):
     return [pin["document_id"] for pin in list_pinned(world.db, chat_id=chat, workspace_id=world.workspace_id)]
 
 
-def test_a_chat_that_pinned_a_changed_file_pins_its_new_copy(world, chat):
-    world.files["f1"] = ("prices.md", b"old price", "2026-03-01T10:00:00Z")
-    _sync(world)
-    old = _tracked(world, "f1").document_id
-    _pin(world, chat, old)
+def test_a_chat_that_pinned_a_changed_file_still_pins_it(world, chat):
+    _change(world, "f1", b"old price", 1)
+    document_id = _tracked(world, "f1").document_id
+    _pin(world, chat, document_id)
 
-    world.files["f1"] = ("prices.md", b"new price", "2026-03-02T10:00:00Z")
-    _sync(world)
-    new = _tracked(world, "f1").document_id
-    assert new != old and old not in _held(world) and _pinned(world, chat) == [new]
+    _change(world, "f1", b"new price", 2)
+    assert _tracked(world, "f1").document_id == document_id and _pinned(world, chat) == [document_id]
+
+
+def test_a_chats_pin_moves_with_the_file_to_the_document_that_has_its_bytes(world, chat):
+    _change(world, "f1", b"old price", 1)
+    _pin(world, chat, _tracked(world, "f1").document_id)
+    uploaded = _document(world.db, world.workspace_id, "prices.md", b"new price", "user_1").id
+
+    _change(world, "f1", b"new price", 2)
+    assert _held(world) == {uploaded: "completed"} and _pinned(world, chat) == [uploaded]
 
 
 def test_a_chat_that_already_pins_the_new_copy_has_it_once(world, chat):
@@ -286,20 +370,16 @@ def test_a_chat_that_already_pins_the_new_copy_has_it_once(world, chat):
     assert _held(world) == {uploaded: "completed"} and _pinned(world, chat) == [uploaded]
 
 
-def test_a_pin_follows_a_failed_file_through_a_retry_to_the_copy_that_works(world, chat):
+def test_a_failed_file_keeps_its_document_and_its_pin_until_it_works(world, chat):
     world.documents.unreadable.add(b"broken")
-    world.files["f1"] = ("notes.md", b"broken", "2026-03-01T10:00:00Z")
+    _change(world, "f1", b"broken", 1)
+    document_id = _tracked(world, "f1").document_id
+    _pin(world, chat, document_id)
     _sync(world)
-    first = _tracked(world, "f1").document_id
-    _pin(world, chat, first)
-    _sync(world)
-    second = _tracked(world, "f1").document_id
-    assert second != first and _pinned(world, chat) == [second]
+    assert _held(world) == {document_id: "failed"} and _pinned(world, chat) == [document_id]
 
-    world.files["f1"] = ("notes.md", b"mended", "2026-03-02T10:00:00Z")
-    _sync(world)
-    assert _held(world) == {_tracked(world, "f1").document_id: "completed"}
-    assert _pinned(world, chat) == [_tracked(world, "f1").document_id]
+    _change(world, "f1", b"mended", 2)
+    assert _held(world) == {document_id: "completed"} and _pinned(world, chat) == [document_id]
 
 
 def test_a_pinned_document_that_stays_keeps_its_pin(world, chat):
@@ -379,8 +459,7 @@ def test_a_new_file_that_fails_on_every_sync_leaves_one_failed_document(world):
     _sync(world)
     row = _tracked(world, "f1")
     assert row.sync_status == "error" and _held(world) == {row.document_id: "failed"}
-    [first] = world.documents.removed
-    assert world.documents.sources_removed == [_source(world.workspace_id, first, "notes.md")]
+    assert world.documents.removed == []
 
 
 def test_a_failed_listing_is_a_failed_sync_and_touches_nothing(world):
