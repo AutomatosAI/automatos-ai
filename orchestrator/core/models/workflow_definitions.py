@@ -66,6 +66,32 @@ class WorkflowVersion(Base):
     note = Column(Text, nullable=True)
     saved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     saved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # Who wrote the draft that it came from, and who said that it may run. Only a version that changes something outside needs it.
+    written_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class WorkflowStandingRule(Base):
+    """An admin's yes, given ahead, to one check with the inputs it lists, until a day. Turned off, it stays as the record of it."""
+
+    __tablename__ = "workflow_standing_rules"
+
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(NAME_MAX), nullable=False)
+    check_name = Column(Text, nullable=False)
+    only_for = Column(JSONB, nullable=False)
+    reason = Column(Text, nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=False)
+    turned_on_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    turned_on_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    turned_off_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    turned_off_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("uq_workflow_standing_rules_on", "workspace_id", "name", unique=True, postgresql_where=text("turned_off_at IS NULL")),
+    )
 
 
 class WorkflowDraft(Base):

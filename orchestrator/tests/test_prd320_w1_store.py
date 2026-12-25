@@ -12,7 +12,8 @@ from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 
 from core.database.base import Base
-from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion
+from core.models.person_groups import PersonGroups
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowStandingRule, WorkflowVersion
 from services.workflow_engine import start, store
 from services.workflow_engine.format import BadWorkflow
 from tests.helpers_prd320 import FACTS, flow
@@ -119,8 +120,9 @@ def test_a_moved_workflow_does_not_take_the_name_of_one_that_is_here(world, db):
 
 # --- the migration ----------------------------------------------------------------------------------------------------------
 
-REVISION, PARENT = "prd320_w1_workflows_20261225", "prd317_prompt_version_aim_20261223"
-MODELS = (WorkflowDefinition, WorkflowVersion, WorkflowRun)
+PARENT = "prd317_prompt_version_aim_20261223"
+REVISIONS = ("prd320_w1_workflows_20261225", "prd320_w2_workflow_drafts_20261225", "prd320_w3_approvals_20261225")  # in their order
+MODELS = (WorkflowDefinition, WorkflowVersion, WorkflowRun, WorkflowDraft, WorkflowStandingRule, PersonGroups)
 TABLES = [model.__tablename__ for model in MODELS]
 _SNAPSHOT = (
     "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
@@ -132,9 +134,9 @@ _SNAPSHOT = (
 )
 
 
-def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{REVISION}.py"
-    spec = importlib.util.spec_from_file_location(REVISION, path)
+def _migration(revision):
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{revision}.py"
+    spec = importlib.util.spec_from_file_location(revision, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -155,15 +157,22 @@ def empty(db):
 
 def _run(conn, step="upgrade"):
     with Operations.context(MigrationContext.configure(conn)):
-        getattr(_migration(), step)()
+        for revision in REVISIONS if step == "upgrade" else REVISIONS[::-1]:
+            getattr(_migration(revision), step)()
 
 
 def _schema(conn):
     return [sorted(tuple(map(str, row)) for row in conn.execute(sa.text(sql), {"t": TABLES})) for sql in _SNAPSHOT]
 
 
-def test_the_migration_builds_what_the_models_say(empty):
-    assert (_migration().revision, _migration().down_revision) == (REVISION, PARENT) and _parents(_revisions()[REVISION])
+def test_the_migrations_are_one_after_another_and_end_in_the_one_head():
+    revisions = _revisions()
+    assert [_migration(one).revision for one in REVISIONS] == list(REVISIONS)
+    assert [_parents(revisions[one]) for one in REVISIONS] == [[PARENT], *([one] for one in REVISIONS[:-1])]
+    assert set(revisions) - {parent for down in revisions.values() for parent in _parents(down)} == {REVISIONS[-1]}
+
+
+def test_the_migrations_build_what_the_models_say(empty):
     Base.metadata.create_all(empty, tables=[model.__table__ for model in MODELS], checkfirst=False)
     by_model = _schema(empty)
     _run(empty)

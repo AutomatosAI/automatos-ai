@@ -38,6 +38,12 @@ export function systemRoleOf(session: EnterpriseSession | null): SystemRole {
   return session?.who?.person.system_role ?? 'user'
 }
 
+/** Whether the person is an owner or admin of the workspace this tab works in. */
+export function isWorkspaceAdmin(session: EnterpriseSession | null): boolean {
+  const here = session?.who?.workspaces.find((one) => one.id === session.workspaceId)
+  return here?.role === 'owner' || here?.role === 'admin'
+}
+
 export function isInstallAdmin(role: SystemRole): boolean {
   return role === 'admin' || role === 'super_admin'
 }

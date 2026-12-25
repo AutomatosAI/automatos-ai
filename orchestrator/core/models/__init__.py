@@ -127,6 +127,7 @@ from .chat_turn_keys import ChatTurnKey  # noqa: F401  # PRD-274 W1: a key's cha
 from .jobs import Job, JobSchedule  # noqa: F401  # PRD-276: the durable job queue, its schedules' cursors
 from .products import Product, ProductWorkspaceSpend  # noqa: F401  # PRD-274 W5: a product, and the workspaces it runs for its customers
 from .user_identities import UserIdentity  # noqa: F401  # PRD-277 W2: a person's (issuer, subject) sign-in link
+from .person_groups import PersonGroups  # noqa: F401  # PRD-320 W3: the groups a person's last sign-in had them in
 from .auth_sessions import AuthSession  # noqa: F401  # PRD-277 W3: the sessions Automatos issues after sign-in
 from .oidc_pending_sign_ins import OidcPendingSignIn  # noqa: F401  # PRD-277 W4: sign-ins started, not finished
 from .rooms import ChatMember, WorkspaceRoomKindCrew  # noqa: F401  # PRD-289 W1: room members; PRD-297 W3: room kind crews

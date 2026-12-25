@@ -1,5 +1,5 @@
 {
-  "route_count": 1245,
+  "route_count": 1246,
   "routes": [
     {
       "method": "GET",
@@ -4896,6 +4896,10 @@
     {
       "method": "DELETE",
       "path": "/api/workspaces/{workspace_id}/skills/{skill_id}/owned"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/team/groups"
     },
     {
       "method": "GET",

@@ -1,10 +1,8 @@
 """PRD-320 US-201 and US-206: a proposed file is a draft until a person saves it, and a small edit changes one value and no other letter."""
 from __future__ import annotations
 
-import importlib.util
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -213,43 +211,3 @@ def test_what_the_picture_does_not_offer_is_not_changed():
         change(ODD, ("steps", 1, "title"), "Short")
     with pytest.raises(WrongType):
         change(ODD, ("title",), 3)
-
-
-# --- the migration ------------------------------------------------------------------------------------------------------------------------
-
-def test_the_migration_is_the_one_head_and_builds_what_the_model_says(db):
-    from alembic.operations import Operations
-    from alembic.runtime.migration import MigrationContext
-
-    from core.database.base import Base
-    from tests.test_prd277_w4_migration import _parents, _revisions
-    from tests.test_prd320_w1_store import _SNAPSHOT
-
-    name = "prd320_w2_workflow_drafts_20261225"
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{name}.py")
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    revisions = _revisions()
-    assert set(revisions) - {parent for down in revisions.values() for parent in _parents(down)} == {migration.revision}
-
-    conn = db.connection()
-    schema = f"prd320_{uuid.uuid4().hex[:12]}"
-    conn.execute(sa.text(f"CREATE SCHEMA {schema}"))
-    conn.execute(sa.text(f"SET LOCAL search_path TO {schema}"))
-    for table, kind in (("workspaces", "UUID"), ("users", "INTEGER"), ("workflow_definitions", "UUID")):
-        conn.execute(sa.text(f"CREATE TABLE {table} (id {kind} PRIMARY KEY)"))
-
-    def built():
-        return [sorted(tuple(map(str, row)) for row in conn.execute(sa.text(sql), {"t": ["workflow_drafts"]})) for sql in _SNAPSHOT]
-    try:
-        Base.metadata.create_all(conn, tables=[WorkflowDraft.__table__], checkfirst=False)
-        by_model = built()
-        with Operations.context(MigrationContext.configure(conn)):
-            migration.upgrade()
-            assert built() == by_model and all(by_model)
-            migration.downgrade()
-            assert built() == [[], [], []]
-            migration.upgrade()
-        assert built() == by_model
-    finally:
-        db.rollback()

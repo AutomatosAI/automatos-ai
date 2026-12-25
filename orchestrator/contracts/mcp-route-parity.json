@@ -847,6 +847,7 @@
     {"match": "GET /api/workspaces/{workspace_id}/team/members", "action": "platform_list_members"},
     {"match": "DELETE /api/workspaces/{workspace_id}/team/members/{member_id}", "action": "platform_remove_member"},
     {"match": "PATCH /api/workspaces/{workspace_id}/team/members/{member_id}/role", "reason": "platform-admin"},
+    {"match": "GET /api/workspaces/{workspace_id}/team/groups", "reason": "a-person-only"},
     {"match": "GET /api/workspaces/{workspace_id}/team/waiting", "reason": "platform-admin"},
     {"match": "POST /api/workspaces/{workspace_id}/team/waiting/{user_id}", "reason": "platform-admin"},
     {"match": "GET /exports/{file_path:path}", "reason": "plumbing"},

@@ -152,6 +152,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-277 US-504 -- the Team page's people waiting for a workspace
     # (/api/workspaces/{workspace_id}/team/waiting): an install admin lists them and places one.
     RouterSpec("api.team_waiting"),
+    # PRD-320 US-301 -- the groups of the workspace's people, for its admins (/api/workspaces/{workspace_id}/team/groups).
+    RouterSpec("api.team_groups"),
     # PRD-266 W2 Push -- the operator's Expo answer (/api/v1/mobile/push-consent, local only)
     # and the workspace's question redaction (/api/v1/mobile/push-settings).
     RouterSpec("api.mobile_push"),
