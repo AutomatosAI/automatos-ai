@@ -48,16 +48,18 @@ function DraftCard({ draft }: { draft: Draft }) {
 
 /** What a run with these facts is about, as the server says it. Nothing while a fact that it names is not known. */
 function aboutOf({ picture: { head } }: Workflow, facts: Record<string, unknown>): string | null {
-  const parts = head.about.map((part) => ('fact' in part ? facts[part.fact as string] : part.text))
+  const byLabel = Object.fromEntries(head.facts.map(({ name, label }) => [label, facts[name]]))
+  const parts = head.about.map((part) => (part.fact ? byLabel[part.fact] : part.text))
   return parts.every((part) => ['string', 'number'].includes(typeof part)) ? parts.join('') : null
 }
 
-/** The runs that this form may have started, or that someone else did: each open one, and those about the same thing. */
+/** The runs that this form may have started, or that someone else did: each open one, and the ended ones about the same thing. */
 function useRunsBefore(workflow: Workflow, facts: Record<string, unknown>): WorkflowRunRow[] | undefined {
   const [open, ended] = [useWorkflowRuns('open', workflow.id), useWorkflowRuns('ended', workflow.id)]
   const about = aboutOf(workflow, facts)
   if (open.isLoading || ended.isLoading) return undefined
-  return [...(open.data?.runs ?? []), ...(ended.data?.runs ?? []).filter((run) => run.about === about)]
+  const over = ended.data?.runs ?? []  // the latest first
+  return [...(open.data?.runs ?? []), ...(about === null ? over.slice(0, 1) : over.filter((run) => run.about === about))]
 }
 
 function Before({ runs, onAgain }: { runs: WorkflowRunRow[]; onAgain?: () => void }) {

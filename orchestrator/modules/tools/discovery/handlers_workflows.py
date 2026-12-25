@@ -125,16 +125,17 @@ async def _write(db: Session, workspace_id: UUID, params: Params) -> Answer:
         text = _edited(text, params.get("edits"))
     note = str(params.get("note") or "").strip()[:MOST_NOTE] or None
     made = drafts.make(db, workspace_id, text, made_for=person, by_auto=True, note=note, **about)
-    is_new = made.definition_id is None
-    # The comparison reads no database, and it can take a moment, so other turns go on meanwhile.
-    shown = await asyncio.to_thread(compare, *views.before_and_after(db, made), SPECS)
+    draft_id, is_new, both = str(made.id), made.definition_id is None, views.before_and_after(db, made)
+    # The comparison can take a moment, so other turns go on meanwhile. The commit is first: a lock that is held here would hold
+    # up the next draft on this same event loop, and then nothing could go on to let go of it.
     db.commit()
+    shown = await asyncio.to_thread(compare, *both, SPECS)
     return {
-        "draft": str(made.id), "warnings": shown["warnings"],
+        "draft": draft_id, "warnings": shown["warnings"],
         "changes": "It is a new workflow" if is_new else [_in_a_line(one) for one in shown["changes"]] or "Only comments or the layout of the file",
         "note": ("Nothing is saved yet. The card under your reply shows this, and the person saves it there. " + (
             "Say each warning plainly." if shown["warnings"] else "Say in a few words what will be different.")),
-        "frontend_data": {CARD_KEY: {"kind": DRAFT, "id": str(made.id)}},
+        "frontend_data": {CARD_KEY: {"kind": DRAFT, "id": draft_id}},
     }
 
 

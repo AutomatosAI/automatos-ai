@@ -7,13 +7,16 @@ import re
 import uuid
 
 import pytest
+from sqlalchemy import text
 
 from consumers.chatbot.turn_parts import action_answer
 from core.models.workflow_definitions import WorkflowRun
 from modules.tools.discovery.action_registry import get_action_registry
+from modules.tools.discovery import handlers_workflows
 from modules.tools.discovery.handlers_workflows import MOST_CHARACTERS, WORKFLOW_HANDLERS
 from modules.tools.execution.workflow_card import card_part, workflow_card
 from services.workflow_engine import drafts, store
+from services.workflow_engine.compare import compare
 from services.workflow_engine.guide import guide
 from tests.helpers_prd320 import flow
 
@@ -102,6 +105,20 @@ def test_a_new_workflow_that_nobody_approves_says_so(world, db, ask):
     alone = flow('  - {id: merge, title: Merge it, check: test.merge, with: {repo: "${repo}", number: "${pull}"}, without_approval: true}\n')
     said = ask("draft_workflow", file=alone, note="New")
     assert said["warnings"] == ["“Merge it” changes something outside, and nobody has to approve it"] and "than before" not in said["note"]
+
+
+def test_nothing_is_locked_while_two_versions_are_compared(world, db, saved, ask, monkeypatch):
+    """A second draft on the same event loop would wait for the lock, and the first could never go on to let go of it."""
+    first = ask("draft_workflow", workflow="live", edits=[{"old": "count: 2", "new": "count: 3"}])["draft"]
+    seen = []
+
+    def compared(*both):
+        with world.sessions() as other:
+            other.execute(text("SELECT state FROM workflow_drafts WHERE workspace_id = :ws FOR UPDATE NOWAIT"), {"ws": world.id})
+            seen.append(drafts.draft(other, world.id, uuid.UUID(first)).state)
+        return compare(*both)
+    monkeypatch.setattr(handlers_workflows, "compare", compared)
+    assert ask("draft_workflow", draft=first, edits=[{"old": "count: 3", "new": "count: 4"}])["success"] and seen == ["replaced"]
 
 
 def test_a_new_workflow_is_a_whole_file_and_a_fence_round_it_is_taken_off(world, db, ask):

@@ -182,11 +182,11 @@ def test_something_to_wait_for_that_became_something_else_is_said(old, new):
 def test_a_check_that_looks_at_something_else_is_said():
     assert of(changed(("number: 12", "number: 99")))["warnings"] == ["“Wait for its tests” looks at something else than before"]
     other = changed((CHECK, "    wait: {for: 1s}\n"), ('"${tests.commit}"', "main"))
-    assert set(of(other)["warnings"]) == {*both("no longer waits for “Wait for its tests”"), "“Merge it” no longer uses what “Wait for its tests” found"}
+    assert set(of(other)["warnings"]) == {*both("no longer waits for “Wait for its tests”"), "“Merge it” no longer uses what “Wait for its tests” found for its commit"}
 
 
 def test_a_change_that_uses_something_else_than_what_was_tested_is_said():
-    assert of(changed(('"${tests.commit}"', "main")))["warnings"] == ["“Merge it” no longer uses what “Wait for its tests” found"]
+    assert of(changed(('"${tests.commit}"', "main")))["warnings"] == ["“Merge it” no longer uses what “Wait for its tests” found for its commit"]
 
 
 @pytest.mark.parametrize("step", [
@@ -215,6 +215,75 @@ def test_a_change_under_the_id_of_another_step_is_still_compared():
 ])
 def test_an_approval_that_no_outside_change_rests_on_is_compared_too(new, said):
     assert of(new, SIGN_OFF)["warnings"] == [said]
+
+
+WORK = flow("""  - {id: qa, title: Test it, people: [role:editor], does: Test it.}
+  - {id: agree, title: Agree to it, after: [qa], approval: [{from: [role:admin]}]}
+  - {id: send, title: Send it, after: [agree], agent: Writer, does: Send it.}
+  - {id: tell, title: Tell them, after: [send], tell: [role:viewer], says: Sent}
+""")
+
+
+@pytest.mark.parametrize("swaps, said", [
+    ([("title: Send it, after: [agree]", "title: Send it, after: [qa]")], ["“Send it” no longer waits for “Agree to it”"]),
+    ([("title: Send it, after: [agree]", "title: Send it")], ["“Send it” no longer waits for “Test it”", "“Send it” no longer waits for “Agree to it”"]),
+    ([("after: [qa], approval", "after: [send], approval"), ("title: Send it, after: [agree]", "title: Send it, after: [qa]")],
+     ["“Send it” no longer waits for “Agree to it”"]),
+    ([("  - {id: qa, title: Test it, people: [role:editor], does: Test it.}\n", ""), ("after: [qa], ", "")], ["“Send it” no longer waits for “Test it”"]),
+    ([("after: [send], tell", "after: [qa], tell")], ["“Tell them” no longer waits for “Agree to it”"]),
+])
+def test_work_that_no_longer_waits_for_its_sign_off_is_said(swaps, said):
+    new = WORK
+    for old, now in swaps:
+        assert old in new
+        new = new.replace(old, now)
+    assert of(new, WORK)["warnings"] == said
+
+
+def test_a_last_check_that_became_another_is_said():
+    old = flow('  - {id: live, title: See that it is live, check: pull.read, with: {repo: "${repo}", number: 1}, expect: {fact: tests, in: [passed]}}\n')
+    assert of(old.replace("check: pull.read", "agent: Writer, does: Look").replace(', with: {repo: "${repo}", number: 1}, expect: {fact: tests, in: [passed]}', ""), old)[
+        "warnings"] == ["“See that it is live” no longer checks what “See that it is live” did"]
+
+
+def test_a_change_to_something_else_than_the_run_is_about_is_said():
+    assert of(changed(('with: {repo: "${repo}", commit', 'with: {repo: other, commit')))["warnings"] == [
+        "“Merge it” no longer uses the repo that the run was started with for its repo"]
+
+
+SWAPPED = """  - {id: owners, title: Owners agree, approval: [{from: [role:owner], count: 2}]}
+  - {id: reader, title: A reader agrees, approval: [{from: [role:viewer]}]}
+  - {id: one, title: Merge prod, after: [owners], %s}
+  - {id: two, title: Merge docs, after: [reader], %s}
+"""
+CLOSES = ["check: pull.close, with: {repo: prod}", "check: pull.close, with: {repo: docs}"]
+DOES = ["people: [role:editor], does: Switch prod on, changes: true", "people: [role:editor], does: Switch the docs on, changes: true"]
+
+
+@pytest.mark.parametrize("prod, docs", [CLOSES, DOES])
+def test_two_changes_that_trade_their_ids_are_compared_with_what_they_were(prod, docs):
+    old = flow(SWAPPED % (prod, docs))
+    new = flow((SWAPPED % (docs, prod)).replace("Merge prod", "X").replace("Merge docs", "Merge prod").replace("X", "Merge docs"))
+    assert any("“Merge prod”" in said and "no longer needs 2 different owners" in said for said in of(new, old)["warnings"]), of(new, old)["warnings"]
+
+
+def test_an_input_that_no_longer_comes_from_the_same_place_is_said():
+    old = flow("""  - {id: read, title: Read it, agent: Writer, does: Read, gives: {commit: text, into: text}}
+  - {id: agree, title: Agree, after: [read], approval: [{from: [role:admin]}]}
+  - {id: merge, title: Merge it, after: [agree], check: pull.merge, with: {repo: "${read.into}", commit: "${read.commit}"}}
+""")
+    for now in ("abc123", '"${read.into}"'):
+        assert of(old.replace('"${read.commit}"', now), old)["warnings"] == ["“Merge it” no longer uses what “Read it” found for its commit"]
+
+
+def test_work_under_the_id_of_another_step_still_needs_its_approval():
+    old = flow("""  - {id: look, title: Look, agent: Writer, does: Look}
+  - {id: agree, title: Agree, after: [look], approval: [{from: [role:admin]}]}
+  - {id: switch, title: Switch it on, after: [agree], people: [role:editor], does: Switch it on.}
+""")
+    new = flow("  - {id: look, title: Switch it on, people: [role:editor], does: Switch it on.}\n")
+    assert of(new, old)["warnings"] == [
+        "This workflow no longer needs an owner or admin, other than the person who started the run, to say yes"]
 
 
 def test_a_change_that_went_with_its_approval_is_nothing_to_warn_about():
@@ -347,6 +416,16 @@ def test_a_file_made_to_be_slow_in_another_way_is_answered_soon():
     old, new = head + steps + end.format("a39", rule), head + steps + end.format("a38", rule)
     began = time.monotonic()
     assert of(new, old)["warnings"] and time.monotonic() - began < 5
+
+
+def test_a_rule_with_many_words_is_answered_soon():
+    many = ", ".join(f"w{number}" for number in range(4000))
+    rules = "".join(f"  - {{id: s{number}, title: S {number}, after: [read], when: {{fact: read.kind, in: [x{number}]}}, agent: Writer, does: Go}}\n" for number in range(20))
+    text = flow(f"  - {{id: read, title: Read, agent: Writer, does: Read, gives: {{kind: text}}}}\n{rules}"
+                f"  - {{id: last, title: Last, after: [read], when: {{fact: read.kind, in: [{many}]}}, agent: Writer, does: Go}}\n")
+    parsed, began = body(text), time.monotonic()
+    follow(parsed, CHECKS, {})
+    assert time.monotonic() - began < 1
 
 
 def test_an_approval_that_asks_for_a_crowd_is_refused():

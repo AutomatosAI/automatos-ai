@@ -11,7 +11,7 @@ import type { Draft } from '@/types/workflows'
 import { WorkflowChatCard } from '../chat-card'
 import { typedOf, read } from '../fact-form'
 import { WorkflowsTab } from '../workflows-tab'
-import { DRAFT, ROW, show, WORKFLOW } from './stand-ins'
+import { DRAFT, PICTURE, ROW, show, WORKFLOW } from './stand-ins'
 
 const PATH = '/api/workflow-definitions/path'
 let answers: Record<string, unknown>
@@ -195,6 +195,15 @@ describe('the card in chat', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start another' }))
     expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy()
+  })
+
+  it('knows a fact by its name, which is not always what the picture calls it', async () => {
+    const [repo, pull] = PICTURE.head.facts
+    const picture = { ...PICTURE, head: { ...PICTURE.head, about: [{ fact: 'pull number' }], facts: [repo, { ...pull, name: 'pull-number', label: 'pull number' }] } }
+    answers['/api/workflow-definitions/flow-1'] = { ...WORKFLOW, picture }
+    answers['/api/workflow-runs?state=ended&workflow=flow-1'] = { runs: [{ ...ROW, about: '13', ended_at: '2026-12-25T03:00:00Z' }, { ...ROW, about: '12', ended_at: '2026-12-25T02:00:00Z' }] }
+    show(<WorkflowChatCard card={{ kind: 'start', id: 'flow-1', facts: { 'pull-number': 12 } }} />)
+    expect((await screen.findByRole('list', { name: 'Started before' })).textContent).toBe('Ended for 12. Look at it')
   })
 
   it('does not stop at an ended run about something else', async () => {

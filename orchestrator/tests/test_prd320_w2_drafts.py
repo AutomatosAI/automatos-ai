@@ -125,6 +125,17 @@ def test_drafts_that_nobody_touched_or_that_were_closed_go_after_a_while(world, 
     assert {one for one, in db.query(WorkflowDraft.id).filter(WorkflowDraft.workspace_id == world.id)} == keep and len(ids) == 4
 
 
+def test_a_draft_that_is_older_than_that_can_still_be_changed(world, saved):
+    """The app's own sessions write nothing by themselves before a query."""
+    with world.sessions(autoflush=False) as db:
+        first = by_auto(world, db, ONE.replace("1h", "3h"), definition_id=saved)
+        first.created_at = datetime.now(timezone.utc) - timedelta(days=99)
+        db.commit()
+        second = by_auto(world, db, ONE.replace("1h", "4h"), replaces=first.id)
+        db.commit()
+        assert (drafts.draft(db, world.id, first.id).state, first.replaced_by) == ("replaced", second.id)
+
+
 def test_a_list_of_drafts_does_not_read_their_files(world, db, saved):
     by_auto(world, db, TWO, definition_id=saved)
     db.commit()

@@ -65,6 +65,7 @@ def make(
     if before is not None:
         _close(before, DRAFT_REPLACED)
         before.replaced_by = draft.id
+        db.flush()  # else the clean-up would still see it as open since it was made
     _tidy(db, workspace_id)
     db.flush()
     return draft

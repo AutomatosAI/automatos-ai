@@ -188,8 +188,9 @@ class _Run:
         step, entry = self.moving.step(one), self.moving.entry(one)
         if "approval" in step or "wait" in step:
             return []
-        if "tell" in step and entry.get("gave") == {"told": 0}:
-            return [{"label": "told", "value": f"nobody. There is no one here that this means: {words.listed([words.all_of(source) for source in step['tell']])}"}]
+        if entry.get("missed"):
+            nobody = words.listed([words.all_of(source) for source in entry["missed"]])
+            return [{"label": "told", "value": entry["gave"]["told"] or "nobody"}, {"label": "no one here is", "value": nobody}]
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
         return [{"label": words.plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
 

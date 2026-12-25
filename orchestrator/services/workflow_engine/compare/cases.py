@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import cached_property
 from typing import Any, Callable, Collection, Dict, Iterator, List, Mapping, Optional, Set, Tuple
 
 from services.workflow_engine.format import Graph, kinds, rules
@@ -18,7 +19,8 @@ _SORTS = {kinds.YES_NO: "yes/no", kinds.NUMBER: "number", kinds.TIME: "time"}
 
 @dataclass
 class Question:
-    """Something that a rule looks at, and the values that are worth trying: one on each side of every line a rule draws."""
+    """Something that a rule looks at, and the values that are worth trying: one on each side of every line a rule draws.
+    They are worked out once, so every rule has to be read before."""
 
     path: str
     kind: Any
@@ -28,7 +30,7 @@ class Question:
     def key(self) -> str:
         return key_of(self.path, self.kind)
 
-    @property
+    @cached_property
     def values(self) -> List[Any]:
         if self.kind == kinds.YES_NO:
             return [True, False]
@@ -47,7 +49,7 @@ def key_of(path: str, kind: Any) -> str:
 
 
 def _different(values: List[Any]) -> List[Any]:
-    return [one for number, one in enumerate(values) if not any(type(one) is type(other) and one == other for other in values[:number])]
+    return list({(type(one), one): one for one in values}.values())
 
 
 def _around(named: List[Any], *, timed: bool) -> List[Any]:

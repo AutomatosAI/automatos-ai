@@ -5,7 +5,7 @@ outside is compared in every case that its rules can tell apart: who has to appr
 happens where it did not before. An approval that no such change rests on is compared by itself.
 
 A step's id is only its name, and a file may give it to another step. So a step is held to be the one that was there only as far
-as it is of the same kind and does the same."""
+as it is of the same kind and does the same. Where another step was more like it, it is compared with both."""
 from __future__ import annotations
 
 from functools import partial
@@ -27,6 +27,7 @@ from services.workflow_engine.picture.say import Say
 
 GATES = ("wait", "check", "people")
 ACTS = ("agent", "people", "check")
+WORK = ("agent", "people", "tell")
 WHOLE = "This workflow"
 Look = Callable[[FrozenSet[str], FrozenSet[str]], Iterable[str]]
 NOBODY = "{} changes something outside, and nobody has to approve it"
@@ -45,10 +46,11 @@ class Two(NamedTuple):
 def warnings(old: Paths, new: Paths) -> List[str]:
     two = Two(old, new, Say(old.body, old.catalogue), Say(new.body, new.catalogue))
     made = _changes_of(new)
-    twins = {one: _twin(two, one) for one in made}
-    most = config.WORKFLOW_COMPARE_CASES // (len(made) + 1)
-    said = [warning for one in made for warning in _of_change(two, one, twins[one], most)]
-    said += _of_the_other_approvals(two, twins, most)
+    twins = [(one, twin) for one in made for twin in _twins(two, one, _changes_of(old)) or [None]]
+    most = config.WORKFLOW_COMPARE_CASES // (len(twins) + 1)
+    said = [warning for one, twin in twins for warning in _of_change(two, one, twin, most)]
+    said += _of_the_other_approvals(two, {twin for _, twin in twins if twin is not None}, most)
+    said += _work_that_waits_for_less(two, list(said))
     said += [warning for one in new.graph.order for warning in _of_step(two, one)]
     said += _no_longer_a_change(two)
     return list(dict.fromkeys(said))
@@ -142,16 +144,25 @@ def _cases(two: Two, questions: Dict[str, Question], most: int) -> Optional[Iter
     return every(questions, max(most // max(pairs // 4, 1), 1))
 
 
-def _twin(two: Two, one: str) -> Optional[str]:
-    """The step that made this change before: the same step, or else one that did the same thing, or else, for people, a step of
-    theirs that is not there any more."""
+def _twins(two: Two, one: str, among: List[str]) -> List[str]:
+    """The steps that did this before: the one with this id, and the one that was the most like it if that was another. A
+    person's step that is like none of them may stand in for one that is not there any more."""
     old, step = two.old.graph.steps, two.new.graph.steps[one]
-    before = _changes_of(two.old)
-    if one in before and old[one].get("check") == step.get("check"):
-        return one
-    if "check" in step:
-        return next((other for other in before if old[other].get("check") == step["check"]), None)
-    return next((other for other in before if "people" in old[other] and not two.new.graph.steps.get(other, {}).get("changes")), None)
+    alike = {other: _alike(old[other], step) for other in among if kind_of(old[other]) == kind_of(step) and old[other].get("check") == step.get("check")}
+    same = [one] if one in alike else []
+    if not alike:
+        return []
+    most = max(alike, key=lambda other: alike[other])
+    if alike[most] > (alike[one] if same else 0) or "check" in step and not same:
+        return [*same, most]
+    return same or [other for other in alike if not changes(two.new.graph.steps.get(other, {}), two.new.catalogue)][:1]
+
+
+def _alike(was: Step, now: Step) -> int:
+    """How many of the things that say what a step does are the same in both."""
+    given, gives_now = was.get("with", {}), now.get("with", {})
+    return sum(word in was and was[word] == now.get(word) for word in ("title", "does")) + sum(
+        name in given and given[name] == value for name, value in gives_now.items())
 
 
 def _missing(two: Two, one: str, twin: str, ran: FrozenSet[str], ran_before: FrozenSet[str]) -> Iterator[str]:
@@ -215,9 +226,9 @@ def _plain(text: str) -> str:
 
 # --- the approvals that no change outside rests on ------------------------------------------------------------------------------
 
-def _of_the_other_approvals(two: Two, twins: Dict[str, Optional[str]], most: int) -> Iterator[str]:
+def _of_the_other_approvals(two: Two, twins: Set[str], most: int) -> Iterator[str]:
     """An agent or a person may do the real work after an approval, and the file does not say that it is a change."""
-    compared = {before for twin in twins.values() if twin is not None for before in two.old.graph.before(twin)}
+    compared = {before for twin in twins for before in two.old.graph.before(twin)}
     old = [one for one in _approvals(two.old, two.old.graph.order) if one not in compared and not _went_with_its_work(two, one)]
     if not old:
         return
@@ -243,12 +254,43 @@ def _lost(two: Two, old: List[str], new: List[str], ran: FrozenSet[str], ran_bef
     yield from _count_longer(two, matched)
 
 
+def _work_that_waits_for_less(two: Two, said: List[str]) -> Iterator[str]:
+    """The file does not say that an agent's or a person's work is a change, so what came before it is compared by itself. Only
+    the first piece of work after an approval or a gate is named: the rest comes after that. Nor is it named for one that a
+    change was ``said`` not to wait for either."""
+    named: Dict[str, Set[str]] = {}
+    worked = [one for one in two.old.graph.order if _is_work(two.old, one)]
+    pairs = [(one, twin) for one in two.new.graph.order if _is_work(two.new, one) for twin in _twins(two, one, worked)]
+    for one, twin in sorted(pairs, key=lambda pair: worked.index(pair[1])):
+        before = two.old.graph.before(twin)
+        for gate in _no_longer_before(two, one, twin):
+            less = f"no longer waits for {_plain(two.say_old.title(gate))}"
+            if not named.setdefault(gate, set()) & before and not any(less in warning for warning in said):
+                named[gate].add(twin)
+                yield f"{two.say_new.title(one)} {less}"
+
+
+def _no_longer_before(two: Two, one: str, twin: str) -> Iterator[str]:
+    old, new, still = two.old.graph, two.new.graph.steps, two.new.graph.before(one)
+    for gate in (gate for gate in old.order if gate in old.before(twin)):
+        if "approval" in old.steps[gate]:
+            if gate in new and gate not in still:  # one that is gone is compared with the others
+                yield gate
+        elif _is_a_gate(two.old, gate) and not (gate in still and _is_the_same(two, gate)):
+            yield gate
+
+
+def _is_work(paths: Paths, one: str) -> bool:
+    step = paths.graph.steps[one]
+    return kind_of(step) in WORK and not changes(step, paths.catalogue)
+
+
 def _went_with_its_work(two: Two, approval: str) -> bool:
     """Whether all that came after it is gone too, with nothing new that could be the same work."""
     old, new = two.old.graph, two.new.graph.steps
     after = [one for one in old.order if approval in old.before(one)]
     return bool(after) and approval not in new and not any(one in new for one in after) and not any(
-        kind_of(step) in ACTS for one, step in new.items() if one not in old.steps)
+        kind_of(step) in ACTS and any(old.steps.get(one, {}).get(word) != step.get(word) for word in ("check", "with", "does")) for one, step in new.items())
 
 
 # --- what a step itself asks for ----------------------------------------------------------------------------------------------
@@ -256,7 +298,11 @@ def _went_with_its_work(two: Two, approval: str) -> bool:
 def _of_step(two: Two, one: str) -> Iterator[str]:
     """A step that is in both versions."""
     was, now = two.old.graph.steps.get(one), two.new.graph.steps[one]
-    if was is None or not _is_the_same(two, one):
+    if was is None:
+        return
+    if not _is_the_same(two, one):
+        if "check" in was and any(word in was for word in ("until", "expect")) and not any(one in two.old.graph.before(other) for other in two.old.graph.order):
+            yield f"{two.say_new.title(one)} no longer checks what {two.say_old.title(one)} did"
         return
     title = two.say_new.title(one)
     if now.get("may_fail") and not was.get("may_fail"):
@@ -280,9 +326,11 @@ def _with_something_else(two: Two, one: str) -> Iterator[str]:
         if was != now and any(one in two.new.graph.before(other) for other in two.new.graph.order):
             yield f"{title} looks at something else than before"
         return
-    used, uses = ({name.split(".")[0] for _, name in references(given)} for given in (was, now))
-    for gone in (step for step in two.old.graph.order if step in used - uses):
-        yield f"{title} no longer uses what {two.say_old.title(gone)} found"
+    uses = set(references(now))
+    for path, name in (used for used in references(was) if used not in uses):
+        found_by = name.split(".")[0]
+        what = f"what {two.say_old.title(found_by)} found" if found_by in two.old.graph.steps else f"the {words.plain(name)} that the run was started with"
+        yield f"{title} no longer uses {what} for its {words.plain(str(path[0]))}"
 
 
 def _looser(two: Two, one: str, word: str, how: str) -> Iterator[str]:

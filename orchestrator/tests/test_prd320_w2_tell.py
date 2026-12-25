@@ -1,6 +1,8 @@
 """PRD-320 US-207: a step that sends a message, once, and does not wait."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from services.workflow_engine import tell, views
@@ -55,11 +57,12 @@ def test_one_person_is_named_once_and_nobody_else_is_told(world, notices):
 
 
 def test_a_message_that_reaches_nobody_says_so(world, notices):
-    run_id = world.start('  - {id: say, title: Say it, tell: ["person:gone@example.com"], says: Hello}\n')
-    assert world.go(run_id).state == "finished" and notices(run_id) == []
-    with world.sessions() as db:
-        found, = views.run(db, world.id, run_id, None)["steps"]["say"]["found"]
-    assert found["value"] == "nobody. There is no one here that this means: gone@example.com"
+    for who, told in ((["person:gone@example.com"], "nobody"), (["role:owner", "person:gone@example.com"], 1)):
+        run_id = world.start(f"  - {{id: say, title: Say it, tell: {json.dumps(who)}, says: Hello}}\n")
+        assert world.go(run_id).state == "finished"
+        with world.sessions() as db:
+            found = views.run(db, world.id, run_id, None)["steps"]["say"]["found"]
+        assert [one["value"] for one in found] == [told, "gone@example.com"]
 
 
 def test_a_skipped_message_is_not_sent(world, notices):

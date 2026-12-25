@@ -15,6 +15,7 @@ from services.workflow_engine.format.errors import Fault
 from services.workflow_engine.format.meaning import check_meaning
 from services.workflow_engine.format.shape import check_shape
 from services.workflow_engine.picture import draw
+from tests.helpers_prd320 import flow
 
 pytest_plugins = ("tests.helpers_prd320",)
 
@@ -165,6 +166,7 @@ def test_each_step_a_person_does_says_whether_it_changes_something_outside(outsi
         "".join(part.get("text", "") for part in line["parts"]) for line in card["lines"])]}
     assert "Changes nothing outside this workspace" in said["check"]
     assert "Changes something outside" in said["tell"] and "nobody has to approve it" in said["post"]
+    assert "in some cases" not in said["post"]
     assert {card["id"] for card in picture["cards"] if card["unapproved"]} == {"post"}
     assert {card["id"] for card in picture["cards"] if card["changes"]} == {"merge", "back", "tell", "post"}
 
@@ -198,3 +200,13 @@ def test_the_examples_are_offered_with_the_agents_they_need():
     offered = {one["name"]: one for one in examples.offered()}
     assert set(offered) == {"change-to-live", "new-starter", "release-window"} == {path.stem for path in EXAMPLES}
     assert offered["change-to-live"]["agents"] == ["Reviewer"] and offered["change-to-live"]["source"].startswith("# From a pull")
+
+
+def test_a_change_that_only_some_cases_need_a_yes_for_says_so(outside_system):
+    source = flow("""  - {id: read, title: Read it, agent: Writer, does: Read, gives: {risk: {one_of: [low, high]}}}
+  - {id: agree, title: Agree, after: [read], when: {fact: read.risk, in: [high]}, approval: [{from: [role:admin]}]}
+  - {id: post, title: Post it, after: [read, agree], people: [role:editor], does: Post it., changes: true, without_approval: true}
+""")
+    card, = (card for card in draw(parse(source, SPECS).body, SPECS)["cards"] if card["id"] == "post")
+    said = "".join(part["text"] for part in card["lines"][-1]["parts"])
+    assert said == "Changes something outside, and in some cases nobody has to approve it. Just before, “Agree” must still hold, unless skipped"

@@ -221,7 +221,9 @@ class Say:
         if not self.changes(step):
             return
         if self.unapproved(step):
-            yield DANGER, "Changes something outside, and nobody has to approve it"
+            some = any("approval" in self.graph.steps[other] for other in self.graph.before(step["id"]))
+            yield DANGER, f"Changes something outside, and {'in some cases ' if some else ''}nobody has to approve it" + (
+                f". {self._checked_again(step['id'])}" if some else "")
         elif "undoes" in step:
             yield ACTS, f"Puts back what {self._title(step['undoes'])} changed. Nothing can hold this up"
         else:

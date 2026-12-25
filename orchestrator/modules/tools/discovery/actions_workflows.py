@@ -72,7 +72,7 @@ def _draft(registry: ActionRegistry) -> None:
         category="workflows",
         parameters={"type": "object", "properties": {
             "workflow": _WHICH, "draft": _DRAFT,
-            "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+            "edits": {"type": "array", "description": "A list such as [{\"old\": \"count: 1\", \"new\": \"count: 2\"}]", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
                                                  "required": ["old", "new"]}},
             "file": {"type": "string", "description": "The whole file, for a new workflow"},
             "note": {"type": "string", "description": "One short line on what it changes, kept with the version"}}, "required": []},
@@ -92,7 +92,8 @@ def _try(registry: ActionRegistry) -> None:
             "Use it to answer \"what happens if\", and to check a draft with a branch before you show it."
         ),
         category="workflows",
-        parameters={"type": "object", "properties": {"workflow": _WHICH, "draft": _DRAFT, "values": {"type": "object"}}, "required": []},
+        parameters={"type": "object", "properties": {"workflow": _WHICH, "draft": _DRAFT, 
+            "values": {"type": "object", "description": "By path, such as {\"review.risk\": \"high\"}"}}, "required": []},
         permission_level="read",
         requires_confirmation=False,
         tags=[*_TAGS, "read"],

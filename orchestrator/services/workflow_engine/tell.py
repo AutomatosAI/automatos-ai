@@ -5,8 +5,6 @@ neither, and the message goes once. It goes to nobody's phone, channel or email:
 the file does not name."""
 from __future__ import annotations
 
-from typing import List
-
 from sqlalchemy import text
 
 from core.services.notification_columns import fit_columns
@@ -21,14 +19,12 @@ _NOTICE = text("INSERT INTO notifications (workspace_id, user_id, event_type, ti
 
 
 def go(moving: Moving, step: Step) -> None:
-    run, says, told = moving.run, str(moving.filled(step["says"])), _who(moving, step["tell"])
+    run, says = moving.run, str(moving.filled(step["says"]))
+    people = People(moving.roles, find(moving.db, run.workspace_id, addresses_in(step["tell"])))
+    told = sorted(person for person in moving.roles if people.fits_any(person, step["tell"]))
+    missed = [source for source in step["tell"] if not any(people.fits_any(person, [source]) for person in moving.roles)]
     rows = [fit_columns({"ws": run.workspace_id, "person": person, "event_type": EVENT, "title": f"{run.title}: {run.about}", "message": says,
                          "link_type": LINK, "link_id": str(run.id), "status": "ok"}) for person in told]
     if rows:
         moving.db.execute(_NOTICE, rows)
-    moving.done(step["id"], {"told": len(told)})
-
-
-def _who(moving: Moving, sources: List[str]) -> List[int]:
-    people = People(moving.roles, find(moving.db, moving.run.workspace_id, addresses_in(sources)))
-    return sorted(person for person in moving.roles if people.fits_any(person, sources))
+    moving.done(step["id"], {"told": len(told)}, missed=missed)
