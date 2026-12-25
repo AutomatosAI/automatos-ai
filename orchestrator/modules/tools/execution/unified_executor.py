@@ -982,7 +982,8 @@ class UnifiedToolExecutor:
                 workspace_id=workspace_id, caller_context=caller_context, trace=trace,
             )
             if _policy_block is not None:
-                return _policy_block
+                result = _policy_block
+                return result
             # The checks have only read: the tool may wait on something outside, and it does so
             # holding no connection. A transaction that wrote is kept.
             release_if_read_only(getattr(self, "db", None))
