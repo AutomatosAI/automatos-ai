@@ -4,7 +4,7 @@ Canonical, editor-independent block schema + renderers (HTML→PDF and DOCX) and
 legacy-data → blocks mapper; a document body's markdown read for both lanes (F298).
 """
 
-from .docx_renderer import RenderedDocx, render_document_docx
+from .docx_renderer import RenderedDocx, render_document_docx, save_document_docx
 from .html_renderer import RenderedHtml, render_document_html
 from .legacy_mapper import blocks_from_legacy
 from .markdown_body import blocks_from_markdown, legacy_render_data, markdown_html
@@ -22,6 +22,7 @@ __all__ = [
     "RenderedHtml",
     "render_document_docx",
     "RenderedDocx",
+    "save_document_docx",
     "blocks_from_legacy",
     "blocks_from_markdown",
     "legacy_render_data",

@@ -30,6 +30,7 @@ from botocore.exceptions import ClientError
 
 from core.database.tls import database_tls
 from core.llm.clients.base import EmbeddingUnavailableError
+from core.llm.clients.embedding_fallback import is_refused_for_good
 from core.storage import FAST_FAIL, ensure_bucket, get_s3_client
 from core.workspaces.audit_capture import record_with_cursor
 from modules.rag.chunking.text_splitters import PythonCodeTextSplitter, RecursiveCharacterTextSplitter  # PRD-262 US-026
@@ -486,15 +487,6 @@ class DocumentManager:
             logger.error(f"Failed to upload document to S3: {e}")
             raise
 
-    def _download_from_s3(self, s3_key: str, local_path: str) -> None:
-        """Download document from S3 to local path for processing."""
-        try:
-            self.s3_client.download_file(self.s3_bucket, s3_key, local_path)
-            logger.info(f"✅ Downloaded from S3: {s3_key} → {local_path}")
-        except ClientError as e:
-            logger.error(f"Failed to download from S3: {e}")
-            raise
-    
     async def upload_document(self, file_path: str, filename: str = None,
                             tags: List[str] = None, description: str = "",
                             created_by: str = "system",
@@ -706,12 +698,7 @@ class DocumentManager:
         """``chunks`` with their embeddings."""
         if not chunks:
             return []
-        texts = [chunk.content for chunk in chunks]
-        try:
-            embeddings = await self._generate_embeddings_batch(texts)
-        except Exception as e:  # noqa: BLE001 — the sequential pass raises if it fails too
-            logger.warning(f"Batch embedding failed ({e}), falling back to sequential")
-            embeddings = [await self._generate_embedding(content) for content in texts]
+        embeddings = await self._generate_embeddings_batch([chunk.content for chunk in chunks])
         return [replace(chunk, embedding=embedding) for chunk, embedding in zip(chunks, embeddings, strict=True)]
 
     def _schedule_graph_update(self, document_id: int, file_path: str) -> None:
@@ -820,13 +807,6 @@ class DocumentManager:
             from config import config as app_config
             return int(app_config.S3_VECTORS_DIMENSION or 2048)
 
-    def _ensure_embedding_dimension(self, embedding: List[float]) -> List[float]:
-        """Truncate embedding to target dimension if needed (Matryoshka support)."""
-        target = self._get_target_dimension()
-        if len(embedding) > target:
-            return embedding[:target]
-        return embedding
-
     async def _generate_embedding(self, text: str) -> List[float]:
         """Generate embedding for text with caching.
 
@@ -887,9 +867,10 @@ class DocumentManager:
         Generate embeddings for multiple texts with caching and parallel processing.
 
         Checks the cache (keyed by the embedding space, as ``_generate_embedding``), then
-        batch-embeds only the misses. Any failure but one falls back to embedding the texts one
-        at a time; ``EmbeddingUnavailableError`` (no provider, or one that will not work until it
-        is changed: PRD-278 Wave 5) raises at once, since one at a time would meet it again.
+        batch-embeds only the misses. A failure that may get better falls back to embedding the
+        texts one at a time. One that a person has to put right raises at once, since one at a time
+        would meet it again: ``EmbeddingUnavailableError`` (no provider, or one that will not work
+        until it is changed: PRD-278 Wave 5), a refused key, an account without credit.
         """
         try:
             from core.cache import get_cache_service
@@ -918,6 +899,8 @@ class DocumentManager:
         except EmbeddingUnavailableError:
             raise
         except Exception as e:  # noqa: BLE001 — as before: the sequential pass raises if it fails too
+            if is_refused_for_good(e):
+                raise
             logger.warning(f"Batch embedding with cache failed ({e}), falling back to sequential")
             return [await self._generate_embedding(t) for t in texts]
     

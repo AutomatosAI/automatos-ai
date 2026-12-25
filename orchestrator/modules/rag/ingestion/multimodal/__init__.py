@@ -13,13 +13,10 @@ Usage:
         TableProcessor,
         ImageProcessor,
         FormulaProcessor,
-        ContentModality,
     )
 """
 
 from modules.rag.ingestion.multimodal.processors import (
-    ContentModality,
-    ProcessedContent,
     TableExtraction,
     ImageExtraction,
     FormulaExtraction,
@@ -31,8 +28,6 @@ from modules.rag.ingestion.multimodal.processors import (
 )
 
 __all__ = [
-    'ContentModality',
-    'ProcessedContent',
     'TableExtraction',
     'ImageExtraction',
     'FormulaExtraction',

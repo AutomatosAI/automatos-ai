@@ -12,12 +12,19 @@ from typing import Awaitable, Callable, List
 Vector = List[float]
 # The answers to a list the provider does not take: a bad request, or a body that is too large.
 _REFUSED_LIST = frozenset({400, 413})
+# The key was refused, or the account has no credit: the same answer until a person changes that.
+_REFUSED_FOR_GOOD = frozenset({401, 402, 403})
 
 
 def is_batch_shape_error(exc: Exception) -> bool:
     """True only for a failure one text at a time can get past: the list was refused, or the answer
     did not hold one vector for each text (a ``ValueError``, the SDK's own for an empty answer too)."""
     return isinstance(exc, ValueError) or getattr(exc, "status_code", None) in _REFUSED_LIST
+
+
+def is_refused_for_good(exc: Exception) -> bool:
+    """True when the provider refused the key or the account, so each text alone would be refused too."""
+    return getattr(exc, "status_code", None) in _REFUSED_FOR_GOOD
 
 
 async def cancel_all(tasks: list) -> None:
@@ -54,4 +61,4 @@ async def embed_each(texts: List[str], embed_one: Callable[[str], Awaitable[Vect
         raise
 
 
-__all__ = ["cancel_all", "embed_each", "is_batch_shape_error"]
+__all__ = ["cancel_all", "embed_each", "is_batch_shape_error", "is_refused_for_good"]

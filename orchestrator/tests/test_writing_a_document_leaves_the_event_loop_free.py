@@ -4,7 +4,8 @@
   two documents are never laid out at once, and the caller's context variables reach the page.
 * A spreadsheet is written on a worker thread, and so is the last step of a PDF, a spreadsheet
   or a social file: the AI mark and the upload.
-* A template's page is drawn on the PDF thread too, the database read by the caller's thread.
+* A template's page is drawn on the PDF thread too, the database read by the caller's thread; so is a Word
+  document, because a brand board prints its miniatures while it is drawn.
 * No database connection is held while a page is drawn or a file is written.
 * An agent's document is recorded from the loop, never by the thread that marks it.
 * Two documents of one title made in the same second are two files.
@@ -155,6 +156,31 @@ def test_a_templates_page_is_drawn_off_the_loop_and_the_database_read_on_it(monk
     assert drawn and here not in drawn
     assert inlined and here not in inlined
     assert session.threads == {here}
+
+
+def test_a_word_document_is_drawn_and_kept_off_the_loop(monkeypatch):
+    seen = {}
+    real_save = gs.save_document_docx
+
+    def save(*args, **kwargs):
+        seen["draw"] = threading.current_thread().name
+        return real_save(*args, **kwargs)
+
+    def upload(self, path, filename, workspace_id=None):
+        seen["upload"] = threading.current_thread().name
+        return False
+
+    monkeypatch.setattr(gs, "save_document_docx", save)
+    monkeypatch.setattr(gs.DocumentGenerationService, "_upload_to_s3", upload)
+    template = SimpleNamespace(template_file_path=None, blocks={
+        "blocks": [{"type": "text", "id": "t", "content": [{"type": "text", "text": "Hello"}]}]})
+    session = _Session()
+    result = asyncio.run(gs.DocumentGenerationService(session, WS).generate_docx(template, {}, WS, "Letter"))
+
+    assert isinstance(result, GeneratedDocument) and result.format == "docx" and result.size > 0
+    assert seen["draw"].startswith("document-pdf")
+    assert threading.current_thread().name not in seen.values()
+    assert session.threads == {threading.get_ident()}
 
 
 def test_a_spreadsheet_is_written_and_kept_off_the_loop(monkeypatch):

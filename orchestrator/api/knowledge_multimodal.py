@@ -23,12 +23,11 @@ Created: October 2025
 
 import asyncio
 import logging
-import os
 import tempfile
 from typing import Dict, List, Optional, Any
 from pathlib import Path
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Body, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Form
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from pydantic import BaseModel, Field
@@ -38,13 +37,7 @@ from api.knowledge_item_rows import ITEM_KINDS, formula_details, image_details, 
 from api.knowledge_item_search import matching_items
 from core.database.database import get_db
 from core.database.read_release import release_if_read_only
-from modules.rag import (
-    create_multimodal_processor,
-    ContentModality,
-    TableExtraction,
-    ImageExtraction,
-    FormulaExtraction
-)
+from modules.rag import create_multimodal_processor
 from core.llm import install_credentials
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission

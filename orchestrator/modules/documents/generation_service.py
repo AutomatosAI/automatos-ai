@@ -53,7 +53,7 @@ from modules.documents.brand_kit import get_brand_kit
 from modules.documents.brand_fonts import brand_kit_for_media_render
 from modules.documents.legacy_jinja import legacy_brand, with_document_filters
 from modules.documents.blocks import (
-    legacy_render_data, collect_variable_paths, render_document_docx, render_document_html, validate_blocks,
+    legacy_render_data, collect_variable_paths, render_document_html, save_document_docx, validate_blocks,
 )
 from modules.documents.variables import VariableResolver
 from modules.documents.xlsx_render import write_xlsx
@@ -209,13 +209,10 @@ class DocumentGenerationService:
         ws = self.db.query(Workspace).filter(Workspace.id == workspace_id).first()
         return get_brand_kit(getattr(ws, "settings", None))
 
-    def _brand_kit_for(self, workspace_id: UUID) -> dict:
-        """The workspace brand kit, render-ready: an uploaded logo (PRD-242 S3) and the uploaded
-        font files (F347: the PDF's ``@font-face``) inlined as ``data:`` URIs, so no renderer reaches the store."""
-        return brand_kit_for_media_render(self._stored_brand_kit(workspace_id))
-
     async def _brand_kit_off_loop(self, workspace_id: UUID) -> dict:
-        """:meth:`_brand_kit_for`, its logo and font files read on a worker thread."""
+        """The workspace brand kit, render-ready: an uploaded logo (PRD-242 S3) and the uploaded font files
+        (F347: the PDF's ``@font-face``), read on a worker thread and inlined as ``data:`` URIs, so no renderer
+        reaches the store."""
         return await asyncio.to_thread(brand_kit_for_media_render, self._stored_brand_kit(workspace_id))
 
     async def _render_block_html(self, block_doc, data, workspace_id, user_id, title, brand_kit=None):
@@ -414,20 +411,22 @@ class DocumentGenerationService:
         if block_payload or not getattr(template, "template_file_path", None):
             # Path 1: the block template → compiled DOCX (Q71). F348: a template with no body
             # (the Meeting Notes starter), or none, is its data under the letterhead, as a PDF is.
-            brand_kit = self._brand_kit_for(workspace_id)
+            brand_kit = await self._brand_kit_off_loop(workspace_id)
             block_doc = validate_blocks(block_payload) if block_payload else await fallback_blocks(
                 data, self.db, workspace_id, brand_kit)
             paths = collect_variable_paths(block_doc)
             resolved = VariableResolver(self.db).resolve(workspace_id, user_id, paths, extra_data=data)
             release_if_read_only(self.db)
-            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data, workspace_id=workspace_id)
+            left_unresolved = await on_the_pdf_thread(  # a brand board prints its miniatures while it is drawn
+                save_document_docx, output_path, block_doc, resolved.values, brand_kit,
+                data=data, workspace_id=workspace_id,
+            )
             # P2-09 S3: capture the render-honesty lists for the finalisation
             # gate in generate() — same unknown/unresolved split as the HTML path.
             unknown = list(resolved.unknown)
-            unresolved = [p for p in rendered.unresolved if p not in set(unknown)]
-            rendered.document.save(output_path)
-            return self._build_result(
-                output_path, "docx", title, workspace_id,
+            unresolved = [p for p in left_unresolved if p not in set(unknown)]
+            return await asyncio.to_thread(
+                self._build_result, output_path, "docx", title, workspace_id,
                 unresolved=unresolved, unknown=unknown, template_lane="block",
             )
 
@@ -479,7 +478,7 @@ class DocumentGenerationService:
         if not data.get("columns"):
             raise ValueError("XLSX generation requires 'columns' in data.")
         output_path = self._output_path(workspace_id, title, "xlsx")
-        brand = brand_assets(self.db, workspace_id)
+        brand = await asyncio.to_thread(brand_assets, self.db, workspace_id)  # an uploaded logo is a file
         release_if_read_only(self.db)
         await asyncio.to_thread(write_xlsx, output_path, title, data, brand, workspace_id=workspace_id)
         return await asyncio.to_thread(self._build_result, output_path, "xlsx", title, workspace_id)
