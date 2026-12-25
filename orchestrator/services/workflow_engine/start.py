@@ -25,6 +25,7 @@ from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import Body
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
+from services.workflow_engine.origin import module_is_off
 
 
 NOT_YET = ("Version {version} changes something outside, or takes the place of one that does, so a second person has to say that it may "
@@ -61,6 +62,8 @@ def start(
     found = store.definition(db, workspace_id, definition_id)
     if found.archived_at is not None:
         raise CannotStart(f"{found.title} is archived. Restore it to run it.")
+    if (why := module_is_off(db, found)) is not None:
+        raise CannotStart(why)
     checks = checks_here(db, workspace_id)
     saved = _version(db, found, version)
     try:

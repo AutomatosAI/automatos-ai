@@ -225,7 +225,8 @@ _NOT_MOVED = (
     not_moved("tool_routing_affinities", "Learned tool-routing weights; relearned on the target."),
     not_moved("tool_routing_edges", "Learned tool-routing edges; relearned on the target."),
     not_moved("workflow_standing_rules", "Approvals that an admin gave ahead (PRD-320). Moving a workspace approves nothing: turn them on there."),
-    not_moved("workflow_starts", "What starts a workflow by itself (PRD-320), in the name of the person who turned it on: turn it on there."),
+    not_moved("workflow_starts", "What starts a workflow by itself (PRD-320), in the name of the person who turned it on: turn it on there.",
+              secret_columns=("secret_encrypted",)),
     not_moved("workflow_drafts", "Proposed changes to workflows that nobody has saved (PRD-320). Save one first, and it is a version."),
     not_moved("workflow_runs", "What each run of a workflow did and who approved it (PRD-320): a record of this install, "
               "about people and tickets the other one does not have."),

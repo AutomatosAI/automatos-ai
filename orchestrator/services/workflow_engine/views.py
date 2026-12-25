@@ -24,6 +24,7 @@ from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
 from services.workflow_engine.format.values import in_text
 from services.workflow_engine.moving import Moving
+from services.workflow_engine.origin import kept_elsewhere, module_is_off
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
 from services.workflow_engine.picture.say import Say, kind_in_words
@@ -61,8 +62,9 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
         "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
-                      "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at} for one in every],
+                      "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at, "came_from": one.came_from} for one in every],
         "runs_version": runs.version if runs else None, "by_itself": by_itself.view(db, found, viewer),
+        "kept_elsewhere": kept_elsewhere(db, workspace_id, found), "module_is_off": module_is_off(db, found),
         # What a start asks for. While a newer version waits, that is not what the picture says.
         "runs_head": (draw(store.body_of(runs), checks)["head"]) if runs else None,
         "waiting": _waiting(db, found, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,

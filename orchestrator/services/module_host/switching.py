@@ -58,6 +58,7 @@ from services.module_host.manifest import Manifest
 from services.module_host.module_keys import MintedKey, add_module_key, revoke_module_keys
 from services.module_host.module_paused import pause_copies
 from services.module_host.module_skills_off import disable_skills
+from services.module_host.module_workflows import bring_workflows
 from services.module_host.packages import Actor, audit_row, locked_package, manifest_of
 from services.module_host.partner_packs import disable_module_partner_packs, enable_module_partner_packs
 from services.module_host.states import ModuleState, state_of
@@ -141,13 +142,15 @@ def switch_on(db: Session, actor: Actor, package: ModulePackage, shown_scopes: S
     brought_in = _bring_in_or_refuse(db, actor, current, state.manifest)
     try:
         packs_on = enable_module_partner_packs(db, workspace_id, current, state.manifest)
+        choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
+        db.flush()  # a module's connectors are offered while it is on, and its workflows may use them
+        workflows = bring_workflows(db, workspace_id, current, state.manifest, actor.user_id)
     except ManifestRefused as exc:
         db.rollback()
         raise SwitchRefused(exc.message) from None
     key = add_module_key(db, workspace_id, state.manifest)
-    choice.is_on, choice.switched_on_at, choice.switched_on_by = True, _now(), actor.user_id
     details = {"version": current.version, "scopes": list(state.manifest.scopes), "key_id": key.id if key else None,
-               "partner_packs_enabled": packs_on, **brought_in.as_details()}
+               "partner_packs_enabled": packs_on, "workflows": workflows, **brought_in.as_details()}
     db.add(audit_row(actor, SWITCHED_ON, module_id, details, name=state.manifest.name))
     db.commit()
     return SwitchedOn(state=_fresh_state(db, workspace_id, current), key=key)

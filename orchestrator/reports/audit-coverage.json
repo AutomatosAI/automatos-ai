@@ -253,6 +253,9 @@
     "DELETE /api/workflow-recipes/{recipe_id}": [
       "playbook:deleted"
     ],
+    "DELETE /api/workflow-repository": [
+      "workflow_repository:removed"
+    ],
     "DELETE /api/workflow-templates/{template_id}": [
       "playbook:deleted"
     ],
@@ -1380,6 +1383,10 @@
     "POST /api/workflow-recipes/{recipe_id}/executions/{execution_id}/rerun": "starts_a_run",
     "POST /api/workflow-recipes/{recipe_id}/learn": "bookkeeping",
     "POST /api/workflow-recipes/{recipe_id}/use": "bookkeeping",
+    "POST /api/workflow-repository/load": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-repository/look": "reads",
     "POST /api/workflow-rules": [
       "workflow_rule:turned_on"
     ],
@@ -1683,6 +1690,9 @@
     ],
     "PUT /api/workflow-recipes/{recipe_id}": [
       "playbook:updated"
+    ],
+    "PUT /api/workflow-repository": [
+      "workflow_repository:set"
     ],
     "PUT /api/workflow-templates/{template_id}": [
       "playbook:updated"

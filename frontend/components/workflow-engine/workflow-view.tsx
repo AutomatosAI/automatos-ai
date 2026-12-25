@@ -25,7 +25,7 @@ function FileTab({ workflow, onSaved }: { workflow: Workflow; onSaved: () => voi
   const save = useSaveVersion(workflow.id)
   const [source, setSource] = useState(workflow.source)
   const good = useIsGood(source)
-  const changeable = useCanAct() && workflow.version === workflow.latest_version && !workflow.archived
+  const changeable = useCanAct() && workflow.version === workflow.latest_version && !workflow.archived && !workflow.kept_elsewhere
   if (!changeable) return <pre className="overflow-x-auto rounded-xl border border-border bg-card p-4 text-xs leading-relaxed">{workflow.source}</pre>
   const changed = source !== workflow.source
   return (
@@ -90,12 +90,13 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
             Started by itself, it fills in {given.map(({ label, parts }, at) => <span key={label}>{at > 0 && ', '}{label}: <Parts parts={parts} /></span>)}.
           </p>
         )}
+        {workflow.module_is_off ? <p className="text-sm text-foreground">{workflow.module_is_off}</p> : workflow.kept_elsewhere && <p className="text-sm text-muted-foreground">{workflow.kept_elsewhere}</p>}
         {archive.isError && <p role="alert" className="text-sm text-destructive">{failureOf(archive.error)}</p>}
       </div>
       {canAct && (
         <div className="flex gap-2">
           <Button variant="outline" disabled={archive.isLoading} onClick={() => archive.mutate(!workflow.archived)}>{workflow.archived ? 'Restore' : 'Archive'}</Button>
-          {!workflow.archived && workflow.runs_version && <Button onClick={onStart}><Play className="mr-1.5 h-4 w-4" aria-hidden="true" />Start</Button>}
+          {!workflow.archived && !workflow.module_is_off && workflow.runs_version && <Button onClick={onStart}><Play className="mr-1.5 h-4 w-4" aria-hidden="true" />Start</Button>}
         </div>
       )}
     </header>
@@ -131,7 +132,7 @@ export function WorkflowView({ id }: { id: string }) {
         <TabsContent value="picture">
           <EditablePicture
             key={workflow.version} source={workflow.source} picture={workflow.picture} edits={workflow.edits}
-            from={workflow.archived || workflow.version !== workflow.latest_version ? null : { workflow: id, based_on: workflow.version }}
+            from={workflow.archived || workflow.kept_elsewhere || workflow.version !== workflow.latest_version ? null : { workflow: id, based_on: workflow.version }}
           />
         </TabsContent>
         <TabsContent value="runs"><Runs workflow={id} /></TabsContent>

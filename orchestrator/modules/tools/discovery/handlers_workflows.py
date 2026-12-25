@@ -22,6 +22,7 @@ from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, WrongType, parse
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.guide import guide
+from services.workflow_engine.origin import KeptElsewhere
 
 Params = Dict[str, Any]
 Answer = Dict[str, Any]
@@ -72,7 +73,7 @@ async def offer_workflow_start(db: Session, workspace_id: UUID, params: Params) 
 async def _said(work: Callable[[Session, UUID, Params], Awaitable[Answer]], db: Session, workspace_id: UUID, params: Params) -> Answer:
     try:
         return {"success": True, **await work(db, workspace_id, params)}
-    except (Refused, BadWorkflow, WrongType, LookupError, drafts.DraftClosed, drafts.NothingNew, store.NameTaken, store.OutOfDate) as problem:
+    except (Refused, BadWorkflow, WrongType, LookupError, drafts.DraftClosed, drafts.NothingNew, store.NameTaken, store.OutOfDate, KeptElsewhere) as problem:
         return {"success": False, "error": str(problem)}
 
 

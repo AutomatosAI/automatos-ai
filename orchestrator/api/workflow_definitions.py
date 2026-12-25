@@ -20,6 +20,7 @@ from services.workflow_engine import by_itself, examples, start, store, views
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.spec import MAX_BYTES
+from services.workflow_engine.origin import kept_elsewhere
 from services.workflow_engine.picture import draw
 
 router = APIRouter(prefix="/api/workflow-definitions", tags=["workflows"])
@@ -65,7 +66,8 @@ def list_workflows(
 ):
     """This workspace's workflows, the examples it can start from, and why this caller can only look, when they can."""
     return {"workflows": views.workflows(db, ctx.workspace_id, archived=archived), "examples": examples.offered(),
-            "only_looking": only_a_person() if the_person(db, ctx) is None else None}
+            "only_looking": only_a_person() if the_person(db, ctx) is None else None,
+            "kept_elsewhere": kept_elsewhere(db, ctx.workspace_id)}
 
 
 @router.post("", status_code=201, dependencies=[CREATE])
@@ -103,8 +105,9 @@ def load_files(
     db: Session = Depends(get_db),
 ):
     """Make the saved workflows match these files: all of them, or none if one is wrong."""
-    good, results = store.load(db, ctx.workspace_id, [(one.path, one.source) for one in body.files], saved_by=person,
-                               dry_run=body.dry_run)
+    with said_plainly():
+        good, results = store.load(db, ctx.workspace_id, [(one.path, one.source) for one in body.files], saved_by=person,
+                                   dry_run=body.dry_run)
     if good and not body.dry_run:
         db.commit()
     return {"good": good, "saved": good and not body.dry_run, "files": results}

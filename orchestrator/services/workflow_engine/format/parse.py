@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from typing import Optional
 
 from services.workflow_engine.format.errors import BadWorkflow, Fault
 from services.workflow_engine.format.meaning import check_meaning
@@ -26,12 +27,22 @@ class Parsed:
 
 def parse(text: str, catalogue: Catalogue) -> Parsed:
     """Read ``text``, or raise ``BadWorkflow`` with the first thing that is wrong and its line."""
+    return Parsed(text=text, body=_checked(text, catalogue))
+
+
+def name_without_the_checks(text: str) -> str:
+    """The name of a file that some workspace may be able to use. Which checks there are, only that workspace can say."""
+    return str(_checked(text, None)["name"])
+
+
+def _checked(text: str, catalogue: Optional[Catalogue]) -> Body:
     refuse_leaks(text)
     body, lines = read(text)
     try:
         check_shape(body)
         check_starts(body)
-        check_meaning(body, catalogue)
+        if catalogue is not None:
+            check_meaning(body, catalogue)
     except Fault as fault:
         raise BadWorkflow(str(fault), line_of(lines, fault.path)) from fault
-    return Parsed(text=text, body=body)
+    return body

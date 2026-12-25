@@ -1,5 +1,5 @@
 {
-  "route_count": 1253,
+  "route_count": 1258,
   "routes": [
     {
       "method": "GET",
@@ -4480,6 +4480,26 @@
     {
       "method": "POST",
       "path": "/api/workflow-recipes/{recipe_id}/use"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-repository/load"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-repository/look"
     },
     {
       "method": "GET",

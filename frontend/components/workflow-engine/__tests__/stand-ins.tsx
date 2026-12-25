@@ -47,7 +47,7 @@ export const RUN: WorkflowRun = {
 export const WORKFLOW: Workflow = {
   id: 'flow-1', name: 'change-to-live', title: 'Take a change live', archived: false, version: 1, latest_version: 1, source: 'name: change-to-live', picture: PICTURE,
   versions: [{ version: 1, note: null, saved_at: '2026-12-25T00:50:00Z', saved_by: 'Sam', digest: 'd', waits: false, let_run_by: 'Kim', let_run_at: '2026-12-25T00:55:00Z' }],
-  runs_version: 1, runs_head: PICTURE.head, waiting: null, by_itself: null,
+  runs_version: 1, runs_head: PICTURE.head, waiting: null, by_itself: null, kept_elsewhere: null, module_is_off: null,
   edits: { '': [{ path: ['title'], label: 'Title', kind: 'title', value: 'Take a change live' }] }, drafts: [],
 }
 

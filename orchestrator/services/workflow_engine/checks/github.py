@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Mapping, Optional
+from uuid import UUID
 
 from core.database.database import SessionLocal
 from services import ticket_pr_merge as github
@@ -46,7 +47,7 @@ async def merge(call: Call) -> Answer:
     if blocker:
         raise CheckFailed(NOT_MERGED.format(reason=blocker))
     commit = call.inputs["commit"]
-    async with _executor(call) as executor:
+    async with _executor(call.workspace_id) as executor:
         ready = await github.readiness(executor, call.workspace_id, address, None)
         if ready.reason in PASSING or (ready.reason or "").startswith(github.NO_ANSWER.split("{")[0]):
             raise NoAnswer(ready.reason)
@@ -112,9 +113,18 @@ def _which(call: Call) -> Mapping[str, Any]:
 async def _asking(call: Call) -> AsyncIterator[Ask]:
     """Ask GitHub, as ``(action, params)``. ``NoAnswer`` when it does not answer."""
     _address(call)
-    async with _executor(call) as executor:
+    async with reading(call.workspace_id) as ask:
+        yield ask
+
+
+@asynccontextmanager
+async def reading(workspace_id: UUID) -> AsyncIterator[Ask]:
+    """Ask GitHub through the workspace's own connection. It refuses to ask for a merge."""
+    async with _executor(workspace_id) as executor:
         async def ask(action: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
-            answer, error = await github.ask_github(executor, call.workspace_id, action, dict(params))
+            if action == github.MERGE_PULL_REQUEST:
+                raise CheckFailed("A pull request is merged only by its own check")
+            answer, error = await github.ask_github(executor, workspace_id, action, dict(params))
             if answer is None:
                 raise NoAnswer(github.UNREADABLE if error == github.UNREADABLE else github.NO_ANSWER.format(error=error))
             return answer
@@ -122,13 +132,13 @@ async def _asking(call: Call) -> AsyncIterator[Ask]:
 
 
 @asynccontextmanager
-async def _executor(call: Call) -> AsyncIterator[Any]:
+async def _executor(workspace_id: UUID) -> AsyncIterator[Any]:
     """The workspace's GitHub connection. Its session is this call's own, and holds no transaction while GitHub is asked."""
     db = SessionLocal()
     try:
-        if not await asyncio.to_thread(github.github_connected, db, call.workspace_id):
-            raise CheckFailed(f"{github.NOT_CONNECTED}. Connect it on Tools & Integrations, then start the workflow again")
-        executor = await github.executor_for(db, call.workspace_id)
+        if not await asyncio.to_thread(github.github_connected, db, workspace_id):
+            raise CheckFailed(f"{github.NOT_CONNECTED}. Connect it on Tools & Integrations, then try again")
+        executor = await github.executor_for(db, workspace_id)
         await asyncio.to_thread(db.commit)
         yield executor
     finally:

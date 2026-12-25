@@ -49,12 +49,12 @@ from services.module_host.manifest_pages import KIND_BUILT_IN, KIND_DESCRIBED, P
 WHERE = "bundle.module"
 SOCKETS: Tuple[str, ...] = (
     "theme", "marketplace-item", "partner-pack", "signal-source", "fix-template", "adapter", "metric-source",
-    "records", "screens", "service", "rooms", "toolset",
+    "records", "screens", "service", "rooms", "toolset", "workflows",
 )
 FORM_DATA, FORM_SERVICE, FORM_BUILT_IN = "data", "service", "built-in"
 FORMS: Tuple[str, ...] = (FORM_DATA, FORM_SERVICE, FORM_BUILT_IN)
 SCREENS_SOCKET = "screens"
-ROOMS_SOCKET, TOOLSET_SOCKET = "rooms", "toolset"
+ROOMS_SOCKET, TOOLSET_SOCKET, WORKFLOWS_SOCKET = "rooms", "toolset", "workflows"
 # The sockets that take only some forms (§9.1); every other socket takes any form.
 SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "records": (FORM_DATA,),
@@ -62,6 +62,7 @@ SOCKET_FORMS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "service": (FORM_SERVICE,),
     ROOMS_SOCKET: (FORM_DATA,),  # PRD-290 §5.5
     TOOLSET_SOCKET: (FORM_DATA,),
+    WORKFLOWS_SOCKET: (FORM_DATA,),  # PRD-320 US-404
 })
 # The kind of page a screens part of each form lists (§10.4, §11.5).
 SCREENS_PAGE_KINDS: Mapping[str, str] = MappingProxyType({FORM_BUILT_IN: KIND_BUILT_IN, FORM_DATA: KIND_DESCRIBED})

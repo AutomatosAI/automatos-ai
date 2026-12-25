@@ -21,6 +21,7 @@ from core.workspaces.audit import AuditService
 from services.workflow_engine import people, store
 from services.workflow_engine.format import starting, times
 from services.workflow_engine.marks import KEY
+from services.workflow_engine.origin import module_is_off
 
 MAY_START, MANAGE = "playbooks:execute", "workspace:manage"
 SECRET_PREFIX, SECRET_BYTES = "whsec_", 32
@@ -82,6 +83,8 @@ def why_not(db: Session, found: WorkflowDefinition, person: Optional[int]) -> Op
         return f"{found.title} is archived. Restore it first."
     if runs is None:
         return NONE_RUNS
+    if (off := module_is_off(db, found)) is not None:
+        return off
     if starts["by"] == starting.HAND:
         return "Its file says that a person starts it, so there is nothing to turn on."
     if forbidden(starts["by"]):
@@ -161,4 +164,6 @@ def what_stops_it(db: Session, row: WorkflowStart, starts: Starts) -> Optional[s
         return ANOTHER_WAY
     if forbidden(row.sort):
         return NOT_IN_THIS_EDITION
+    if (off := module_is_off(db, store.definition(db, row.workspace_id, row.definition_id))) is not None:
+        return off
     return None if _still_may(db, row) else HAS_LEFT

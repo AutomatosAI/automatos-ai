@@ -24,6 +24,8 @@
     {"match": "/api/workflow-definitions/**", "reason": "a-person-only"},
     {"match": "/api/workflow-drafts", "reason": "a-person-only"},
     {"match": "/api/workflow-drafts/**", "reason": "a-person-only"},
+    {"match": "/api/workflow-repository", "reason": "a-person-only"},
+    {"match": "/api/workflow-repository/**", "reason": "a-person-only"},
     {"match": "/api/workflow-rules", "reason": "a-person-only"},
     {"match": "/api/workflow-rules/**", "reason": "a-person-only"},
     {"match": "/api/workflow-runs", "reason": "a-person-only"},

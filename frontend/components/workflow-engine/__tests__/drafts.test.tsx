@@ -24,7 +24,7 @@ beforeEach(() => {
   page.search = 'draft=draft-1'
   page.canAct = true
   answers = {
-    '/api/workflow-definitions?archived=false': { workflows: [], examples: [], only_looking: null },
+    '/api/workflow-definitions?archived=false': { workflows: [], examples: [], only_looking: null, kept_elsewhere: null },
     '/api/workflow-runs?state=open': { runs: [] },
     '/api/workflow-runs?state=open&workflow=flow-1': { runs: [] },
     '/api/workflow-runs?state=ended&workflow=flow-1': { runs: [] },

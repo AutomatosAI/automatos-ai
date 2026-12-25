@@ -114,6 +114,32 @@ export interface WorkflowsPage {
   examples: Example[]
   /** Why the reader can look and do nothing, because the server cannot tell who they are. */
   only_looking: string | null
+  /** Why new workflows are not written here: the workspace keeps them in a repository. */
+  kept_elsewhere: string | null
+}
+
+export interface Repository {
+  repo: string
+  branch: string
+  folder: string
+}
+
+export interface LoadedFile {
+  /** Empty for a workflow that is here and has no file there. */
+  path: string
+  name: string | null
+  result: 'new' | 'changed' | 'same' | 'only here' | 'read' | 'refused'
+  version: number | null
+  error: string | null
+  line: number | null
+}
+
+/** What loading a commit would do, or did. */
+export interface Loaded {
+  commit: string
+  good: boolean
+  saved: boolean
+  files: LoadedFile[]
 }
 
 export interface Example {
@@ -144,6 +170,10 @@ export interface Workflow {
   runs_head: Picture['head'] | null
   /** Set when the version on the screen waits for a second person's yes. */
   waiting: WaitingVersion | null
+  /** Why this file is not changed here: a module brought it, or the workspace keeps its files in a repository. */
+  kept_elsewhere: string | null
+  /** Why it starts no runs: the module that brought it is not on. */
+  module_is_off: string | null
   /** What starts it when no person does. Null when only a person can. */
   by_itself: ByItself | null
 }
