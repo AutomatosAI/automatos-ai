@@ -3,8 +3,8 @@
 * ``workflow_definitions``: one named workflow of a workspace. Archived, never deleted, because runs point at it.
 * ``workflow_versions``: the file, word for word, and what it says. A row is written once and never changed.
 * ``workflow_runs``: one use of a version. A run is a Mission while it moves, and a finished Mission is deleted after a
-  while (``COORDINATOR_ARCHIVE_AFTER_DAYS``). This row stays: when the run ends, ``record`` holds each step, who or what
-  did it, and what approved it.
+  while (``COORDINATOR_ARCHIVE_AFTER_DAYS``). This row stays. ``record`` holds each step as it goes: what it waits for, who
+  or what did it, what it gave and what approved it.
 
 The old ``workflows`` table (``core.models.core.Workflow``) is something else.
 
@@ -75,7 +75,7 @@ class WorkflowRun(Base):
     workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), nullable=False)
     version = Column(Integer, nullable=False)
-    # The Mission that carries it. Gone once that Mission is archived; ``record`` is what is left.
+    # The Mission that carries it. Empty once that Mission is archived.
     mission_id = Column(PGUUID(as_uuid=True), ForeignKey("orchestration_runs.id", ondelete="SET NULL"), nullable=True)
     title = Column(Text, nullable=False)
     about = Column(Text, nullable=False)
@@ -89,8 +89,10 @@ class WorkflowRun(Base):
     # What each waiting step waits for, since when, and its last error, so that a list needs no other read.
     waits = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     waiting_since = Column(DateTime(timezone=True), nullable=True)
+    # When the engine next has something to look at. Empty: now.
+    look_again_at = Column(DateTime(timezone=True), nullable=True)
     outcome = Column(Text, nullable=True)
-    record = Column(JSONB, nullable=True)
+    record = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
         CheckConstraint(f"state IN ({_STATES})", name="ck_workflow_runs_state"),

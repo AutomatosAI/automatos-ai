@@ -55,6 +55,7 @@ from modules.coordination.what_was_asked import checked_against_its_goal
 from modules.coordination.session_step_origin import born_on_a_widget
 from services.budgets.errors import SpendingStop
 from services.orchestration_board_bridge import sync_board_status
+from services.workflow_engine.marks import is_workflow_run
 from services.orchestration_state import (
     ConflictError,
     emit_event,
@@ -187,6 +188,10 @@ class MissionReconciler:
                         )
                 except Exception as e:
                     logger.warning("Escalation service error (non-fatal): %s", e)
+
+            if is_workflow_run(run):  # PRD-320: the workflow engine reads its steps and ends the run
+                return ReconcileResult(run_id=run_id, stalls_detected=stalls_detected, stalls_recovered=stalls_recovered,
+                                       tasks_verified=tasks_verified, tasks_verification_failed=tasks_verification_failed)
 
             # --- Check task terminal states ---
             all_tasks = (

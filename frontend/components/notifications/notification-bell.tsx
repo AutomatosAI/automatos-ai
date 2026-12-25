@@ -83,6 +83,9 @@ function secondaryLinkFor(linkType: string, linkId: string | null): string | nul
     // PRD-307: the workspace's spending limit is close, or reached → Settings → Limits.
     case 'spending_limit':
       return settingsSectionHref('limits')
+    // PRD-320: a workflow's step waits for you, or a run ended → that run.
+    case 'workflow_run':
+      return linkId ? `/assignments?tab=workflows&run=${linkId}` : '/assignments?tab=workflows'
     // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
     case 'dashboard':
       return linkId ? `/dashboards/${encodeURIComponent(linkId)}` : '/dashboards'

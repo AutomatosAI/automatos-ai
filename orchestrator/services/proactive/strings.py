@@ -22,6 +22,7 @@ from services.needs_you import (
     STUCK_OUT_OF_CREDIT,
     STUCK_OVER_BUDGET,
     STUCK_STEP_FAILED,
+    STUCK_WORKFLOW,
 )
 
 __all__ = ["APPROVAL_PLAN", "FAILED_MISSION", "NEXT_STEP_CHARS", "STRINGS", "STUCK_REASONS", "say"]
@@ -30,7 +31,7 @@ __all__ = ["APPROVAL_PLAN", "FAILED_MISSION", "NEXT_STEP_CHARS", "STRINGS", "STU
 NEXT_STEP_CHARS = 90
 # Every reason a stuck ticket gives (services/needs_you.py), each with its own sentence.
 STUCK_REASONS = (STUCK_NO_HOST, STUCK_NO_AGENT, STUCK_NOT_PICKED_UP, STUCK_MISSION_ENDED,
-                 STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT, STUCK_LIMIT_ASKS)
+                 STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT, STUCK_LIMIT_ASKS, STUCK_WORKFLOW)
 # A Mission waiting for its plan's approval, and a Mission's own card that failed: their
 # kind's sentence would tell the person to allow an action or rerun a ticket.
 APPROVAL_PLAN = "approval_plan"
@@ -53,6 +54,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         STUCK_OVER_BUDGET: "The Mission paused at its budget: raise the budget, then resume it.",
         STUCK_OUT_OF_CREDIT: "The Mission paused when the AI credit ran out: top up, then resume it.",
         STUCK_LIMIT_ASKS: "The spending limit stopped a step part-way: open the Mission, then resume or cancel it.",
+        STUCK_WORKFLOW: "Nobody can move this workflow on: open its run to see what it waits for.",
     }),
     "pt-BR": MappingProxyType({
         "review": "Revise o trabalho: aprove, ou devolva dizendo o que mudar.",
@@ -70,6 +72,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         STUCK_OVER_BUDGET: "A Missão pausou no orçamento: aumente o orçamento e retome.",
         STUCK_OUT_OF_CREDIT: "A Missão pausou quando o crédito de IA acabou: recarregue e retome.",
         STUCK_LIMIT_ASKS: "O limite de gastos parou uma etapa no meio: abra a Missão e retome ou cancele.",
+        STUCK_WORKFLOW: "Ninguém pode levar este fluxo adiante: abra a execução para ver o que falta.",
     }),
 })
 

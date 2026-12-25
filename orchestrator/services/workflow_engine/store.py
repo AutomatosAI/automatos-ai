@@ -104,6 +104,7 @@ def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived:
     if bool(found.archived_at) == archived:
         return found
     found.archived_at = datetime.now(timezone.utc) if archived else None
+    db.flush()
     if archived:
         AuditService(db).add(workspace_id, by, "workflow:archived", **_resource(found))
     else:

@@ -29,7 +29,7 @@ FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": ()}
 SOURCE = ("from", "count", "requester_may_approve")
 WAIT = ("for", "until", "no_later_than")
-ROLES = ("owner", "admin", "editor", "viewer")
+ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
 BY_HAND = "hand"
 RESERVED = ("about", "item")
 

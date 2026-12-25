@@ -7,6 +7,7 @@ the strict default, correlated-answer bypass, and no message body in gate logs.
 from __future__ import annotations
 
 import logging
+import operator
 import os
 import sys
 import uuid
@@ -38,7 +39,8 @@ class _Query:
         for cond in conds:
             key = cond.left.key
             value = getattr(cond.right, "value", None)
-            rows = [r for r in rows if str(getattr(r, key, None)) == str(value)]
+            same = cond.operator is not operator.ne
+            rows = [r for r in rows if (str(getattr(r, key, None)) == str(value)) is same]
         return _Query(rows)
 
     def first(self):

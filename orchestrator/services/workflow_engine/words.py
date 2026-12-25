@@ -1,0 +1,39 @@
+"""The engine's sentences about who and how long. Drawn from the file by code, never by a model."""
+from __future__ import annotations
+
+from typing import Any, Collection, Dict, Iterable, List
+
+_ROLE = {"owner": "an owner", "admin": "an owner or admin", "editor": "anyone who can edit", "viewer": "anyone here"}
+_ROLES = {"owner": "owners", "admin": "owners or admins", "editor": "people who can edit", "viewer": "people here"}
+_UNITS = {"s": "second", "m": "minute", "h": "hour", "d": "day"}
+
+
+def listed(words: Collection[str], last: str = "and") -> str:
+    """``a, b and c``."""
+    *most, end = list(words) or [""]
+    return f"{', '.join(most)} {last} {end}" if most else end
+
+
+def someone(source: str) -> str:
+    sort, _, name = source.partition(":")
+    return _ROLE[name] if sort == "role" else name
+
+
+def some(sources: Iterable[str], count: int = 1) -> str:
+    """Who ``from`` means, in words: ``an owner or admin``, ``2 different owners or admins``."""
+    sources = list(sources)
+    if count == 1:
+        return listed([someone(one) for one in sources], "or")
+    many = [_ROLES[one.partition(":")[2]] if one.startswith("role:") else someone(one) for one in sources]
+    return f"{count} different {listed(many, 'or')}" if sources[0].startswith("role:") else f"{count} of {listed(many, 'and')}"
+
+
+def everyone(approval: List[Dict[str, Any]]) -> str:
+    """All that an approval asks for."""
+    return listed([some(one["from"], one.get("count", 1)) for one in approval])
+
+
+def length(text: str) -> str:
+    """``4h`` as ``4 hours``."""
+    number, unit = int(text[:-1]), _UNITS[text[-1]]
+    return f"{number} {unit}" if number == 1 else f"{number} {unit}s"

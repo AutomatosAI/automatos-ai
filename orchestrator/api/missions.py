@@ -73,6 +73,7 @@ from services.mission_view import mission_dict as _run_to_response
 # An event as the Missions API serves it (services/mission_events.py); the routes, and the tests that read it,
 # still call it _event_to_response.
 from services.mission_events import event_dict as _event_to_response
+from services.workflow_engine import doors as workflow_doors
 from services.orchestration_state import (
     ConflictError,
     InvalidTransitionError,
@@ -405,6 +406,8 @@ async def create_mission(
     db: Session = Depends(get_db),
 ):
     """Create a new mission from a natural-language goal."""
+    if refused := workflow_doors.config_refusal(body.config):  # PRD-320 rule 11
+        raise HTTPException(status_code=400, detail=refused)
     coordinator = get_coordinator_service()
 
     # Merge template_id into config so it flows to planner.
@@ -473,6 +476,8 @@ def import_mission_plan(
     """PRD-163 S2: create a mission from a pre-built (possibly chat-edited) plan and
     execute it verbatim — the planner is NOT re-run, so the executed DAG matches the
     given plan exactly (Q54). The mission lands in awaiting_approval."""
+    if refused := workflow_doors.config_refusal(body.config):  # PRD-320 rule 11
+        raise HTTPException(status_code=400, detail=refused)
     coordinator = get_coordinator_service()
     # PRD-227 P227-RVW-2/RVW-3: strip the caller keys, then server-set the
     # narration origin from the authenticated Clerk caller's launching chat
@@ -1044,6 +1049,9 @@ def update_mission_plan(
         return _run_to_response(run)
     except HTTPException:
         raise
+    except workflow_doors.MovedByItsWorkflow as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1211,6 +1219,9 @@ async def replan_mission(
     except SpendingStop:  # PRD-307: answered 402 or 503 by its own handler
         db.rollback()
         raise
+    except workflow_doors.MovedByItsWorkflow as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))

@@ -233,7 +233,7 @@ def test_every_enabled_service_starts_in_order_and_one_failing_stops_none(monkey
                        "ModelCatalogScheduler", "PromptRouteScheduler", "PromptDriftScheduler",
                        "DashboardFeedsScheduler", "SandboxReaperScheduler", "SpendingLimitReleases",
                        "scheduled tasks and reconcile",
-                       "CoordinatorService"]
+                       "CoordinatorService", "WorkflowClock"]
 
 
 def test_channel_polling_goes_with_the_scheduler_lock(monkeypatch):

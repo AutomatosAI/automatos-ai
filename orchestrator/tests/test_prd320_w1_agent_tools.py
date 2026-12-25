@@ -1,0 +1,87 @@
+"""PRD-320 4.1: what an agent can do inside a workflow. It reads, and writes in the workspace. It changes nothing outside."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from modules.tools.discovery import get_action_registry, workflow_step_tools as gate
+
+REFUSED = [
+    "platform_execute_playbook", "platform_run_playbook", "platform_ask_agent", "platform_create_task", "platform_assign_task",
+    "platform_update_task_status", "platform_approve_mission", "platform_create_mission", "platform_send_notification",
+    "platform_publish_blog_post", "platform_connect_app", "platform_workspace_exec", "workspace_exec", "workspace_git", "http_request",
+    "ssh_execute", "execute_command", "browser_navigate", "generate_image", "a_tool_nobody_knows",
+]
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_what_could_change_something_outside_is_refused(name):
+    assert not gate.may_use(None, name, {}, composio=False)
+
+
+def test_the_writes_are_a_short_list_that_exists():
+    here = {action.name for action in get_action_registry().get_all()}
+    assert {name for name in gate.WRITES if name.startswith("platform_")} <= here
+
+
+def test_every_action_that_is_let_through_only_reads_or_is_on_the_list():
+    for action in get_action_registry().get_all():
+        if gate.may_use(None, action.name, {}, composio=False) and action.name not in gate.WRITES | gate.SEARCHES:
+            assert str(getattr(action.permission_level, "value", action.permission_level)) == "read", action.name
+
+
+class Executor:
+    """The executor as far as the gate needs it."""
+
+    db = None
+
+    def _resolve_effective_call(self, name, parameters):
+        if name == "platform_execute":
+            return parameters["action"], parameters.get("params", {}), False
+        return name, parameters, name == "composio_execute"
+
+    @gate.nothing_outside_in_a_workflow
+    async def execute_tool(self, tool_name, parameters, agent_id=None):
+        return {"success": True}
+
+
+def call(name, parameters=None, *, workflow=True):
+    with gate.a_step_of(workflow):
+        return asyncio.run(Executor().execute_tool(name, parameters or {}))
+
+
+def test_the_gate_is_on_only_in_a_workflows_step():
+    assert call("workspace_exec", workflow=False)["success"]
+    refused = call("workspace_exec")
+    assert not refused["success"] and "cannot use workspace_exec" in refused["error"]
+
+
+def test_an_action_behind_the_dispatcher_is_judged_by_its_own_name():
+    assert not call("platform_execute", {"action": "platform_create_mission"})["success"]
+    assert call("platform_execute", {"action": "platform_store_memory"})["success"]
+
+
+@pytest.mark.parametrize("level, ok", [("read", True), (None, False)])
+def test_a_connected_app_only_reads(monkeypatch, level, ok):
+    from modules.tools.execution import composio_reads
+
+    monkeypatch.setattr(composio_reads, "read_level", lambda _db, _action, _parameters: level)
+    assert call("composio_execute", {"action": "GITHUB_MERGE_A_PULL_REQUEST"})["success"] is ok
+
+
+def test_the_agent_is_not_shown_what_it_cannot_use():
+    schemas = [{"function": {"name": name}} for name in ("workspace_exec", "platform_store_memory", "platform_execute", "composio_execute")]
+    assert gate.offered_in_a_step(schemas) == schemas
+    with gate.a_step_of(True):
+        assert [one["function"]["name"] for one in gate.offered_in_a_step(schemas)] == ["platform_store_memory", "platform_execute", "composio_execute"]
+
+
+def test_the_real_executor_and_the_missions_tick_have_the_gate():
+    import inspect
+
+    from modules.tools.execution.unified_executor import UnifiedToolExecutor
+    from services.coordinator_service import CoordinatorService
+
+    assert "nothing_outside_in_a_workflow" in inspect.getsource(UnifiedToolExecutor).split("async def execute_tool(")[0][-2500:]
+    assert "with a_step_of(workflow):\n            await self._execute_dispatched" in inspect.getsource(CoordinatorService._process_run)

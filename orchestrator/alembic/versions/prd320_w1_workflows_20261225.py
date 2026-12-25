@@ -61,8 +61,9 @@ _TABLES = (
         ended_at TIMESTAMPTZ,
         waits JSONB NOT NULL DEFAULT '[]'::jsonb,
         waiting_since TIMESTAMPTZ,
+        look_again_at TIMESTAMPTZ,
         outcome TEXT,
-        record JSONB,
+        record JSONB NOT NULL DEFAULT '{}'::jsonb,
         CONSTRAINT ck_workflow_runs_state CHECK (state IN ('running', 'paused', 'finished', 'failed', 'stopped'))
     )
     """,

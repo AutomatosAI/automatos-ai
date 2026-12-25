@@ -15,15 +15,19 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 NOT_FOUND = "Task not found"
+CONFLICT = 409
 
 
 def delete_board_task(db: Session, workspace_id: Any, task_id: int) -> Dict[str, Any]:
     """Remove the workspace's ticket ``task_id`` from the session (see the module)."""
     from core.models.core import BoardTask
+    from services.workflow_engine.doors import ticket_refusal
 
     task = db.query(BoardTask).filter(BoardTask.id == task_id, BoardTask.workspace_id == workspace_id).first()
     if task is None:
         return {"success": False, "error": NOT_FOUND}
+    if of_a_workflow := ticket_refusal(db, task):  # PRD-320 rule 11
+        return {"success": False, "error": of_a_workflow, "status": CONFLICT}
     db.delete(task)
     db.flush()
     logger.info("[BoardTasks] Deleted task %d", task_id)

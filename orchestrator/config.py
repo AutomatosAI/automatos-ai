@@ -1664,6 +1664,20 @@ class Config:
     COMPLEXITY_TOKEN_BUDGET_COMPLEX: int = int(os.getenv("COMPLEXITY_TOKEN_BUDGET_COMPLEX", "80000"))
     COMPLEXITY_TOKEN_BUDGET_SYNTHESIS: int = int(os.getenv("COMPLEXITY_TOKEN_BUDGET_SYNTHESIS", "50000"))
 
+    # PRD-320: the workflow engine. How often it looks for runs to move, how many it moves at once, and how often it looks
+    # again at a run that waits for a person, in case who may answer has changed.
+    WORKFLOW_TICK_SECONDS: int = int(os.getenv("WORKFLOW_TICK_SECONDS", "5"))
+    WORKFLOW_RUNS_AT_ONCE: int = int(os.getenv("WORKFLOW_RUNS_AT_ONCE", "8"))
+    WORKFLOW_LOOK_AGAIN_SECONDS: int = int(os.getenv("WORKFLOW_LOOK_AGAIN_SECONDS", "300"))
+    # An outside call: how often an answer that is not there yet is asked for again, how many times one that failed is
+    # tried, and when an `until` with no give_up_after gives up.
+    WORKFLOW_ASK_AGAIN_SECONDS: int = int(os.getenv("WORKFLOW_ASK_AGAIN_SECONDS", "30"))
+    WORKFLOW_CALL_TRIES: int = int(os.getenv("WORKFLOW_CALL_TRIES", "5"))
+    WORKFLOW_GIVE_UP_AFTER: str = os.getenv("WORKFLOW_GIVE_UP_AFTER", "1d")
+    # The agent steps of one run that work side by side, and when people are reminded of a card.
+    WORKFLOW_AGENTS_AT_ONCE: int = int(os.getenv("WORKFLOW_AGENTS_AT_ONCE", "3"))
+    WORKFLOW_REMIND_AFTER_SECONDS: int = int(os.getenv("WORKFLOW_REMIND_AFTER_SECONDS", "86400"))
+
     # Archival: move terminal runs to archive after N days (PRD-82B US-009)
     COORDINATOR_ARCHIVE_AFTER_DAYS: int = int(os.getenv("COORDINATOR_ARCHIVE_AFTER_DAYS", "30"))
     COORDINATOR_ARCHIVE_BATCH_SIZE: int = int(os.getenv("COORDINATOR_ARCHIVE_BATCH_SIZE", "50"))

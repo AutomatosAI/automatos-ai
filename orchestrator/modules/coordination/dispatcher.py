@@ -59,6 +59,7 @@ from services.orchestration_state import (
     transition_task,
 )
 from modules.coordination.redo_dependents import runs_again_after_a_redo
+from services.workflow_engine.mission_side import with_their_own_agent
 
 logger = logging.getLogger(__name__)
 
@@ -723,6 +724,7 @@ class MissionDispatcher:
                 run_id, held_count,
             )
 
+        candidates = with_their_own_agent(run, candidates, agents)  # PRD-320
         if not candidates:
             return [
                 DispatchResult(

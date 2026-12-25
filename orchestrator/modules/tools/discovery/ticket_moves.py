@@ -136,6 +136,7 @@ def _the_boards_way(db: Session, workspace_id: Any, refs: List[Any], params: Dic
     a refusal in the board's words, or a send-back through the board's Reject. The
     rest are the handler's to move. A move the owner clicked is a person's (#0065)."""
     from modules.tools.discovery.owner_only import signed_by
+    from services.workflow_engine.doors import ticket_refusal
 
     new_status, clicked = params.get("status"), bool(signed_by(params))
     answers: Dict[int, Dict[str, Any]] = {}
@@ -143,6 +144,9 @@ def _the_boards_way(db: Session, workspace_id: Any, refs: List[Any], params: Dic
         return answers
     for task in _tickets(db, workspace_id, refs):
         if task.status == new_status:
+            continue
+        if of_a_workflow := ticket_refusal(db, task):  # PRD-320 rule 11: before the board's own Reject and Approve
+            answers[task.id] = _refused(task, of_a_workflow)
             continue
         if sends_it_back(task, new_status, params):
             answers[task.id] = _send_back(db, workspace_id, task, params)

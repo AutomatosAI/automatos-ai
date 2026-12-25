@@ -53,7 +53,7 @@ def answers_of_person(db: Session, workspace_id: Any, user_id: int) -> Answers:
     from services.push.recipients import recipients
 
     return Answers(questions=user_id in recipients(db, workspace_id, NEEDS_ANSWER, user_id, event_type=QUESTION_EVENT),
-                   approvals=user_id in recipients(db, workspace_id, NEEDS_ANSWER, user_id))
+                   approvals=user_id in recipients(db, workspace_id, NEEDS_ANSWER, user_id), person=user_id)
 
 
 def _kinds_listed(answers: Answers) -> tuple:

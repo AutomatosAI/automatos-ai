@@ -77,6 +77,7 @@ QUESTION_READER_ONLY = "Only people in this workspace can read its questions."
 # PRD-294 D19: a HARNESS change to a stored prompt is decided by a system admin alone.
 # PRD-300: an editor can't change a dashboard, so an editor's yes doesn't either.
 DASHBOARD_CARD_ADMIN_ONLY = "Only a workspace owner or admin can decide a change to a dashboard."
+A_PERSON_ANSWERS = "Only a person can answer a workflow's card. Sign in, or pair this browser in Settings, and answer again."
 SYSTEM_ADMIN_ONLY = "Only a system admin, signed in as a person, can decide a change to a stored prompt."
 
 
@@ -233,6 +234,33 @@ def _a_dashboard_card(db, ctx: RequestContext, grant_id: int) -> bool:
     return is_dashboard_card(db, ctx.workspace_id, grant_id)
 
 
+def refuse_a_workflows_card(db, ctx: RequestContext, grant_id: int) -> None:
+    """PRD-320: 409 for the card of a workflow's step. ``from`` in the workflow says who answers it, and they do it on the
+    run (``require_workflow_card_answerer``), never through a route that asks only for a workspace role."""
+    from core.models.approval_grants import SUBJECT_WORKFLOW_STEP
+    from core.services.approval_grants import ANSWER_ON_ITS_RUN
+
+    if ctx.workspace_id is not None and db.query(ApprovalGrant.id).filter(
+            ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == ctx.workspace_id,
+            ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP).first() is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ANSWER_ON_ITS_RUN)
+
+
+def require_workflow_card_answerer(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db=Depends(get_db),
+) -> int:
+    """The person (``users.id``) who answers a workflow's card; 403 for a request with no person behind it. Whether this card
+    is theirs is asked under the run's lock (``services.workflow_engine.answers``)."""
+    from core.auth.principal import resolve_user_pk
+    from services.done_needs_an_artifact import a_persons_request
+
+    person = resolve_user_pk(db, ctx) if a_persons_request(ctx) else None
+    if person is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=A_PERSON_ANSWERS)
+    return int(person)
+
+
 def require_grant_answerer(
     grant_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -249,6 +277,7 @@ def require_grant_answerer(
     hold, by the approvals rule (PRD-266 D16), so the answer never says which ids exist to someone
     who may not decide them.
     """
+    refuse_a_workflows_card(db, ctx, grant_id)
     if _a_prompt_card(db, ctx, grant_id):
         if is_system_admin_person(ctx):
             return ctx
@@ -272,6 +301,7 @@ def require_grant_revoker(
     """403 unless the caller may revoke the grant ``grant_id`` names: a workspace owner or admin
     (``require_workspace_admin``, PRD-185 S12) and, for a HARNESS change to a stored prompt (PRD-294
     D19), a system admin signed in as a person too, so no one else withdraws that card."""
+    refuse_a_workflows_card(db, ctx, grant_id)
     if _a_prompt_card(db, ctx, grant_id) and not is_system_admin_person(ctx):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
     return ctx

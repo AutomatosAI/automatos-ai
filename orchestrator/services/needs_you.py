@@ -61,6 +61,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from services.workflow_engine import needs as workflow_needs
+
 # Rows listed per kind: every one, in practice (F225: 25 listed 35 rows for 43). A
 # kind with more says how many more; the count is always exact.
 ROWS_PER_KIND = 200
@@ -72,10 +74,12 @@ _MARKDOWN_MARKS = re.compile(r"\*\*|`|^\s*#+\s")
 class Answers(NamedTuple):
     """Which asks the reader may answer, so Needs you counts and lists them: open questions (an
     owner, admin, editor or member: PRD-292) and approval grants (an owner, admin or editor:
-    PRD-266 D16). The default is both, as for the workspace's owner."""
+    PRD-266 D16). The default is both, as for the workspace's owner. PRD-320: ``person`` is the reader
+    (``users.id``), who is asked what a workflow's cards name them for; None is asked none of them."""
 
     questions: bool = True
     approvals: bool = True
+    person: Optional[int] = None
 
 
 EVERY_ASK = Answers()
@@ -92,6 +96,7 @@ STUCK_MISSION_ENDED = "mission_ended"    # a step whose mission ended without it
 STUCK_STEP_FAILED = "step_failed"        # a step that failed its mission's check while the mission ran on
 STUCK_OVER_BUDGET = "over_budget"        # a mission paused at its budget: raise it, or resume
 STUCK_OUT_OF_CREDIT = "out_of_credit"    # a mission paused when the AI credit ran out: top up, then resume
+STUCK_WORKFLOW = workflow_needs.WHY_STUCK  # a workflow's step that nobody can answer, or whose agent is not here (PRD-320)
 STUCK_LIMIT_ASKS = "limit_asks"          # a mission the spending limit stopped at a step a person restarts (PRD-307)
 # The stuck rows whose decision is their mission's: they open the mission.
 MISSION_DECIDES = frozenset({STUCK_MISSION_ENDED, STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT,
@@ -135,6 +140,7 @@ _ASKS = text("""
     SELECT g.id, COUNT(*) OVER () AS of_all
       FROM approval_grants g
      WHERE g.workspace_id = CAST(:ws AS uuid) AND g.status = 'pending'
+       AND g.subject_type <> 'workflow_step'  -- PRD-320: services.workflow_engine.needs says whose they are
        AND (CAST(:ids AS integer[]) IS NULL OR g.id = ANY(CAST(:ids AS integer[])))
        AND (COALESCE(g.kind, 'approval') = 'question') = CAST(:questions AS boolean)
        AND (NOT CAST(:plain_only AS boolean)
@@ -245,14 +251,15 @@ def needs_you(db: Session, workspace_id: Any, *, answers: Answers = EVERY_ASK,
     ``needs_you_counts``. ``person_id`` is the caller (``users.id``), when a person: a card raised in a
     room is listed in its own words to its asker alone (PRD-289 §5.6, ``_grant_rows``)."""
     counts, listed = _counted(db, workspace_id, answers=answers, limit=ROWS_PER_KIND)
+    workflows = listed["workflows"]
     params = {"ws": str(workspace_id), "limit": ROWS_PER_KIND, "ended": _ended_states()}
     rows: Dict[str, List[Dict[str, Any]]] = {
         "review": _with_missions(db, workspace_id, _numbered_rows(db, workspace_id,
                                                                   db.execute(_REVIEW_ROWS, params).all())),
         "question": _grant_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["question"]), person_id),
-        "approval": _approval_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["approval"]), params,
-                                   person_id),
-        "stuck": _stuck_rows(db, workspace_id, listed["stuck"]),
+        "approval": (workflows.asks + _approval_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["approval"]),
+                                                     params, person_id))[:ROWS_PER_KIND],
+        "stuck": (workflows.stuck + _stuck_rows(db, workspace_id, listed["stuck"]))[:ROWS_PER_KIND],
         "failed": [_ticket_row(r) for r in db.execute(_FAILED_ROWS, params)],
     }
     return {"total": counts.pop("total"), "counts": counts, "rows": rows}
@@ -260,7 +267,7 @@ def needs_you(db: Session, workspace_id: Any, *, answers: Answers = EVERY_ASK,
 
 def _counted(
     db: Session, workspace_id: Any, *, answers: Answers, limit: int,
-) -> Tuple[Dict[str, int], Dict[str, List[Any]]]:
+) -> Tuple[Dict[str, int], Dict[str, Any]]:
     """Every kind's exact count with ``total``, and the newest ``limit`` of the
     questions, approval grants and stuck tickets (one read gives both)."""
     row = db.execute(_COUNTS, {"ws": str(workspace_id), "ended": _ended_states()}).first()
@@ -268,14 +275,15 @@ def _counted(
                  if answers.questions else (0, []))
     approvals = _asks(db, workspace_id, questions=False, limit=limit) if answers.approvals else (0, [])
     stuck = stuck_tickets(db, workspace_id, limit=limit)
+    workflows = workflow_needs.of_person(db, workspace_id, answers.person)  # PRD-320
     counts = {
         "review": _count(row, "review"),
         "question": questions[0],
-        "approval": approvals[0] + _count(row, "mission_approval"),
-        "stuck": stuck[0],
+        "approval": approvals[0] + _count(row, "mission_approval") + len(workflows.asks),
+        "stuck": stuck[0] + len(workflows.stuck),
         "failed": _count(row, "failed"),
     }
-    listed = {"question": questions[1], "approval": approvals[1], "stuck": stuck[1]}
+    listed = {"question": questions[1], "approval": approvals[1], "stuck": stuck[1], "workflows": workflows}
     return {**counts, "total": sum(counts.values())}, listed
 
 

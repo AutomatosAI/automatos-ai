@@ -1,0 +1,111 @@
+"""One run while its row is locked: what it knows, and the few ways a step can change. The modules for each kind of step
+work on this."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from functools import cached_property
+from typing import Any, Dict, List, Mapping, Optional, Set
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from core.models.approval_grants import ApprovalGrant
+from core.models.orchestration import OrchestrationRun
+from core.models.workflow_definitions import WorkflowRun
+from services.push.recipients import roles_by_person
+from services.workflow_engine import cards, journal
+from services.workflow_engine.checks.base import Call
+from services.workflow_engine.format.graph import Graph
+from services.workflow_engine.format.spec import Body, Step
+from services.workflow_engine.format.values import fill
+
+
+class StepFailed(RuntimeError):
+    """The step cannot go on. The message is shown to people."""
+
+
+class Refused(RuntimeError):
+    """Somebody said no, which ends the run."""
+
+
+@dataclass(frozen=True)
+class Claim:
+    """An outside call that this process, and no other, may make now."""
+
+    run_id: UUID
+    check: str
+    token: str
+    call: Call
+    # A person said that the change did not happen, so there is no use in asking the other system again.
+    ask_first: bool = True
+
+
+@dataclass
+class Moving:
+    db: Session
+    run: WorkflowRun
+    mission: OrchestrationRun
+    body: Body
+    now: datetime
+    claims: List[Claim] = field(default_factory=list)
+    # Cards whose people have to be told, once this is saved.
+    tell: List[ApprovalGrant] = field(default_factory=list)
+    looks: List[datetime] = field(default_factory=list)
+
+    @cached_property
+    def graph(self) -> Graph:
+        return Graph(self.body)
+
+    @cached_property
+    def roles(self) -> Dict[int, Set[str]]:
+        """Everyone in the workspace today, and their roles."""
+        return roles_by_person(self.db, self.run.workspace_id, None)
+
+    def step(self, step_id: str) -> Step:
+        return self.graph.steps[step_id]
+
+    def entry(self, step_id: str) -> journal.Entry:
+        return journal.entry(self.run, step_id)
+
+    def state(self, step_id: str) -> Optional[str]:
+        return self.entry(step_id).get("state")
+
+    def write(self, step_id: str, **changes: Any) -> None:
+        journal.write(self.run, step_id, **changes)
+
+    def facts(self) -> Mapping[str, Any]:
+        """What the run knows by now: its facts, and what each step gave."""
+        gave = {one: entry["gave"] for one, entry in journal.steps(self.run).items() if "gave" in entry}
+        return {**self.run.facts, "about": self.run.about, **gave}
+
+    def filled(self, value: Any) -> Any:
+        return fill(value, self.facts())
+
+    def cards(self, step_id: str) -> List[ApprovalGrant]:
+        return cards.cards_of(self.db, self.run, [step_id])
+
+    def ask(self, step: Step, sort: str, sources: List[str], **details: Any) -> ApprovalGrant:
+        card = cards.open_card(self.db, self.run, step, sort, sources, now=self.now, **details)
+        self.tell.append(card)
+        return card
+
+    def waits(self, step_id: str, why: str, *, look: Optional[datetime] = None, stuck: bool = False) -> None:
+        """The step waits. ``stuck``: nobody can end the wait as things are."""
+        entry = self.entry(step_id)
+        same = entry.get("state") == journal.WAITING and entry.get("why") == why
+        self.write(step_id, state=journal.WAITING, why=why, stuck=stuck or None,
+                   since=entry.get("since") if same else self.now.isoformat())
+        if look is not None:
+            self.looks.append(look)
+
+    def done(self, step_id: str, gave: Mapping[str, Any], **changes: Any) -> None:
+        self.write(step_id, state=journal.DONE, gave=dict(gave), ended=self.now.isoformat(), why=None, stuck=None, since=None,
+                   error=None, **changes)
+
+    def fails(self, step_id: str, why: str) -> None:
+        """The step failed. With ``may_fail`` the run goes on, and later steps can test ``failed``."""
+        if self.step(step_id).get("may_fail"):
+            self.done(step_id, {"failed": True, "error": why})
+        else:
+            self.write(step_id, state=journal.FAILED, why=why, ended=self.now.isoformat(), stuck=None, since=None)

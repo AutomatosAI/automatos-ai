@@ -36,6 +36,7 @@ from core.models import Agent
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
 from modules.agents.factory.answer_check import said_plainly  # F297
+from modules.tools.discovery.workflow_step_tools import offered_in_a_step  # PRD-320
 from core.llm.taken_out import reports_the_claims_it_took_out  # N15-CI: the owner is told what was taken out
 from core.observability.genai import traced_agent_run
 
@@ -1367,6 +1368,7 @@ class AgentFactory:
                         tool_schemas, messages, agent_runtime, original_user_prompt, workspace_id,
                     )
 
+            tool_schemas = offered_in_a_step(tool_schemas)  # PRD-320
             all_tool_names = [t["function"]["name"] for t in tool_schemas]
             self.logger.info(f"Providing {len(tool_schemas)} tools to agent: {all_tool_names}")
 

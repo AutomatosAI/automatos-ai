@@ -55,6 +55,8 @@ SUBJECT_PLAYBOOK_RUN = "playbook_run"
 SUBJECT_TOOL_CALL = "tool_call"
 # PRD-316: a change the Executor applies. Only a person's signature approves it, never a click.
 SUBJECT_CHANGE_PROPOSAL = "change_proposal"
+# PRD-320: a step of a workflow run. Its file says who may answer, and ``services.workflow_engine.answers`` writes it.
+SUBJECT_WORKFLOW_STEP = "workflow_step"
 
 # PRD-225: a grant's ``kind`` — the classic boolean approval, or a free-text ask.
 # A question is a grant whose decision is words instead of yes/no; the status
@@ -98,7 +100,7 @@ class ApprovalGrant(Base):
     )
 
     # What this grant authorises.
-    subject_type = Column(String(30), nullable=False)  # board_task | playbook_run | tool_call | change_proposal
+    subject_type = Column(String(30), nullable=False)  # board_task | playbook_run | tool_call | change_proposal | workflow_step
     subject_id = Column(String(255), nullable=False)   # the task id / run id / call id
     tool_name = Column(String(255), nullable=True)     # the specific tool, when known
     risk_tier = Column(String(40), nullable=True)      # policy_document risk class
