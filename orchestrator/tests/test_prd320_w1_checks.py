@@ -202,7 +202,11 @@ def test_a_ticket_is_filed_once_for_a_step_however_often_it_is_asked(world):
     first = call("ticket.file", world.id, run=run, title="Look at the till", about="It sticks")
     assert first == call("ticket.file", world.id, run=run, title="Look at the till", about="It sticks")
     assert first != call("ticket.file", world.id, run=run, step="two", title="Look at the till", about="It sticks")
-    assert call("ticket.read", world.id, ticket=first["ticket"]) == {"title": "Look at the till", "status": "inbox"}
+    read_back = call("ticket.read", world.id, ticket=first["ticket"])
+    assert read_back["title"] == "Look at the till"
+    assert read_back["status"] == "inbox"
+    assert "It sticks" in read_back["description"]
+    assert "[BEGIN UNTRUSTED EXTERNAL DATA" in read_back["description"]
     with world.sessions() as db:
         assert db.execute(text("SELECT count(*) FROM board_tasks WHERE workspace_id = :ws"), {"ws": world.id}).scalar() == 2
 
@@ -232,6 +236,8 @@ def test_only_a_merge_and_a_signed_change_change_something_outside():
     assert {name for name, check in CATALOGUE.items() if check.spec.changes} == {
         "github.merge",
         "github.commit-check",
+        "github.open-draft-pr",
+        "github.mark-pr-ready",
         "change.signed",
     }
     assert github.MERGE.already is github.merged

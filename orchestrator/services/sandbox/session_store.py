@@ -15,6 +15,7 @@ from core.credentials.drivers.audit import DriverAuditError, record_driver_audit
 from core.models.sandbox_sessions import (
     NON_AGENT_OWNER_KINDS,
     OWNER_KIND_AGENT,
+    OWNER_KIND_WORKFLOW_AGENT,
     STATUS_ACTIVE,
     STATUS_PROVISIONING,
     SandboxSession,
@@ -116,11 +117,35 @@ def reserve_session_slot(
     return row
 
 
-def owned_by_the_agent(row: SandboxSession, agent_id: Optional[int], *, caller: str = "system") -> None:
-    """Enforce session ownership: engine-owned check/baseline sandboxes refuse agent calls."""
-    if getattr(row, "owner_kind", OWNER_KIND_AGENT) in NON_AGENT_OWNER_KINDS and (
-        caller == "agent" or agent_id is not None
-    ):
+def owned_by_the_agent(
+    row: SandboxSession,
+    agent_id: Optional[int],
+    *,
+    caller: str = "system",
+    workflow_run_id: Optional[UUID] = None,
+    workflow_session_id: Optional[str] = None,
+) -> None:
+    """Enforce session ownership: engine-owned sandboxes refuse generic agent calls.
+
+    Inside a bound workflow agent step (``caller="workflow_agent"``), access is allowed
+    strictly for the exact assigned ``OWNER_KIND_WORKFLOW_AGENT`` session whose
+    ``workflow_run_id`` matches — never for ``workflow_check``, ``app_baseline``, or
+    any other session.
+    """
+    owner_kind = getattr(row, "owner_kind", OWNER_KIND_AGENT)
+    if caller == "workflow_agent":
+        if (
+            owner_kind != OWNER_KIND_WORKFLOW_AGENT
+            or not workflow_session_id
+            or str(row.id) != str(workflow_session_id)
+            or workflow_run_id is None
+            or row.workflow_run_id != workflow_run_id
+        ):
+            raise SandboxPolicyError("This workflow step may only use its assigned sandbox session.")
+        if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
+            raise SandboxPolicyError("Sandbox session belongs to another agent.")
+        return
+    if owner_kind in NON_AGENT_OWNER_KINDS and (caller == "agent" or agent_id is not None):
         raise SandboxPolicyError("Engine-owned check sandboxes refuse agent calls.")
     if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
         raise SandboxPolicyError("Sandbox session belongs to another agent.")
@@ -133,6 +158,8 @@ def load_active_session(
     *,
     agent_id: Optional[int] = None,
     caller: str = "system",
+    workflow_run_id: Optional[UUID] = None,
+    workflow_session_id: Optional[str] = None,
 ) -> SandboxSession:
     try:
         sid = UUID(str(session_id))
@@ -145,7 +172,13 @@ def load_active_session(
     )
     if row is None or row.status != STATUS_ACTIVE:
         raise SandboxError("Sandbox session is missing or no longer active.")
-    owned_by_the_agent(row, agent_id, caller=caller)
+    owned_by_the_agent(
+        row,
+        agent_id,
+        caller=caller,
+        workflow_run_id=workflow_run_id,
+        workflow_session_id=workflow_session_id,
+    )
     if as_utc(row.expires_at) <= datetime.now(timezone.utc):
         raise SandboxError("Sandbox session has expired.")
     return row

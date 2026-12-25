@@ -229,7 +229,8 @@ def test_the_work_items_and_loops_are_wired():
         "core/observability/otel.py")}
     assert '"trace_links": links_of(getattr(t, "planning_data", None))' in source["services/board_dispatcher.py"]
     assert "links = links_of(run.config)" in source["services/coordinator_service.py"]
-    assert "run_linked(self._task_io(p), links)" in source["services/coordinator_service.py"]
+    assert "self._run_inline_step(p, workflow=workflow, links=links)" in source["services/coordinator_service.py"]
+    assert "run_linked(" in source["services/coordinator_service.py"]
     assert "run.config = with_link(run.config)" in source["services/coordinator_service.py"]
     assert 'task.planning_data = with_link(getattr(task, "planning_data", None))' in source["api/board_tasks.py"]
     assert '("work items", _instrument_work_items)' in source["core/observability/otel.py"]

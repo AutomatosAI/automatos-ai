@@ -156,11 +156,30 @@ def _parse_command_packet(payload: bytes, *, is_first_command: bool) -> RefUpdat
     return RefUpdate(old_oid=old_oid, new_oid=new_oid, refname=_validate_refname_syntax(refname))
 
 
+def _is_exact_branch_lock(allowed_branch_prefix: str) -> bool:
+    return bool(allowed_branch_prefix) and not allowed_branch_prefix.endswith(("-", "/"))
+
+
 def _check_ref_update(update: RefUpdate, *, allowed_branch_prefix: str, allow_delete: bool) -> None:
-    expected_prefix = f"refs/heads/{allowed_branch_prefix}"
-    if not update.refname.startswith(expected_prefix) or len(update.refname) <= len(expected_prefix):
+    if not allowed_branch_prefix.startswith("automatos/task-"):
         raise RefUpdateViolation(
-            f"Push to '{update.refname}' refused: only '{expected_prefix}*' branches are permitted.",
+            f"Push to '{update.refname}' refused: grant branch scope '{allowed_branch_prefix}' is not under 'automatos/task-'.",
+            refname=update.refname,
+            old_oid=update.old_oid,
+            new_oid=update.new_oid,
+        )
+    expected = f"refs/heads/{allowed_branch_prefix}"
+    if _is_exact_branch_lock(allowed_branch_prefix):
+        if update.refname != expected:
+            raise RefUpdateViolation(
+                f"Push to '{update.refname}' refused: only exact branch '{expected}' is permitted.",
+                refname=update.refname,
+                old_oid=update.old_oid,
+                new_oid=update.new_oid,
+            )
+    elif not update.refname.startswith(expected) or len(update.refname) <= len(expected):
+        raise RefUpdateViolation(
+            f"Push to '{update.refname}' refused: only '{expected}*' branches are permitted.",
             refname=update.refname,
             old_oid=update.old_oid,
             new_oid=update.new_oid,
@@ -217,7 +236,10 @@ def _encode_pkt(payload: bytes) -> bytes:
 def _should_advertise_ref(refname: str, allowed_branch_prefix: str) -> bool:
     if refname in ("HEAD", "refs/heads/main", "refs/heads/master", "capabilities^{}"):
         return True
-    return refname.startswith(f"refs/heads/{allowed_branch_prefix}")
+    expected = f"refs/heads/{allowed_branch_prefix}"
+    if _is_exact_branch_lock(allowed_branch_prefix):
+        return refname == expected
+    return refname.startswith(expected)
 
 
 def filter_receive_pack_refs(raw_adv: bytes, *, allowed_branch_prefix: str) -> bytes:

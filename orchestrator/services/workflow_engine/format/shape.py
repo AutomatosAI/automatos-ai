@@ -9,7 +9,7 @@ from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, ru
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
     COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
-    ROLES, SOURCES, TOP, WAIT, Body, Step,
+    ROLES, SANDBOX, SOURCES, TOP, WAIT, Body, Step,
 )
 
 _EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
@@ -111,6 +111,19 @@ def _agent(step: Step, where: str, path: Path) -> None:
     _text(step["agent"], f"{where}: agent", (*path, "agent"))
     if REF.search(step["agent"]):
         raise Fault(f"{where}: name the agent. It cannot be filled in during a run", (*path, "agent"))
+    if "sandbox" in step:
+        _sandbox(step["sandbox"], where, (*path, "sandbox"))
+
+
+def _sandbox(sandbox: Any, where: str, path: Path) -> None:
+    if not isinstance(sandbox, dict):
+        raise Fault(f"{where}: sandbox names an app, and optionally branch and write", path)
+    _only(sandbox, SANDBOX, f"{where} sandbox", path)
+    _text(sandbox.get("app"), f"{where}: sandbox app", (*path, "app"))
+    if "branch" in sandbox:
+        _text(sandbox["branch"], f"{where}: sandbox branch", (*path, "branch"))
+    if "write" in sandbox and not isinstance(sandbox["write"], bool):
+        raise Fault(f"{where}: sandbox write is true or false", (*path, "write"))
 
 
 def _people(step: Step, where: str, path: Path) -> None:

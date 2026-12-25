@@ -11,13 +11,18 @@ _CHECKS: Dict[str, Check] = {
     "app.check": pdlc.APP_CHECK,
     "app.risk": pdlc.APP_RISK,
     "change.signed": changes.SIGNED,
+    "github.branch-head": github.BRANCH_HEAD,
     "github.commit-check": pdlc.GITHUB_COMMIT_CHECK,
-    "github.pull-request": github.READ,
+    "github.mark-pr-ready": github.MARK_PR_READY,
     "github.merge": github.MERGE,
+    "github.open-draft-pr": github.OPEN_DRAFT_PR,
+    "github.pr-diff": github.PR_DIFF,
+    "github.pull-request": github.READ,
     "pdlc.approval-policy": pdlc.PDLC_APPROVAL_POLICY,
-    "ticket.read": tickets.READ,
+    "ticket.comment": tickets.COMMENT,
     "ticket.file": tickets.FILE,
     "ticket.move": tickets.MOVE,
+    "ticket.read": tickets.READ,
 }
 
 CATALOGUE: Mapping[str, Check] = MappingProxyType(_CHECKS)

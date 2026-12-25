@@ -36,6 +36,7 @@ from config import config
 from core.observability.work_links import run_linked
 from modules.tools.discovery.workflow_step_tools import a_step_of
 from services.mission_step_runs import as_a_result, save_and_close
+from services.pdlc.workflow_sandbox import run_step_with_workflow_sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -245,12 +246,18 @@ class CoordinatorStepRunner:
         workflow: bool,
         links: Any,
         run_io: RunIoFn,
+        agent_id: Optional[int] = None,
     ) -> Any:
         task_id = step["task"].id
         try:
             async with self._ensure_loop_primitives():
                 with a_step_of(workflow):
-                    return await run_linked(run_io(step), links)
+                    return await run_linked(
+                        run_step_with_workflow_sandbox(
+                            step, workflow=workflow, run_io=run_io, agent_id=agent_id,
+                        ),
+                        links,
+                    )
         except asyncio.CancelledError:
             raise
         except BaseException as exc:  # noqa: BLE001 — captured as step failure
@@ -270,7 +277,9 @@ class CoordinatorStepRunner:
         on_finished: OnFinishedFn,
     ) -> None:
         task_id = step["task"].id
-        outcome = await self._execute_step_io(step=step, workflow=workflow, links=links, run_io=run_io)
+        outcome = await self._execute_step_io(
+            step=step, workflow=workflow, links=links, run_io=run_io, agent_id=agent_id,
+        )
         result = as_a_result(task_id, outcome)
         try:
             with a_step_of(False):

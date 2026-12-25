@@ -1,17 +1,21 @@
 """The end of a run. The Mission is closed with it, by code: no model is asked whether the run succeeded."""
 from __future__ import annotations
 
+import logging
 from typing import Optional
+from uuid import UUID
 
 from core.models.orchestration_enums import TERMINAL_RUN_STATES, ActorType, RunState
 from core.models.workflow_definitions import FAILED, FINISHED, STOPPED
 from core.workspaces.audit import AuditService
 from modules.coordination.mission_cancel import close_open_steps
 from services.orchestration_state import transition_run
+from services.pdlc.workflow_sandbox import cancel_all_run_sandboxes, revoke_run_sandbox_grants_sync
 from services.workflow_engine import cards, changed, journal
 from services.workflow_engine.marks import ACTOR, resource
 from services.workflow_engine.moving import Moving
 
+logger = logging.getLogger(__name__)
 _ACTIONS = {FINISHED: "workflow_run:finished", FAILED: "workflow_run:failed", STOPPED: "workflow_run:stopped"}
 
 
@@ -40,9 +44,19 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
     moving.ended = True
     run.state, run.outcome, run.ended_at = state, outcome, moving.now
     run.waits, run.waiting_since, run.look_again_at = [], None, moving.unsettled()
+    revoke_run_sandbox_grants_sync(moving.db, run.id)
     _end_mission(moving, state, outcome)
     AuditService(moving.db).add(run.workspace_id, by, _ACTIONS[state], **resource(run),
                                 details={"version": run.version, "outcome": outcome})
+
+
+async def cleanup_run_sandboxes(workspace_id: UUID, run_id: UUID) -> int:
+    """Best-effort async cleanup of lingering ``workflow_agent`` / ``workflow_check`` sandboxes."""
+    try:
+        return await cancel_all_run_sandboxes(workspace_id, run_id)
+    except Exception:  # noqa: BLE001 — reaper handles any stragglers
+        logger.warning("[workflows] best-effort sandbox cleanup failed for run %s", run_id)
+        return 0
 
 
 def _end_mission(moving: Moving, state: str, outcome: str) -> None:

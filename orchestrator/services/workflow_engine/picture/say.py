@@ -184,6 +184,12 @@ class Say:
 
     def _agent(self, step: Step) -> Iterator[Tuple[str, str]]:
         yield WHO, f"AI agent: {_clean(step['agent'])}"
+        if isinstance(step.get("sandbox"), Mapping):
+            sbx = step["sandbox"]
+            app = self._fill(sbx["app"])
+            where = f" on branch {self._fill(sbx['branch'])}" if sbx.get("branch") else ""
+            mode = "can push" if sbx.get("write") is True else "read-only"
+            yield WITH, f"Works in a sandbox for {app}{where} ({mode})"
         yield DOES, self._fill(step["does"])
         yield from self._gives(step, "Answers with")
 

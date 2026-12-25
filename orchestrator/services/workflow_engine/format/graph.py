@@ -87,6 +87,12 @@ def signed(step: Step, catalogue: Catalogue) -> bool:
     return "check" in step and catalogue[step["check"]].signed
 
 
+def sandbox_writes(step: Step) -> bool:
+    """Whether an agent step declares a write-enabled coding sandbox (pushes to an external branch)."""
+    sbx = step.get("sandbox")
+    return "agent" in step and isinstance(sbx, Mapping) and sbx.get("write") is True
+
+
 def changes(step: Step, catalogue: Catalogue) -> bool:
     """Whether this step changes something outside the workspace."""
-    return bool(step.get("changes")) or "check" in step and catalogue[step["check"]].changes
+    return bool(step.get("changes")) or sandbox_writes(step) or ("check" in step and catalogue[step["check"]].changes)

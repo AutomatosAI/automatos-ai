@@ -1874,7 +1874,10 @@ class CoordinatorService:
             self._launch_background_steps(run_id, workflow, steps, links)
             return
 
-        results = await asyncio.gather(*[run_linked(self._task_io(p), links) for p in steps], return_exceptions=True)
+        results = await asyncio.gather(
+            *[self._run_inline_step(p, workflow=workflow, links=links) for p in steps],
+            return_exceptions=True,
+        )
 
         # Record completions (serial on the shared session), each saved by itself: one that
         # cannot be recorded never costs the others their finished work.
@@ -1886,6 +1889,22 @@ class CoordinatorService:
             except Exception:
                 logger.exception("The result of task %s could not be recorded", task_id)
                 await asyncio.to_thread(db.rollback)
+
+    async def _run_inline_step(self, step: Dict[str, Any], *, workflow: bool, links: Any) -> Any:
+        """Execute one step inline while honoring ``a_step_of``, ``workflow_sandbox`` (Rule 2), and session cleanup."""
+        from modules.tools.discovery.workflow_step_tools import a_step_of
+        from services.pdlc.workflow_sandbox import run_step_with_workflow_sandbox
+
+        session = step.get("session")
+        step_for_io = {**step, "session": None} if session is not None else step
+        with a_step_of(workflow):
+            work = run_linked(
+                run_step_with_workflow_sandbox(
+                    step_for_io, workflow=workflow, run_io=self._task_io, agent_id=step.get("agent_id"),
+                ),
+                links,
+            )
+            return await on_its_session(work, session)
 
     def _launch_background_steps(
         self, run_id: Any, workflow: bool, steps: List[Dict[str, Any]], links: Any,
@@ -2495,6 +2514,9 @@ class CoordinatorService:
         # System LLM is reserved for codegraph / Mem0 / planner — never
         # auto-applied to mission tasks just because they're synthesis-typed.
 
+        raw_ctx = task.input_context if isinstance(task.input_context, dict) else {}
+        workflow_sandbox = raw_ctx.get("workflow_sandbox") if isinstance(raw_ctx.get("workflow_sandbox"), dict) else None
+
         return {
             "task": task,
             "agent_id": agent_id,
@@ -2507,6 +2529,8 @@ class CoordinatorService:
             "field_context": field_context,
             # F155: where the mission was started, for the I/O phase.
             "origin": origin,
+            "workspace_id": run.workspace_id,
+            **({"workflow_sandbox": dict(workflow_sandbox)} if workflow_sandbox is not None else {}),
         }
 
     def _task_io(self, p: Dict[str, Any]) -> Any:

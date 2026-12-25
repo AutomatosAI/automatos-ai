@@ -4,6 +4,7 @@ The agent was fixed when the run started. It is given its brief and nothing that
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, Mapping, Optional
 
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ from core.models.orchestration import OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState, TaskType
 from services.orchestration_board_bridge import create_task_board_task
 from services.orchestration_state import transition_task
-from services.workflow_engine import journal, words
+from services.workflow_engine import approvals, changed, journal, words
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit, in_words
 from services.workflow_engine.format.spec import Step
@@ -27,12 +28,18 @@ TRIES = 3
 TITLE_CHARS = 500
 ANSWER = "\n\nEnd your answer with one JSON object that has exactly these parts, and nothing after it: {parts}"
 AGAIN = "\n\nYour last answer could not be used: {why}"
+SANDBOX_BRIEF = (
+    "\n\nIsolated coding sandbox:\n"
+    "- Your sandbox session is provisioned and bound automatically for app '{app_ref}' on branch '{branch}' ({mode}).\n"
+    "- Use sandbox_exec and sandbox_read_artifacts directly (session_id is pinned automatically; do not create or destroy sandboxes).\n"
+    "- Stopping is a good answer: if you cannot complete the work safely or clearly, say so plainly instead of guessing."
+)
 
 
 def go(moving: Moving, step: Step) -> None:
     task = _task(moving.db, moving.entry(step["id"]).get("task"))
     if task is None:
-        _start(moving, step)
+        _start(moving, step, moving.entry(step["id"]).get("retry_problem"))
         return
     if task.state == TaskState.VERIFIED.value:
         _read(moving, step, task)
@@ -72,16 +79,51 @@ def _task(db: Session, task_id: Optional[str]) -> Optional[OrchestrationTask]:
     return db.get(OrchestrationTask, task_id) if task_id else None
 
 
+def _sandbox_spec(moving: Moving, step: Step) -> Optional[Dict[str, Any]]:
+    raw = step.get("sandbox")
+    if not isinstance(raw, Mapping):
+        return None
+    app_ref = str(moving.filled(raw["app"], step["id"])).strip()
+    allow_write = raw.get("write") is True
+    if raw.get("branch"):
+        branch = str(moving.filled(raw["branch"], step["id"])).strip()
+    elif allow_write:
+        slug = re.sub(r"[^a-z0-9-]+", "-", _named(step).lower()).strip("-") or "work"
+        run_short = str(moving.run.id).replace("-", "")[:12]
+        branch = f"automatos/task-{run_short}-{slug}"
+    else:
+        branch = ""
+    return {
+        "app_ref": app_ref,
+        "branch": branch,
+        "allow_write": allow_write,
+        "workflow_run_id": str(moving.run.id),
+        "workspace_id": str(moving.run.workspace_id),
+        "step_id": step["id"],
+    }
+
+
 def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
+    if moving.changes(step) and not approvals.cleared(moving, step):
+        if problem is not None:
+            moving.write(step["id"], retry_problem=problem)
+        return
     agent = agent_of(moving, step)
     if why := _why_not(moving, step):
         moving.waits(step["id"], why, stuck=True)
         return
+    sbx_spec = _sandbox_spec(moving, step)
+    input_context: Dict[str, Any] = {"pinned_agent_id": agent, STEP_KEY: step["id"]}
+    if sbx_spec is not None:
+        input_context["workflow_sandbox"] = sbx_spec
+    if moving.changes(step):
+        moving.write(step["id"], rests_on=approvals.rests_on(moving, step))
     task = OrchestrationTask(
-        run_id=moving.mission.id, title=step["title"][:TITLE_CHARS], description=_brief(moving, step, problem), agent_role=step["agent"],
-        task_type=TaskType.LLM_GENERATION.value, sequence_number=moving.graph.order.index(_named(step)) + 1,
+        run_id=moving.mission.id, title=step["title"][:TITLE_CHARS], description=_brief(moving, step, problem, sbx_spec),
+        agent_role=step["agent"], task_type=TaskType.LLM_GENERATION.value,
+        sequence_number=moving.graph.order.index(_named(step)) + 1,
         state=TaskState.PENDING.value, state_type="initial",
-        input_context={"pinned_agent_id": agent, STEP_KEY: step["id"]})
+        input_context=input_context)
     moving.db.add(task)
     moving.db.flush()
     transition_task(moving.db, task, TaskState.QUEUED, ActorType.COORDINATOR, ACTOR, "Its turn has come")
@@ -89,11 +131,15 @@ def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
     if card is not None:
         card.sla_deadline = None
     moving.write(step["id"], state=journal.WORKING, task=str(task.id), agent=agent, why=None, stuck=None, since=None,
-                 began=moving.entry(step["id"]).get("began") or moving.now.isoformat())
+                 retry_problem=None, began=moving.entry(step["id"]).get("began") or moving.now.isoformat())
 
 
-def _brief(moving: Moving, step: Step, problem: Optional[str]) -> str:
+def _brief(moving: Moving, step: Step, problem: Optional[str], sbx_spec: Optional[Mapping[str, Any]] = None) -> str:
     brief = moving.filled(step["does"], step["id"])
+    if sbx_spec is not None:
+        mode = "push enabled to this branch only" if sbx_spec.get("allow_write") else "read-only"
+        branch_label = sbx_spec["branch"] or "default branch"
+        brief += SANDBOX_BRIEF.format(app_ref=sbx_spec["app_ref"], branch=branch_label, mode=mode)
     if "gives" in step:
         brief += ANSWER.format(parts=in_words(step["gives"]))
     return brief + AGAIN.format(why=problem) if problem else brief
@@ -108,10 +154,13 @@ def _read(moving: Moving, step: Step, task: OrchestrationTask) -> None:
         if tries >= TRIES:
             moving.fails(step["id"], f"{step['agent']} was asked {tries} times for {' and '.join(map(words.plain, step['gives']))}, and did not give it in the form that was asked")
             return
-        moving.write(step["id"], tries=tries, task=None)
+        moving.write(step["id"], tries=tries, task=None, retry_problem=str(problem))
         _start(moving, step, str(problem))
         return
-    moving.done(step["id"], gave, said=said if "gives" in step else None, tries=None)
+    if moving.changes(step):
+        changed.made(moving, step, by=None, gave=gave, agent=agent_of(moving, step))
+        moving.looks.append(moving.now)
+    moving.done(step["id"], gave, said=said if "gives" in step else None, tries=None, retry_problem=None)
 
 
 def answer_in(said: str, gives: Mapping[str, Any]) -> Dict[str, Any]:
