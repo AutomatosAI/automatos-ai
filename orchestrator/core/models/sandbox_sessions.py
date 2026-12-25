@@ -16,6 +16,10 @@ STATUS_DESTROYED = "destroyed"
 STATUS_EXPIRED = "expired"
 STATUS_FAILED = "failed"
 
+OWNER_KIND_AGENT = "agent"
+OWNER_KIND_WORKFLOW_CHECK = "workflow_check"
+ALLOWED_OWNER_KINDS = (OWNER_KIND_AGENT, OWNER_KIND_WORKFLOW_CHECK)
+
 
 class SandboxSession(Base):
     """One ephemeral coding sandbox session tracked for quotas, auditing, and reaping."""
@@ -24,6 +28,7 @@ class SandboxSession(Base):
     __table_args__ = (
         Index("ix_sandbox_sessions_workspace_status", "workspace_id", "status"),
         Index("ix_sandbox_sessions_expires", "status", "expires_at"),
+        Index("ix_sandbox_sessions_workflow_run", "workflow_run_id"),
         {"extend_existing": True},
     )
 
@@ -43,6 +48,8 @@ class SandboxSession(Base):
     image_ref = Column(String(255), nullable=False)
     egress_mode = Column(String(32), nullable=False, default="proxy_only")
     source_ip = Column(String(64), nullable=True)
+    workflow_run_id = Column(Uuid(as_uuid=True), nullable=True)
+    owner_kind = Column(String(32), nullable=False, default=OWNER_KIND_AGENT, server_default=OWNER_KIND_AGENT)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     expires_at = Column(DateTime(timezone=True), nullable=False)
     destroyed_at = Column(DateTime(timezone=True), nullable=True)

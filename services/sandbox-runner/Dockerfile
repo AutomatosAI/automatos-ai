@@ -15,12 +15,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --gid 10001 runner \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin runner \
-    && pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.32.1 httpx==0.28.1 pydantic==2.10.3
+    && pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.32.1 httpx==0.28.1 pydantic==2.10.3 kubernetes==31.0.0
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 
 WORKDIR /app
-COPY __init__.py app.py docker_backend.py k8s_backend.py main.py session_limits.py workspace_masks.py /app/
+COPY __init__.py app.py docker_backend.py k8s_backend.py k8s_exec_bridge.py main.py session_limits.py workspace_masks.py /app/
 
 USER 10001:10001
 EXPOSE 8090

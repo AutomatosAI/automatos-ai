@@ -503,6 +503,7 @@ def _load_primitive_heartbeat():
     )
     mod = importlib.util.module_from_spec(spec)
     sys.modules["channels.primitive_heartbeat"] = mod
+    sys.modules["channels"].primitive_heartbeat = mod
     spec.loader.exec_module(mod)
     return mod
 

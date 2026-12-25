@@ -472,6 +472,15 @@ sandboxRunner:
   workspaceImage: ""
   # Further images the runner may start (SANDBOX_ALLOWED_IMAGES); workspaceImage is always allowed.
   allowedImages: []
+  # Operator-configured read-only package mirror/proxy URL inside the workspace trust boundary
+  # (PRD-321 US-105 / D4). Empty by default: apps needing package downloads stop at "Connected".
+  packageMirrorUrl: ""
+  # CIDR blocks permitted for egress from coding-sandbox pods to the configured
+  # package mirror (e.g. ["10.96.42.10/32"]).
+  packageMirrorCidrs: []
+  # Optional explicit TCP ports for packageMirrorCidrs (e.g. [8081]). When empty,
+  # derived from packageMirrorUrl's port/scheme, or defaults to [443, 80].
+  packageMirrorPorts: []
   # SANDBOX_MAX_WORKSPACE_SESSIONS, SANDBOX_WORKSPACE_IDLE_SECONDS, SANDBOX_REAPER_INTERVAL_SECONDS.
   maxWorkspaceSessions: 20
   workspaceIdleSeconds: 900

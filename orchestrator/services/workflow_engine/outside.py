@@ -46,6 +46,11 @@ def go(moving: Moving, step: Step) -> None:
         moving.looks.append(waits_until)
         return
     if not check.spec.changes:
+        if moving.run.state == PAUSED:
+            return
+        if check.take_back is not None and not entry.get("unsettled"):
+            moving.write(step["id"], unsettled=True)
+            entry = moving.entry(step["id"])
         _claim(moving, step, check, entry)
     elif entry.get("unsettled"):
         _claim(moving, step, check, entry, only_ask=True)
@@ -58,6 +63,8 @@ def go(moving: Moving, step: Step) -> None:
 
 def _still_wanted(moving: Moving, step: Step, check: Check) -> None:
     """People may take days to sign a change. If its window closes meanwhile, or a yes behind it is gone, it is taken back."""
+    if not check.spec.changes:
+        return
     entry = moving.entry(step["id"])
     if check.take_back is not None and entry.get("unsettled") and not entry.get("taking_back") and (why := approvals.lapsed(moving, step)):
         moving.write(step["id"], taking_back=why, again_at=None)
@@ -124,7 +131,7 @@ def _after_the_end(moving: Moving, step: Step, claim: Claim, outcome: Outcome) -
     """No answer, or a no, for a step of a run that has ended. A change is looked for a few times more."""
     entry, ended, check = moving.entry(step["id"]), moving.now.isoformat(), claim.check
     if not entry.get("unsettled") or outcome.how in (FAILED, NOT_THERE):
-        if entry.get("unsettled"):
+        if entry.get("unsettled") and check.spec.changes:
             changed.not_made(moving, step, by=entry.get("acts_for"), error=outcome.error or NOT_THERE_AFTER_ALL)
         why = NOT_THERE_AFTER_ALL if check.spec.changes else ENDED_FIRST
         moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=why, unsettled=None)
@@ -136,8 +143,10 @@ def _after_the_end(moving: Moving, step: Step, claim: Claim, outcome: Outcome) -
         return
     tries = entry.get("tries", 0) + 1
     if outcome.how == CANNOT_TELL or tries >= config.WORKFLOW_CALL_TRIES:
-        changed.nobody_knows(moving, step, by=entry.get("acts_for"), error=outcome.error)
-        moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=STILL_NOT_KNOWN)
+        if check.spec.changes:
+            changed.nobody_knows(moving, step, by=entry.get("acts_for"), error=outcome.error)
+        why = STILL_NOT_KNOWN if check.spec.changes else ENDED_FIRST
+        moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=why, unsettled=None)
         return
     again = moving.now + timedelta(seconds=config.WORKFLOW_ASK_AGAIN_SECONDS * tries)
     moving.write(step["id"], tries=tries, error=outcome.error, again_at=again.isoformat())
@@ -171,9 +180,10 @@ def _ask_later(moving: Moving, step: Step, why: str) -> None:
 
 
 def _not_yet(moving: Moving, step: Step, check: Check, why: str) -> None:
-    """A change that is under way. It ends when the other side says so, so nobody gives up on it here."""
+    """A change or long-running read that is under way. Re-polls with patience without blocking other runs."""
     again = moving.now + timedelta(seconds=moving.patience(moving.entry(step["id"])["began"]))
-    moving.write(step["id"], again_at=again.isoformat(), error=None, tries=None)
+    extra = {"unsettled": True} if (not check.spec.changes and check.take_back is not None) else {}
+    moving.write(step["id"], again_at=again.isoformat(), error=None, tries=None, **extra)
     moving.waits(step["id"], why, look=again, since=moving.entry(step["id"])["began"])
 
 
@@ -189,6 +199,7 @@ def _no_answer(moving: Moving, step: Step, check: Check, error: str) -> None:
     elif check.spec.changes:
         _ask_admins(moving, step, check, error)
     else:
+        moving.write(step["id"], unsettled=None)
         moving.fails(step["id"], error)
 
 

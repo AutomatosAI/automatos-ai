@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import re
 from typing import Any, Dict, Mapping, Optional, Sequence
+from urllib.parse import quote
 
 import httpx
 
@@ -18,12 +19,16 @@ from config import config
 from core import editions
 from services.git_proxy.grants import IssuedGitGrant
 from services.sandbox.protocol import (
+    DEFAULT_EXEC_TIMEOUT_S,
+    ExecJobStart,
+    ExecJobStatus,
     ExecResult,
     RepoSyncResult,
     SandboxError,
     SandboxHandle,
     SandboxPolicyError,
     SandboxSpec,
+    validate_job_id,
 )
 
 
@@ -99,6 +104,9 @@ class DockerLocalSandboxDriver:
                 "pids_limit": spec.pids_limit,
                 "ttl_seconds": spec.ttl_seconds,
                 "git_proxy_url": spec.git_proxy_url,
+                "package_mirror_url": spec.package_mirror_url,
+                "allow_public_registries": bool(spec.allow_public_registries),
+                "env": dict(spec.env),
             },
             timeout_s=60.0,
         )
@@ -118,24 +126,28 @@ class DockerLocalSandboxDriver:
         base_ref: str = "main",
         branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
     ) -> RepoSyncResult:
-        target_branch = branch_name or f"{grant.allowed_branch_prefix}work"
+        target_branch = None if checkout_commit else (branch_name or f"{grant.allowed_branch_prefix}work")
+        payload: Dict[str, Any] = {
+            "proxy_url": grant.remote_url,
+            "repo": grant.repo,
+            "base_ref": base_ref,
+            "branch_name": target_branch,
+            "depth": depth,
+        }
+        if checkout_commit is not None:
+            payload["checkout_commit"] = checkout_commit
         data = await self._request(
             "POST",
             f"/v1/sessions/{handle.session_id}/sync-repo",
-            payload={
-                "proxy_url": grant.remote_url,
-                "repo": grant.repo,
-                "base_ref": base_ref,
-                "branch_name": target_branch,
-                "depth": depth,
-            },
+            payload=payload,
             timeout_s=150.0,
         )
         return RepoSyncResult(
             repo=str(data.get("repo") or grant.repo),
-            branch=str(data.get("branch") or target_branch),
-            base_ref=str(data.get("base_ref") or base_ref),
+            branch=str(data.get("branch") or target_branch or "HEAD"),
+            base_ref=str(data.get("base_ref") or checkout_commit or base_ref),
             head_sha=str(data.get("head_sha") or ""),
             workdir=str(data.get("workdir") or handle.workdir),
         )
@@ -161,6 +173,41 @@ class DockerLocalSandboxDriver:
             duration_ms=int(data.get("duration_ms") or 0),
             truncated=bool(data.get("truncated", False)),
         )
+
+    async def start_exec(
+        self,
+        handle: SandboxHandle,
+        argv: Sequence[str],
+        *,
+        cwd: Optional[str] = None,
+        timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> ExecJobStart:
+        data = await self._request(
+            "POST",
+            f"/v1/sessions/{handle.session_id}/exec/start",
+            payload={"argv": list(argv), "cwd": cwd, "timeout_s": int(timeout_s), "env": dict(env or {})},
+            timeout_s=30.0,
+        )
+        return ExecJobStart(job_id=str(data["job_id"]), status=str(data.get("status") or "running"))
+
+    async def poll_exec(self, handle: SandboxHandle, job_id: str) -> ExecJobStatus:
+        clean_id = quote(validate_job_id(job_id), safe="")
+        data = await self._request("GET", f"/v1/sessions/{handle.session_id}/exec/{clean_id}", timeout_s=30.0)
+        raw_exit = data.get("exit_code")
+        return ExecJobStatus(
+            job_id=str(data.get("job_id") or job_id),
+            status=str(data.get("status") or "running"),
+            exit_code=int(raw_exit) if raw_exit is not None else None,
+            stdout=str(data.get("stdout") or ""),
+            stderr=str(data.get("stderr") or ""),
+            duration_ms=int(data.get("duration_ms") or 0),
+            truncated=bool(data.get("truncated", False)),
+        )
+
+    async def cancel_exec(self, handle: SandboxHandle, job_id: str) -> None:
+        clean_id = quote(validate_job_id(job_id), safe="")
+        await self._request("DELETE", f"/v1/sessions/{handle.session_id}/exec/{clean_id}", timeout_s=30.0)
 
     async def copy_files(self, handle: SandboxHandle, files: Mapping[str, bytes]) -> None:
         encoded = {path: base64.b64encode(raw).decode("ascii") for path, raw in files.items()}

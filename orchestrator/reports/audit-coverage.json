@@ -228,6 +228,9 @@
     "DELETE /api/v1/mobile/devices/{device_id}": [
       "device:revoked"
     ],
+    "DELETE /api/v1/pdlc/apps/{app_id}": [
+      "pdlc_app:deleted"
+    ],
     "DELETE /api/v1/scheduled-tasks/{task_id}": [
       "scheduled_task:updated"
     ],
@@ -373,6 +376,9 @@
       "social_post:updated"
     ],
     "PATCH /api/v1/mobile/devices/{device_id}": "own_choice",
+    "PATCH /api/v1/pdlc/apps/{app_id}": [
+      "pdlc_app:updated"
+    ],
     "PATCH /api/v1/scheduled-tasks/{task_id}/status": [
       "scheduled_task:updated"
     ],
@@ -1221,6 +1227,10 @@
     "POST /api/v1/mobile/sign-in/exchange": [
       "device:paired"
     ],
+    "POST /api/v1/pdlc/apps": [
+      "pdlc_app:created"
+    ],
+    "POST /api/v1/pdlc/apps/detect": "reads",
     "POST /api/v1/reports": [
       "report:created"
     ],

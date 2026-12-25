@@ -1,0 +1,235 @@
+"""Strict `.automatos/app.yaml` parser and validator (PRD-321 US-101, D7).
+
+Always read from the repository's protected branch — never from a pull request.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional, Tuple
+
+import yaml
+
+MAX_YAML_BYTES = 64 * 1024
+MAX_COMMAND_LEN = 2000
+MAX_TIMEOUT_SECONDS = 3600
+MAX_SENSITIVE_PATHS = 100
+SUPPORTED_VERSION = 1
+
+ALLOWED_KEYS = frozenset({
+    "version",
+    "name",
+    "folder",
+    "setup",
+    "check",
+    "image",
+    "junit_report",
+    "timeout_seconds",
+    "sensitive_paths",
+})
+
+_SAFE_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,299}$")
+_SAFE_BRANCH_RE = re.compile(r"^(?!/)(?!.*(?:\.\.|//|@\{|/$))[A-Za-z0-9._/-]{1,120}$")
+_SECRET_PATTERNS = (
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgtok_[A-Za-z0-9._-]{8,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{16,}\b"),
+)
+_SHELL_UNSAFE_PATTERNS = (
+    re.compile(r"`"),
+    re.compile(r"\$\("),
+    re.compile(r"\|\s*(?:ba)?sh\b"),
+    re.compile(r"\beval\s+"),
+)
+
+
+class AppYamlError(ValueError):
+    """Raised when `.automatos/app.yaml` is malformed or violates safety rules."""
+
+
+@dataclass(frozen=True)
+class AppYamlConfig:
+    """Validated `.automatos/app.yaml` configuration."""
+
+    version: int = SUPPORTED_VERSION
+    name: Optional[str] = None
+    folder: Optional[str] = None
+    setup: Optional[str] = None
+    check: Optional[str] = None
+    image: Optional[str] = None
+    junit_report: Optional[str] = None
+    timeout_seconds: Optional[int] = None
+    sensitive_paths: Tuple[str, ...] = ()
+
+
+def _reject_control_chars(value: str, field: str) -> None:
+    if "\x00" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise AppYamlError(f"{field} contains forbidden control characters.")
+
+
+def _reject_secret_like(value: str, field: str) -> None:
+    for pattern in _SECRET_PATTERNS:
+        if pattern.search(value):
+            raise AppYamlError(f"{field} must not contain credentials or secret-looking tokens.")
+
+
+def validate_relative_repo_path(raw: Any, *, field: str, allow_dot: bool = False) -> str:
+    """Validate a path stays strictly within the repository root."""
+    if not isinstance(raw, str):
+        raise AppYamlError(f"{field} must be a string path inside the repository.")
+    cleaned = raw.strip()
+    if allow_dot and cleaned in ("", "."):
+        return "."
+    if not cleaned or cleaned.startswith("/") or "\\" in cleaned:
+        raise AppYamlError(f"{field} must be a relative path inside the repository.")
+    _reject_control_chars(cleaned, field)
+    parts = cleaned.split("/")
+    if any(part == ".." for part in parts):
+        raise AppYamlError(f"{field} must not escape the repository root.")
+    norm = posixpath.normpath(cleaned)
+    if norm in ("", "..") or norm.startswith("../") or norm.startswith("/"):
+        raise AppYamlError(f"{field} must not escape the repository root.")
+    if norm == "." and not allow_dot:
+        raise AppYamlError(f"{field} must name a file or subdirectory.")
+    return norm
+
+
+def validate_branch_name(raw: Any, *, field: str = "branch") -> str:
+    """Validate a Git branch name and refuse PR refs, traversal, or control characters."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise AppYamlError(f"{field} must be a non-empty string.")
+    cleaned = raw.strip()
+    _reject_control_chars(cleaned, field)
+    if cleaned.startswith(("refs/pull/", "pull/")) or not _SAFE_BRANCH_RE.match(cleaned):
+        raise AppYamlError(f"{field} is not a valid branch name.")
+    return cleaned
+
+
+def validate_app_name(raw: Any, *, field: str = "name") -> str:
+    """Validate an app display name (stripped, <=120 chars, no control chars or secrets)."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise AppYamlError(f"{field} must be a non-empty string.")
+    cleaned = raw.strip()
+    if len(cleaned) > 120:
+        raise AppYamlError(f"{field} exceeds 120 characters.")
+    _reject_control_chars(cleaned, field)
+    _reject_secret_like(cleaned, field)
+    return cleaned
+
+
+def validate_image_ref(raw: Any, *, field: str = "image") -> Optional[str]:
+    """Validate an optional container image reference."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise AppYamlError(f"{field} must be a non-empty string.")
+    cleaned = raw.strip()
+    if not _SAFE_IMAGE_RE.match(cleaned):
+        raise AppYamlError(f"{field} is not a valid container image reference.")
+    _reject_secret_like(cleaned, field)
+    return cleaned
+
+
+def validate_sensitive_paths(raw: Any) -> Tuple[str, ...]:
+    """Validate a bounded list of relative sensitive path patterns without secrets or traversal."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise AppYamlError("sensitive_paths must be a list of relative path patterns.")
+    if len(raw) > MAX_SENSITIVE_PATHS:
+        raise AppYamlError(f"sensitive_paths exceeds {MAX_SENSITIVE_PATHS} entries.")
+    paths = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise AppYamlError("Every sensitive_paths entry must be a string.")
+        _reject_secret_like(item, "sensitive_paths")
+        paths.append(validate_relative_repo_path(item, field="sensitive_paths", allow_dot=False))
+    return tuple(paths)
+
+
+def validate_command_string(raw: Any, *, field: str) -> Optional[str]:
+    """Validate an optional setup/check command string."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise AppYamlError(f"{field} must be a string.")
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > MAX_COMMAND_LEN:
+        raise AppYamlError(f"{field} exceeds {MAX_COMMAND_LEN} characters.")
+    _reject_control_chars(cleaned, field)
+    _reject_secret_like(cleaned, field)
+    for pattern in _SHELL_UNSAFE_PATTERNS:
+        if pattern.search(cleaned):
+            raise AppYamlError(f"{field} contains disallowed shell substitution or pipe-to-shell syntax.")
+    return cleaned
+
+
+def _parse_version(data: Mapping[str, Any]) -> int:
+    if "version" not in data:
+        raise AppYamlError("app.yaml must declare 'version: 1'.")
+    ver = data["version"]
+    if isinstance(ver, bool) or ver != SUPPORTED_VERSION:
+        raise AppYamlError(f"Unsupported app.yaml version {ver!r}; only version {SUPPORTED_VERSION} is supported.")
+    return SUPPORTED_VERSION
+
+
+def _parse_optional_name(raw: Any) -> Optional[str]:
+    return None if raw is None else validate_app_name(raw, field="name")
+
+
+def _parse_optional_image(raw: Any) -> Optional[str]:
+    return validate_image_ref(raw, field="image")
+
+
+def _parse_timeout(raw: Any) -> Optional[int]:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise AppYamlError("timeout_seconds must be an integer.")
+    if raw < 1 or raw > MAX_TIMEOUT_SECONDS:
+        raise AppYamlError(f"timeout_seconds must be between 1 and {MAX_TIMEOUT_SECONDS}.")
+    return raw
+
+
+def _parse_sensitive_paths(raw: Any) -> Tuple[str, ...]:
+    return validate_sensitive_paths(raw)
+
+
+def parse_app_yaml(source: str) -> AppYamlConfig:
+    """Parse and strictly validate `.automatos/app.yaml` content."""
+    if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_YAML_BYTES:
+        raise AppYamlError(f"app.yaml must be UTF-8 text <= {MAX_YAML_BYTES} bytes.")
+    try:
+        loaded = yaml.safe_load(source)
+    except yaml.YAMLError as exc:
+        raise AppYamlError(f"Invalid YAML in app.yaml: {exc}") from None
+    if not isinstance(loaded, dict):
+        raise AppYamlError("app.yaml must be a YAML mapping.")
+    if not all(isinstance(k, str) for k in loaded):
+        raise AppYamlError("All top-level keys in app.yaml must be strings.")
+    unknown = sorted(set(loaded) - ALLOWED_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in app.yaml: {', '.join(unknown)}.")
+    version = _parse_version(loaded)
+    folder = validate_relative_repo_path(loaded["folder"], field="folder", allow_dot=True) if loaded.get("folder") is not None else None
+    junit = validate_relative_repo_path(loaded["junit_report"], field="junit_report", allow_dot=False) if loaded.get("junit_report") is not None else None
+    return AppYamlConfig(
+        version=version,
+        name=_parse_optional_name(loaded.get("name")),
+        folder=folder,
+        setup=validate_command_string(loaded.get("setup"), field="setup"),
+        check=validate_command_string(loaded.get("check"), field="check"),
+        image=_parse_optional_image(loaded.get("image")),
+        junit_report=junit,
+        timeout_seconds=_parse_timeout(loaded.get("timeout_seconds")),
+        sensitive_paths=_parse_sensitive_paths(loaded.get("sensitive_paths")),
+    )

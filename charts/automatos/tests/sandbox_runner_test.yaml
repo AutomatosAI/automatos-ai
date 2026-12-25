@@ -5,6 +5,7 @@ suite: The worker's command isolation, the sandbox runner (off by default)
 # workspace image and the shared token from its Secret.
 templates:
   - templates/sandbox-runner.yaml
+  - templates/sandbox-networkpolicy.yaml
   - templates/worker.yaml
 release:
   name: demo
@@ -106,3 +107,192 @@ tests:
           content:
             name: SANDBOX_RUNNER_TOKEN
             valueFrom: {secretKeyRef: {name: automatos-secrets, key: SANDBOX_RUNNER_TOKEN}}
+  - it: renders no sandbox NetworkPolicy by default
+    template: templates/sandbox-networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: passes SANDBOX_PACKAGE_MIRROR_URL when packageMirrorUrl is set
+    template: templates/sandbox-runner.yaml
+    documentIndex: 0
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorUrl: "https://packages.internal.corp/simple"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_PACKAGE_MIRROR_URL
+            value: "https://packages.internal.corp/simple"
+  - it: renders default-deny, proxy_only, and mirror_allowlist NetworkPolicies when enabled
+    template: templates/sandbox-networkpolicy.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        sandboxNamespace: automatos-sandboxes
+        packageMirrorCidrs:
+          - "10.96.42.10/32"
+    asserts:
+      - hasDocuments: {count: 3}
+      - isKind: {of: NetworkPolicy}
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: automatos-sandboxes
+        documentIndex: 0
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/component: coding-sandbox
+        documentIndex: 0
+      - equal:
+          path: spec.ingress
+          value: []
+        documentIndex: 0
+      - equal:
+          path: spec.egress
+          value: []
+        documentIndex: 0
+      - equal:
+          path: spec.podSelector.matchLabels["automatos.ai/egress-mode"]
+          value: proxy_only
+        documentIndex: 1
+      - equal:
+          path: spec.podSelector.matchLabels["automatos.ai/egress-mode"]
+          value: mirror_allowlist
+        documentIndex: 2
+      - contains:
+          path: spec.egress[0].to
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: automatos
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/component: git-proxy
+        documentIndex: 2
+      - contains:
+          path: spec.egress[1].to
+          content:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: automatos
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/component: api
+        documentIndex: 2
+      - contains:
+          path: spec.egress[3].to
+          content:
+            ipBlock:
+              cidr: "10.96.42.10/32"
+        documentIndex: 2
+  - it: omits DNS egress on mirror_allowlist when packageMirrorCidrs is empty
+    template: templates/sandbox-networkpolicy.yaml
+    documentIndex: 2
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorCidrs: []
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - protocol: UDP
+                port: 53
+          any: true
+  - it: refuses wildcard CIDRs in packageMirrorCidrs
+    template: templates/sandbox-networkpolicy.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorCidrs:
+          - "0.0.0.0/0"
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain wildcard CIDR"
+  - it: refuses IPv6 wildcard CIDR in packageMirrorCidrs
+    template: templates/sandbox-networkpolicy.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorCidrs:
+          - "::/0"
+    asserts:
+      - failedTemplate:
+          errorPattern: "must not contain wildcard CIDR"
+  - it: derives custom mirror port from packageMirrorUrl and allows proxy_only mirror egress when CIDRs are set
+    template: templates/sandbox-networkpolicy.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorUrl: "https://mirror.corp:8081/simple"
+        packageMirrorCidrs:
+          - "10.96.42.10/32"
+    asserts:
+      - equal:
+          path: spec.egress[3].ports
+          value:
+            - protocol: TCP
+              port: 8081
+        documentIndex: 1
+      - equal:
+          path: spec.egress[3].ports
+          value:
+            - protocol: TCP
+              port: 8081
+        documentIndex: 2
+      - contains:
+          path: spec.egress[3].to
+          content:
+            ipBlock:
+              cidr: "10.96.42.10/32"
+        documentIndex: 1
+  - it: honors explicit packageMirrorPorts override
+    template: templates/sandbox-networkpolicy.yaml
+    documentIndex: 2
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        packageMirrorCidrs:
+          - "10.96.42.10/32"
+        packageMirrorPorts:
+          - 9000
+    asserts:
+      - equal:
+          path: spec.egress[3].ports
+          value:
+            - protocol: TCP
+              port: 9000

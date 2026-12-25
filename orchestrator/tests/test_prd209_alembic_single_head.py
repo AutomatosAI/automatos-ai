@@ -330,7 +330,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # workflow_starts (a new table): what starts a workflow by itself; where a file came from, and what started a run (new nullable columns).
 # 2026-12-24: hot_reads_indexes_20261224 chains onto prd320_w4_starts_20261225 — indexes for frequent reads of
 # board_tasks, orchestration_runs, llm_usage and heartbeat_results that had none, built CONCURRENTLY.
-EXPECTED_HEAD = "hot_reads_indexes_20261224"
+# 2026-12-25 (PRD-321 Wave 1A): prd321_w1_pdlc_apps_20261225 chains onto hot_reads_indexes_20261224 —
+# pdlc_apps table and workflow_run_id/owner_kind columns on sandbox_sessions.
+EXPECTED_HEAD = "prd321_w1_pdlc_apps_20261225"
 
 
 def _literal(node: ast.AST):

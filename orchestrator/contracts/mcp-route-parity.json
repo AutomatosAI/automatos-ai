@@ -30,6 +30,8 @@
     {"match": "/api/workflow-rules/**", "reason": "a-person-only"},
     {"match": "/api/workflow-runs", "reason": "a-person-only"},
     {"match": "/api/workflow-runs/**", "reason": "a-person-only"},
+    {"match": "/api/v1/pdlc/apps", "reason": "a-person-only"},
+    {"match": "/api/v1/pdlc/apps/**", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys/**", "reason": "a-person-only"},
     {"match": "/api/dashboards/**", "reason": "a-person-only"},

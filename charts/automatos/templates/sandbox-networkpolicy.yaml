@@ -1,0 +1,185 @@
+{{- /*
+Default-deny egress NetworkPolicies for coding-sandbox pods (PRD-321 US-105):
+  1. All coding-sandbox pods (including egress-mode=none) have zero ingress and zero egress by default.
+  2. egress-mode=proxy_only pods may reach cluster DNS, git-proxy, in-chart API /api/git-proxy, and —
+     ONLY when packageMirrorCidrs is explicitly configured — the configured mirror CIDRs & ports.
+  3. egress-mode=mirror_allowlist pods may reach git-proxy / in-chart API /api/git-proxy, and — ONLY when
+     packageMirrorCidrs is non-empty — cluster DNS plus the configured packageMirrorCidrs & ports
+     (never 0.0.0.0/0 or ::/0).
+*/ -}}
+{{- if include "automatos.sandboxRunnerEnabled" . }}
+{{- $cfg := .Values.sandboxRunner }}
+{{- $sandboxNamespace := $cfg.sandboxNamespace | default .Values.worker.namespace | default .Release.Namespace }}
+{{- $mirrorCidrs := $cfg.packageMirrorCidrs | default list }}
+{{- range $cidr := $mirrorCidrs }}
+  {{- $trimmed := trim (toString $cidr) }}
+  {{- if or (eq $trimmed "0.0.0.0/0") (eq $trimmed "::/0") }}
+    {{- fail (printf "sandboxRunner.packageMirrorCidrs must not contain wildcard CIDR %q" $trimmed) }}
+  {{- end }}
+{{- end }}
+{{- $mirrorPorts := list }}
+{{- if $cfg.packageMirrorPorts }}
+  {{- range $p := $cfg.packageMirrorPorts }}
+    {{- $pi := int $p }}
+    {{- if or (lt $pi 1) (gt $pi 65535) }}
+      {{- fail (printf "sandboxRunner.packageMirrorPorts contains invalid port %v" $p) }}
+    {{- end }}
+    {{- $mirrorPorts = append $mirrorPorts $pi }}
+  {{- end }}
+{{- else if $cfg.packageMirrorUrl }}
+  {{- $parsed := urlParse (toString $cfg.packageMirrorUrl) }}
+  {{- $portMatch := regexFind ":[0-9]+$" (toString ($parsed.host | default "")) }}
+  {{- if $portMatch }}
+    {{- $mirrorPorts = append $mirrorPorts (int (trimPrefix ":" $portMatch)) }}
+  {{- else if eq (toString ($parsed.scheme | default "")) "http" }}
+    {{- $mirrorPorts = append $mirrorPorts 80 }}
+  {{- else }}
+    {{- $mirrorPorts = append $mirrorPorts 443 }}
+  {{- end }}
+{{- else }}
+  {{- $mirrorPorts = list 443 80 }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos.fullname" . }}-sandbox-default-deny
+  namespace: {{ $sandboxNamespace }}
+  labels:
+    {{- include "automatos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: coding-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coding-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos.fullname" . }}-sandbox-egress-proxy-only
+  namespace: {{ $sandboxNamespace }}
+  labels:
+    {{- include "automatos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: coding-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coding-sandbox
+      automatos.ai/egress-mode: proxy_only
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: git-proxy
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- if $mirrorCidrs }}
+    - to:
+        {{- range $cidr := $mirrorCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      ports:
+        {{- range $port := $mirrorPorts }}
+        - protocol: TCP
+          port: {{ $port }}
+        {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos.fullname" . }}-sandbox-egress-mirror-allowlist
+  namespace: {{ $sandboxNamespace }}
+  labels:
+    {{- include "automatos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: coding-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: coding-sandbox
+      automatos.ai/egress-mode: mirror_allowlist
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: git-proxy
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- if $mirrorCidrs }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        {{- range $cidr := $mirrorCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      ports:
+        {{- range $port := $mirrorPorts }}
+        - protocol: TCP
+          port: {{ $port }}
+        {{- end }}
+    {{- end }}
+{{- end }}

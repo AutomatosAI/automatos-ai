@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
 from core.models.sandbox_sessions import (
+    OWNER_KIND_WORKFLOW_CHECK,
     STATUS_ACTIVE,
     STATUS_DESTROYING,
     STATUS_EXPIRED,
@@ -18,6 +19,7 @@ from core.models.sandbox_sessions import (
     STATUS_PROVISIONING,
     SandboxSession,
 )
+from core.models.workflow_definitions import RUNNING, WorkflowRun
 from services.sandbox.manager import SandboxManager
 
 logger = logging.getLogger(__name__)
@@ -27,19 +29,49 @@ REAP_INTERVAL_SECONDS = 120
 PROVISIONING_GRACE_SECONDS = 300
 
 
+def _orphaned_workflow_check_sessions(
+    db: Session, cutoff: datetime,
+) -> tuple[list[SandboxSession], int]:
+    """Return active non-expired workflow_check sessions whose WorkflowRun ended or disappeared, plus preserved count."""
+    active_checks = (
+        db.query(SandboxSession)
+        .filter(
+            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.status == STATUS_ACTIVE,
+            SandboxSession.expires_at > cutoff,
+        )
+        .all()
+    )
+    if not active_checks:
+        return [], 0
+    run_ids = [row.workflow_run_id for row in active_checks if row.workflow_run_id is not None]
+    live_runs: Dict[Any, str] = {}
+    if run_ids:
+        for run_id, state in db.query(WorkflowRun.id, WorkflowRun.state).filter(WorkflowRun.id.in_(run_ids)).all():
+            live_runs[run_id] = state
+    orphaned: list[SandboxSession] = []
+    preserved = 0
+    for row in active_checks:
+        if row.workflow_run_id is not None and live_runs.get(row.workflow_run_id) == RUNNING:
+            preserved += 1
+        else:
+            orphaned.append(row)
+    return orphaned, preserved
+
+
 async def reap_expired_sessions(
     db: Session,
     *,
     manager: Optional[SandboxManager] = None,
     now: Optional[datetime] = None,
 ) -> Dict[str, int]:
-    """Destroy expired active, failed, and stale provisioning sessions and revoke ``gtok_*``."""
+    """Destroy expired/failed/stale/orphaned sessions while preserving active running workflow_check sandboxes."""
     cutoff = now or datetime.now(timezone.utc)
     if cutoff.tzinfo is None:
         cutoff = cutoff.replace(tzinfo=timezone.utc)
     prov_cutoff = cutoff - timedelta(seconds=PROVISIONING_GRACE_SECONDS)
     mgr = manager or SandboxManager()
-    candidates = (
+    expired_candidates = (
         db.query(SandboxSession)
         .filter(
             or_(
@@ -53,6 +85,9 @@ async def reap_expired_sessions(
         )
         .all()
     )
+    orphaned_checks, _preserved = _orphaned_workflow_check_sessions(db, cutoff)
+    seen = {row.id for row in expired_candidates}
+    candidates = [*expired_candidates, *(row for row in orphaned_checks if row.id not in seen)]
     reaped = 0
     for row in candidates:
         if await mgr.destroy_session(

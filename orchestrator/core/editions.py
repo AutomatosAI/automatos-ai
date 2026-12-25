@@ -184,6 +184,9 @@ class EditionCapabilities:
     workspace_import: a workspace owner or admin may import a ``.automatos-workspace`` file into this
         install (PRD-273 §8-Q8: on for self-hosted ``local`` and ``enterprise`` installs; off on hosted
         ``saas`` in v1).
+    allows_public_package_registries: whether an admin may opt a PDLC app or sandbox into standard
+        read-only public package registries (PyPI/npm) per PRD-321 D4. True on ``local`` and ``saas``;
+        always False on ``enterprise`` (operator-configured internal mirror only).
     """
 
     sign_in: str
@@ -227,6 +230,7 @@ class EditionCapabilities:
     page_changes_need_approval: bool
     optional_setup_in_attention: bool
     workspace_import: bool
+    allows_public_package_registries: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -271,6 +275,7 @@ _LOCAL = EditionCapabilities(
     page_changes_need_approval=False,
     optional_setup_in_attention=True,
     workspace_import=True,
+    allows_public_package_registries=True,
 )
 
 _SAAS = EditionCapabilities(
@@ -315,6 +320,7 @@ _SAAS = EditionCapabilities(
     page_changes_need_approval=False,
     optional_setup_in_attention=True,
     workspace_import=False,
+    allows_public_package_registries=True,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -363,6 +369,7 @@ _ENTERPRISE = EditionCapabilities(
     page_changes_need_approval=True,
     optional_setup_in_attention=False,
     workspace_import=True,
+    allows_public_package_registries=False,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({

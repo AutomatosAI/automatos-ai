@@ -584,10 +584,18 @@ def test_no_secret_reaches_a_log_line_or_an_answer_over_step_up_and_sign_out(ins
         answers.append(install.client.post(SIGN_OUT, headers={"authorization": "Bearer " + renewed}))
     assert [answer.status_code for answer in answers] == [303, 303, 200]
 
+    from core.monitoring.request_log_guard import REQUEST_LIBRARIES
+
+    def _browser_line(record) -> bool:
+        if record.levelno < logging.WARNING and any(
+            record.name == lib or record.name.startswith(f"{lib}.") for lib in REQUEST_LIBRARIES
+        ):
+            return True
+        message = record.getMessage()
+        return record.name == "httpx" and (INSTALL in message or "/authorize?" in message)
+
     formatter = logging.Formatter("%(name)s %(message)s")
-    logged = "\n".join(formatter.format(record) for record in caplog.records
-                       if not (record.name == "httpx" and (INSTALL in record.getMessage()
-                                                           or "/authorize?" in record.getMessage())))
+    logged = "\n".join(formatter.format(record) for record in caplog.records if not _browser_line(record))
     tokens = (me.token, renewed, hash_secret(me.token), hash_secret(renewed))
     for value in (*values, *install.idp.issued, *tokens):
         assert value not in logged

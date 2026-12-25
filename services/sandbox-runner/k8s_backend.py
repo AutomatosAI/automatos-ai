@@ -11,14 +11,19 @@ always IP-bound).
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import posixpath
 import re
+import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from uuid import uuid4
 
 import httpx
+from k8s_exec_bridge import K8sPodExecBridge, _default_pod_exec
+from session_limits import collect_safe_env, evict_terminal_jobs
 from workspace_masks import (
     WORKSPACE_MOUNT_PATH,
     is_canonical_workspace_id,
@@ -30,7 +35,7 @@ from workspace_masks import (
 _SAFE_SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,80}$")
 _SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,240}$")
 _FORBIDDEN_NAMESPACES = frozenset({"default", "kube-system", "kube-public", "kube-node-lease"})
-_ALLOWED_EGRESS_MODES = frozenset({"proxy_only", "mirror_allowlist"})
+_ALLOWED_EGRESS_MODES = frozenset({"none", "proxy_only", "mirror_allowlist"})
 _SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 _SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 _SPEC_LABEL = "automatos.ai/sandbox-spec"
@@ -58,6 +63,7 @@ class K8sRunnerConfig:
     pod_ready_timeout_s: float = 60.0
     pod_poll_interval_s: float = 0.5
     workspaces_pvc_name: Optional[str] = None
+    package_mirror_url: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "K8sRunnerConfig":
@@ -69,6 +75,7 @@ class K8sRunnerConfig:
         port = (os.getenv("KUBERNETES_SERVICE_PORT") or "443").strip()
         ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "automatos-git-proxy-ca").strip() or None
         ws_pvc = (os.getenv("SANDBOX_WORKSPACES_PVC_NAME") or "").strip() or None
+        mirror = (os.getenv("SANDBOX_PACKAGE_MIRROR_URL") or "").strip().rstrip("/") or None
         return cls(
             namespace=ns,
             allowed_images=allowed,
@@ -76,6 +83,7 @@ class K8sRunnerConfig:
             api_base_url=f"https://{host}:{port}",
             ca_bundle_configmap=ca_cm,
             workspaces_pvc_name=ws_pvc,
+            package_mirror_url=mirror,
         )
 
 
@@ -239,6 +247,22 @@ def _pod_security_context() -> Dict[str, Any]:
     }
 
 
+def _extra_container_env(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> List[Dict[str, str]]:
+    mirror = str(spec.get("package_mirror_url") or cfg.package_mirror_url or "").strip().rstrip("/") or None
+    try:
+        merged = collect_safe_env(spec.get("env"), mirror_url=mirror)
+    except ValueError as exc:
+        raise K8sRunnerConfigError(str(exc)) from None
+    return [{"name": key, "value": merged[key]} for key in sorted(merged)]
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> Tuple[str, bool]:
+    encoded = (text or "").encode("utf-8", errors="replace")
+    if len(encoded) <= max_bytes:
+        return text or "", False
+    return encoded[:max(0, max_bytes)].decode("utf-8", errors="ignore"), True
+
+
 def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dict[str, Any]:
     """Build a Kubernetes Pod manifest conforming strictly to ``restricted`` PodSecurity."""
     namespace = _validate_namespace(cfg.namespace)
@@ -251,11 +275,13 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     cpu_limit = max(0.25, min(float(spec.get("cpu_limit") or 2.0), 8.0))
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
-    volumes, mounts, env = _pod_volumes_and_mounts(
+    volumes, mounts, base_env = _pod_volumes_and_mounts(
         cfg,
         mount_workspace=bool(spec.get("mount_workspace")),
         workspace_id=str(spec.get("workspace_id") or ""),
     )
+    # Apply caller/mirror env BEFORE HOME and CA cert env so operator CA settings always win.
+    env = [*_extra_container_env(spec, cfg), *base_env]
     container = _sandbox_container_spec(
         image_ref=image_ref, ttl_s=ttl_s, cpu_limit=cpu_limit,
         memory_mb=memory_mb, ephemeral_storage_mb=cfg.ephemeral_storage_mb, mounts=mounts, env=env,
@@ -282,16 +308,27 @@ def _scrub_gtok(text: str) -> str:
     return re.sub(r"gtok_[A-Za-z0-9._-]+", "gtok_[REDACTED]", text)
 
 
-def build_k8s_exec_argv(argv: Sequence[str], *, cwd: Optional[str], timeout_s: int) -> List[str]:
-    """Build shell-free ``env --chdir=<dir> -- timeout -s KILL -- <t> <argv...>`` command."""
+def build_k8s_exec_argv(
+    argv: Sequence[str],
+    *,
+    cwd: Optional[str],
+    timeout_s: int,
+    env: Optional[Mapping[str, str]] = None,
+    default_workdir: str = "/workspace",
+) -> List[str]:
+    """Build shell-free ``env --chdir=<dir> -- [K=V...] timeout -s KILL -- <t> <argv...>`` command."""
     if not argv or isinstance(argv, (str, bytes)):
         raise K8sRunnerConfigError("argv must be a non-empty list of strings.")
-    workdir = "/workspace"
+    workdir = default_workdir
     if cwd:
         rel = _validate_rel_path(cwd, allow_dot=True)
         workdir = "/workspace" if rel == "." else posixpath.join("/workspace", rel)
-    clamped = max(1, min(int(timeout_s), 900))
-    return ["env", f"--chdir={workdir}", "--", "timeout", "-s", "KILL", "--", str(clamped), *argv]
+    clamped = max(1, min(int(timeout_s), 3600))
+    env_pairs = [
+        f"{item['name']}={item['value']}"
+        for item in _extra_container_env({"env": dict(env or {})}, K8sRunnerConfig(package_mirror_url=None))
+    ]
+    return ["env", f"--chdir={workdir}", "--", *env_pairs, "timeout", "-s", "KILL", "--", str(clamped), *argv]
 
 
 class K8sRunnerBackend:
@@ -306,12 +343,15 @@ class K8sRunnerBackend:
         sa_token: Optional[str] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
         exec_executor: Any = None,
+        pod_exec: Optional[Callable[..., Any]] = None,
     ) -> None:
         self._cfg = cfg or K8sRunnerConfig.from_env()
         self._sa_token = sa_token
         self._transport = transport
-        self._exec_executor = exec_executor
+        self._exec_executor = exec_executor if exec_executor is not None else K8sPodExecBridge(pod_exec or _default_pod_exec)
         self._pods: Dict[str, str] = {}
+        self._synced: Dict[str, bool] = {}
+        self._jobs: Dict[str, Dict[str, Any]] = {}
 
     def _bearer_token(self) -> str:
         if self._sa_token is not None:
@@ -410,6 +450,7 @@ class K8sRunnerBackend:
                     raise
         session_id = str(spec["session_id"])
         self._pods[session_id] = pod_name
+        self._synced[session_id] = False
         return {
             "session_id": session_id,
             "driver": self.backend_name,
@@ -427,16 +468,19 @@ class K8sRunnerBackend:
         proxy_url: str,
         repo: str,
         base_ref: str,
-        branch_name: str,
+        branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if self._exec_executor is None:
-            raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        return await self._exec_executor.sync_repo(
-            self._cfg.namespace, pod_name,
-            proxy_url=proxy_url, repo=repo, base_ref=base_ref, branch_name=branch_name, depth=depth,
-        )
+        kwargs: Dict[str, Any] = {
+            "proxy_url": proxy_url, "repo": repo, "base_ref": base_ref, "branch_name": branch_name, "depth": depth,
+        }
+        if checkout_commit is not None:
+            kwargs["checkout_commit"] = checkout_commit
+        res = await self._exec_executor.sync_repo(self._cfg.namespace, pod_name, **kwargs)
+        self._synced[session_id] = True
+        return res
 
     async def exec(
         self,
@@ -446,41 +490,138 @@ class K8sRunnerBackend:
         cwd: Optional[str] = None,
         timeout_s: int = 120,
         max_output_bytes: int = 65536,
+        env: Optional[Mapping[str, str]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
-        wrapped = build_k8s_exec_argv(argv, cwd=cwd, timeout_s=timeout_s)
-        if self._exec_executor is None:
-            raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
+        wrapped = build_k8s_exec_argv(argv, cwd=cwd, timeout_s=timeout_s, env=env)
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        res = await self._exec_executor.exec(
-            self._cfg.namespace, pod_name, argv=wrapped, cwd=cwd, timeout_s=timeout_s,
-        )
+        exec_kwargs: Dict[str, Any] = {"argv": wrapped, "cwd": cwd, "timeout_s": timeout_s}
+        if cancel_event is not None and "cancel_event" in inspect.signature(self._exec_executor.exec).parameters:
+            exec_kwargs["cancel_event"] = cancel_event
+        res = await self._exec_executor.exec(self._cfg.namespace, pod_name, **exec_kwargs)
         cap = max(256, min(int(max_output_bytes), 65536))
-        out_txt = _scrub_gtok(str(res.get("stdout") or ""))
-        err_txt = _scrub_gtok(str(res.get("stderr") or ""))
-        trunc = bool(res.get("truncated", False)) or len(out_txt.encode()) + len(err_txt.encode()) > cap
+        out_txt, t_out = _truncate_utf8(_scrub_gtok(str(res.get("stdout") or "")), cap // 2)
+        err_cap = max(128, cap - len(out_txt.encode("utf-8")))
+        err_txt, t_err = _truncate_utf8(_scrub_gtok(str(res.get("stderr") or "")), err_cap)
         return {
             "exit_code": int(res.get("exit_code", 1)),
-            "stdout": out_txt[:cap],
-            "stderr": err_txt[: max(0, cap - len(out_txt[:cap]))],
+            "stdout": out_txt,
+            "stderr": err_txt,
             "duration_ms": int(res.get("duration_ms") or 0),
-            "truncated": trunc,
+            "truncated": bool(res.get("truncated", False)) or t_out or t_err,
         }
 
+    async def start_exec(
+        self,
+        session_id: str,
+        *,
+        argv: Sequence[str],
+        cwd: Optional[str] = None,
+        timeout_s: int = 300,
+        max_output_bytes: int = 65536,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> Dict[str, Any]:
+        # Validate argv, cwd, and env synchronously so bad requests fail immediately with HTTP 400.
+        build_k8s_exec_argv(argv, cwd=cwd, timeout_s=timeout_s, env=env)
+        job_id = uuid4().hex
+        cancel_event = threading.Event()
+        job: Dict[str, Any] = {
+            "job_id": job_id, "session_id": session_id, "status": "running", "exit_code": None,
+            "stdout": "", "stderr": "", "duration_ms": 0, "truncated": False, "started": time.monotonic(),
+            "cancel_event": cancel_event,
+        }
+        job["task"] = asyncio.create_task(
+            self._run_async_job(
+                job, session_id, argv, cwd=cwd, timeout_s=timeout_s,
+                max_output_bytes=max_output_bytes, env=env, cancel_event=cancel_event,
+            )
+        )
+        self._jobs[job_id] = job
+        evict_terminal_jobs(self._jobs)
+        return {"job_id": job_id, "status": "running"}
+
+    async def _run_async_job(
+        self,
+        job: Dict[str, Any],
+        session_id: str,
+        argv: Sequence[str],
+        *,
+        cwd: Optional[str],
+        timeout_s: int,
+        max_output_bytes: int,
+        env: Optional[Mapping[str, str]],
+        cancel_event: threading.Event,
+    ) -> None:
+        try:
+            res = await self.exec(
+                session_id, argv=argv, cwd=cwd, timeout_s=timeout_s,
+                max_output_bytes=max_output_bytes, env=env, cancel_event=cancel_event,
+            )
+            rc = int(res.get("exit_code", 1))
+            job["exit_code"] = rc
+            job["stdout"] = res.get("stdout", "")
+            job["stderr"] = res.get("stderr", "")
+            job["duration_ms"] = int(res.get("duration_ms") or 0)
+            job["truncated"] = bool(res.get("truncated", False))
+            if cancel_event.is_set():
+                job["status"] = "cancelled"
+            else:
+                job["status"] = "timed_out" if rc in (124, 137) else ("completed" if rc == 0 else "failed")
+        except asyncio.CancelledError:
+            job["status"] = "cancelled"
+            job["duration_ms"] = int((time.monotonic() - job["started"]) * 1000)
+        except Exception as exc:  # noqa: BLE001 — record terminal failure on job
+            job["status"] = "failed"
+            job["stderr"] = _scrub_gtok(str(exc))
+            job["duration_ms"] = int((time.monotonic() - job["started"]) * 1000)
+
+    async def poll_exec(self, session_id: str, job_id: str) -> Dict[str, Any]:
+        job = self._jobs.get(job_id)
+        if job is None or job.get("session_id") != session_id:
+            raise KeyError(job_id)
+        elapsed = int((time.monotonic() - job["started"]) * 1000)
+        return {
+            "job_id": job_id,
+            "status": job["status"],
+            "exit_code": job["exit_code"],
+            "stdout": job["stdout"],
+            "stderr": job["stderr"],
+            "duration_ms": elapsed if job["status"] == "running" else job["duration_ms"],
+            "truncated": job["truncated"],
+        }
+
+    async def cancel_exec(self, session_id: str, job_id: str) -> None:
+        job = self._jobs.get(job_id)
+        if job is None or job.get("session_id") != session_id:
+            raise KeyError(job_id)
+        cancel_ev = job.get("cancel_event")
+        if cancel_ev is not None:
+            cancel_ev.set()
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        job["status"] = "cancelled"
+
     async def copy_files(self, session_id: str, files_b64: Mapping[str, str]) -> None:
-        if self._exec_executor is None:
-            raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
         cleaned = {_validate_rel_path(k): v for k, v in files_b64.items()}
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
         await self._exec_executor.copy_files(self._cfg.namespace, pod_name, cleaned)
 
     async def read_artifacts(self, session_id: str, paths: Sequence[str]) -> Dict[str, str]:
-        if self._exec_executor is None:
-            raise K8sRunnerApiError("Kubernetes pod exec bridge is not configured.")
         cleaned = [_validate_rel_path(p) for p in paths]
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
         return await self._exec_executor.read_artifacts(self._cfg.namespace, pod_name, cleaned)
 
     async def destroy_session(self, session_id: str) -> None:
+        for job_id, job in list(self._jobs.items()):
+            if job.get("session_id") == session_id:
+                await self.cancel_exec(session_id, job_id)
+                self._jobs.pop(job_id, None)
+        self._synced.pop(session_id, None)
         pod_name = self._pods.pop(session_id, None) or _pod_name(session_id)
         ns = _validate_namespace(self._cfg.namespace)
         async with httpx.AsyncClient(**self._client_kwargs(30.0)) as client:

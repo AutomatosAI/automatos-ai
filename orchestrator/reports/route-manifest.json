@@ -1,5 +1,5 @@
 {
-  "route_count": 1259,
+  "route_count": 1265,
   "routes": [
     {
       "method": "GET",
@@ -3908,6 +3908,30 @@
     {
       "method": "POST",
       "path": "/api/v1/mobile/sign-in/exchange"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/apps"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/detect"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/pdlc/apps/{app_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/pdlc/apps/{app_id}"
     },
     {
       "method": "POST",

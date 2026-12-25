@@ -192,7 +192,8 @@ def _watch(moving: Moving) -> None:
     try:
         for step_id in moving.graph.order if moving.run.state in OPEN_STATES else ():
             step, entry = moving.step(step_id), moving.entry(step_id)
-            if entry.get("unsettled") and entry.get("state") not in journal.OVER and moving.checks[step["check"]].take_back is not None:
+            check = moving.checks.get(step.get("check", "")) if "check" in step else None
+            if entry.get("unsettled") and entry.get("state") not in journal.OVER and check is not None and check.spec.changes and check.take_back is not None:
                 _step(moving, step)
     except Refused as no:
         ends.end(moving, STOPPED, str(no))
