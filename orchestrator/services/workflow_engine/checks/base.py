@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from services.workflow_engine.format.spec import CheckSpec
@@ -39,6 +39,17 @@ Answer = Mapping[str, Any]
 
 
 @dataclass(frozen=True)
+class Ticket:
+    """A record in another system whose status may approve something: what its check gives, all that it says it is about, the
+    accounts that set its status, and the account that this workspace itself uses there."""
+
+    gave: Answer
+    says: str
+    set_by: Sequence[str]
+    ours: str
+
+
+@dataclass(frozen=True)
 class Check:
     """One fixed call.
 
@@ -61,6 +72,10 @@ class Check:
     permission: Optional[str] = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     gone: bool = False
+    # Asking it again only looks again, so what a change rests on can be read once more just before it.
+    looks: bool = False
+    # For a check whose record can be an approval (``CheckSpec.ticket``).
+    ticket: Optional[Callable[[Call], Awaitable[Ticket]]] = None
 
     # What the format asks of a check (``format.spec.CheckSpec``), so that one mapping serves the format and the engine.
     @property

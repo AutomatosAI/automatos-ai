@@ -56,6 +56,8 @@ class InstallRequest(BaseModel):
     pack: Dict[str, Any]
     credential_id: int
     agents: List[int] = Field(default_factory=list, max_length=MAX_AGENTS_PER_PACK)
+    # Whether any workflow of the workspace may use the pack's checks (PRD-320 US-303). Whoever may edit workflows then reads with it.
+    workflows: bool = False
 
 
 class SetCredentialRequest(BaseModel):
@@ -196,6 +198,8 @@ def _described(
         "agents": list(installed.agents),
         "agent_details": agent_details,
         "not_reaching_agents": not_reaching,
+        "workflows": installed.workflows,
+        "checks": [op.check.title for tool in pack.tools for op in tool.operations if op.check is not None],
         "module_id": module_id,
         "module_name": module_name,
         "pack": pack.as_stored(),
@@ -352,7 +356,7 @@ def install_partner_pack(
         clashes = taken_names(db, pack)
         if clashes:
             raise PackError(f"These tool names are already tools of the platform's own: {clashes}.")
-        installed = install_pack(db, ctx.workspace_id, pack, body.credential_id, body.agents)
+        installed = install_pack(db, ctx.workspace_id, pack, body.credential_id, body.agents, workflows=body.workflows)
         agents_by_id, creds_by_id, modules_by_id = _load_pack_context(db, ctx.workspace_id, [installed])
         return _described(installed, agents_by_id=agents_by_id, creds_by_id=creds_by_id, modules_by_id=modules_by_id)
     except PackError as refused:
@@ -420,15 +424,7 @@ async def dry_run_read_operation(
             detail="Dry-run supports read-only GET operations only.",
         )
 
-    resolved = partner_runner.Resolved(
-        installed.pack.name,
-        tool,
-        full_tool_name(installed.pack.name, tool),
-        installed.credential_id,
-        auth_driver=installed.pack.auth_driver,
-        max_concurrency=installed.pack.max_concurrency,
-        max_calls_per_minute=installed.pack.max_calls_per_minute,
-    )
+    resolved = partner_runner.resolved(installed, tool)
     args = {**body.arguments, "operation": op.name} if len(tool.operations) > 1 else dict(body.arguments)
     actor_id = str(getattr(getattr(ctx, "user", None), "id", "") or "") or None
     result = await partner_runner.run(

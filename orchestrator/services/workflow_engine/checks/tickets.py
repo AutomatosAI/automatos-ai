@@ -71,7 +71,7 @@ def _ticket(db: Session, call: Call) -> BoardTask:
 
 
 READ = Check(spec=CheckSpec(takes={"ticket": "text"}, gives={"title": "text", "status": {"one_of": list(STATUSES)}}),
-             title="Read a ticket", says="Read ticket {ticket}", do=read)
+             title="Read a ticket", says="Read ticket {ticket}", do=read, looks=True)
 FILE = Check(spec=CheckSpec(takes={"title": "text", "about": "text"}, gives={"ticket": "text"}),
              title="File a ticket", says="File a ticket: {title}", do=file)
 MOVE = Check(spec=CheckSpec(takes={"ticket": "text", "to": {"one_of": list(MOVES_TO)}}, gives={"status": {"one_of": list(MOVES_TO)}}),

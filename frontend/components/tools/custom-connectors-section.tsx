@@ -125,10 +125,12 @@ function ConnectorForm({ state }: StateOnly) {
         packJson={state.packJson}
         selectedCredId={state.selectedCredId}
         agentIdsInput={state.agentIdsInput}
+        workflows={state.workflows}
         busy={state.busy}
         onPackJsonChange={state.setPackJson}
         onSelectedCredChange={state.setSelectedCredId}
         onAgentIdsChange={state.setAgentIdsInput}
+        onWorkflowsChange={state.setWorkflows}
         onInstall={() => void state.handleInstall()}
         onCancel={state.cancelEditor}
       />

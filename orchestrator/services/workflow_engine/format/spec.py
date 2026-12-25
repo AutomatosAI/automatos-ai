@@ -43,12 +43,14 @@ class CheckSpec:
 
     ``changes``: it changes something outside this workspace, so an approval has to come before it.
     ``reverses``: the checks whose change this one puts back.
+    ``ticket``: the status of what it reads can be an approval.
     """
 
     takes: Mapping[str, Any]
     gives: Mapping[str, Any]
     changes: bool = False
     reverses: Tuple[str, ...] = ()
+    ticket: bool = False
 
 
 Catalogue = Mapping[str, CheckSpec]

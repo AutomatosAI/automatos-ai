@@ -37,7 +37,7 @@ from modules.tools.execution.policy_asks import asks_for, off_the_loop
 from modules.tools.partner import client, limits
 from modules.tools.partner.answer import refused, succeeded
 from modules.tools.partner.offer import granted_packs, module_state_for_pack, partner_tools_enabled
-from modules.tools.partner.pack import BODY_KEY, Operation, Tool, is_read_only_tool, split_tool_name
+from modules.tools.partner.pack import BODY_KEY, Operation, Tool, full_tool_name, is_read_only_tool, split_tool_name
 from modules.tools.partner.request import (
     PartnerRefusal,
     auth_headers,
@@ -49,6 +49,7 @@ from modules.tools.partner.request import (
 )
 from modules.tools.partner.shape import UNEXPECTED_ANSWER, shaped
 from modules.tools.partner.store import (
+    InstalledPack,
     credential_fields,
     github_accepted,
     installed_packs,
@@ -128,6 +129,13 @@ def _agent_in_workspace(db: Any, workspace_id: Any, agent_id: Any) -> Optional[A
     return agent
 
 
+def resolved(installed: InstalledPack, tool: Tool) -> Resolved:
+    """This tool of an installed pack. Whether the caller may use it has been asked before."""
+    pack = installed.pack
+    return Resolved(pack.name, tool, full_tool_name(pack.name, tool), installed.credential_id, auth_driver=pack.auth_driver,
+                    max_concurrency=pack.max_concurrency, max_calls_per_minute=pack.max_calls_per_minute, is_v2=pack.is_v2)
+
+
 def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Optional[Resolved]:
     """The partner tool ``tool_name`` names for this agent.
 
@@ -155,16 +163,7 @@ def resolve(db: Any, workspace_id: Any, agent_id: Any, tool_name: str) -> Option
             if tool.name == short_tool:
                 if read_only_module and not is_read_only_tool(tool):
                     return None
-                return Resolved(
-                    installed.pack.name,
-                    tool,
-                    tool_name,
-                    installed.credential_id,
-                    auth_driver=installed.pack.auth_driver,
-                    max_concurrency=installed.pack.max_concurrency,
-                    max_calls_per_minute=installed.pack.max_calls_per_minute,
-                    is_v2=installed.pack.is_v2,
-                )
+                return resolved(installed, tool)
     return None
 
 
@@ -468,4 +467,4 @@ def runs_partner_tools(execute: Execute) -> Execute:
     return wrapped
 
 
-__all__ = ["Outcome", "Resolved", "might_be_partner_tool", "resolve", "run", "runs_partner_tools"]
+__all__ = ["Outcome", "Resolved", "might_be_partner_tool", "resolve", "resolved", "run", "runs_partner_tools"]

@@ -140,7 +140,7 @@ READ = Check(
     spec=CheckSpec(takes=_PULL_REQUEST, gives={
         "state": {"one_of": [OPEN, DRAFT, MERGED, CLOSED]}, "tests": {"one_of": [RUNNING, PASSED, FAILED, NONE]},
         "commit": "text", "into": "text", "title": "text"}),
-    title="Read a pull request and its tests", says="Read pull request {number} in {repo}, and its tests", do=read)
+    title="Read a pull request and its tests", says="Read pull request {number} in {repo}, and its tests", do=read, looks=True)
 MERGE = Check(
     spec=CheckSpec(takes={**_PULL_REQUEST, "commit": "text", "into": "text"}, gives={"merged_as": "text"}, changes=True),
     title="Merge a pull request", says="Merge pull request {number} in {repo} into {into}, at commit {commit}", do=merge, already=merged,
