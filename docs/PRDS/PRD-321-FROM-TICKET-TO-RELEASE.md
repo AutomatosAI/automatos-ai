@@ -1,6 +1,6 @@
 # PRD-321: From ticket to release
 
-**Status:** Draft for review (25 Dec 2026). Section 6 says what is decided, by whom, and what is still proposed. Code was read at `origin/main @ 35caadcf2`.
+**Status:** Decisions locked for Wave 1 (25 Dec 2026). Section 6 records every decision. Code was read at `origin/main @ 35caadcf2`.
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Type:** A module (PDLC: the product development life cycle), and the parts of core that it needs.
 **Repo:** `automatos-ai`
@@ -88,8 +88,8 @@ A new workflow check, `app.check`, runs the app's own command at one commit.
 
 - **Its own sandbox, every time.** It never reuses the one that the agent worked in, because that one may not be clean.
 - **It checks out exactly that commit.** Today a sandbox can only fetch a branch or a tag, so this is new in every driver. The sandbox may read that one repository. Its access is taken away before any of the repository's code runs.
-- **It gives** `passed`, the commit, how many tests ran, which failed, which of those also fail on the main branch, and a bounded log. A test report (JUnit XML) is read if the app writes one. Otherwise the exit code is the answer, and the page says that is all there was.
-- **"Could not check" is its own answer.** No sandbox, a failed set-up, a time limit, or no tests found: none of these is a pass or a fail, and a rule in the workflow has to say what follows.
+- **It gives** `passed` (when test-count evidence confirms at least one test ran and zero failed), `passed (uncounted)` (when the command exits 0 with no parseable test report so the test count is unknown — never promoted to a counted pass), `failed`, `no tests found` (when a report or known runner confirms zero tests ran, such as JUnit `tests="0"` or pytest exit code 5), or `could not check`. Along with the outcome, it records the commit, how many tests ran (or `null` when uncounted), which failed, which of those also fail on the main branch, and a bounded log. A test report (JUnit XML) is read if the app writes one; otherwise the page states explicitly that only an uncounted exit code was observed.
+- **"Could not check" is its own answer.** No sandbox, a failed set-up, or a time limit: none of these is a pass or a fail, and a rule in the workflow has to say what follows. "No tests found" is its own distinct result and never counts as a pass.
 - **It can take many minutes.** A workflow read has a short time limit today. Only a check that changes something may say "not yet". Reads need the same, so that a long test run holds no other run up. A sandbox command also has a limit of 15 minutes and answers only when it ends (`services/sandbox/protocol.py`), so a restart loses it. It has to be started, and then asked after.
 
 **What "passed" means, and what it does not.** It means that the app's command ended well on the change's own code. That code can cheat: it can replace the test runner, print a false report, or end early. No sandbox can prevent that. So "passed" never approves anything alone, and the rules below treat every file that could do this as sensitive.
@@ -135,10 +135,10 @@ One rule cannot fit a bank and a team of two, so each workspace chooses:
 
 ### 4.5 Counting on the code host
 
-An approval in Automatos that the code host does not know about can be walked around. So, once everyone has said yes, Automatos puts a check on the commit on GitHub, with the names. Until then there is none, and a branch that requires it cannot be merged into. There is nothing to post for "waiting" or "refused".
+An approval in Automatos that the code host does not know about can be walked around. So, once everyone has said yes, Automatos puts a branch-scoped check on the commit on GitHub — named `automatos/approved (<branch>)`, with the approvers' names. Until then there is none, and a branch that requires it cannot be merged into. There is nothing to post for "waiting" or "refused".
 
-- **It is required, and only from us.** The team's branch rule has to require the check **and name the Automatos app as its source**. Otherwise anything that may write a status there could post one with the same name. The app's page reads the rule, and says "not protected" when either part is missing.
-- **It is for one commit into one branch.** GitHub ties a check to the commit alone. So Automatos reads the commit and the branch it goes into again, just before it merges. If a pull request is pointed at another branch, the check is taken back when Automatos next hears of it or looks. The page says so, because a person who merges on GitHub in between is not stopped.
+- **It is required, branch-scoped, and only from us.** The team's branch rule for `<branch>` has to require `automatos/approved (<branch>)` **and name the Automatos app as its source**. Otherwise anything that may write a status there could post one with the same name, or a check earned for another target branch could satisfy `<branch>`. The app's page reads the rule, and says "not protected" when either part is missing.
+- **It is for one commit into one branch.** Because GitHub ties check runs to the commit SHA alone, scoping the check name to the target branch prevents a commit approved for branch A from satisfying branch B's required check even if merged directly on GitHub without retargeting. Automatos also reads the commit and the target branch again just before it merges, and withdraws the check if a pull request is retargeted to another branch.
 - **It is a change outside,** so it is a step in the picture. The connected GitHub app needs one more permission for it, which the team grants.
 
 ### 4.6 What the engine needs first
@@ -170,12 +170,12 @@ An approval in Automatos that the code host does not know about can be walked ar
 |---|---|---|---|
 | D1 | Who writes the code? | Our coding agents, for a ticket. This work owns everything around that | Dave, 22 Dec 2026 |
 | D2 | May the person who asked also approve? | It is a setting | Dave, 22 Dec 2026 |
-| D3 | What are the defaults for D2? | **Proposed:** "Separate" on Enterprise, "Flexible" elsewhere | Dave and Gerard |
-| D4 | Where does a sandbox get packages from? | **Proposed:** an address that the operator sets, such as the mirror a company already has. We ship none. With no address, an app that has to download something stops at "Connected", and the page says why | Gerard |
-| D5 | Which work first? | **Proposed:** library updates and small fixes. Not image rebuilds: a sandbox has no container builder, so the app's own CI must build, and that is Wave 3 | Dave |
-| D6 | Who merges? | **Proposed:** the workflow, with the merge check that exists, only in repositories that the operator listed. In Enterprise it stays off unless switched on, as today | Dave and Gerard |
-| D7 | Is the optional file `.automatos/app.yaml`? | **Proposed:** yes. Its only required key is its version | Dave and Gerard |
-| D8 | Is there a tier with no approval? | **Proposed:** no. Ask again once there is a clean record to look at | Dave |
+| D3 | What are the defaults for D2? | "Separate" on Enterprise, "Flexible" elsewhere | Dave, 25 Dec 2026 |
+| D4 | Where does a sandbox get packages from? | An operator-configured read-only mirror/proxy URL inside the workspace's trust boundary (we ship none; apps needing downloads stop at "Connected" and say why when unconfigured). On non-Enterprise (local/SaaS), an admin may explicitly opt in to an allowlist of standard read-only public registries (PyPI/npm) | Dave, 25 Dec 2026 |
+| D5 | Which work first? | Library updates, small fixes, and rootless container builds inside Wave 2 sandboxes (e.g. rootless BuildKit/Kaniko — with zero signing keys in sandboxes; image signing stays outside the sandbox) | Dave, 25 Dec 2026 |
+| D6 | Who merges? | The workflow, with the merge check that exists, only in repositories that the operator listed. In Enterprise it stays off unless switched on, as today | Dave, 25 Dec 2026 |
+| D7 | Is the optional file `.automatos/app.yaml`? | Yes. Its only required key is its version, always read from the protected branch, with UI overrides on the Apps page | Dave, 25 Dec 2026 |
+| D8 | Is there a tier with no approval? | Default to approval required on every tier in the shipped PDLC workflow; because it is powered by the PRD-320 workflow engine, an admin can customize the workflow (subject to PRD-320 US-307 second-person review and edition guardrails) | Dave, 25 Dec 2026 |
 
 ## 7. Rules it must keep
 
@@ -201,10 +201,10 @@ Each wave is one pull request, or a stack if it is too large to read.
 | Story | What | Done when |
 |---|---|---|
 | **US-101** Apps | The table, how an app is worked out, the optional file, and the routes. Workspace-scoped, audited and carried by a workspace export. An admin's permission to change a command, an image or a list | On the ten repositories of the trial it does no worse than the script did, and each miss can be put right on the page |
-| **US-102** A sandbox for a run | A session is bound to a run, opened and closed by the engine, and refuses calls from agents. Every driver can fetch one exact commit, a pull request's included. Its access to the repository is read-only, and is taken away before the set-up command | Stopping a run, or a restart in the middle, leaves no sandbox behind. Code in the sandbox cannot fetch or push |
-| **US-103** Checks that take long | A read may answer "not yet", as a change can. A sandbox command can be started and asked after, in all three drivers. The time limit is set for each app, up to one the operator sets, and never longer than the sandbox may live (an hour today) | One run's 20-minute check holds up no other run, and survives a restart without starting twice |
-| **US-104** `app.check` | Section 4.2, with the main branch's own result kept beside it | A failing test, a failed set-up, a time limit and "no tests found" give four different answers. A test that already failed on main is named as that |
-| **US-105** Packages | The operator's address for packages, passed to the set-up command, and let through by each runner and by the chart. Nothing else is reachable. It has to be read-only, or a hostile change could publish what it read there | An app that needs a download passes with the address, and says what is missing without it. Any other address is refused |
+| **US-102** A sandbox for a run | A session is bound to a run, opened and closed by the engine, and refuses calls from agents. Every driver can fetch one exact commit, a pull request's included. Its access to the repository is read-only, and is taken away before the set-up command | Stopping or cancelling a run, or restarting with an orphaned/non-active sandbox, leaves no sandbox behind (active `app.check` sandboxes are preserved across orchestrator restart per US-103 so polling resumes without double-starting). Code in the sandbox cannot fetch or push |
+| **US-103** Checks that take long | A read may answer "not yet", as a change can. A sandbox command can be started and asked after, in all three drivers. The time limit is set for each app, up to one the operator sets, and never longer than the sandbox may live (an hour today) | One run's 20-minute check holds up no other run, and an active check survives an orchestrator restart and resumes polling without starting twice |
+| **US-104** `app.check` | Section 4.2, with the main branch's own result kept beside it | A counted pass, an uncounted exit-0 pass, a failing test, a failed set-up, a time limit, and "no tests found" each return their distinct result. A test that already failed on main is named as that |
+| **US-105** Packages | The operator's read-only mirror/proxy address inside the workspace's trust boundary (plus optional explicit opt-in for standard read-only public PyPI/npm registries on non-Enterprise per D4), passed to the set-up command and let through by each runner and by the chart. Nothing else is reachable, and forks default to off | An app that needs a download passes with the configured mirror (or opted-in non-Enterprise allowlist), and says what is missing without it. Any other address is refused |
 | **US-106** Risk | The rules of section 4.3 as a check, with the workspace's list of sensitive paths | Each rule has a test. No text in a diff, a title or a commit message can lower a tier |
 | **US-107** Who may approve | The setting, its page, its audit row, the check that reads it, and linking a GitHub account | With "Flexible", a team of two finishes a sensitive change while one is away, and the record says who approved their own. With "Separate", an author cannot approve, whoever started the run |
 | **US-108** The check on GitHub | Section 4.5 as a change in the workflow | A new push after the yes shows no approval on GitHub. One posted under the same name by anything else does not count, and the app's page says when the branch rule would let it |
@@ -217,7 +217,7 @@ Each wave is one pull request, or a stack if it is too large to read.
 | **US-201** Agree | An agent turns the ticket into what "done" means, and asks when it cannot. A person says yes. Silence is not a yes | An unclear ticket comes back with a question, not a pull request |
 | **US-202** Change | An agent step with a sandbox (section 4.6). It pushes to the ticket's own branch, and the engine opens a draft pull request | The commit in the run is the one that the engine read. A push anywhere else is refused |
 | **US-203** Verify | A second agent sees the agreed text and the diff, not the first one's explanation. It may add tests, on the same branch | With a fault planted in ten changes that pass their own tests, it finds at least seven |
-| **US-204** Rounds | A failed check or a finding goes back to the first agent, in steps written out up to the limits of rule 8 | The third failure asks a person, with what was tried |
+| **US-204** Rounds | A failed check or a finding goes back to the first agent, in steps written out up to the limits of rule 8 | After 2 failed check rounds or 3 failed review rounds, a person is asked with what was tried |
 | **US-205** The workflow | "Take a ticket to a merge", started by a ticket that comes into a column. Before it, the one-flaw trial again with the agent doing all of it | Five of our own tickets, chosen before the first is started. Stop and think again if fewer than three succeed |
 
 ### Wave 3: Release, and after
