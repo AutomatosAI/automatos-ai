@@ -7,6 +7,14 @@ import type { TeamMember } from './team-types'
 /** "Active this week": the pill's count and the row highlight share this window. */
 export const ACTIVE_WITHIN_DAYS = 7
 
+/**
+ * Shared desktop grid tracks for MembersTable header and MemberRow:
+ * User, Role, Last active, Activity · 30d, Joined, and a fixed trailing Actions
+ * track wide enough for three icon buttons (End sessions, Deactivate, Remove).
+ */
+export const MEMBERS_GRID_COLS =
+    'md:grid-cols-[minmax(0,3fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_8.5rem]'
+
 /** "1 chat" / "4 chats" — the activity cell reads as a sentence, not a tally. */
 export function plural(n: number, noun: string): string {
     return `${n} ${noun}${n === 1 ? '' : 's'}`

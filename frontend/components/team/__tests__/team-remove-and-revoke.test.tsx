@@ -83,6 +83,11 @@ describe('removing a member', () => {
     await answer('Remove')
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('The member was not removed', { description: 'The owner cannot be removed.' }))
     expect(await question()).toBeInTheDocument()
+
+    await answer('Cancel')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The owner cannot be removed.')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss alert' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 
@@ -106,15 +111,22 @@ describe('revoking an invitation', () => {
     await answer('Revoke')
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('The invitation was not revoked', { description: 'Invitation already accepted' }))
     expect(await question()).toBeInTheDocument()
+
+    await answer('Cancel')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invitation already accepted')
   })
 })
 
 describe('changing a role', () => {
-  it('says the reason in a toast when it is refused', async () => {
+  it('says the reason in a toast and a dismissible inline banner when it is refused', async () => {
     server(() => Promise.resolve({}))
     api.patch.mockRejectedValue(new Error('Only an owner can do this.'))
     render(<TeamManagement />)
     fireEvent.change(await screen.findByDisplayValue('Editor'), { target: { value: 'admin' } })
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Only an owner can do this.'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only an owner can do this.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss alert' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

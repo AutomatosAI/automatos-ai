@@ -62,49 +62,72 @@ function useTeamRoster(workspaceId: string | null) {
     return { members, pendingInvites, loadingMembers, error, fetchMembers }
 }
 
+async function deleteTeamResource(
+    path: string,
+    failureLog: string,
+    toastTitle: string,
+    fetchMembers: () => Promise<void>,
+    onActionError?: (message: string | null) => void,
+) {
+    onActionError?.(null)
+    try {
+        await apiClient.request(path, { method: 'DELETE' })
+        fetchMembers()
+    } catch (err) {
+        console.error(failureLog, err)
+        const message = themeErrorMessage(err)
+        toast.error(toastTitle, { description: message })
+        onActionError?.(message)
+        throw err
+    }
+}
+
 /**
  * Revoke, role change and remove; each reloads the roster. Revoke and remove are asked about where their buttons are
  * (PRD-315 8.5), and reject when they were refused, after saying so, so the question can stay open.
  */
-function useMemberActions(workspaceId: string | null, fetchMembers: () => Promise<void>) {
+function useMemberActions(
+    workspaceId: string | null,
+    fetchMembers: () => Promise<void>,
+    onActionError?: (message: string | null) => void,
+) {
     const changeRole = useStepUp(patchMemberRole)
 
     const handleRevokeInvite = async (invitationId: number) => {
-        try {
-            await apiClient.request(`/api/workspaces/${workspaceId}/team/invitations/${invitationId}`, {
-                method: 'DELETE',
-            })
-            fetchMembers()
-        } catch (err) {
-            console.error("Failed to revoke invitation:", err)
-            toast.error('The invitation was not revoked', { description: themeErrorMessage(err) })
-            throw err
-        }
+        if (!workspaceId?.trim()) return
+        await deleteTeamResource(
+            `/api/workspaces/${workspaceId}/team/invitations/${invitationId}`,
+            "Failed to revoke invitation:",
+            'The invitation was not revoked',
+            fetchMembers,
+            onActionError,
+        )
     }
 
     const handleRoleChange = async (memberId: number, newRole: string) => {
-        if (!workspaceId) return
+        if (!workspaceId?.trim()) return
+        onActionError?.(null)
         try {
             await changeRole(workspaceId, memberId, newRole)
             fetchMembers()
         } catch (err) {
             console.error("Failed to update role:", err)
             // The server's sentence, the closed confirmation, or "couldn't confirm it's you".
-            toast.error(themeErrorMessage(err))
+            const message = themeErrorMessage(err)
+            toast.error(message)
+            onActionError?.(message)
         }
     }
 
     const handleRemoveMember = async (memberId: number) => {
-        try {
-            await apiClient.request(`/api/workspaces/${workspaceId}/team/members/${memberId}`, {
-                method: 'DELETE'
-            })
-            fetchMembers()
-        } catch (err) {
-            console.error("Failed to remove member:", err)
-            toast.error('The member was not removed', { description: themeErrorMessage(err) })
-            throw err
-        }
+        if (!workspaceId?.trim()) return
+        await deleteTeamResource(
+            `/api/workspaces/${workspaceId}/team/members/${memberId}`,
+            "Failed to remove member:",
+            'The member was not removed',
+            fetchMembers,
+            onActionError,
+        )
     }
 
     return { handleRevokeInvite, handleRoleChange, handleRemoveMember }
@@ -115,10 +138,10 @@ function useMemberActions(workspaceId: string | null, fetchMembers: () => Promis
  * workspace or the roster is still loading. `error` says the members did not load, and `retry`
  * asks for them again: for the page when it is the workspace itself that was not read.
  */
-export function useTeamMembers() {
+export function useTeamMembers(onActionError?: (message: string | null) => void) {
     const { workspaceId, loading: workspaceLoading, error: workspaceError } = useWorkspace()
     const roster = useTeamRoster(workspaceId)
-    const actions = useMemberActions(workspaceId, roster.fetchMembers)
+    const actions = useMemberActions(workspaceId, roster.fetchMembers, onActionError)
 
     // Combined loading state
     const loading = workspaceLoading || roster.loadingMembers
