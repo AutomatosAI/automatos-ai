@@ -5,10 +5,11 @@ import re
 from typing import Any, Collection, Dict, List
 
 from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format.asks import asks
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_YESES, NAME, NEEDS, REF, RESERVED,
-    ROLES, SOURCE, TOP, WAIT, Body, Step,
+    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_YESES, NAME, NEEDS, REF, RESERVED,
+    ROLES, SOURCES, TOP, WAIT, Body, Step,
 )
 
 _EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
@@ -130,17 +131,26 @@ def _approval(step: Step, where: str, path: Path) -> None:
         _length(step["valid_for"], f"{where}: valid_for", (*path, "valid_for"))
     for number, source in enumerate(sources):
         here = (*path, "approval", number)
-        if not isinstance(source, dict) or "from" not in source:
-            raise Fault(f"{where}: an approval says who it comes from, in from", here)
-        _only(source, SOURCE, f"{where} approval", here)
-        _from(source["from"], f"{where}: from", (*here, "from"))
-        count = source.get("count", 1)
-        if type(count) is not int or not 1 <= count <= MAX_PEOPLE:
-            raise Fault(f"{where}: count is a number of people, from 1 to {MAX_PEOPLE}", (*here, "count"))
-        if not isinstance(source.get("requester_may_approve", False), bool):
-            raise Fault(f"{where}: requester_may_approve is true or false", (*here, "requester_may_approve"))
-    if sum(source.get("count", 1) for source in sources) > MAX_YESES:
+        _source(source, f"{where} approval", here)
+    if sum(ask.count for ask in asks(sources)) > MAX_YESES:
         raise Fault(f"{where}: an approval asks for at most {MAX_YESES} yeses", (*path, "approval"))
+
+
+def _source(source: Any, where: str, path: Path) -> None:
+    """One line of an approval."""
+    sorts = [one for one in SOURCES if one in source] if isinstance(source, dict) else []
+    if len(sorts) != 1:
+        raise Fault(f"{where}: each line says who it comes from, in one of {', '.join(SOURCES)}", path)
+    sort = sorts[0]
+    _only(source, (sort, *SOURCES[sort]), where, path)
+    _from(source[sort], f"{where}: {sort}", (*path, sort))
+    if sort == "one_from_each" and len(source[sort]) < 2:
+        raise Fault(f"{where}: one_from_each lists two or more. For one, use from", (*path, sort))
+    count = source.get("count", 1)
+    if type(count) is not int or not 1 <= count <= MAX_PEOPLE:
+        raise Fault(f"{where}: count is a number of people, from 1 to {MAX_PEOPLE}", (*path, "count"))
+    if not isinstance(source.get("requester_may_approve", False), bool):
+        raise Fault(f"{where}: requester_may_approve is true or false", (*path, "requester_may_approve"))
 
 
 def _wait(step: Step, where: str, path: Path) -> None:
@@ -168,8 +178,14 @@ def _from(people: Any, where: str, path: Path) -> None:
         raise Fault(f"{where} names the same people twice", path)
     for number, one in enumerate(people):
         sort, _, name = one.partition(":")
-        if not (sort == "role" and name in ROLES or sort == "person" and _EMAIL.fullmatch(name)):
-            raise Fault(f"{where}: {one!r} is not role: and one of {', '.join(ROLES)}, or person: and an email", (*path, number))
+        if not (sort == "role" and name in ROLES or sort == "person" and _EMAIL.fullmatch(name) or sort == "group" and _is_a_group(name)):
+            raise Fault(f"{where}: {one!r} is not role: and one of {', '.join(ROLES)}, or person: and an email, or group: and its name",
+                        (*path, number))
+
+
+def _is_a_group(name: str) -> bool:
+    """As ``core.auth.person_groups`` keeps one. A name with a sign that fills in a value, or that a card marks, is none."""
+    return 0 < len(name) <= MAX_GROUP and name == name.strip() and name.isprintable() and "${" not in name
 
 
 def _length(value: Any, where: str, path: Path) -> None:

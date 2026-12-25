@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Collection, Dict, Iterable, List
 
+from services.workflow_engine.format.asks import asks
+
 _ROLE = {"owner": "an owner", "admin": "an owner or admin", "editor": "anyone who can edit", "viewer": "anyone here"}
 _ROLES = {"owner": "owners", "admin": "owners or admins", "editor": "people who can edit", "viewer": "people here"}
 _ALL = {"owner": "all owners", "admin": "all owners and admins", "editor": "everyone who can edit", "viewer": "everyone here"}
@@ -18,7 +20,7 @@ def listed(words: Collection[str], last: str = "and") -> str:
 
 def someone(source: str) -> str:
     sort, _, name = source.partition(":")
-    return _ROLE[name] if sort == "role" else name
+    return _ROLE[name] if sort == "role" else f"someone in the group {name}" if sort == "group" else name
 
 
 def some(sources: Iterable[str], count: int = 1) -> str:
@@ -26,19 +28,25 @@ def some(sources: Iterable[str], count: int = 1) -> str:
     sources = list(sources)
     if count == 1:
         return listed([someone(one) for one in sources], "or")
-    many = [_ROLES[one.partition(":")[2]] if one.startswith("role:") else someone(one) for one in sources]
-    return f"{count} different {listed(many, 'or')}" if sources[0].startswith("role:") else f"{count} of {listed(many, 'and')}"
+    if all(one.startswith("person:") for one in sources):
+        return f"{count} of {listed([someone(one) for one in sources], 'and')}"
+    return f"{count} different {listed([_people_of(one) for one in sources], 'or')}"
+
+
+def _people_of(source: str) -> str:
+    sort, _, name = source.partition(":")
+    return _ROLES[name] if sort == "role" else f"people in the group {name}" if sort == "group" else name
 
 
 def all_of(source: str) -> str:
     """Who a message goes to: all of them, where ``someone`` is one of them."""
     sort, _, name = source.partition(":")
-    return _ALL[name] if sort == "role" else name
+    return _ALL[name] if sort == "role" else f"everyone in the group {name}" if sort == "group" else name
 
 
 def everyone(approval: List[Dict[str, Any]]) -> str:
     """All that an approval asks for."""
-    return listed([some(one["from"], one.get("count", 1)) for one in approval])
+    return listed([some(ask.who, ask.count) for ask in asks(approval)])
 
 
 def moment(when: datetime) -> str:

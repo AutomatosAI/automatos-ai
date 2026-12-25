@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 const page = vi.hoisted(() => ({ search: '', push: vi.fn(), request: vi.fn(), canAct: true }))
+const edition = vi.hoisted(() => ({ isEnterprise: false }))
+vi.mock('@/lib/edition-name', async (original) => ({ ...(await original<object>()), get isEnterprise() { return edition.isEnterprise } }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: page.push, replace: page.push }), useSearchParams: () => new URLSearchParams(page.search) }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: page.request } }))
 vi.mock('@/components/command-center/use-can-act', () => ({ useCanAct: () => page.canAct }))
@@ -139,6 +141,24 @@ describe('the picture', () => {
       { path: ['steps', 1, 'approval', 0, 'from', 0], value: 'person:sam@example.com' },
       { path: ['steps', 1, 'valid_for'], value: '4d' },
     ] }])
+  })
+
+  it.each([[true, true], [false, false]])('offers a group only where people sign in through their organisation (%s)', async (enterprise, offered) => {
+    edition.isEnterprise = enterprise
+    answers['/api/workflow-definitions/flow-1'] = { ...WORKFLOW, edits: { approve: [
+      { path: ['steps', 1, 'approval', 0, 'from', 0], label: 'Who may say yes', kind: 'who', value: 'role:admin' },
+    ] } }
+    answers['/api/workflow-drafts'] = DRAFT
+    show(<WorkflowsTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Change “Approve the change”' }))
+    const form = within(await screen.findByRole('dialog'))
+    expect(form.queryByRole('option', { name: 'A group of your organisation' }) !== null).toBe(offered)
+    if (!offered) return
+    fireEvent.change(form.getByLabelText('Who may say yes'), { target: { value: 'group:' } })
+    expect((form.getByRole('button', { name: 'See what changes' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(form.getByLabelText('Its name'), { target: { value: 'Release managers' } })
+    fireEvent.click(form.getByRole('button', { name: 'See what changes' }))
+    await waitFor(() => expect(sent('/api/workflow-drafts')[0].edits).toEqual([{ path: ['steps', 1, 'approval', 0, 'from', 0], value: 'group:Release managers' }]))
   })
 
   it('of an older version cannot be changed', async () => {

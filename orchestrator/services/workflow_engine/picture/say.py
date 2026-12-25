@@ -8,6 +8,7 @@ from config import config
 from services.workflow_engine import words
 from services.workflow_engine.approvals import VALID_FOR
 from services.workflow_engine.format import Graph, rules
+from services.workflow_engine.format.asks import asks
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.kinds import LIST_OF, ONE_OF
 from services.workflow_engine.format.meaning import used_by
@@ -193,11 +194,11 @@ class Say:
             yield RULE, "If it fails, the run goes on"
 
     def _approval(self, step: Step) -> Iterator[Tuple[str, str]]:
-        for source in step["approval"]:
-            yield YES, f"Needs a yes from {words.some(source['from'], source.get('count', 1))}"
-            yield RULE, "Whoever started the run may be one of them" if source.get("requester_may_approve") else (
-                "Whoever started the run does not count")
-        if len(step["approval"]) > 1:
+        needed = asks(step["approval"])
+        for ask in needed:
+            yield YES, f"Needs a yes from {words.some(ask.who, ask.count)}"
+            yield RULE, "Whoever started the run may be one of them" if ask.asker_may else "Whoever started the run does not count"
+        if len(needed) > 1:
             yield RULE, "All of these are needed, each from a different person"
         yield RULE, f"A yes counts for {self._length(step.get('valid_for', VALID_FOR))}"
 

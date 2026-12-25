@@ -39,11 +39,11 @@ steps:
 - `agent` with `does`: an AI agent of this workspace. `gives` names each part of its answer and its kind.
 - `people` with `does`: one of these people does it and says so. `gives` is what they enter. `changes: true` if they change something outside.
 - `check` with `with`: a fixed call with no AI, from the list below. It may have `until` with `give_up_after: 4h`, `expect`, `may_fail: true` (then later steps can use only `<id>.failed` and `<id>.error`), and `undoes: <id>`.
-- `approval`: a list. Every line is needed, each from different people. `from` is who may, `count` how many, `requester_may_approve: true` lets whoever started the run be one.
+- `approval`: a list. Every line is needed, each from different people. `from` is who may, `count` how many, `requester_may_approve: true` lets whoever started the run be one. In place of `from`, `one_from_each: ["group:Release managers", "group:Security"]` wants one yes from each that it lists.
 - `wait`: `{for: 4h}` or `{until: "${opens}", no_later_than: "${closes}"}`.
 - `tell` with `says`: a message to these people. The run does not wait.
 
-**People** are `role:owner`, `role:admin`, `role:editor`, `role:viewer` (each means that role or higher), or `person:` and an email.
+**People** are `role:owner`, `role:admin`, `role:editor`, `role:viewer` (each means that role or higher), or `person:` and an email, or `group:` and the name of a group of the organisation's sign-in, such as `"group:Release managers"`. Write a group's name exactly as the person gives it, and ask for it if they have not.
 
 **A branch** is a step with `when`: `{fact: review.risk, in: [high]}`. Compare with in, not_in, over, under, at_least, at_most or empty (true or false), or put rules in `{all: [...]}` or `{any: [...]}`.
 - When its rule does not hold, a step is skipped. A step is skipped too when every step in its `after` was skipped.

@@ -147,11 +147,11 @@ class _Run:
         entries = journal.steps(self.run).values()
         found = {self.run.started_by, *(entry.get("said_by") for entry in entries), *(entry.get("acts_for") for entry in entries)}
         found |= {one["by"] for entry in entries for one in entry.get("approvals", [])}
-        found |= {cards.answered_by(card) for card in self.cards} | {people.person_in(card.revoked_by) for card in self.cards} | set(self.moving.roles if self._is_admin() else ())
+        found |= {cards.answered_by(card) for card in self.cards} | {people.person_in(card.revoked_by) for card in self.cards} | set(self.moving.members.roles if self._is_admin() else ())
         return {one for one in found if one is not None}
 
     def _is_admin(self) -> bool:
-        return self.reader is not None and People(self.moving.roles, {}).fits(self.reader, f"role:{ROLES[1]}")
+        return self.reader is not None and People(self.moving.members, {}).fits(self.reader, f"role:{ROLES[1]}")
 
     def view(self, latest_version: int) -> View:
         run, facts = self.run, self.moving.body["facts"]
@@ -170,7 +170,7 @@ class _Run:
 
     def _people(self) -> List[View]:
         """Whom an owner or admin can name as a stand-in."""
-        return [{"id": one, "name": self._name(one)} for one in sorted(self.moving.roles)] if self._is_admin() else []
+        return [{"id": one, "name": self._name(one)} for one in sorted(self.moving.members.roles)] if self._is_admin() else []
 
     def _step(self, one: str) -> View:
         entry = self.moving.entry(one)
@@ -222,7 +222,7 @@ class _Run:
         return [{**self._card(alike[0]), "still_needed": len(alike)} for alike in found.values()]
 
     def _card(self, card: ApprovalGrant) -> View:
-        details, everyone = card.details, cards.people_for(self.moving.roles, card)
+        details, everyone = card.details, cards.people_for(self.moving.members, card)
         already = said_yes(self.db, self.run, card)
         why_not = only_a_person() if self.reader is None else cards.refusal(
             everyone, card, self.reader, already)

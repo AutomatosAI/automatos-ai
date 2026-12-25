@@ -12,12 +12,11 @@ from sqlalchemy.orm import Session
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.core import BoardTask
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
-from services.push.recipients import roles_by_person
 from services.ticket_numbers import format_number
 from services.workflow_engine import answers, cards
 from services.workflow_engine.format.spec import ROLES
 from services.workflow_engine.marks import run_on
-from services.workflow_engine.people import People
+from services.workflow_engine.people import Members, People, members_of
 
 SOURCE = "workflow"
 WHY_STUCK = "workflow_stuck"
@@ -44,11 +43,11 @@ def of_person(db: Session, workspace_id: UUID, person: Optional[int]) -> Needs:
         WorkflowRun.workspace_id == workspace_id, WorkflowRun.state.in_(OPEN_STATES), WorkflowRun.waiting_since.isnot(None))}
     if not runs:
         return NOTHING
-    roles = roles_by_person(db, workspace_id, None)
+    members = members_of(db, workspace_id)
     tickets = _tickets(db, [run.mission_id for run in runs.values()])
     asks = [_ask(runs[UUID(card.details["run"])], card, tickets) for card in _open_cards(db, workspace_id)
-            if UUID(card.details["run"]) in runs and _is_theirs(db, runs[UUID(card.details["run"])], card, roles, person)]
-    admin = People(roles, {}).fits(person, f"role:{ROLES[1]}")
+            if UUID(card.details["run"]) in runs and _is_theirs(db, runs[UUID(card.details["run"])], card, members, person)]
+    admin = People(members, {}).fits(person, f"role:{ROLES[1]}")
     return Needs(asks, [row for run in runs.values() for row in _stuck(run, tickets)] if admin else [])
 
 
@@ -64,8 +63,8 @@ def _open_cards(db: Session, workspace_id: UUID) -> List[ApprovalGrant]:
         ApprovalGrant.status == GrantStatus.PENDING.value).order_by(ApprovalGrant.id.desc()).all()
 
 
-def _is_theirs(db: Session, run: WorkflowRun, card: ApprovalGrant, roles: Any, person: int) -> bool:
-    people = cards.people_for(roles, card)
+def _is_theirs(db: Session, run: WorkflowRun, card: ApprovalGrant, members: Members, person: int) -> bool:
+    people = cards.people_for(members, card)
     return (cards.refusal(people, card, person, ()) is None
             and cards.refusal(people, card, person, answers.said_yes(db, run, card)) is None)
 

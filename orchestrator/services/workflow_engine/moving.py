@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
-from typing import Any, Dict, List, Mapping, Optional, Set
+from typing import Any, List, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -13,12 +13,12 @@ from sqlalchemy.orm import Session
 from core.models.approval_grants import ApprovalGrant
 from core.models.orchestration import OrchestrationRun
 from core.models.workflow_definitions import WorkflowRun
-from services.push.recipients import roles_by_person
 from services.workflow_engine import cards, journal
 from services.workflow_engine.checks import Call, Check, checks_to_read
 from services.workflow_engine.format.graph import Graph, changes
 from services.workflow_engine.format.spec import Body, Step
 from services.workflow_engine.format.values import fill
+from services.workflow_engine.people import Members, members_of
 
 
 class StepFailed(RuntimeError):
@@ -71,9 +71,9 @@ class Moving:
         return checks_to_read(self.db, self.run.workspace_id)
 
     @cached_property
-    def roles(self) -> Dict[int, Set[str]]:
-        """Everyone in the workspace today, and their roles."""
-        return roles_by_person(self.db, self.run.workspace_id, None)
+    def members(self) -> Members:
+        """Everyone in the workspace today."""
+        return members_of(self.db, self.run.workspace_id)
 
     def step(self, step_id: str) -> Step:
         return self.graph.steps[step_id]

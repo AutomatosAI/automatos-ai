@@ -11,6 +11,7 @@ MAX_DEPTH = 24
 MAX_STEPS = 100
 MAX_NAME = 63
 MAX_TEXT = 4_000
+MAX_GROUP = 255  # characters in the name of one
 MAX_PEOPLE = 20
 MAX_YESES = 100  # that one approval asks for
 
@@ -28,7 +29,8 @@ GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", 
              "wait": (), "tell": ("says",)}
 FLAGS = ("changes", "without_approval", "may_fail")
 NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
-SOURCE = ("from", "count", "requester_may_approve")
+# What one line of an approval can be, and what goes with each.
+SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("requester_may_approve",)}
 WAIT = ("for", "until", "no_later_than")
 ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next one may
 BY_HAND = "hand"

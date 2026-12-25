@@ -47,7 +47,7 @@ def _of(step: Step, path: Path) -> Iterator[Editable]:
         here = (*path, "approval", number)
         if "count" in source:
             yield Editable((*here, "count"), "How many people", NUMBER, source["count"])
-        yield from (Editable((*here, "from", spot), "Who may say yes", WHO, who) for spot, who in enumerate(source["from"]))
+        yield from (Editable((*here, sort, spot), "Who may say yes", WHO, who) for sort in ("from", "one_from_each") for spot, who in enumerate(source.get(sort, ())))
     for field, label in (("people", "Who may do it"), ("tell", "Who is told")):
         yield from (Editable((*path, field, spot), label, WHO, who) for spot, who in enumerate(step.get(field, [])))
     for field, label in (("valid_for", "How long a yes counts"), ("give_up_after", "Gives up after")):

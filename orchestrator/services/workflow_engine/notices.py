@@ -15,9 +15,9 @@ from core.models.approval_grants import ApprovalGrant
 from core.models.workflow_definitions import FAILED, FINISHED, STOPPED, WorkflowRun
 from core.services.notification_dispatcher import NotificationDispatcher
 from core.services.notification_once import one_notice_each
-from services.push.recipients import roles_by_person
 from services.workflow_engine import answers, cards, journal
 from services.workflow_engine.moving import Moving
+from services.workflow_engine.people import members_of
 
 if TYPE_CHECKING:
     from services.workflow_engine.move import Moved
@@ -77,7 +77,7 @@ def _of_cards(db: Session, moved: "Moved") -> Iterator[List[Notice]]:
     ids = {*moved.tell, *moved.stand_ins, *moved.called_off}
     for card in db.query(ApprovalGrant).filter(ApprovalGrant.id.in_(ids)).order_by(ApprovalGrant.id) if ids else ():
         run = db.get(WorkflowRun, UUID(card.details["run"]))
-        people = cards.people_for(roles_by_person(db, card.workspace_id, None), card)
+        people = cards.people_for(members_of(db, card.workspace_id), card)
         may = cards.who_may(people, card, answers.said_yes(db, run, card))
         if card.id not in {*moved.tell, *moved.called_off}:
             may = [person for person in may if person == card.details["stand_in"]["person"]]

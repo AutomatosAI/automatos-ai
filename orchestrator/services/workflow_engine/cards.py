@@ -14,7 +14,7 @@ from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, Gr
 from core.models.workflow_definitions import WorkflowRun
 from core.services.approval_grants import create_grant
 from services.workflow_engine import words
-from services.workflow_engine.people import People, addresses_in, find, person_in
+from services.workflow_engine.people import Members, People, addresses_in, find, person_in
 
 APPROVAL, WORK, ASK = "approval", "work", "ask"
 HAPPENED, DID_NOT = "happened", "did_not"
@@ -64,8 +64,8 @@ def answered_by(card: ApprovalGrant) -> Optional[int]:
     return person_in(card.granted_by) if card.status == GrantStatus.GRANTED.value else None
 
 
-def people_for(roles: Mapping[int, Any], card: ApprovalGrant) -> People:
-    return People(roles, card.details.get("people") or {})
+def people_for(members: Members, card: ApprovalGrant) -> People:
+    return People(members, card.details.get("people") or {})
 
 
 def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collection[int]) -> Optional[str]:

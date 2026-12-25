@@ -20,9 +20,9 @@ _NOTICE = text("INSERT INTO notifications (workspace_id, user_id, event_type, ti
 
 def go(moving: Moving, step: Step) -> None:
     run, says = moving.run, str(moving.filled(step["says"]))
-    people = People(moving.roles, find(moving.db, run.workspace_id, addresses_in(step["tell"])))
-    told = sorted(person for person in moving.roles if people.fits_any(person, step["tell"]))
-    missed = [source for source in step["tell"] if not any(people.fits_any(person, [source]) for person in moving.roles)]
+    people = People(moving.members, find(moving.db, run.workspace_id, addresses_in(step["tell"])))
+    told = sorted(person for person in moving.members.roles if people.fits_any(person, step["tell"]))
+    missed = [source for source in step["tell"] if not any(people.fits_any(person, [source]) for person in moving.members.roles)]
     rows = [fit_columns({"ws": run.workspace_id, "person": person, "event_type": EVENT, "title": f"{run.title}: {run.about}", "message": says,
                          "link_type": LINK, "link_id": str(run.id), "status": "ok"}) for person in told]
     if rows:

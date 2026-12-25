@@ -15,13 +15,12 @@ from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, Gr
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun, WorkflowVersion
 from core.services.approval_grants import approval_values, is_authorising
 from core.workspaces.audit import AuditService
-from services.push.recipients import roles_by_person
 from services.workflow_engine import cards, journal
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import ROLES
 from services.workflow_engine.marks import resource
-from services.workflow_engine.people import People, subject_of
+from services.workflow_engine.people import People, members_of, subject_of
 
 YES, NO, DONE = "yes", "no", "done"
 # What each sort of card takes.
@@ -111,7 +110,7 @@ def name_stand_in(
 
 def may_answer(db: Session, workspace_id: UUID, card: ApprovalGrant, person: int) -> bool:
     run = db.get(WorkflowRun, UUID(card.details["run"]))
-    people = cards.people_for(roles_by_person(db, workspace_id, person), card)
+    people = cards.people_for(members_of(db, workspace_id, person), card)
     return run is not None and cards.refusal(people, card, person, said_yes(db, run, card)) is None
 
 
@@ -133,7 +132,7 @@ def _open(db: Session, workspace_id: UUID, card_id: int, run_id: Optional[UUID])
     run = db.query(WorkflowRun).filter(WorkflowRun.id == UUID(card.details["run"]), WorkflowRun.workspace_id == workspace_id
                                        ).populate_existing().with_for_update().one()
     db.refresh(card)
-    return card, run, cards.people_for(roles_by_person(db, workspace_id, None), card)
+    return card, run, cards.people_for(members_of(db, workspace_id), card)
 
 
 def _is_admin(people: People, person: int) -> bool:

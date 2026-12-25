@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from services.workflow_engine.format.asks import asks
 from services.workflow_engine.format.spec import ROLES
 
 # After this many ways to pair the steps, the best one so far is the answer. It can only say too much was lost, never too little.
@@ -21,12 +22,13 @@ Needs = List[Yes]
 
 def needs(approval: Sequence[Mapping[str, Any]]) -> Needs:
     """Each yes that an approval step asks for. They are all from different people."""
-    return [Yes(tuple(source["from"]), bool(source.get("requester_may_approve"))) for source in approval for _ in range(source.get("count", 1))]
+    return [Yes(ask.who, ask.asker_may) for ask in asks(approval) for _ in range(ask.count)]
 
 
 def covers(wide: str, narrow: str) -> bool:
-    """Whether everyone in ``narrow`` is in ``wide``. ``role:editor`` is an editor or higher, so it covers ``role:admin``."""
-    if wide == narrow:
+    """Whether everyone in ``narrow`` is in ``wide``. ``role:editor`` is an editor or higher, so it covers ``role:admin``. The lowest
+    role is everyone here, and nobody else can answer. Who is in a group is not in the file, so no other role covers one."""
+    if wide in (narrow, f"role:{ROLES[-1]}"):
         return True
     sort, _, role = wide.partition(":")
     other, _, higher = narrow.partition(":")

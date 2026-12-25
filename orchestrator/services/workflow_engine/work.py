@@ -47,7 +47,7 @@ def _was_it_done(moving: Moving, step: Step, card: ApprovalGrant, gone: str) -> 
 
 
 def _wait_for(moving: Moving, step: Step, card: ApprovalGrant) -> None:
-    stuck = not cards.who_may(cards.people_for(moving.roles, card), card, ())
+    stuck = not cards.who_may(cards.people_for(moving.members, card), card, ())
     who, gone = words.some(card.details["from"]), card.details.get("gone")
     why = f"{gone}. Waiting for {who} to say whether it was done" if gone else f"Waiting for {who} to do it"
     moving.waits(step["id"], f"{why}{NOBODY if stuck else ''}", stuck=stuck)

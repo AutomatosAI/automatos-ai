@@ -1,37 +1,51 @@
-"""Who somebody is in a workspace, and whether an approval's ``from`` means them. Roles are read when asked, so someone
-who was taken off the workspace, or given a smaller role, no longer counts."""
+"""Who somebody is in a workspace, and whether an approval's ``from`` means them. Roles and groups are read when asked, so someone
+who was taken off the workspace or out of a group, or given a smaller role, no longer counts."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Collection, Dict, Iterable, List, Mapping, Optional, Set
+from typing import Any, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set
 from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core.auth import person_groups
 from core.models.core import User
 from modules.policy.roles import workspace_has_permission
 from services.push.recipients import roles_by_person
 from services.workflow_engine.format.spec import ROLES
 
-ROLE, PERSON = "role", "person"
+ROLE, PERSON, GROUP = "role", "person", "group"
+
+
+class Members(NamedTuple):
+    """Everyone in a workspace today: the roles of each, and the groups that their last sign-in had them in."""
+
+    roles: Mapping[int, Set[str]]
+    groups: Mapping[int, Collection[str]]
 
 
 @dataclass(frozen=True)
 class People:
-    """The people of one workspace, their roles, and whom each ``person:`` address means in this step."""
+    """The people of one workspace, and whom each ``person:`` address means in this step."""
 
-    roles: Mapping[int, Set[str]]
+    members: Members
     addresses: Mapping[str, Optional[int]]
 
+    @property
+    def roles(self) -> Mapping[int, Set[str]]:
+        return self.members.roles
+
     def fits(self, person: int, source: str) -> bool:
-        """Whether ``source`` (``role:admin``, ``person:sam@example.com``) means this person."""
+        """Whether ``source`` (``role:admin``, ``person:sam@example.com``, ``group:Release managers``) means this person."""
         sort, _, name = source.partition(":")
         held = self.roles.get(person)
         if not held:
             return False
         if sort == PERSON:
             return self.addresses.get(name.lower()) == person
+        if sort == GROUP:
+            return name in self.members.groups.get(person, ())
         return any(role in ROLES[:ROLES.index(name) + 1] for role in held)
 
     def fits_any(self, person: int, sources: Iterable[str]) -> bool:
@@ -41,8 +55,10 @@ class People:
         return any(workspace_has_permission(role, permission) for role in self.roles.get(person, ()))
 
 
-def people_of(db: Session, workspace_id: UUID, addresses: Mapping[str, Optional[int]]) -> People:
-    return People(roles_by_person(db, workspace_id, None), addresses)
+def members_of(db: Session, workspace_id: UUID, person: Optional[int] = None) -> Members:
+    """Everyone, or only ``person``."""
+    roles = roles_by_person(db, workspace_id, person)
+    return Members(roles, person_groups.by_person(db, roles))
 
 
 def addresses_in(sources: Collection[str]) -> List[str]:

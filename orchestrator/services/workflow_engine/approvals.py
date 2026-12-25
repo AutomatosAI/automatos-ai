@@ -13,6 +13,7 @@ from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
 from services.workflow_engine import cards, journal, people, words
 from services.workflow_engine.format import kinds
+from services.workflow_engine.format.asks import asks
 from services.workflow_engine.format.meaning import references
 from services.workflow_engine.format.spec import REF, ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
@@ -64,7 +65,7 @@ def _done(moving: Moving, step: Step) -> None:
 
 def _wait_for(moving: Moving, step: Step, missing: List[ApprovalGrant]) -> None:
     said_yes = _said_yes(moving, step)
-    stuck = not _enough([cards.who_may(cards.people_for(moving.roles, card), card, said_yes) for card in missing])
+    stuck = not _enough([cards.who_may(cards.people_for(moving.members, card), card, said_yes) for card in missing])
     asked = [card.details["from"] for card in missing]
     each = list(dict.fromkeys(words.some(one, asked.count(one)) for one in asked))
     moving.waits(step["id"], f"Waiting for a yes from {words.listed(each)}{TOO_FEW if stuck else ''}", stuck=stuck)
@@ -92,9 +93,9 @@ def _latest(moving: Moving, step: Step) -> Dict[Tuple[str, int], ApprovalGrant]:
 
 
 def _slots(step: Step, latest: Mapping[Tuple[str, int], ApprovalGrant]) -> Iterator[Slot]:
-    for part, source in enumerate(step["approval"]):
-        for number in range(source.get("count", 1)):
-            yield Slot(str(part), number, tuple(source["from"]), bool(source.get("requester_may_approve")))
+    for ask in asks(step["approval"]):
+        for number in range(ask.count):
+            yield Slot(ask.part, number, ask.who, ask.asker_may)
     for (part, number), card in latest.items():
         if part == cards.PERMISSION:
             yield Slot(part, number, tuple(card.details["from"]), bool(card.details.get("asker_may")), card.details["needs"])
@@ -123,7 +124,7 @@ def _counts(moving: Moving, card: Optional[ApprovalGrant], said_yes: Set[int]) -
     by = cards.answered_by(card) if card is not None else None
     if by is None or not is_authorising(card, now=moving.now):
         return None
-    return by if cards.refusal(cards.people_for(moving.roles, card), card, by, said_yes) is None else None
+    return by if cards.refusal(cards.people_for(moving.members, card), card, by, said_yes) is None else None
 
 
 def _counted(moving: Moving, step: Step) -> List[ApprovalGrant]:
@@ -260,7 +261,7 @@ def acts_for(moving: Moving, step: Step) -> Optional[int]:
         return None
     if "undoes" in step:
         return moving.entry(step["undoes"]).get("acts_for")
-    may = people.People(moving.roles, {})
+    may = people.People(moving.members, {})
     resting = _behind(moving, step["id"], "approval")
     if not resting:
         if moving.run.started_by is None or not may.may(moving.run.started_by, check.permission):

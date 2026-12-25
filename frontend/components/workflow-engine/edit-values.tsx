@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useEditValues, type GivenEdits } from '@/hooks/use-workflows-api'
+import { isEnterprise } from '@/lib/edition-name'
 import type { Draft, Editable } from '@/types/workflows'
 import { localTime } from './fact-form'
 import { failureOf } from './say'
@@ -15,6 +16,10 @@ const SELECT = 'h-10 rounded-md border border-input bg-background px-3 text-sm t
 const UNITS = { s: 'seconds', m: 'minutes', h: 'hours', d: 'days' }
 const ROLES = { 'role:owner': 'An owner', 'role:admin': 'An owner or admin', 'role:editor': 'An owner, admin or editor', 'role:viewer': 'Anyone in the workspace' }
 const PERSON = 'person:'
+const GROUP = 'group:'
+/** The ways that name somebody, with what their field asks for. A group is of an organisation's own sign-in. */
+const NAMED: Record<string, { says: string; field: string; type: string }> = { [PERSON]: { says: 'One person, by email', field: 'Their email', type: 'email' }, [GROUP]: { says: 'A group of your organisation', field: 'Its name', type: 'text' } }
+const sortOf = (value: string): string => Object.keys(NAMED).find((sort) => value.startsWith(sort)) ?? value
 
 interface FieldProps {
   id: string
@@ -35,16 +40,17 @@ function Length({ id, value, onChange }: FieldProps) {
   )
 }
 
-/** Anyone with a role, or one person by their email. */
+/** Anyone with a role, one person by their email, or anyone in a group. */
 function Who({ id, value, onChange }: FieldProps) {
-  const isPerson = value.startsWith(PERSON)
+  const sort = sortOf(value)
+  const named: { field: string; type: string } | undefined = NAMED[sort]
   return (
     <div className="space-y-2">
-      <select id={id} className={`${SELECT} w-full`} value={isPerson ? PERSON : value} onChange={(event) => onChange(event.target.value)}>
+      <select id={id} className={`${SELECT} w-full`} value={sort} onChange={(event) => onChange(event.target.value)}>
         {Object.entries(ROLES).map(([role, says]) => <option key={role} value={role}>{says}</option>)}
-        <option value={PERSON}>One person, by email</option>
+        {Object.entries(NAMED).map(([way, { says }]) => (way !== GROUP || isEnterprise || way === sort) && <option key={way} value={way}>{says}</option>)}
       </select>
-      {isPerson && <Input aria-label="Their email" type="email" value={value.slice(PERSON.length)} onChange={(event) => onChange(PERSON + event.target.value)} />}
+      {named && <Input aria-label={named.field} type={named.type} value={value.slice(sort.length)} onChange={(event) => onChange(sort + event.target.value)} />}
     </div>
   )
 }
@@ -64,7 +70,7 @@ function read(kind: Editable['kind'], typed: string): string | number {
 }
 
 /** A field that was emptied. Its value may still have a sign that the field does not show. */
-const isBlank = (kind: Editable['kind'], typed: string): boolean => ['', PERSON].includes(typed.trim()) || (kind === 'length' && !/^\d/.test(typed))
+const isBlank = (kind: Editable['kind'], typed: string): boolean => ['', PERSON, GROUP].includes(typed.trim()) || (kind === 'length' && !/^\d/.test(typed))
 
 export interface EditValuesProps {
   /** What the values belong to, as its card says it. */
