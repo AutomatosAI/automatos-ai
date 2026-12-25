@@ -4,7 +4,7 @@ import { formatDistanceToNowStrict } from 'date-fns'
 import type { KeyboardEvent } from 'react'
 import { RowStatusLabel } from '@/components/proactive/row-status'
 import { missionRetryTarget } from '@/components/proactive/use-row-retry'
-import { WorkflowMark } from '@/components/workflow-engine/workflow-mark'
+import { workflowRunOf } from '@/lib/workflow-links'
 import type { MissionResponse, RunState } from '@/types/missions'
 
 import { MissionOwner } from './mission-owner'
@@ -84,11 +84,9 @@ export function MissionRow({ mission, onOpen }: MissionRowProps) {
       <span className={`pip ${tone}`}>{pip}</span>
       <span className="id">{shortId(mission.id)}</span>
       <div style={{ minWidth: 0 }}>
-        <div className="nm"><WorkflowMark mission={mission} />{mission.goal}</div>
+        <div className="nm">{mission.goal}</div>
         <div className="sub">
-          {mission.parallel_groups.length} parallel group
-          {mission.parallel_groups.length === 1 ? '' : 's'}
-          {mission.complexity_tier ? ` · ${mission.complexity_tier}` : ''}
+          {workflowRunOf(mission) ? 'Workflow' : `${mission.parallel_groups.length} parallel group${mission.parallel_groups.length === 1 ? '' : 's'}${mission.complexity_tier ? ` · ${mission.complexity_tier}` : ''}`}
         </div>
         <RowStatusLabel row={mission} target={missionRetryTarget(mission)} title={mission.goal} className="mt-1" />
       </div>

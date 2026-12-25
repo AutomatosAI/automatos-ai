@@ -10,12 +10,13 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 from uuid import UUID
 
-from sqlalchemy import and_, or_
+from sqlalchemy import String, and_, cast, exists, func, or_
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.orm import Session
 
 from config import config
-from core.models.orchestration import OrchestrationRun
-from core.models.orchestration_enums import RunState
+from core.models.orchestration import OrchestrationRun, OrchestrationTask
+from core.models.orchestration_enums import RunState, TaskState
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
 from services.workflow_engine import move, notices, outside
 from services.workflow_engine.moving import Claim
@@ -25,6 +26,12 @@ logger = logging.getLogger(__name__)
 JOB_ID = "workflow_tick"
 # A run's own Mission says more than the run does when someone paused, resumed or stopped it from the Missions side.
 _NOT_THE_SAME = or_(OrchestrationRun.id.is_(None), OrchestrationRun.state != WorkflowRun.state)
+# A step has an agent at work whose task has ended. The step names its task, so an old try's task does not count.
+_ITS_AGENT_HAS_ENDED = and_(WorkflowRun.state == RunState.RUNNING.value, exists().where(
+    OrchestrationTask.run_id == WorkflowRun.mission_id,
+    OrchestrationTask.state.in_((TaskState.VERIFIED.value, TaskState.FAILED.value, TaskState.SKIPPED.value)),
+    func.jsonb_path_exists(WorkflowRun.record, cast('$.steps.* ? (@.state == "working" && @.task == $task)', JSONPATH),
+                           func.jsonb_build_object("task", cast(OrchestrationTask.id, String)))))
 
 
 class WorkflowClock:
@@ -100,10 +107,11 @@ class WorkflowClock:
 
 
 def runs_to_look_at(db: Session) -> List[UUID]:
-    """The open runs that are due, or whose Mission was paused, resumed or ended by someone, longest due first."""
+    """The open runs that are due, whose agent has ended, or whose Mission was paused, resumed or ended by someone. Longest due
+    first."""
     due = or_(WorkflowRun.look_again_at.is_(None), WorkflowRun.look_again_at <= datetime.now(timezone.utc))
     rows = db.query(WorkflowRun.id).outerjoin(OrchestrationRun, OrchestrationRun.id == WorkflowRun.mission_id).filter(
-        and_(WorkflowRun.state.in_(OPEN_STATES), or_(due, _NOT_THE_SAME))).order_by(WorkflowRun.look_again_at.nullsfirst()).all()
+        and_(WorkflowRun.state.in_(OPEN_STATES), or_(due, _NOT_THE_SAME, _ITS_AGENT_HAS_ENDED))).order_by(WorkflowRun.look_again_at.nullsfirst()).all()
     return [row.id for row in rows]
 
 

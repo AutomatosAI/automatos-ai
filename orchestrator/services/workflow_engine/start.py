@@ -112,6 +112,7 @@ def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: in
     card = create_mission_board_task(db, mission)
     if card is not None:
         card.title, card.sla_deadline = f"Workflow: {mission.goal[:200]}", None
+        card.planning_data = {**(card.planning_data or {}), KEY: str(run.id)}
     for state in (RunState.PLANNING, RunState.RUNNING):
         transition_run(db, mission, state, ActorType.COORDINATOR, ACTOR, reason="The plan is the workflow's file")
     return mission

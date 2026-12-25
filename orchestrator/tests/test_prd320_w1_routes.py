@@ -161,6 +161,17 @@ def test_only_a_person_writes(site, places, path, given):
     assert "Only a person" in site.be("owner", "anonymous").says("POST", path.format(**places), 403, **given)
 
 
+@pytest.mark.parametrize("edition, what", [("local", "LOCAL_REMOTE_ACCESS=paired"), ("saas", "Sign in")])
+def test_a_caller_nobody_knows_is_told_first_and_how_to_change_it(site, places, monkeypatch, edition, what):
+    from config import config
+
+    assert site("GET", "workflow-definitions")["only_looking"] is None
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+    site.be("owner", "anonymous")
+    assert what in site("GET", "workflow-definitions")["only_looking"]
+    assert what in site("GET", f"workflow-runs/{places['run']}")["cards"][0]["why_not"]
+
+
 @pytest.mark.parametrize("path, given", [one for one in WRITES if "/cards/" not in one[0]])
 def test_a_viewer_neither_saves_nor_starts(site, places, path, given):
     assert "Permission denied" in site.be("viewer").says("POST", path.format(**places), 403, **given)
@@ -241,3 +252,14 @@ def test_tests_that_fail_end_it_with_no_merge(world, hub, ours):  # noqa: F811
 def test_every_example_can_be_saved(site):
     for one in examples.offered():
         site("POST", "workflow-definitions", 201, source=one["source"])
+
+
+def test_what_a_person_enters_is_asked_for_and_shown_in_the_files_order(site, world):
+    run = world.start("  - {id: send, title: Send it, people: [role:editor], does: Send it, gives: {sent-to: number, all: yes/no}}\n"
+                      "  - {id: next, title: Next, after: [send], people: [role:editor], does: Look}\n")
+    world.go(run)
+    card, = site("GET", f"workflow-runs/{run}")["cards"]
+    assert [part["label"] for part in card["gives"]] == ["sent to", "all"]
+    site("POST", f"workflow-runs/{run}/cards/{card['id']}/answer", answer="done", values={"sent-to": 3, "all": True})
+    world.go(run)
+    assert [part["label"] for part in site("GET", f"workflow-runs/{run}")["steps"]["send"]["found"]] == ["sent to", "all"]

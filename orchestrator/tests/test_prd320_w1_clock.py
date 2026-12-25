@@ -8,9 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from core.models.approval_grants import GrantStatus
+from core.models.core import BoardTask
 from core.models.orchestration import OrchestrationRun
+from core.models.orchestration_enums import TaskState
 from core.models.workflow_definitions import WorkflowRun
+from services.mission_view import mission_dict
 from services.needs_you import Answers, needs_you
+from services.proactive.display_state import needs_you_with_status, ticket_status
 from services.workflow_engine import answers, notices
 from services.workflow_engine.clock import WorkflowClock, runs_to_look_at
 from services.workflow_engine.mission_side import has_agent_work, with_their_own_agent
@@ -54,18 +58,22 @@ def test_a_slow_agent_and_a_check_that_never_answers_hold_up_nobody(world, told,
             for _ in range(2):
                 await clock.tick()
                 await asyncio.gather(*clock._moving.values())
+
+        async def until(so):  # as long as a busy machine needs, and not a set time
+            for _ in range(100):
+                if so():
+                    return
+                await asyncio.sleep(0.1)
+            raise AssertionError("It never came")
         await two_ticks()
+        await until(lambda: world.outside.calls)  # the call that hangs has been made
         world.outside.answers = [PASSED]
         world.answer(third, "approve", "admin")
         await two_ticks()
         assert world.steps(third) == {"approve": "done", "rest": "waiting"}
         await asyncio.sleep(1.1)
         await two_ticks()
-        for _ in range(50):  # its last call comes back by itself, and not after a set time on a busy machine
-            if world.run(third).state == "finished":
-                break
-            await asyncio.sleep(0.1)
-        assert world.run(third).state == "finished"
+        await until(lambda: world.run(third).state == "finished")
         assert world.steps(slow) == {"review": "working"}
         assert len(clock._calls) <= 1
         for call in clock._calls:
@@ -221,3 +229,51 @@ def test_an_answered_card_wakes_its_run(world):
     with world.sessions() as db:
         assert db.get(WorkflowRun, run).look_again_at is None and run in runs_to_look_at(db)
     assert world.cards(run, "approve", open_only=False)[0].status == GrantStatus.GRANTED.value
+
+
+@pytest.mark.parametrize("state", [TaskState.VERIFIED, TaskState.FAILED])
+def test_an_agent_that_has_ended_wakes_its_run(world, state):
+    """Its run is next looked at in minutes, so the end of the agent's work has to bring that forward."""
+    run = world.start(REVIEW)
+    world.go(run)
+
+    def due():
+        with world.sessions() as db:
+            return run in runs_to_look_at(db)
+    assert not due()
+    world.agent_ends(run, '{"risk": "low", "findings": "x"}', state=state)
+    assert due()
+    world.go(run)
+    assert not due() and world.steps(run)["review"] != "working"
+
+
+def test_a_paused_run_is_not_looked_at_for_an_agent_that_has_ended(world):
+    run = world.start(REVIEW)
+    world.go(run)
+    world.control("pause", run)
+    world.go(run)
+    world.agent_ends(run, '{"risk": "low", "findings": "x"}')
+    with world.sessions() as db:
+        assert run not in runs_to_look_at(db)
+    world.control("resume", run)
+    with world.sessions() as db:
+        assert run in runs_to_look_at(db)
+
+
+def test_a_workflows_rows_say_what_to_do_with_a_workflow(world):
+    """Not to approve a Mission's plan, nor to replan it, nor to try its ticket again."""
+    asks, fails = world.start(PATH), world.start(REVIEW)
+    world.go(asks)
+    world.go(fails)
+    world.agent_ends(fails, "It went wrong", state=TaskState.FAILED)
+    assert world.go(fails).state == "failed"
+    rows = needs_you_with_status(waits_for(world, "admin"), "en")["rows"]
+    ask, = rows["approval"]
+    assert ask["next_step"] == "A workflow waits for you: open its run to see what it asks."
+    failed, = rows["failed"]
+    assert (failed["run_id"], failed["retry"]) == (str(fails), None) and "start the workflow again" in failed["next_step"]
+    with world.sessions() as db:
+        mission = db.get(OrchestrationRun, world.run(fails).mission_id)
+        card = db.query(BoardTask).filter(BoardTask.orchestration_run_id == mission.id, BoardTask.source_type == "orchestration").one()
+        for told in (mission_dict(mission), ticket_status(card, None)):
+            assert (told["display_state"], told["next_step"], told["retry"]) == ("failed", failed["next_step"], None)

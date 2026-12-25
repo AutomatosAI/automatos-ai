@@ -19,6 +19,7 @@ from services.workflow_engine.format.kinds import fit, in_words
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.marks import ACTOR, STEP_KEY
 from services.workflow_engine.moving import Moving
+from services.workflow_engine.picture.say import plain
 
 ACTIVE = "active"
 # How often an agent is asked again when its answer does not have the parts the file asks for.
@@ -81,7 +82,7 @@ def _read(moving: Moving, step: Step, task: OrchestrationTask) -> None:
     except WrongType as problem:
         tries = moving.entry(step["id"]).get("tries", 0) + 1
         if tries >= TRIES:
-            moving.fails(step["id"], f"{step['agent']} did not answer in the form that was asked: {problem}")
+            moving.fails(step["id"], f"{step['agent']} was asked {tries} times for {' and '.join(map(plain, step['gives']))}, and did not give it in the form that was asked")
             return
         moving.write(step["id"], tries=tries, task=None)
         _start(moving, step, str(problem))

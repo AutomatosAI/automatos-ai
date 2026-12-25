@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
-import type { CardAnswer, DrawnFile, Example, Workflow, WorkflowRow, WorkflowRun, WorkflowRunRow } from '@/types/workflows'
+import type { CardAnswer, DrawnFile, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
 import { needsYouQueryKeys } from './use-needs-you'
 
 const DEFINITIONS = '/api/workflow-definitions'
@@ -23,7 +23,7 @@ export const workflowKeys = {
 const send = <T,>(path: string, body: unknown = {}) => apiClient.request<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
 export function useWorkflows(archived = false) {
-  return useQuery<{ workflows: WorkflowRow[]; examples: Example[] }>({
+  return useQuery<WorkflowsPage>({
     queryKey: workflowKeys.list(archived),
     queryFn: () => apiClient.request(`${DEFINITIONS}?archived=${archived}`),
     staleTime: 15_000,

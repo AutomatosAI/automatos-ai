@@ -179,7 +179,7 @@ _REVIEW_ROWS = text("""
 # A failed mission card opens its mission: its run id rides along.
 _FAILED_ROWS = text("""
     SELECT bt.id, bt.title, bt.workspace_seq, bt.source_type, bt.orchestration_run_id, a.name AS agent_name,
-           COALESCE(bt.completed_at, bt.updated_at) AS at
+           COALESCE(bt.completed_at, bt.updated_at) AS at, bt.planning_data
       FROM board_tasks bt LEFT JOIN agents a ON a.id = bt.assigned_agent_id AND a.workspace_id = bt.workspace_id
      WHERE bt.workspace_id = CAST(:ws AS uuid) AND bt.status = 'failed' AND bt.source_type <> 'orchestration_task'
   ORDER BY at DESC NULLS LAST LIMIT :limit
@@ -260,7 +260,7 @@ def needs_you(db: Session, workspace_id: Any, *, answers: Answers = EVERY_ASK,
         "approval": (workflows.asks + _approval_rows(db, workspace_id, _grants_by_id(db, workspace_id, listed["approval"]),
                                                      params, person_id))[:ROWS_PER_KIND],
         "stuck": (workflows.stuck + _stuck_rows(db, workspace_id, listed["stuck"]))[:ROWS_PER_KIND],
-        "failed": [_ticket_row(r) for r in db.execute(_FAILED_ROWS, params)],
+        "failed": [{**_ticket_row(r), **workflow_needs.failed(r)} for r in db.execute(_FAILED_ROWS, params)],
     }
     return {"total": counts.pop("total"), "counts": counts, "rows": rows}
 

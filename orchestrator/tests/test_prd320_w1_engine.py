@@ -151,7 +151,7 @@ def test_an_answer_that_does_not_fit_is_asked_for_again_and_then_fails(world):
         assert len(world.tasks(run)) == turn + 1
     assert world.go(run).state == "failed"
     assert "risk" in world.tasks(run)[-1].description.split("could not be used")[1]
-    assert "Reviewer did not answer in the form that was asked" in world.run(run).outcome
+    assert "Reviewer was asked 3 times for risk and findings, and did not give it in the form that was asked" in world.run(run).outcome
 
 
 def test_an_agents_step_that_fails_ends_the_run_and_its_mission(world):

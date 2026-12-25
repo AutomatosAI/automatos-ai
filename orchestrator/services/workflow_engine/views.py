@@ -5,12 +5,13 @@ which code wrote (rule 3)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Collection, Dict, List, Mapping, Optional
+from typing import Any, Collection, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun, WorkflowVersion
@@ -147,7 +148,13 @@ class _Run:
         if "approval" in step or "wait" in step:
             return []
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
-        return [{"label": plain(name), "value": value} for name, value in gave.items() if not (name == "by" and "people" in step)]
+        return [{"label": plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
+
+    def _as_written(self, one: str, parts: Mapping[str, Any]) -> List[Tuple[str, Any]]:
+        """``parts`` in the order that the file, or the check, names them. The database keeps none."""
+        step = self.moving.step(one)
+        order = list(SPECS[step["check"]].gives if "check" in step else step.get("gives", ()))
+        return sorted(parts.items(), key=lambda part: order.index(part[0]) if part[0] in order else len(order))
 
     def _yes(self, yes: Mapping[str, Any]) -> View:
         card = next((one for one in self.cards if one.id == yes["card"]), None)
@@ -159,7 +166,7 @@ class _Run:
     def _card(self, card: ApprovalGrant) -> View:
         details, everyone = card.details, cards.people_for(self.moving.roles, card)
         already = said_yes(self.db, self.run, card)
-        why_not = "Sign in, or pair this browser, to answer." if self.reader is None else cards.refusal(
+        why_not = only_a_person() if self.reader is None else cards.refusal(
             everyone, card, self.reader, already)
         named = details.get("stand_in")
         return {
@@ -168,7 +175,7 @@ class _Run:
             "covers": [self._change(one) for one in details.get("covers") or []], "does": details.get("does"),
             "says": details.get("says"), "error": details.get("error"), "valid_for": details.get("valid_for"),
             "gives": [{"name": name, "label": plain(name), "kind": kind, "says": kind_in_words(kind)}
-                      for name, kind in (details.get("gives") or {}).items()],
+                      for name, kind in self._as_written(details["step"], details.get("gives") or {})],
             "found": self._before(details["step"]), "stand_in": self._name(named["person"]) if named else None,
             "can_name_stand_in": bool(details.get("people")) and self._is_admin(),
         }

@@ -16,6 +16,7 @@ from services.push.recipients import roles_by_person
 from services.ticket_numbers import format_number
 from services.workflow_engine import answers, cards
 from services.workflow_engine.format.spec import ROLES
+from services.workflow_engine.marks import run_on
 from services.workflow_engine.people import People
 
 SOURCE = "workflow"
@@ -49,6 +50,12 @@ def of_person(db: Session, workspace_id: UUID, person: Optional[int]) -> Needs:
             if UUID(card.details["run"]) in runs and _is_theirs(db, runs[UUID(card.details["run"])], card, roles, person)]
     admin = People(roles, {}).fits(person, f"role:{ROLES[1]}")
     return Needs(asks, [row for run in runs.values() for row in _stuck(run, tickets)] if admin else [])
+
+
+def failed(ticket: Any) -> Row:
+    """What a failed ticket's row gains when it stands for a workflow's run: it opens that run."""
+    run = run_on(ticket)
+    return {"source": SOURCE, "run_id": run} if run else {}
 
 
 def _open_cards(db: Session, workspace_id: UUID) -> List[ApprovalGrant]:

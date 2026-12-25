@@ -34,8 +34,9 @@ function Approvals({ step, run }: { step: RunStep; run: string }) {
 function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
   if (!step?.state) return null
   return (
-    <div className="mt-2 space-y-1.5 border-t border-border pt-2 text-xs">
+    <div className="mt-2 space-y-1.5 border-t border-border pt-2 text-xs empty:hidden">
       {step.why && <p className="font-medium text-foreground">{step.why}{step.since && `, since ${formatRelative(step.since)}`}</p>}
+      {step.state === 'working' && !step.why && step.began && <p className="text-muted-foreground">Started {formatRelative(step.began)}</p>}
       {step.stuck && <p className="font-medium text-foreground">{NOBODY_CAN}</p>}
       {step.error && <p className="break-words text-foreground">Its last error: {step.error}</p>}
       {step.by && step.state === 'done' && <p className="text-muted-foreground">Done by {step.by}{step.ended && `, ${sayTime(step.ended)}`}</p>}

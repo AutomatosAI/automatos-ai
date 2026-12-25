@@ -84,6 +84,13 @@ export interface WorkflowRow {
   last_run: WorkflowRunRow | null
 }
 
+export interface WorkflowsPage {
+  workflows: WorkflowRow[]
+  examples: Example[]
+  /** Why the reader can look and do nothing, because the server cannot tell who they are. */
+  only_looking: string | null
+}
+
 export interface Example {
   name: string
   title: string

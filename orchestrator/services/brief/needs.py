@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from services.brief.model import BriefOpens, BriefRow
 from services.brief.rows import ROWS_READ, WHY_CHARS, action, cut, opens, title_of
 from services.needs_you import KINDS, OPENS_MISSION, Answers, needs_you
-from services.proactive.display_state import GRANT, MISSION, needs_you_with_status
+from services.proactive.display_state import GRANT, MISSION, WORKFLOW, needs_you_with_status
 
 __all__ = ["Needs", "answers_of_person", "needs_rows"]
 
@@ -73,8 +73,8 @@ def needs_rows(db: Session, workspace_id: Any, language: str, *, answers: Answer
 
 
 def _native(row: Mapping[str, Any]) -> Any:
-    """The id the row is: a grant's or a Mission's own, else its ticket's."""
-    return row.get("id") if row.get("source") in (GRANT, MISSION) else row.get("ticket_id")
+    """The id the row is: a grant's, a Mission's or a workflow's ask's own, else its ticket's."""
+    return row.get("id") if row.get("source") in (GRANT, MISSION, WORKFLOW) and row.get("id") else row.get("ticket_id")
 
 
 def _opens(row: Mapping[str, Any]) -> Optional[BriefOpens]:

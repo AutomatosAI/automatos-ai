@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.workflow_errors import said_plainly
-from core.auth.a_person import require_a_person
+from core.auth.a_person import only_a_person, require_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
@@ -59,8 +59,9 @@ class Start(BaseModel):
 def list_workflows(
     archived: bool = Query(False), ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
 ):
-    """This workspace's workflows, and the examples it can start from."""
-    return {"workflows": views.workflows(db, ctx.workspace_id, archived=archived), "examples": examples.offered()}
+    """This workspace's workflows, the examples it can start from, and why this caller can only look, when they can."""
+    return {"workflows": views.workflows(db, ctx.workspace_id, archived=archived), "examples": examples.offered(),
+            "only_looking": only_a_person() if the_person(db, ctx) is None else None}
 
 
 @router.post("", status_code=201, dependencies=[CREATE])

@@ -20,7 +20,7 @@ beforeEach(() => {
   page.search = ''
   page.canAct = true
   answers = {
-    '/api/workflow-definitions?archived=false': { workflows: [], examples: [EXAMPLE] },
+    '/api/workflow-definitions?archived=false': { workflows: [], examples: [EXAMPLE], only_looking: null },
     '/api/workflow-runs?state=open': { runs: [] },
     '/api/workflow-definitions/flow-1': WORKFLOW,
     '/api/workflow-definitions/picture': { picture: PICTURE, problem: null },
@@ -64,6 +64,12 @@ describe('the list', () => {
     show(<WorkflowsTab />)
     await screen.findByText('No workflows yet')
     expect(screen.queryAllByRole('button')).toEqual([])
+  })
+
+  it('says before anything is written that this reader can only look', async () => {
+    answers['/api/workflow-definitions?archived=false'] = { workflows: [], examples: [], only_looking: 'Pair this browser.' }
+    show(<WorkflowsTab />)
+    expect((await screen.findByRole('note')).textContent).toBe('You can look, but not save, start or approve. Pair this browser.')
   })
 
   it('says so when it cannot be loaded', async () => {
