@@ -1,0 +1,188 @@
+"""Whether each field is there, belongs there, and is of the right sort. What the fields mean together is ``meaning``'s."""
+from __future__ import annotations
+
+import re
+from typing import Any, Collection, Dict, List
+
+from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format.errors import Fault, Path
+from services.workflow_engine.format.spec import (
+    BY_HAND, COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, NAME, NEEDS, REF, RESERVED, ROLES,
+    SOURCE, TOP, WAIT, Body, Step,
+)
+
+_EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
+
+
+def check_shape(body: Any) -> None:
+    """Raise a ``Fault`` at the first thing that is missing, unknown or of the wrong sort."""
+    if not isinstance(body, dict):
+        raise Fault("a workflow file is a list of fields, starting with name")
+    _only(body, TOP, "the workflow", ())
+    if missing := [one for one in TOP if one not in body]:
+        raise Fault(f"the workflow has no {', '.join(missing)}")
+    _name(body["name"], "name", ("name",))
+    _text(body["title"], "title", ("title",))
+    _text(body["about"], "about", ("about",))
+    _facts(body["facts"])
+    _starts(body["starts"])
+    _steps(body)
+
+
+def _facts(facts: Any) -> None:
+    if not isinstance(facts, dict):
+        raise Fault("facts names each thing a run must be given, and its kind", ("facts",))
+    for name, kind in facts.items():
+        _name(name, "a fact's name", ("facts", name))
+        kinds.check_kind(kind, f"fact {name}", ("facts", name))
+
+
+def _starts(starts: Any) -> None:
+    if not isinstance(starts, dict) or starts.get("by") != BY_HAND:
+        raise Fault(f"starts says what starts a run. Use {{by: {BY_HAND}}}", ("starts",))
+    _only(starts, ("by",), "starts", ("starts",))
+
+
+def _steps(body: Body) -> None:
+    steps = body["steps"]
+    if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
+        raise Fault(f"steps is a list of 1 to {MAX_STEPS} steps", ("steps",))
+    seen: set = set()
+    for number, step in enumerate(steps):
+        path: Path = ("steps", number)
+        if not isinstance(step, dict):
+            raise Fault("a step is a list of fields, starting with id", path)
+        _name(step.get("id"), "a step's id", (*path, "id"))
+        if step["id"] in seen:
+            raise Fault(f"two steps are called {step['id']}", (*path, "id"))
+        if step["id"] in RESERVED or step["id"] in body["facts"]:
+            raise Fault(f"step {step['id']} has the same name as a fact", (*path, "id"))
+        seen.add(step["id"])
+        _step(step, path)
+
+
+def _step(step: Step, path: Path) -> None:
+    where = f"step {step['id']}"
+    found = [kind for kind in KINDS if kind in step]
+    if len(found) != 1:
+        raise Fault(f"{where} needs exactly one of {', '.join(KINDS)}", path)
+    kind = found[0]
+    _only(step, (*COMMON, kind, *GOES_WITH[kind]), f"{where}, a step of the kind {kind},", path)
+    _text(step.get("title"), f"{where}: title", (*path, "title"))
+    for field in NEEDS[kind]:
+        _text(step.get(field), f"{where}: {field}", (*path, field))
+    _after(step, where, path)
+    if "when" in step:
+        list(rules.comparisons(step["when"], f"{where} when", (*path, "when")))
+    if "gives" in step:
+        _gives(step["gives"], where, (*path, "gives"))
+    for field in FLAGS:
+        if field in step and step[field] is not True:
+            raise Fault(f"{where}: {field} is true, or is left out", (*path, field))
+    _KIND_CHECKS[kind](step, where, path)
+
+
+def _after(step: Step, where: str, path: Path) -> None:
+    after = step.get("after", [])
+    if not isinstance(after, list) or not all(isinstance(one, str) for one in after) or len(set(after)) != len(after):
+        raise Fault(f"{where}: after is a list of different step ids", (*path, "after"))
+
+
+def _gives(gives: Any, where: str, path: Path) -> None:
+    if not isinstance(gives, dict) or not gives or {kinds.ONE_OF, kinds.LIST_OF} & set(gives):
+        raise Fault(f"{where}: gives names each part of the answer, and its kind", path)
+    for name, kind in gives.items():
+        _name(name, f"{where}: a part's name", (*path, name))
+        kinds.check_kind(kind, f"{where} gives {name}", (*path, name))
+
+
+def _agent(step: Step, where: str, path: Path) -> None:
+    _text(step["agent"], f"{where}: agent", (*path, "agent"))
+    if REF.search(step["agent"]):
+        raise Fault(f"{where}: name the agent. It cannot be filled in during a run", (*path, "agent"))
+
+
+def _people(step: Step, where: str, path: Path) -> None:
+    _from(step["people"], f"{where}: people", (*path, "people"))
+
+
+def _check(step: Step, where: str, path: Path) -> None:
+    if not isinstance(step["check"], str):
+        raise Fault(f"{where}: check is the name of one", (*path, "check"))
+    if not isinstance(step.get("with", {}), dict):
+        raise Fault(f"{where}: with gives the check what it takes, by name", (*path, "with"))
+    if "until" in step:
+        list(rules.comparisons(step["until"], f"{where} until", (*path, "until")))
+    if "give_up_after" in step:
+        _length(step["give_up_after"], f"{where}: give_up_after", (*path, "give_up_after"))
+        if "until" not in step:
+            raise Fault(f"{where}: give_up_after goes with until", (*path, "give_up_after"))
+    if not isinstance(step.get("undoes", ""), str):
+        raise Fault(f"{where}: undoes is the id of the step it puts back", (*path, "undoes"))
+
+
+def _approval(step: Step, where: str, path: Path) -> None:
+    sources = step["approval"]
+    if not isinstance(sources, list) or not sources:
+        raise Fault(f"{where}: approval is a list of who has to say yes", (*path, "approval"))
+    if "valid_for" in step:
+        _length(step["valid_for"], f"{where}: valid_for", (*path, "valid_for"))
+    for number, source in enumerate(sources):
+        here = (*path, "approval", number)
+        if not isinstance(source, dict) or "from" not in source:
+            raise Fault(f"{where}: an approval says who it comes from, in from", here)
+        _only(source, SOURCE, f"{where} approval", here)
+        _from(source["from"], f"{where}: from", (*here, "from"))
+        count = source.get("count", 1)
+        if type(count) is not int or not 1 <= count <= MAX_PEOPLE:
+            raise Fault(f"{where}: count is a number of people, from 1 to {MAX_PEOPLE}", (*here, "count"))
+        if not isinstance(source.get("requester_may_approve", False), bool):
+            raise Fault(f"{where}: requester_may_approve is true or false", (*here, "requester_may_approve"))
+
+
+def _wait(step: Step, where: str, path: Path) -> None:
+    wait, here = step["wait"], (*path, "wait")
+    if not isinstance(wait, dict):
+        raise Fault(f"{where}: a wait has for or until", here)
+    _only(wait, WAIT, f"{where} wait", here)
+    if len({"for", "until"} & set(wait)) != 1:
+        raise Fault(f"{where} waits for a length of time or until a moment, one of the two", here)
+    if "for" in wait and not (isinstance(wait["for"], str) and REF.fullmatch(wait["for"])):
+        _length(wait["for"], f"{where}: for", (*here, "for"))
+
+
+_KIND_CHECKS = {"agent": _agent, "people": _people, "check": _check, "approval": _approval, "wait": _wait}
+
+
+def _from(people: Any, where: str, path: Path) -> None:
+    if not isinstance(people, list) or not people or not all(isinstance(one, str) for one in people):
+        raise Fault(f"{where} is a list, such as [role:admin]", path)
+    if len(set(people)) != len(people):
+        raise Fault(f"{where} names the same people twice", path)
+    for number, one in enumerate(people):
+        sort, _, name = one.partition(":")
+        if not (sort == "role" and name in ROLES or sort == "person" and _EMAIL.fullmatch(name)):
+            raise Fault(f"{where}: {one!r} is not role: and one of {', '.join(ROLES)}, or person: and an email", (*path, number))
+
+
+def _length(value: Any, where: str, path: Path) -> None:
+    if not isinstance(value, str) or not LENGTH.fullmatch(value):
+        raise Fault(f"{where} is a length of time, such as 30m, 4h or 2d", path)
+
+
+def _name(value: Any, where: str, path: Path) -> None:
+    if not isinstance(value, str) or not NAME.fullmatch(value):
+        raise Fault(f"{where} is small letters, numbers and dashes, at most {MAX_NAME}, and starts with a letter", path)
+
+
+def _text(value: Any, where: str, path: Path) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise Fault(f"{where} is missing, or is not text", path)
+    if len(value) > MAX_TEXT:
+        raise Fault(f"{where} is over {MAX_TEXT} characters", path)
+
+
+def _only(value: Dict[str, Any], allowed: Collection[str], where: str, path: Path) -> None:
+    unknown: List[Any] = [one for one in value if one not in allowed]
+    if unknown:
+        raise Fault(f"{where} has no field called {unknown[0]}", (*path, unknown[0]))

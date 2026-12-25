@@ -1,0 +1,58 @@
+"""The words of the format: which fields a workflow, a step, an approval and a wait may have."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, Mapping, Tuple
+
+MAX_BYTES = 256 * 1024
+MAX_NODES = 20_000
+MAX_DEPTH = 24
+MAX_STEPS = 100
+MAX_NAME = 63
+MAX_TEXT = 4_000
+MAX_PEOPLE = 20
+
+NAME = re.compile(rf"[a-z][a-z0-9-]{{0,{MAX_NAME - 1}}}")
+REF = re.compile(r"\$\{([\w-]+(?:\.[\w-]+)*)\}")
+LENGTH = re.compile(r"(\d{1,6})([smhd])")
+SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+TOP = ("name", "title", "about", "facts", "starts", "steps")
+KINDS = ("agent", "people", "check", "approval", "wait")
+COMMON = ("id", "title", "after", "when")
+# Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
+GOES_WITH = {"agent": ("does", "gives"), "people": ("does", "gives", "changes", "without_approval"),
+             "check": ("with", "until", "give_up_after", "undoes", "may_fail", "without_approval"), "approval": ("valid_for",),
+             "wait": ()}
+FLAGS = ("changes", "without_approval", "may_fail")
+NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": ()}
+SOURCE = ("from", "count", "requester_may_approve")
+WAIT = ("for", "until", "no_later_than")
+ROLES = ("owner", "admin", "editor", "viewer")
+BY_HAND = "hand"
+RESERVED = ("about", "item")
+
+
+@dataclass(frozen=True)
+class CheckSpec:
+    """What the format has to know of a check: its typed inputs and answer, and what it does to the world.
+
+    ``changes``: it changes something outside this workspace, so an approval has to come before it.
+    ``reverses``: the checks whose change this one puts back.
+    """
+
+    takes: Mapping[str, Any]
+    gives: Mapping[str, Any]
+    changes: bool = False
+    reverses: Tuple[str, ...] = ()
+
+
+Catalogue = Mapping[str, CheckSpec]
+Step = Dict[str, Any]
+Body = Dict[str, Any]
+Steps = Dict[str, Step]
+
+
+def kind_of(step: Step) -> str:
+    return next(kind for kind in KINDS if kind in step)

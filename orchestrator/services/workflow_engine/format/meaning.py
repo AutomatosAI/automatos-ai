@@ -1,0 +1,178 @@
+"""Whether the fields make sense together: names that exist, values of the right kind, and an approval before a change."""
+from __future__ import annotations
+
+from typing import Any, Dict, Iterator, List, Tuple
+
+from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format.errors import Fault, Path, WrongType
+from services.workflow_engine.format.graph import Graph, changes
+from services.workflow_engine.format.spec import REF, Body, Catalogue, Step
+
+
+def references(value: Any, path: Path = ()) -> Iterator[Tuple[Path, str]]:
+    """Each ``${...}`` in ``value``, and where it is."""
+    if isinstance(value, dict):
+        for key, one in value.items():
+            yield from references(one, (*path, key))
+    elif isinstance(value, list):
+        for number, one in enumerate(value):
+            yield from references(one, (*path, number))
+    elif isinstance(value, str):
+        for name in REF.findall(value):
+            yield path, name
+
+
+def used_by(step: Step) -> List[Tuple[Path, str]]:
+    """Each fact or earlier answer a step uses, in its words, its inputs and its rule."""
+    found = list(references(step))
+    if "when" in step:
+        found += [((*path, "fact"), one["fact"]) for path, one in rules.comparisons(step["when"])]
+    return found
+
+
+FAILED = {"failed": kinds.YES_NO, "error": kinds.TEXT}
+
+
+def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
+    """What a step leaves for the steps after it, and the kind of each part. After a check that may fail, the only thing
+    that is sure to be there is whether it did."""
+    if step.get("may_fail"):
+        return dict(FAILED)
+    if "check" in step:
+        return dict(catalogue[step["check"]].gives)
+    if "agent" in step:
+        return step.get("gives", {"text": kinds.TEXT})
+    if "people" in step:
+        return {**step.get("gives", {}), "by": kinds.TEXT}
+    return {"at": kinds.TIME}
+
+
+def check_meaning(body: Body, catalogue: Catalogue) -> None:
+    """Raise a ``Fault`` at the first thing that could never be right in a run."""
+    ids = {step["id"] for step in body["steps"]}
+    for number, step in enumerate(body["steps"]):
+        for spot, one in enumerate(step.get("after", [])):
+            if one not in ids:
+                raise Fault(f"step {step['id']} comes after {one}, and there is no such step", ("steps", number, "after", spot))
+        if "check" in step and step["check"] not in catalogue:
+            raise Fault(f"step {step['id']}: there is no check called {step['check']}", ("steps", number, "check"))
+    graph = Graph(body)
+    for path, name in references(body["about"], ("about",)):
+        if name not in body["facts"]:
+            raise Fault(f"about uses {name}. It can only use facts, because a run has to say what it is about when it starts", path)
+    for number, step in enumerate(body["steps"]):
+        _Step(body, graph, catalogue, step, ("steps", number)).check()
+
+
+class _Step:
+    """The checks on one step, with what is known when it runs."""
+
+    def __init__(self, body: Body, graph: Graph, catalogue: Catalogue, step: Step, path: Path) -> None:
+        self.body, self.graph, self.catalogue, self.step, self.path = body, graph, catalogue, step, path
+        self.where = f"step {step['id']}"
+
+    def check(self) -> None:
+        for path, name in used_by(self.step):
+            self._known(name, (*self.path, *path))
+        if "when" in self.step:
+            rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
+        if "check" in self.step:
+            self._inputs()
+            self._until()
+            self._undoes()
+        if "wait" in self.step:
+            self._wait()
+        self._approved_first()
+
+    def _known(self, name: str, path: Path) -> None:
+        first = name.split(".")[0]
+        if first in self.graph.steps:
+            if first not in self.graph.before(self.step["id"]):
+                raise Fault(f"{self.where} uses {name}, and {first} does not come before it", path)
+            if not self.graph.surely_ran(self.step["id"], first):
+                raise Fault(f"{self.where} uses {name}, and {first} may have been skipped", path)
+        elif first != "about" and first not in self.body["facts"]:
+            raise Fault(f"{self.where} uses {name}, and nothing gives it", path)
+        self._kind_at(name, path)
+
+    def _kind_at(self, name: str, path: Path) -> Any:
+        first, *rest = name.split(".")
+        if first in self.graph.steps:
+            kind: Any = gives(self.graph.steps[first], self.catalogue)
+            if not rest:
+                raise WrongType(f"{self.where}: say which part of {first} you mean: {', '.join(kind)}", path)
+        else:
+            kind = kinds.TEXT if first == "about" else self.body["facts"][first]
+        return kinds.part_of(kind, rest, self.where, path)
+
+    def _inputs(self) -> None:
+        takes, given = self.catalogue[self.step["check"]].takes, self.step.get("with", {})
+        path = (*self.path, "with")
+        if set(given) != set(takes):
+            raise WrongType(f"{self.where}: {self.step['check']} takes {', '.join(takes) or 'nothing'}, and was given "
+                            f"{', '.join(given) or 'nothing'}", path if "with" in self.step else self.path)
+        for name, value in given.items():
+            self._goes_in(value, takes[name], f"{self.where}: {name}", (*path, name))
+
+    def _until(self) -> None:
+        """A rule over the check's own answer. Only a check that changes nothing can be asked again and again."""
+        if "until" not in self.step:
+            return
+        check, path = self.catalogue[self.step["check"]], (*self.path, "until")
+        if check.changes:
+            raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot be asked again and again", path)
+        rules.check(self.step["until"], lambda name, here: kinds.part_of(check.gives, name.split("."), self.where, here),
+                    f"{self.where} until", path)
+
+    def _undoes(self) -> None:
+        """It is the reverse of a change made before it, on the same things. Nothing holds a reverse up, so a file cannot
+        simply call some other change one."""
+        other = self.step.get("undoes")
+        if other is None:
+            return
+        path = (*self.path, "undoes")
+        if other not in self.graph.before(self.step["id"]):
+            raise Fault(f"{self.where} undoes {other}, and {other} does not come before it", path)
+        first, given = self.graph.steps[other], self.step.get("with", {})
+        if first.get("check") not in self.catalogue[self.step["check"]].reverses:
+            raise Fault(f"{self.where}: {self.step['check']} is not the reverse of what {other} does", path)
+        if different := [name for name, value in first.get("with", {}).items() if name in given and given[name] != value]:
+            raise Fault(f"{self.where} undoes {other}, and its {different[0]} is not the same", (*self.path, "with", different[0]))
+
+    def _wait(self) -> None:
+        wait, path = self.step["wait"], (*self.path, "wait")
+        for word in ("until", "no_later_than"):
+            if word in wait:
+                self._goes_in(wait[word], kinds.TIME, f"{self.where}: {word}", (*path, word))
+        if "for" in wait and REF.fullmatch(wait["for"]):
+            self._goes_in(wait["for"], kinds.TEXT, f"{self.where}: for", (*path, "for"))
+
+    def _goes_in(self, value: Any, wanted: Any, where: str, path: Path) -> None:
+        """A value written out has to fit. A lone reference has to be of a kind that always fits."""
+        alone = REF.fullmatch(value) if isinstance(value, str) else None
+        if alone:
+            given = self._kind_at(alone.group(1), path)
+            if not kinds.accepts(wanted, given):
+                raise WrongType(f"{where} should be {kinds.said(wanted)}, and {value} is {kinds.said(given)}", path)
+        elif isinstance(value, str) and REF.search(value):
+            if wanted != kinds.TEXT:
+                raise WrongType(f"{where} should be {kinds.said(wanted)}, and this is text", path)
+        else:
+            kinds.fit(value, wanted, where, path)
+
+    def _approved_first(self) -> None:
+        """A change has an approval on every way to it, and does what was on the card when people said yes."""
+        if not changes(self.step, self.catalogue) or "undoes" in self.step:
+            return
+        if not self.graph.approved()[self.step["id"]]:
+            if not self.step.get("without_approval"):
+                raise Fault(f"{self.where} changes something, and a run can reach it with no approval. Put an approval before it, or "
+                            "say without_approval: true", self.path)
+            return
+        behind = self.graph.before(self.step["id"])
+        for approval in (one for one in behind if "approval" in self.graph.steps[one]):
+            for path, name in used_by(self.step):
+                first = name.split(".")[0]
+                if first in self.graph.steps and first not in self.graph.before(approval):
+                    raise Fault(f"{self.where} uses {name}, which is not known yet when {approval} is asked. People have to see "
+                                "what they approve", (*self.path, *path))
