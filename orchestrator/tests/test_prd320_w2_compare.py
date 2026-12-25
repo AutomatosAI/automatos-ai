@@ -308,6 +308,9 @@ ORDINARY = """  - {id: ask, title: Take it in, agent: Writer, does: Take it in.}
 @pytest.mark.parametrize("pairs", [
     [("title: Take it in, agent: Writer, does: Take it in.", "title: Read what came, agent: Writer, does: Sum it up.")],
     [("title: Say it began", "title: Announce it")],
+    [("title: Say it began", "title: Announce it"), ("title: Tell them", "title: Announce that it went")],
+    [("title: Take it in, agent: Writer, does: Take it in.", "title: Read what came, agent: Writer, does: Sum it up."),
+     ("title: Send it, after: [agree], agent: Writer, does: Send it.", "title: Mail the letter, after: [agree], agent: Writer, does: Post the letter.")],
     [("title: Pay it, after: [agree], people: [role:editor], does: Pay it.", "title: Mail the letter, after: [agree], people: [role:editor], does: Mail it.")],
     [("  - {id: close,", "  - {id: other, title: Close the other, after: [agree], check: pull.close, with: {repo: docs}}\n  - {id: close,")],
     [("id: send", "id: mail"), ("after: [send]", "after: [mail]")],

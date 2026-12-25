@@ -164,7 +164,8 @@ def _twins(two: Two, one: str, among: List[str]) -> List[str]:
     alike = {other: _says(old[other]) & _says(step) for other in among
              if kind_of(old[other]) == kind_of(step) and old[other].get("check") == step.get("check")}
     if one in alike:
-        traded = [other for other in alike if other != one and _is_reworded(two, one) and _is_reworded(two, other)]
+        reworded = changes(step, two.new.catalogue) and _is_reworded(two, one)
+        traded = [other for other in alike if other != one and reworded and _is_reworded(two, other)]
         return [one, *(other for other in alike if other != one and (other in traded or alike[other] - alike[one]))]
     most = max(map(len, alike.values()), default=0)
     if most:
