@@ -31,7 +31,6 @@ import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Set
-from uuid import UUID
 
 # Add orchestrator to path so we can import shared code
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "orchestrator"))
@@ -41,7 +40,7 @@ setup_logging(service="workspace-worker")
 logger = logging.getLogger("workspace-worker")
 
 from git_step_outcome import git_failure, recordable
-from task_executions_db import record_task_status
+from task_executions_db import fail_tasks_left_running, record_task_status
 from worker_config import database_tls_params, database_url, workspace_root
 
 # Redis key patterns (must match queued.py)
@@ -173,8 +172,18 @@ class WorkspaceWorker:
         logger.info("Shutdown signal received")
         self._running = False
 
+    async def _fail_tasks_left_running(self) -> None:
+        """Before the first task is taken: what a worker that was killed left ``running`` is failed."""
+        url = database_url()
+        if not url:
+            return
+        failed = await asyncio.to_thread(fail_tasks_left_running, url, tls=self._database_tls)
+        if failed:
+            logger.warning("%d task(s) were left running by a worker that stopped: failed", failed)
+
     async def _consume_loop(self) -> None:
         """Main loop: take tasks from the Redis queues as they arrive."""
+        await self._fail_tasks_left_running()
         while self._running:
             # Try to acquire semaphore (limits concurrency)
             if self._semaphore._value == 0:

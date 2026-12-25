@@ -74,6 +74,8 @@ def ca_file(tmp_path) -> str:
 class _Recorder:
     """psycopg2.connect, recorded, with a connection that commits one statement."""
 
+    rowcount = 1
+
     def __init__(self):
         self.calls = []
 

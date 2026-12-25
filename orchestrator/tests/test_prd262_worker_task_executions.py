@@ -7,13 +7,16 @@ that one UPDATE. It now runs through psycopg2 (task_executions_db.py), in a thre
 (main.py, asyncio.to_thread), with bound %(name)s parameters, after dropping a
 SQLAlchemy driver suffix from DATABASE_URL that libpq would refuse.
 
-The last test runs the statement against the CI Postgres in a scratch schema, so
+A worker that starts fails the rows an earlier one, killed part-way, left "running".
+
+The last tests run the statements against the CI Postgres in a scratch schema, so
 the CASE/COALESCE text is proven against a real server, through a
 postgresql+psycopg2:// URL.
 """
 from __future__ import annotations
 
 import importlib.util
+import logging
 import re
 import threading
 import uuid
@@ -83,6 +86,8 @@ def test_the_statement_is_fixed_text_with_bound_named_parameters():
 
 class _Recorder:
     """psycopg2.connect, recorded: the DSN, the timeout, the statement, the commit and the close."""
+
+    rowcount = 1
 
     def __init__(self):
         self.calls, self.executed, self.committed, self.closed = [], [], False, False
@@ -184,9 +189,44 @@ async def test_the_worker_writes_in_a_thread_not_on_its_event_loop(monkeypatch, 
 @pytest.mark.asyncio
 async def test_no_database_url_skips_the_write(monkeypatch, tmp_path):
     worker_main = load_worker_main(monkeypatch, tmp_path)
-    monkeypatch.setattr(worker_main, "record_task_status", lambda *a, **k: pytest.fail("wrote without a DATABASE_URL"))
+    for write in ("record_task_status", "fail_tasks_left_running"):
+        monkeypatch.setattr(worker_main, write, lambda *a, **k: pytest.fail("wrote without a DATABASE_URL"))
     monkeypatch.setenv("DATABASE_URL", "  ")
-    await worker_main.WorkspaceWorker()._update_db_execution(TASK_ID, "running")
+    worker = worker_main.WorkspaceWorker()
+    await worker._update_db_execution(TASK_ID, "running")
+    await worker._fail_tasks_left_running()
+
+
+@pytest.mark.asyncio
+async def test_a_starting_worker_fails_the_left_tasks_before_it_takes_one(monkeypatch, tmp_path, caplog):
+    worker_main = load_worker_main(monkeypatch, tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
+    worker, done = worker_main.WorkspaceWorker(), []
+
+    def fail_left(url, tls=None):
+        done.append(("failed", url, threading.get_ident() != threading.main_thread().ident))
+        return 2
+
+    async def take_one():
+        done.append("taken")
+        worker._running = False
+
+    monkeypatch.setattr(worker_main, "fail_tasks_left_running", fail_left)
+    monkeypatch.setattr(worker, "_dequeue_task", take_one)
+    with caplog.at_level(logging.WARNING, logger="workspace-worker"):
+        await worker._consume_loop()
+    assert done == [("failed", "postgresql://u:p@db/x", True), "taken"]
+    assert "2 task(s) were left running" in caplog.text
+
+
+def test_a_database_that_is_away_leaves_them_for_the_next_start(monkeypatch, caplog):
+    def refuse(dsn, **kwargs):
+        raise psycopg2.OperationalError("connection refused")
+
+    monkeypatch.setattr(db.psycopg2, "connect", refuse)
+    with caplog.at_level(logging.ERROR, logger="workspace-worker"):
+        assert db.fail_tasks_left_running("postgresql://u:p@db/x") == 0
+    assert "could not be failed" in caplog.text
 
 
 def test_the_worker_no_longer_imports_sqlalchemy():
@@ -240,11 +280,27 @@ def _row(admin) -> tuple:
         return cur.fetchone()
 
 
+def _worker_url(url: str, schema: str) -> str:
+    """``url`` as the worker may be given it, SQLAlchemy's driver suffix included, on ``schema``."""
+    separator = "&" if "?" in url else "?"
+    driver_url = re.sub(r"^postgres(?:ql)?(?:\+\w+)?://", "postgresql+psycopg2://", url)
+    return f"{driver_url}{separator}options={quote(f'-csearch_path={schema}')}"
+
+
+def test_what_a_killed_worker_left_running_is_failed_and_nothing_else(scratch_schema):
+    url, schema, admin = scratch_schema
+    worker_url = _worker_url(url, schema)
+    assert db.fail_tasks_left_running(worker_url) == 0, "a queued task is still to run"
+    assert db.record_task_status(worker_url, TASK_ID, "running", WORKER_ID) is True
+    assert db.fail_tasks_left_running(worker_url) == 1
+    status, worker_id, _, completed, error = _row(admin)
+    assert (status, worker_id, error) == ("failed", WORKER_ID, db.LEFT_RUNNING) and completed is not None
+    assert db.fail_tasks_left_running(worker_url) == 0
+
+
 def test_the_lifecycle_lands_in_postgres_through_a_sqlalchemy_style_url(scratch_schema):
     url, schema, admin = scratch_schema
-    separator = "&" if "?" in url else "?"
-    worker_url = re.sub(r"^postgres(?:ql)?(?:\+\w+)?://", "postgresql+psycopg2://", url)
-    worker_url += f"{separator}options={quote(f'-csearch_path={schema}')}"
+    worker_url = _worker_url(url, schema)
 
     assert db.record_task_status(worker_url, TASK_ID, "running", WORKER_ID) is True
     status, worker_id, started, completed, error = _row(admin)

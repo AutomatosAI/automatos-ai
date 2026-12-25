@@ -1,7 +1,7 @@
-"""The worker's one database write: a task's lifecycle in ``task_executions``.
+"""The worker's database writes: a task's lifecycle in ``task_executions``.
 
 PRD-262 US-044 took SQLAlchemy (27.7 MB installed) out of the worker image for
-this single UPDATE. It runs through psycopg2, which the worker already installs,
+a single UPDATE. It runs through psycopg2, which the worker already installs,
 and main.py calls it with ``asyncio.to_thread``: the synchronous write used to run
 on the event loop that also serves the health, canvas and file routes.
 
@@ -12,6 +12,10 @@ only when it finishes, and ``error_message`` only when there is an error.
 
 A failed write never fails the task. Redis carries the status the platform polls;
 this row is the durable record, and a failure is logged.
+
+A worker that is killed part-way through a task (a clone still running when its stop time is up, a
+crash) writes no end for it. The worker that starts next fails the rows left ``running``: one worker
+process runs per volume (main.py), and the new one starts after the old one has gone.
 """
 
 from __future__ import annotations
@@ -47,6 +51,13 @@ UPDATE task_executions
        completed_at = CASE WHEN %(finished)s THEN %(now)s ELSE completed_at END,
        error_message = COALESCE(%(error)s, error_message)
  WHERE id = %(task_id)s
+"""
+
+LEFT_RUNNING = "The worker stopped before this task ended. Start it again."
+FAIL_TASKS_LEFT_RUNNING = """
+UPDATE task_executions
+   SET status = 'failed', completed_at = %(now)s, error_message = %(error)s
+ WHERE status = 'running'
 """
 
 
@@ -87,12 +98,29 @@ def record_task_status(
     and its host name for verify-full (PRD-278 W3).
     """
     params = update_parameters(task_id, status, worker_id, error, datetime.now(timezone.utc))
-    dsn = libpq_dsn(database_url)
     try:
-        with closing(psycopg2.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **(tls or {}))) as conn:
-            with conn, conn.cursor() as cursor:  # commits on success, rolls back on error
-                cursor.execute(UPDATE_TASK_EXECUTION, params)
+        _write(database_url, UPDATE_TASK_EXECUTION, params, tls)
     except REFUSED_WRITES:
         logger.exception("DB update failed for task %s (%s)", task_id[:8], status)
         return False
     return True
+
+
+def fail_tasks_left_running(database_url: str, tls: Optional[Mapping[str, str]] = None) -> int:
+    """Fail every task a stopped worker left ``running``, before this one takes its first. How many; 0,
+    logged, when the write fails. Synchronous and blocking, with ``tls`` as ``record_task_status`` takes it."""
+    params = {"now": datetime.now(timezone.utc), "error": LEFT_RUNNING}
+    try:
+        return _write(database_url, FAIL_TASKS_LEFT_RUNNING, params, tls)
+    except REFUSED_WRITES:
+        logger.exception("The tasks a stopped worker left running could not be failed")
+        return 0
+
+
+def _write(database_url: str, statement: str, params: Mapping[str, Any], tls: Optional[Mapping[str, str]]) -> int:
+    """Run one statement on a connection of its own; how many rows it changed."""
+    dsn = libpq_dsn(database_url)
+    with closing(psycopg2.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **(tls or {}))) as conn:
+        with conn, conn.cursor() as cursor:  # commits on success, rolls back on error
+            cursor.execute(statement, params)
+            return cursor.rowcount

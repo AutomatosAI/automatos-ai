@@ -40,7 +40,7 @@ class _IdleRedis:
 @pytest.fixture
 def worker(monkeypatch, tmp_path):
     """A worker that can be started for real: an idle Redis, and a free port of its own (``health_port``)."""
-    for name, value in {"WORKER_INTERNAL_TOKEN": "", "WORKER_BIND_HOST": "127.0.0.1",
+    for name, value in {"WORKER_INTERNAL_TOKEN": "", "WORKER_BIND_HOST": "127.0.0.1", "DATABASE_URL": "",
                         "WORKER_HEALTH_PORT": str(_free_port())}.items():
         monkeypatch.setenv(name, value)
     made = load_worker_main(monkeypatch, tmp_path).WorkspaceWorker()
