@@ -1,4 +1,4 @@
-"""PRD-321 Wave 1B workflow checks: `app.check`, `app.risk`, `pdlc.approval-policy`, `github.commit-check`."""
+"""PRD-321 workflow checks: `app.check`, `app.container-build`, `app.risk`, `pdlc.approval-policy`, `pdlc.merge-policy`, `github.commit-check`."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from services.pdlc.app_check import (
     execute_app_check,
 )
 from services.pdlc.approvals import read_approval_policy_rules
+from services.pdlc.container_build import ALL_BUILD_OUTCOMES, execute_container_build
 from services.pdlc.github_checks import (
     COMMIT_CHECK_PERMISSION,
     GithubCheckFailedError,
@@ -24,6 +25,7 @@ from services.pdlc.github_checks import (
     post_commit_check,
     withdraw_commit_check,
 )
+from services.pdlc.merge_policy import evaluate_merge_policy
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
 from services.workflow_engine import cards, people
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer, NotYet
@@ -51,6 +53,26 @@ async def do_app_check(call: Call) -> Answer:
 async def take_back_app_check(call: Call) -> None:
     """Destroy active ``workflow_check`` sandboxes bound to ``call.run_id`` on stop/cancel."""
     await cancel_run_check_sandboxes(call.workspace_id, call.run_id)
+
+
+async def do_container_build(call: Call) -> Answer:
+    """Run or resume polling an async rootless container build for ``(app, commit)``."""
+    try:
+        return await execute_container_build(
+            None,
+            workspace_id=call.workspace_id,
+            run_id=call.run_id,
+            app_ref=str(call.inputs.get("app") or ""),
+            commit=str(call.inputs.get("commit") or ""),
+            is_fork=bool(call.inputs.get("is_fork", False)),
+        )
+    except AppCheckRunningError as exc:
+        raise NotYet(str(exc)) from None
+
+
+async def do_merge_policy(call: Call) -> Answer:
+    """Evaluate the three D6 workflow PR merge gates off the event loop."""
+    return await evaluate_merge_policy(call.workspace_id, str(call.inputs.get("app") or ""))
 
 
 async def do_app_risk(call: Call) -> Answer:
@@ -180,6 +202,50 @@ APP_CHECK = Check(
     take_back=take_back_app_check,
     looks=False,
     timeout_seconds=120,
+)
+
+APP_CONTAINER_BUILD = Check(
+    spec=CheckSpec(
+        takes={"app": "text", "commit": "text", "is_fork": "yes/no"},
+        gives={
+            "outcome": {"one_of": list(ALL_BUILD_OUTCOMES)},
+            "passed": "yes/no",
+            "skipped": "yes/no",
+            "commit": "text",
+            "digest": "text",
+            "oci_tar_sha256": "text",
+            "dockerfile": "text",
+            "context": "text",
+            "log": "text",
+        },
+        changes=False,
+    ),
+    title="Build an app's container image (rootless)",
+    says="Build container image for {app} at commit {commit}",
+    do=do_container_build,
+    take_back=take_back_app_check,
+    looks=False,
+    timeout_seconds=120,
+)
+
+PDLC_MERGE_POLICY = Check(
+    spec=CheckSpec(
+        takes={"app": "text"},
+        gives={
+            "allowed": "yes/no",
+            "reason": "text",
+            "repository": "text",
+            "app_merge_enabled": "yes/no",
+            "edition_allows": "yes/no",
+            "repo_listed": "yes/no",
+        },
+        changes=False,
+    ),
+    title="Check whether workflow PR merge is allowed for an app",
+    says="Check merge policy for {app}",
+    do=do_merge_policy,
+    looks=False,
+    timeout_seconds=30,
 )
 
 APP_RISK = Check(

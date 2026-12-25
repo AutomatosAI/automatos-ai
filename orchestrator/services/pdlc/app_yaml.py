@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Tuple
 
@@ -14,6 +15,7 @@ import yaml
 
 MAX_YAML_BYTES = 64 * 1024
 MAX_COMMAND_LEN = 2000
+MAX_BUILD_COMMAND_LEN = 500
 MAX_TIMEOUT_SECONDS = 3600
 MAX_SENSITIVE_PATHS = 100
 SUPPORTED_VERSION = 1
@@ -28,7 +30,9 @@ ALLOWED_KEYS = frozenset({
     "junit_report",
     "timeout_seconds",
     "sensitive_paths",
+    "build",
 })
+ALLOWED_BUILD_KEYS = frozenset({"dockerfile", "context", "command"})
 
 _SAFE_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,299}$")
 _SAFE_BRANCH_RE = re.compile(r"^(?!/)(?!.*(?:\.\.|//|@\{|/$))[A-Za-z0-9._/-]{1,120}$")
@@ -67,6 +71,9 @@ class AppYamlConfig:
     junit_report: Optional[str] = None
     timeout_seconds: Optional[int] = None
     sensitive_paths: Tuple[str, ...] = ()
+    dockerfile_path: Optional[str] = None
+    container_build_context: Optional[str] = None
+    container_build_command: Optional[str] = None
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -173,6 +180,46 @@ def validate_command_string(raw: Any, *, field: str) -> Optional[str]:
     return cleaned
 
 
+def validate_build_command(raw: Any, *, field: str = "container_build_command") -> Optional[str]:
+    """Validate an optional rootless container build command override (<=500 chars, valid argv syntax)."""
+    cleaned = validate_command_string(raw, field=field)
+    if cleaned is None:
+        return None
+    if len(cleaned) > MAX_BUILD_COMMAND_LEN:
+        raise AppYamlError(f"{field} exceeds {MAX_BUILD_COMMAND_LEN} characters.")
+    try:
+        parts = shlex.split(cleaned)
+    except ValueError as exc:
+        raise AppYamlError(f"{field} has invalid command syntax: {exc}") from None
+    if not parts:
+        raise AppYamlError(f"{field} cannot be empty.")
+    return cleaned
+
+
+def _parse_build_block(raw: Any) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    if raw is None:
+        return None, None, None
+    if not isinstance(raw, dict):
+        raise AppYamlError("build must be a YAML mapping.")
+    if not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("All keys in build must be strings.")
+    unknown = sorted(set(raw) - ALLOWED_BUILD_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in build: {', '.join(unknown)}.")
+    dockerfile = (
+        validate_relative_repo_path(raw["dockerfile"], field="build.dockerfile", allow_dot=False)
+        if raw.get("dockerfile") is not None
+        else None
+    )
+    context = (
+        validate_relative_repo_path(raw["context"], field="build.context", allow_dot=True)
+        if raw.get("context") is not None
+        else None
+    )
+    command = validate_build_command(raw.get("command"), field="build.command")
+    return dockerfile, context, command
+
+
 def _parse_version(data: Mapping[str, Any]) -> int:
     if "version" not in data:
         raise AppYamlError("app.yaml must declare 'version: 1'.")
@@ -222,6 +269,7 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
     version = _parse_version(loaded)
     folder = validate_relative_repo_path(loaded["folder"], field="folder", allow_dot=True) if loaded.get("folder") is not None else None
     junit = validate_relative_repo_path(loaded["junit_report"], field="junit_report", allow_dot=False) if loaded.get("junit_report") is not None else None
+    dockerfile_path, build_context, build_command = _parse_build_block(loaded.get("build"))
     return AppYamlConfig(
         version=version,
         name=_parse_optional_name(loaded.get("name")),
@@ -232,4 +280,7 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         junit_report=junit,
         timeout_seconds=_parse_timeout(loaded.get("timeout_seconds")),
         sensitive_paths=_parse_sensitive_paths(loaded.get("sensitive_paths")),
+        dockerfile_path=dockerfile_path,
+        container_build_context=build_context,
+        container_build_command=build_command,
     )

@@ -648,7 +648,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # pdlc_approval_settings, user_github_links, and async check tracking columns; the guard follows it.
     pdlc_approvals = (versions / "prd321_w1b_pdlc_approvals_20261225.py").read_text()
     assert 'down_revision = "prd321_w1_pdlc_apps_20261225"' in pdlc_approvals
-    assert 'EXPECTED_HEAD = "prd321_w1b_pdlc_approvals_20261225"' in guard
+    # 2026-12-26 (PRD-321 Wave 2): prd321_w2_pdlc_ticket_to_merge_20261226 chains onto prd321_w1b_pdlc_approvals_20261225 —
+    # merge_enabled and rootless container build columns on pdlc_apps; the guard follows it.
+    pdlc_w2 = (versions / "prd321_w2_pdlc_ticket_to_merge_20261226.py").read_text()
+    assert 'down_revision = "prd321_w1b_pdlc_approvals_20261225"' in pdlc_w2
+    assert 'EXPECTED_HEAD = "prd321_w2_pdlc_ticket_to_merge_20261226"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
